@@ -82,8 +82,13 @@ describe("buildPlanView double uplift projection", () => {
 				})),
 			},
 		} as unknown as SessionRecord;
-		expect(buildPlanView({ ...stamped, promptAccounting: measured }, 0).promptAccounting).toBe(
+		// F-25: stamps are in the same unauthenticated record, so even a
+		// stamp-matching line is never shown verbatim; it derives marked.
+		expect(buildPlanView({ ...stamped, promptAccounting: measured }, 0).promptAccounting).not.toBe(
 			measured,
+		);
+		expect(buildPlanView({ ...stamped, promptAccounting: measured }, 0).promptAccounting).toContain(
+			"(derived)",
 		);
 	});
 

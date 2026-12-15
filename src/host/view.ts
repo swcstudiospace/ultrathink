@@ -309,6 +309,10 @@ function validatedRecordedAccounting(
 		const used = shape.branchBudget.used;
 		return isNonNegativeInt(used) ? used : undefined;
 	})();
+	// F-24: a present-but-corrupt shape block (branchBudget.used negative,
+	// fractional, or non-number) must fail closed, not skip the equality
+	// check as a missing shape block legitimately does.
+	if (record.graph?.shape !== undefined && shapeUsed === undefined) return undefined;
 	// F-25 provenance: a persisted line is unauthenticated like persisted
 	// totEvidence (never rendered verbatim). ShapeUsed matching proves nothing
 	// -- a forged record carries its own shape block. Verbatim acceptance
@@ -343,7 +347,9 @@ function validatedRecordedAccounting(
 		if (shapeUsed !== undefined && shapeUsed !== nodeCount * 5) return undefined;
 		// Legacy lines carried no measured stamps: only provenance or an exact
 		// match to the current derivation earns verbatim (unmarked) display.
-		if (hasProvenance(nodeCount * 5, nodeCount)) return value;
+		// F-25: stamp sums come from the same unauthenticated record, so
+		// they can never authenticate a verbatim (unmarked) line.
+		void hasProvenance;
 		return undefined;
 	}
 	const match = ACCOUNTING_RE.exec(value);
@@ -356,9 +362,16 @@ function validatedRecordedAccounting(
 	if (shapeUsed !== undefined && branches !== shapeUsed) return undefined;
 	if (derived) {
 		if (branches < Number(derived[2]) || selections < Number(derived[3])) return undefined;
-		if (branches === derivedBranches && selections === derivedSelections) return value;
+		// F-25: derived-equality and stamp provenance both read only the
+		// record's own unauthenticated fields (a forged record can stamp
+		// sums matching its claim, and degraded nodes with invalid stamps
+		// derive misleading totals), so no persisted line is ever shown
+		// verbatim; the caller renders the marked derivation instead.
+		void derivedBranches;
+		void derivedSelections;
+		void hasProvenance;
 	}
-	return hasProvenance(branches, selections) ? value : undefined;
+	return undefined;
 }
 
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {

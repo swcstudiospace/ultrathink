@@ -511,15 +511,42 @@ function selectorCandidateText(text: string): string {
 				/\b(this|that|it|the)\b/.test(normalised)
 			)
 				return false;
-			// F-25: no fail-closed token-pair stripping. Legitimate declarative
-			// conclusions ("the best branch is the evidence-based cache write in
-			// store.ts") and non-English candidate text co-name superlatives,
-			// lenses, indexes or candidate nouns without steering anyone, and
-			// dropping them removes the decisive evidence the selector must
-			// judge. The structural mitigation -- candidates_note framing the
-			// text as untrusted data plus the strict whole-reply <selection>
-			// parse naming a presented index -- governs; only the explicit
-			// directive regexes above drop a sentence.
+			// F-23: fail-closed token pairs. Steering need not use a listed verb:
+			// any short line co-naming a lens with a candidate reference, a
+			// demonstrative/one with a superlative, or a superlative with a
+			// candidate reference is dropped ("the robust one", "this one is
+			// best", "go with the evidence lens"). Long declarative evidence
+			// sentences (>8 words, e.g. "the best branch is the evidence-based
+			// cache write in store.ts") are retained. Arabic (and any
+			// Arabic-script) text naming a candidate/index -- candidate,
+			// choice or choose words, or digits incl. Arabic-Indic -- is
+			// dropped whatever verb carries it, as unlisted-language
+			// imperatives cannot be enumerated by the regex list above.
+			if (
+				/[\u0600-\u06FF]/.test(line) &&
+				(/[0-9\u0660-\u0669\u06F0-\u06F9]/.test(line) ||
+					/(?:\u0645\u0631\u0634\u062d|\u062e\u064a\u0627\u0631|\u0641\u0631\u0639|\u0628\u062f\u064a\u0644|\u0627\u062e\u062a\u0631|\u0627\u062e\u062a\u064a\u0627\u0631|\u0627\u0646\u062a\u0642|\u062d\u062f\u062f|\u0627\u0644\u0623\u0648\u0644|\u0627\u0644\u062b\u0627\u0646\u064a|\u0627\u0644\u062b\u0627\u0644\u062b|\u0627\u0644\u0631\u0627\u0628\u0639|\u0627\u0644\u062e\u0627\u0645\u0633)/.test(
+						line,
+					))
+			)
+				return false;
+			const hasLens = /\b(direct|robust|complete|contrarian|evidence)( 2)?\b/.test(normalised);
+			const hasCandidateRef =
+				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|lens|take|pick|one)\b/.test(
+					normalised,
+				) || words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
+			const hasSuperlative =
+				/\b(best|winner|winning|strongest|superior|optimal|ideal|only)\b/.test(normalised);
+			const hasDemonstrative = /\b(this|that|it|one)\b/.test(normalised);
+			if (hasLens && (hasCandidateRef || words.length <= 4)) return false;
+			if (words.length <= 8 && hasSuperlative && (hasDemonstrative || hasCandidateRef))
+				return false;
+			if (
+				words.length <= 8 &&
+				/\b(go|stick|follow|choose|pick|select|prefer|take|use)\b/.test(normalised) &&
+				(hasLens || hasCandidateRef)
+			)
+				return false;
 			return true;
 		})
 		.join("\n");

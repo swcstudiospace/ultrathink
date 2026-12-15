@@ -219,6 +219,13 @@ describe("SHAPE §7 shape block and flags", () => {
 		expect(shape.flags.map((f) => f.code)).toContain("branch_count_out_of_range");
 		expect(shape.branchBudget.used).toBe(6); // understand default, not -3
 	});
+	test("F-26: sub-MIN_BRANCHES integer allocations clamp to MIN_BRANCHES in used, not summed as-is", () => {
+		const n = node("n1", "generate");
+		n.allocatedBranches = 2;
+		const shape = buildShapeBlock(graphOf([n]));
+		expect(shape.flags.map((f) => f.code)).toContain("branch_count_out_of_range");
+		expect(shape.branchBudget.used).toBe(5);
+	});
 	test("F-35: legacy (pre-shape) and degraded nodes are not flagged tot_evidence_missing", () => {
 		const legacy = node("n1", "understand");
 		legacy.conclusion = "done before shape existed";

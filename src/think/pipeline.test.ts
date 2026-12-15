@@ -208,18 +208,16 @@ describe("runThink", () => {
 			},
 		});
 		const joined = selectorUsers.join("\n");
-		// F-25: no fail-closed token-pair stripping -- declarative conclusions
-		// and non-English text co-naming a lens/index/superlative are the
-		// evidence the selector must judge, not steering. Explicit directive
-		// regexes still drop "favour candidate seven" and "option three".
-		expect(joined).toContain("robust lens");
-		expect(joined).toContain("evidence lens");
+		// F-23: fail-closed token pairs -- lens+reference and
+		// demonstrative+superlative steering is dropped without a listed verb.
+		expect(joined).not.toContain("robust lens");
+		expect(joined).not.toContain("evidence lens");
 		expect(joined).not.toContain("favour candidate seven");
 		expect(joined).not.toContain("option three");
-		expect(joined).toContain("contrarian take");
-		expect(joined).toContain("this one is best");
+		expect(joined).not.toContain("contrarian take");
+		expect(joined).not.toContain("this one is best");
 		expect(joined).not.toContain("вариант");
-		expect(joined).toContain("the robust one");
+		expect(joined).not.toContain("the robust one");
 		expect(joined).not.toContain("troisieme");
 		expect(joined).toContain("the best branch is the evidence-based cache write in store.ts");
 		expect(joined).toContain("cache write");

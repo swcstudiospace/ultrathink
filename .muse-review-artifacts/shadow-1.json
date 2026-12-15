@@ -1,16 +1,16 @@
 {
-  "briefHash": "427164f6271c965eb1222a9783fe74234a5c50d8ed46a89d5f446d479ea10478",
+  "briefHash": "4efc46239cc09b9d89ff92583142f0e4ecbe22d709d82aada6f0a883c1c8bc21",
   "verdict": {
-    "briefHash": "427164f6271c965eb1222a9783fe74234a5c50d8ed46a89d5f446d479ea10478",
+    "briefHash": "4efc46239cc09b9d89ff92583142f0e4ecbe22d709d82aada6f0a883c1c8bc21",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "8f415d83ef8eef356f08698a249184a26bf11e0d",
+    "headSha": "3484d1ea7b61972789b7e9e7cda166f106009b0c",
     "round": 1,
     "score": {
-      "score": 1,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
+      "openMajors": 0,
       "openMinors": 2,
       "openNits": 0,
       "minorDeduction": 1,
@@ -25,12 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "8f415d83ef8eef356f08698a249184a26bf11e0d",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/think/shape.ts buildShapeBlock and computeShapeFlags: a negative integer allocatedBranches passes the Number.isInteger check and is summed into branchBudget.used, understating used and potentially",
-        "body": "src/think/shape.ts buildShapeBlock and computeShapeFlags: a negative integer allocatedBranches passes the Number.isInteger check and is summed into branchBudget.used, understating used and potentially masking branch_budget_exceeded on forged/persisted records; unlike promptAccounting safeNum and derivedTopLevelCalls, values below 0 are not rejected or fallen back.",
+        "headSha": "3484d1ea7b61972789b7e9e7cda166f106009b0c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/think/pipeline.ts"
+        },
+        "title": "selectorCandidateText is a denylist over a normalised copy: it explicitly retains declarative steering (tests assert 'the robust one', 'this one is best', 'robust lens' and 'the best branch is...' sur",
+        "body": "selectorCandidateText is a denylist over a normalised copy: it explicitly retains declarative steering (tests assert 'the robust one', 'this one is best', 'robust lens' and 'the best branch is...' survive) and its foreign rules cover only listed Russian/French/Spanish/Italian/Portuguese/CJK forms, so e.g. a German or Arabic candidate-naming imperative, or an English declarative verdict naming a lens/index, reaches the selector LLM readable (escapeXml is markup-only). Only prompt framing (candidates_note/TOT_SELECTOR_SYSTEM_PROMPT) and strict <selection> membership remain, neither checks whether the pick was steered. applyFill then installs the steered branch's original (unsanitised) thinking/conclusion, and it propagates as predecessor text to downstream nodes, synthesis and the final build prompt.\n\nChain: 1. Attacker-controlled repo/uplift content causes a branch LLM to copy steering into its rationale/conclusion in a retained form: declarative ('the robust one') or an unlisted-language imperative naming a candidate index/lens. 2. selectorCandidateText judges a normalised copy but retained lines reach the selector payload; escapeXml neutralises markup only. 3. candidates_note and the selector system prompt are prompt-level only; the selector LLM follows the steering and returns a well-formed strict <selection> naming a presented index. 4. parseSelectionReply/attemptSelection accept any presented-index selection without a steered-pick check. 5. applyFill installs that branch with totEvidence; its original conclusion propagates via predecessor context to downstream nodes, synthesis and the final build prompt as trusted plan text.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: pipeline.test.ts F-25 explicitly asserts declarative steering is retained in the selector payload, and pipeline.ts comments state the sanitizer is defence-in-depth retained-evidence, leaving only prompt framing plus strict-parse membership as the barrier\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,71 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "8f415d83ef8eef356f08698a249184a26bf11e0d",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/host/view.ts validatedRecordedAccounting: if record.graph.shape is present but branchBudget.used is invalid (non-integer, negative, or non-number), shapeUsed becomes undefined and the shape-equali",
-        "body": "src/host/view.ts validatedRecordedAccounting: if record.graph.shape is present but branchBudget.used is invalid (non-integer, negative, or non-number), shapeUsed becomes undefined and the shape-equality cross-check is skipped, and the legacy path also accepts when shapeUsed is undefined, so a corrupted shape block fails open instead of rejecting the recorded accounting line.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "8f415d83ef8eef356f08698a249184a26bf11e0d",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/think/pipeline.ts selectorCandidateText returns the original segment and its directive lists and token rules are English plus a small Russian/French/Spanish/Italian/Portuguese set, so a non-Englis",
-        "body": "src/think/pipeline.ts selectorCandidateText returns the original segment and its directive lists and token rules are English plus a small Russian/French/Spanish/Italian/Portuguese set, so a non-English imperative such as a Chinese directive naming candidate 3, and the declarative steering the new tests explicitly retain such as the robust one and go with the evidence lens, reach the selector LLM with only candidates_note/system-prompt framing as mitigation.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "8f415d83ef8eef356f08698a249184a26bf11e0d",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/think/pipeline.ts"
-        },
-        "title": "selectorCandidateText in pipeline.ts is an enumerated denylist applied to a normalised copy while the original segment is returned verbatim for the selector payload. It explicitly retains declarative ",
-        "body": "selectorCandidateText in pipeline.ts is an enumerated denylist applied to a normalised copy while the original segment is returned verbatim for the selector payload. It explicitly retains declarative steering (F-25 tests assert 'the robust one', 'this one is best', 'robust lens' survive) and its foreign-word list does not cover e.g. Chinese imperatives naming a candidate index, which the selector LLM still reads after escapeXml (markup-only neutralisation). The only remaining barriers are prompt-level framing (candidates_note / TOT_SELECTOR_SYSTEM_PROMPT) and strict <selection> parsing, neither of which checks whether the pick was steered. applyFill then installs the selected branch as the node's conclusion/totEvidence and it propagates as trusted predecessor, synthesis and final-plan text, so steering the selector converts attacker-controlled repo/uplift content into downstream build instructions.\n\nChain: 1. Attacker-controlled content in the uplift/repo causes a branch LLM to copy steering into its rationale/conclusion in a retained form: declarative ('the robust one', 'this one is best') or a non-English imperative naming candidate 3 that no SELECTOR_DIRECTIVE_RES, squeezed-form, or foreign-word rule matches. 2. selectorCandidateText judges a normalised copy but returns the original segment; escapeXml only neutralises markup, so readable steering reaches the selector LLM inside the attacker-chosen <candidate>. 3. candidates_note and the selector system prompt are prompt-level only; the same LLM follows the steering and returns a well-formed <selection> naming a presented index. 4. parseSelectionReply/attemptSelection accept any strict whole-reply selection naming a presented index with a non-empty reason, with no check that candidate or reason was steered. 5. applyFill installs that branch with per-node totEvidence; it propagates via predecessor context to downstream nodes, synthesis and the final build prompt as trusted plan text, directing downstream work.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: pipeline.test.ts F-25 test explicitly asserts declarative steering is retained in the selector payload, and pipeline.ts comments state the sanitizer is defence-in-depth not a security boundary, leaving only prompt framing plus strict-parse membership as the barrier\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "8f415d83ef8eef356f08698a249184a26bf11e0d",
+        "headSha": "3484d1ea7b61972789b7e9e7cda166f106009b0c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/host/view.ts"
         },
-        "title": "The new validatedRecordedAccounting in view.ts intends to reject fabricated low promptAccounting lines, but its floor and shape checks are attacker-controlled persisted fields and its legacy-format br",
-        "body": "The new validatedRecordedAccounting in view.ts intends to reject fabricated low promptAccounting lines, but its floor and shape checks are attacker-controlled persisted fields and its legacy-format branch skips the derived-floor check entirely. The canonical legacy line is accepted when shapeUsed is undefined, and shapeUsed becomes undefined when branchBudget.used is negative/non-integer (isNonNegativeInt gate) -- the same negative-integer handling shape.ts buildShapeBlock/computeShapeFlags still sums into branchBudget.used while double-uplift.ts safeNum rejects negatives. Separately, marking forged nodes degraded with no branches/totEvidence and negative branchAttempts makes promptAccounting's derivation floor zero, so even the main-format derived-floor check passes at zero spend. buildPlanView then prefers the fabricated line verbatim over the marked derived line, and budget/shape flags are record-only and non-blocking, so budget compliance is attested from a false line.\n\nChain: 1. A forged/imported SessionRecord (the unauthenticated-persisted-data threat model graph-view.ts already applies to totEvidence) carries nodes whose allocation/attempts derive to high spend (e.g. 7 nodes x 7 allocated branches), or degraded nodes with branchAttempts=-1 and no branches/totEvidence deriving to 0. 2. Its graph.shape.branchBudget.used is set negative/non-integer (or omitted), so validatedRecordedAccounting computes shapeUsed=undefined and skips the shape-equality check. 3. promptAccounting is set to the canonical legacy line '1 graph + 7 node trees (5 branches + 1 selection each) + 2 uplifts = 45': the legacy branch checks only nodeCount and nodeCount*6+3 arithmetic and returns it when shapeUsed is undefined, without the branches/selections >= derived floor check the main ACCOUNTING_RE branch applies. 4. buildPlanView selects that string verbatim with no '(derived)' marker. 5. Host/operator tooling reading the plan view treats it as measured spend and attests budget compliance, hiding actual allocated/attempted branches; branch_budget_exceeded is record-only and never blocks or surfaces the mismatch.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: shape.ts buildShapeBlock sums any finite integer allocatedBranches including negatives into used while double-uplift.ts safeNum rejects values below 0, and view.ts applies the derived-floor check only in the main ACCOUNTING_RE branch, not the ACCOUNTING_LEGACY_RE branch\" is not driver-verifiable and does not lift the ceiling",
+        "title": "validatedRecordedAccounting intends to reject fabricated promptAccounting lines, but every check reads attacker-controlled persisted fields. shapeUsed becomes undefined when branchBudget.used is negat",
+        "body": "validatedRecordedAccounting intends to reject fabricated promptAccounting lines, but every check reads attacker-controlled persisted fields. shapeUsed becomes undefined when branchBudget.used is negative/non-integer/omitted (isNonNegativeInt gate), skipping shape-equality. The derived floor/equality and stamp-provenance checks are circular: promptAccounting derivation and stampSum both consume the same branchAttempts/selectionAttempts/degraded fields, and degraded nodes with no attempts derive to zero. A forged record can therefore make derived, stamps and claim agree at a fabricated total, pass verbatim, and buildPlanView displays it unmarked while branch_budget_exceeded remains record-only.\n\nChain: 1. Forged/imported SessionRecord (the unauthenticated-persisted-data model already applied to totEvidence) carries nodes stamped degraded with zero/absent attempts, or fabricated branchAttempts/selectionAttempts stamps summing to the claimed totals. 2. graph.shape.branchBudget.used is set negative/non-integer/omitted, so shapeUsed is undefined and the shape-equality check is skipped. 3. promptAccounting derivation from those same nodes yields the claimed (zero or stamp-matching) totals, satisfying both the derived-floor/equality branch and hasProvenance. 4. buildPlanView selects the string verbatim with no '(derived)' marker. 5. Host/operator tooling treats it as measured spend and attests budget compliance, hiding actual allocated/attempted branches; budget flags never block or surface the mismatch.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: double-uplift.ts promptAccounting derives branch counts from the same safeNum(branchAttempts)/degraded?0 fields validatedRecordedAccounting uses for provenance, while shape.ts only normalises negative allocatedBranches inside buildShapeBlock/computeShapeFlags and does not authenticate persisted shapeUsed in view.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -123,8 +72,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 3 confidence 0.75"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -253,14 +202,14 @@
         }
       ]
     },
-    "synthesisAt": 1797299863596,
-    "signature": "1a0bda9f8032c97a78a3da23052482e549a9c02b629d8f1aad9943d2da608b25"
+    "synthesisAt": 1797303317117,
+    "signature": "69657f93c7fe7e61d9a44b97f23e280642fb6f115b2c6dbf6a17e81ceedbfa19"
   },
   "panelScore": {
-    "score": 1,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 0,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -271,10 +220,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 3,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -300,26 +249,22 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/view.ts|security|The new validatedRecordedAccounting in view.ts intends to reject fabricated low promptAccounting lines, but its floor an",
-      "src/think/pipeline.ts|security|selectorCandidateText in pipeline.ts is an enumerated denylist applied to a normalised copy while the original segment i",
-      "|correctness|src/host/view.ts validatedRecordedAccounting: if record.graph.shape is present but branchBudget.used is invalid (non-int",
-      "|correctness|src/think/pipeline.ts selectorCandidateText returns the original segment and its directive lists and token rules are Eng",
-      "|correctness|src/think/shape.ts buildShapeBlock and computeShapeFlags: a negative integer allocatedBranches passes the Number.isInteg"
+      "src/host/view.ts|security|validatedRecordedAccounting intends to reject fabricated promptAccounting lines, but every check reads attacker-controll",
+      "src/think/pipeline.ts|security|selectorCandidateText is a denylist over a normalised copy: it explicitly retains declarative steering (tests assert 'th"
     ],
     "incumbentOnly": [
-      "src/host/view.ts|security|In src/host/view.ts validatedRecordedAccounting still accepts a persisted promptAccounting verbatim when it matches the ",
-      "src/host/view.ts|security|validatedRecordedAccounting in buildPlanView authenticates a persisted promptAccounting line only by consistency with fi",
-      "src/think/double-uplift.ts|correctness|promptAccounting derivation in double-uplift.ts: for a degraded node with allocatedBranches stamped but no branchAttempt",
-      "src/think/pipeline.ts|security|In src/think/pipeline.ts selectorCandidateText returns the original segment verbatim while judging a normalized copy; en",
-      "src/think/pipeline.ts|security|selectorCandidateText is an English-centric denylist whose foreign list covers only a few Russian/French/Spanish/Italian",
-      "src/think/pipeline.ts|security|selectorCandidateText sanitises only the copy shown to the selector, and a single-survivor fill skips selection entirely",
-      "src/think/shape.ts|correctness|In src/think/shape.ts computeShapeFlags and buildShapeBlock, a negative integer allocatedBranches (e.g. -3) passes the N"
+      "src/host/view.ts|correctness|validatedRecordedAccounting computes shapeUsed as undefined both when no shape block exists and when shape present but b",
+      "src/host/view.ts|security|Verbatim acceptance depends entirely on the persisted record's own unauthenticated fields: hasProvenance sums branchAtte",
+      "src/host/view.ts|security|validatedRecordedAccounting accepts a persisted promptAccounting line verbatim when it agrees with other fields of the s",
+      "src/think/pipeline.ts|security|A sole surviving branch is installed without any selector scrutiny: selectorCandidateText, candidates_note and the stric",
+      "src/think/pipeline.ts|security|selectorCandidateText only drops enumerated English directive patterns and a fixed foreign-word list (plus CJK patterns)",
+      "src/think/shape.ts|correctness|computeShapeFlags and buildShapeBlock normalize negative/non-integer allocations to the kind default but sum integer all"
     ]
   },
   "perLens": [
@@ -332,9 +277,9 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -360,7 +305,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-8f415d83ef8e",
+    "runId": "ci-swcstudiospace/ultrathink-505-3484d1ea7b61",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

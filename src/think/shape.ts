@@ -273,6 +273,14 @@ export interface ShapeBlock {
 const isUsableNode = (value: unknown): value is ThoughtNode =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** F-26: the allocation actually summed -- a finite integer is clamped to MIN..MAX (branchCountFor semantics), anything else (negative, fractional, non-finite, non-number) is the kind default. Integer 0-4 must not be summed as-is: it understates used and can mask branch_budget_exceeded. */
+function normalizedAllocatedBranches(node: ThoughtNode): number {
+	const v = node.allocatedBranches;
+	if (typeof v !== "number" || !Number.isFinite(v) || !Number.isInteger(v) || v < 0)
+		return defaultBranchesForKind(node.kind);
+	return Math.min(MAX_BRANCHES, Math.max(MIN_BRANCHES, v));
+}
+
 function computeShapeFlags(
 	graph: ThoughtGraph,
 	prescribed?: number,
@@ -297,18 +305,9 @@ function computeShapeFlags(
 		// F-23: a negative integer allocation is as forged as a fractional one:
 		// normalize it to the kind default instead of summing it as-is (which
 		// understated `used` and could mask branch_budget_exceeded).
-		const allocated =
-			typeof node.allocatedBranches === "number" &&
-			Number.isFinite(node.allocatedBranches) &&
-			node.allocatedBranches >= 0
-				? node.allocatedBranches
-				: defaultBranchesForKind(node.kind);
-		// F-26: report the value actually summed into `used` (and into
-		// buildShapeBlock's allocated total): a forged fractional allocation
-		// contributes its kind default there, so the flag must not claim the
-		// fractional value as `allocated`/`actual` while `used` counts the default.
-		const summed =
-			Number.isInteger(allocated) && allocated >= 0 ? allocated : defaultBranchesForKind(node.kind);
+		// F-26: summed value is the normalized (clamped/defaulted) allocation.
+		const allocated = normalizedAllocatedBranches(node);
+		const summed = allocated;
 		used += summed;
 		const delivered = Array.isArray(node.branches) ? node.branches.length : undefined;
 		const rawAllocated = node.allocatedBranches;
@@ -406,18 +405,8 @@ export function buildShapeBlock(
 ): ShapeBlock {
 	const rawNodes: readonly unknown[] = Array.isArray(graph?.nodes) ? graph.nodes : [];
 	const safeNodes = rawNodes.filter(isUsableNode);
-	const allocated = safeNodes.reduce(
-		(sum, node) =>
-			sum +
-			// F-23: negative integers normalize to the kind default, never summed as-is.
-			(typeof node.allocatedBranches === "number" &&
-			Number.isFinite(node.allocatedBranches) &&
-			Number.isInteger(node.allocatedBranches) &&
-			node.allocatedBranches >= 0
-				? node.allocatedBranches
-				: defaultBranchesForKind(node.kind)),
-		0,
-	);
+	// F-26: normalized allocation (clamped to MIN..MAX, else kind default).
+	const allocated = safeNodes.reduce((sum, node) => sum + normalizedAllocatedBranches(node), 0);
 	const used = actualBranchCalls ?? allocated;
 	return {
 		shapeEdition: SHAPE_EDITION,
