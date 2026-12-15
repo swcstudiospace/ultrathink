@@ -764,10 +764,14 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
  * non-monotonic generations, mismatched current headSha, malformed entries)
  * throws `GenerationError` instead of masquerading as "no generations" - so
  * bootstrap/status refuse rather than overwriting generation history. Every
- * entry must carry a 40-hex headSha, a 64-hex sha256, and canonical
- * bundle/manifest names, generations must be unique and strictly increasing,
- * the current generation must be the newest (last) entry, and its headSha
- * must match the pointer headSha (all SHAs must already be lowercase).
+ * entry (including pruned ones) must carry a lowercase hex headSha of the
+ * same length as the pointer headSha (40 or 64: a repo has one object
+ * format, and every write derives its SHAs from that repo via
+ * `gitHeadSha`/`normalizeShaArg`, so a mixed-length pointer is corrupt), a
+ * 64-hex sha256, and canonical bundle/manifest names, generations must be
+ * unique and strictly increasing, the current generation must be the newest
+ * (last) entry, and its headSha must match the pointer headSha (all SHAs
+ * must already be lowercase).
  */
 export function readGenerationPointer(dir: string): GenerationPointer | null {
 	const corrupt = (detail: string): GenerationError =>
@@ -803,6 +807,11 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 	) {
 		throw corrupt("generations pointer has missing or malformed top-level fields");
 	}
+	// F-16: every headSha (top-level and each entry, pruned or not) must
+	// share one length: HEX_LOWER alone would accept a pointer mixing a
+	// 40-hex sha1 history with a 64-hex sha256 head, which no write path
+	// (single-repo `gitHeadSha`/`normalizeShaArg` output) can produce.
+	const headShaLength = parsed.headSha.length;
 	let previous = -1;
 	for (const entry of parsed.generations) {
 		if (
@@ -814,6 +823,7 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 			entry.generation <= previous ||
 			typeof entry.headSha !== "string" ||
 			!HEX_LOWER.test(entry.headSha) ||
+			entry.headSha.length !== headShaLength ||
 			typeof entry.sha256 !== "string" ||
 			!SHA256_HEX.test(entry.sha256) ||
 			entry.bundleFile !== bundleFileName(entry.generation) ||

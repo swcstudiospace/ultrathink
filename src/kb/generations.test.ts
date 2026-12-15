@@ -698,6 +698,21 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		});
 		writeFileSync(pointerFile, JSON.stringify(notNewest));
 		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
+		// F-16: mixed 40/64-hex headSha lengths are corrupt (a repo has one
+		// object format), even on a pruned historical entry.
+		const mixedLength = structuredClone(good);
+		mixedLength.generations[0].pruned = true;
+		mixedLength.generations.push({
+			generation: 1,
+			headSha: "a".repeat(64),
+			bundleFile: "gen-1.db",
+			sha256: "b".repeat(64),
+			manifestFile: "gen-1.manifest.json",
+		});
+		mixedLength.currentGeneration = 1;
+		mixedLength.headSha = "a".repeat(64);
+		writeFileSync(pointerFile, JSON.stringify(mixedLength));
+		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
 		writeFileSync(pointerFile, "{not json");
 		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
 		const bootError = await bootstrapGenerations(dir, root, {
