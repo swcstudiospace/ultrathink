@@ -267,7 +267,14 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		) as unknown;
 		// F-51: fail closed if any secret survives the joined pass.
 		const joined = JSON.stringify(parsed);
-		if (secrets.some((s) => s.length > 0 && joined.includes(s))) return REDACT_FAIL_CLOSED;
+		// F-46: also fail closed on JSON-escaped forms in the final text --
+		// re-serialisation by writeArtifact recreates escaped secrets even
+		// when the raw secret is absent from `joined`.
+		if (
+			secrets.some((s) => s.length > 0 && joined.includes(s)) ||
+			escapedSecrets.some((s) => s.length > 0 && joined.includes(s))
+		)
+			return REDACT_FAIL_CLOSED;
 		return parsed;
 	} catch {
 		// F-51: never publish the first-pass value on parse failure.
@@ -939,16 +946,7 @@ export async function createCiSuitesSession(
 				loopPromise.catch(() => undefined);
 				// F-46: track settlement so an abandoned (signal-ignoring)
 				// seam is surfaced in the verdict, not claimed as stopped.
-				let loopSettled = false;
 				let abandoned = false;
-				void loopPromise.then(
-					() => {
-						loopSettled = true;
-					},
-					() => {
-						loopSettled = true;
-					},
-				);
 				const loopArtefact = await Promise.race([
 					loopPromise,
 					new Promise<undefined>((resolve) => {
@@ -973,14 +971,20 @@ export async function createCiSuitesSession(
 					// AbortSignal must be abandoned after a short grace, not
 					// awaited indefinitely (blocks this and later rounds).
 					let grace: ReturnType<typeof setTimeout> | undefined;
-					await Promise.race([
-						loopPromise.catch(() => undefined),
-						new Promise<void>((resolve) => {
-							grace = setTimeout(resolve, 250);
+					// F-49: derive abandonment from this race's own outcome,
+					// not the separately-attached loopSettled flag whose
+					// .then may not have run yet when checked synchronously.
+					const graceOutcome = await Promise.race([
+						loopPromise.then(
+							() => "settled" as const,
+							() => "settled" as const,
+						),
+						new Promise<"timeout">((resolve) => {
+							grace = setTimeout(() => resolve("timeout"), 250);
 						}),
 					]);
 					if (grace !== undefined) clearTimeout(grace);
-					if (!loopSettled) {
+					if (graceOutcome !== "settled") {
 						abandoned = true;
 						trexLoopQuarantined = true;
 					}

@@ -48,28 +48,12 @@ import {
 	writeFileSync,
 	type Dirent,
 } from "node:fs";
-import { constants, homedir, tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
 import { redactSecrets } from "../../../redact.ts";
 
-/**
- * Bubblewrap reports a signal-killed namespace init as exit code
- * 128 + signal instead of dying by the signal itself, so the host
- * spawn sees (137, null) for a PR self-SIGKILL. Map that convention
- * back to the signal so self-kills are recorded as signals, never
- * as ordinary non-zero exits (and never as env gaps).
- */
-function signalNameFromExitCode(code: number): string | null {
-	const signo = code - 128;
-	if (signo < 1 || signo > 64) return null;
-	for (const [name, value] of Object.entries(constants.signals)) {
-		if (value === signo) return name;
-	}
-	return null;
-}
-
-export interface SandboxedRunResult {
+{}export interface SandboxedRunResult {
 	exitCode: number | null;
 	/** Terminating signal when the child was signal-killed (exitCode null); e.g. a PR self-kill SIGKILL. Never an env gap. */
 	signal?: string | null;
@@ -801,6 +785,22 @@ export function createSandboxRunner(
 			const segs = rel.split("/").filter((s) => s.length > 0 && s !== ".");
 			if (segs.length === 0 || segs.some((s) => s === "..")) continue;
 			if (!containedWritableRealpath(options.cwd, rel)) {
+				// F-45: a simply-missing/uncreatable artifact gets no bind
+				// (exact-bind-only, as in buildTrexSandboxArgs), not a full
+				// refusal; only a symlink component (drift/escape) refuses.
+				let cur = options.cwd;
+				let symlinked = false;
+				let missing = false;
+				for (const seg of segs) {
+					cur = join(cur, seg);
+					try {
+						if (lstatSync(cur).isSymbolicLink()) symlinked = true;
+					} catch {
+						missing = true;
+						break;
+					}
+				}
+				if (missing && !symlinked) continue;
 				cleanupPrecreated();
 				throw new SandboxRefusal(
 					`writable artifact "${rel}" failed pre-spawn containment revalidation (symlink/escape/drift); refusing run`,
@@ -859,7 +859,20 @@ export function createSandboxRunner(
 					);
 				for (const rawSpec of options.writablePaths ?? []) {
 					const rel = normalizeWritablePath(rawSpec).path;
-					if (rel && !containedWritableRealpath(options.cwd, rel))
+					if (!rel || containedWritableRealpath(options.cwd, rel)) continue;
+					// F-45: missing artifact => no bind only; symlink => refuse.
+					const segs2 = rel.split("/").filter((s) => s.length > 0 && s !== ".");
+					let cur2 = options.cwd;
+					let symlinked2 = false;
+					for (const seg of segs2) {
+						cur2 = join(cur2, seg);
+						try {
+							if (lstatSync(cur2).isSymbolicLink()) symlinked2 = true;
+						} catch {
+							break;
+						}
+					}
+					if (symlinked2)
 						throw new SandboxRefusal(
 							`writable artifact "${rel}" failed spawn-time revalidation; refusing run`,
 						);
@@ -949,16 +962,21 @@ export function createSandboxRunner(
 				// namespace, so this grace settle is bounded, not a leak.
 				grace = setTimeout(() => finish(null), 250);
 			};
+			const onAbort = (): void => {
+				if (settled) return;
+				aborted = true;
+				killGroup();
+			};
 			const finish = (exitCode: number | null, signal: string | null = null) => {
 				if (settled) return;
 				settled = true;
-				if (signal === null && termSignal === null && exitCode !== null && exitCode > 128) {
-					const name = signalNameFromExitCode(exitCode);
-					if (name !== null) {
-						signal = name;
-						exitCode = null;
-					}
-				}
+				// F-45: never leak the abort listener -- a later abort on a
+				// reused signal must not re-enter killGroup() for a settled run.
+				options.signal?.removeEventListener("abort", onAbort);
+				// F-50: exit codes 129-192 from process.exit(n) are ordinary
+				// exits, not signals; only a real terminating signal (close
+				// event) populates `signal`. Rewriting 137->SIGKILL would
+				// destroy exitCode fidelity.
 				removeScratch();
 				cleanupPrecreated();
 				if (grace !== undefined) clearTimeout(grace);
@@ -1020,13 +1038,6 @@ export function createSandboxRunner(
 					killGroup();
 				}
 			}, 50);
-			const onAbort = (): void => {
-				// F-28: caller abort is NOT a wall-clock timeout -- marking
-				// timedOut would mint a scored timeout error driving a
-				// fixer round. `aborted` terminates classification instead.
-				aborted = true;
-				killGroup();
-			};
 			options.signal?.addEventListener("abort", onAbort, { once: true });
 			if (options.signal?.aborted) onAbort();
 			const onData = (isStdout: boolean, chunk: Buffer): void => {
@@ -1056,6 +1067,7 @@ export function createSandboxRunner(
 					// bubblewrap missing: fail closed, never fall back to a
 					// bare host-uid spawn of PR code.
 					settled = true;
+					options.signal?.removeEventListener("abort", onAbort);
 					removeScratch();
 					// F-47: like finish()/sync-throw, drop runner placeholders.
 					cleanupPrecreated();

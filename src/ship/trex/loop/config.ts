@@ -157,7 +157,9 @@ export function dangerousInterpreterFlag(
 				}
 				if (arg === "-e" || arg === "--eval" || arg.startsWith("--eval="))
 					return arg === "-e" ? "-e" : "--eval";
-				if (/^-[A-Za-z]{2,}$/.test(arg) && arg.includes("e") && !arg.startsWith("--")) return "-e";
+				// F-48: attached form `-e<code>` (e.g. `-e2+2`) and clusters
+				// with attached values (`-le<code>`) are still inline code.
+				if (!arg.startsWith("--") && /^-[A-Za-z]*e/.test(arg)) return "-e";
 				continue;
 			}
 			break;

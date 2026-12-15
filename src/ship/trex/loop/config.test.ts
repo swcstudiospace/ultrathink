@@ -82,6 +82,9 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 		expect(dangerousInterpreterFlag("deno", ["--lock", "eval", "x"])).toBe("eval");
 		expect(dangerousInterpreterFlag("deno", ["--config", "eval", "run", "x"])).toBeUndefined();
 		expect(dangerousInterpreterFlag("bun", ["-e", "x"])).toBe("-e");
+		// F-48: attached -e<code> after a deno subcommand is inline code.
+		expect(dangerousInterpreterFlag("deno", ["run", "-e2+2"])).toBe("-e");
+		expect(dangerousInterpreterFlag("deno", ["run", "-le2+2"])).toBe("-e");
 	});
 
 	test("unknown repo resolves NOT_RUNNABLE, never a guessed command", () => {
