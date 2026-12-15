@@ -444,8 +444,18 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			const attempts: string[] = [];
 			// 2_400ms of rival pressure while the owner is busy (>5x staleMs total hold).
 			for (let elapsed = 0; elapsed < 2_400; elapsed += 100) {
+				// F-32: sync fake-clock advances to a real heartbeat landing
+				// instead of advancing blindly: wait (bounded) for lastBeat to
+				// change after each advance so a lagging real timer on a loaded
+				// runner cannot make fake time race ahead of the beat.
+				const beatBefore = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat;
 				now += 100;
 				await sleep(100);
+				for (let waited = 0; waited < 30; waited += 1) {
+					const beatNow = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat;
+					if (beatNow !== beatBefore) break;
+					await sleep(10);
+				}
 				attempts.push(
 					registerSession(
 						{

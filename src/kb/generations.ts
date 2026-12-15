@@ -37,6 +37,7 @@ import {
 	closeSync,
 	existsSync,
 	fstatSync,
+	fsyncSync,
 	mkdirSync,
 	mkdtempSync,
 	openSync,
@@ -51,7 +52,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /** One HEAD-tree entry from `git ls-tree -r`. */
 interface HeadTreeEntry {
@@ -390,9 +391,29 @@ function sha256File(path: string): string {
 }
 
 function writeJsonAtomic(path: string, value: unknown): void {
-	const tmp = `${path}.tmp-${process.pid}`;
+	// F-24: unique tmp name (no stale same-pid reuse), fsync the tmp file
+	// before rename and the directory after, so a crash/power loss cannot
+	// leave a zero-length manifest/pointer behind the rename.
+	const tmp = `${path}.tmp-${process.pid}-${randomUUID()}`;
 	writeFileSync(tmp, `${JSON.stringify(value, null, "\t")}\n`);
+	let fd = openSync(tmp, "r");
+	try {
+		fsyncSync(fd);
+	} finally {
+		closeSync(fd);
+	}
 	renameSync(tmp, path);
+	try {
+		fd = openSync(dirname(resolve(path)), "r");
+		try {
+			fsyncSync(fd);
+		} finally {
+			closeSync(fd);
+		}
+	} catch {
+		// Directory fsync unsupported on this platform: file fsync above
+		// still bounds the loss window; rename already landed.
+	}
 }
 
 const HEX40 = /^[0-9a-fA-F]{40}$/;
@@ -601,6 +622,16 @@ function sanitizedGitConfig(commonDir: string): string {
 			const key = (kv[1] as string).toLowerCase();
 			const value = kv[2] ?? "true";
 			if (section === "core" && coreAllowed.has(key)) kept.core?.push(`\t${key} = ${value}`);
+			// F-26: copy repo core.autocrlf/core.eol only as validated enums
+			// so a CRLF worktree clean under the repo's own EOL settings is
+			// not falsely reported modified by the LF-pinned sanitized
+			// status; enum scalars cannot execute driver commands.
+			else if (
+				section === "core" &&
+				((key === "autocrlf" && /^(true|false|input)$/i.test(value)) ||
+					(key === "eol" && /^(lf|crlf|native)$/i.test(value)))
+			)
+				kept.core?.push(`\t${key} = ${value.toLowerCase()}`);
 			else if (section === "extensions" && (key === "objectformat" || key === "refstorage"))
 				kept.extensions?.push(`\t${key} = ${value}`);
 		}
@@ -611,7 +642,10 @@ function sanitizedGitConfig(commonDir: string): string {
 	if (!core.some((l) => l.startsWith("\trepositoryformatversion")))
 		core.push("\trepositoryformatversion = 0");
 	if (!core.some((l) => l.startsWith("\tbare"))) core.push("\tbare = false");
-	core.push("\tautocrlf = false", "\teol = lf");
+	// F-26: defaults only when the repo config did not supply a validated
+	// autocrlf/eol above (kept copies win, matching real-git status).
+	if (!core.some((l) => l.startsWith("\tautocrlf"))) core.push("\tautocrlf = false");
+	if (!core.some((l) => l.startsWith("\teol"))) core.push("\teol = lf");
 	const ext = kept.extensions ?? [];
 	return `[core]\n${core.join("\n")}\n${ext.length ? `[extensions]\n${ext.join("\n")}\n` : ""}`;
 }
@@ -903,7 +937,10 @@ function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
 		if (meta[0] !== "160000" || meta[2] === undefined) continue;
 		const expected = (meta[2] as string).toLowerCase();
 		const subPath = tab >= 0 ? record.slice(tab + 1) : "";
-		const subAbs = join(resolve(repoRoot), ...subPath.split("/"));
+		// F-27: git reports POSIX paths on every platform; split on `/`
+		// (and `\` only where that is the separator, i.e. Windows, where a
+		// backslash can never be a filename character).
+		const subAbs = join(resolve(repoRoot), ...subPath.split(sep === "\\" ? /[\\/]/ : "/"));
 		if (!existsSync(join(subAbs, ".git"))) {
 			// Uninitialized submodule: skip regardless of placeholder
 			// contents (missing/empty dir, stale `.gitkeep`, leftovers).
@@ -1036,11 +1073,13 @@ function assertCheckoutAtHead(repoRoot: string, headSha: string): void {
 			`repoRoot ${repoRoot} is not a clean git checkout; cannot verify working tree`,
 		);
 	}
-	assertSubmodulesAtHead(repoRoot, headSha);
+	// F-27: report a dirty top-level tree before recursing into submodule
+	// status checks (each spawns its own fake-git-dir status).
 	if (status.trim() !== "")
 		throw new GenerationError(
 			`repoRoot ${repoRoot} has a dirty working tree; commit or stash changes before applying`,
 		);
+	assertSubmodulesAtHead(repoRoot, headSha);
 }
 
 /** Checkpoints the WAL into the main DB file, failing when the checkpoint is busy. */
@@ -1229,7 +1268,13 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 	for (const [p, entry] of tree) {
 		if (entry.mode !== "120000") continue;
 		const resolved = resolveCanonical(p, new Set());
-		if (resolved !== p) out.set(p, resolved);
+		// F-23: skip dangling resolutions (lexical target absent from the
+		// tree and not a prefix dir of any entry): walkRepoSource never
+		// produces them, so recording them only inflates effective sets
+		// with phantom D entries on every apply touching that name.
+		const targetPresent =
+			tree.has(resolved) || [...tree.keys()].some((k) => k.startsWith(`${resolved}/`));
+		if (resolved !== p && targetPresent) out.set(p, resolved);
 	}
 	return out;
 }
@@ -1260,7 +1305,18 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		!path.includes("\r") &&
 		path
 			.split("/")
-			.every((seg) => seg !== "" && seg !== "." && seg !== ".." && !/^[A-Za-z]:$/.test(seg));
+			.every(
+				(seg) =>
+					seg !== "" &&
+					seg !== "." &&
+					seg !== ".." &&
+					// F-21: segment ending in '.'/' ' (incl. "..." / "dir ") is
+					// normalised away by Windows git/filesystems, so the same
+					// logical path could be recorded under two spellings.
+					!seg.endsWith(".") &&
+					!seg.endsWith(" ") &&
+					!/^[A-Za-z]:$/.test(seg),
+			);
 	const targets = new Set<string>();
 	const sources = new Set<string>();
 	for (const entry of changedSet) {
@@ -1346,9 +1402,20 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 			const orphan = /^generations\.lock\.(?:reclaim|release)-(\d+)-/.exec(name);
 			if (orphan === null) continue;
 			const owner = Number(orphan[1]);
-			// Never sweep same-pid orphans: a concurrent same-process call
-			// may own that reclaim/release claim (shared pid).
-			if (owner === pid || isAlive(owner)) continue;
+			if (isAlive(owner) && owner !== pid) continue;
+			// F-25: same-pid orphans from a crashed sibling async call must
+			// not accumulate forever, but a concurrent same-process call may
+			// own an in-flight claim (shared pid): sweep same-pid orphans
+			// only past the empty-lock stale age, never fresh ones.
+			if (owner === pid) {
+				let age = 0;
+				try {
+					age = Date.now() - statSync(join(resolve(dir), name)).mtimeMs;
+				} catch {
+					continue;
+				}
+				if (age <= EMPTY_LOCK_STALE_MS) continue;
+			}
 			rmSync(join(resolve(dir), name), { recursive: true, force: true });
 		}
 	} catch {
@@ -1935,10 +2002,11 @@ export async function applyGeneration(
 				if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
 					effectiveEarlyPaths.add(link);
 		} catch (error) {
-			// F-21: a GenerationError (e.g. ls-tree failure in makeHeadPin or
-			// symlinkTargetMap) is a real git failure, not "not oversize";
-			// fail closed here instead of hiding it behind the estimate.
-			if (error instanceof GenerationError) throw error;
+			// F-21/F-22: any failure here (git GenerationError or a transient
+			// fs error from walkRepoSource/symlink expansion) is not "not
+			// oversize": rethrow instead of degrading the oversize gate to
+			// changedSet+indexedPaths and undercounting symlink dependents.
+			throw error;
 		}
 		const effectiveChangedCount = effectiveEarlyPaths.size;
 		const escalate =

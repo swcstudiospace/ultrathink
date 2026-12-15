@@ -1333,7 +1333,7 @@ PRAGMA user_version = 1;
 		}
 	});
 
-	test("F-18: version>=1 missing-paths probe runs only behind explicit repair", () => {
+	test("F-18/F-19: version>=1 missing-paths probe repairs a partial kb_files on normal open", () => {
 		const db = new Database(":memory:");
 		try {
 			db.exec(`
@@ -1347,9 +1347,10 @@ INSERT INTO kb_files VALUES ('src/a.ts', '', 1, '');
 PRAGMA user_version = 1;
 `);
 			migrateIndexDb(db);
+			// F-19: partial kb_files is repaired on normal open, no repair flag needed.
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
-			).toEqual([{ path: "src/a.ts" }]);
+			).toEqual([{ path: "src/a.ts" }, { path: "src/b.ts" }]);
 			migrateIndexDb(db, { repair: true });
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),

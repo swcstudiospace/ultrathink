@@ -159,6 +159,10 @@ function parseArgs(argv: string[]): ParseOutcome {
 				if (token.includes("=")) {
 					const name = token.slice(0, token.indexOf("="));
 					const value = token.slice(token.indexOf("=") + 1);
+					// F-29: `=value` form of a boolean gen-inapplicable flag gets
+					// the same message as the bare form, not "unknown argument".
+					if (name === "--daemon-notify")
+						return { ok: false, error: "--daemon-notify only applies to sync" };
 					if (!(name in VALUE_FLAGS)) return { ok: false, error: `unknown argument ${name}` };
 					if (!genValueFlags.includes(name))
 						return { ok: false, error: `${name} does not apply to \`gen\`` };
@@ -202,6 +206,8 @@ function parseArgs(argv: string[]): ParseOutcome {
 		if (eqForm !== null) {
 			const name = `--${eqForm[1] as string}`;
 			const value = eqForm[2] as string;
+			if (name === "--daemon-notify" && args.command === "gen")
+				return { ok: false, error: "--daemon-notify only applies to sync" };
 			if (!(name in VALUE_FLAGS)) return { ok: false, error: `unknown argument ${name}` };
 			if (value === "" || value.startsWith("--"))
 				return { ok: false, error: `${name} needs a value` };
@@ -398,6 +404,13 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		if (v) text = text.split(v).join("***");
 	}
 	text = text
+		// F-30: quoted values may contain spaces (JSON bodies echoing
+		// `"api_key": "secret with space"`): scrub to the closing quote
+		// first so no tail of a spaced secret survives in the error line.
+		.replace(
+			/(\b(?:Authorization|x-api-key|api-key|apikey|api_key|api[_-]?key|access[_-]?token|auth[_-]?token)["']?\s*[:=]\s*)(["'])[^"']*?\2/gi,
+			"$1***",
+		)
 		.replace(/(\bBearer\s+["']?)[^\s"']+/gi, "$1***")
 		.replace(/(\bAuthorization["']?\s*[:=]\s*["']?(?:Bearer\s+["']?)?)[^\s,;"']+/gi, "$1***")
 		.replace(/(\b(?:x-api-key|api-key|apikey|api_key)["']?\s*[:=]\s*["']?)[^\s,;"']+/gi, "$1***")

@@ -671,7 +671,19 @@ export function walkRepoSource(
 		}
 	};
 	visit(abs, [], true);
-	const deduped = [...new Map(out.map((f) => [f.path, f])).values()];
+	// F-18: explicit last-wins dedup (the canonical re-walk after an
+	// alias-first visit pushes its entries last, so they win); when a
+	// duplicate disagrees on bytes, refresh from a contained stat of the
+	// canonical path instead of keeping potentially stale alias bytes.
+	const byPath = new Map<string, WalkedFile>();
+	for (const f of out) {
+		const prev = byPath.get(f.path);
+		if (prev !== undefined && prev.bytes !== f.bytes) {
+			const fresh = statContainedRepoFileSize(abs, f.path);
+			byPath.set(f.path, fresh !== null && fresh <= maxFileBytes ? { path: f.path, bytes: fresh } : f);
+		} else byPath.set(f.path, f);
+	}
+	const deduped = [...byPath.values()];
 	deduped.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 	return deduped;
 }
@@ -802,10 +814,13 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 		// or empty while chunks remain: backfill inserts the missing paths.
 		// Never scan all chunks on every open (see legacy comment below):
 		// by default only a missing table or an empty kb_files with chunks
-		// present (O(1) EXISTS probes) triggers backfill. The full
-		// missing-paths probe runs only behind the explicit repair flag.
+		// present (O(1) EXISTS probes) triggers backfill. F-19: a partial
+		// (non-empty but truncated) kb_files also repairs on normal open:
+		// the LIMIT 1 missing-paths probe stops at the first missing path,
+		// so a healthy DB pays one scan while a partial one is healed
+		// instead of silently undercounting on every open.
 		let needsBackfill = kbFilesExisted === 0;
-		if (!needsBackfill && opts?.repair === true && chunksExisted > 0) {
+		if (!needsBackfill && chunksExisted > 0) {
 			const missing =
 				db
 					.query<{ n: number }, []>(
@@ -1341,7 +1356,16 @@ export async function buildUnifiedIndex(
 						// Contained stat only: an unchecked join would follow a
 						// swapped symlink out-of-tree and misclassify by its size.
 						const probeSize = statContainedRepoFileSize(repoRoot, file.path);
-						const probeBytes = probeSize ?? file.bytes;
+						// F-16: no contained stat means the size cannot be proven
+						// (swapped symlink/race also makes the read null): refuse
+						// instead of falling back to stale walk bytes and silently
+						// skipping an unpinned build. A readable-but-oversize file
+						// still stats fine above; O_NOFOLLOW-less platforms stat ok too.
+						if (probeSize === null)
+							throw new Error(
+								`file ${file.path} could not be read or sized for indexing; refusing to silently skip it (unprovable size vs maxFileBytes=${budgets.maxFileBytes})`,
+							);
+						const probeBytes = probeSize;
 						if (probeBytes > budgets.maxFileBytes)
 							throw new OverBudgetError(
 								"file-too-large",
@@ -1472,7 +1496,23 @@ export async function buildUnifiedIndex(
 				// and restored before a later clean-tree assert); other
 				// builds re-read after the embeds as before.
 				for (const [path, hashes] of fileHashByPath) {
-					if (remoteByPath.has(path)) continue;
+					// F-17/F-28: a remote doc whose path also exists at HEAD
+					// (remote wins on local collision) must be verified against
+					// the HEAD blob, not skipped unverified; remote-only paths
+					// (no HEAD blob) keep prior behaviour.
+					if (remoteByPath.has(path)) {
+						if (deps.pinnedHeadText !== undefined) {
+							const expectedRemote = deps.pinnedHeadText(path);
+							if (
+								expectedRemote !== null &&
+								contentHashOf(normalizeLineEndings(expectedRemote)) !== hashes.pinnedHash
+							)
+								throw new Error(
+									`remote file ${path} content does not match its HEAD blob; refusing to stamp it under the build head`,
+								);
+						}
+						continue;
+					}
 					if (deps.pinnedHeadText !== undefined) {
 						const expected = deps.pinnedHeadText(path);
 						if (
@@ -1526,6 +1566,11 @@ export async function buildUnifiedIndex(
 					reusedChunks,
 					embeddedChunks,
 				};
+				// F-20: normalise before any stamping: a 40-hex buildSha is
+				// lowercased here so the gate/stamps below (and generations'
+				// lowercase headSha comparisons) never see an uppercase form,
+				// whatever path produced state.buildSha.
+				if (/^[0-9a-fA-F]{40}$/.test(state.buildSha)) state.buildSha = state.buildSha.toLowerCase();
 				const insertMeta = db.query(`INSERT INTO meta (key, value) VALUES (?, ?)`);
 				for (const [key, value] of Object.entries({
 					buildSha: state.buildSha,
