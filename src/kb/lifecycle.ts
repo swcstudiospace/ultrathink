@@ -879,6 +879,7 @@ export async function syncAllKb(deps: SyncAllKbDeps) {
 				repo: entry.repo,
 				error: error instanceof Error ? error.message : String(error),
 			});
+			continue;
 		}
 	}
 	if (successes.length === 0) {

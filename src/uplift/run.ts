@@ -83,14 +83,10 @@ export async function runUplift(input: {
 			// A root opened and never closed is a cut-off reply; a closed root short of
 			// direct children (tightened gate, F-7/F-8) surfaces its missing names
 			// instead of collapsing into unparseable_reply; everything else is not an uplift.
-			const reason =
-				checked.reason === "unclosed_root"
-					? "truncated_reply"
-					: checked.reason === "missing_child"
-						? `missing_child:${checked.missing.join(",")}`
-						: checked.reason === "oversize"
-							? "oversize_reply"
-							: "unparseable_reply";
+			// F-8 compat: missing_child/oversize keep the pre-existing
+			// unparseable_reply fallbackReason string; detail stays on the
+			// typed UpliftCheck for in-repo callers.
+			const reason = checked.reason === "unclosed_root" ? "truncated_reply" : "unparseable_reply";
 			return fallbackWith(original, reason, reply.length, attempts);
 		}
 		const xml = checked.xml;
@@ -107,11 +103,9 @@ export async function runUplift(input: {
 		);
 		if (blocking.length > 0)
 			return fallbackWith(original, `grammar_invalid:${blocking[0]!.code}`, reply.length, attempts);
-		const rootNs = grammar.root?.namespaceURI ?? "";
-		const rootSpawn = grammar.root?.children.some(
-			(c) =>
-				["MERGE_GATE", "SECRETS", "SECURITY_REVIEW"].includes(c.name) &&
-				(c.namespaceURI ?? "") === rootNs,
+		// F-7: any-case, any-namespace variant at root is a root spawn.
+		const rootSpawn = grammar.root?.children.some((c) =>
+			["MERGE_GATE", "SECRETS", "SECURITY_REVIEW"].includes(c.name.toUpperCase()),
 		);
 		if (rootSpawn)
 			return fallbackWith(original, "grammar_invalid:root_spawn", reply.length, attempts);

@@ -93,7 +93,7 @@ export const TAG_REGISTRY: readonly RegistryEntry[] = [
 		true,
 		"A surface's combined risk treatment; root only for spec-wide risk.",
 	),
-	e("SECURITY_REVIEW", "risk", true, "Security review scope; root only for spec-wide risk."),
+	e("SECURITY_REVIEW", "risk", false, "Security review scope; nests under the surface at risk, never at root (spec-wide text goes in CONSTRAINTS)."),
 	e("HARDENING", "risk", true, "Hardening scope; root only for spec-wide risk."),
 	e(
 		"GRACEFUL_DEGRADATION",
@@ -104,8 +104,8 @@ export const TAG_REGISTRY: readonly RegistryEntry[] = [
 	e(
 		"SECRETS",
 		"risk",
-		true,
-		"Credential handling; env var names / paths only, never values; root only for spec-wide risk.",
+		false,
+		"Credential handling; env var names / paths only, never values; nests under the surface at risk, never at root.",
 	),
 	e("KNOWN_INGESTION_DEFECTS", "risk", false, "Risk content named by its domain (union example)."),
 	e("HARD_GATES", "decision", true, "Spec-wide gates governing the whole spec."),
@@ -120,7 +120,7 @@ export const TAG_REGISTRY: readonly RegistryEntry[] = [
 	e("HOSTING_DECISION", "decision", false, "Hosting choice grouping section (union example)."),
 	e("HITL", "decision", true, "Decisions explicitly deferred to the operator."),
 	e("HITL_DECISIONS_TO_SURFACE", "decision", true, "HITL decisions listed for the operator."),
-	e("MERGE_GATE", "decision", true, "Spec-wide merge gate (§3.6)."),
+	e("MERGE_GATE", "decision", false, "Merge gate (§3.6); nests under the surface it governs, never at root (spec-wide text goes in CONSTRAINTS)."),
 	e("MERGE_POLICY", "decision", true, "Spec-wide merge policy."),
 	e("EVALUATION_RULE", "decision", true, "Spec-wide evaluation rule."),
 	e("ADMISSION_DISCIPLINE", "decision", false, "Admission rules for a surface (union example)."),

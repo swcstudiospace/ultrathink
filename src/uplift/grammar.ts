@@ -1626,6 +1626,10 @@ function isSurfaceLikeTag(tag: string): boolean {
 /** Tags that are subsection vocabulary and therefore orphans when found at the root (§7.3). */
 function isOrphanAtRoot(node: SpecNode): boolean {
 	if (node.parent === null || node.parent.parent !== null) return false;
+	// F-6/F-7: MERGE_GATE/SECRETS/SECURITY_REVIEW are root:false in every
+	// namespace and case - a foreign-namespace or lowercase variant at root
+	// is an orphan spawn, matching the live gate in run.ts.
+	if (["MERGE_GATE", "SECRETS", "SECURITY_REVIEW"].includes(node.name.toUpperCase())) return true;
 	// F-7: orphan/core classification is by expanded name. A foreign-namespace
 	// element is not grammar vocabulary at root, and a foreign-namespace
 	// same-local core tag does not occupy the core slot (see skeleton check).

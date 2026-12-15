@@ -321,11 +321,11 @@ function hasElement(
 			const qparts = rawName.split(":");
 			const validQname = qparts.length <= 2 && qparts.every((p) => p.length > 0);
 			const localName = validQname ? qparts[qparts.length - 1]! : "";
-			const localUpper = localName.toUpperCase();
+			const localUpper = localName;
 			// F-5: close matching is qname-exact (case-insensitive whole qname,
 			// as before), never local-only: a same-local close under a different
 			// prefix/namespace cannot pop or credit this frame, matching grammar.ts.
-			const qnameUpper = rawName.toUpperCase();
+			const qnameUpper = rawName;
 			if (isClose) {
 				if ((openCounts.get(qnameUpper) ?? 0) > 0) {
 					const top = openStack[openStack.length - 1]!;

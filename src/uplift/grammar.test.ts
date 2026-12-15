@@ -103,11 +103,10 @@ const CHANGE_SPEC = canonical(
 const PROGRAMME_SPEC = canonical(
 	"BUILD_PROMPT",
 	CORE +
-		"<MERGE_GATE>merge only at review 5/5 and green CI</MERGE_GATE>" +
 		'<UPLIFT_SERVICE><STATES><STATE name="IDLE" /><STATE name="PLANNED" /></STATES>' +
 		'<TRANSITIONS><TRANSITION from="IDLE" to="PLANNED"><GUARD>all waves answered</GUARD></TRANSITION></TRANSITIONS></UPLIFT_SERVICE>' +
 		"<KNOWLEDGE_INDEX><CORPUS_TO_KNOWLEDGE_INDEX_FLOW><SOURCE>corpus</SOURCE><DESTINATION>knowledge index</DESTINATION></CORPUS_TO_KNOWLEDGE_INDEX_FLOW></KNOWLEDGE_INDEX>" +
-		"<REVIEW_DASHBOARD><REVIEW_QUEUE_WORKFLOW>review, score, merge</REVIEW_QUEUE_WORKFLOW></REVIEW_DASHBOARD>",
+		"<REVIEW_DASHBOARD><REVIEW_QUEUE_WORKFLOW>review, score, merge</REVIEW_QUEUE_WORKFLOW><MERGE_GATE>merge only at review 5/5 and green CI</MERGE_GATE></REVIEW_DASHBOARD>",
 	"programme: uplift, indexing and review dashboard",
 );
 
@@ -154,7 +153,7 @@ describe("property-based acceptance per request type (GRAMMAR §8.1)", () => {
 			["UPLIFT_SERVICE", "KNOWLEDGE_INDEX", "REVIEW_DASHBOARD"].includes(c.name),
 		);
 		expect(surfaces.length).toBe(3); // P-P1
-		expect(root.children.map((c) => c.name)).toContain("MERGE_GATE"); // P-P2 at root
+		expect(findAll(root, "MERGE_GATE")[0]?.parent?.name).toBe("REVIEW_DASHBOARD"); // P-P2 nested under its surface (never root)
 		const states = findAll(root, "STATE");
 		expect(states.length).toBe(2); // P-P3: states are attribute values, not tags
 		expect(states.map((s) => s.attrs.name)).toEqual(["IDLE", "PLANNED"]);
