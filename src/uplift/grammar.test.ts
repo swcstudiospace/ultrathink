@@ -280,6 +280,14 @@ describe("validator mechanics", () => {
 		expect(codes).toContain("grammar_extension_proposed");
 	});
 
+	test("F-4: specMaxDepth for unparseable input stays within 0..4", () => {
+		// Unclosed deep nesting: tolerant tree is depth 7, but input is malformed.
+		expect(specMaxDepth("<BUILD_PROMPT><A><B><C><D><E><F>")).toBe(4);
+		// Shallow unparseable input keeps its (in-range) depth.
+		expect(specMaxDepth("<BUILD_PROMPT><A>")).toBe(2);
+		expect(specMaxDepth("no xml")).toBe(0);
+	});
+
 	test("exported grammar surface: core slots, depth cap, registry shape", () => {
 		expect(MAX_DEPTH).toBe(4);
 		expect(GRAMMAR_CORE_CHILDREN.length).toBe(9);

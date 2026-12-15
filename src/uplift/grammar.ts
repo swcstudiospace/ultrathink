@@ -2373,12 +2373,15 @@ export function specTags(xml: string): string[] {
 
 /** Maximum section nesting depth of a canonical record, root = 1 (§5 W3; FSM leaves exempt, as in the validator). */
 export function specMaxDepth(xml: string): number {
-	const { root } = parseSpec(xml);
+	const { root, failures } = parseSpec(xml);
 	if (!root) return 0;
 	let max = 0;
 	walk(root, (n) => {
 		if (isDepthExempt(n)) return;
 		if (n.depth > max) max = n.depth;
 	});
-	return max;
+	// F-4: unparseable input has no valid depth; clamp the tolerant tree's
+	// depth to the 0..MAX_DEPTH range. Well-formed deep records keep their
+	// true depth (> MAX_DEPTH) for the validator's depth_exceeded diagnostic.
+	return failures.length > 0 ? Math.min(max, MAX_DEPTH) : max;
 }
