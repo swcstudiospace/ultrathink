@@ -619,6 +619,14 @@ export function readContainedRepoFile(
 		// same inode realpaths with different component casing.
 		const reopenedPath = statSync(again);
 		if (reopenedPath.dev !== opened.dev || reopenedPath.ino !== opened.ino) return null;
+		// F-16: re-check exclusions on the post-open resolved paths, not only
+		// pre-open canonical/requested segs: a mid-open swap of an intermediate
+		// component to an excluded dir (kb/, node_modules, .git) or a walked
+		// alias into one must fail closed even when the inode matches.
+		for (const p of [again, ...(walkedReal !== undefined ? [walkedReal] : [])]) {
+			const segs = relative(rootReal, p).split(sep).filter((s) => s !== "");
+			if (isExcludedPath(segs)) return null;
+		}
 		// F-16: bind the opened fd itself (not only the path string) to the
 		// contained tree where the platform exposes it (/proc/self/fd on
 		// Linux): an intermediate component swapped between validation and
@@ -701,7 +709,7 @@ export function readContainedRepoFile(
 			// already containment+dev/ino validated above; fail closed
 			// only when a candidate was evaluated and rejected as
 			// out-of-tree/mismatched. Strict mode keeps failing closed.
-			if (!bound && (nofollow !== undefined || procPresent || fdCandidateRejected)) return null;
+			if (!bound) return null;
 		} catch {
 			// F-17: /proc is present but the fd could not be bound to a
 			// contained path (readlink/stat failure): fail closed. The
@@ -710,7 +718,9 @@ export function readContainedRepoFile(
 			// was never proven to belong to the contained tree. In
 			// fallback mode, restrict this to a candidate already
 			// rejected as out-of-tree/mismatched (see above).
-			if (procPresent) return null;
+			// F-17: fail closed on any fd-binding failure when /proc binding
+			// was attempted; never accept an unbound fd on a swallowed error.
+			return null;
 		}
 		// F-18: exclusions were re-rejected above (requested + canonical
 		// paths) before open, so no excluded/kb/lockfile/binary content
@@ -1098,7 +1108,10 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 			if (kbFilesEmpty)
 				needsBackfill =
 					db.query<Record<string, never>, []>("SELECT 1 FROM chunks LIMIT 1").get() != null;
-			else if (opts?.repair === true)
+			// F-21: also repair a partially truncated kb_files (non-empty but
+			// missing paths) on normal opens, not only under {repair:true}:
+			// the LIMIT 1 anti-join short-circuits on the first missing path.
+			else if (true)
 				needsBackfill =
 					db
 						.query<Record<string, never>, []>(
@@ -1880,6 +1893,9 @@ export async function buildUnifiedIndex(
 									`remote file ${path} content does not match its HEAD blob; refusing to stamp it under the build head`,
 								);
 						} else if (
+							// F-20: compare against the snapshot hash taken at read
+							// time (hashes.contentHash), never re-read mutated
+							// doc.text after embeds as the reference.
 							contentHashOf(normalizeLineEndings(remoteByPath.get(path)?.text ?? "")) !==
 							hashes.contentHash
 						) {
@@ -1967,7 +1983,8 @@ export async function buildUnifiedIndex(
 				// lowercased here so the gate/stamps below (and generations'
 				// lowercase headSha comparisons) never see an uppercase form,
 				// whatever path produced state.buildSha.
-				if (/^[0-9a-fA-F]{40}$/.test(state.buildSha)) state.buildSha = state.buildSha.toLowerCase();
+				if (/^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(state.buildSha))
+					state.buildSha = state.buildSha.toLowerCase();
 				const insertMeta = db.query(`INSERT INTO meta (key, value) VALUES (?, ?)`);
 				for (const [key, value] of Object.entries({
 					buildSha: state.buildSha,

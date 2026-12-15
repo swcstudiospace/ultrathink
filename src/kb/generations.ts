@@ -214,6 +214,9 @@ function gitCatFileBatch(repoRoot: string, oids: string[]): Map<string, string |
 			out.set(chunk[0] as string, null);
 			continue;
 		}
+		// F-22: discard partial entries from the desynced chunk before the
+		// per-oid retry overwrites them.
+		for (const oid of chunk) out.delete(oid);
 		for (const oid of chunk) if (!fetchChunk([oid])) out.set(oid, null);
 	}
 	for (const oid of distinct) if (!out.has(oid)) out.set(oid, null);
@@ -275,6 +278,8 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		while (blobCache.size > BLOB_CACHE_MAX_ENTRIES || blobCacheChars > BLOB_CACHE_MAX_CHARS) {
 			if (blobCache.size === 0) break;
 			const oldest = blobCache.keys().next().value as string;
+			// F-22: never evict the just-inserted entry itself.
+			if (oldest === key) break;
 			const evicted = blobCache.get(oldest);
 			blobCache.delete(oldest);
 			if (evicted !== null && evicted !== undefined) blobCacheChars -= evicted.length;
@@ -706,6 +711,9 @@ function writeJsonAtomic(path: string, value: unknown): void {
 const HEX40 = /^[0-9a-fA-F]{40}$/;
 /** Pointer-file SHAs must already be lowercase (F-17): mixed-case is malformed, never normalised. */
 const HEX40_LOWER = /^[0-9a-f]{40}$/;
+/** F-23: sha256-object-format repos carry 64-hex SHAs; pointer/head validation must accept both lengths. */
+const HEX_LOWER = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const HEX_ANY = /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /**
@@ -747,7 +755,7 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 		!Number.isInteger(parsed.currentGeneration) ||
 		parsed.currentGeneration < 0 ||
 		typeof parsed.headSha !== "string" ||
-		!HEX40_LOWER.test(parsed.headSha) ||
+		!HEX_LOWER.test(parsed.headSha) ||
 		!Array.isArray(parsed.generations) ||
 		parsed.generations.length === 0
 	) {
@@ -763,7 +771,7 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 			entry.generation < 0 ||
 			entry.generation <= previous ||
 			typeof entry.headSha !== "string" ||
-			!HEX40_LOWER.test(entry.headSha) ||
+			!HEX_LOWER.test(entry.headSha) ||
 			typeof entry.sha256 !== "string" ||
 			!SHA256_HEX.test(entry.sha256) ||
 			entry.bundleFile !== bundleFileName(entry.generation) ||
@@ -1244,10 +1252,11 @@ function gitStatusPorcelain(repoRoot: string): string {
 						return t >= 0 && keep.has(l.slice(t + 1));
 					});
 					if (records.length > 0)
+						// F-26: pass a Buffer so NUL-terminated -z records are
+						// never truncated by a string-encoding boundary.
 						execFileSync("git", ["--git-dir", statusGitDir, "update-index", "-z", "--index-info"], {
-							encoding: "utf8",
 							env: statusEnv,
-							input: `${records.join("\0")}\0`,
+							input: Buffer.from(`${records.join("\0")}\0`, "utf8"),
 							maxBuffer: GIT_MAX_BUFFER,
 						});
 				}
@@ -1291,7 +1300,7 @@ function gitStatusPorcelain(repoRoot: string): string {
 function gitHeadSha(repoRoot: string): string {
 	try {
 		const sha = gitOut(repoRoot, ["rev-parse", "HEAD"]).trim();
-		return HEX40.test(sha) ? sha.toLowerCase() : "";
+		return HEX_ANY.test(sha) ? sha.toLowerCase() : "";
 	} catch {
 		return "";
 	}
@@ -1301,18 +1310,18 @@ function gitHeadSha(repoRoot: string): string {
 function normalizeShaArg(repoRoot: string, sha: string): string {
 	// F-20: verify commit-ness even for full-length SHAs: a 40-hex tree/blob/tag
 	// would otherwise pass as head/base and fail later as a checkout mismatch.
-	if (HEX40.test(sha)) {
+	if (HEX_ANY.test(sha)) {
 		try {
 			const full = gitOut(repoRoot, ["rev-parse", "--verify", `${sha}^{commit}`]).trim();
-			return HEX40.test(full) ? full.toLowerCase() : "";
+			return HEX_ANY.test(full) ? full.toLowerCase() : "";
 		} catch {
 			return "";
 		}
 	}
-	if (/^[0-9a-fA-F]{4,39}$/.test(sha)) {
+	if (/^[0-9a-fA-F]{4,63}$/.test(sha)) {
 		try {
 			const full = gitOut(repoRoot, ["rev-parse", "--verify", `${sha}^{commit}`]).trim();
-			return HEX40.test(full) ? full.toLowerCase() : "";
+			return HEX_ANY.test(full) ? full.toLowerCase() : "";
 		} catch {
 			return "";
 		}
@@ -1407,7 +1416,7 @@ function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
 				`submodule ${subPath} in ${repoRoot} is present but cannot be verified (rev-parse --show-toplevel failed), not ${expected} recorded at headSha ${headSha}; initialise/update the submodule before applying`,
 			);
 		}
-		if (actual === "" || !HEX40.test(actual))
+		if (actual === "" || !HEX_ANY.test(actual))
 			throw new GenerationError(
 				`submodule ${subPath} in ${repoRoot} is present but its HEAD cannot be resolved, not ${expected} recorded at headSha ${headSha}; initialise/update the submodule before applying`,
 			);
@@ -1761,7 +1770,9 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		typeof path === "string" &&
 		path !== "" &&
 		!isAbsolute(path) &&
-		!/^[A-Za-z]:/.test(path) &&
+		// F-24: on POSIX a leading `C:` segment / backslash is a legitimate
+		// filename the full walker indexes; only reject on Windows (sep=\).
+		!(sep === "\\" && /^[A-Za-z]:/.test(path)) &&
 		// F-16/F-18: TAB/LF/CR are legitimate POSIX filename bytes:
 		// deriveChangedSet (-z), walkRepoSource, the HEAD pin, JSON
 		// manifests and SQLite all carry them intact, and a full bootstrap
@@ -1779,7 +1790,9 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		// LF-named file bootstrap fine but forever refuse incremental
 		// apply when that file changed, diverging full vs incremental.
 		!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(path) &&
-		!path.includes("\\") &&
+		// F-24: backslash is a legitimate POSIX filename char (full build
+		// indexes it); reject as separator traversal only on Windows.
+		!(sep === "\\" && path.includes("\\")) &&
 		path.split("/").every(
 			(seg) =>
 				seg !== "" &&
@@ -1788,7 +1801,7 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 				// F-26: trailing '.'/' ' segments ("file.", "dir /x", "...")
 				// are legitimate POSIX names the full builder indexes; do
 				// not reject them here or incremental/full builds diverge.
-				!/^[A-Za-z]:$/.test(seg),
+				!(sep === "\\" && /^[A-Za-z]:$/.test(seg)),
 		);
 	const targets = new Set<string>();
 	const sources = new Set<string>();
@@ -1883,7 +1896,9 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 	// Sweep reclaim/release orphans left by a crashed contender (its pid is
 	// in the dir name); a live owner's in-flight claim/release is untouched.
 	try {
-		for (const name of readdirSync(resolve(dir))) {
+		// F-25: sweep in the canonical dir (same root as lockPath), not a
+		// symlinked spelling, or orphans under the canonical name leak.
+		for (const name of readdirSync(dirCanon)) {
 			const orphan = /^generations\.lock\.(?:reclaim|release)-(\d+)-/.exec(name);
 			if (orphan === null) continue;
 			const owner = Number(orphan[1]);
@@ -1903,13 +1918,13 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				// be a concurrent same-process claim, so keep it.
 				let fresh = true;
 				try {
-					fresh = Date.now() - statSync(join(resolve(dir), name)).mtimeMs <= EMPTY_LOCK_STALE_MS;
+					fresh = Date.now() - statSync(join(dirCanon, name)).mtimeMs <= EMPTY_LOCK_STALE_MS;
 				} catch {
 					fresh = true;
 				}
 				if (fresh) continue;
 			}
-			rmSync(join(resolve(dir), name), { recursive: true, force: true });
+			rmSync(join(dirCanon, name), { recursive: true, force: true });
 		}
 	} catch {
 		// Best-effort sweep; the reclaim path below still works without it.
@@ -2396,6 +2411,10 @@ export async function bootstrapGenerations(
 		assertCheckoutAtHead(root, bootstrapHead);
 		mkdirSync(generationsDir(dir), { recursive: true });
 		const bundlePath = join(generationsDir(dir), bundleFileName(0));
+		// F-21: drop any orphan gen-0 bundle left by a crashed bootstrap
+		// (written before recordGeneration) so the retry builds fresh.
+		for (const suffix of ["", "-wal", "-shm", "-journal", ".state.json"])
+			rmSync(`${bundlePath}${suffix}`, { force: true });
 		const bootstrapPin = makeHeadPin(root, bootstrapHead);
 		const result = await buildUnifiedIndex({
 			repoRoot: root,

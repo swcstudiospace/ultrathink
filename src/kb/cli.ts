@@ -173,6 +173,11 @@ function parseArgs(argv: string[]): ParseOutcome {
 		let sawBaseHeadBeforeAction = false;
 		for (let i = 0; i < rest.length; i += 1) {
 			const token = rest[i] as string;
+			// F-19: `--` terminator: the next token (if any) is the action.
+			if (token === "--") {
+				actionIndex = i + 1;
+				break;
+			}
 			if (token.startsWith("--")) {
 				if (token.includes("=")) {
 					const eq = splitEqFlag(token);
@@ -203,6 +208,11 @@ function parseArgs(argv: string[]): ParseOutcome {
 						return { ok: false, error: `${token} does not apply to \`gen\`` };
 					const next = rest[i + 1];
 					if (next === undefined || next.startsWith("--"))
+						return { ok: false, error: `${token} needs a value` };
+					// F-19: a bare value equal to an action name in pre-action
+					// position is a missing value (`gen --dir bootstrap status`
+					// must not silently use `bootstrap` as the dir).
+					if (next === "bootstrap" || next === "apply" || next === "status")
 						return { ok: false, error: `${token} needs a value` };
 					if (token === "--repo-root") sawRepoRootBeforeAction = true;
 					if (token === "--base" || token === "--head") sawBaseHeadBeforeAction = true;
@@ -246,6 +256,17 @@ function parseArgs(argv: string[]): ParseOutcome {
 	}
 	for (let i = 0; i < flags.length; i++) {
 		const arg = flags[i] as string;
+		// F-19: `--` terminator with nothing after it is a no-op; a token
+		// after it is an unexpected bare token (unknown gen action path).
+		if (arg === "--") {
+			const nxt = flags[i + 1];
+			if (nxt !== undefined)
+				return {
+					ok: false,
+					error: args.command === "gen" ? `unknown gen action ${nxt}` : `unknown argument ${nxt}`,
+				};
+			continue;
+		}
 		const eqForm = splitEqFlag(arg);
 		if (eqForm !== null) {
 			const name = eqForm.name;
@@ -344,10 +365,10 @@ function parseArgs(argv: string[]): ParseOutcome {
 	)
 		return { ok: false, error: "--base and --head only apply to `gen apply`" };
 	if (args.command === "gen" && args.genAction === "apply") {
-		if (args.base === undefined || !/^[0-9a-fA-F]{4,40}$/.test(args.base))
+		if (args.base === undefined || !/^(?:[0-9a-fA-F]{4,40}|[0-9a-fA-F]{64})$/.test(args.base))
 			return { ok: false, error: "--base needs a commit sha (4-40 hex)" };
 		args.base = args.base.toLowerCase();
-		if (args.head === undefined || !/^[0-9a-fA-F]{4,40}$/.test(args.head))
+		if (args.head === undefined || !/^(?:[0-9a-fA-F]{4,40}|[0-9a-fA-F]{64})$/.test(args.head))
 			return { ok: false, error: "--head needs a commit sha (4-40 hex)" };
 		args.head = args.head.toLowerCase();
 	}
@@ -633,8 +654,19 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			if (depth > 4 || typeof o !== "object" || o === null) return;
 			for (const k of Object.getOwnPropertyNames(o as Record<string, unknown>)) {
 				const desc = Object.getOwnPropertyDescriptor(o, k);
-				if (desc === undefined || !("value" in desc)) continue;
-				const v: unknown = desc.value;
+				if (desc === undefined) continue;
+				// F-18: harvest getter-backed credential fields too (factory
+				// clients may expose token via a getter/private accessor),
+				// invoking the getter only here under try/catch.
+				let v: unknown;
+				if ("value" in desc) v = desc.value;
+				else if (desc.get !== undefined) {
+					try {
+						v = desc.get.call(o);
+					} catch {
+						continue;
+					}
+				} else continue;
 				// F-17: an AUTHOR segment (author/authorName/AUTHOR_NAME, as
 				// in the env path above) is not AUTH credential context, so
 				// the bare `auth` alternative must not fire on it; other
@@ -663,6 +695,14 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			}
 		};
 		walk(root, 0, false);
+		// F-18: also walk the prototype chain (class clients carry fields /
+		// getters there, invisible to own-property scan of the instance).
+		try {
+			const proto = typeof root === "object" && root !== null ? Object.getPrototypeOf(root) : null;
+			if (proto !== null && proto !== Object.prototype) walk(proto, 0, false);
+		} catch {
+			// Best-effort harvest.
+		}
 	};
 	try {
 		walkCred(deps.embedClient);
@@ -717,24 +757,15 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// env object + cwd and reuse; env/config changes get a fresh env object
 	// or cwd from callers (tests inject fresh deps per case).
 	{
-		const self = errorLine as unknown as {
-			_cfgCache?: WeakMap<object, Map<string, string[]>>;
-		};
-		self._cfgCache ??= new WeakMap();
+		// F-18: harvest config fresh on every call: token files/config on
+		// disk rotate between calls reusing the same env object, so a
+		// WeakMap cache keyed by env+cwd missed rotated tokens and leaked
+		// them in later error lines.
 		const cwdKey = deps.cwd ?? process.cwd();
-		const hit = self._cfgCache.get(envAll)?.get(cwdKey);
-		const start = secretValues.length;
-		if (hit) {
-			secretValues.push(...hit);
-		} else {
-			try {
-				walkCred(loadConfig(claudeConfigPaths(cwdKey)));
-			} catch {
-				// Unreadable config: nothing to harvest.
-			}
-			const byCwd = self._cfgCache.get(envAll) ?? new Map<string, string[]>();
-			byCwd.set(cwdKey, secretValues.slice(start));
-			self._cfgCache.set(envAll, byCwd);
+		try {
+			walkCred(loadConfig(claudeConfigPaths(cwdKey)));
+		} catch {
+			// Unreadable config: nothing to harvest.
 		}
 	}
 	// Longest-first: a shorter secret prefixing a longer one must not
