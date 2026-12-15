@@ -596,16 +596,6 @@ function selectorCandidateText(text: string): string {
 function snapshotAttempts(node: ThoughtNode): { b: number | undefined; s: number | undefined } {
 	return { b: node.branchAttempts, s: node.selectionAttempts };
 }
-function restoreAttempts(
-	node: ThoughtNode,
-	snap: { b: number | undefined; s: number | undefined },
-): void {
-	if (snap.b === undefined) delete node.branchAttempts;
-	else node.branchAttempts = snap.b;
-	if (snap.s === undefined) delete node.selectionAttempts;
-	else node.selectionAttempts = snap.s;
-}
-
 function selectorUserPayload(
 	uplift: UpliftResult,
 	graph: ThoughtGraph,
