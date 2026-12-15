@@ -481,7 +481,17 @@ Usage:
 
     private string? ResolveCatalogPath(string? path)
     {
-        return NormalizeCatalogPath(path) ?? _catalogPath;
+        var requested = NormalizeCatalogPath(path);
+        // A per-page DocTool is scoped to its assigned catalog item only:
+        // a caller-supplied path for a different page is rejected (null),
+        // never silently redirected to another branch-wide catalog path.
+        if (_catalogPath is not null && requested is not null
+            && !string.Equals(requested, _catalogPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return _catalogPath ?? requested;
     }
 
     private async Task<bool> HasChildCatalogsAsync(string catalogId, CancellationToken cancellationToken)

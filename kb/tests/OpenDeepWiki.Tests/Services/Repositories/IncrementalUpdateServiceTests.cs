@@ -188,6 +188,52 @@ public class IncrementalUpdateServiceTests
         Assert.NotNull(updatedBranch.LastProcessedAt);
     }
 
+    [Fact]
+    public async Task ProcessIncrementalUpdateAsync_ZeroImpactLanguage_ResetsRegenerationState()
+    {
+        using var context = CreateContext();
+        var repository = SeedRepository(context, generateSkill: false);
+        var branch = SeedBranch(context, repository.Id, "main", "old-sha");
+        var language = SeedBranchLanguage(context, branch.Id, "zh");
+        context.WikiRegenerationStates.Add(new WikiRegenerationState
+        {
+            Id = Guid.NewGuid().ToString(),
+            BranchLanguageId = language.Id,
+            ConsecutiveFailures = 3,
+            NeedsFollowUpCount = 1,
+            LastIncrementalRunId = "old-run",
+            LastIncrementalMergeSha = "old-sha"
+        });
+        await context.SaveChangesAsync();
+
+        var analyzer = new Mock<IRepositoryAnalyzer>(MockBehavior.Strict);
+        analyzer
+            .Setup(x => x.PrepareWorkspaceAsync(repository, branch.BranchName, "old-sha", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RepositoryWorkspace
+            {
+                Organization = repository.OrgName,
+                RepositoryName = repository.RepoName,
+                BranchName = branch.BranchName,
+                WorkingDirectory = "C:\\temp\\repo",
+                CommitId = "new-sha",
+                PreviousCommitId = "old-sha"
+            });
+        analyzer
+            .Setup(x => x.GetChangedPathsAsync(It.IsAny<RepositoryWorkspace>(), "old-sha", "new-sha", It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new ChangedPath("src/app.cs", ChangedPathStatus.Modified)]);
+
+        var service = CreateService(context, analyzer: analyzer);
+        var result = await service.ProcessIncrementalUpdateAsync(repository.Id, branch.Id);
+
+        Assert.True(result.Success);
+        var state = await context.WikiRegenerationStates.SingleAsync(s => s.BranchLanguageId == language.Id);
+        Assert.Equal(0, state.ConsecutiveFailures);
+        Assert.Equal(0, state.NeedsFollowUpCount);
+        Assert.Equal("new-sha", state.LastIncrementalMergeSha);
+        Assert.False(string.IsNullOrEmpty(state.LastIncrementalRunId));
+        Assert.NotEqual("old-run", state.LastIncrementalRunId);
+    }
+
     private static IncrementalUpdateService CreateService(
         TestDbContext context,
         Mock<IRepositoryAnalyzer>? analyzer = null,

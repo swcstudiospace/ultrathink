@@ -684,6 +684,20 @@ Execute the workflow now. The runtime context already contains the directory tre
                     .Where(c => c.BranchLanguageId == branchLanguage.Id && !c.IsDeleted)
                     .Select(c => new { c.Id, c.Path, c.Title, c.Order, c.ParentId, c.DocFileId })
                     .ToListAsync(cancellationToken);
+                // Also snapshot the DocFiles linked from pre-existing rows:
+                // a scout edit that indirectly mutates/retargets them must be
+                // reverted, not only the catalog row itself.
+                var preScoutDocFileIds = preScoutCatalogs
+                    .Select(c => c.DocFileId)
+                    .Where(id => !string.IsNullOrEmpty(id))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                var preScoutDocFiles = preScoutDocFileIds.Count == 0
+                    ? new List<DocFile>()
+                    : await _context.DocFiles
+                        .AsNoTracking()
+                        .Where(d => preScoutDocFileIds.Contains(d.Id))
+                        .ToListAsync(cancellationToken);
                 await RunStructuralScoutAsync(workspace, branchLanguage, changedPaths, orphanAdditions, cancellationToken);
                 scoutRan = true;
 
@@ -712,6 +726,49 @@ Execute the workflow now. The runtime context already contains the directory tre
                         catalog.UpdateTimestamp();
                         revertedCount++;
                     }
+                }
+
+                // Revert indirect DocFile content/deletion mutations on
+                // pre-existing linked documents, and drop newly inserted
+                // rows that collided with a pre-existing path under a new Id
+                // (path-based leaf detection alone would miss those).
+                var preScoutDocById = preScoutDocFiles.ToDictionary(d => d.Id, StringComparer.OrdinalIgnoreCase);
+                if (preScoutDocById.Count > 0)
+                {
+                    var currentDocFiles = await _context.DocFiles
+                        .Where(d => preScoutDocById.ContainsKey(d.Id))
+                        .ToListAsync(cancellationToken);
+                    foreach (var docFile in currentDocFiles)
+                    {
+                        var origDoc = preScoutDocById[docFile.Id];
+                        if (docFile.IsDeleted || docFile.DeletedAt != origDoc.DeletedAt
+                            || !string.Equals(docFile.Content, origDoc.Content, StringComparison.Ordinal)
+                            || !string.Equals(docFile.SourceFiles, origDoc.SourceFiles, StringComparison.Ordinal))
+                        {
+                            docFile.Content = origDoc.Content;
+                            docFile.SourceFiles = origDoc.SourceFiles;
+                            docFile.IsDeleted = origDoc.IsDeleted;
+                            docFile.DeletedAt = origDoc.DeletedAt;
+                            docFile.UpdateTimestamp();
+                            revertedCount++;
+                        }
+                    }
+                }
+
+                var preScoutPaths = new HashSet<string>(
+                    preScoutCatalogs.Select(c => WikiCatalogLeaf.NormalizePath(c.Path)), StringComparer.OrdinalIgnoreCase);
+                var insertedColliding = (await _context.DocCatalogs
+                        .Where(c => c.BranchLanguageId == branchLanguage.Id && !c.IsDeleted)
+                        .ToListAsync(cancellationToken))
+                    .Where(c => !preScoutById.ContainsKey(c.Id)
+                                && preScoutPaths.Contains(WikiCatalogLeaf.NormalizePath(c.Path)))
+                    .ToList();
+                foreach (var inserted in insertedColliding)
+                {
+                    inserted.IsDeleted = true;
+                    inserted.DeletedAt = DateTime.UtcNow;
+                    inserted.UpdateTimestamp();
+                    revertedCount++;
                 }
 
                 if (revertedCount > 0)
@@ -1114,10 +1171,36 @@ Execute the workflow now. The runtime context already contains the directory tre
             return string.Empty;
         }
 
-        var cleaned = new string(path.Select(c => char.IsControl(c) ? ' ' : c).ToArray())
-            .Replace('\\', '/');
+        // Drop Unicode format chars (zero-width space/joiner, BOM, ...) so
+        // they cannot disguise a fence tag; other controls become spaces.
+        var builder = new StringBuilder(path.Length);
+        foreach (var c in path)
+        {
+            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format)
+            {
+                continue;
+            }
+
+            builder.Append(char.IsControl(c) ? ' ' : c);
+        }
+
+        var cleaned = builder.ToString().Replace('\\', '/');
         // A crafted path must not close the <untrusted_paths> prompt fence.
-        cleaned = Regex.Replace(cleaned, "</?\\s*untrusted_paths\\b[^>]*>", string.Empty, RegexOptions.IgnoreCase);
+        // Allow whitespace around '<'/'/' (e.g. '< /untrusted_paths >') and
+        // repeat so nested fragments that re-form a tag after one removal
+        // are stripped too, plus an unterminated trailing fence opener.
+        for (var i = 0; i < 3; i++)
+        {
+            var stripped = Regex.Replace(cleaned, "<\\s*/?\\s*untrusted_paths\\b[^>]*>", string.Empty, RegexOptions.IgnoreCase);
+            if (string.Equals(stripped, cleaned, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            cleaned = stripped;
+        }
+
+        cleaned = Regex.Replace(cleaned, "<\\s*/?\\s*untrusted_paths\\b[^>]*", string.Empty, RegexOptions.IgnoreCase);
         cleaned = cleaned.Trim();
         return cleaned.Length > 200 ? cleaned[..200] : cleaned;
     }

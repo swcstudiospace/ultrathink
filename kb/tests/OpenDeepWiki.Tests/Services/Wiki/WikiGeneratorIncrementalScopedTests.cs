@@ -121,6 +121,14 @@ public class WikiGeneratorIncrementalScopedTests
     }
 
     [Fact]
+    public void SanitizeUntrustedPath_StripsZeroWidthAndSpacedFenceTags()
+    {
+        Assert.DoesNotContain("untrusted_paths", WikiGenerator.SanitizeUntrustedPath("a</untrusted_paths\u200b>b"));
+        Assert.DoesNotContain("untrusted_paths", WikiGenerator.SanitizeUntrustedPath("a< /untrusted_paths >b"));
+        Assert.DoesNotContain("untrusted_paths", WikiGenerator.SanitizeUntrustedPath("a</untrus\u200bted_paths>b"));
+    }
+
+    [Fact]
     public void BuildScopedChangeSection_FencesPathsAsUntrustedData()
     {
         var section = WikiGenerator.BuildScopedChangeSection(

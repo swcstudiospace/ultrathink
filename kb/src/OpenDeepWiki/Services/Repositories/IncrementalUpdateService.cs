@@ -359,6 +359,14 @@ public class IncrementalUpdateService : IIncrementalUpdateService
 
             if (totalImpacts == 0 && !scoutMayRun && !hasUnhandledOrphans && changedFiles.Length == 0 && !string.IsNullOrEmpty(previousCommitId))
             {
+                // Successful zero-impact run: reset per-language streaks/state
+                // (mirrors RepositoryBranchProcessor) before advancing.
+                var zeroImpactRunId = task?.Id ?? Guid.NewGuid().ToString();
+                foreach (var branchLanguage in branchLanguages)
+                {
+                    await ApplyRunOutcomeToStateAsync(branchLanguage.Id, zeroImpactRunId, currentCommitId, needsFollowUp: false, cancellationToken);
+                }
+
                 await AdvanceBranchStateAsync(repository, branch, currentCommitId, cancellationToken);
 
                 stopwatch.Stop();
@@ -407,7 +415,10 @@ public class IncrementalUpdateService : IIncrementalUpdateService
 
                 if (impacts.Count == 0 && !languageScoutMayRun)
                 {
-                    // DESIGN §2 step 1: empty impacts & no scout → zero model calls.
+                    // DESIGN §2 step 1: empty impacts & no scout → zero model calls,
+                    // but still a successful run for this language: reset its
+                    // failure/follow-up streaks and record this run/merge.
+                    await ApplyRunOutcomeToStateAsync(branchLanguage.Id, runId, currentCommitId, needsFollowUp: false, cancellationToken);
                     continue;
                 }
 

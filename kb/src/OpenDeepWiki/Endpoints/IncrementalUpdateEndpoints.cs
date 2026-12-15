@@ -562,7 +562,7 @@ public static class IncrementalUpdateEndpoints
                     })
                     .ToList(),
                 RetryCount = task.RetryCount,
-                ErrorMessage = task.ErrorMessage,
+                ErrorMessage = limitedToPublicStatus ? null : task.ErrorMessage,
                 CreatedAt = task.CreatedAt,
                 StartedAt = task.StartedAt,
                 CompletedAt = task.CompletedAt

@@ -230,7 +230,7 @@ public sealed class RepositoryBranchProcessor(
                         ChangedPathsJson = changedPaths is { Count: > 0 }
                             ? WikiImpactMapper.SerializeChangedPaths(changedPaths) : null,
                         Status = IncrementalUpdateStatus.Pending,
-                        Priority = 100,
+                        Priority = incrementalOptions?.Value.ManualTriggerPriority ?? 100,
                         IsManualTrigger = false,
                         CreatedAt = DateTime.UtcNow
                     });
