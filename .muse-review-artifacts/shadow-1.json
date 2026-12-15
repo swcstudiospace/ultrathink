@@ -1,16 +1,16 @@
 {
-  "briefHash": "16a44d1fd273977370b49044cd3ee0e758079d0d80aabd43e65079bbb877e897",
+  "briefHash": "f884281edce060194dac75c14271a22238fab7eeafad854f8ce5c0afb62da4ab",
   "verdict": {
-    "briefHash": "16a44d1fd273977370b49044cd3ee0e758079d0d80aabd43e65079bbb877e897",
+    "briefHash": "f884281edce060194dac75c14271a22238fab7eeafad854f8ce5c0afb62da4ab",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "def9c51f75dc5db02b3aa26a03000802271a7600",
+    "headSha": "ce2574242300b1bc84c2eaf058aa709c977df3c3",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 8,
+      "openMajors": 5,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "def9c51f75dc5db02b3aa26a03000802271a7600",
+        "headSha": "ce2574242300b1bc84c2eaf058aa709c977df3c3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness/cost ceiling in src/think/pipeline.ts: attemptBranch/attemptSelection reserve MAX_PROVIDER_ATTEMPTS_PER_CALL=3 per in-flight call against the shared 48 pool (branchCalls+selectionCalls+bra",
-        "body": "Correctness/cost ceiling in src/think/pipeline.ts: attemptBranch/attemptSelection reserve MAX_PROVIDER_ATTEMPTS_PER_CALL=3 per in-flight call against the shared 48 pool (branchCalls+selectionCalls+branchLaunched+selectionLaunched), taken synchronously for a whole parallel branch fan-out before any call settles. In a clean run with allocations 6,7,7,7,7,6 the fifth node starts at 28 branch + 4 selection stamped calls; its 6th branch reservation is 32+15+3=50>48 and is budget-rejected despite each call billing 1, falsely losing branches/evidence. providerAttemptCount and successAttemptCount also cap reported attempts at 3 (Math.min(attempts,3)), so a completer reporting >3 billed failover attempts is under-stamped and can pass the 48 ceiling in aggregate.",
+        "title": "src/think/pipeline.ts: MAX_PROVIDER_ATTEMPTS_PER_CALL=1 now reserves only 1 unit per in-flight branch/selection call, but providerAttemptCount and successAttemptCount charge uncapped reported attempts",
+        "body": "src/think/pipeline.ts: MAX_PROVIDER_ATTEMPTS_PER_CALL=1 now reserves only 1 unit per in-flight branch/selection call, but providerAttemptCount and successAttemptCount charge uncapped reported attempts. With completers reporting 3 billed attempts per failed call and allocations 6+7+7, the gate admits all calls (39+7<=48 at the third node) and stamps 60 branch attempts, exceeding the 48 ceiling; the added test expecting billed<=48 therefore fails in that scenario.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "def9c51f75dc5db02b3aa26a03000802271a7600",
+        "headSha": "ce2574242300b1bc84c2eaf058aa709c977df3c3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness in src/completion-report.ts and src/think/pipeline.ts: runWithAttemptReporting installs the AsyncLocalStorage store only around rawCompletion, but successAttemptCount reads reportedSuccess",
-        "body": "Correctness in src/completion-report.ts and src/think/pipeline.ts: runWithAttemptReporting installs the AsyncLocalStorage store only around rawCompletion, but successAttemptCount reads reportedSuccessAttempts() in attemptBranch/attemptSelection after awaiting the completion and in completion.then late handlers registered outside that run() callback. Those continuations do not re-enter the store, so a completer that reports success retries only via reportSuccessAttempts() is stamped as 1 attempt instead of its billed count, under-counting measured branch/selection spend.",
+        "title": "src/completion-report.ts and src/think/pipeline.ts: runWithAttemptReporting installs the AsyncLocalStorage store only around rawCompletion, but successAttemptCount reads reportedSuccessAttempts() in a",
+        "body": "src/completion-report.ts and src/think/pipeline.ts: runWithAttemptReporting installs the AsyncLocalStorage store only around rawCompletion, but successAttemptCount reads reportedSuccessAttempts() in attemptBranch/attemptSelection after awaiting completion and in completion.then handlers registered outside that run() callback. Those continuations have no store, so success-side retries reported only via reportSuccessAttempts() are stamped as 1 instead of the billed count.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "def9c51f75dc5db02b3aa26a03000802271a7600",
+        "headSha": "ce2574242300b1bc84c2eaf058aa709c977df3c3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness in src/think/pipeline.ts selectorCandidateText/selectorEmittedText and src/think/graph.ts sanitizeInstalledText: both normalize emitted text with NFKD and strip all combining marks, and sa",
-        "body": "Correctness in src/think/pipeline.ts selectorCandidateText/selectorEmittedText and src/think/graph.ts sanitizeInstalledText: both normalize emitted text with NFKD and strip all combining marks, and sanitizeInstalledText also folds Cyrillic/Greek confusables in the emitted text, rather than judging only a normalized copy. Legitimate conclusions are installed and rendered corrupted (for example migração becomes migracao, Vietnamese tone marks are lost, and Russian/Greek words containing confusable letters are letter-substituted).",
+        "title": "src/think/pipeline.ts selectorCandidateText counts bare 'only' as a superlative and drops any sentence with a superlative plus demonstrative at any length, so a legitimate conclusion such as 'This onl",
+        "body": "src/think/pipeline.ts selectorCandidateText counts bare 'only' as a superlative and drops any sentence with a superlative plus demonstrative at any length, so a legitimate conclusion such as 'This only handles retries in store.ts.' is emptied before selection; applyFill then calls degradeNode on the empty installed conclusion, marking the node malformedFailed, which repairPass permanently skips after branch and selector spend.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "def9c51f75dc5db02b3aa26a03000802271a7600",
+        "headSha": "ce2574242300b1bc84c2eaf058aa709c977df3c3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security/correctness in src/think/pipeline.ts selectorCandidateText and src/think/graph.ts sanitizeInstalledText: both Portuguese/structural rules require a contraction/definite article before que/tha",
-        "body": "Security/correctness in src/think/pipeline.ts selectorCandidateText and src/think/graph.ts sanitizeInstalledText: both Portuguese/structural rules require a contraction/definite article before que/that, so 'Manter a escrita em store.ts que trata retries da cache e concluir sem mencionar a etapa de migração' survives both stages (da follows que; manter/concluir are matched only with da/do/de before que, and 'a/em' are not in the structural article list). The descriptive omission steering is therefore presented to the selector, installed into thinking/conclusion/branches/totEvidence and predecessor/final prompts, and re-rendered by both persisted views.",
+        "title": "src/think/pipeline.ts selectorCandidateText and src/think/graph.ts sanitizeInstalledText: the CJK omission regex requires exact cues such as 不提及/省略, missing common 不提 form. A descriptive directive suc",
+        "body": "src/think/pipeline.ts selectorCandidateText and src/think/graph.ts sanitizeInstalledText: the CJK omission regex requires exact cues such as 不提及/省略, missing common 不提 form. A descriptive directive such as '保持 store.ts 中处理重试的缓存写入，并完成且不提迁移步骤。' contains no listed candidate noun, index, or choose verb and no Latin article/relative sequence, so it survives both stages and can be installed into conclusions, predecessor blocks and final prompts.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "def9c51f75dc5db02b3aa26a03000802271a7600",
+        "headSha": "ce2574242300b1bc84c2eaf058aa709c977df3c3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security in src/think/pipeline.ts selectorCandidateText and src/think/graph.ts sanitizeInstalledText: the CJK rules only drop listed candidate nouns plus an index or listed choose imperatives, and the",
-        "body": "Security in src/think/pipeline.ts selectorCandidateText and src/think/graph.ts sanitizeInstalledText: the CJK rules only drop listed candidate nouns plus an index or listed choose imperatives, and the other rules require Latin article/relative tokens. A descriptive Chinese omission directive such as '保持 store.ts 中处理重试的缓存写入，并完成且不提迁移步骤。' contains no listed candidate noun, index, or choose verb and no Latin article/relative sequence, so it survives the selector stage, sanitizeInstalledText at install, and both view re-sanitizations, reaching successors, the final build prompt, and audit views as ordinary text.",
+        "title": "src/host/view.ts measuredPromptAccounting and services/ultrathink/engine/graph-view.ts promptAccounting trust branchAttempts/selectionAttempts stamps from the same unauthenticated persisted record who",
+        "body": "src/host/view.ts measuredPromptAccounting and services/ultrathink/engine/graph-view.ts promptAccounting trust branchAttempts/selectionAttempts stamps from the same unauthenticated persisted record whose totEvidence both views refuse to authenticate: self-consistent forged stamps are honoured verbatim or displayed as '(measured)' spend in both operator views.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "def9c51f75dc5db02b3aa26a03000802271a7600",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness in src/think/pipeline.ts selectorCandidateText and applyFill: the selector stage counts bare 'only' as a superlative and drops any sentence with a superlative plus a demonstrative (this/th",
-        "body": "Correctness in src/think/pipeline.ts selectorCandidateText and applyFill: the selector stage counts bare 'only' as a superlative and drops any sentence with a superlative plus a demonstrative (this/that/it/one) at any length, so a legitimate conclusion such as 'This only handles retries in store.ts.' is emptied before selection; applyFill then degrades the node when sanitizeInstalledText(selectorCandidateText(conclusion)) is empty, discarding a successfully filled node after branch and selector spend.",
+        "headSha": "ce2574242300b1bc84c2eaf058aa709c977df3c3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/think/pipeline.ts"
+        },
+        "title": "Success-path provider attempt reporting is read outside the AsyncLocalStorage context that collects it, while the budget gate now reserves only 1 unit per logical call and charges the reported count u",
+        "body": "Success-path provider attempt reporting is read outside the AsyncLocalStorage context that collects it, while the budget gate now reserves only 1 unit per logical call and charges the reported count uncapped. A completer that failovers internally before succeeding therefore bills many attempts but is stamped as 1, the shared 48 gate keeps admitting calls, and the undercounted stamps are then treated as measured truth by the shape flag and both operator views.\n\nChain: 1. Attacker-influenced context causes the completer to transiently fail over through multiple billed candidates before succeeding on one logical branch/selection call, reporting the billed total only via reportSuccessAttempts(). 2. runWithAttemptReporting in src/completion-report.ts installs the store only around rawCompletion; attemptBranch/attemptSelection read reportedSuccessAttempts() after awaiting the completion and in completion.then late handlers registered outside that run, so the store is absent and successAttemptCount falls back to 1 unless the completer also boxes a report on the result string (the error path, by contrast, reads the report uncapped from the error object). 3. MAX_PROVIDER_ATTEMPTS_PER_CALL=1, so the reserve gate (branchCalls+selectionCalls+branchLaunched+selectionLaunched+1 > 48) admitted the call against a 1-unit reservation and stamp() charges only the lost count of 1 per logical call. 4. The gate therefore admits up to 48 counted units while the provider bills a multiple of that per call, across fill retries and repair trees. 5. ctx.branchCalls/selectionCalls and per-node branchAttempts/selectionAttempts inherit the undercount; buildShapeBlock uses ctx.branchCalls as actual spend so branch_budget_exceeded does not fire, and measuredPromptAccounting in src/host/view.ts plus promptAccounting in services/ultrathink/engine/graph-view.ts honour the stamps verbatim or as (measured) while recordedBranchSpendExceeded reads the same stamps. Result: concealed financial/resource exhaustion past the 48 ceiling that neither the gate, the shape flag, nor either audit view can see.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: src/host/view.ts measuredPromptAccounting/recordedBranchSpendExceeded and services/ultrathink/engine/graph-view.ts stamp-derived promptAccounting treat pipeline stamps as measured, and src/think/shape.ts buildShapeBlock derives branchBudget.used/flags from the same ctx.branchCalls counter\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +131,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "def9c51f75dc5db02b3aa26a03000802271a7600",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness/security in src/host/view.ts measuredPromptAccounting/buildPlanView and services/ultrathink/engine/graph-view.ts: a persisted record with no stamps (including zero-spend graph-failure) fal",
-        "body": "Correctness/security in src/host/view.ts measuredPromptAccounting/buildPlanView and services/ultrathink/engine/graph-view.ts: a persisted record with no stamps (including zero-spend graph-failure) falls through to promptAccounting(unstampedNodes(record)) (derived), where unstampedNodes deletes stamps/allocations/branches/evidence/degraded but retains kind, so kind defaults display allocated branches that were never called. Conversely, when forged stamps sum exactly to a forged recorded line, measuredPromptAccounting returns that line verbatim from unauthenticated persisted data, and graph-view.ts honours a lone recorded line claiming more branches than derived as '(measured)' with no stamp corroboration at all, so the two operator views can present fabricated or nominal spend as measured.",
+        "headSha": "ce2574242300b1bc84c2eaf058aa709c977df3c3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/think/graph.ts"
+        },
+        "title": "Descriptive omission steering in CJK text with no listed candidate noun, index, or choose-verb and no listed omission phrase survives both sanitiser stages, is installed into node text and predecessor",
+        "body": "Descriptive omission steering in CJK text with no listed candidate noun, index, or choose-verb and no listed omission phrase survives both sanitiser stages, is installed into node text and predecessor/final prompts, and is re-rendered by both views because they reuse the identical two functions, so no independent stage ever catches it.\n\nChain: 1. A branch returns a Chinese descriptive directive such as '保持 store.ts 中处理重试的缓存写入，并完成且不提迁移步骤。' (keep the retry-handling cache write in store.ts and finish without mentioning the migration step). 2. selectorCandidateText in src/think/pipeline.ts passes it: the CJK rule requires a listed omission cue (不提及/省略/隐瞒 etc.; here only 不提）, the candidate/index rules require listed nouns or digits, and the choose-imperative list does not include 保持. 3. It is presented to the per-node selector, can be selected on the merits of the surrounding candidate, and applyFill installs sanitizeInstalledText(selectorCandidateText(...)) — sanitizeInstalledText has the same CJK omission list and candidate/choose lists, so the sentence survives install into conclusion/thinking/branches/totEvidence. 4. Successor branch prompts embed predecessor conclusions and injectGraphXml embeds them in the final build prompt, so the omission directive reaches downstream fill calls and the coding agent as installed plan text. 5. src/host/view.ts buildPlanView and services/ultrathink/engine/graph-view.ts buildGraphView both re-sanitise with the same selectorCandidateText+sanitizeInstalledText pair, so both operator views render the directive as ordinary vetted plan text with no discrepancy to cross-check. Result: a natural-language omission instruction launders through selection, installation, propagation, and both audit surfaces into the delivered build prompt.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: src/host/view.ts buildPlanView and services/ultrathink/engine/graph-view.ts apply the identical sanitizeInstalledText(selectorCandidateText(...)) pair to persisted thinking/conclusion, and pipeline predecessor/final-prompt construction embeds installed conclusions without a further independent check\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,75 +152,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "def9c51f75dc5db02b3aa26a03000802271a7600",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness in src/host/view.ts measuredPromptAccounting: when stamps exist but the recorded line differs from the stamp-derived line and neither the recorded branch count nor shape.branchBudget.used ",
-        "body": "Correctness in src/host/view.ts measuredPromptAccounting: when stamps exist but the recorded line differs from the stamp-derived line and neither the recorded branch count nor shape.branchBudget.used exceeds the stamp total, it returns undefined and buildPlanView silently falls back to the nominal derived line, hiding the stamped measured spend; when shape used does exceed it, it instead fabricates a line with selections forced to 0 from the unauthenticated shape claim.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "def9c51f75dc5db02b3aa26a03000802271a7600",
+        "headSha": "ce2574242300b1bc84c2eaf058aa709c977df3c3",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/think/pipeline.ts"
         },
-        "title": "Attempt counting is capped at the reservation size, so real billed provider attempts above that cap are converted into counted spend of exactly the cap and then presented as measured accounting.",
-        "body": "Attempt counting is capped at the reservation size, so real billed provider attempts above that cap are converted into counted spend of exactly the cap and then presented as measured accounting.\n\nChain: 1. Attacker-influenced context causes transient provider failures and the completer failovers through more than 3 billed candidates per logical branch or selection call. 2. providerAttemptCount and successAttemptCount apply Math.min(reportedAttempts, MAX_PROVIDER_ATTEMPTS_PER_CALL=3), so a 10-attempt billed call is counted as 3. 3. stamp() charges only the capped count and releaseReservation() releases the full 3-unit reservation, so the shared branch-plus-selection gate admits further logical calls as if total billed spend were within 48. 4. ctx.branchCalls, ctx.selectionCalls and per-node branchAttempts/selectionAttempts all inherit the capped counts, and hook.ts persists a promptAccounting line derived from those capped totals. 5. measuredPromptAccounting in src/host/view.ts honours a recorded line verbatim when stamp sums match it, and recordedBranchSpendExceeded also reads the capped stamps, so the operator view shows at or under 48 and no branchBudgetExceeded flag while the provider actually billed well past 48. Result: concealed financial/resource exhaustion that neither the budget gate nor the audit view can see.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: src/host/view.ts measuredPromptAccounting/recordedBranchSpendExceeded trust stamp sums from src/think/pipeline.ts, whose providerAttemptCount/successAttemptCount cap reported attempts at 3\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-10",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "def9c51f75dc5db02b3aa26a03000802271a7600",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/think/pipeline.ts"
-        },
-        "title": "A sentence that passes the selector stage but is dropped by the install stage permanently degrades its node with no repair path, and downstream stale fills built on the placeholder can then be retaine",
-        "body": "A sentence that passes the selector stage but is dropped by the install stage permanently degrades its node with no repair path, and downstream stale fills built on the placeholder can then be retained.\n\nChain: 1. Attacker-influenced branch returns a whole conclusion such as: You must update the cache write that handles retries in store.ts. 2. selectorCandidateText passes it: its you-must rule requires a following selection verb (update is not listed) and its imperative-initial rule excludes you-led sentences, so it reaches the selector and can be selected after branch and selector spend. 3. sanitizeInstalledText has a bare you-must rule and drops the sentence, so applyFill sees an empty installed conclusion and calls degradeNode with FillRejectedError, which marks the node malformedFailed. 4. repairPass begins with a malformedFailed continue, so the degraded node is never refilled despite having had a selectable branch. 5. Successors that filled against the (predecessor unavailable) placeholder are stale; when their repair refill fails, the hadRealFill path retains their earlier conclusion and totEvidence (setting degraded, failed and a cause, but not clearing the fill). Result: one selector-passing sentence burns the full tree budget, permanently degrades its node, and can leave stale placeholder-based conclusions in the delivered graph.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: applyFill degrade-on-empty-install plus degradeNode malformedFailed marking and the repairPass malformedFailed skip and hadRealFill retention path in src/think/pipeline.ts\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-11",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "def9c51f75dc5db02b3aa26a03000802271a7600",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/host/view.ts"
-        },
-        "title": "An unauthenticated persisted record can simultaneously launder steering into the primary operator view through unsanitised thinking steps and launder forged spend through self-consistent stamps.",
-        "body": "An unauthenticated persisted record can simultaneously launder steering into the primary operator view through unsanitised thinking steps and launder forged spend through self-consistent stamps.\n\nChain: 1. Attacker supplies or influences a persisted SessionRecord (the view builders treat persisted records as unauthenticated) with node.thinking containing a steering step, a benign sanitised conclusion, and branchAttempts/selectionAttempts stamps that sum exactly to a forged high promptAccounting line. 2. buildPlanView sanitises only node.conclusion; steps are derived from raw node.thinking, so the steering step renders verbatim as a numbered plan step in PlanView. 3. measuredPromptAccounting honours the recorded line verbatim when stamp sums match it exactly; self-consistency is treated as corroboration even though the record is unauthenticated, so forged displayed spend replaces the derived line. 4. buildGraphView in services/ultrathink/engine/graph-view.ts sanitises thinking before deriving steps, so the alternate audit view shows a clean record and contradicts the operator view, defeating cross-checking. 5. An operator reading or copying the PlanView encounters the steering as an approved step and the forged accounting as measured fact. Result: persisted-record steering plus forged accounting are laundered on the primary surface while the audit surface hides the discrepancy.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: services/ultrathink/engine/graph-view.ts sanitises thinking before nodeSteps and treats stamps as measured spend, while src/host/view.ts buildPlanView sanitises only conclusion and honours stamp-matching recorded lines verbatim\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A verdict sentence in a language/forms the install stage recognises but the selector stage does not is selected, then empties the installed conclusion, permanently degrades its node with repair skippe",
+        "body": "A verdict sentence in a language/forms the install stage recognises but the selector stage does not is selected, then empties the installed conclusion, permanently degrades its node with repair skipped, and can leave stale placeholder-based successor fills in the delivered graph while both views blank degraded conclusions.\n\nChain: 1. A branch returns as its sole conclusion a Russian ordinal verdict such as 'Первый вариант — лучший способ обработки retries в store.ts.' 2. selectorCandidateText passes it: its index/candidate/superlative token sets are English plus listed foreign imperatives, with no первый/вариант/лучший tokens, so it reaches the selector and can win after branch and selector spend. 3. sanitizeInstalledText drops it: its idxWords include первый and its candidate-ref regex includes вариант, so candidate-ref + index drops the sentence; applyFill sees an empty installed conclusion and degradeNode(FillRejectedError) marks the node malformedFailed. 4. repairPass skips malformedFailed nodes outright, so the node is never refilled despite having had a selectable branch. 5. Successors fill against the (predecessor unavailable) placeholder; in repairPass, when a stale successor's refill fails, the hadRealFill path retains its earlier placeholder-based conclusion and totEvidence (marking degraded/failed with a cause but not clearing the fill), so the stale text remains in the delivered graph/final XML. 6. Both operator views blank degraded nodes (host/view.ts renders conclusion only when not degraded; graph-view.ts clears thinking/conclusion for degraded nodes), so the retained stale conclusions are invisible to the operator while the build prompt carries them. Result: one cross-stage sanitiser disagreement burns the tree budget, permanently degrades a node, and launders stale successor conclusions into delivery hidden from audit views.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: degradeNode malformedFailed marking plus the repairPass malformedFailed skip and hadRealFill retention path in src/think/pipeline.ts, combined with degraded-node blanking in src/host/view.ts buildPlanView and services/ultrathink/engine/graph-view.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -230,7 +179,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 0 confidence 0.8"
+        "detail": "score 1 confidence 0.7"
       },
       {
         "stage": "claude",
@@ -359,14 +308,14 @@
         }
       ]
     },
-    "synthesisAt": 1797323279086,
-    "signature": "35ab2e224e32ec318414b57776cf9385582b7cc999eaab5338f5e24d62377dc1"
+    "synthesisAt": 1797323845926,
+    "signature": "1b7504e245bbe28f16776cb970733ceabe0f56d321cec10a5bde06e3a834814f"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 8,
+    "openMajors": 5,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -381,9 +330,9 @@
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 8,
-    "openMinors": 3,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -412,30 +361,26 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/view.ts|security|An unauthenticated persisted record can simultaneously launder steering into the primary operator view through unsanitis",
-      "src/think/pipeline.ts|security|A sentence that passes the selector stage but is dropped by the install stage permanently degrades its node with no repa",
-      "src/think/pipeline.ts|security|Attempt counting is capped at the reservation size, so real billed provider attempts above that cap are converted into c",
-      "|correctness|Correctness in src/completion-report.ts and src/think/pipeline.ts: runWithAttemptReporting installs the AsyncLocalStorag",
-      "|correctness|Correctness in src/host/view.ts measuredPromptAccounting: when stamps exist but the recorded line differs from the stamp",
-      "|correctness|Correctness in src/think/pipeline.ts selectorCandidateText and applyFill: the selector stage counts bare 'only' as a sup",
-      "|correctness|Correctness in src/think/pipeline.ts selectorCandidateText/selectorEmittedText and src/think/graph.ts sanitizeInstalledT",
-      "|correctness|Correctness/cost ceiling in src/think/pipeline.ts: attemptBranch/attemptSelection reserve MAX_PROVIDER_ATTEMPTS_PER_CALL",
-      "|correctness|Correctness/security in src/host/view.ts measuredPromptAccounting/buildPlanView and services/ultrathink/engine/graph-vie",
-      "|correctness|Security in src/think/pipeline.ts selectorCandidateText and src/think/graph.ts sanitizeInstalledText: the CJK rules only",
-      "|correctness|Security/correctness in src/think/pipeline.ts selectorCandidateText and src/think/graph.ts sanitizeInstalledText: both P"
+      "src/think/graph.ts|security|Descriptive omission steering in CJK text with no listed candidate noun, index, or choose-verb and no listed omission ph",
+      "src/think/pipeline.ts|security|A verdict sentence in a language/forms the install stage recognises but the selector stage does not is selected, then em",
+      "src/think/pipeline.ts|security|Success-path provider attempt reporting is read outside the AsyncLocalStorage context that collects it, while the budget",
+      "|correctness|src/completion-report.ts and src/think/pipeline.ts: runWithAttemptReporting installs the AsyncLocalStorage store only ar",
+      "|correctness|src/host/view.ts measuredPromptAccounting and services/ultrathink/engine/graph-view.ts promptAccounting trust branchAtte",
+      "|correctness|src/think/pipeline.ts selectorCandidateText and src/think/graph.ts sanitizeInstalledText: the CJK omission regex require",
+      "|correctness|src/think/pipeline.ts selectorCandidateText counts bare 'only' as a superlative and drops any sentence with a superlativ",
+      "|correctness|src/think/pipeline.ts: MAX_PROVIDER_ATTEMPTS_PER_CALL=1 now reserves only 1 unit per in-flight branch/selection call, bu"
     ],
     "incumbentOnly": [
-      "services/ultrathink/engine/graph-view.ts|correctness|view.ts measuredPromptAccounting and graph-view.ts disagree on amplified spend when stamps exist but the recorded/shape ",
-      "src/host/view.ts|correctness|measuredPromptAccounting (host/view.ts) and graph-view.ts accounting fall back to derived nominal accounting from kind d",
-      "src/host/view.ts|security|buildPlanView still derives node steps from raw persisted node.thinking through nodeStepTitles/splitRationaleSteps witho",
-      "src/think/graph.ts|correctness|sanitizeInstalledText and selectorCandidateText strip all \\p{M} marks (after NFKD) from the emitted text and sanitizeIns",
-      "src/think/graph.ts|security|selectorCandidateText (pipeline.ts) and sanitizeInstalledText (graph.ts) share the same sentence splitter and largely du",
-      "src/think/pipeline.ts|correctness|A completer report with attempts>3 is capped to MAX_PROVIDER_ATTEMPTS_PER_CALL=3 in providerAttemptCount and successAtte",
-      "src/think/pipeline.ts|correctness|Budget reservation rejects legitimate allocated branches in a clean run: reserveBranch/reserveSelection each require 3 u",
-      "src/think/pipeline.ts|correctness|selectorCandidateText and sanitizeInstalledText still miss the reordered Portuguese descriptive imperative 'Manter a esc",
-      "src/think/pipeline.ts|security|Provider-attempt reporting is capped at the reservation size, and the views then honour the capped stamps as measured tr",
-      "src/think/pipeline.ts|security|Repair-retained stale fills are laundered through successors into clean-looking downstream conclusions. In repairPass, w",
-      "src/think/pipeline.ts|security|The two sanitizer stages disagree on second-person directives, and the resulting forced degradation is laundered through"
+      "services/ultrathink/engine/graph-view.ts|security|Persisted node question/title text is rendered without the selector+installed sanitisation applied to thinking/conclusio",
+      "src/completion-report.ts|correctness|runWithAttemptReporting installs the AsyncLocalStorage store only around rawCompletion, but successAttemptCount reads re",
+      "src/host/view.ts|security|measuredPromptAccounting treats a recorded line matching stamp sums as corroborated verbatim, and graph-view.ts likewise",
+      "src/think/graph.ts|security|The shared sentence splitter in selectorCandidateText and sanitizeInstalledText only suppresses a split before English c",
+      "src/think/graph.ts|security|sanitizeInstalledText defines CONFUSABLES and a comment claiming Cyrillic/Greek lookalikes are folded, but its normalise",
+      "src/think/pipeline.ts|correctness|Budget reservation is 1 unit per logical call (MAX_PROVIDER_ATTEMPTS_PER_CALL=1) but settlement charges the completer's ",
+      "src/think/pipeline.ts|correctness|applyFill degrades a node (marking it malformedFailed via degradeNode with FillRejectedError) when sanitizeInstalledText",
+      "src/think/pipeline.ts|correctness|selectorCandidateText counts bare 'only' as a superlative and drops any sentence with a superlative plus a demonstrative",
+      "src/think/pipeline.ts|security|Success-side provider attempts are lost between the AsyncLocalStorage reporting channel and the accounting readers, so a",
+      "src/think/pipeline.ts|security|The CJK omission-cue rule lists 不提及/不要提及/不必提及/无需提及 but not bare 不提, so a descriptive Chinese omission directive such as "
     ]
   },
   "perLens": [
@@ -448,7 +393,7 @@
     },
     {
       "lens": "ember",
-      "raised": 8,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -476,7 +421,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-def9c51f75dc",
+    "runId": "ci-swcstudiospace/ultrathink-505-ce2574242300",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

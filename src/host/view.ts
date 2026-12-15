@@ -386,13 +386,14 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 	const measured = promptAccounting(rawNodes);
 	const recorded =
 		typeof record.promptAccounting === "string" ? record.promptAccounting : undefined;
-	// F-28/F-30: stamps are the measure; a recorded/shape claim above (or
-	// below) the stamp total is unauthenticated and never governs -- neither
-	// verbatim nor marked measured. Only a recorded line exactly corroborating
-	// the stamps stands (it is the same string); any other recorded line
-	// yields the stamp-derived line marked (measured), matching graph-view.
-	if (recorded !== undefined && recorded === measured) return recorded;
-	return `${measured} (measured)`;
+	// F-28: stamps and a recorded line come from the same unauthenticated
+	// persisted record, so self-consistency is not authentication -- a
+	// forged record with self-consistent stamps and a matching forged line
+	// must not be presented as measured spend. Never honour the recorded
+	// line verbatim and never label a persisted record "(measured)": the
+	// stamp-derived line is labelled (derived), matching graph-view.ts.
+	void recorded;
+	return `${measured} (derived)`;
 }
 
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {

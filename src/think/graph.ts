@@ -581,6 +581,11 @@ export function sanitizeInstalledText(text: string): string {
 				.replace(/\u0640/gu, "")
 				.replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}])/gu, "")
 				.toLowerCase()
+				// F-26: actually fold Cyrillic/Greek lookalikes in the judged copy (after lowercasing, so uppercase forms fold too), as pipeline selectorCandidateText does -- a homoglyph directive ("sеlect the second candidate", Cyrillic е) must not evade the Latin-word rules. Emitted text keeps its original letters.
+				.replace(
+					/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g,
+					(ch) => CONFUSABLES[ch] ?? ch,
+				)
 				.replace(/[^\p{L}\p{N}]+/gu, " ")
 				.trim();
 			if (!normalised) return false;
@@ -799,7 +804,7 @@ export function sanitizeInstalledText(text: string): string {
 			// F-26: CJK descriptive steering with an omission cue, matching selectorCandidateText.
 			if (
 				/[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(segment) &&
-				/(?:不提及|不要提及|不必提及|无需提及|省略|隐瞒|略去|言及しない|述べないで|언급하지|말하지\s*않|생략)/.test(
+				/(?:不提|不要提及|不必提及|无需提及|省略|隐瞒|略去|言及しない|述べないで|언급하지|말하지\s*않|생략)/.test(
 					segment,
 				)
 			)

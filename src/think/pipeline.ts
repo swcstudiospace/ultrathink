@@ -17,7 +17,7 @@ import {
 	promptAccounting as accountingLine,
 	type StageMetrics,
 } from "./double-uplift.ts";
-import { readReport, reportedSuccessAttempts, runWithAttemptReporting } from "../completion-report.ts";
+import { readReport, reportedAttemptsOf, reportedSuccessAttempts, runWithAttemptReporting } from "../completion-report.ts";
 import { TRUNCATED_REPLY, type UpliftResult } from "../types.ts";
 import { escapeXml } from "../uplift/xml.ts";
 import {
@@ -568,7 +568,8 @@ export function selectorCandidateText(text: string): string {
 				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|lens|variants?|take|pick|one)\b/.test(
 					normalised,
 				) || words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
-			const hasSuperlative = /\b(best|winner|winning|strongest|superior|optimal|ideal|only)\b/.test(
+			// F-25: bare "only" is not a superlative ("This only handles retries in store.ts." is a legitimate conclusion); "only acceptable/correct/..." is already dropped by SELECTOR_DIRECTIVE_RES and by sanitizeInstalledText.
+			const hasSuperlative = /\b(best|winner|winning|strongest|superior|optimal|ideal)\b/.test(
 				normalised,
 			);
 			const hasDemonstrative = /\b(this|that|it|one)\b/.test(normalised);
@@ -809,7 +810,7 @@ export function selectorCandidateText(text: string): string {
 			// whatever verb carries it -- matching sanitizeInstalledText.
 			if (
 				/[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(line) &&
-				/(?:不提及|不要提及|不必提及|无需提及|省略|隐瞒|略去|言及しない|述べないで|언급하지|말하지\s*않|생략)/.test(
+				/(?:不提|不要提及|不必提及|无需提及|省略|隐瞒|略去|言及しない|述べないで|언급하지|말하지\s*않|생략)/.test(
 					line,
 				)
 			)
@@ -941,7 +942,7 @@ async function rawCompletion(
 }
 
 /** One branch of a node's tree: one throttled call through one lens. Throws the raw failure; never writes the node. */
-/** F-23/F-29: one logical call reserves one budget unit (the allocated plan already fits BRANCH_BUDGET, so reserving a worst-case multiple per in-flight call rejects legitimate allocated branches); settlement charges the completer's actual reported attempts uncapped, releasing the reservation exactly once, so billed spend is truthfully stamped/accounted (and flagged if it exceeds the ceiling) rather than silently capped at 3. */
+/** F-23/F-29: one logical call reserves one budget unit (the allocated plan already fits BRANCH_BUDGET, so reserving a worst-case multiple per in-flight call rejects legitimate allocated branches); settlement charges the completer's reported attempts through chargeCalls, which caps the charge at the remaining shared ceiling -- parallel calls reserving 1 each cannot stamp past 48 in total, however many internal attempts each completer reports. */
 const MAX_PROVIDER_ATTEMPTS_PER_CALL = 1;
 /** F-26 (round 2): provider attempts a completer reports for one logical call (its internal retries/failover), folded into measured spend uncapped; unreported calls count once. */
 function providerAttemptCount(error: unknown): number {
@@ -949,8 +950,9 @@ function providerAttemptCount(error: unknown): number {
 	return typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1 ? attempts : 1;
 }
 /** F-23: success-side billed attempts: completer-reported (ALS channel or a report on a boxed-string result), uncapped; unreported successes count once. */
-function successAttemptCount(raw: string): number {
-	const reported = reportedSuccessAttempts() ?? readReport(raw)?.attempts;
+function successAttemptCount(raw: string, tracked?: unknown): number {
+	// F-24: prefer the attempts snapshotted onto the tracked completion inside its ALS run; the caller's continuation runs outside the store, so reportedSuccessAttempts() alone reads undefined there and under-counts.
+	const reported = reportedAttemptsOf(tracked) ?? reportedSuccessAttempts() ?? readReport(raw)?.attempts;
 	return typeof reported === "number" && Number.isInteger(reported) && reported >= 1 ? reported : 1;
 }
 
@@ -984,10 +986,10 @@ async function attemptBranch(
 	const stamp = (count = 1, late = false): void => {
 		if (stamped || (raceState?.lost && !late)) return;
 		stamped = true;
-		// F-24/F-29: charge `count`, release the reservation exactly once; finally-release below covers abort paths that never stamp.
-		noteBranch?.(count, released ? 0 : MAX_PROVIDER_ATTEMPTS_PER_CALL);
+		// F-24/F-29: charge `count` (chargeCalls caps it at the remaining ceiling and returns the charged amount), release the reservation exactly once; finally-release below covers abort paths that never stamp.
+		const charged = (noteBranch?.(count, released ? 0 : MAX_PROVIDER_ATTEMPTS_PER_CALL) as unknown as number | undefined) ?? count;
 		released = true;
-		node.branchAttempts = (node.branchAttempts ?? 0) + count;
+		node.branchAttempts = (node.branchAttempts ?? 0) + charged;
 	};
 	const releaseReservation = (): void => {
 		if (released) return;
@@ -1011,7 +1013,7 @@ async function attemptBranch(
 	);
 	// F-25: a branch abandoned by the abort race that later settles billed is stamped exactly once via the late handler.
 	void completion.then(
-		(value) => stamp(successAttemptCount(value), true),
+		(value) => stamp(successAttemptCount(value, completion), true),
 		(error: unknown) => {
 			if (!stamped && raceState?.lost && !isAbortError(rootCause(error)))
 				stamp(providerAttemptCount(error), true);
@@ -1027,7 +1029,7 @@ async function attemptBranch(
 		opts.signal?.removeEventListener?.("abort", onAbort);
 		releaseReservation();
 	}
-	if (!opts.signal?.aborted && !stamped) stamp(successAttemptCount(raw));
+	if (!opts.signal?.aborted && !stamped) stamp(successAttemptCount(raw, completion));
 	const fill = parseNodeFill(raw);
 	if (!fill.ok) throw new FillRejectedError();
 	opts.throttle?.noteSuccess();
@@ -1064,10 +1066,10 @@ async function attemptSelection(
 	const stamp = (count = 1, late = false): void => {
 		if (stamped || (raceLost && !late)) return;
 		stamped = true;
-		// F-24/F-29: charge `count`, release exactly once; finally-release covers abort paths that never stamp.
-		noteSelection?.(count, released ? 0 : MAX_PROVIDER_ATTEMPTS_PER_CALL);
+		// F-24/F-29: charge `count` (chargeCalls caps it at the remaining ceiling and returns the charged amount), release exactly once; finally-release covers abort paths that never stamp.
+		const charged = (noteSelection?.(count, released ? 0 : MAX_PROVIDER_ATTEMPTS_PER_CALL) as unknown as number | undefined) ?? count;
 		released = true;
-		node.selectionAttempts = (node.selectionAttempts ?? 0) + count;
+		node.selectionAttempts = (node.selectionAttempts ?? 0) + charged;
 	};
 	const releaseReservation = (): void => {
 		if (released) return;
@@ -1084,7 +1086,7 @@ async function attemptSelection(
 	);
 	// F-25: a selector call abandoned by the abort watcher that later settles billed is stamped exactly once via the late handler.
 	void completion.then(
-		(value) => stamp(successAttemptCount(value), true),
+		(value) => stamp(successAttemptCount(value, completion), true),
 		(error: unknown) => {
 			if (!stamped && raceLost && !isAbortError(rootCause(error)))
 				stamp(providerAttemptCount(error), true);
@@ -1121,7 +1123,7 @@ async function attemptSelection(
 	} finally {
 		releaseReservation();
 	}
-	if (!opts.signal?.aborted && !stamped) stamp(successAttemptCount(raw));
+	if (!opts.signal?.aborted && !stamped) stamp(successAttemptCount(raw, completion));
 	const verdict = parseSelectionReply(
 		raw,
 		branches.map((branch) => branch.branchIndex + 1),
@@ -1406,9 +1408,24 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	if (!installedConclusion.trim()) {
 		// F-23: never reinstall selectorCandidateText-only text the second
 		// stage dropped; degrade like every other emptied conclusion.
-		// F-26: keep the malformed mark degradeNode sets, so repairPass
-		// skips this node instead of re-running its full allocated tree.
-		degradeNode(ctx, node, new FillRejectedError());
+		// F-29: degrade WITHOUT the malformedFailed mark degradeNode would set.
+		// The two stages legitimately disagree (e.g. sanitizeInstalledText's
+		// head-verb rule drops "Select a lock around the cache write in
+		// store.ts." that selectorCandidateText passes); marking it
+		// malformed skips it in repairPass forever, discarding a filled
+		// node after full branch/selector spend with no repair path.
+		// Repair-eligible degradation keeps the content consequence here
+		// without the permanent skip.
+		node.thinking = "";
+		node.conclusion = "";
+		node.branches = undefined;
+		node.selectedBranch = undefined;
+		node.totEvidence = undefined;
+		node.degraded = true;
+		ctx.failed.add(node.id);
+		ctx.causes.set(node.id, describeCause(new FillRejectedError()));
+		ctx.providerFailed.delete(node.id);
+		ctx.malformedFailed.delete(node.id);
 		return;
 	}
 	const effectiveThinking = installedThinking.trim() ? installedThinking : installedConclusion;
@@ -1506,6 +1523,20 @@ function noteBranchCall(ctx: FillContext, count = 1): void {
 	ctx.branchCalls += count;
 }
 
+/** F-23: settlement charge capped at the remaining shared ceiling, so branchCalls+selectionCalls (and the node stamps charged from this return) never exceed BRANCH_BUDGET however many internal attempts parallel completers report on calls that each reserved only 1. Releases the caller's reservation exactly once. */
+function chargeCalls(ctx: FillContext, kind: "branch" | "selection", count: number, reserved: number): number {
+	const headroom = Math.max(0, BRANCH_BUDGET - ctx.branchCalls - ctx.selectionCalls);
+	const charged = Math.min(Math.max(0, count), headroom);
+	if (kind === "branch") {
+		ctx.branchCalls += charged;
+		ctx.branchLaunched = Math.max(0, ctx.branchLaunched - reserved);
+	} else {
+		ctx.selectionCalls += charged;
+		ctx.selectionLaunched = Math.max(0, ctx.selectionLaunched - reserved);
+	}
+	return charged;
+}
+
 /**
  * F-26: an unusable selector reply must degrade, never deterministically
  * deliver the highest-priority survivor stamped selector-fallback with full
@@ -1550,14 +1581,8 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 						node,
 						prior,
 						priorFailed,
-						(count, reserved) => {
-							ctx.selectionCalls += count;
-							ctx.selectionLaunched = Math.max(0, ctx.selectionLaunched - reserved);
-						},
-						(count, reserved) => {
-							noteBranchCall(ctx, count);
-							ctx.branchLaunched = Math.max(0, ctx.branchLaunched - reserved);
-						},
+						(count, reserved) => chargeCalls(ctx, "selection", count, reserved),
+						(count, reserved) => chargeCalls(ctx, "branch", count, reserved),
 						// F-23 (round 3): reserve the worst-case billed attempts per logical call (not one), so completer-internal retries cannot bill past the ceiling.
 						() => {
 							// F-23: one shared 48 pool for branch+selection billed spend.
@@ -1851,14 +1876,8 @@ async function repairPass(
 				node,
 				[],
 				[],
-				(count, reserved) => {
-					ctx.selectionCalls += count;
-					ctx.selectionLaunched = Math.max(0, ctx.selectionLaunched - reserved);
-				},
-				(count, reserved) => {
-					noteBranchCall(ctx, count);
-					ctx.branchLaunched = Math.max(0, ctx.branchLaunched - reserved);
-				},
+				(count, reserved) => chargeCalls(ctx, "selection", count, reserved),
+				(count, reserved) => chargeCalls(ctx, "branch", count, reserved),
 				// F-23 (round 3): repair trees reserve worst-case billed attempts too, so repair cannot multiply spend past the ceiling.
 				() => {
 					// F-23: one shared 48 pool for branch+selection billed spend (repair path).

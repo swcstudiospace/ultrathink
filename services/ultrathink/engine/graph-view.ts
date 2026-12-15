@@ -318,16 +318,14 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			(Number.isInteger(item.branchAttempts) && (item.branchAttempts ?? -1) >= 0) ||
 			(Number.isInteger(item.selectionAttempts) && (item.selectionAttempts ?? -1) >= 0),
 	);
-	// F-28/F-30: stamps alone govern (matching host/view.ts measuredPromptAccounting):
-	// a corroborating recorded line stands verbatim (same string), any other
-	// recorded/shape claim -- above or below the stamp total -- is
-	// unauthenticated and never governs. Absent stamps derive nothing here.
+	// F-28: stamps and a recorded line come from the same unauthenticated
+	// persisted record, so self-consistency is not authentication -- a
+	// forged record with self-consistent stamps and a matching forged line
+	// must not be presented as measured spend. Never honour the recorded
+	// line verbatim and never label it "(measured)": stamp-derived spend
+	// from a persisted record is labelled (derived), matching host/view.ts.
 	if (hasStamp) {
-		const measured = promptAccounting(read);
-		view.promptAccounting =
-			typeof record.promptAccounting === "string" && record.promptAccounting === measured
-				? measured
-				: `${measured} (measured)`;
+		view.promptAccounting = `${promptAccounting(read)} (derived)`;
 	}
 	return view;
 }

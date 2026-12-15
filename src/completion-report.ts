@@ -25,8 +25,32 @@ const REPORT_KEY = Symbol.for("ultrathink.completionReport");
 /** F-23: success-side attempt channel. A completer that retried internally before succeeding reports its billed attempts here (per-call AsyncLocalStorage context installed by the pipeline); `successAttemptCount` reads it back, falling back to a report attached to a boxed-string result, else 1. */
 import { AsyncLocalStorage } from "node:async_hooks";
 const successAttemptsStore = new AsyncLocalStorage<{ attempts?: number }>();
-export function runWithAttemptReporting<T>(fn: () => Promise<T>): Promise<T> {
-	return successAttemptsStore.run({}, fn);
+/** F-24: a tracked completion carries the attempts its completer reported, snapshotted inside the ALS run (registered there, so it sees the store) onto the promise itself -- continuations the caller registers after `await` run outside the store and cannot read it back themselves. */
+export interface AttemptTrackedPromise<T> extends Promise<T> {
+	reportedAttempts?: number;
+}
+export function runWithAttemptReporting<T>(fn: () => Promise<T>): AttemptTrackedPromise<T> {
+	const store: { attempts?: number } = {};
+	let tracked: AttemptTrackedPromise<T>;
+	tracked = successAttemptsStore.run(store, () =>
+		fn().then(
+			(value) => {
+				if (store.attempts !== undefined) tracked.reportedAttempts = store.attempts;
+				return value;
+			},
+			(error: unknown) => {
+				if (store.attempts !== undefined) tracked.reportedAttempts = store.attempts;
+				throw error;
+			},
+		),
+	) as AttemptTrackedPromise<T>;
+	return tracked;
+}
+/** Attempts snapshotted onto a tracked completion at settlement, if its completer reported any. */
+export function reportedAttemptsOf(promise: unknown): number | undefined {
+	if (typeof promise !== "object" || promise === null) return undefined;
+	const value = (promise as { reportedAttempts?: unknown }).reportedAttempts;
+	return typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : undefined;
 }
 export function reportSuccessAttempts(attempts: number): void {
 	if (Number.isInteger(attempts) && attempts >= 1) {
