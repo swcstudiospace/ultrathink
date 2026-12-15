@@ -479,7 +479,8 @@ function parseAttrs(raw: string): Record<string, string> {
 		// not enter the local-alias map at all.
 		// Never alias the grammar edition stamp either: `foo:grammar` must not
 		// spoof the plain `grammar` attribute read by stamp warning/verification.
-		if (key.startsWith("xmlns:") || local === "xmlns" || local === "grammar" || local === "corr") continue;
+		if (key.startsWith("xmlns:") || local === "xmlns" || local === "grammar" || local === "corr")
+			continue;
 		if (local !== key && !(local in attrs)) attrs[local] = value;
 	}
 	return attrs;
