@@ -609,12 +609,25 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 	});
 
 	test("F-7 round-2: per-frame pending - nested/stray closes never satisfy a direct child", () => {
+		// Unclosed outer SCOPE: the inner close must not credit it, and the
+		// following elements stay nested under the unclosed outer frame (as in
+		// grammar.ts's tree), so they are not direct root children either.
 		const nested = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE><SCOPE>s</SCOPE>");
 		expect(checkUpliftXml(`<BUILD_PROMPT>${nested}</BUILD_PROMPT>`, "o")).toEqual({
 			ok: false,
 			reason: "missing_child",
-			missing: ["SCOPE"],
+			missing: ["SCOPE", "CONSTRAINTS", "ACCEPTANCE_CRITERIA"],
 		});
+		// Well-formed nested same-name content: the outer close credits the
+		// outer direct child (F-7), at any nesting depth.
+		for (const scope of [
+			"<SCOPE><SCOPE>s</SCOPE></SCOPE>",
+			"<SCOPE><SCOPE><SCOPE>s</SCOPE></SCOPE></SCOPE>",
+			"<WRAP><WRAP>x</WRAP></WRAP><SCOPE>s</SCOPE>",
+		]) {
+			const wellFormed = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", scope);
+			expect(checkUpliftXml(`<BUILD_PROMPT>${wellFormed}</BUILD_PROMPT>`, "o").ok).toBe(true);
+		}
 		const popped = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<WRAP><SCOPE>s</WRAP></SCOPE>");
 		expect(checkUpliftXml(`<BUILD_PROMPT>${popped}</BUILD_PROMPT>`, "o")).toEqual({
 			ok: false,

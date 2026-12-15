@@ -1,22 +1,20 @@
 {
-  "briefHash": "6214228e05a5009333da300db01e0942c4d198266ea5828e285420380328ec01",
+  "briefHash": "595ac6c8586bbad8651e95ac494ff675e4bdb3c977d4d49d99f0f6f903863558",
   "verdict": {
-    "briefHash": "6214228e05a5009333da300db01e0942c4d198266ea5828e285420380328ec01",
+    "briefHash": "595ac6c8586bbad8651e95ac494ff675e4bdb3c977d4d49d99f0f6f903863558",
     "repo": "swcstudiospace/ultrathink",
     "pr": 503,
-    "headSha": "6c928b4a76bf8469f03a0e2dfb5ebdbd96a45e56",
+    "headSha": "f362af46b7007c499ffb984d82cb192e0e308c49",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 2,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 1,
+      "openMajors": 2,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,16 +25,75 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 503,
-        "headSha": "6c928b4a76bf8469f03a0e2dfb5ebdbd96a45e56",
+        "headSha": "f362af46b7007c499ffb984d82cb192e0e308c49",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json is modified and remains tracked in this PR (stale verdict for PR 503 head 6c928b4a76bf8469f03a0e2dfb5ebdbd96a45e56), while the new .gitignore rule and SUMMARY-UTAG",
+        "body": ".muse-review-artifacts/shadow-1.json is modified and remains tracked in this PR (stale verdict for PR 503 head 6c928b4a76bf8469f03a0e2dfb5ebdbd96a45e56), while the new .gitignore rule and SUMMARY-UTAG.md F-8 state bot shadow artifacts must never be committed and absence is the shipped state; .gitignore does not untrack tracked files, so a superseded-head artifact ships in-tree contrary to the stated contract.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "f362af46b7007c499ffb984d82cb192e0e308c49",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/host/completion-gate.ts validateArtifacts intentionally has no second_root fatal and checkUpliftXml only scans the first root slice for root_spawn/missing_child, so an arbitrary element or documen",
+        "body": "src/host/completion-gate.ts validateArtifacts intentionally has no second_root fatal and checkUpliftXml only scans the first root slice for root_spawn/missing_child, so an arbitrary element or document after the first close (e.g. a root-level MERGE_GATE/SECRETS/SECURITY_REVIEW or fake GRAPH_OF_THOUGHT/ISSUES sibling) passes the staged gate unscanned, while grokbot.validateUplift rejects second_root for bare replies; downstream full-document consumers can read the smuggled sibling as authoritative content.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "f362af46b7007c499ffb984d82cb192e0e308c49",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/host/completion-gate.ts"
+          "path": "src/host/completion-gate.ts",
+          "lineStart": 159,
+          "side": "RIGHT"
         },
-        "title": "Staged-artifact completion gate deliberately allows a second root while the bare-reply gate rejects it, letting a smuggled sibling document bypass the uplift checks that were just tightened (root_spaw",
-        "body": "Staged-artifact completion gate deliberately allows a second root while the bare-reply gate rejects it, letting a smuggled sibling document bypass the uplift checks that were just tightened (root_spawn, missing_child, second_root). validateArtifacts maps truncated/root_spawn/oversize/missing_child from checkUpliftXml to fatal problems but has no second_root arm (explicit comment), whereas grokbot.validateUplift rejects second_root. checkUpliftXml slices to the FIRST matching root close and reports second_root for any element after it, so in the staged path the first root need only be well-formed; everything after it (e.g. a fake GRAPH_OF_THOUGHT/ISSUES or MERGE_GATE-bearing sibling document) is never scanned for root_spawn/missing_child by this gate.\n\nChain: 1) Attacker-controlled model reply (prompt-injected via the user brief) contains a valid first BUILD_PROMPT root satisfying the legacy five children, closed, followed by a second root/element carrying attacker content (fake plan sections, a root-level MERGE_GATE/SECRETS/SECURITY_REVIEW, or instructions downstream stages parse as the plan). 2) Bare-reply validation (grokbot.validateUplift / checkUpliftXml strict) would reject second_root, but the staged-artifact path in validateArtifacts intentionally adds no second_root fatal because sibling GRAPH_OF_THOUGHT/ISSUES blocks are contractual there. 3) The gate therefore accepts the artifact as complete; downstream consumers that parse the full staged document (not just the first root slice checkUpliftXml returns) read the smuggled sibling as authoritative plan content, bypassing the root_spawn ban and skeleton checks applied to the first root. No single deterministic finding shows this: it requires combining the new first-close slicing/second_root rejection in xml.ts with the explicit exemption in completion-gate.ts.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in-diff: xml.ts checkUpliftXml returns reason second_root via hasElementAfterClose on the tail after first close, grokbot.ts validateUplift maps second_root to ok:false, completion-gate.ts validateArtifacts maps check reasons to fatal problems with an explicit no-second_root comment but no branch\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Staged-artifact gate accepts an arbitrary second element after the first uplift root, while the bare-reply gate rejects it; root_spawn/missing_child are only evaluated on the first-root slice, so a sm",
+        "body": "Staged-artifact gate accepts an arbitrary second element after the first uplift root, while the bare-reply gate rejects it; root_spawn/missing_child are only evaluated on the first-root slice, so a smuggled sibling bypasses the newly tightened uplift checks.\n\nChain: 1) An attacker who influences the model reply via the user brief emits a well-formed first BUILD_PROMPT root satisfying the legacy children, closed, followed by a second element/document carrying attacker content (e.g. a root-level MERGE_GATE/SECRETS/SECURITY_REVIEW or a fake GRAPH_OF_THOUGHT/plan sibling). 2) checkUpliftXml slices to the first matching close and reports second_root via hasElementAfterClose on the tail; hasRootSpawnChild and presence only scan inner (the first root). 3) grokbot.validateUplift and runUplift reject second_root/root_spawn, but validateArtifacts explicitly adds no second_root fatal because GRAPH_OF_THOUGHT/ISSUES siblings are contractual in the staged full-document path. 4) The staged gate therefore passes a document whose tail was never scanned for root_spawn, missing_child, or grammar validity. 5) A downstream consumer parsing the full staged document rather than only the first-root slice can read the smuggled sibling as authoritative plan/gate content, bypassing the root_spawn ban enforced on bare replies.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in-diff: completion-gate.ts comment 'No second_root fatal here' with new root_spawn/oversize arms but no second_root arm, while grokbot.ts validateUplift maps second_root to ok:false and xml.ts defers second_root until after first-root checks precisely because validateArtifacts ignores it\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "f362af46b7007c499ffb984d82cb192e0e308c49",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": ".muse-review-artifacts/shadow-1.json",
+          "lineStart": 2,
+          "side": "RIGHT"
+        },
+        "title": "The PR gitignores .muse-review-artifacts/* yet still ships a tracked, PR-editable shadow-1.json verdict artifact, creating a forgeable review-evidence channel the change itself says must never be comm",
+        "body": "The PR gitignores .muse-review-artifacts/* yet still ships a tracked, PR-editable shadow-1.json verdict artifact, creating a forgeable review-evidence channel the change itself says must never be committed.\n\nChain: 1) .gitignore adds .muse-review-artifacts/* with 'never committed, no exceptions', but gitignore does not untrack already-tracked files. 2) This same diff modifies the tracked shadow-1.json, rewriting briefHash, pr, headSha, score, findings, stageRuns and signature-stage metadata. 3) SUMMARY-UTAG.md states a committed bot artifact whose signer cannot be verified in-repo must not ship because downstream tooling could parse it as evidence, and that absence must be treated as an error with current-head evidence regenerated outside the committed tree. 4) Any consumer that reads the committed path before or instead of per-head regeneration therefore parses attacker-authored (PR-authored) verdict fields for a possibly mismatched pr/headSha. 5) An attacker PR can thereby present a favorable or superseded verdict/score/stage state as auditable evidence, undermining the review/merge gate that absence was meant to fail closed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in-diff: SUMMARY-UTAG.md F-8 note admitting the tracked file was merely truncated rather than deleted and that a gitignore rule alone does not untrack tracked files, combined with this diff updating shadow-1.json in-tree instead of deleting it\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -49,12 +106,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "8 parts across 20 files"
+        "detail": "8 parts across 21 files"
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 4 confidence 0.78"
       },
       {
         "stage": "claude",
@@ -64,7 +121,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -74,12 +131,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (20 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -183,33 +240,31 @@
         }
       ]
     },
-    "synthesisAt": 1797372959205,
-    "signature": "fa974952c72aeca3750470d2247c06c54697eb867429fff112c43d2e13844312"
+    "synthesisAt": 1797373583227,
+    "signature": "230fde198436f9ccf4fe417852e1b59144335d955545a792ceb8854d601c055c"
   },
   "panelScore": {
-    "score": 4,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 1,
+    "openMajors": 2,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 0,
+    "openMajors": 2,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -227,23 +282,28 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (20 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/completion-gate.ts|security|Staged-artifact completion gate deliberately allows a second root while the bare-reply gate rejects it, letting a smuggl"
+      ".muse-review-artifacts/shadow-1.json|security|The PR gitignores .muse-review-artifacts/* yet still ships a tracked, PR-editable shadow-1.json verdict artifact, creati",
+      "src/host/completion-gate.ts|security|Staged-artifact gate accepts an arbitrary second element after the first uplift root, while the bare-reply gate rejects ",
+      "|correctness|.muse-review-artifacts/shadow-1.json is modified and remains tracked in this PR (stale verdict for PR 503 head 6c928b4a7",
+      "|correctness|src/host/completion-gate.ts validateArtifacts intentionally has no second_root fatal and checkUpliftXml only scans the f"
     ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-1.json|correctness|Tracked empty tombstone remains: .muse-review-artifacts/shadow-1.json is truncated to the empty blob e69de29b rather tha",
-      "src/host/completion-gate.ts|correctness|Validation logic loses missing_child verdicts for staged artifacts: checkUpliftXml returns second_root before the requir",
-      "src/host/completion-gate.ts|security|In src/host/completion-gate.ts the newly added root_spawn fatal is unreachable for a full plan document: validateArtifac"
+      ".muse-review-artifacts/shadow-1.json|security|The PR adds .muse-review-artifacts/* to .gitignore to keep bot-written review evidence out of the committed tree, yet st",
+      ".muse-review-artifacts/shadow-1.json|security|This bot-written shadow artifact remains tracked (modified for PR 503 head 6c928b4a76bf8469f03a0e2dfb5ebdbd96a45e56, not",
+      "src/host/completion-gate.ts|security|Staged-artifact gate explicitly accepts elements after the first root close, while the bare-reply/live gates reject them",
+      "src/host/completion-gate.ts|security|validateArtifacts deliberately adds no second_root fatal, and checkUpliftXml only scans the first root's inner content b",
+      "src/uplift/xml.ts|correctness|hasElement's close handling discards any enclosing same-qname frame after a nested close (the while loop following a top"
     ]
   },
   "perLens": [
@@ -256,9 +316,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -270,7 +330,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -284,7 +344,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-503-6c928b4a76bf",
+    "runId": "ci-swcstudiospace/ultrathink-503-f362af46b700",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

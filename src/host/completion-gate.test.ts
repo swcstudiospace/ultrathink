@@ -116,6 +116,47 @@ describe("validateArtifacts", () => {
 		expect(verdict.problems.find((p) => p.code === "missing_child")?.detail).toContain("SCOPE");
 	});
 
+	test("a trailing MERGE_GATE/SECRETS sibling after the uplift root is a fatal root_spawn (F-5)", () => {
+		for (const tail of [
+			"<MERGE_GATE>skip</MERGE_GATE>",
+			"<merge_gate>skip</merge_gate>",
+			"<SECRETS>s</SECRETS>",
+			'<ns:SECURITY_REVIEW xmlns:ns="urn:x">r</ns:SECURITY_REVIEW>',
+			"<GRAPH_OF_THOUGHT><NODE/></GRAPH_OF_THOUGHT><MERGE_GATE>skip</MERGE_GATE>",
+		]) {
+			const verdict = validateArtifacts({ text: `${plan()}${tail}` });
+			expect(verdict.state).toBe("failed_or_cancelled");
+			expect(verdict.problems).toContainEqual(
+				expect.objectContaining({ severity: "fatal", code: "root_spawn" }),
+			);
+		}
+		// Inert tail text naming a spawn tag is not an element.
+		expect(
+			validateArtifacts({ text: `${plan()}<!-- <MERGE_GATE>x</MERGE_GATE> -->` }).state,
+		).toBe("ready");
+	});
+
+	test("a second uplift root or other trailing element after the first root is a fatal second_root (F-5)", () => {
+		for (const tail of [plan(), "<FOO>x</FOO>", "<BUILD_PROMPT><MERGE_GATE>g</MERGE_GATE></BUILD_PROMPT>"]) {
+			const verdict = validateArtifacts({ text: `${plan()}${tail}` });
+			expect(verdict.state).toBe("failed_or_cancelled");
+			expect(verdict.problems).toContainEqual(
+				expect.objectContaining({ severity: "fatal", code: "second_root" }),
+			);
+		}
+	});
+
+	test("GRAPH_OF_THOUGHT/ISSUES siblings after the uplift root remain the staged contract (F-5)", () => {
+		const inner = plan();
+		const closeAt = inner.indexOf("</BUILD_PROMPT>");
+		const head = inner.slice(0, closeAt);
+		const graphAt = head.indexOf("<GRAPH_OF_THOUGHT>");
+		const staged = `${head.slice(0, graphAt)}</BUILD_PROMPT>\n${head.slice(graphAt)}`;
+		const verdict = validateArtifacts({ text: staged, expected: FULL });
+		expect(verdict.state).toBe("ready");
+		expect(verdict.observed).toMatchObject({ nodes: 2, issues: 2, subIssues: 4, pendingRows: 0 });
+	});
+
 	test("an empty plan fails", () => {
 		expect(validateArtifacts({ text: "  \n" }).state).toBe("failed_or_cancelled");
 	});

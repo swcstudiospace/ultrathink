@@ -223,6 +223,94 @@ function hasElementAfterClose(tail: string): boolean {
 }
 
 /**
+ * Uppercase raw qnames of the top-level elements after the first uplift
+ * root's matching close (staged-tail seam, F-5): inert regions are skipped
+ * whole and quoted attribute values never tokenise, a stray close at tail
+ * depth counts as an element, and an unterminated inert region yields a ""
+ * sentinel (fail closed: never an allowed sibling). Null when no closed
+ * uplift root precedes the tail.
+ */
+export function trailingStagedSiblingTags(raw: string): string[] | null {
+	const stripped = stripFences(stripInvalid(raw));
+	const root = findRootOpen(stripped);
+	if (!root) return null;
+	let openEnd = tagEndAt(stripped, root.index);
+	if (openEnd === -1) openEnd = tagEndAtLenient(stripped, root.index);
+	if (openEnd === -1) return null;
+	if (selfClosingSlashAt(stripped, root.index, openEnd) !== -1) return null;
+	const close = findMatchingClose(stripped, root.name, openEnd + 1);
+	if (close === -1) return null;
+	const tail = stripped.slice(stripped.indexOf(">", close) + 1);
+	const tags: string[] = [];
+	const stack: string[] = [];
+	for (let i = 0; i < tail.length; ) {
+		if (tail[i] !== "<") {
+			const nextLt = tail.indexOf("<", i);
+			i = nextLt === -1 ? tail.length : nextLt;
+			continue;
+		}
+		if (
+			tail.startsWith("<!--", i) ||
+			tail.startsWith("<![CDATA[", i) ||
+			tail.startsWith("<?", i)
+		) {
+			const endMark = tail.startsWith("<!--", i)
+				? "-->"
+				: tail.startsWith("<![CDATA[", i)
+					? "]]>"
+					: "?>";
+			const from = tail.startsWith("<![CDATA[", i) ? i + 9 : tail.startsWith("<!--", i) ? i + 4 : i + 2;
+			const e = tail.indexOf(endMark, from);
+			if (e === -1) {
+				tags.push("");
+				break;
+			}
+			i = e + endMark.length;
+			continue;
+		}
+		if (tail.startsWith("<!", i)) {
+			const e = declarationEndAt(tail, i);
+			if (e === -1) {
+				tags.push("");
+				break;
+			}
+			i = e + 1;
+			continue;
+		}
+		const isClose = tail[i + 1] === "/" && /[A-Za-z_]/.test(tail[i + 2] ?? "");
+		const isOpen = !isClose && /[A-Za-z_]/.test(tail[i + 1] ?? "");
+		if (!isClose && !isOpen) {
+			i++;
+			continue;
+		}
+		let e = tagEndAt(tail, i);
+		if (e === -1) e = tagEndAtLenient(tail, i);
+		const nameStart = i + 1 + (isClose ? 1 : 0);
+		let nameEnd = nameStart;
+		while (nameEnd < tail.length && QNAME_CHAR_RE.test(tail[nameEnd]!)) nameEnd++;
+		const qname = tail.slice(nameStart, nameEnd).toUpperCase();
+		if (e === -1) {
+			if (stack.length === 0 && qname) tags.push(qname);
+			break;
+		}
+		if (isClose) {
+			if (stack.length === 0) {
+				if (qname) tags.push(qname);
+			} else {
+				for (let s = stack.length - 1; s >= 0; s--) {
+					if (stack.pop() === qname) break;
+				}
+			}
+		} else {
+			if (stack.length === 0 && qname) tags.push(qname);
+			if (selfClosingSlashAt(tail, i, e) === -1) stack.push(qname);
+		}
+		i = e + 1;
+	}
+	return tags;
+}
+
+/**
  * Valid XML 1.0 character range, mirroring grammar.ts `isValidXmlCode`:
  * rejects NUL, C0 controls (except tab/LF/CR), surrogates and FFFE/FFFF.
  */
@@ -678,18 +766,14 @@ function hasElement(
 							if (top.wanted !== null) found.add(top.wanted);
 							if (found.size === wantedNames.size) return found;
 						}
-						// F-7 round-2: a nested same-qname close never satisfies the
-						// outer direct child (per-frame pending), and the chain it
-						// just paired cannot close those frames any more: discard
-						// them uncredited so following siblings are root children
-						// again (`<SCOPE><SCOPE>s</SCOPE>` names only SCOPE missing;
-						// CONSTRAINTS/ACCEPTANCE_CRITERIA credit).
-						while (openStack.length > 0 && openStack[openStack.length - 1]!.name === qnameUpper) {
-							openStack.pop();
-							const cc = (openCounts.get(qnameUpper) ?? 1) - 1;
-							if (cc <= 0) openCounts.delete(qnameUpper);
-							else openCounts.set(qnameUpper, cc);
-						}
+						// F-7: only this frame's own close credits it (per-frame
+						// pending): a nested same-qname frame has wanted=null, so
+						// its close never satisfies an enclosing direct child, and
+						// enclosing same-qname frames stay open for their own
+						// close (`<SCOPE><SCOPE>s</SCOPE></SCOPE>` credits the outer
+						// SCOPE, as in grammar.ts's tree). An unclosed outer frame
+						// keeps following elements nested under it, not root
+						// children - no recovery credit for a malformed document.
 					} else {
 						// F-8: interleaved/mismatched close - pop through the
 						// matched frame WITHOUT crediting it or intervening
@@ -1176,8 +1260,9 @@ export function checkUpliftXml(
 	// and root_spawn checks (pre- and post-sanitise) below. Staged artifacts
 	// legitimately carry GRAPH_OF_THOUGHT/ISSUES siblings after the root, so
 	// an early second_root would mask missing_child/root_spawn for them -
-	// validateArtifacts ignores second_root by design, so an incomplete or
-	// spawn-carrying first root would pass that gate undetected.
+	// validateArtifacts still inspects that tail (only GRAPH_OF_THOUGHT/ISSUES
+	// siblings allowed; root_spawn/second_root there are fatal), so an
+	// incomplete or spawn-carrying first root must surface here first.
 	const inner = stripped.slice(openEnd + 1, close);
 	const rootBindings = parseNamespaceBindings(
 		stripped.slice(root.index + 1 + root.name.length, openEnd),

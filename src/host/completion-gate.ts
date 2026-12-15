@@ -21,7 +21,7 @@
  */
 import { createHash } from "node:crypto";
 import { redactSecrets } from "../redact.ts";
-import { checkUpliftXml } from "../uplift/xml.ts";
+import { checkUpliftXml, trailingStagedSiblingTags } from "../uplift/xml.ts";
 
 export type GateState =
 	| "discovering"
@@ -96,6 +96,10 @@ const GRAPH_OPEN = "<GRAPH_OF_THOUGHT";
 const GRAPH_CLOSE = "</GRAPH_OF_THOUGHT>";
 const ISSUES_OPEN = "<ISSUES";
 const ISSUES_CLOSE = "</ISSUES>";
+/** The only elements allowed after the uplift root in a staged artifact (F-5). */
+const STAGED_TAIL_ALLOWED = new Set(["GRAPH_OF_THOUGHT", "ISSUES"]);
+/** Trailing tags that are root spawns wherever they sit at tail top level (F-5). */
+const TAIL_ROOT_SPAWN_TAGS = new Set(["MERGE_GATE", "SECRETS", "SECURITY_REVIEW"]);
 
 function count(re: RegExp, text: string): number {
 	return text.match(re)?.length ?? 0;
@@ -156,11 +160,33 @@ export function validateArtifacts(
 				code: "truncated",
 				detail: "the uplift XML root is never closed",
 			});
-		// No second_root fatal here: the staged artifact is the FULL plan
-		// document, where GRAPH_OF_THOUGHT/ISSUES sibling blocks after the
-		// uplift root are the contract. second_root guards bare replies only
-		// (grokbot.validateUplift).
-		else if (checked.reason === "root_spawn")
+		// F-5: the staged artifact is the FULL plan document, so the only
+		// elements allowed after the uplift root are GRAPH_OF_THOUGHT/ISSUES
+		// siblings. Any other trailing top-level element is fatal: a
+		// MERGE_GATE/SECRETS/SECURITY_REVIEW tag (any case/namespace segment)
+		// is root_spawn, anything else (incl. a second uplift root) is
+		// second_root - matching the bare-reply gate (grokbot.validateUplift).
+		// Inert/attribute text in the tail never counts as an element.
+		else if (checked.reason === "second_root") {
+			const tailTags = trailingStagedSiblingTags(text);
+			if (tailTags?.some((tag) => tag.split(":").some((part) => TAIL_ROOT_SPAWN_TAGS.has(part))))
+				problems.push({
+					severity: "fatal",
+					code: "root_spawn",
+					detail:
+						"the plan carries a trailing MERGE_GATE/SECRETS/SECURITY_REVIEW section after the uplift root",
+				});
+			else if (
+				!tailTags ||
+				tailTags.some((tag) => !STAGED_TAIL_ALLOWED.has(tag.split(":").pop() ?? ""))
+			)
+				problems.push({
+					severity: "fatal",
+					code: "second_root",
+					detail:
+						"the plan carries an element after the uplift root other than a GRAPH_OF_THOUGHT/ISSUES sibling",
+				});
+		} else if (checked.reason === "root_spawn")
 			problems.push({
 				severity: "fatal",
 				code: "root_spawn",
