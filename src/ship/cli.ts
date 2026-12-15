@@ -2231,8 +2231,17 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
 	const boundShip = readShip(ctx.statePath);
+	const rawPr: unknown = boundShip?.pr;
+	if (
+		rawPr &&
+		(typeof rawPr !== "object" ||
+			Array.isArray(rawPr) ||
+			typeof (rawPr as { number?: unknown }).number !== "number" ||
+			typeof (rawPr as { head?: unknown }).head !== "string")
+	)
+		return { ok: false, done: false, reason: "no PR is bound to this session" };
 	const pr =
-		boundShip?.pr && typeof boundShip.pr === "object" ? boundShip.pr : undefined;
+		rawPr && typeof rawPr === "object" ? (rawPr as PrRef) : undefined;
 	// Idempotent only when the phase is merged and no recorded passed merge attempt names a
 	// different head (markShipMerged's rule); every other mark-merged writes a new passed
 	// attempt for pr.head and must be verified below, merged phase or not.

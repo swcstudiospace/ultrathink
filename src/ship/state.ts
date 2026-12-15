@@ -140,9 +140,11 @@ export function isFinished(ship: Partial<ShipState>): boolean {
 }
 
 /**
- * Head equality for recorded SHAs: case-insensitive equality, or an abbreviated hex form
+ * Head equality for recorded SHAs: case-insensitive equality, or an abbreviated form
  * (at least 7 chars) that is a prefix of the full SHA — the same commit recorded short vs
- * full (legacy short-headed records). Two full SHAs that merely share a prefix never match.
+ * full (legacy short-headed records, hex or synthetic). Two heads that merely share a
+ * prefix at equal length never match. The >=7 prefix rule is charset-agnostic so internal
+ * comparisons agree with `headVerified`'s prefix allowance for every legacy head form.
  */
 export function sameHead(a: unknown, b: unknown): boolean {
 	if (typeof a !== "string" || typeof b !== "string" || a === "" || b === "") return false;
@@ -150,18 +152,19 @@ export function sameHead(a: unknown, b: unknown): boolean {
 	const lb = b.toLowerCase();
 	if (la === lb) return true;
 	const [short, long] = la.length < lb.length ? [la, lb] : [lb, la];
-	return (
-		short.length >= 7 &&
-		/^[0-9a-f]+$/.test(short) &&
-		/^[0-9a-f]+$/.test(long) &&
-		long.startsWith(short)
-	);
+	return short.length >= 7 && long.startsWith(short);
 }
 
-/** owner/repo of a recorded PR (lowercased: GitHub names are case-insensitive), else parsed from its url. */
+/**
+ * owner/repo of a recorded PR (lowercased: GitHub names are case-insensitive), else parsed from its url.
+ * Never throws on a type-corrupt stored/entry PR: a present-but-non-string `repo` yields undefined
+ * rather than falling back to a url that could launder a different repo's same-number PR.
+ */
 function prRepo(pr: PrRef): string | undefined {
-	if (pr.repo) return pr.repo.toLowerCase();
-	const match = pr.url?.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/\d+/);
+	if (!pr || typeof pr !== "object" || Array.isArray(pr)) return undefined;
+	if (pr.repo !== undefined) return typeof pr.repo === "string" && pr.repo ? pr.repo.toLowerCase() : undefined;
+	if (typeof pr.url !== "string") return undefined;
+	const match = pr.url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/\d+/);
 	return match ? `${match[1]}/${match[2]}`.toLowerCase() : undefined;
 }
 
@@ -205,6 +208,9 @@ export function bindShip(
 			// Same PR means same number in the same repo. The repo is recovered from the recorded url for
 			// legacy records that omit it; when neither side establishes a repo the identity is unproven,
 			// so the bind falls through to the refusal/replace path instead of silently rebinding.
+			if (!pr || typeof pr !== "object" || typeof pr.number !== "number" || typeof pr.head !== "string")
+				return { outcome: "unavailable" };
+			const incomingRepo = prRepo(pr);
 			const priorRepo = priorPr ? prRepo(priorPr) : undefined;
 			// Locked re-verification of the caller's prior-PR snapshot on every path (same-PR,
 			// finished-archive and replace alike): `null` expects no prior PR, a value expects
@@ -229,8 +235,8 @@ export function bindShip(
 				priorPr !== undefined &&
 				priorPr.number === pr.number &&
 				priorRepo !== undefined &&
-				pr.repo !== undefined &&
-				priorRepo === pr.repo.toLowerCase();
+				incomingRepo !== undefined &&
+				priorRepo === incomingRepo;
 			if (priorPr && samePr && !isFinished(prior)) {
 				if (sameHead(priorPr.head, pr.head)) {
 					const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
@@ -271,9 +277,10 @@ export function bindShip(
 									(entry) =>
 										!(
 											entry?.pr &&
+											typeof entry.pr === "object" &&
 											entry.pr.number === pr.number &&
-											pr.repo !== undefined &&
-											prRepo(entry.pr) === pr.repo.toLowerCase()
+											incomingRepo !== undefined &&
+											prRepo(entry.pr) === incomingRepo
 										),
 								),
 							}
@@ -367,14 +374,19 @@ export function markShipMerged(
 			const prior = priorShip(record);
 			const pr = prior.pr;
 			if (!pr) return { outcome: "unbound" };
+			if (
+				typeof pr !== "object" ||
+				Array.isArray(pr) ||
+				typeof pr.number !== "number" ||
+				typeof pr.head !== "string"
+			)
+				return { outcome: opts.expectedPr ? "mismatch" : "unbound" };
 			// The caller verified a snapshot on GitHub before this locked write; only stamp the
 			// merge when the bound PR is still that verified one (same number/repo, same head).
 			if (opts.expectedPr) {
 				const expected = opts.expectedPr;
 				const repoMatches =
-					prRepo(pr) === undefined && prRepo(expected) === undefined
-						? true
-						: prRepo(pr) !== undefined && prRepo(pr) === prRepo(expected);
+					prRepo(pr) !== undefined && prRepo(pr) === prRepo(expected);
 				if (pr.number !== expected.number || !repoMatches || !sameHead(pr.head, expected.head))
 					return { outcome: "mismatch" };
 			}
