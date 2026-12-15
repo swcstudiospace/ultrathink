@@ -1527,8 +1527,7 @@ async function repairPass(
 				// unmarked. Degrade it (cause recorded) and mark its own
 				// successors stale so they refill against the degraded node.
 				degradeNode(ctx, node, error);
-				for (const child of graph.nodes)
-					if (child.dependsOn.includes(node.id)) stale.add(child.id);
+				for (const child of graph.nodes) if (child.dependsOn.includes(node.id)) stale.add(child.id);
 				continue;
 			}
 			// The repair pass is already the second chance: a selector failure here degrades at once (F-26).
