@@ -346,13 +346,13 @@ function isTestHarnessFile(path: string): boolean {
 	if (/\.(test|spec)\.[^/]+$/.test(base) || base.endsWith(".snap")) return true;
 	const words = normalized.split(/[^a-z0-9]+/).filter((word) => word.length > 0);
 	if (words.some((word) => HARNESS_WORDS.has(word))) return true;
-	// Fail-closed stems (see the HARNESS_DIRS header): `supporting`,
-	// `helperimpl` and split `setupFiles` are refused as harness-adjacent;
-	// the diff-audit restore bounds the cost of a false refusal.
+	// F-51: no helper/support prefix stems -- legitimate production
+	// files (`src/support.ts`, `src/helpers.ts`, `helperimpl`) must not
+	// be refused as harness-adjacent. Harness dirs above (`support/`,
+	// `helpers/` segments) and exact `setup`/`testutils` words still
+	// fail closed; the diff-audit restore bounds the residual.
 	return words.some(
 		(word) =>
-			word.startsWith("helper") ||
-			word.startsWith("support") ||
 			word === "setup" ||
 			word === "testutils" ||
 			word === "testutil" ||
@@ -562,6 +562,7 @@ function fingerprintFile(
 					// before/after fingerprints identical for untouched files.
 					const onlyCtimeDrift =
 						nowStat !== undefined &&
+						nowStat.dev === stat.dev &&
 						nowStat.ino === stat.ino &&
 						nowStat.size === stat.size &&
 						nowStat.mtimeMs === stat.mtimeMs &&
@@ -575,7 +576,12 @@ function fingerprintFile(
 							hit.fp ===
 								`h:${stat.mode}:${stat.ctimeMs}:${createHash("sha256").update(content).digest("hex")}`;
 						if (hashMatches) {
-							fingerprintCache.set(abs, { ...hit, ctimeMs: nowStat.ctimeMs, dev: stat.dev });
+							// F-52: adopt only if the shared cache still holds
+							// the entry we compared against (same dev/ino/fp);
+							// a concurrent loop's fresher entry wins.
+							const cur = fingerprintCache.get(abs);
+							if (cur?.dev === hit.dev && cur.ino === hit.ino && cur.fp === hit.fp)
+								fingerprintCache.set(abs, { ...hit, ctimeMs: nowStat.ctimeMs, dev: stat.dev });
 							return { fp: hit.fp, content };
 						}
 					}
@@ -632,22 +638,30 @@ function fingerprintFile(
 					try {
 						const nowStat = lstatSync(abs);
 						if (
+							nowStat.dev === stat.dev &&
 							nowStat.ino === stat.ino &&
 							nowStat.size === stat.size &&
 							nowStat.mtimeMs === stat.mtimeMs &&
 							nowStat.mode === stat.mode &&
 							nowStat.ctimeMs !== stat.ctimeMs
 						)
-							effectiveHit = { ...hit, ctimeMs: nowStat.ctimeMs };
+							effectiveHit = { ...hit, ctimeMs: nowStat.ctimeMs, dev: nowStat.dev };
 					} catch {
 						/* keep pre-read ctime */
 					}
 				}
+				// F-52: never overwrite a concurrent loop's fresher cache
+				// entry with our stale hit copy -- compare-and-set on
+				// dev/ino/fp identity.
+				const stillOurs = (): boolean => {
+					const cur = fingerprintCache.get(abs);
+					return cur?.dev === hit.dev && cur.ino === hit.ino && cur.fp === hit.fp;
+				};
 				if (fp !== hit.fp) {
-					fingerprintCache.set(abs, { ...hit, fp });
+					if (stillOurs()) fingerprintCache.set(abs, { ...hit, fp });
 					return captureContent ? { fp, content: bytes } : { fp };
 				}
-				if (effectiveHit !== hit) fingerprintCache.set(abs, effectiveHit);
+				if (effectiveHit !== hit && stillOurs()) fingerprintCache.set(abs, effectiveHit);
 			}
 		}
 		return { fp: hit.fp };

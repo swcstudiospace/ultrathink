@@ -52,27 +52,12 @@ import { basename, dirname, join, sep } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
 import { redactSecrets } from "../../../redact.ts";
 
-/**
- * Bubblewrap reports a signal-killed namespace init as exit code
- * 128 + signal instead of dying by the signal itself, so the host
- * spawn sees (137, null) for a PR self-SIGKILL. Map that convention
- * back to the signal so self-kills are recorded as signals, never
- * as ordinary non-zero exits (and never as env gaps). This runner
- * always spawns through bwrap, so 128+n here is bwrap's forwarding
- * convention, not a bare child's exit(n).
- */
-function signalNameFromExitCode(code: number): string | null {
-	// F-51: 137 is also the common OOM/test-harness exit(n) convention;
-	// bwrap forwarding cannot be distinguished from a plain exit(137),
-	// so never rewrite the ambiguous 137 as a SIGKILL.
-	if (code === 137) return null;
-	const signo = code - 128;
-	if (signo < 1 || signo > 64) return null;
-	for (const [name, value] of Object.entries(constants.signals)) {
-		if (value === signo) return name;
-	}
-	return null;
-}
+// F-47: never rewrite exit codes >128 (128+signo) into signals: a
+// plain exit(143)/exit(137) from the test harness is indistinguishable
+// from bwrap forwarding a signal death, and rewriting it misclassifies
+// an ordinary non-zero exit as a signal kill (double-counting any
+// extracted errors in classify()). Real signal deaths arrive via the
+// spawn close event's signal field and are recorded as-is.
 
 export interface SandboxedRunResult {
 	exitCode: number | null;
@@ -1087,14 +1072,11 @@ export function createSandboxRunner(
 				// F-45: never leak the abort listener -- a later abort on a
 				// reused signal must not re-enter killGroup() for a settled run.
 				options.signal?.removeEventListener("abort", onAbort);
-				if (signal === null && termSignal === null && exitCode !== null && exitCode > 128) {
-					const name = signalNameFromExitCode(exitCode);
-					if (name !== null) {
-						signal = name;
-						exitCode = null;
-					}
-				}
-				cleanupPrecreated();
+				// F-47: no exit-code>128 -> signal rewrite (see header note).
+				// F-45: no cleanupPrecreated() here -- untouched placeholders
+				// are removed by the loop's restore handling AFTER
+				// classify(), so a legitimately produced empty artifact
+				// (e.g. an empty dir) is not deleted before classify sees it.
 				if (grace !== undefined) clearTimeout(grace);
 				clearTimeout(timer);
 				clearInterval(poll);

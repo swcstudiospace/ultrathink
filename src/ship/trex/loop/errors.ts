@@ -33,7 +33,13 @@ export interface TrexError {
 export function normaliseSignature(line: string): string {
 	return (
 		line
-			.replace(/([^\s:'"()]+\.[a-zA-Z]{1,5}):\d+(?::\d+)?/g, "$1")
+			// F-50: strip :line(:col) only after a known source/data
+			// extension, so a host:port (`api.example.com:443`) keeps
+			// its port and does not merge signatures across ports.
+			.replace(
+				/([^\s:'"()]+\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts|py|rb|go|rs|java|kt|kts|c|h|cpp|cc|php|swift|scala|sh|bash|zsh|json|md|mdx|txt|yml|yaml|toml))(?::\d+(?::\d+)?)/gi,
+				"$1",
+			)
 			.replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?/g, "<ts>")
 			.replace(/0x[0-9a-fA-F]+/g, "<hex>")
 			.replace(/\/(tmp|private\/tmp|var\/folders)\/[^\s:'"]+/g, "<tmp>")

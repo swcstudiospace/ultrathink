@@ -292,13 +292,15 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		};
 		collectStrings(parsed);
 		const concatenated = allStrings.join("");
-		// F-46: substring/concatenation leak checks apply only to secrets
-		// long enough to be unmistakable (>=8 trimmed chars) and never to
-		// a secret that is a substring of a redaction marker itself;
-		// short/common substrings would withhold honest artefacts.
+		// F-46: leak checks apply to EVERY non-empty secret, short ones
+		// (4-char tokens/PINs) included -- the per-string walk masks
+		// exact matches, so a short secret surviving here arrived via
+		// split fields or an escaped form and must fail closed. Only a
+		// secret that is a substring of a redaction marker itself is
+		// exempt (it can only have come from redaction).
 		const leakSecrets = secrets.filter(
 			(s) =>
-				s.trim().length >= 8 &&
+				s.trim().length > 0 &&
 				!"[redacted]".includes(s.trim()) &&
 				!REDACT_FAIL_CLOSED.includes(s.trim()),
 		);

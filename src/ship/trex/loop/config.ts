@@ -231,9 +231,24 @@ export function dangerousInterpreterFlag(
 		if (name !== "python" && arg.startsWith("-eval")) return "-e";
 		if (flags.some((flag) => flag.length === 2 && arg.startsWith(flag) && arg.length > 2))
 			return flags.find((flag) => arg.startsWith(flag));
+		// F-49: a cluster is inline code only when every preceding short
+		// is a known boolean short for this interpreter (python -Ic);
+		// a value-taking short consumes the rest (ruby/perl -Icode) and
+		// an unknown short stops the cluster (node/bun -level: `l` is
+		// not a boolean short, so the later `e` is not -e).
+		const booleanShorts: ReadonlySet<string> =
+			name === "python"
+				? new Set("bBEsIqSuvx".split(""))
+				: name === "perl"
+					? new Set("wWaAcCdDEfiklmnPSstTxXU".split(""))
+					: new Set<string>();
 		if (/^-[A-Za-z]{2,}$/.test(arg)) {
+			const prev: string[] = [];
 			for (const ch of arg.slice(1)) {
-				if (flags.includes(`-${ch}`)) return `-${ch}`;
+				if (flags.includes(`-${ch}`) && prev.every((p) => booleanShorts.has(p))) return `-${ch}`;
+				if (valueFlags.has(`-${ch}`)) break;
+				if (!booleanShorts.has(ch)) break;
+				prev.push(ch);
 			}
 		}
 		if (arg.startsWith("-") && arg !== "-") {
