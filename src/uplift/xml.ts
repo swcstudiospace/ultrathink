@@ -122,7 +122,7 @@ export function isValidXmlCode(code: number): boolean {
  * invalid references (`&#0;`, controls, surrogates) stay unexpanded text.
  * Duplicated here because grammar.ts imports this module (no cycle).
  */
-export function decodeEntities(raw: string): string {
+function decodeEntities(raw: string): string {
 	return raw.replace(/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g, (entity, body: string) => {
 		if (body === "amp") return "&";
 		if (body === "lt") return "<";
