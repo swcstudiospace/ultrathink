@@ -129,7 +129,10 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
 	// F-23(r2): a NUL byte is never a valid path character; reject before any
 	// resolve()/realpathOrResolve() call can swallow the TypeError or throw raw.
 	if (typeof snapshotPath !== "string" || typeof baseDir !== "string")
-		throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path (fail-closed)");
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"must be a string path (fail-closed)",
+		);
 	if (snapshotPath.includes("\u0000") || baseDir.includes("\u0000"))
 		throw new BootConfigError(
 			"tools.substrate.snapshotPath",
@@ -248,7 +251,10 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 			"explicit snapshotBaseDir is required (no default containment root; fail-closed)",
 		);
 	if (typeof snapshotPath !== "string" || typeof baseDir !== "string")
-		throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path (fail-closed)");
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"must be a string path (fail-closed)",
+		);
 	if (snapshotPath.includes("\u0000") || baseDir.includes("\u0000"))
 		throw new BootConfigError(
 			"tools.substrate.snapshotPath",
@@ -264,7 +270,13 @@ export function readResolvedSnapshotFile(resolvedPath: string, baseDir?: string)
 			"tools.substrate.snapshotPath",
 			"explicit snapshotBaseDir is required (no default containment root; fail-closed)",
 		);
-	if (typeof resolvedPath !== "string" || typeof baseDir !== "string" || resolvedPath.includes("\u0000") || baseDir.includes("\u0000") || !isAbsolute(resolvedPath))
+	if (
+		typeof resolvedPath !== "string" ||
+		typeof baseDir !== "string" ||
+		resolvedPath.includes("\u0000") ||
+		baseDir.includes("\u0000") ||
+		!isAbsolute(resolvedPath)
+	)
 		throw new BootConfigError(
 			"tools.substrate.snapshotPath",
 			"must resolve inside the allowed snapshot directory",

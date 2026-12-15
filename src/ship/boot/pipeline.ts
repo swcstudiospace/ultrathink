@@ -348,7 +348,7 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 				});
 		}
 		return withManifest(merged);
-	} catch (e) {
+	} catch {
 		// Hostile/cyclic prior: ignore it and attach the fresh manifest; a
 		// freshManifest() failure above rethrows its safe fail-closed Error.
 		return withManifest(freshManifest());
