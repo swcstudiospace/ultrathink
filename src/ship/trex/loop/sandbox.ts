@@ -52,29 +52,12 @@ import { basename, dirname, join, sep } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
 import { redactSecrets } from "../../../redact.ts";
 
-/**
- * Bubblewrap reports a signal-killed namespace init as exit code
- * 128 + signal instead of dying by the signal itself, so the host
- * spawn sees (143, null) for a self-SIGTERM inside bwrap: the close
- * event's signal field only carries a direct death of bwrap itself,
- * never the child's. Map the unambiguous 128+signo convention back to
- * the signal so self-kills are recorded as signals, never as ordinary
- * non-zero exits (and never as env gaps). 137 stays unmapped (F-51):
- * it is also the common exit(137) harness convention and cannot be
- * distinguished from a forwarded SIGKILL.
- */
-function signalNameFromExitCode(code: number): string | null {
-	// F-51: 137 is also the common OOM/test-harness exit(n) convention;
-	// bwrap forwarding cannot be distinguished from a plain exit(137),
-	// so never rewrite the ambiguous 137 as a SIGKILL.
-	if (code === 137) return null;
-	const signo = code - 128;
-	if (signo < 1 || signo > 64) return null;
-	for (const [name, value] of Object.entries(constants.signals)) {
-		if (value === signo) return name;
-	}
-	return null;
-}
+// F-51 (round 3): no exit-code-to-signal mapping. Bubblewrap forwards a
+// signal-killed child as 128+signo, but a plain `exit(143)` is
+// indistinguishable from that forwarding (and 137 from a forwarded
+// SIGKILL), so rewriting any 128+signo code to exitCode null/signal
+// misclassifies ordinary exits. Only an actual signal death observed by
+// the host close event (or our own kill) is recorded as a signal.
 
 export interface SandboxedRunResult {
 	exitCode: number | null;
@@ -734,7 +717,13 @@ export function discoverShadowPaths(cwd: string): string[] {
 				const targetSensitive =
 					isSensitiveName(targetBase) ||
 					targetSegs.some((s) => bareSensitiveDir(s)) ||
-					targetSegs.some((s) => isSensitiveName(s, true));
+					targetSegs.some((s) => isSensitiveName(s, true)) ||
+					// F-52 (round 3): any sensitive-word component in the
+					// target path (not only bare secrets/credentials)
+					// makes the reached file sensitive.
+					targetSegs.some((s) =>
+						/(secret|credential|passwd|password|vault|token|api[-_]?key|private[-_]?key)/i.test(s),
+					);
 				if (
 					inheritedSensitive ||
 					isSensitiveName(entry.name, targetIsDir) ||
@@ -747,7 +736,7 @@ export function discoverShadowPaths(cwd: string): string[] {
 					continue;
 				}
 				if (targetIsDir && !ancestorReals.includes(targetReal))
-					walk(path, depth + 1, inheritedSensitive || bareSensitiveDir(entry.name) || targetSegs.some((s) => bareSensitiveDir(s)), [...ancestorReals, targetReal]);
+					walk(path, depth + 1, inheritedSensitive || bareSensitiveDir(entry.name) || /(secret|credential|passwd|password|vault|token)/i.test(entry.name) || targetSegs.some((s) => bareSensitiveDir(s) || /(secret|credential|passwd|password|vault|token)/i.test(s)), [...ancestorReals, targetReal]);
 				continue;
 			}
 			if (inheritedSensitive || isSensitiveName(entry.name, entry.isDirectory())) {
@@ -760,7 +749,7 @@ export function discoverShadowPaths(cwd: string): string[] {
 				let dirReal = path;
 				try { dirReal = realpathSync(join(cwd, path)); } catch { /* lexical */ }
 				if (!ancestorReals.includes(dirReal))
-					walk(path, depth + 1, inheritedSensitive || bareSensitiveDir(entry.name), [...ancestorReals, dirReal]);
+					walk(path, depth + 1, inheritedSensitive || bareSensitiveDir(entry.name) || /(secret|credential|passwd|password|vault|token)/i.test(entry.name), [...ancestorReals, dirReal]);
 			}
 		}
 	};
@@ -1156,10 +1145,10 @@ export function createSandboxRunner(
 				// (e.g. self-SIGTERM -> 143). Map it back to the signal (137
 				// stays ambiguous/unmapped) so classify takes the signal path
 				// instead of the generic no-error-lines path.
-				const mappedSignal =
-					signal ?? termSignal ?? (exitCode !== null ? signalNameFromExitCode(exitCode) : null);
-				const effectiveExitCode =
-					mappedSignal !== null && signal === null && termSignal === null ? null : exitCode;
+				// F-51 (round 3): preserve the numeric exit code verbatim;
+				// signal is set only for an observed/own signal death.
+				const mappedSignal = signal ?? termSignal;
+				const effectiveExitCode = exitCode;
 				// F-45: no cleanupPrecreated() here -- untouched placeholders
 				// are removed by the loop's restore handling AFTER
 				// classify(), so a legitimately produced empty artifact

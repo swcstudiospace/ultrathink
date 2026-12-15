@@ -853,6 +853,24 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 			const rel = a.slice(rootTrim.length + 1);
 			return before.fingerprints.get(rel)?.startsWith("link:");
 		});
+	// F-45 (round 3): baseline link ancestors are unchanged when every
+	// such ancestor still carries its baseline link text -- only then may
+	// restore write/delete through the link (incl. to an outside-root
+	// target) to undo an in-place edit/creation under it.
+	const baselineLinksUnchanged = (abs: string): boolean =>
+		ancestorsOf(abs).every((a) => {
+			const rel = a.slice(rootTrim.length + 1);
+			const fp = before.fingerprints.get(rel);
+			if (!fp?.startsWith("link:")) return true;
+			const rest = fp.slice(5);
+			const m = /:t:(?:\d+:[\d.eE+-]+:[\d.eE+-]+:[\d.eE+-]+:\d+|unreadable)$/.exec(rest);
+			const target = m ? rest.slice(0, m.index) : rest;
+			try {
+				return readlinkSync(a) === target;
+			} catch {
+				return false;
+			}
+		});
 	const ensureRealParents = (abs: string): void => {
 		for (const ancestor of ancestorsOf(abs)) {
 			let stat: Stats;
@@ -872,13 +890,18 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 		if (before.fingerprints.has(path)) continue;
 		// F-46: never delete a baseline-seen path we hold no contents for.
 		if (before.seenPaths?.has(path)) { unrestored.push(path); continue; }
+		// F-50 (round 3): on a truncated baseline an unfingerprinted path
+		// may be a beyond-frontier PRE-EXISTING file (frontier shifted
+		// between snapshots), never a proven creation -- deleting it would
+		// mutilate the checkout. Report unrestored instead (F-47).
+		if (before.truncated) { unrestored.push(path); continue; }
 		const abs = join(root, path);
 		try {
 			if (!hasSymlinkAncestor(abs)) removePathNoFollow(abs);
 			// F-49: a created path under a symlink ancestor is removed only
 			// when it resolves inside root; otherwise leave it but report
 			// it unrestored instead of silently claiming restoration.
-			else if (resolveContained(abs)) removePathNoFollow(abs);
+			else if (resolveContained(abs) || (throughBaselineLink(abs) && baselineLinksUnchanged(abs))) removePathNoFollow(abs);
 			else unrestored.push(path);
 		} catch {
 			/* best-effort */
@@ -1024,22 +1047,22 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 				});
 				if (!throughLink) ensureRealParents(abs);
 				// F-48: never write/delete through a baseline link escaping
-				// cwd (O_NOFOLLOW guards only the final component).
-				if (throughLink && !resolveContained(abs)) {
+				// cwd (O_NOFOLLOW guards only the final component) -- unless
+				// F-45 (round 3): the baseline link text is unchanged and we
+				// hold captured bytes, in which case writing through restores
+				// the outside target's original bytes (undoing the edit)
+				// instead of leaving the host file tampered in place.
+				if (throughLink && !resolveContained(abs) && !baselineLinksUnchanged(abs)) {
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
 				}
-				// F-52: re-validate containment immediately before the
-				// write (a concurrent writer may have swapped an ancestor
-				// symlink after the checks above); O_NOFOLLOW on the final
-				// component plus this re-check fail closed to unrestored.
 				if (!throughLink && hasSymlinkAncestor(abs)) {
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
 				}
-				if (throughLink && !resolveContained(abs)) {
+				if (throughLink && !resolveContained(abs) && !baselineLinksUnchanged(abs)) {
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
@@ -1477,6 +1500,19 @@ function isForbiddenFixerFile(path: string): boolean {
 	if ((segments.includes("ci") || segments.includes(".ci") || segments.some((s, i) => s === "scripts" && segments[i + 1]?.toLowerCase() === "ci")) && /\.(?:sh|bash|zsh|py|ya?ml|mjs|cjs|js|ts)$/i.test(base)) return true;
 	if (segments.includes("scripts") && /\.(?:sh|bash|zsh)$/i.test(base)) return true;
 	if (segments.includes(".github") || segments.includes(".gitlab")) return true;
+	// F-46 (round 3): a GitHub action definition at ANY depth (incl. a
+	// root action.yml/action.yaml) and generic workflow-called wiring
+	// outside .github (workflows/ or actions/ dirs, CI/workflow scripts):
+	// such files become CI-token code execution on merge, so a fixer edit
+	// must never pass merely because it is not under .github/actions.
+	if (/^action\.ya?ml$/i.test(base)) return true;
+	if (segments.some((s) => /^(?:workflows?|actions?)$/i.test(s))) return true;
+	if (
+		segments.some((s) => /^(?:ci|scripts?)$/i.test(s)) &&
+		/\.(?:ya?ml|json|sh|bash|zsh|py|mjs|cjs|js|ts|ps1|rb|pl)$/i.test(base)
+	)
+		return true;
+	if (/^(?:workflow|ci)(?:[._-].*)?\.(?:ya?ml|sh|bash|zsh|py|mjs|cjs|js|ts)$/i.test(base)) return true;
 	if (
 		/^\.gitlab-ci\.ya?ml$/i.test(base) ||
 		/^dockerfile(?:\..*)?$/i.test(base) ||
@@ -1781,6 +1817,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		if (!truncated) return [...changed];
 		const restored = new Set(before.fingerprints.keys());
 		for (const path of changed) restored.add(path);
+		// F-47 (round 3): also restore every baseline-enumerated path.
+		// Unfingerprinted seen paths have no captured bytes, so
+		// restorePaths reports them unrestored (never deletes them,
+		// F-50) instead of sparing them silently as "restored".
+		if (before.seenPaths) for (const path of before.seenPaths) restored.add(path);
 		// Round-2 F-50: beyond-frontier paths have no fingerprint in
 		// either snapshot, so changedSince cannot see edits to them.
 		// Do not spare paths merely because the baseline walk enumerated

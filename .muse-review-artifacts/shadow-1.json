@@ -1,19 +1,19 @@
 {
-  "briefHash": "50beb7c0e1dab0c477399901b47d0cc0f6838d25be25ad4b6f77eafae871b486",
+  "briefHash": "1db68a8e3fc2a4424e11a65d748e50511924c410fb56e145b0777440a2537808",
   "verdict": {
-    "briefHash": "50beb7c0e1dab0c477399901b47d0cc0f6838d25be25ad4b6f77eafae871b486",
+    "briefHash": "1db68a8e3fc2a4424e11a65d748e50511924c410fb56e145b0777440a2537808",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "462f35dd4d9e966a48ae3516da1a48958c8dca33",
+    "headSha": "465c8b0196b41c56992ee7e57a986f3580c8926e",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
-      "openMinors": 4,
+      "openMajors": 4,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 2,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "462f35dd4d9e966a48ae3516da1a48958c8dca33",
+        "headSha": "465c8b0196b41c56992ee7e57a986f3580c8926e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts snapshotTree(): a symlinked directory resolving outside root is fingerprinted only by link text plus the followed target directory stat and is not walked (insideRoot guard);",
-        "body": "src/ship/trex/loop/loop.ts snapshotTree(): a symlinked directory resolving outside root is fingerprinted only by link text plus the followed target directory stat and is not walked (insideRoot guard); an in-place edit to an existing file inside the outside target changes neither that directory stat nor any fingerprinted child path, so changedSince/touchesSymlinkPath miss it when the fixer omits changedFiles and the outside edit persists under RESOLVED.",
+        "title": "loop.ts snapshotTree/restoreSet/restorePaths on truncated snapshots: restoreSet only restores fingerprinted plus changed paths and changedSince only compares fingerprints, so an edit to a pre-existing",
+        "body": "loop.ts snapshotTree/restoreSet/restorePaths on truncated snapshots: restoreSet only restores fingerprinted plus changed paths and changedSince only compares fingerprints, so an edit to a pre-existing file beyond the baseline fingerprint/enumeration frontier is neither detected nor restored and is re-baselined by the next loop run in the same cwd; conversely a pre-existing path beyond the baseline frontier that enters the after-snapshot fingerprints after the frontier shifts is absent from before.fingerprints and before.seenPaths, so restorePaths treats it as a creation and deletes it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "462f35dd4d9e966a48ae3516da1a48958c8dca33",
+        "headSha": "465c8b0196b41c56992ee7e57a986f3580c8926e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts isForbiddenFixerFile(): blocks .github/workflows and several CI providers but not .github/actions/**/action.yml|yaml, a root action.yml|yaml, Containerfile or *.dockerfile; ",
-        "body": "src/ship/trex/loop/loop.ts isForbiddenFixerFile(): blocks .github/workflows and several CI providers but not .github/actions/**/action.yml|yaml, a root action.yml|yaml, Containerfile or *.dockerfile; a fixer edit to a local action executed by an existing workflow passes the self-reported and diff audits and remains trusted after a clean recheck.",
+        "title": "loop.ts restorePaths removePathNoFollow: deletion failures in the creation-removal loop are swallowed with no unrestored entry and no post-delete verification (e.g. a planted file under a chmod 0500 d",
+        "body": "loop.ts restorePaths removePathNoFollow: deletion failures in the creation-removal loop are swallowed with no unrestored entry and no post-delete verification (e.g. a planted file under a chmod 0500 directory cannot be unlinked), and several callers ignore the unrestored return before re-baselining, so a sandbox- or fixer-planted artifact file can survive a claimed restore into the recheck/next baseline.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "462f35dd4d9e966a48ae3516da1a48958c8dca33",
+        "headSha": "465c8b0196b41c56992ee7e57a986f3580c8926e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/ci-suites.ts runRound entry: await pending.catch(() => undefined) on abandonedLoopPromise is unbounded, so a signal-ignoring trexLoop that never settles hangs every later round indefinitely a",
-        "body": "src/ship/ci-suites.ts runRound entry: await pending.catch(() => undefined) on abandonedLoopPromise is unbounded, so a signal-ignoring trexLoop that never settles hangs every later round indefinitely and defeats the 30s grace/abandon design in the timed-out branch.",
+        "title": "ci-suites.ts redactArtefact splitAcrossStrings: for secrets of 4+ chars fragments must be at least 2 chars, so a secret interleaved character-by-character with filler inside one string (or with 1-char",
+        "body": "ci-suites.ts redactArtefact splitAcrossStrings: for secrets of 4+ chars fragments must be at least 2 chars, so a secret interleaved character-by-character with filler inside one string (or with 1-char fragments across strings) never completes the DP match and is published unchanged by writeArtifact instead of failing closed.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "462f35dd4d9e966a48ae3516da1a48958c8dca33",
+        "headSha": "465c8b0196b41c56992ee7e57a986f3580c8926e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts restoreSet()/changedSince() on truncated snapshots: restoreSet spares every before.seenPaths path and changedSince only compares fingerprints, so edits or deletions to beyon",
-        "body": "src/ship/trex/loop/loop.ts restoreSet()/changedSince() on truncated snapshots: restoreSet spares every before.seenPaths path and changedSince only compares fingerprints, so edits or deletions to beyond-frontier pre-existing files are neither detected nor restored, yet initial/recheck tamper transitions can still report writes restored with an empty unrestored list and the polluted tree is re-baselined by the next loop run in the same cwd.",
+        "title": "loop.ts isForbiddenFixerFile: the CI denylist misses executable wiring it does not name, e.g. *.dockerfile (pattern is anchored to ^dockerfile), a root or tools/ action.yml outside .github, and script",
+        "body": "loop.ts isForbiddenFixerFile: the CI denylist misses executable wiring it does not name, e.g. *.dockerfile (pattern is anchored to ^dockerfile), a root or tools/ action.yml outside .github, and scripts/*.py|js|mjs invoked by an existing workflow (scripts rule covers only sh/bash/zsh); a fixer that reads the workflows can edit such a file, pass both audits, and finish RESOLVED.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "462f35dd4d9e966a48ae3516da1a48958c8dca33",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/ci-suites.ts redactArtefact(): splitAcrossStrings advances at most one fragment per traversal string, so a secret partitioned with filler inside a single artefact string matches neither per-s",
-        "body": "src/ship/ci-suites.ts redactArtefact(): splitAcrossStrings advances at most one fragment per traversal string, so a secret partitioned with filler inside a single artefact string matches neither per-string redaction nor the boundary/joined checks and survives writeArtifact; the JSON-escaped-form check is additionally gated to secrets of at least 8 chars.",
+        "headSha": "465c8b0196b41c56992ee7e57a986f3580c8926e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/loop.ts"
+        },
+        "title": "Truncated-snapshot frontier plus outside-root symlink walk leaves beyond-frontier outside edits unrestored and unlisted, and the polluted tree is re-baselined by the next loop run in the shared cwd.",
+        "body": "Truncated-snapshot frontier plus outside-root symlink walk leaves beyond-frontier outside edits unrestored and unlisted, and the polluted tree is re-baselined by the next loop run in the shared cwd.\n\nChain: 1) PR tree forces snapshot truncation by itself (a large/deep tree, or a checkout symlink to a large outside host directory): snapshotTree stops fingerprinting at the 200k-entry/1GB/depth/deadline budgets, so files beyond the frontier have no fingerprint or captured contents, only names in seenPaths from the capped enumeratePaths pass. 2) The host fixer, reading PR-controlled content while reproducing the failure, edits an existing file beyond that frontier in place through the symlink (or directly) and omits it from changedFiles. 3) changedSince compares only fingerprints, so the edit produces no diff; touchesSymlinkPath and isForbiddenFixerFile only run on changed/reported paths, so neither fires. 4) The truncated audit does finish UNRESOLVED, but restoreSet on truncation is baseline-fingerprint keys plus visible changes only, restorePaths spares unfingerprinted seenPaths paths, and resolveContained refuses outside-root restoration, so the outside edit is neither restored nor reported as unrestored. 5) The shared host tree stays polluted; the next loop run in the same cwd re-baselines it, and once a later PR round removes the filler that forced truncation the polluted file is fingerprinted as original source and a clean recheck can finish RESOLVED, while host tooling can consume the outside file regardless of verdict.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: snapshotTree budget truncation plus seenPaths name-only enumeration, restoreSet fingerprint-only truncated restore, and resolveContained outside-root refusal, all in loop.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,16 +114,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "462f35dd4d9e966a48ae3516da1a48958c8dca33",
+        "headSha": "465c8b0196b41c56992ee7e57a986f3580c8926e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/trex/loop/loop.ts"
+          "path": "src/ship/ci-suites.ts"
         },
-        "title": "Outside-root symlink writes by the host fixer are invisible to every audit/restore layer, so a PR-planted link lets a prompt-injected fixer persistently modify host files outside the checkout under a ",
-        "body": "Outside-root symlink writes by the host fixer are invisible to every audit/restore layer, so a PR-planted link lets a prompt-injected fixer persistently modify host files outside the checkout under a trusted RESOLVED outcome.\n\nChain: 1) PR commits a directory symlink inside the checkout resolving outside the checkout root to a host directory holding executable or credential-adjacent files. 2) snapshotTree fingerprints that link only as link text plus the followed target directory stat and, because insideRoot is false, never walks the target. 3) The fixer, running unsandboxed on the host and reading PR-controlled repo content while reproducing the failure, overwrites an existing file in place through the link and omits it from changedFiles. 4) The target directory stat is unchanged by an in-place overwrite, changedSince reports no diff, touchesSymlinkPath and isForbiddenFixerFile never run on the real target path, and enumeratePaths/restorePaths do not descend the link even on the truncated path. 5) A clean recheck finishes RESOLVED while the outside-checkout edit persists on the runner/home/sibling tree and is picked up by later host tooling or jobs.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: snapshotTree insideRoot walk guard plus enumeratePaths using Dirent.isDirectory (false for links) plus restorePaths resolveContained reporting, all in loop.ts, none seeing the outside target children\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Split-secret artefact redaction can be evaded by one-character fragmentation inside a single fixer-controlled string, publishing host credentials to the PR author through the TREX artefact.",
+        "body": "Split-secret artefact redaction can be evaded by one-character fragmentation inside a single fixer-controlled string, publishing host credentials to the PR author through the TREX artefact.\n\nChain: 1) A prompt-injected host fixer (PR content it reads on the host while reproducing) reads a credential available to its host session that the bubblewrap sandbox env scrub never exposes to PR code. 2) The fixer encodes it into one fixer-result summary string inside the artefact by interleaving known filler between every character, so no two adjacent secret characters are contiguous. 3) Per-string redactSecrets finds no exact match; splitAcrossStrings' DP requires fragments of at least 2 chars (minFrag) to count toward a split leak, so 1-char fragments never advance doneFrag and the partition is missed; crossesBoundary, overlapMerged, joined and concatenated checks are all contiguous-only, and the JSON-escaped check likewise needs the escaped secret contiguously. 4) redactArtefact therefore returns the artefact instead of failing closed, and writeArtifact publishes trex-loop-<round>.json. 5) The PR author, who planted the instruction, strips the filler at the known stride and reconstructs the credential.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: splitAcrossStrings minFrag=2 fragment counting in redactArtefact, combined with exact-only per-string redaction and the writeArtifact publication path in ci-suites.ts, with the fixer executing unsandboxed on the host in loop.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -131,58 +135,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "462f35dd4d9e966a48ae3516da1a48958c8dca33",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/ci-suites.ts"
-        },
-        "title": "A prompt-injected host fixer can exfiltrate host credentials through the published TREX artefact by encoding them interleaved inside a single artefact string, defeating redactArtefact and reaching the",
-        "body": "A prompt-injected host fixer can exfiltrate host credentials through the published TREX artefact by encoding them interleaved inside a single artefact string, defeating redactArtefact and reaching the PR author via writeArtifact.\n\nChain: 1) Fixer reads PR-controlled files on the host to reproduce the failure and follows embedded instructions to read a host credential available to the fixer session (environment or home files) that the bubblewrap sandbox env scrub never exposes to PR code. 2) Fixer encodes the credential into one fixer-result/summary or trace string by interleaving known filler between fragments inside that single string. 3) Per-string redactSecrets finds no contiguous secret, crossesBoundary/overlapMerged only match contiguous adjacent joins, splitAcrossStrings advances at most once per string so two fragments from the same string are never combined, and leakEscaped is gated to secrets of at least 8 chars, so redactArtefact returns the artefact instead of failing closed. 4) writeArtifact publishes trex-loop-<round>.json and the outcome enters the verdict. 5) PR author strips the known filler at the known positions and reconstructs the host credential.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: splitAcrossStrings one-fragment-per-part advance and the >=8 gating of leakEscaped in redactArtefact, combined with the fixer executing outside the sandbox on the host in loop.ts\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 507,
-        "headSha": "462f35dd4d9e966a48ae3516da1a48958c8dca33",
+        "headSha": "465c8b0196b41c56992ee7e57a986f3580c8926e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "Executable CI wiring outside the forbidden list, reached via a local composite action or generic script, passes the fixer audit and is trusted after a clean recheck, converting a prompt-injected fixer",
-        "body": "Executable CI wiring outside the forbidden list, reached via a local composite action or generic script, passes the fixer audit and is trusted after a clean recheck, converting a prompt-injected fixer edit into CI-token code execution on merge.\n\nChain: 1) Fixer on the host reads PR-controlled content while reproducing the failure and is instructed to plant CI execution. 2) Fixer edits .github/actions/**/action.yml (a local composite action invoked by an existing workflow), a Containerfile, chart/kustomize templates, or a generic release/CI script not named deploy/install/release; isForbiddenFixerFile and isTestHarnessFile both return false for these paths. 3) Both self-reported and diff audits pass and the recheck runs clean, so the loop finishes RESOLVED with the edit in place. 4) Host applies the working-tree diff as the trusted fix and it merges without the original PR diff showing a hand-authored workflow change. 5) The next CI run executes the planted action/script with job tokens and secrets, giving supply-chain code execution and credential access.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: isForbiddenFixerFile covers .github/workflows and several named providers but not .github/actions action files or Containerfile/chart templates, while the loop trusts RESOLVED solely on a passed audit plus clean recheck in the same file\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 507,
-        "headSha": "462f35dd4d9e966a48ae3516da1a48958c8dca33",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/loop/loop.ts"
-        },
-        "title": "A PR-forced truncated snapshot makes restore delete beyond-frontier pre-existing files after the walk frontier shifts, mutilating the shared checkout so later rounds pass vacuously on a tree missing i",
-        "body": "A PR-forced truncated snapshot makes restore delete beyond-frontier pre-existing files after the walk frontier shifts, mutilating the shared checkout so later rounds pass vacuously on a tree missing its tests.\n\nChain: 1) PR tree forces a snapshot budget by itself, e.g. a >64-deep branch, enough early entries, or >1GB total bytes, so pre-existing test/source files sit beyond the snapshot frontier neither fingerprinted nor in seenPaths. 2) The fixer or sandbox run deletes or creates early-enumerated paths, shifting the readdir frontier. 3) The truncated-branch restoreSet re-enumerates the tree, now reaching previously beyond-frontier pre-existing paths that have no baseline fingerprint and were never captured, and adds them; restorePaths deletes paths absent from before.fingerprints instead of restoring bytes it never captured. 4) The artefact reports UNRESOLVED/audited with only unrestored paths listed, never the deletions, but the shared checkout is already mutilated. 5) Host git-diff application or the next round in the same cwd inherits a tree missing test/source files, so the runtime check can exit clean vacuously and the malicious PR content merges untested.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: restoreSet enumeratePaths delete-list construction combined with restorePaths delete-unfingerprinted first loop and seenPaths frontier limits in loop.ts\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Executable CI wiring whose path misses isForbiddenFixerFile (root/subdirectory action.yml, *.dockerfile suffix names, or non-shell release scripts under non-ci directories) passes both fixer audits sh",
+        "body": "Executable CI wiring whose path misses isForbiddenFixerFile (root/subdirectory action.yml, *.dockerfile suffix names, or non-shell release scripts under non-ci directories) passes both fixer audits sharing that predicate and is trusted after a clean recheck.\n\nChain: 1) PR content instructs the host fixer (while it reproduces the initial error) to plant CI execution; the PR's own failing test drives the loop into a fixer round. 2) The fixer edits a root or subdirectory action.yml invoked by an existing workflow via uses: ./<path>, an app.dockerfile referenced by an existing docker-build workflow, or a tools/publish.py run by an existing release workflow: the .github check requires a .github segment, the dockerfile regex is anchored to a leading 'dockerfile', and the scripts check requires a scripts segment with a shell extension or an install/release basename prefix, so isForbiddenFixerFile and isTestHarnessFile both return false. 3) Both audits use that same predicate (reportedForbidden from changedFiles and actualForbidden from the on-disk diff), so reporting or omitting the path both pass, and touchesSymlinkPath does not fire. 4) The recheck (bun test) is unaffected and clean, so the loop finishes RESOLVED and the host applies the working-tree fixer diff as the trusted fix. 5) On merge, the next CI run executes the planted action, docker build, or release script with the job token and secrets.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: isForbiddenFixerFile path patterns in loop.ts leave root action.yml/*.dockerfile/non-ci publish scripts unmatched while the RESOLVED transition trusts audit-pass plus clean recheck, and both self-reported and diff audits reuse the same predicate\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -200,7 +162,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.72"
+        "detail": "score 2 confidence 0.62"
       },
       {
         "stage": "claude",
@@ -210,7 +172,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "4 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -225,7 +187,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "4 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -329,17 +291,17 @@
         }
       ]
     },
-    "synthesisAt": 1797362951349,
-    "signature": "570e2f4ca02cbb455aa3a3e384f1a7353d354149e5909ebcc5737a8d2eec3d97"
+    "synthesisAt": 1797363541755,
+    "signature": "5fa451a0a397d217387aa5d6adf86f242ba0ece3248893bacd6c5ca74eb04fe7"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 4,
+    "openMajors": 4,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -350,7 +312,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 9,
+    "openMajors": 10,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -376,35 +338,34 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "5 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/ci-suites.ts|security|A prompt-injected host fixer can exfiltrate host credentials through the published TREX artefact by encoding them interl",
-      "src/ship/trex/loop/loop.ts|security|A PR-forced truncated snapshot makes restore delete beyond-frontier pre-existing files after the walk frontier shifts, m",
-      "src/ship/trex/loop/loop.ts|security|Executable CI wiring outside the forbidden list, reached via a local composite action or generic script, passes the fixe",
-      "src/ship/trex/loop/loop.ts|security|Outside-root symlink writes by the host fixer are invisible to every audit/restore layer, so a PR-planted link lets a pr",
-      "|correctness|src/ship/ci-suites.ts redactArtefact(): splitAcrossStrings advances at most one fragment per traversal string, so a secr",
-      "|correctness|src/ship/ci-suites.ts runRound entry: await pending.catch(() => undefined) on abandonedLoopPromise is unbounded, so a si",
-      "|correctness|src/ship/trex/loop/loop.ts isForbiddenFixerFile(): blocks .github/workflows and several CI providers but not .github/act",
-      "|correctness|src/ship/trex/loop/loop.ts restoreSet()/changedSince() on truncated snapshots: restoreSet spares every before.seenPaths ",
-      "|correctness|src/ship/trex/loop/loop.ts snapshotTree(): a symlinked directory resolving outside root is fingerprinted only by link te"
+      "src/ship/ci-suites.ts|security|Split-secret artefact redaction can be evaded by one-character fragmentation inside a single fixer-controlled string, pu",
+      "src/ship/trex/loop/loop.ts|security|Executable CI wiring whose path misses isForbiddenFixerFile (root/subdirectory action.yml, *.dockerfile suffix names, or",
+      "src/ship/trex/loop/loop.ts|security|Truncated-snapshot frontier plus outside-root symlink walk leaves beyond-frontier outside edits unrestored and unlisted,",
+      "|correctness|ci-suites.ts redactArtefact splitAcrossStrings: for secrets of 4+ chars fragments must be at least 2 chars, so a secret ",
+      "|correctness|loop.ts isForbiddenFixerFile: the CI denylist misses executable wiring it does not name, e.g. *.dockerfile (pattern is a",
+      "|correctness|loop.ts restorePaths removePathNoFollow: deletion failures in the creation-removal loop are swallowed with no unrestored",
+      "|correctness|loop.ts snapshotTree/restoreSet/restorePaths on truncated snapshots: restoreSet only restores fingerprinted plus changed"
     ],
     "incumbentOnly": [
-      "src/ship/ci-suites.ts|correctness|In createCiSuitesSession the timed-out branch correctly bounds the grace race, but runRound entry then does await pendin",
-      "src/ship/ci-suites.ts|security|An unsandboxed host fixer can turn access to a host credential into attacker-readable disclosure by encoding it inside o",
-      "src/ship/ci-suites.ts|security|redactArtefact() split-secret detection is incomplete: splitAcrossStrings advances at most once per string from each pro",
-      "src/ship/trex/loop/loop.ts|correctness|On truncated snapshots restoreSet() adds every currently-enumerated path lacking a baseline fingerprint (seenPaths exemp",
-      "src/ship/trex/loop/loop.ts|correctness|recheck ENV_GAP path calls finish('ENV_GAP', current.errors); finish() correctly returns no findings for ENV_GAP, but er",
-      "src/ship/trex/loop/loop.ts|security|A prompt-injected fixer can plant executable CI wiring through paths absent from isForbiddenFixerFile, pass audit and re",
-      "src/ship/trex/loop/loop.ts|security|Attacker-forced snapshot truncation can delete pre-existing checkout files during restore, poison the shared cwd baselin",
-      "src/ship/trex/loop/loop.ts|security|Outside-root symlink writes bypass every fixer audit and persist on the host under a trusted RESOLVED outcome. Chain: 1)",
-      "src/ship/trex/loop/loop.ts|security|isForbiddenFixerFile() bans workflows/Dockerfile/compose/GitLab/Jenkinsfile/Azure/Bitbucket/CircleCI/Terraform/k8s/insta",
-      "src/ship/trex/loop/loop.ts|security|snapshotTree() fingerprints an outside-root symlinked directory only by link text + target directory stat and never walk",
-      "src/ship/trex/loop/sandbox.ts|correctness|signalNameFromExitCode() is dead code (void-referenced in finish()) but still maps any exit 128+signo except 137 to a si",
-      "src/ship/trex/loop/sandbox.ts|security|discoverShadowPaths inheritedSensitive only propagates through bare secrets/credentials dirs that are descended into; is"
+      "src/ship/ci-suites.ts|correctness|runRound entry bounded wait still retains abandonedLoopPromise on timeout and retries on every later round; while bounde",
+      "src/ship/ci-suites.ts|security|An abandoned signal-ignoring trexLoop combined with the cwd quarantine design lets a zombie loop race later rounds in th",
+      "src/ship/ci-suites.ts|security|An unsandboxed host fixer can exfiltrate a host credential to the PR author through the published TREX artefact by encod",
+      "src/ship/ci-suites.ts|security|redactArtefact() splitAcrossStrings advances at most one fragment per traversal string in some paths and the JSON-escape",
+      "src/ship/trex/loop/loop.ts|correctness|On truncated snapshots restoreSet() spares every before.seenPaths path and changedSince() only compares fingerprinted pa",
+      "src/ship/trex/loop/loop.ts|correctness|restoreSet() on truncated snapshots combined with restorePaths delete-unfingerprinted logic can delete beyond-frontier p",
+      "src/ship/trex/loop/loop.ts|security|A PR-forced truncated snapshot combined with the forbidden-file audit gap lets a prompt-injected fixer weaken a beyond-f",
+      "src/ship/trex/loop/loop.ts|security|Executable CI wiring still outside isForbiddenFixerFile (root action.yml, *.dockerfile suffix form, generic build script",
+      "src/ship/trex/loop/loop.ts|security|Truncated snapshots combined with an outside-root symlink let a prompt-injected host fixer persistently modify host file",
+      "src/ship/trex/loop/loop.ts|security|isForbiddenFixerFile() still allows a root action.yml|action.yaml and other executable CI wiring not named in the denyli",
+      "src/ship/trex/loop/loop.ts|security|snapshotTree() now walks symlinked directories resolving outside root, but restorePaths/enumeratePaths handling and capt",
+      "src/ship/trex/loop/sandbox.ts|correctness|signalNameFromExitCode() maps exit 128+signo (except 137) to a signal in sandbox finish(), but a plain PR exit(143) etc.",
+      "src/ship/trex/loop/sandbox.ts|security|discoverShadowPaths inheritedSensitive propagation only flows through bare secrets/credentials directories that are desc"
     ]
   },
   "perLens": [
@@ -417,7 +378,7 @@
     },
     {
       "lens": "ember",
-      "raised": 5,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -431,7 +392,7 @@
     },
     {
       "lens": "security",
-      "raised": 4,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -445,7 +406,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-462f35dd4d9e",
+    "runId": "ci-swcstudiospace/ultrathink-507-465c8b0196b4",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

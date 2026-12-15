@@ -379,7 +379,38 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			}
 			return false;
 		};
+		// F-48 (round 3): a secret partitioned with filler inside ONE
+		// string (multiple fragments from that single string, fragments
+		// possibly 1 char) must fail closed -- the multi-string DP can
+		// strand such states at string boundaries. Per-string DP with
+		// 1-char fragments, gated to >=8-char secrets to bound false
+		// positives on honest artefacts.
+		const singleStringSplitLeak = (parts: readonly string[], s: string): boolean => {
+			if (s.length < 8) return false;
+			for (const p of parts) {
+				let states = new Set<string>(["0|0|0"]);
+				for (const ch of p) {
+					const next = new Set<string>();
+					for (const key of states) {
+						const [m, r, f] = key.split("|").map(Number);
+						if ((r as number) > 0) next.add(`${m}|0|${Math.min(3, (f as number) + 1)}`);
+						if ((m as number) < s.length && ch === s[(m as number)])
+							next.add(`${(m as number) + 1}|${Math.min(2, (r as number) + 1)}|${f}`);
+					}
+					states = next;
+					if (states.size === 0) break;
+				}
+				for (const key of states) {
+					const [m, r, f] = key.split("|").map(Number);
+					if ((m as number) === s.length && (f as number) + ((r as number) > 0 ? 1 : 0) >= 2)
+						return true;
+				}
+			}
+			return false;
+		};
 		const isSplitLeak = (s: string): boolean =>
+			singleStringSplitLeak(allStrings, s) ||
+			singleStringSplitLeak(valueStrings, s) ||
 			crossesBoundary(allStrings, s) ||
 			crossesBoundary(valueStrings, s) ||
 			crossesBoundary(keyStrings, s) ||
@@ -396,7 +427,7 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// (structural JSON would always match), split DP above covers them.
 		const leakEscaped = leakSecrets
 			.map((s) => JSON.stringify(s).slice(1, -1))
-			.filter((e, i) => e.length > 0 && (e !== leakSecrets[i] || (leakSecrets[i]?.trim().length ?? 0) >= 8));
+			.filter((e) => e.length > 0);
 		if (
 			leakSecrets.some(isSplitLeak) ||
 			leakEscaped.some((s) => joined.includes(s) || concatenated.includes(s))
@@ -823,7 +854,15 @@ export async function createCiSuitesSession(
 			]);
 			if (waitTimer !== undefined) clearTimeout(waitTimer);
 			if (!settled) {
-				abandonedLoopPromise = pending;
+				// F-49 (round 3): one bounded entry wait only. Do NOT retain
+				// the promise for every later round (a never-settling loop
+				// would stall/quarantine this cwd forever) and do not leave
+				// it in the cwd registry: detach it so later rounds (incl.
+				// fresh sessions) make progress. This session stays
+				// quarantined locally; the abandoned promise's own
+				// settlement handler still clears the registry if present.
+				if (abandonedTrexLoopsByCwd.get(cwd) === pending)
+					abandonedTrexLoopsByCwd.delete(cwd);
 				trexLoopQuarantined = true;
 			} else {
 				trexLoopQuarantined = false;
