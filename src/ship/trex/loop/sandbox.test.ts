@@ -240,6 +240,20 @@ describe("trex sandbox runner (real child processes)", () => {
 		await expect(
 			runner(["bun", "-e", "console.log(1)"], { cwd: process.cwd() }),
 		).rejects.toBeInstanceOf(SandboxRefusal);
+		await expect(runner(["bun", "-p", "1+1"], { cwd: process.cwd() })).rejects.toBeInstanceOf(
+			SandboxRefusal,
+		);
+	});
+
+	test("F-47: exec-failed preflight reports the scrubbed env, not empty defaults", async () => {
+		const runner = createSandboxRunner(
+			{ ...baseConfig, commandAllowlist: ["trex-nonexistent-bin-507"] },
+			{ PATH: "/usr/bin", TREX_SECRET_X: "x" },
+		);
+		const result = await runner(["trex-nonexistent-bin-507"], { cwd: process.cwd() });
+		expect(result.execFailed).toBe(true);
+		expect(result.envNames).toEqual(["PATH"]);
+		expect(result.envStripped).toBe(1);
 	});
 
 	test("the wall-clock budget kills a runaway command", async () => {

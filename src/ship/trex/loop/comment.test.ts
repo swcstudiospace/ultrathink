@@ -98,4 +98,15 @@ describe("trex comment fence sanitization", () => {
 		expect(body).toContain("Outcome: **x'' y 'z'**");
 		expect(body).not.toContain("\\*");
 	});
+
+	test("F-48: backslash-bracket payloads cannot form links or escape the closing bold delimiter", () => {
+		const body = buildTrexCommentBody({
+			repo: String.raw`evil\](https://evil.example)`,
+			outcome: "evil\\",
+			traces: [],
+		});
+		expect(body).not.toContain("](https://evil.example)");
+		expect(body).not.toContain("\\](https");
+		expect(body).toContain("Outcome: **evil&#92;**");
+	});
 });

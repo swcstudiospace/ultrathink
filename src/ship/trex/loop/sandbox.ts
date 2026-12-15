@@ -780,8 +780,9 @@ export function createSandboxRunner(
 					spawnFailed: true,
 					execFailed: true,
 					memoryEnforced: false,
-					envNames: [],
-					envStripped: 0,
+					// F-47: report the scrubbed env buildSandboxEnv() computed, like the E2BIG path.
+					envNames: Object.keys(env).sort(),
+					envStripped: stripped,
 					durationMs: Date.now() - started,
 				};
 			}

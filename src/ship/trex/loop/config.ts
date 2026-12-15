@@ -186,7 +186,8 @@ export function dangerousInterpreterFlag(
 	}
 	const flags: readonly string[] =
 		name === "bun" || name === "node" || name === "deno"
-			? ["-e", "--eval", ...(name === "node" ? ["-p", "--print"] : [])]
+			? // F-45: bun supports -p/--print like node (print-and-exit inline/or expression evaluation).
+				["-e", "--eval", ...(name === "node" || name === "bun" ? ["-p", "--print"] : [])]
 			: name === "python"
 				? ["-c"]
 				: name === "perl"

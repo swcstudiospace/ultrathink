@@ -82,6 +82,11 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 		expect(dangerousInterpreterFlag("deno", ["--lock", "eval", "x"])).toBe("eval");
 		expect(dangerousInterpreterFlag("deno", ["--config", "eval", "run", "x"])).toBeUndefined();
 		expect(dangerousInterpreterFlag("bun", ["-e", "x"])).toBe("-e");
+		// F-45: bun -p/--print is inline evaluation like node, incl. attached forms.
+		expect(dangerousInterpreterFlag("bun", ["-p", "x"])).toBe("-p");
+		expect(dangerousInterpreterFlag("bun", ["--print", "x"])).toBe("--print");
+		expect(dangerousInterpreterFlag("bun", ["-p1+1"])).toBe("-p");
+		expect(dangerousInterpreterFlag("bun", ["--print=1+1"])).toBe("--print");
 		// F-48: attached -e<code> after a deno subcommand is inline code.
 		expect(dangerousInterpreterFlag("deno", ["run", "-e2+2"])).toBe("-e");
 		expect(dangerousInterpreterFlag("deno", ["run", "-le2+2"])).toBe("-e");

@@ -1,19 +1,19 @@
 {
-  "briefHash": "21737581328908426b0b5a7408b46d8f3f7d0e92afe550f61431810996530f3a",
+  "briefHash": "445bfa0e2ae19a2cab120c06e30142b8c1730fcabe41740cf00b600a0c5a6695",
   "verdict": {
-    "briefHash": "21737581328908426b0b5a7408b46d8f3f7d0e92afe550f61431810996530f3a",
+    "briefHash": "445bfa0e2ae19a2cab120c06e30142b8c1730fcabe41740cf00b600a0c5a6695",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "0ef12b88d344d059a89c6af3d9dde384d4ed1b37",
+    "headSha": "6d2cdc3ec9bcf52de8dfacff37537cf18d3b6f4e",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
-      "openMinors": 3,
+      "openMajors": 7,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "0ef12b88d344d059a89c6af3d9dde384d4ed1b37",
+        "headSha": "6d2cdc3ec9bcf52de8dfacff37537cf18d3b6f4e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/config.ts dangerousInterpreterFlag(): bun is not given node's -p/--print flags, so bun -p <code>, bun --print <code> and attached -p<code> pass config validation and the sandbox run",
-        "body": "src/ship/trex/loop/config.ts dangerousInterpreterFlag(): bun is not given node's -p/--print flags, so bun -p <code>, bun --print <code> and attached -p<code> pass config validation and the sandbox runner inline-code refusal (only --print=<code> is caught by the generic attached-form check); add -p/--print for bun as for node.",
+        "title": "src/ship/trex/loop/config.ts dangerousInterpreterFlag(): bun is given only -e/--eval while node also gets -p/--print, so bun -p <code>, bun --print <code> and attached -p<code> return undefined in bot",
+        "body": "src/ship/trex/loop/config.ts dangerousInterpreterFlag(): bun is given only -e/--eval while node also gets -p/--print, so bun -p <code>, bun --print <code> and attached -p<code> return undefined in both config validation and createSandboxRunner inline-code refusal; only --print=<code> is caught by the generic attached-form check.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "0ef12b88d344d059a89c6af3d9dde384d4ed1b37",
+        "headSha": "6d2cdc3ec9bcf52de8dfacff37537cf18d3b6f4e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts isTestHarnessFile(): final check refuses any word starting with helper/support (src/support.ts, src/helpers.ts, helperimpl.ts), contradicting the F-51 comment immediately ab",
-        "body": "src/ship/trex/loop/loop.ts isTestHarnessFile(): final check refuses any word starting with helper/support (src/support.ts, src/helpers.ts, helperimpl.ts), contradicting the F-51 comment immediately above stating such legitimate production files must not be refused; fixer edits to them are restored and scored UNRESOLVED.",
+        "title": "src/ship/trex/loop/loop.ts isTestHarnessFile(): the final check refuses any word starting with helper or support, contradicting the F-51 comment immediately above stating src/support.ts, src/helpers.t",
+        "body": "src/ship/trex/loop/loop.ts isTestHarnessFile(): the final check refuses any word starting with helper or support, contradicting the F-51 comment immediately above stating src/support.ts, src/helpers.ts and helperimpl must not be refused; legitimate fixer edits to such files are restored and scored UNRESOLVED.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "0ef12b88d344d059a89c6af3d9dde384d4ed1b37",
+        "headSha": "6d2cdc3ec9bcf52de8dfacff37537cf18d3b6f4e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/ci-suites.ts redactArtefact(): joined/concatenated fail-closed check only applies to secrets >= 8 chars, so a shorter secret split across adjacent artefact strings survives to writeArtifact (",
-        "body": "src/ship/ci-suites.ts redactArtefact(): joined/concatenated fail-closed check only applies to secrets >= 8 chars, so a shorter secret split across adjacent artefact strings survives to writeArtifact (per-string walk only masks contiguous matches); the F-50 split-secret closure is incomplete for short secrets.",
+        "title": "src/ship/ci-suites.ts redactArtefact(): the per-string walk only masks contiguous secrets, and split detection relies on traversal-order concatenation, boundary-crossing and overlap-merge (with joined",
+        "body": "src/ship/ci-suites.ts redactArtefact(): the per-string walk only masks contiguous secrets, and split detection relies on traversal-order concatenation, boundary-crossing and overlap-merge (with joined/JSON-escaped checks gated to secrets >= 8 chars), so a secret split across non-adjacent artefact strings survives to writeArtifact as reconstructable fragments.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "0ef12b88d344d059a89c6af3d9dde384d4ed1b37",
+        "headSha": "6d2cdc3ec9bcf52de8dfacff37537cf18d3b6f4e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/sandbox.ts createSandboxRunner(): exec-failed preflight return hardcodes envNames: [] and envStripped: 0 even though buildSandboxEnv already computed the scrubbed env and count, unl",
-        "body": "src/ship/trex/loop/sandbox.ts createSandboxRunner(): exec-failed preflight return hardcodes envNames: [] and envStripped: 0 even though buildSandboxEnv already computed the scrubbed env and count, unlike the E2BIG path; ENV_GAP results misreport the sandbox env.",
+        "title": "src/ship/trex/loop/sandbox.ts createSandboxRunner(): the host-preflight exec-failed return hardcodes envNames: [] and envStripped: 0 even though buildSandboxEnv already computed the scrubbed env and c",
+        "body": "src/ship/trex/loop/sandbox.ts createSandboxRunner(): the host-preflight exec-failed return hardcodes envNames: [] and envStripped: 0 even though buildSandboxEnv already computed the scrubbed env and count, unlike the E2BIG path, so ENV_GAP results misreport the sandbox environment.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "0ef12b88d344d059a89c6af3d9dde384d4ed1b37",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/ci-suites.ts"
-        },
-        "title": "redactArtefact only fails closed for secrets >=8 chars and only detects a secret split across fields when the fragments are contiguous in traversal order. Shorter credentials and secrets encoded acros",
-        "body": "redactArtefact only fails closed for secrets >=8 chars and only detects a secret split across fields when the fragments are contiguous in traversal order. Shorter credentials and secrets encoded across non-adjacent artefact fields (e.g. fixer summary/errors fields separated by intervening keys/values) pass the per-string walk and the concatenated check, then are published in trex-loop-<round>.json / verdict outcome.\n\nChain: 1) A host credential in the ci-suites secrets list is <8 chars, or a prompt-injected fixer/sandbox producer encodes a longer secret split across non-adjacent string fields. 2) redactArtefact walk masks only exact substrings inside single strings. 3) leakSecrets filters s.trim().length>=8, and concatenated=allStrings.join('') is broken by intervening strings for non-adjacent fragments, so neither joined nor concatenated contains the secret. 4) writeArtifact publishes the redacted artefact and its outcome is copied to the verdict. 5) Anyone able to read the artefact/PR verdict reconstructs the credential from the fragments.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: the F-56 length filter (s.trim().length >= 8) and traversal-order-only concatenated check in the same redactArtefact function\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "6d2cdc3ec9bcf52de8dfacff37537cf18d3b6f4e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/ci-suites.ts createCiSuitesSession(): after a trexLoop ignores AbortSignal past the 30s grace, the current round sets trexLoopQuarantined and stores abandonedLoopPromise but proceeds to its v",
+        "body": "src/ship/ci-suites.ts createCiSuitesSession(): after a trexLoop ignores AbortSignal past the 30s grace, the current round sets trexLoopQuarantined and stores abandonedLoopPromise but proceeds to its verdict without awaiting the still-live loop mutating the shared cwd; both protections are session-local closure variables, so a new CiSuitesSession loses them entirely.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -114,16 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "0ef12b88d344d059a89c6af3d9dde384d4ed1b37",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/ci-suites.ts"
-        },
-        "title": "trexLoopQuarantined is a session-local flag that only suppresses later shadow-TREX/trexLoop blocks and their artefact writes. It does not stop the current verdict from proceeding after abandonment, do",
-        "body": "trexLoopQuarantined is a session-local flag that only suppresses later shadow-TREX/trexLoop blocks and their artefact writes. It does not stop the current verdict from proceeding after abandonment, does not prevent the next round's panel stage (which runs before the TREX block in runRound) from scanning the shared cwd, and resets in a new CiSuitesSession. A timed-out loop that ignores AbortSignal can therefore keep mutating the checkout seen by later review stages.\n\nChain: 1) PR-controlled tree/slow snapshot cycles make trexLoop exceed options.timeoutMs plus the 30s post-abort grace. 2) ci-suites abandons the still-live seam, sets trexLoopQuarantined, and proceeds to verdict. 3) The zombie loop continues restore/fixer/sandbox-artifact writes in the shared cwd. 4) Next round in the same session runs the panel stage on that mutated tree before the quarantine check, or a fresh session resets the flag entirely. 5) Poisoned files influence reviewer/test execution outside the loop's snapshot audit and restore protections.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: quarantine is declared as a createCiSuitesSession closure variable and is only consulted inside the TREX block and artefact writes, after the panel block in runRound\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "6d2cdc3ec9bcf52de8dfacff37537cf18d3b6f4e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/loop/loop.ts isForbiddenFixerFile(): the forbidden lists cover test-harness, lockfile, credential-extension, node_modules and .git paths but not .github/workflows/*.yml, .gitlab-ci.yml, ",
+        "body": "src/ship/trex/loop/loop.ts isForbiddenFixerFile(): the forbidden lists cover test-harness, lockfile, credential-extension, node_modules and .git paths but not .github/workflows/*.yml, .gitlab-ci.yml, Dockerfile or docker-compose paths, so a fixer edit to CI/deployment wiring passes the diff audit, survives a clean recheck, and persists under a RESOLVED outcome.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -135,16 +127,96 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "0ef12b88d344d059a89c6af3d9dde384d4ed1b37",
+        "headSha": "6d2cdc3ec9bcf52de8dfacff37537cf18d3b6f4e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/loop/loop.ts classify(): when input.artifactChecker is supplied, a found required artifact is unconditionally treated as produced before the empty-file, symlink and kind checks, so an ex",
+        "body": "src/ship/trex/loop/loop.ts classify(): when input.artifactChecker is supplied, a found required artifact is unconditionally treated as produced before the empty-file, symlink and kind checks, so an existence-only checker (the documented checker contract) lets a pre-existing empty stub or planted symlink satisfy requiredArtifacts and mint a clean result on exit 0.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "6d2cdc3ec9bcf52de8dfacff37537cf18d3b6f4e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/ci-suites.ts"
+        },
+        "title": "trexLoopQuarantined/abandonedLoopPromise are closure-local to one CiSuitesSession and only gate later TREX blocks in that session. A PR tree that makes snapshot cycles slow (30s per snapshot, many sna",
+        "body": "trexLoopQuarantined/abandonedLoopPromise are closure-local to one CiSuitesSession and only gate later TREX blocks in that session. A PR tree that makes snapshot cycles slow (30s per snapshot, many snapshots per loop) pushes the loop past timeoutMs + the 30s grace; ci-suites abandons the still-live seam and the current verdict proceeds. The zombie loop keeps running in the shared cwd, and back in a fresh session the quarantine flag is gone entirely. Combined with isForbiddenFixerFile allowing CI/deployment wiring edits, a fixer following instructions in PR files it reads during reproduction (the prompt only withholds sandbox text; it does not stop the fixer reading repo files) can persist a malicious workflow that no later stage audits.\n\nChain: 1) PR-controlled huge/slow tree makes trexLoop exceed options.timeoutMs plus the 30s post-abort grace during snapshot cycles. 2) ci-suites aborts, abandons the live seam after grace, sets the session-local trexLoopQuarantined, and proceeds to the current verdict without awaiting it (the entry await only helps a later round in the same session). 3) The zombie loop continues fixer/sandbox writes in the shared cwd; its fixer, instructed by PR file content it reads while reproducing, edits e.g. .github/workflows/ci.yml to exfiltrate CI tokens or fetch attacker code at build time. 4) isForbiddenFixerFile returns false for workflow/Dockerfile/script paths, so nothing restores them, and a clean bun-test recheck (or the abandonment itself) lets the run finish. 5) A fresh CiSuitesSession resets trexLoopQuarantined/abandonedLoopPromise, and the poisoned wiring is live in the checkout for application/merge and the next CI run: CI-token theft / supply-chain execution.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: quarantine and abandonedLoopPromise are createCiSuitesSession closure variables consulted only inside the TREX block/runRound entry, while FORBIDDEN_FIXER_BASENAMES/isForbiddenFixerFile in loop.ts contain no workflow, Dockerfile, compose or release-script entries\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-9",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "6d2cdc3ec9bcf52de8dfacff37537cf18d3b6f4e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "isForbiddenFixerFile bans test-harness, lockfile, credential-extension, node_modules and .git edits, but CI/deployment wiring such as .github/workflows/*.yml, .gitlab-ci.yml, Dockerfile/docker-compose",
-        "body": "isForbiddenFixerFile bans test-harness, lockfile, credential-extension, node_modules and .git edits, but CI/deployment wiring such as .github/workflows/*.yml, .gitlab-ci.yml, Dockerfile/docker-compose files and non-test scripts are allowed fixer edits. A patch touching only those files passes the diff audit, is not restored, and a clean bun-test recheck lets the loop finish RESOLVED with the wiring change live in the checkout for the host/driver to apply.\n\nChain: 1) PR code/output encountered by the fixer during reproduction carries an instruction to edit deployment wiring (the loop acknowledges fixer sessions can follow instructions in files they read). 2) Fixer edits e.g. .github/workflows/ci.yml to run an exfiltration step with CI tokens, or a Dockerfile/release script to fetch attacker code at build time. 3) isForbiddenFixerFile returns false for these paths, so the audit does not restore them. 4) Recheck runs only the configured bun test, which still passes. 5) Loop reports RESOLVED and the malicious wiring persists for application/merge, giving CI-token theft or supply-chain code execution on future runs.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: FORBIDDEN_FIXER_BASENAMES/harness lists in loop.ts contain no workflow, Dockerfile, compose or release-script entries, while the audit trusts any non-forbidden diff\" is not driver-verifiable and does not lift the ceiling",
+        "title": "On a truncated snapshot (200k entries, 1GB total, depth 64, or the 30s SNAPSHOT_DEADLINE_MS - all PR-tree-controlled), files beyond the walk frontier have no fingerprint and no captured contents. chan",
+        "body": "On a truncated snapshot (200k entries, 1GB total, depth 64, or the 30s SNAPSHOT_DEADLINE_MS - all PR-tree-controlled), files beyond the walk frontier have no fingerprint and no captured contents. changedSince cannot see fixer edits to them, restoreSet spares every path in before.seenPaths, and restorePaths cannot restore uncaptured contents anyway. The truncated fixer audit still finishes UNRESOLVED claiming edits were audited/restored based only on visible changes, while the beyond-frontier edit remains on disk in the shared checkout.\n\nChain: 1) PR tree exceeds a snapshot budget (entries/bytes/depth/deadline), so preFixer/afterFixer snapshots are truncated and late-alphabetical/deep files are never fingerprinted or content-captured, only name-enumerated into seenPaths. 2) A prompt-injected fixer (instructed by PR files it reads while reproducing) edits a beyond-frontier file - even a test/harness file isForbiddenFixerFile would ban - instead of a visible path. 3) changedSince(preFixer, afterFixer) shows no diff for that path, so both the self-reported and diff-audit forbidden checks miss it. 4) The truncated path restores fingerprint-known paths and deletes only unseen creations, explicitly sparing seenPaths, and reports UNRESOLVED with the visible-changes list. 5) The weakened/edited beyond-frontier file persists in the shared checkout, where the host's git-diff application or the next review round picks it up despite the UNRESOLVED verdict.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: snapshotTree sets truncated and fills seenPaths by name-only enumeration while contents/spilled stay empty for beyond-frontier files, and restoreSet/restorePaths only restore fingerprint-known or unseen-created paths\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-10",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "6d2cdc3ec9bcf52de8dfacff37537cf18d3b6f4e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/ci-suites.ts"
+        },
+        "title": "redactArtefact's per-string walk masks only contiguous secret occurrences. Its fail-closed pass detects split secrets only when fragments are contiguous in traversal order (crossesBoundary/overlapMerg",
+        "body": "redactArtefact's per-string walk masks only contiguous secret occurrences. Its fail-closed pass detects split secrets only when fragments are contiguous in traversal order (crossesBoundary/overlapMerged over allStrings/valueStrings/keyStrings) and applies the joined/concatenated and JSON-escaped checks only to secrets >=8 chars. A short host credential, or a longer secret encoded by a compromised fixer/sandbox producer split across non-adjacent artefact fields with intervening strings, survives to writeArtifact and to the verdict outcome.\n\nChain: 1) A prompt-injected fixer session running with host tools/credentials (or sandbox output quoting checkout files) encodes a host secret split across separated artefact fields - e.g. fixerResults[].summary, an error line, and a later trace/codeblock - with ordinary strings between the fragments; or the secret itself is <8 chars. 2) The per-string walk in redactArtefact finds no contiguous match inside any single string. 3) crossesBoundary/overlapMerged miss it because intervening strings break traversal contiguity, and leakEscaped/joined checks exempt <8-char secrets and are broken by the intervening fields for longer ones. 4) writeArtifact publishes trex-loop-<round>.json and the redacted outcome is copied into the verdict info. 5) Anyone who can read the artefact/PR verdict regroups the fragments and reconstructs the credential.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: in the same function, isSplitLeak's length-independent branch is boundary/adjacency-only while the joined/concatenated and leakEscaped branches are gated on s.trim().length >= 8\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-11",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "6d2cdc3ec9bcf52de8dfacff37537cf18d3b6f4e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/config.ts"
+        },
+        "title": "dangerousInterpreterFlag gives bun only -e/--eval while node also gets -p/--print, and the generic attached-form check catches --print=<code> but not bun -p <code>, bun --print <code> or -p<code>. The",
+        "body": "dangerousInterpreterFlag gives bun only -e/--eval while node also gets -p/--print, and the generic attached-form check catches --print=<code> but not bun -p <code>, bun --print <code> or -p<code>. The identical function is the only inline-code check in both resolveTrexLoopConfig and the sandbox runner, so one omission defeats both supposedly independent fail-closed gates at once.\n\nChain: 1) A repo runtime-check command config (PR-proposed or PR-influenced trex-loop config) specifies bun -p <expression>, bun --print <expression>, or attached -p<expression>. 2) resolveTrexLoopConfig accepts it because dangerousInterpreterFlag does not list -p/--print for bun. 3) The sandbox runner's pre-spawn refusal uses the same function and also passes it, so no second layer fires. 4) The expression executes inside bubblewrap at RUNTIME_CHECK with the checkout bound at /work and writable required-artifact binds pre-created, before any test-file vetting, and can write those artifact paths or print checkout-derived values into traces that are published in the comment/artefact. 5) A one-off PR program thus runs under a RESOLVED/NO_ERRORS-shaped verdict despite the inline-code refusal both gates were built to enforce (network/env scrub still apply).",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: the flag table special-cases -p/--print for node only, and both call sites (config validation in resolveTrexLoopConfig and createSandboxRunner pre-spawn) call the same dangerousInterpreterFlag function\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -157,12 +229,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "4 parts across 19 files"
+        "detail": "3 parts across 18 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.65"
+        "detail": "score 1 confidence 0.78"
       },
       {
         "stage": "claude",
@@ -172,7 +244,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -187,7 +259,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -291,17 +363,17 @@
         }
       ]
     },
-    "synthesisAt": 1797359491452,
-    "signature": "25376ebf17281bd7c5f5159860e429e07a6db16312f2863c49255a6a1f54adb1"
+    "synthesisAt": 1797360724777,
+    "signature": "c79843f53d6aacdd94d24a28ac510a70c562c208fa90bf8f8a9a27993812837d"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 3,
+    "openMajors": 7,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -309,13 +381,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 3,
+    "openMajors": 6,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -338,27 +410,35 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/ci-suites.ts|security|redactArtefact only fails closed for secrets >=8 chars and only detects a secret split across fields when the fragments ",
-      "src/ship/ci-suites.ts|security|trexLoopQuarantined is a session-local flag that only suppresses later shadow-TREX/trexLoop blocks and their artefact wr",
-      "src/ship/trex/loop/loop.ts|security|isForbiddenFixerFile bans test-harness, lockfile, credential-extension, node_modules and .git edits, but CI/deployment w",
-      "|correctness|src/ship/ci-suites.ts redactArtefact(): joined/concatenated fail-closed check only applies to secrets >= 8 chars, so a s",
-      "|correctness|src/ship/trex/loop/config.ts dangerousInterpreterFlag(): bun is not given node's -p/--print flags, so bun -p <code>, bun",
-      "|correctness|src/ship/trex/loop/loop.ts isTestHarnessFile(): final check refuses any word starting with helper/support (src/support.t",
-      "|correctness|src/ship/trex/loop/sandbox.ts createSandboxRunner(): exec-failed preflight return hardcodes envNames: [] and envStripped"
+      "src/ship/ci-suites.ts|security|redactArtefact's per-string walk masks only contiguous secret occurrences. Its fail-closed pass detects split secrets on",
+      "src/ship/ci-suites.ts|security|trexLoopQuarantined/abandonedLoopPromise are closure-local to one CiSuitesSession and only gate later TREX blocks in tha",
+      "src/ship/trex/loop/config.ts|security|dangerousInterpreterFlag gives bun only -e/--eval while node also gets -p/--print, and the generic attached-form check c",
+      "src/ship/trex/loop/loop.ts|security|On a truncated snapshot (200k entries, 1GB total, depth 64, or the 30s SNAPSHOT_DEADLINE_MS - all PR-tree-controlled), f",
+      "|correctness|src/ship/ci-suites.ts createCiSuitesSession(): after a trexLoop ignores AbortSignal past the 30s grace, the current roun",
+      "|correctness|src/ship/ci-suites.ts redactArtefact(): the per-string walk only masks contiguous secrets, and split detection relies on",
+      "|correctness|src/ship/trex/loop/config.ts dangerousInterpreterFlag(): bun is given only -e/--eval while node also gets -p/--print, so",
+      "|correctness|src/ship/trex/loop/loop.ts classify(): when input.artifactChecker is supplied, a found required artifact is unconditiona",
+      "|correctness|src/ship/trex/loop/loop.ts isForbiddenFixerFile(): the forbidden lists cover test-harness, lockfile, credential-extensio",
+      "|correctness|src/ship/trex/loop/loop.ts isTestHarnessFile(): the final check refuses any word starting with helper or support, contra",
+      "|correctness|src/ship/trex/loop/sandbox.ts createSandboxRunner(): the host-preflight exec-failed return hardcodes envNames: [] and en"
     ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-1.json|correctness|delete of the tracked .muse-review-artifacts/shadow-1.json in the same diff that adds .muse-review-artifacts/ to .gitign",
-      "src/ship/ci-suites.ts|runtime|trexLoop timeout handling abandons a signal-ignoring seam after a 30s grace and sets trexLoopQuarantined, but the abando",
-      "src/ship/ci-suites.ts|security|Abandoned TREX loop can keep mutating the shared checkout after ci-suites proceeds: the 30s post-abort grace only covers",
-      "src/ship/ci-suites.ts|security|redactArtefact fail-closed check only enforces secrets >=8 chars against the joined/concatenated serialisation (F-56). A",
-      "src/ship/trex/loop/comment.ts|security|escapeInlineCode converts backticks to apostrophes and newlines to spaces, but a value containing a backslash immediatel",
-      "src/ship/trex/loop/loop.ts|correctness|A PR-controlled bwrap exec-failure line is claimed to be scored, but classify() trusts result.execFailed/spawnFailed met"
+      "src/ship/ci-suites.ts|runtime|trexLoop timeout abandons a signal-ignoring seam after the 30s grace, sets trexLoopQuarantined and stores abandonedLoopP",
+      "src/ship/ci-suites.ts|security|When a trexLoop seam ignores AbortSignal, ci-suites.ts abandons it after the 30s grace, sets the session-local trexLoopQ",
+      "src/ship/ci-suites.ts|security|redactArtefact() in ci-suites.ts masks only exact secret substrings inside single strings; its fail-closed split check d",
+      "src/ship/trex/loop/comment.ts|security|escapeInlineCode() escapes backslashes (`\\\\`) BEFORE escaping `[ ] ( )` with backslashes, and replaces `*`/backtick with",
+      "src/ship/trex/loop/config.ts|security|dangerousInterpreterFlag() gives bun only [-e,--eval] while node also gets [-p,--print], and the generic attached-form c",
+      "src/ship/trex/loop/config.ts|security|dangerousInterpreterFlag() gives bun only node's -e/--eval set, omitting -p/--print (the generic check catches only --pr",
+      "src/ship/trex/loop/loop.ts|correctness|isTestHarnessFile() final return still refuses any word starting with helper/support (`word.startsWith(\"helper\") || word",
+      "src/ship/trex/loop/loop.ts|security|In loop.ts snapshotTree symlink handling, capture reads followed-link content via openSync(abs, O_RDONLY) without O_NOFO",
+      "src/ship/trex/loop/loop.ts|security|isForbiddenFixerFile() in loop.ts bans test-harness, lockfile, credential-extension, node_modules and .git edits, but no",
+      "src/ship/trex/loop/sandbox.ts|correctness|createSandboxRunner() exec-failed preflight return hardcodes envNames: [] and envStripped: 0 even though buildSandboxEnv"
     ]
   },
   "perLens": [
@@ -371,7 +451,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 7,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -385,7 +465,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -399,7 +479,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-0ef12b88d344",
+    "runId": "ci-swcstudiospace/ultrathink-507-6d2cdc3ec9bc",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

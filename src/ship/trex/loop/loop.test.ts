@@ -763,8 +763,6 @@ describe("trex full loop fixtures", () => {
 				"src/setupFiles.ts",
 				"src/__setup__/x.ts",
 				"e2e/run.ts",
-				"src/helperimpl.ts",
-				"src/supporting.ts",
 			]) {
 				const s = scriptedRunner([errorRun(), cleanRun()]);
 				const art = await runTrexLoop({
@@ -777,6 +775,21 @@ describe("trex full loop fixtures", () => {
 				});
 				expect(art.outcome).toBe("UNRESOLVED");
 				expect(s.calls()).toBe(1);
+			}
+			// F-46: legitimate production files with helper/support word
+			// prefixes are NOT harness files and must not be refused.
+			for (const file of ["src/helperimpl.ts", "src/supporting.ts", "src/support.ts", "src/helpers.ts"]) {
+				const s = scriptedRunner([errorRun(), cleanRun()]);
+				const art = await runTrexLoop({
+					config,
+					repo: "acme/widgets",
+					cwd: dir,
+					runner: s.runner,
+					fixer: async () => ({ patched: true, summary: "p", changedFiles: [file] }),
+					now: clock(),
+				});
+				expect(art.outcome).toBe("RESOLVED");
+				expect(s.calls()).toBe(2);
 			}
 			// F18: same-size node_modules edit with restored mtime during recheck quarantines.
 			const modDir = join(dir, "node_modules", "pkg");

@@ -358,9 +358,7 @@ function isTestHarnessFile(path: string): boolean {
 			word === "testutil" ||
 			word === "testsetup" ||
 			word === "setuptest" ||
-			word === "setuptests" ||
-			word.startsWith("helper") ||
-			word.startsWith("support"),
+			word === "setuptests",
 	);
 }
 /** Max bytes content-hashed per file (decision is per-file size only, so the fingerprint format for an unchanged file can never flip between snapshots, F-35). Capture for restore is separately bounded per file/total. */
@@ -1177,12 +1175,29 @@ function snapshotTree(
 										chunks.push(Buffer.from(buf.subarray(0, rd)));
 										rd = readSync(fd, buf, 0, buf.length, null);
 									}
-									if (rd <= 0 && total === tStat.size) {
-										// Captured for restore only: the fingerprint
-										// suffix must not include the hash, or a
-										// capture-on/capture-off snapshot pair for
-										// an untouched link would never match.
-										contents.set(path, Buffer.concat(chunks, total));
+									if (rd <= 0 && total === tStat.size && fst.dev === tStat.dev) {
+										// F-50: fd-pinned revalidation -- a baseline symlink
+										// swapped between lstat/statSync and capture must
+										// not smuggle an outside target's bytes into
+										// restore. Discard unless link text and followed
+										// stat still pin the inode we read through the fd.
+										let pinned = false;
+										try {
+											const nowT = statSync(abs);
+											pinned =
+												readlinkSync(abs) === target &&
+												nowT.ino === fst.ino &&
+												nowT.dev === fst.dev;
+										} catch {
+											pinned = false;
+										}
+										if (pinned) {
+											// Captured for restore only: the fingerprint
+											// suffix must not include the hash, or a
+											// capture-on/capture-off snapshot pair for
+											// an untouched link would never match.
+											contents.set(path, Buffer.concat(chunks, total));
+										}
 									}
 								}
 							} finally {

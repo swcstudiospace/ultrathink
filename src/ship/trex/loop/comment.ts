@@ -99,14 +99,25 @@ export function escapeInlineCode(value: string): string {
 			// bold span this value is rendered into (traces, outcome,
 			// labels). Backslash-escape markdown structure chars so no
 			// link/image/emphasis can form from PR-controlled text.
-			.replace(/\\/g, "\\\\")
-			// F-48: encode every `*` (like backticks) rather than
-			// backslash-escaping it: this helper also renders into the
-			// bold Outcome span, where a surviving first `*` of a `**`
-			// pair can pair with the closing delimiter and break out.
-			.replace(/\*/g, "'")
-			.replace(/([[\]()])/g, "\\$1")
-			.replace(/`/g, "'")
+			// F-48: entity-encode in ONE pass instead of doubling then
+			// backslash-escaping: a doubled backslash can neutralise the
+			// bracket escape (`\\](url)` link formation) or escape a
+			// closing delimiter (trailing `\` before template `**`/backtick).
+			// Entities cannot escape anything, and `*`/backtick encode as `'`
+			// so no emphasis/fence break-out survives into the bold span.
+			.replace(/[\\[\]()`*]/g, (ch) =>
+				ch === "\\"
+					? "&#92;"
+					: ch === "["
+						? "&#91;"
+						: ch === "]"
+							? "&#93;"
+							: ch === "("
+								? "&#40;"
+								: ch === ")"
+									? "&#41;"
+									: "'",
+			)
 			.replace(/[\r\n]+/g, " ")
 	);
 }

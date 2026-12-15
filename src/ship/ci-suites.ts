@@ -555,6 +555,12 @@ function fetchPrDiff(input: {
  * substrate session. Every step fails open into a recorded note; this
  * factory never throws.
  */
+/** F-49: cwd-scoped registry of abandoned-but-live trexLoop promises.
+ * Module-level so a fresh CiSuitesSession for the same cwd inherits the
+ * quarantine (a session-local flag reset with the session); entries are
+ * removed only when the abandoned promise actually settles. */
+const abandonedTrexLoopsByCwd = new Map<string, Promise<unknown>>();
+
 export async function createCiSuitesSession(
 	options: CiSuitesSessionOptions,
 ): Promise<CiSuitesSession> {
@@ -740,12 +746,13 @@ export async function createCiSuitesSession(
 	};
 
 	let lastInfo: CiSuitesVerdictInfo | undefined;
-	// F-46: once a trexLoop is abandoned while still live in the shared
-	// cwd, every later round in this session is quarantined from it.
-	let trexLoopQuarantined = false;
+	// F-46/F-49: once a trexLoop is abandoned while still live in the shared
+	// cwd, every later round is quarantined from it -- including rounds of a
+	// fresh session for the same cwd (seeded from the module-level registry).
+	let trexLoopQuarantined = abandonedTrexLoopsByCwd.has(cwd);
 	// F-46: an abandoned (signal-ignoring) loop promise, awaited at the
 	// entry of every later round before any stage touches the shared cwd.
-	let abandonedLoopPromise: Promise<unknown> | undefined;
+	let abandonedLoopPromise: Promise<unknown> | undefined = abandonedTrexLoopsByCwd.get(cwd);
 
 	const runRound = async (input: CiSuitesRoundInput): Promise<CiSuitesRoundOutcome> => {
 		// F-46: never let a later round proceed while an abandoned loop
@@ -1090,9 +1097,18 @@ export async function createCiSuitesSession(
 					if (graceOutcome !== "settled") {
 						abandoned = true;
 						trexLoopQuarantined = true;
-						// F-46: retain the live promise; the next runRound
-						// entry awaits it before any stage runs in this cwd.
+						// F-46/F-49: retain the live promise in the cwd-scoped
+						// registry; the next runRound entry (this or a fresh
+						// session for the same cwd) awaits it before any stage
+						// runs in this cwd, and this round publishes no
+						// trex-loop artefact (loopArtefact stays undefined).
 						abandonedLoopPromise = loopPromise;
+						abandonedTrexLoopsByCwd.set(cwd, loopPromise);
+						const forget = (): void => {
+							if (abandonedTrexLoopsByCwd.get(cwd) === loopPromise)
+								abandonedTrexLoopsByCwd.delete(cwd);
+						};
+						loopPromise.then(forget, forget);
 					}
 				}
 				if (loopArtefact) {
