@@ -47,6 +47,6 @@ Source-of-truth: origin/main = 3b74d3b2. Produced by discovery pool ut-n1b (item
 
 ## Trackers
 
-- GSD checkboxes on origin/main: all nine `- [ ]`; #511 (Phase 187) merged without ticking — fixed by PR #514 (branch ut/phase-187-close, Fixes SPE-48512).
+- GSD checkboxes on origin/main at `3b74d3b2`: all nine `- [ ]`; #511 (Phase 187) merged without ticking Phase 187. PR #514 (branch ut/phase-187-close, Fixes SPE-48512) ticks only Phase 187, leaving Phases 188-195 unticked - so after #514 merges, eight phases remain `- [ ]`.
 - Linear: graph ut-5d94986cd5-9ea86f32 (SPE-48512..48568) + stack programme (SPE-47514, SPE-47652..47656, SPE-47756, SPE-48001); ultrathink graph ut-5d94986cd5-20670c24 rows n1..n7 + 49 sub-issues created this run; n2 closed with HITL answer record.
 - Notion mirrors Linear (task 437bc1a0… set Implementing).
