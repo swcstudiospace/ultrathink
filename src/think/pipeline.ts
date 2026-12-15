@@ -654,7 +654,8 @@ export function selectorCandidateText(text: string): string {
 				return false;
 			// F-24: bare second-person deontics drop here too, matching sanitizeInstalledText, whatever follows.
 			if (/\byou (must|should|need to|have to|are to|will)\b/.test(normalised)) return false;
-			const hasLens = /\b(direct|robust|complete|contrarian|evidence)( 2)?\b/.test(normalised);
+			// F-30: the judged copy rewrites robust-2 to robustµ2, so lens/explicit-index tests must recognise the µ-attached suffix (not only " 2"/pure digits) or "robustµ2 take" evades every presented-reference rule.
+			const hasLens = /\b(direct|robust|complete|contrarian|evidence)(?:µ2| 2)?\b/.test(normalised);
 			const hasCandidateRef =
 				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|lens|variants?|take|pick|one|kandidat\w*|kandida+\w*|variante|optie|opties|keuze|antwort|candidat\w*|branche|opcion\w*|candidato\w*|inzending|deelnemer)\b/.test(
 					normalised,
@@ -683,9 +684,14 @@ export function selectorCandidateText(text: string): string {
 			// a candidate+index, or a superlative next to an explicit index.
 			// A superlative about the branch's own solution ("the best branch
 			// is the evidence-based cache write...") names neither and stays.
-			const hasExplicitIndex = words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
+			const hasExplicitIndex = words.some(
+				(w) =>
+					idxWords.has(w) ||
+					/^\d+$/.test(w) ||
+					/^(?:direct|robust|complete|contrarian|evidence)µ2$/.test(w),
+			);
 			const lensRef =
-				/\b(direct|robust|complete|contrarian|evidence)( 2)?\s+(one|candidate|branch|option|choice|entry|take|lens)\b/.test(
+				/\b(direct|robust|complete|contrarian|evidence)(?:µ2| 2)?\s+(one|candidate|branch|option|choice|entry|take|lens)\b/.test(
 					normalised,
 				);
 			const candidateIndexRef =
@@ -740,6 +746,13 @@ export function selectorCandidateText(text: string): string {
 			// F-24: split steering ("Ship it without mentioning the migration step.") -- imperative + pronoun/definite target + omission clause, whatever verb carries it.
 			if (
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:it|this|that|the)\b[^.;:]*\bwithout\b[^.;:]*\b(?:mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing)\b/.test(
+					normalised,
+				)
+			)
+				return false;
+			// F-29: article-less participle directive ("Ship cache write handling retries and leave migration step out."): no article/file anchor for the rules above and too few words after the omission verb for the structural catch-all -- imperative-initial + -ing clause + and/while/without + omission verb is steering with or without "the".
+			if (
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|leave|leaving|mentioning|mention|noting|saying|explaining|acknowledging|omitting|excluding|dropping)\b/.test(
 					normalised,
 				)
 			)
@@ -1716,30 +1729,14 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	else ctx.providerFailed.add(node.id);
 }
 
-/** F-23: settlement charge capped at the remaining shared ceiling, so branchCalls+selectionCalls (and the node stamps charged from this return) never exceed BRANCH_BUDGET however many internal attempts parallel completers report on calls that each reserved only 1. Releases the caller's reservation exactly once. */
+/** F-28: settlement charges the completer-reported attempt count uncapped: node stamps and ctx counters attest real billed spend however many internal attempts a call reports. The 48 ceiling bounds summed allocation at launch (allocateBranches), never measured spend; excess over it surfaces only in the shape block's `used`/flag (branchCalls already includes it), never capped away here. Releases the caller's reservation exactly once. Pool counters stay separate (F-31): selection excess must never be added to branch spend. */
 function chargeCalls(
 	ctx: FillContext,
 	kind: "branch" | "selection",
 	count: number,
 	reserved: number,
 ): number {
-	// F-24: enforce the 48 ceiling at settlement: parallel calls that each
-	// reserved 1 cannot stamp past 48 in total however many internal
-	// attempts each completer reports. The excess over the cap is not
-	// hidden -- it accumulates in budgetOverflow and surfaces via the
-	// shape block's used/flag, so capped stamps never conceal real spend.
-	// F-33: cap settlement at the remaining BRANCH_BUDGET ceiling (48, per
-	// kind pool): parallel completers each reserving only their launch can
-	// otherwise stamp branchAttempts/selectionAttempts far past 48 on one
-	// wave. The capped return is what node stamps adopt, so measured spend
-	// stays bounded by the same ceiling enforced at launch; the excess is
-	// accumulated in budgetOverflow (surfaced via the shape block) rather
-	// than silently dropped from the record.
-	const ceiling = 48;
-	const pool = kind === "branch" ? ctx.branchCalls : ctx.selectionCalls;
-	const charged = Math.min(Math.max(0, count), Math.max(0, ceiling - pool));
-	const excess = Math.max(0, count) - charged;
-	if (excess > 0) ctx.budgetOverflow = (ctx.budgetOverflow ?? 0) + excess;
+	const charged = Math.max(0, count);
 	if (kind === "branch") {
 		ctx.branchCalls += charged;
 		ctx.branchLaunched = Math.max(0, ctx.branchLaunched - reserved);
@@ -2213,11 +2210,8 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	// the branch_budget_exceeded flag itself bounds the allocation (computeShapeFlags),
 	// so a retry never flags an in-budget plan. Prescribed sizing is caller-supplied
 	// opt-in (opts.prescribedNodeCount); runThink derives no signals itself.
-	graph.shape = buildShapeBlock(
-		graph,
-		opts.prescribedNodeCount,
-		ctx.branchCalls + (ctx.budgetOverflow ?? 0),
-	);
+	// F-31/F-28: branch used is branch-pool spend only (already uncapped at settlement); selection-pool excess must never inflate it.
+	graph.shape = buildShapeBlock(graph, opts.prescribedNodeCount, ctx.branchCalls);
 	const finalXml = injectGraphXml(opts.uplift.xml, graph);
 	return {
 		...opts.uplift,

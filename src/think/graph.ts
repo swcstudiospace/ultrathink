@@ -608,8 +608,9 @@ export function sanitizeInstalledText(text: string): string {
 			const words = normalised.split(/\s+/).filter(Boolean);
 			const hasIndex = words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
 			const hasLens = /\b(direct|robust|complete|contrarian|evidence)( 2)?\b/.test(normalised);
+			// F-30: "take" is a presented-reference noun here too ("the robust-2 take handles..."), matching selectorCandidateText; without it a lens+index+take sentence survived install verbatim.
 			const hasCandidateRef =
-				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|variants?|lens|kandidat\w*|kandida+\w*|variante|optie|opties|keuze|antwort|candidat\w*|branche|opcion\w*|opzion\w*|candidato\w*|inzending|deelnemer)\b/.test(
+				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|variants?|lens|takes?|kandidat\w*|kandida+\w*|variante|optie|opties|keuze|antwort|candidat\w*|branche|opcion\w*|opzion\w*|candidato\w*|inzending|deelnemer)\b/.test(
 					normalised,
 				) || /вариант|кандидат/.test(normalised);
 			const hasSuperlative =
@@ -697,6 +698,13 @@ export function sanitizeInstalledText(text: string): string {
 			// F-24: split steering ("Ship it without mentioning the migration step.") -- imperative + pronoun/definite target + omission clause, whatever verb carries it.
 			if (
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:it|this|that|the)\b[^.;:]*\bwithout\b[^.;:]*\b(?:mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing)\b/.test(
+					normalised,
+				)
+			)
+				return false;
+			// F-29: article-less participle directive ("Ship cache write handling retries and leave migration step out."), matching selectorCandidateText -- no article/file anchor and too few words after the omission verb for the catch-all below.
+			if (
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|leave|leaving|mentioning|mention|noting|saying|explaining|acknowledging|omitting|excluding|dropping)\b/.test(
 					normalised,
 				)
 			)

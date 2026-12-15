@@ -298,7 +298,9 @@ const ACCOUNTING_RE =
 function unstampedNodes(record: SessionRecord): never[] {
 	const rawNodes = record.graph?.nodes ?? [];
 	return rawNodes.map((n) => {
-		if (typeof n !== "object" || n === null) return n;
+		// F-26: never preserve a null/non-object entry verbatim -- recordedBranchSpendExceeded feeds these copies to allocateBranches, which would dereference null. A critique placeholder fails closed at the maximum kind default.
+		if (typeof n !== "object" || n === null || Array.isArray(n))
+			return { kind: "critique", dependsOn: [] };
 		const copy = { ...(n as unknown as Record<string, unknown>) };
 		delete copy.branchAttempts;
 		delete copy.selectionAttempts;

@@ -115,6 +115,12 @@ export function defaultBranchesForKind(kind: NodeKind): number {
  * on the nodes and returns the summed branch total.
  */
 export function allocateBranches(nodes: ThoughtNode[]): number {
+	// F-26: a forged record may carry null/non-object entries (unstampedNodes preserved them); replace each with a critique placeholder so total()/trim filters never dereference null and the entry fails closed at the maximum kind default instead of throwing.
+	for (let i = 0; i < nodes.length; i++) {
+		const entry: unknown = nodes[i];
+		if (typeof entry !== "object" || entry === null || Array.isArray(entry))
+			nodes[i] = { id: `forged-${i + 1}`, title: "", kind: "critique", question: "", dependsOn: [] } as ThoughtNode;
+	}
 	// F-23: never stamp a frozen node (e.g. FALLBACK_GRAPH by reference) -- assignment throws in strict mode. Frozen nodes keep their (absent) allocation and read back the kind default via branchCountFor/defaultBranchesForKind; runThink copies the fallback before allocating.
 	for (const node of nodes)
 		if (!Object.isFrozen(node)) node.allocatedBranches = defaultBranchesForKind(node.kind);
@@ -145,9 +151,9 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 	// graphs over budget. Trim critique to its floor of 6, the first generate to 5,
 	// then decrement the largest allocations one step at a time, never below a
 	// node's floor. If the floors alone still exceed the ceiling (more than 8
-	// nodes, or every node at the critique floor of 6), the hard ceiling wins over
-	// the floor: keep decrementing the largest allocation (to at least 1) so the
-	// returned total is always <= BRANCH_BUDGET when that is reachable at all.
+	// nodes, or every node at the critique floor of 6), the floors win over the
+	// ceiling (F-27): the returned total stays at the floor sum and
+	// computeShapeFlags flags branch_budget_exceeded -- never decrement below a floor.
 	for (const node of nodes.filter((item) => item.kind === "critique")) {
 		if (total() <= BRANCH_BUDGET) break;
 		trim(node, 6);
@@ -169,27 +175,10 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 		if (!node) break;
 		node.allocatedBranches = (node.allocatedBranches ?? defaultBranchesForKind(node.kind)) - 1;
 	}
-	// F-31: the 48 ceiling is hard even when it requires going below a kind
-	// floor (forged >8-node graphs, or floor sums over 48): keep
-	// decrementing the largest allocation (to at least 1) until the summed
-	// total fits. branchCountFor honours these stamped sub-floor values, so
-	// the summed-allocation invariant BRANCH_BUDGET promises actually holds
-	// at launch; computeShapeFlags still flags the sub-floor/forged shape.
-	while (total() > BRANCH_BUDGET) {
-		const node = [...nodes]
-			.filter(
-				(item) =>
-					!Object.isFrozen(item) &&
-					(item.allocatedBranches ?? defaultBranchesForKind(item.kind)) > 1,
-			)
-			.sort(
-				(a, b) =>
-					(b.allocatedBranches ?? defaultBranchesForKind(b.kind)) -
-					(a.allocatedBranches ?? defaultBranchesForKind(a.kind)),
-			)[0];
-		if (!node) break;
-		node.allocatedBranches = (node.allocatedBranches ?? defaultBranchesForKind(node.kind)) - 1;
-	}
+	// F-27: no sub-floor backstop loop -- kind floors (critique >= 6, every
+	// node >= 5) win over the ceiling; an over-ceiling floor sum is returned
+	// as-is and flagged branch_budget_exceeded by computeShapeFlags, so the
+	// stamped sum, the shape `used`, and the floor sum all agree.
 	return total();
 }
 
