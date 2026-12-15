@@ -348,7 +348,7 @@ function unstampedNodes(record: SessionRecord): never[] {
 	const rawNodes = record.graph?.nodes ?? [];
 	return rawNodes.map((n) => {
 		if (typeof n !== "object" || n === null) return n;
-		const copy = { ...(n as Record<string, unknown>) };
+		const copy = { ...(n as unknown as Record<string, unknown>) };
 		delete copy.branchAttempts;
 		delete copy.selectionAttempts;
 		return copy;
