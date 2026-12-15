@@ -256,7 +256,9 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 		// F-28-r4: a closeSync failure must never mask the result/error above.
 		try {
 			closeSync(fd);
-		} catch {}
+		} catch {
+			// Close failure is not actionable here.
+		}
 	}
 }
 export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string): string {

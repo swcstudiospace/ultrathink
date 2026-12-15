@@ -339,7 +339,11 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	// F-27: validate input itself before dereferencing now/config/diff, so a
 	// null/undefined/non-object caller fails closed with stages=[].
 	if (typeof input !== "object" || input === null || Array.isArray(input))
-		throw new BootStageError("resolve-config", "pipeline input must be an object (fail-closed)", []);
+		throw new BootStageError(
+			"resolve-config",
+			"pipeline input must be an object (fail-closed)",
+			[],
+		);
 	const now = input.now ?? Date.now;
 	const stages: BootStageRecord[] = [];
 	// F-25-r4: cache the untrusted leg exactly once before any use.
@@ -402,10 +406,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	// closed naming it instead of dereferencing config.legs[input.leg].
 	// Own-property check only: inherited names ('toString', 'constructor',
 	// '__proto__') on a plain object are truthy and must not pass as configured.
-	if (
-		typeof legRaw !== "string" ||
-		!Object.prototype.hasOwnProperty.call(config.legs, legRaw)
-	)
+	if (typeof legRaw !== "string" || !Object.prototype.hasOwnProperty.call(config.legs, legRaw))
 		throw new BootStageError(
 			"resolve-config",
 			`leg ${sanitizeDetail(safeString(legRaw))} is not a configured leg (fail-closed)`,
@@ -813,7 +814,9 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				const o = x as Record<string, unknown>;
 				// F-29: an entry with all of pr/score/note absent is not a valid outcome.
 				if (!["pr", "score", "note"].some((k) => Object.prototype.hasOwnProperty.call(o, k)))
-					throw new Error("snapshot priorReviewOutcomes entries must carry at least one of pr/score/note");
+					throw new Error(
+						"snapshot priorReviewOutcomes entries must carry at least one of pr/score/note",
+					);
 				for (const k of Object.keys(o))
 					if (!["pr", "score", "note"].includes(k))
 						throw new Error("snapshot priorReviewOutcomes has unknown keys");
