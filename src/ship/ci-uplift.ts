@@ -115,7 +115,8 @@ export function buildCiUpliftPrefix(input: CiUpliftPrefixInput): string {
 	if (listed.length === 0) {
 		lines.push("- (none recorded)");
 	} else {
-		for (const file of listed) lines.push(`- ${readableLabel(file)}`);
+		// dedupeTrimmed already returns rendered labels (F-28).
+		for (const file of listed) lines.push(`- ${file}`);
 		if (files.length > listed.length) lines.push(`- … and ${files.length - listed.length} more`);
 	}
 	lines.push(
@@ -135,12 +136,13 @@ function dedupeTrimmed(files: readonly string[]): string[] {
 	// entries are coerced via toText rather than crashing.
 	const list: readonly unknown[] = Array.isArray(files) ? files : [];
 	for (const raw of list) {
-		// F-27: trim so ' src/a.ts ' renders as exact '- src/a.ts' and
-		// whitespace-only variants dedupe with the canonical name.
-		const file = toText(raw).trim();
-		if (file === "" || seen.has(file)) continue;
-		seen.add(file);
-		out.push(file);
+		// F-27/F-28: trim, then dedupe on the rendered single-line label, so
+		// raw variants collapsing to the same label ('a\nb.ts', 'a\tb.ts',
+		// 'a b.ts', control-only) emit once and do not consume the cap.
+		const rendered = readableLabel(toText(raw).trim());
+		if (rendered.trim() === "" || seen.has(rendered)) continue;
+		seen.add(rendered);
+		out.push(rendered);
 	}
 	return out;
 }

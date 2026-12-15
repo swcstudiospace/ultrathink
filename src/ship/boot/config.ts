@@ -211,32 +211,19 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 			}
 		}
 		const rel = openedReal === null ? "" : relative(base, openedReal);
-		// F-24: on Linux/hidepid hosts without fd identity, fail closed. On
-		// non-Linux hosts (no /proc), bind the fd by device+inode instead:
-		// fstat(fd) must match lstat(resolved) and resolved's realpath must
-		// be the contained canonical path. A pathname swapped outside the
-		// base before open mismatches the inode after swap-back, and a
-		// pathname currently outside fails the realpath containment check.
-		let identityOk =
+		// F-25: no pathname fallback on any platform. lstat+realpath are
+		// separate lookups after open, so a double-swap of an intermediate
+		// directory (outside at lstat time to match the fd inode, back
+		// inside before realpathSync) passes while fd bytes came from
+		// outside. Only the /proc//dev/fd link binds this fd to resolved;
+		// when it cannot be established, fail closed.
+		const identityOk =
 			openedReal !== null &&
 			openedReal === resolved &&
 			rel !== "" &&
 			rel !== ".." &&
 			!rel.startsWith(`..${sep}`) &&
 			!isAbsolute(rel);
-		if (!identityOk && process.platform !== "linux") {
-			try {
-				const pathStat = lstatSync(resolved);
-				identityOk =
-					pathStat.isFile() &&
-					pathStat.dev === stat.dev &&
-					pathStat.ino !== 0 &&
-					pathStat.ino === stat.ino &&
-					realpathSync(resolved) === resolved;
-			} catch {
-				identityOk = false;
-			}
-		}
 		if (!identityOk)
 			throw new BootConfigError(
 				"tools.substrate.snapshotPath",
@@ -624,6 +611,10 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 
 /** Parses JSON text then resolves; a parse error aborts naming the root. */
 export function parseBootConfig(text: string, options?: ResolveBootConfigOptions): BootConfig {
+	// F-27: non-string (e.g. null-prototype) input must fail as a sanitized
+	// BootConfigError, never a raw TypeError from JSON.parse coercion.
+	if (typeof text !== "string")
+		throw new BootConfigError("(root)", "boot config text must be a string (fail-closed)");
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);

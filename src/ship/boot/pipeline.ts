@@ -337,6 +337,10 @@ interface SnapshotShape {
 }
 
 export async function runBootPipeline(input: BootPipelineInput): Promise<BootPipelineResult> {
+	// F-27: validate input itself before dereferencing now/config/diff, so a
+	// null/undefined/non-object caller fails closed with stages=[].
+	if (typeof input !== "object" || input === null || Array.isArray(input))
+		throw new BootStageError("resolve-config", "pipeline input must be an object (fail-closed)", []);
 	const now = input.now ?? Date.now;
 	const stages: BootStageRecord[] = [];
 
@@ -736,7 +740,12 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 					`snapshot is stale: age ${ageSeconds}s exceeds maxAgeSeconds ${subTool.maxAgeSeconds}`,
 				);
 			const stringArray = (v: unknown, name: string): string[] => {
-				if (v === undefined) return [];
+				// F-29: fixture-schema fields must be present arrays; a missing
+				// field is not an empty array.
+				if (!Array.isArray(v))
+					throw new Error(
+						`snapshot ${name} must be a present array of at most 100 strings of at most 500 chars`,
+					);
 				if (
 					!Array.isArray(v) ||
 					v.length > 100 ||
@@ -751,7 +760,8 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			// Validated for shape only; values are never used as prompt metadata (F-27).
 			stringArray(snapshot.decisions, "decisions");
 			stringArray(snapshot.conventions, "conventions");
-			const rawPrior = snapshot.priorReviewOutcomes ?? [];
+			// F-29: must be a present array, not defaulted from missing/null.
+			const rawPrior = snapshot.priorReviewOutcomes;
 			if (!Array.isArray(rawPrior) || rawPrior.length > 50)
 				throw new Error("snapshot priorReviewOutcomes must be an array of at most 50 objects");
 			// Prior outcomes are schema-validated but never serialised into the
@@ -761,6 +771,9 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				if (typeof x !== "object" || x === null || Array.isArray(x))
 					throw new Error("snapshot priorReviewOutcomes entries must be objects");
 				const o = x as Record<string, unknown>;
+				// F-29: an entry with all of pr/score/note absent is not a valid outcome.
+				if (!["pr", "score", "note"].some((k) => Object.prototype.hasOwnProperty.call(o, k)))
+					throw new Error("snapshot priorReviewOutcomes entries must carry at least one of pr/score/note");
 				for (const k of Object.keys(o))
 					if (!["pr", "score", "note"].includes(k))
 						throw new Error("snapshot priorReviewOutcomes has unknown keys");

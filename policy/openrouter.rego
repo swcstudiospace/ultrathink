@@ -79,9 +79,11 @@ openrouter_allowed := {
 openrouter_provider_only := {
 	"src/ship/boot/config.ts",
 	"src/ship/boot/fixtures/boot-config.json",
-	"src/ship/boot/pipeline.ts",
-	"src/ship/boot/variants.ts",
 }
+
+# F-26: pipeline.ts/variants.ts carry no quoted provider ref in the tree, so
+# they need (and get) no provider-only exemption; if they ever gain one the
+# generic rule flags them for explicit listing (fail-closed).
 
 violations contains {"rule": "O-R1", "file": source.file, "detail": sprintf("%s: boot files may reference OpenRouter only as the quoted provider id (provider), found (%s)", [source.file, concat(", ", source.refs)])} if {
 	some source in input.sources
@@ -90,10 +92,9 @@ violations contains {"rule": "O-R1", "file": source.file, "detail": sprintf("%s:
 	ref != "provider"
 }
 
-# F-24: provider-only boot files are exempt from the generic rule only when
-# every reference is the quoted provider id (the provider-only rule above
-# flags any other kind there); they need no full allow-list entry, and as
-# they carry no refs in the tree a full entry would go stale.
+# F-24/F-26: provider-only boot files are exempt from the generic rule only
+# when every reference is the quoted provider id (provider_only_ok); the
+# provider-only rule above flags any other kind there.
 provider_only_ok(source) if {
 	source.file in openrouter_provider_only
 	count(source.refs) > 0
@@ -105,9 +106,18 @@ violations contains {"rule": "O-R1", "file": source.file, "detail": sprintf("%s:
 	some source in input.sources
 	count(source.refs) > 0
 	not openrouter_allowed[source.file]
-	# F-29: provider-only files are handled solely by the provider-only rule
-	# above, so a mixed ref set yields exactly one violation, not two.
-	not source.file in openrouter_provider_only
+	# F-26: exemption is conditioned on provider_only_ok, not set membership.
+	not provider_only_ok(source)
+}
+
+# F-26, stale provider-only entry: a provider-only file must actually be
+# present with only provider refs; zero/absent/mixed refs fail closed (the
+# mixed case is also flagged by the provider-only rule above).
+provider_only_files := {source.file | some source in input.sources; provider_only_ok(source)}
+
+violations contains {"rule": "O-R1", "file": file, "detail": sprintf("%s is provider-only for OpenRouter but carries no sole provider reference: remove it from openrouter_provider_only or restore its provider ref", [file])} if {
+	some file in openrouter_provider_only
+	not file in provider_only_files
 }
 
 # O-R1, stale entry: an allow-listed file that no longer references OpenRouter (or is gone) must leave the list, so

@@ -35,14 +35,22 @@ test_o_r1_boot_config_env_reference_fails if {
 	openrouter_summary(vs) == {["O-R1", "src/ship/boot/config.ts"]}
 }
 
-# F-24: pipeline/variants are allow-listed provider-only; provider passes, env fails.
+# F-26: pipeline/variants carry no provider ref in the tree and are not
+# provider-only; a provider/env ref there fails via the generic rule, while
+# zero refs are ignored. Provider-only files with no sole provider ref are stale.
 test_o_r1_boot_provider_only_files_pass_and_env_fails if {
 	every f in ["src/ship/boot/pipeline.ts", "src/ship/boot/variants.ts"] {
 		vs1 := violations with input as sources_input(array.concat(allowed_sources, [{"file": f, "refs": ["provider"]}]))
-		openrouter_summary(vs1) == set()
-		vs2 := violations with input as sources_input(array.concat(allowed_sources, [{"file": f, "refs": ["provider", "env"]}]))
-		openrouter_summary(vs2) == {["O-R1", f]}
+		openrouter_summary(vs1) == {["O-R1", f]}
+		vs2 := violations with input as sources_input(array.concat(allowed_sources, [{"file": f, "refs": []}]))
+		openrouter_summary(vs2) == set()
 	}
+}
+
+test_o_r1_provider_only_stale_entry_fails if {
+	remaining := [source | some source in allowed_sources; source.file != "src/ship/boot/fixtures/boot-config.json"]
+	vs := violations with input as sources_input(remaining)
+	openrouter_summary(vs) == {["O-R1", "src/ship/boot/fixtures/boot-config.json"]}
 }
 
 test_o_r1_new_host_reference_fails if {
