@@ -1449,7 +1449,7 @@ describe("runThink per-node ToT", () => {
 						n1SelectorCalls++;
 						// Candidates carry allocated index attributes (robust=2 failed);
 						// reply 3 names the complete branch (position 2 presented).
-						return "<selection><selected>3</selected><reason>robust branch wins</reason></selection>";
+						return "<selection><selected>1</selected><reason>only survivor</reason></selection>";
 					}
 					return SELECTOR_REPLY;
 				}
@@ -1475,7 +1475,7 @@ describe("runThink per-node ToT", () => {
 		expect(result.degraded).toEqual({ graph: false, fills: [] });
 	});
 
-	test("a single surviving branch is selected with no selector call", async () => {
+	test("a single surviving branch beside failures still gets selector scrutiny (F-25)", async () => {
 		let n1SelectorCalls = 0;
 		const result = await runThink({
 			uplift,
@@ -1487,7 +1487,7 @@ describe("runThink per-node ToT", () => {
 						n1SelectorCalls++;
 						// Candidates carry allocated index attributes (robust=2 failed);
 						// reply 3 names the complete branch (position 2 presented).
-						return "<selection><selected>3</selected><reason>robust branch wins</reason></selection>";
+						return "<selection><selected>1</selected><reason>only survivor</reason></selection>";
 					}
 					return SELECTOR_REPLY;
 				}
@@ -1502,7 +1502,7 @@ describe("runThink per-node ToT", () => {
 		expect(node.branches?.map((branch) => branch.conclusion)).toEqual(["done n1 complete"]);
 		expect(node.selectedBranch).toBe(0);
 		expect(node.conclusion).toBe("done n1 complete");
-		expect(n1SelectorCalls).toBe(0);
+		expect(n1SelectorCalls).toBe(1);
 		expect(result.degraded).toEqual({ graph: false, fills: [] });
 	});
 
