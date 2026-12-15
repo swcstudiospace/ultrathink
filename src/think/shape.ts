@@ -337,7 +337,6 @@ function computeShapeFlags(
 		const hasConclusion =
 			typeof node.conclusion === "string" ? node.conclusion.trim() !== "" : node.conclusion != null;
 		if (
-			!node.degraded &&
 			node.allocatedBranches !== undefined &&
 			(hasConclusion || node.totEvidence)
 		) {

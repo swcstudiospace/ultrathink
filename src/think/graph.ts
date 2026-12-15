@@ -289,7 +289,31 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 					break;
 				}
 			}
-			pick ??= unsettled.values().next().value as string;
+			if (pick === undefined) {
+				// F-26: break the cycle at a cycle/SCC member (a node that can
+				// reach itself through unsettled deps), never at an arbitrary
+				// downstream node that happens to be first in input order.
+				const inCycle = (start: string): boolean => {
+					const seen = new Set<string>();
+					const stack = depsOf(byId.get(start)!).filter((d) => unsettled.has(d));
+					while (stack.length > 0) {
+						const cur = stack.pop()!;
+						if (cur === start) return true;
+						if (seen.has(cur)) continue;
+						seen.add(cur);
+						for (const d of depsOf(byId.get(cur)!))
+							if (unsettled.has(d) && !seen.has(d)) stack.push(d);
+					}
+					return false;
+				};
+				for (const node of byId.values()) {
+					if (unsettled.has(node.id) && inCycle(node.id)) {
+						pick = node.id;
+						break;
+					}
+				}
+				pick ??= unsettled.values().next().value as string;
+			}
 			const node = byId.get(pick)!;
 			// F-27: level from assigned deps only (no settledMax floor for
 			// downstream-of-cycle nodes); the settledMax+1 floor applies only

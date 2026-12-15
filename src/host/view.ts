@@ -400,7 +400,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			kind: node.kind,
 			wave: waveOf.get(node.id) ?? 0,
 			dependsOn: Array.isArray(node.dependsOn) ? [...node.dependsOn] : [],
-			...(node.conclusion ? { conclusion: node.conclusion } : {}),
+			...(node.conclusion && !node.degraded ? { conclusion: node.conclusion } : {}),
 			...(issue ? { issue: { identifier: issue.identifier, url: issue.url } } : {}),
 			...(notionUrl ? { notionUrl } : {}),
 			steps,

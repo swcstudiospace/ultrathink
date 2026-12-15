@@ -81,6 +81,11 @@ const clampedAllocated = (v: unknown): number | undefined => {
 	const n = safeNum(v);
 	return n === undefined ? undefined : Math.min(MAX_BRANCHES, Math.max(MIN_BRANCHES, n));
 };
+/** F-25: a degraded stamp alone earns no zero exemption when the node still carries a fill (conclusion/branches/evidence); only a genuinely empty degraded node (graph-failure skip, degradeNode) counts zero. */
+const hasPresentFill = (n: ThoughtNode): boolean =>
+	(typeof n.conclusion === "string" && n.conclusion.trim() !== "") ||
+	(Array.isArray(n.branches) && n.branches.length > 0) ||
+	(typeof n.totEvidence === "object" && n.totEvidence !== null);
 
 export function promptAccounting(
 	nodeCountOrNodes: number | readonly ThoughtNode[],
@@ -111,7 +116,7 @@ export function promptAccounting(
 				// not resurrect its allocation; a degraded node that did attempt
 				// branches carries a branchAttempts stamp, which governs above.
 				(safeNum(n.branchAttempts) ??
-					(n.degraded ? 0 : undefined) ??
+					(n.degraded && !hasPresentFill(n) ? 0 : undefined) ??
 					clampedAllocated(n.allocatedBranches) ??
 					clampedAllocated(n.totEvidence?.allocatedBranches) ??
 					// F-29: an empty branches array (legacy pre-shape init []) is absent, not a measured 0 -- fall through to the kind default as the selections derivation does.
@@ -142,7 +147,8 @@ export function promptAccounting(
 			// F-30: match derivedTopLevelCalls: a mixed level counts measured attempts AND the one bundled call.
 			const levelsWithBundled = new Set<number>();
 			for (const n of safeNodes) {
-				if (safeNum(n.selectionAttempts) !== undefined || n.degraded) continue;
+				if (safeNum(n.selectionAttempts) !== undefined || (n.degraded && !hasPresentFill(n)))
+					continue;
 				if (n.totEvidence?.selectedBranch?.selectorMode === "wave-bundled") {
 					const level = levelById.get(n.id);
 					if (level !== undefined) levelsWithBundled.add(level);
@@ -159,7 +165,7 @@ export function promptAccounting(
 				selections += measuredSel;
 				continue;
 			}
-			if (n.degraded) continue;
+			if (n.degraded && !hasPresentFill(n)) continue;
 			const mode = n.totEvidence?.selectedBranch?.selectorMode;
 			if (mode === "per-node" || mode === "selector-fallback") selections++;
 			else if (mode === undefined) {

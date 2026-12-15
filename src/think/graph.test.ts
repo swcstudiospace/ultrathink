@@ -224,6 +224,19 @@ describe("dependencyLevels", () => {
 		expect(levelOf.get("c")!).toBeGreaterThan(levelOf.get("a")!);
 		expect(levelOf.get("d")!).toBeGreaterThan(levelOf.get("c")!);
 	});
+	test("F-26: first-in-input downstream of a cycle does not win the cycle break", () => {
+		const nodes: ThoughtNode[] = [
+			{ id: "e", title: "E", kind: "generate", question: "q", dependsOn: ["s", "a"] },
+			{ id: "a", title: "A", kind: "generate", question: "q", dependsOn: ["b"] },
+			{ id: "b", title: "B", kind: "generate", question: "q", dependsOn: ["a"] },
+			{ id: "s", title: "S", kind: "generate", question: "q", dependsOn: [] },
+		];
+		const levelOf = new Map<string, number>();
+		for (const [i, group] of dependencyLevels(nodes).entries())
+			for (const n of group) levelOf.set(n.id, i);
+		expect(levelOf.get("e")!).toBeGreaterThan(levelOf.get("a")!);
+		expect(levelOf.get("e")!).toBe(levelOf.get("b")!);
+	});
 });
 
 describe("workflowWaves", () => {

@@ -100,7 +100,7 @@ describe("promptAccounting", (): void => {
 		);
 	});
 
-	test("F-26: degraded node with no branchAttempts counts zero branches even with legacy branches/totEvidence present", (): void => {
+	test("F-25: degraded node with no branchAttempts but a present fill counts its allocation, not zero", (): void => {
 		const nodes = graph(2).nodes;
 		nodes[0]!.degraded = true;
 		nodes[0]!.allocatedBranches = 6;
@@ -111,9 +111,10 @@ describe("promptAccounting", (): void => {
 			selectedBranch: null,
 		};
 		nodes[1]!.allocatedBranches = 5;
-		// node1 only: 5 branches + 1 selection; degraded node contributes 0.
+		// F-25: degraded node carrying branches counts its clamped allocation (6);
+		// node2 (5) + one derived selection = 11 + 1 + 3.
 		expect(promptAccounting(nodes)).toBe(
-			"1 graph + 2 node trees (5 branches + 1 selections) + 2 uplifts = 9",
+			"1 graph + 2 node trees (11 branches + 1 selections) + 2 uplifts = 15",
 		);
 	});
 

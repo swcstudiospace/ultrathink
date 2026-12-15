@@ -238,12 +238,12 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	for (const id of position.keys()) {
 		const source = sourceById.get(id)!;
 		const raw = str(source.id).trim();
-		let thinking = str(source.thinking);
+		let thinking = source.degraded ? "" : str(source.thinking);
 		if (thinking.length > THINKING_READ_MAX) {
 			thinking = cut(thinking, THINKING_READ_MAX);
 			ctx.truncated = true;
 		}
-		const conclusion = block(source.conclusion);
+		const conclusion = source.degraded ? "" : block(source.conclusion);
 		const question = flat(source.question);
 		const steps = nodeSteps(thinking, conclusion, question);
 		if (steps.length > STEPS_MAX) ctx.truncated = true;

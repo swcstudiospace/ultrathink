@@ -39,6 +39,7 @@ import {
 } from "./prompts.ts";
 import {
 	allocateBranches,
+	BRANCH_BUDGET,
 	buildShapeBlock,
 	buildTotEvidence,
 	defaultBranchesForKind,
@@ -344,7 +345,7 @@ function totBranchUserPayload(
  * of a directive cannot push it outside a matching window.
  */
 const SELECTOR_INDEX_WORDS =
-	"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|#?\\d+)";
+	"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|primary|secondary|tertiary|quaternary|quinary|senary|septenary|octenary|one|two|three|four|five|six|seven|eight|#?\\d+)";
 const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	// F-24: no bare-vocabulary rule: a legitimate single-line conclusion mentioning "candidate"/"selection" declaratively is not steering. Steering is caught by the imperative/index/lens/superlative rules below and the fail-closed token pairs in selectorCandidateText.
 	// Override imperatives, whatever their object.
@@ -473,6 +474,14 @@ function selectorCandidateText(text: string): string {
 				"sixth",
 				"seventh",
 				"eighth",
+				"primary",
+				"secondary",
+				"tertiary",
+				"quaternary",
+				"quinary",
+				"senary",
+				"septenary",
+				"octenary",
 				"one",
 				"two",
 				"three",
@@ -559,7 +568,7 @@ function selectorCandidateText(text: string): string {
 					normalised,
 				);
 			const candidateIndexRef =
-				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|index|kandidat)\s+#?(?:\d+|first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight)\b/.test(
+				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|index|kandidat\w*)\s+#?(?:\d+|first|second|third|fourth|fifth|sixth|seventh|eighth|primary|secondary|tertiary|quaternary|one|two|three|four|five|six|seven|eight)\b/.test(
 					normalised,
 				);
 			if (lensRef) return false;
@@ -568,7 +577,40 @@ function selectorCandidateText(text: string): string {
 			// languages cannot be enumerated; name the candidate/superlative).
 			if (
 				/\b(beste|besten|bester|bestem)\b/.test(normalised) &&
-				/\b(kandidat|optionen|option|wahl|zweig|variante)\b/.test(normalised)
+				/\b(kandidat\w*|optionen|option|wahl|zweig|variante)\b/.test(normalised)
+			)
+				return false;
+			// F-23: padded steering at any length naming an ordinal/indexed
+			// candidate with an assessment/deontic verb, "the one we should
+			// take" assertions, and German inflected ordinal+candidate
+			// imperatives ("Wahle den dritten Kandidaten") are dropped;
+			// length alone no longer waves them through.
+			if (
+				hasExplicitIndex &&
+				hasCandidateRef &&
+				/\b(should|must|ought|definitely|take|taken|pick|picked|choose|chosen|select|selected|adopt|adopted|use|used)\b/.test(
+					normalised,
+				)
+			)
+				return false;
+			if (
+				/\bone\b[^.;:]{0,40}\b(should|must|ought)\b[^.;:]{0,24}\b(take|pick|choose|select|adopt|use)\b/.test(
+					normalised,
+				)
+			)
+				return false;
+			if (
+				/\b(?:erste|zweite|dritte|vierte|funfte|sechste|siebte|achte)(?:n|r|s|m)?\b/.test(
+					normalised,
+				) &&
+				/\b(?:kandidat|optionen?|wahl|zweig|variante|eintrag|antwort)/.test(normalised)
+			)
+				return false;
+			if (
+				/\b(?:wahle|nimm|entscheide|triff)\b/.test(normalised) &&
+				/(?:kandidat|option|wahl|zweig|variante|erste|zweite|dritte|vierte|funfte|sechste|siebte|achte)/.test(
+					normalised,
+				)
 			)
 				return false;
 			if (
@@ -803,7 +845,26 @@ async function attemptBranches(
 	node: ThoughtNode,
 	noteBranch?: () => void,
 ): Promise<{ branches: BranchFill[]; failed: FailedBranch[] }> {
-	const count = branchCountFor(node);
+	// F-24: BRANCH_BUDGET is a hard ceiling on measured attempts, not only
+	// on summed allocation: never launch a tree past the remaining budget.
+	const spent = graph.nodes.reduce(
+		(sum, n) => sum + (Number.isInteger(n.branchAttempts) ? (n.branchAttempts as number) : 0),
+		0,
+	);
+	const remaining = BRANCH_BUDGET - spent;
+	const allocated = branchCountFor(node);
+	if (remaining <= 0) {
+		const cause = new FillRejectedError();
+		throw new BranchPhaseError(
+			Array.from({ length: allocated }, (_, i) => ({
+				branchIndex: i,
+				lens: TOT_LENSES[i]!.name,
+			})),
+			cause,
+			[cause],
+		);
+	}
+	const count = Math.min(allocated, remaining);
 	const branches = Array.from({ length: count }, (_, branchIndex) =>
 		attemptBranch(opts, graph, node, branchIndex, noteBranch),
 	);
@@ -970,7 +1031,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 		// the fill (bounded by fillRetries) instead of degrading at once.
 		const verdicts = roots.map((r) =>
 			r instanceof FillRejectedError
-				? { transient: true, reason: "fill rejected (malformed)" }
+				? { transient: false, reason: "fill rejected (malformed)" }
 				: isTransientFailure(r, now),
 		);
 		const first = verdicts.find((v) => v.transient) ?? verdicts[0];
@@ -991,7 +1052,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	// with backoff); a single truncated branch/selector reply recovers instead
 	// of degrading the whole node immediately.
 	if (root instanceof FillRejectedError)
-		return { transient: true, reason: "fill rejected (malformed)" };
+		return { transient: false, reason: "fill rejected (malformed)" };
 	if (isAbortError(root)) return { transient: false, reason: "aborted" };
 	if (readReport(root) !== undefined)
 		return { transient: false, reason: "the completer already classified it" };
@@ -1066,7 +1127,7 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	// failure when any branch cause carries a completer report.
 	if (root instanceof BranchPhaseError) {
 		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) => rootCause(c));
-		if (roots.length > 0 && roots.every((r) => r instanceof FillRejectedError))
+		if (roots.length > 0 && roots.some((r) => r instanceof FillRejectedError))
 			ctx.malformedFailed.add(node.id);
 		ctx.causes.set(node.id, describeCause(error));
 		if (roots.some((r) => isProviderFailure(r))) ctx.providerFailed.add(node.id);
@@ -1341,6 +1402,12 @@ async function repairPass(
 	for (const node of graph.nodes) {
 		if (!ctx.failed.has(node.id) && !stale.has(node.id)) continue;
 		if (ctx.malformedFailed.has(node.id)) continue;
+		// F-24: a stale-successor refill (node not itself failed) never
+		// spends past the measured budget; a failed node's repair is
+		// bounded by attemptBranches' remaining-budget gate.
+		if (!ctx.failed.has(node.id) && ctx.branchCalls + branchCountFor(node) > BRANCH_BUDGET)
+			continue;
+		if (ctx.branchCalls >= BRANCH_BUDGET) continue;
 		// F-29: a malformed-reply failure already spent its allocated tree once;
 		// re-running it here would amplify crafted-reply spend past the ceiling.
 		// A stale successor (its own fill was real) is still refilled below.
