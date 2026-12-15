@@ -1403,6 +1403,64 @@ PRAGMA user_version = 1;
 		);
 	});
 
+	test("F-16r: retargeting an intermediate symlink re-indexes links through it", async () => {
+		const { root } = makeRepo({
+			"src/real1.ts": APP_V1,
+			"src/real2.ts": APP_V2,
+			"src/util.ts": UTIL_V1,
+		});
+		symlinkSync(join(root, "src", "real1.ts"), join(root, "src", "mid.ts"));
+		symlinkSync(join(root, "src", "mid.ts"), join(root, "src", "link.ts"));
+		const base = commitAll(root, "add chained links");
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		expect(fileRows(bundlePath(dir), "src/link.ts").chunks.map((c) => c.text).join("\n")).toContain(
+			"return 1",
+		);
+		rmSync(join(root, "src", "mid.ts"));
+		symlinkSync(join(root, "src", "real2.ts"), join(root, "src", "mid.ts"));
+		const head = commitAll(root, "retarget intermediate link only");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
+		const link = fileRows(bundlePath(dir), "src/link.ts");
+		expect(link.chunks.map((c) => c.text).join("\n")).toContain("return 2");
+		expect(link.kbFile?.head_sha).toBe(head);
+		expect(link.kbFile?.content_hash).toBe(
+			fileRows(bundlePath(dir), "src/real2.ts").kbFile?.content_hash,
+		);
+	});
+
+	test("F-16r: retargeting an intermediate directory symlink re-indexes links through it", async () => {
+		const { root } = makeRepo({
+			"src/dir1/file.ts": APP_V1,
+			"src/dir2/file.ts": APP_V2,
+			"src/util.ts": UTIL_V1,
+		});
+		symlinkSync(join(root, "src", "dir1"), join(root, "src", "alias"), "dir");
+		symlinkSync(join(root, "src", "alias", "file.ts"), join(root, "src", "link.ts"));
+		const base = commitAll(root, "add directory link");
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		rmSync(join(root, "src", "alias"));
+		symlinkSync(join(root, "src", "dir2"), join(root, "src", "alias"), "dir");
+		const head = commitAll(root, "retarget directory link only");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
+		const link = fileRows(bundlePath(dir), "src/link.ts");
+		expect(link.chunks.map((c) => c.text).join("\n")).toContain("return 2");
+		expect(link.kbFile?.content_hash).toBe(
+			fileRows(bundlePath(dir), "src/dir2/file.ts").kbFile?.content_hash,
+		);
+	});
+
 	test("F-16: deleting a symlink target drops the link rows (dangling at HEAD)", async () => {
 		const { root } = makeRepo({ "src/real.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		symlinkSync(join(root, "src", "real.ts"), join(root, "src", "link.ts"));

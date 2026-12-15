@@ -1660,6 +1660,44 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 }
 
 /**
+ * Links that must be re-indexed for `targets`, closing over transitive
+ * symlink chains: a changed intermediate link (file chain `mid`, or a
+ * directory link on the target path) expands to its HEAD-resolved target,
+ * which may itself be a changed intermediate for further links. Matching
+ * is symmetric prefix/equality so a changed/renamed ancestor of a resolved
+ * target (oldPath of a renamed intermediate) also counts.
+ */
+function symlinkDependents(
+	symlinkMap: ReadonlyMap<string, string>,
+	targets: Iterable<string>,
+): Set<string> {
+	const overlaps = (a: string, b: string): boolean =>
+		a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+	const expanded = new Set(targets);
+	const dependents = new Set<string>();
+	let progressed = true;
+	while (progressed) {
+		progressed = false;
+		for (const [link, resolved] of symlinkMap) {
+			if (
+				![...expanded].some((t) => overlaps(link, t) || overlaps(resolved, t))
+			)
+				continue;
+			if (!dependents.has(link)) {
+				dependents.add(link);
+				progressed = true;
+			}
+			for (const p of [link, resolved])
+				if (!expanded.has(p)) {
+					expanded.add(p);
+					progressed = true;
+				}
+		}
+	}
+	return dependents;
+}
+
+/**
  * Rejects an ambiguous changed set before any write: duplicate target paths
  * (including a `D` paired with a later add of the same path, where deleting
  * first and inserting last would silently let one entry clobber the other),
@@ -2622,9 +2660,11 @@ export async function applyGeneration(
 				...changedSet.map((e) => e.path),
 			]);
 			for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
-			for (const [link, resolved] of sharedSymlinkMap as NonNullable<typeof sharedSymlinkMap>)
-				if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
-					effectiveEarlyPaths.add(link);
+			for (const link of symlinkDependents(
+				sharedSymlinkMap as NonNullable<typeof sharedSymlinkMap>,
+				earlyTargets,
+			))
+				effectiveEarlyPaths.add(link);
 			const effectiveChangedCount = effectiveEarlyPaths.size;
 			escalate =
 				filesBefore === 0
@@ -2877,15 +2917,14 @@ export async function applyGeneration(
 				changedTargets.add(e.path);
 				if (e.oldPath !== undefined) changedTargets.add(e.oldPath);
 			}
-			for (const [link, resolved] of sharedSymlinkMap as NonNullable<typeof sharedSymlinkMap>) {
-				// F-20: directory symlink alias->realdir: a change under
-				// realdir (realdir/file) is not bare `realdir`, so also
-				// match when resolved is a prefix of a changed target.
-				if (
-					![...changedTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)) ||
-					effectiveByPath.has(link)
-				)
-					continue;
+			// F-16: close over intermediate links too - a retargeted
+			// mid-chain or directory link is in the changed set while the
+			// ultimate target (and links through it) are not.
+			for (const link of symlinkDependents(
+				sharedSymlinkMap as NonNullable<typeof sharedSymlinkMap>,
+				changedTargets,
+			)) {
+				if (effectiveByPath.has(link)) continue;
 				addEffective({ path: link, status: walkedPaths.has(link) ? "M" : "D" });
 			}
 			const effectiveChangedSet = [...effectiveByPath.values()];
