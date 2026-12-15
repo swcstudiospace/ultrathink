@@ -285,8 +285,6 @@ export function projectResolution(value: unknown): ModelResolution | undefined {
 
 const ACCOUNTING_RE =
 	/^1 graph \+ (\d+) node trees \((\d+) branches \+ (\d+) selections\) \+ 2 uplifts = (\d+)$/;
-const ACCOUNTING_LEGACY_RE =
-	/^1 graph \+ (\d+) node trees \(5 branches \+ 1 selection each\) \+ 2 uplifts = (\d+)$/;
 
 /**
  * F-24: a persisted `promptAccounting` is unauthenticated session data (like
@@ -409,9 +407,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(record.skill ? { skill: record.skill.name } : {}),
 		...(plan?.graphId ? { graphId: plan.graphId } : {}),
 		...(graph?.goal ? { goal: graph.goal } : {}),
-		...(record.result.xml
-			? { fullPromptXml: sanitizeInstalledText(record.result.xml) }
-			: {}),
+		...(record.result.xml ? { fullPromptXml: sanitizeInstalledText(record.result.xml) } : {}),
 		elapsedMs,
 		...(recordedBranchSpendExceeded(record) ? { branchBudgetExceeded: true } : {}),
 		nodes,
