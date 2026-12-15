@@ -311,12 +311,15 @@ function computeShapeFlags(
 			Number.isInteger(allocated) && allocated >= 0 ? allocated : defaultBranchesForKind(node.kind);
 		used += summed;
 		const delivered = Array.isArray(node.branches) ? node.branches.length : undefined;
-		if (
-			!Number.isInteger(allocated) ||
-			allocated < MIN_BRANCHES ||
-			allocated > MAX_BRANCHES ||
-			(delivered !== undefined && delivered > allocated)
-		) {
+		const rawAllocated = node.allocatedBranches;
+		const rawInvalid =
+			rawAllocated !== undefined &&
+			(typeof rawAllocated !== "number" ||
+				!Number.isFinite(rawAllocated) ||
+				!Number.isInteger(rawAllocated) ||
+				rawAllocated < MIN_BRANCHES ||
+				rawAllocated > MAX_BRANCHES);
+		if (rawInvalid || (delivered !== undefined && delivered > allocated)) {
 			flags.push({
 				code: "branch_count_out_of_range",
 				nodeId: node.id,
