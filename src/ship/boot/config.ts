@@ -542,10 +542,7 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 			// substrate (live or snapshot transport) requires a non-empty
 			// string path, as BootConfigError - never a silently coerced
 			// null/"" that only fails later as a generic pipeline error.
-			if (
-				substrateLive &&
-				(typeof snapshotPath !== "string" || snapshotPath.trim() === "")
-			)
+			if (substrateLive && (typeof snapshotPath !== "string" || snapshotPath.trim() === ""))
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
 					"live substrate requires a non-empty snapshot path (fail-closed)",
