@@ -418,10 +418,12 @@ function isValidXmlCode(code: number): boolean {
 
 /** Decode ONLY the predefined XML entities and in-range numeric refs (F-21/F-28/F-39).
  * Custom DOCTYPE entities (&x;) are left unexpanded here and flagged as parse failures
- * in parseSpec, failing closed rather than diverging from a downstream XML consumer. */
+ * in parseSpec, failing closed rather than diverging from a downstream XML consumer.
+ * Uppercase `&#X..;` is likewise left unexpanded (F-4): XML allows only lowercase
+ * `&#x`, so the tolerant tree must agree with the fail-closed entity scan. */
 function decodeEntities(value: string): string {
 	return value.replace(
-		/&(#x[0-9A-Fa-f]+|#[xX][0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g,
+		/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g,
 		(entity, body: string) => {
 			if (body === "amp") return "&";
 			if (body === "lt") return "<";
@@ -429,9 +431,7 @@ function decodeEntities(value: string): string {
 			if (body === "quot") return '"';
 			if (body === "apos") return "'";
 			const code =
-				body[1] === "x" || body[1] === "X"
-					? Number.parseInt(body.slice(2), 16)
-					: Number.parseInt(body.slice(1), 10);
+				body[1] === "x" ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10);
 			return Number.isFinite(code) && isValidXmlCode(code) ? String.fromCodePoint(code) : entity;
 		},
 	);
@@ -760,8 +760,9 @@ export function parseSpec(xml: string): ParseOutcome {
 				const isPredefined = ["amp", "lt", "gt", "quot", "apos"].includes(body);
 				const isNumeric = body.startsWith("#");
 				// F-9: uppercase `&#X..;` is not a valid XML CharRef - flag it
-				// explicitly (not via NaN fallthrough); decodeEntities still
-				// expands it in the tolerant tree, and validation fails closed.
+				// explicitly (not via NaN fallthrough); decodeEntities likewise
+				// leaves it unexpanded, so the tolerant tree and the fail-closed
+				// scan agree (F-4).
 				const code = isNumeric
 					? body[1] === "x"
 						? Number.parseInt(body.slice(2), 16)
@@ -1338,8 +1339,15 @@ export function parseSpec(xml: string): ParseOutcome {
 			failures.push(item);
 			return;
 		}
+		// Replace only a non-critical entry: scanning to index 0 and overwriting
+		// whatever sits there evicts an earlier critical (F-6). When every retained
+		// entry is critical, drop the new one instead of evicting or duplicating.
 		let at = failures.length - 1;
-		while (at > 0 && criticalSeen.has(failures[at]!)) at--;
+		while (at >= 0 && criticalSeen.has(failures[at]!)) at--;
+		if (at < 0) {
+			criticalSeen.delete(item);
+			return;
+		}
 		failures[at] = item;
 	};
 	if (truncated && stack.length > 0 && !failures.some((f) => f.code === "depth_exceeded")) {
@@ -1385,9 +1393,25 @@ export function parseSpec(xml: string): ParseOutcome {
 			"/",
 			"artefact has no root element; a rendered plan-text fragment is not a canonical spec record",
 		);
-		const rest = failures.slice(0, MAX_GRAMMAR_FAILURES - 1);
+		// Rebuild within the cap explicitly (F-6): criticals retained by
+		// pushCritical must survive ahead of the capped tail (a plain
+		// slice(0, cap-1) dropped a critical sitting at the last index),
+		// and no second no_root entry may ride along in the rest.
+		const rebuilt: GrammarFailure[] = [noRoot];
+		const seenRetained = new Set<GrammarFailure>([noRoot]);
+		for (const f of failures) {
+			if (f.code === "no_root" || seenRetained.has(f) || !criticalSeen.has(f)) continue;
+			rebuilt.push(f);
+			seenRetained.add(f);
+		}
+		for (const f of failures) {
+			if (f.code === "no_root" || seenRetained.has(f)) continue;
+			rebuilt.push(f);
+			seenRetained.add(f);
+		}
+		if (rebuilt.length > MAX_GRAMMAR_FAILURES) rebuilt.length = MAX_GRAMMAR_FAILURES;
 		failures.length = 0;
-		failures.push(noRoot, ...rest);
+		failures.push(...rebuilt);
 		return { root: null, failures };
 	}
 	if (
@@ -2184,11 +2208,11 @@ function stripModelOriginals(xml: string): string {
 			"canonical spec record cannot strip model ORIGINAL elements: input does not parse to a single-root tree",
 		);
 	const spans: { start: number; end: number }[] = [];
-	const collect = (n: SpecNode): void => {
+	// Iterative walk (F-5): a recursive collect overflowed the call stack on
+	// trees nested near MAX_PARSE_DEPTH, despite parseSpec itself being iterative.
+	walk(root, (n) => {
 		if (n.name === "ORIGINAL") spans.push({ start: n.start, end: n.end });
-		for (const c of n.children) collect(c);
-	};
-	collect(root);
+	});
 	if (spans.length === 0) return xml;
 	spans.sort((a, b) => a.start - b.start);
 	let out = "";

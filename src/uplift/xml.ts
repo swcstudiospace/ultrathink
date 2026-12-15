@@ -123,6 +123,26 @@ function tagEndAtLenient(xml: string, start: number): number {
 	return -1;
 }
 
+/** Index of the trailing self-closing `/` before the `>` at `openEnd`, or -1. Quote-aware
+ * (F-7/F-8): a `/` inside a quoted attribute value (`data-x="a/"`) never counts, whitespace
+ * before `>` (`data-x="a/" />`) still detects the real slash, and any other char resets it. */
+function selfClosingSlashAt(xml: string, start: number, openEnd: number): number {
+	let quote = "";
+	let slash = -1;
+	for (let i = start + 1; i < openEnd; i++) {
+		const ch = xml[i]!;
+		if (quote) {
+			if (ch === quote) quote = "";
+			slash = -1;
+		} else if (ch === '"' || ch === "'") {
+			quote = ch;
+			slash = -1;
+		} else if (ch === "/") slash = i;
+		else if (!/[ \t\r\n]/.test(ch)) slash = -1;
+	}
+	return slash;
+}
+
 /**
  * Every model-written ORIGINAL block (or lone tag) is removed; the code, not the model, owns that text.
  * Context-aware (F-5): comments, CDATA, PIs and declarations are skipped as units and other
@@ -231,8 +251,9 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 	const inner = trimmed.slice(1 + tag.length, openEnd);
 	const corrAttr = mintCorr(inner);
 	const rest = trimmed.slice(openEnd + 1);
-	if (inner.trimEnd().endsWith("/")) {
-		const attrs = inner.replace(/\/\s*$/, "");
+	const slashAt = selfClosingSlashAt(trimmed, 0, openEnd);
+	if (slashAt !== -1) {
+		const attrs = inner.slice(0, slashAt - (1 + tag.length)) + inner.slice(slashAt + 1 - (1 + tag.length));
 		return `<${tag}${attrs}${corrAttr}>${originalEl}</${tag}>${rest}`;
 	}
 	return `${trimmed.slice(0, openEnd)}${corrAttr}>\n${originalEl}\n${rest}`;
@@ -257,7 +278,8 @@ export function checkUpliftXml(raw: string, original: string, correlationId?: st
 	let openEnd = tagEndAt(stripped, root.index);
 	if (openEnd === -1) openEnd = tagEndAtLenient(stripped, root.index);
 	if (openEnd === -1) return { ok: false, reason: "unclosed_root" };
-	if (stripped.charAt(openEnd - 1) === "/") return { ok: false, reason: "no_root" };
+	if (selfClosingSlashAt(stripped, root.index, openEnd) !== -1)
+		return { ok: false, reason: "no_root" };
 	const close = findLastClose(stripped, root.name, openEnd + 1);
 	if (close === -1) return { ok: false, reason: "unclosed_root" };
 	const closeEnd = stripped.indexOf(">", close) + 1;
