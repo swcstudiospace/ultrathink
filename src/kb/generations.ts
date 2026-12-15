@@ -1377,9 +1377,37 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 	};
 	const lexicalTarget = (linkRel: string, target: string): string | null => {
 		if (target === "") return null;
-		// F-22: absolute targets are host paths, not repo-logical paths;
-		// never resolve them against the builder's filesystem.
-		if (isAbsolute(target)) return null;
+		// Absolute targets resolving inside this checkout are in-tree,
+		// exactly as walkRepoSource (realpath containment) and
+		// makeHeadPin's symlinkTargetRel classify them; only targets
+		// resolving outside are out-of-tree (null: never mapped/indexed).
+		if (isAbsolute(target)) {
+			const absTarget = resolve(target);
+			let candidate = absTarget;
+			try {
+				candidate = realpathSync(absTarget);
+			} catch {
+				// Dangling: fall back to the lexical path.
+			}
+			const roots = [resolve(root)];
+			try {
+				const realRoot = realpathSync(root);
+				if (realRoot !== roots[0]) roots.push(realRoot);
+			} catch {
+				// Unreadable root: lexical root only.
+			}
+			const realCandidate = candidate === absTarget ? null : candidate;
+			for (const cand of realCandidate !== null ? [realCandidate] : [absTarget]) {
+				for (const r of roots) {
+					const rel = relative(r, cand);
+					if (rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) {
+						return rel.split(sep).join("/");
+					}
+				}
+				if (realCandidate !== null) return null;
+			}
+			return null;
+		}
 		const segs = linkRel.includes("/") ? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/") : [];
 		for (const seg of target.split("/")) {
 			if (seg === "" || seg === ".") continue;

@@ -916,14 +916,8 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		stderr(`ultrathink-kb: gen ${action}: repoRoot ${repoRoot} does not exist\n`);
 		return 1;
 	}
-	if (
-		action === "apply" &&
-		(args.base === undefined ||
-			!/^[0-9a-fA-F]{4,40}$/.test(args.base) ||
-			args.head === undefined ||
-			!/^[0-9a-fA-F]{4,40}$/.test(args.head))
-	)
-		return usageError(deps, "gen apply needs --base and --head commit shas");
+	// --base/--head were already validated and lowercased by parseArgs
+	// (the single validation site); do not re-validate here.
 	let embed: EmbedClient;
 	try {
 		embed = deps.embedClient ?? createEmbedClient(resolveEmbedConfig(deps.env ?? process.env));
@@ -940,19 +934,12 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			deps.stdout(formatManifestLine(manifest));
 			return 0;
 		}
-		if (
-			args.base === undefined ||
-			!/^[0-9a-fA-F]{4,40}$/.test(args.base) ||
-			args.head === undefined ||
-			!/^[0-9a-fA-F]{4,40}$/.test(args.head)
-		)
-			return usageError(deps, "gen apply needs --base and --head commit shas");
 		const manifest = await applyGeneration(
 			dir,
 			{
 				repoRoot,
-				baseSha: (args.base as string).toLowerCase(),
-				headSha: (args.head as string).toLowerCase(),
+				baseSha: args.base as string,
+				headSha: args.head as string,
 			},
 			{ embed, now: deps.now },
 		);

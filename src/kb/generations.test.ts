@@ -5,7 +5,6 @@ import { Database } from "bun:sqlite";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-	constants,
 	existsSync,
 	mkdtempSync,
 	mkdirSync,
@@ -951,41 +950,41 @@ PRAGMA user_version = 1;
 		expect(readContainedRepoFile(root, "src/link.ts")).toContain("alpha");
 	});
 
-	test("F-16/F-19: contained reader fails closed when O_NOFOLLOW is unavailable", () => {
+	test("F-18r: contained reader fails closed when O_NOFOLLOW is unavailable (isolated child process)", () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });
-		const original = constants.O_NOFOLLOW;
+		symlinkSync(join(root, "src", "app.ts"), join(root, "src", "link.ts"));
+		const outside = join(dirname(root), "kb-f18-outside.ts");
+		writeFileSync(outside, "outside-secret\n");
+		symlinkSync(outside, join(root, "src", "escape.ts"));
+		const probeDir = mkdtempSync(join(tmpdir(), "kb-nofollow-probe-"));
 		try {
-			// Simulate a platform without O_NOFOLLOW on any host (incl. Linux
-			// CI where the constant exists): strict callers must fail closed,
-			// while the explicit fallback still reads a contained file.
-			(constants as { O_NOFOLLOW?: number }).O_NOFOLLOW = undefined;
-			expect(constants.O_NOFOLLOW).toBeUndefined();
-			expect(readContainedRepoFile(root, "src/app.ts")).toBeNull();
-			expect(
-				readContainedRepoFile(root, "src/app.ts", 1_000_000, {
-					allowNoFollowFallback: true,
-				}),
-			).toBe(APP_V1);
-			// F-16: fallback opens the walked path, so an in-tree final
-			// symlink still reads its target while an out-of-tree final
-			// symlink is rejected by the walked-path containment re-check.
-			symlinkSync(join(root, "src", "app.ts"), join(root, "src", "link.ts"));
-			const outside = join(dirname(root), "kb-f16-outside.ts");
-			writeFileSync(outside, "outside-secret\n");
-			symlinkSync(outside, join(root, "src", "escape.ts"));
-			expect(
-				readContainedRepoFile(root, "src/link.ts", 1_000_000, {
-					allowNoFollowFallback: true,
-				}),
-			).toBe(APP_V1);
-			expect(
-				readContainedRepoFile(root, "src/escape.ts", 1_000_000, {
-					allowNoFollowFallback: true,
-				}),
-			).toBeNull();
-			rmSync(outside, { force: true });
+			// Mutate constants.O_NOFOLLOW only in this child process: the
+			// parent suite never observes a fake no-O_NOFOLLOW platform.
+			const script = [
+				`import { constants } from "node:fs";`,
+				`import { readContainedRepoFile } from ${JSON.stringify(new URL("./code-index.ts", import.meta.url).href)};`,
+				`(constants as { O_NOFOLLOW?: number }).O_NOFOLLOW = undefined;`,
+				`const root = process.env.KB_TEST_ROOT as string;`,
+				`const expected = process.env.KB_TEST_EXPECTED as string;`,
+				`const fb = { allowNoFollowFallback: true } as const;`,
+				`if (readContainedRepoFile(root, "src/app.ts") !== null) process.exit(2);`,
+				`if (readContainedRepoFile(root, "src/app.ts", 1000000, fb) !== expected) process.exit(3);`,
+				`if (readContainedRepoFile(root, "src/link.ts", 1000000, fb) !== expected) process.exit(4);`,
+				`if (readContainedRepoFile(root, "src/escape.ts", 1000000, fb) !== null) process.exit(5);`,
+				`console.log("ok");`,
+			].join("\n");
+			const probePath = join(probeDir, "probe.ts");
+			writeFileSync(probePath, script);
+			const result = spawnSync(process.execPath, [probePath], {
+				encoding: "utf8",
+				env: { ...process.env, KB_TEST_ROOT: root, KB_TEST_EXPECTED: APP_V1 },
+			});
+			expect(result.stderr).toBe("");
+			expect(result.stdout).toContain("ok");
+			expect(result.status).toBe(0);
 		} finally {
-			(constants as { O_NOFOLLOW?: number }).O_NOFOLLOW = original;
+			rmSync(probeDir, { recursive: true, force: true });
+			rmSync(outside, { force: true });
 		}
 	});
 
@@ -1435,7 +1434,7 @@ PRAGMA user_version = 1;
 		}
 	});
 
-	test("F-17: version>=1 missing-paths probe repairs a partial kb_files only with {repair:true}, not on normal open", () => {
+	test("F-17r: version>=1 missing-paths probe repairs a partial kb_files on a normal open", () => {
 		const db = new Database(":memory:");
 		try {
 			db.exec(`
@@ -1449,12 +1448,8 @@ INSERT INTO kb_files VALUES ('src/a.ts', '', 1, '');
 PRAGMA user_version = 1;
 `);
 			migrateIndexDb(db);
-			// F-18: normal opens must not probe/scan chunks (healthy-case
-			// LIMIT 1 scan regresses every open); partial repair is opt-in.
-			expect(
-				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
-			).toEqual([{ path: "src/a.ts" }]);
-			migrateIndexDb(db, { repair: true });
+			// F-17r: a normal open (no { repair: true }) repairs the
+			// non-empty but truncated kb_files via the LIMIT 1 probe.
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
 			).toEqual([{ path: "src/a.ts" }, { path: "src/b.ts" }]);

@@ -883,7 +883,7 @@ CREATE TABLE IF NOT EXISTS kb_files (
  * `KB_SCHEMA_VERSION`, adding the per-file `kb_files` table. Existing tables
  * and rows are never touched; safe to run on every open.
  */
-export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void {
+export function migrateIndexDb(db: Database, _opts?: { repair?: boolean }): void {
 	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 	const version = row?.user_version ?? 0;
 	const kbFilesExisted =
@@ -908,16 +908,12 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 		// Never scan all chunks on every open (see legacy comment below):
 		// by default only a missing table or an empty kb_files with chunks
 		// present (O(1) EXISTS probes) triggers backfill. A partial
-		// (non-empty but truncated) kb_files is repaired only on explicit
-		// { repair: true }: the LIMIT 1 missing-paths probe stops at the
-		// first missing path, but proving a healthy DB complete would
-		// scan every chunk on every open, so normal opens must not probe.
+		// (non-empty but truncated) kb_files is repaired on any open: the
+		// LIMIT 1 missing-paths probe stops at the first missing path.
 		let needsBackfill = kbFilesExisted === 0;
-		// F-18: only explicit {repair:true} opens run the LIMIT 1 probe: on a
-		// healthy DB it must scan every chunk to prove none are missing, so
-		// probing on every open (openIndexDb read paths included) regresses
-		// open latency for large corpora.
-		if (!needsBackfill && opts?.repair === true && chunksExisted > 0) {
+		// Probe on every open: a truncated kb_files must be repaired here,
+		// not left silently incomplete for opens without { repair: true }.
+		if (!needsBackfill && chunksExisted > 0) {
 			needsBackfill =
 				db
 					.query<Record<string, never>, []>(
