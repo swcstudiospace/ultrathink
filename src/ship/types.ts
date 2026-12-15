@@ -322,6 +322,8 @@ export interface PrStatus {
 	url: string;
 	/** PR author login, when GitHub reported one. */
 	author?: string;
+	/** PR base branch (`baseRefName`), when GitHub reported one. */
+	base?: string;
 	/** Head repository `owner/repo` when known; a fork PR names a repo other than the base repo. */
 	headRepo?: string;
 	/** True for a cross-repository (fork) PR, when GitHub reported it. */

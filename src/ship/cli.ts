@@ -68,7 +68,6 @@ import {
 	isValidPrRef,
 	markShipMerged,
 	readShip,
-	sameHead,
 	writeShip,
 } from "./state.ts";
 import { GREPTILE_MAX_SCORE } from "./types.ts";
@@ -2092,6 +2091,10 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	// --cwd must work outside that repo's checkout. When the session record proves the repos it
 	// worked in, the named repo must be one of them.
 	const github = ctx.deps.github(ctx.cwd);
+	const authUser =
+		github.authenticatedUser?.() ??
+		github.currentUser?.() ??
+		(github as { viewerLogin?: () => string | undefined }).viewerLogin?.();
 	const status = github.prStatus(pr.number, pr.repo);
 	const urlRepo = statusUrlRepo(status?.url);
 	if (
@@ -2101,6 +2104,8 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		status.state !== "OPEN" ||
 		forkUnproven(status, pr.repo) ||
 		!status.author ||
+		!authUser ||
+		status.author.toLowerCase() !== authUser.toLowerCase() ||
 		urlRepo === undefined ||
 		urlRepo.toLowerCase() !== pr.repo.toLowerCase() ||
 		!headVerified(status, pr.head)
@@ -2112,7 +2117,21 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		};
 	// Store GitHub's exact head SHA (already verified equal to the caller's head by
 	// `headVerified`): stored heads are exact (`sameHead`), never a short prefix form.
-	const boundPr: PrRef = { ...pr, head: status?.headSha ?? pr.head, author: status?.author };
+	// Base: GitHub's reported base wins; otherwise preserve the prior bound base when
+	// re-binding the same PR, so omitting --base never overwrites it with the 'main' default.
+	const samePriorPr =
+		priorPr !== undefined &&
+		priorPr.number === pr.number &&
+		priorPr.repo !== undefined &&
+		priorPr.repo.toLowerCase() === (pr.repo ?? "").toLowerCase();
+	const boundPr: PrRef = {
+		...pr,
+		head: status?.headSha ?? pr.head,
+		base:
+			status?.base ??
+			(samePriorPr && typeof priorPr.base === "string" && priorPr.base ? priorPr.base : pr.base),
+		author: status?.author,
+	};
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
 	const result = bindShip(ctx.statePath, boundPr, { replace, expectedPriorPr: priorPr ?? null });
@@ -2179,7 +2198,10 @@ function stepBound(ctx: Ctx): Output {
 	}
 	try {
 		if (!fstatSync(fd).isFile()) return { ok: false, done: false, reason: "state file missing or unreadable" };
-		record = JSON.parse(readFileSync(fd, "utf8")) as ShipRecord;
+		const parsed: unknown = JSON.parse(readFileSync(fd, "utf8"));
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+			return { ok: false, done: false, reason: "state file missing or unreadable" };
+		record = parsed as ShipRecord;
 	} catch {
 		return { ok: false, done: false, reason: "state file missing or unreadable" };
 	} finally {

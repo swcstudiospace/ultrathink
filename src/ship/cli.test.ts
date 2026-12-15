@@ -116,6 +116,8 @@ interface FakeOpts {
 	localBranch?: LocalBranchDelete;
 	/** Phases the session's loop recorded before the merge; defaults to a session that reached Verify. */
 	phases?: PhaseName[];
+	/** Login the fake authenticated GitHub user reports; null = unreported, absent = the PR author default. */
+	authUser?: string | null;
 }
 
 function deps(o: FakeOpts = {}): ShipDeps {
@@ -138,6 +140,7 @@ function deps(o: FakeOpts = {}): ShipDeps {
 		checks: "passing",
 		url: PR.url,
 		author: "dev",
+		base: "main",
 		headRepo: "o/r",
 		isCrossRepository: false,
 		...o.status,
@@ -145,6 +148,7 @@ function deps(o: FakeOpts = {}): ShipDeps {
 	const statuses = [...(o.statuses ?? [])];
 	const merges = [...(o.merges ?? [])];
 	const github: Github = {
+		authenticatedUser: () => (o.authUser === null ? undefined : (o.authUser ?? "dev")),
 		repo: () => ({ name: "o/r", defaultBranch: "master" }),
 		push: (b) => (calls.push(`push:${b}`), { ok: true }),
 		findOpenPr: () => o.existingPr,
@@ -3563,6 +3567,33 @@ describe("session↔PR binding commands", () => {
 			deps({ status: { state: "OPEN", headSha: "def5678" } }),
 		);
 		expect(ok.output).toMatchObject({ ok: true, done: true, displaced: { number: 7 } });
+	});
+
+	test("F-1/F-2/F-3: bind refuses a third-party PR, stores GitHub's base, and bound survives a null state file", async () => {
+		seedSession();
+		const thirdParty = await runShip(bindArgv(), deps({ status: { author: "mallory" } }));
+		expect(thirdParty.output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.pr).toBeUndefined();
+		const noAuth = await runShip(bindArgv(), deps({ authUser: null }));
+		expect(noAuth.output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.pr).toBeUndefined();
+		// Base comes from GitHub, not the omitted --base 'main' default.
+		const devBase = await runShip(bindArgv(), deps({ status: { base: "develop" } }));
+		expect(devBase.output).toMatchObject({ ok: true, done: true, pr: { number: 7, base: "develop" } });
+		// --replace with a third-party PR does not displace the legitimate binding.
+		const displaced = await runShip(
+			["bind", "--state", bindPath(), "--repo", "o/r", "--pr", "8", "--head", "def5678", "--replace"],
+			deps({ status: { author: "mallory", headSha: "def5678" } }),
+		);
+		expect(displaced.output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.pr?.number).toBe(7);
+		writeFileSync(bindPath(), "null");
+		const bound = await runShip(["bound", "--state", bindPath()], deps());
+		expect(bound.output).toEqual({
+			ok: false,
+			done: false,
+			reason: "state file missing or unreadable",
+		});
 	});
 
 	test("mark-merged does not stamp a PR swapped in between verification and the locked write", async () => {

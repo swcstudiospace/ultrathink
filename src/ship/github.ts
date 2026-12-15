@@ -41,6 +41,10 @@ export interface Github {
 	latestPrNumber(): { number: number } | undefined;
 	/** Status of a PR in `repo` (owner/repo) when given, else in the cwd's repo; undefined on any doubt. */
 	prStatus(number: number, repo?: string): PrStatus | undefined;
+	/** Login of the authenticated GitHub user (`gh`), or undefined on any doubt. Optional so older fakes still typecheck; callers that need identity must fail closed when it is absent. */
+	authenticatedUser?(): string | undefined;
+	/** Alias of `authenticatedUser` accepted from fakes that name it `currentUser`. */
+	currentUser?(): string | undefined;
 	/** Merges without deleting the branch; ok only once GitHub reports the PR MERGED. */
 	merge(input: { number: number; method: ShipConfig["mergeMethod"]; headSha: string }): {
 		ok: boolean;
@@ -368,8 +372,14 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 		return failure;
 	};
 
+	const authenticatedUser = (): string | undefined => {
+		const r = exec(["gh", "api", "user", "--jq", ".login"]);
+		return r.exitCode === 0 ? str(r.stdout.trim()) : undefined;
+	};
 	const gh: Github = {
 		repo,
+		authenticatedUser,
+		currentUser: authenticatedUser,
 		push(branch) {
 			const bad = badBranch(branch);
 			if (bad) return { ok: false, error: bad };
@@ -439,7 +449,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				String(number),
 				...(repo ? ["--repo", repo] : []),
 				"--json",
-				"state,headRefOid,mergeable,statusCheckRollup,url,author,isCrossRepository,headRepository,mergedAt",
+				"state,headRefOid,baseRefName,mergeable,statusCheckRollup,url,author,isCrossRepository,headRepository,mergedAt",
 			]);
 			if (r.exitCode !== 0) return undefined;
 			const o = asObj(parseJson(r.stdout));
@@ -459,6 +469,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				checks: classifyChecks(o.statusCheckRollup),
 				url,
 				...(author ? { author } : {}),
+				...(str(o.baseRefName) ? { base: str(o.baseRefName) } : {}),
 				...(headRepo ? { headRepo } : {}),
 				...(typeof o.isCrossRepository === "boolean" ? { isCrossRepository: o.isCrossRepository } : {}),
 				...(str(o.mergedAt) ? { mergedAt: str(o.mergedAt) } : {}),

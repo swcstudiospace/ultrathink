@@ -1,16 +1,16 @@
 {
-  "briefHash": "5301e08dc961191f0dac779e424864f04bccf5c1ae89795f433e1eca69567874",
+  "briefHash": "a1ad029bffcf309c53d32e7babdb9c310880f76893873e1c0fcb34254223fb6e",
   "verdict": {
-    "briefHash": "5301e08dc961191f0dac779e424864f04bccf5c1ae89795f433e1eca69567874",
+    "briefHash": "a1ad029bffcf309c53d32e7babdb9c310880f76893873e1c0fcb34254223fb6e",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "aaff21f209db94716611d1e4967954dbca98a825",
+    "headSha": "537f95309951ce2a6cbaeba4bb313ea2d7443710",
     "round": 1,
     "score": {
-      "score": 2,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 2,
+      "openMajors": 0,
       "openMinors": 2,
       "openNits": 0,
       "minorDeduction": 1,
@@ -25,12 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "aaff21f209db94716611d1e4967954dbca98a825",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/cli.ts stepBind: verification checks only headVerified, optional status-url repo, and originMismatch; it never checks PrStatus.state, head-repository/fork, or authorship (github prStatus does",
-        "body": "src/ship/cli.ts stepBind: verification checks only headVerified, optional status-url repo, and originMismatch; it never checks PrStatus.state, head-repository/fork, or authorship (github prStatus does not even request those fields), so a fork PR or any historical MERGED/CLOSED PR in the session-proven origin repo at its real head binds successfully; with --replace it displaces/archives the legitimate in-flight ship into bounded history (bindShip slice(-MAX_SHIP_HISTORY) in src/ship/state.ts) allowing repeated verified binds to evict it, and stepMarkMerged can then stamp a pre-existing MERGED PR never reviewed by this session as its merged ship.",
+        "headSha": "537f95309951ce2a6cbaeba4bb313ea2d7443710",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/cli.ts"
+        },
+        "title": "stepBind now requires OPEN, non-fork, an author, url-repo match, head match and a session-proven origin repo, but it never ties the PR to this session's work or author: author is only checked for pres",
+        "body": "stepBind now requires OPEN, non-fork, an author, url-repo match, head match and a session-proven origin repo, but it never ties the PR to this session's work or author: author is only checked for presence at bind and for self-consistency at mark-merged ((pr.author check in stepMarkMerged), origin is only membership in workRepos/plan.repo. Any pre-existing OPEN, same-repo, non-fork PR in the origin repo (public/head known via GitHub, no push access needed) therefore verifies tautologically, and --replace archives the legitimate in-flight ship into history bounded by slice(-MAX_SHIP_HISTORY) in bindShip; repeated verified binds evict it, and when the unrelated PR later merges stepMarkMerged stamps it phase=merged for this session.\n\nChain: 1) Prompt-injected agent in victim context invokes ship CLI on a victim session whose workRepos includes victim/repo. 2) Picks any unrelated OPEN same-repo non-fork PR in victim/repo (not attacker's fork, not MERGED — both now blocked) and reads its public head SHA. 3) bind --replace --repo victim/repo --pr <unrelated> --head <real head>: prStatus OPEN/non-fork/author/url/head all pass (author merely recorded), originMismatch passes on repo membership, bindShip archives/displaces the legitimate ship. 4) Repeats with successive unrelated OPEN PRs until MAX_SHIP_HISTORY eviction drops the legitimate entry from history. 5) The unrelated PR merges on GitHub in the ordinary course; mark-merged re-verifies MERGED at bound head and author==recorded (attacker-chosen) author, stamps phase=merged+passed attempt. 6) stepFind/bound downstream now resolve only attacker-selected PRs as current/history and the victim session's real ship linkage/review history is lost/forged.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: stepBind in cli.ts checks status.state OPEN/forkUnproven/author-presence/urlRepo/headVerified/originMismatch but never PR-to-session authorship/work linkage, stepMarkMerged only checks status.author equals the author stepBind itself recorded, and bindShip in state.ts archives displaced ships via history.slice(-MAX_SHIP_HISTORY); no D-ref or kb-pack on record\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,54 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "aaff21f209db94716611d1e4967954dbca98a825",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/state.ts sameHead (exact case-insensitive equality) contradicts the added markShipMerged test and legacy short-head idempotence: a merged ship with pr.head \\\"abcdef1\\\" and a recorded passed m",
-        "body": "src/ship/state.ts sameHead (exact case-insensitive equality) contradicts the added markShipMerged test and legacy short-head idempotence: a merged ship with pr.head \\\"abcdef1\\\" and a recorded passed merge attempt headSha \\\"ABCDEF1234567890abcdef1234567890abcdef12\\\" is expected already-merged with one attempt, but sameHead(full, short) is false so markShipMerged falls through to a duplicate merged stamp (and via CLI, headVerified exact against GitHub full SHA refuses instead of idempotent already-merged); as written the added test fails / legacy merged records lose idempotence.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "aaff21f209db94716611d1e4967954dbca98a825",
+        "headSha": "537f95309951ce2a6cbaeba4bb313ea2d7443710",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/cli.ts"
         },
-        "title": "stepBind GitHub verification requires only existence at the bound head in a session-proven origin repo: headVerified(status, pr.head) plus optional status-url repo and originMismatch, with no PrStatus",
-        "body": "stepBind GitHub verification requires only existence at the bound head in a session-proven origin repo: headVerified(status, pr.head) plus optional status-url repo and originMismatch, with no PrStatus.state, head-repo/fork, or authorship check. bindShip --replace then archives/displaces the legitimate in-flight ship into history bounded by slice(-MAX_SHIP_HISTORY), and stepMarkMerged independently requires only that the same named PR is MERGED at that head in the bound repo. A fork PR against the origin repo (canonical URL/prStatus in the base repo) or any historical MERGED PR in that repo therefore verifies tautologically, can displace the legitimate ship, and can be stamped phase=merged with a passed merge attempt; repetition evicts the legitimate entry from bounded history so stepFind/downstream trusting phase/attempts/history resolve only attacker PRs.\n\nChain: 1) Attacker able to invoke ship CLI in victim context (e.g. prompt-injected agent) selects victim session in trusted sessions dir whose workRepos includes victim/repo. 2) Opens fork PR against victim/repo or picks any historical MERGED PR in victim/repo. 3) Runs bind --replace --repo victim/repo --pr <attacker> --head <real head>: prStatus(--repo victim/repo) returns that PR at its real head, statusUrlRepo matches base repo, originMismatch passes, no state/fork/author check exists, so bindShip archives/displaces legitimate ship. 4) For historical MERGED PR runs mark-merged: stepMarkMerged re-queries victim/repo, sees MERGED at bound head, stamps phase=merged + passed merge attempt for a never-reviewed PR; for OPEN fork PR displacement alone corrupts binding. 5) Repeats bind --replace+mark-merged with successive attacker PRs until slice(-MAX_SHIP_HISTORY) evicts legitimate entry. 6) stepFind then resolves only attacker PRs as current/history, so downstream consumers trusting phase/attempts/history/find treat forged merge and lost legitimate linkage as authoritative.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: stepBind in cli.ts checks only headVerified/urlRepo/originMismatch with no PrStatus.state/fork/author check, stepMarkMerged independently trusts GitHub MERGED for bound repo/head, and bindShip in state.ts independently archives via slice(-MAX_SHIP_HISTORY); no D-ref or kb-pack on record\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "aaff21f209db94716611d1e4967954dbca98a825",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/state.ts"
-        },
-        "title": "Bind verification is exact for newly bound heads, but markShipMerged idempotency and legacy stored state still trust phase=merged/stored attempts without GitHub re-verification when recorded merge mat",
-        "body": "Bind verification is exact for newly bound heads, but markShipMerged idempotency and legacy stored state still trust phase=merged/stored attempts without GitHub re-verification when recorded merge matches pr.head under sameHead, and bindShip same-head path spreads prior ship wholesale. Combined with the missing state/fork check on bind, a legacy/corrupt or attacker-seeded session record with phase=merged and a passed merge attempt for an attacker head is treated as already-merged (no GitHub check in stepMarkMerged idempotent branch), while a same-head rebind preserves rounds/waiver/pending from prior. An attacker who can write/seed a session ship section (e.g. via prior displacement or corrupt legacy record) thus gets a forged merged stamp and preserved review evidence laundered without further GitHub verification, which find then reports as history/current resolved binding.\n\nChain: 1) Victim session carries legacy ship with pr.head and either phase=merged+passed merge attempt at same head, or passing rounds/waiver for that head. 2) Attacker swaps bound PR/head to attacker-chosen commit via bind --replace (no state/fork check, verified only for existence in origin repo) or seeds corrupt legacy record; bindShip same-head spread {phase:'not-done',rounds:[],...prior,pr} preserves rounds/waiver/attempts when heads exact-match, or preserved merged phase remains. 3) stepMarkMerged computes idempotent = phase==='merged' && (no recorded merge || sameHead(recorded, pr.head)) and skips GitHub MERGED/head verification entirely, calling markShipMerged which returns already-merged with no write. 4) Downstream merge gate / find consumers trusting phase=merged, passed attempt, or preserved rounds treat attacker commit as reviewed and merged. 5) No re-review or GitHub state check intervenes on idempotent path.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: cli.ts stepMarkMerged idempotent branch skips GitHub verification when phase=merged and sameHead(recordedMerge,pr.head), state.ts markShipMerged independently returns already-merged on same condition, and bindShip same-head path spreads prior rounds/waiver; no D-ref or kb-pack on record\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Legacy bound PRs (validatedPrRef allows author-undefined PrRefs, and stepMarkMerged skips the author check when pr.author is undefined) combined with headsCompatible prefix matching in headVerified/ma",
+        "body": "Legacy bound PRs (validatedPrRef allows author-undefined PrRefs, and stepMarkMerged skips the author check when pr.author is undefined) combined with headsCompatible prefix matching in headVerified/markShipMerged idempotence let a short-head legacy binding be claimed for a full SHA on trust: a stored 7-char head prefix-matches any GitHub head sharing it, no author continuity is enforced, and if the phase is already merged with a prefix-compatible recorded attempt markShipMerged returns already-merged (state layer) — so a legacy/corrupt record can be laundered to a specific full commit/PR whose head merely shares the short prefix, without the author binding newer binds enforce.\n\nChain: 1) Victim session carries a legacy ship: pr.head is a 7-char short SHA, pr.author undefined, phase=merged or ready with rounds/waiver for that short head (pre-author-field records the new isValidPrRef still accepts). 2) Attacker who can invoke mark-merged/bind in victim context (or seed such a legacy record via a prior bind with an abbreviated --head, which headVerified accepts by prefix and only later expansion normally rewrites) points the binding at a PR/head sharing the 7-char prefix. 3) headVerified/headsCompatible accepts short-prefix-vs-full as verified; author check is skipped (author undefined); origin check only needs repo membership. 4) markShipMerged idempotent branch (phase merged + headsCompatible(recorded, pr.head)) returns already-merged with no new GitHub author/head-exact evidence in the state layer, and bindShip same-head-by-exact-equality is bypassed in effect because the verified full head is stored while preserved rounds/waiver were earned only against the ambiguous short form. 5) Downstream trusting phase/attempts/rounds/find treats the full-SHA PR as the reviewed, merged ship.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: state.ts headsCompatible accepts 7-64 hex prefix matches while sameHead is exact-only, cli.ts stepMarkMerged author check is conditional on pr.author !== undefined (absent on legacy records isValidPrRef accepts), and markShipMerged state.ts idempotence returns already-merged on headsCompatible without author evidence; no D-ref or kb-pack on record\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -102,12 +68,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 6 files"
+        "detail": "2 parts across 7 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.8"
+        "detail": "score 5 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -127,7 +93,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (7 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -236,14 +202,14 @@
         }
       ]
     },
-    "synthesisAt": 1797357909237,
-    "signature": "0c0a072a16fa3f10c9819ee783b70a8f6c3c88340b1e1ae09269788eaa842e04"
+    "synthesisAt": 1797358813195,
+    "signature": "2f61fc33b85406585ced461fc6047eb4380794ab2579339e0774e56b29cdfbb7"
   },
   "panelScore": {
-    "score": 2,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 0,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -254,13 +220,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 3,
-    "openNits": 0,
-    "minorDeduction": 1.5,
+    "openMajors": 0,
+    "openMinors": 4,
+    "openNits": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -278,7 +244,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (7 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -289,20 +255,15 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|stepBind GitHub verification requires only existence at the bound head in a session-proven origin repo: headVerified(sta",
-      "src/ship/state.ts|security|Bind verification is exact for newly bound heads, but markShipMerged idempotency and legacy stored state still trust pha",
-      "|correctness|src/ship/cli.ts stepBind: verification checks only headVerified, optional status-url repo, and originMismatch; it never ",
-      "|correctness|src/ship/state.ts sameHead (exact case-insensitive equality) contradicts the added markShipMerged test and legacy short-"
+      "src/ship/cli.ts|security|Legacy bound PRs (validatedPrRef allows author-undefined PrRefs, and stepMarkMerged skips the author check when pr.autho",
+      "src/ship/cli.ts|security|stepBind now requires OPEN, non-fork, an author, url-repo match, head match and a session-proven origin repo, but it nev"
     ],
     "incumbentOnly": [
-      "src/ship/cli.ts|correctness|headVerified requires both bound and GitHub heads match ^[0-9a-f]{7,64}$/i and exact equality, but stepBind stores statu",
-      "src/ship/cli.ts|correctness|stepBound checks lstatSync(resolve(statePath)) exists, then inSessionsDir() (which realpaths), then readRecord(). Betwee",
-      "src/ship/cli.ts|correctness|stepFind: liveMatches uses prRepo(livePr)?.toLowerCase()===repo.toLowerCase() but prRepo() in cli.ts returns pr.repo as-",
-      "src/ship/cli.ts|security|hasSymlinkComponent + inSessionsDir/trustedSessionsReal confine writes only to <defaultStateDir>/sessions, but stepBind ",
-      "src/ship/cli.ts|security|stepBind verifies only that the caller-named PR exists in the named repo at the exact named head (headVerified + optiona",
-      "src/ship/cli.ts|security|stepBind/stepMarkMerged still accept any OPEN/MERGED PR that exists in a session-proven repo at the caller-supplied head",
-      "src/ship/cli.ts|security|stepMarkMerged idempotent shortcut: if phase==='merged' and (no recorded passed merge OR sameHead(recorded, pr.head)) it",
-      "src/ship/state.ts|correctness|bindShip same-head path spreads prior wholesale {phase:'not-done',rounds:[],...prior,pr,updatedAt:now}. With sameHead no"
+      "src/ship/cli.ts|correctness|When --base is omitted, bindPr defaults base to 'main', and stepBind never verifies base against GitHub (prStatus does n",
+      "src/ship/cli.ts|runtime|stepBound casts JSON.parse output to ShipRecord without verifying the top-level value is an object. A state file contain",
+      "src/ship/cli.ts|security|stepBind only requires status.author to be present and records it; it never compares the PR author with the session or t",
+      "src/ship/cli.ts|simplification|sameHead is imported from ./state.ts but never used in cli.ts; headVerified uses headsCompatible instead. Remove the dea",
+      "src/ship/state.ts|security|stepBind requires OPEN/non-fork/author/urlRepo/headVerified for the caller-named repo, but stepMarkMerged verification i"
     ]
   },
   "perLens": [
@@ -315,9 +276,9 @@
     },
     {
       "lens": "ember",
-      "raised": 2,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -343,7 +304,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-aaff21f209db",
+    "runId": "ci-swcstudiospace/ultrathink-515-537f95309951",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
