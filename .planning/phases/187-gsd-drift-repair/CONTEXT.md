@@ -35,3 +35,5 @@ Earlier kickoff HITL (persisted in the session spec XML, carried forward): land 
 - Open stack PRs #503, #505, #506, #507, #508, #509 remain the Phase 188-190 landing queue.
 - `.muse-review-artifacts/shadow-1.json` add/add conflicts recur on stack PRs until Phase 193 driver-level artifact naming.
 - The stock new-milestone `phases.clear` step was deliberately not run by #511 (untracked local phase dirs span many closed milestones); archive hygiene stays a dedicated housekeeping decision.
+
+Baseline evidence matrix: ../n1-baseline-evidence-matrix.md
