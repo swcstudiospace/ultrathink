@@ -84,11 +84,105 @@ function findLastClose(text: string, name: string, min: number): number {
 	return -1;
 }
 
-function hasElement(lowerInner: string, name: string): boolean {
-	const tag = name.toLowerCase();
-	const open = new RegExp(`<${tag}(?=[\\s/>])`).exec(lowerInner);
-	if (!open) return false;
-	return lowerInner.lastIndexOf(`</${tag}>`) > open.index;
+/**
+ * Context-aware element presence (F-7): scans tags as units - comments, CDATA,
+ * PIs and declarations are skipped whole, and a quoted attribute value is jumped
+ * quote-aware via tagEndAt - so a required tag appearing only inside one of
+ * those inert regions never satisfies the gate, matching a conforming XML
+ * consumer (and the strict grammar parser) instead of the old lowercased
+ * substring search. Case-insensitive whole-name match; a non-self-closing
+ * opener must be followed by its close tag, as before.
+ */
+function hasElement(inner: string, name: string): boolean {
+	const wanted = name.toUpperCase();
+	let sawOpen = false;
+	let sawCloseAfterOpen = false;
+	for (let i = 0; i < inner.length; ) {
+		if (inner[i] !== "<") {
+			const nextLt = inner.indexOf("<", i);
+			i = nextLt === -1 ? inner.length : nextLt;
+			continue;
+		}
+		if (inner.startsWith("<!--", i)) {
+			const e = inner.indexOf("-->", i + 4);
+			if (e === -1) break;
+			i = e + 3;
+		} else if (inner.startsWith("<![CDATA[", i)) {
+			const e = inner.indexOf("]]>", i + 9);
+			if (e === -1) break;
+			i = e + 3;
+		} else if (inner.startsWith("<?", i)) {
+			const e = inner.indexOf("?>", i + 2);
+			if (e === -1) break;
+			i = e + 2;
+		} else if (inner.startsWith("<!", i)) {
+			// Declaration: skip quote/bracket-aware (internal subset as a unit,
+			// comments/CDATA/PIs inside it skipped), never scanning its content.
+			let j = i + 2;
+			let bracket = 0;
+			let quote = "";
+			while (j < inner.length) {
+				if (quote) {
+					if (inner[j] === quote) quote = "";
+					j++;
+				} else if (inner.startsWith("<!--", j)) {
+					const e = inner.indexOf("-->", j + 4);
+					if (e === -1) {
+						j = inner.length;
+						break;
+					}
+					j = e + 3;
+				} else if (inner.startsWith("<![CDATA[", j)) {
+					const e = inner.indexOf("]]>", j + 9);
+					if (e === -1) {
+						j = inner.length;
+						break;
+					}
+					j = e + 3;
+				} else if (inner.startsWith("<?", j)) {
+					const e = inner.indexOf("?>", j + 2);
+					if (e === -1) {
+						j = inner.length;
+						break;
+					}
+					j = e + 2;
+				} else if (inner[j] === '"' || inner[j] === "'") {
+					quote = inner[j]!;
+					j++;
+				} else if (inner[j] === "[") {
+					bracket++;
+					j++;
+				} else if (inner[j] === "]") {
+					if (bracket > 0) bracket--;
+					j++;
+				} else if (inner[j] === ">" && bracket === 0) break;
+				else j++;
+			}
+			i = j < inner.length ? j + 1 : inner.length;
+		} else {
+			const isClose = inner[i + 1] === "/" && /[A-Za-z_]/.test(inner[i + 2] ?? "");
+			const isOpen = !isClose && /[A-Za-z_]/.test(inner[i + 1] ?? "");
+			if (!isClose && !isOpen) {
+				i++;
+				continue;
+			}
+			const e = tagEndAt(inner, i);
+			if (e === -1) {
+				i++;
+				continue;
+			}
+			const nameStart = i + 1 + (isClose ? 1 : 0);
+			let nameEnd = nameStart;
+			while (nameEnd < inner.length && NAME_CHAR_RE.test(inner[nameEnd]!)) nameEnd++;
+			if (inner.slice(nameStart, nameEnd).toUpperCase() === wanted) {
+				if (isClose) {
+					if (sawOpen) sawCloseAfterOpen = true;
+				} else if (selfClosingSlashAt(inner, i, e) === -1) sawOpen = true;
+			}
+			i = e + 1;
+		}
+	}
+	return sawOpen && sawCloseAfterOpen;
 }
 
 /** Quote-aware end (`>` index) of the tag starting at `start`, or -1 (unclosed, or a nested `<` outside quotes). */
@@ -178,12 +272,13 @@ function removeOriginal(xml: string): string {
 			let e = tagEndAt(xml, i);
 			// F-4: a model ORIGINAL whose attribute contains `<` (invalid XML)
 			// must still be stripped, not left beside the code-owned element.
-			if (e === -1 && /^<(\/?)ORIGINAL\b/i.test(xml.slice(i, i + 12))) e = tagEndAtLenient(xml, i);
+			if (e === -1 && /^<(\/?)(?:[A-Za-z_][\w.-]*:)?ORIGINAL\b/i.test(xml.slice(i, i + 32)))
+				e = tagEndAtLenient(xml, i);
 			if (e === -1) {
 				i++;
 				continue;
 			}
-			const m = /^<(\/?)ORIGINAL\b/i.exec(xml.slice(i, e + 1));
+			const m = /^<(\/?)(?:[A-Za-z_][\w.-]*:)?ORIGINAL\b/i.exec(xml.slice(i, e + 1));
 			if (!m) {
 				i = e + 1;
 				continue;
@@ -284,9 +379,9 @@ export function checkUpliftXml(raw: string, original: string, correlationId?: st
 	const close = findLastClose(stripped, root.name, openEnd + 1);
 	if (close === -1) return { ok: false, reason: "unclosed_root" };
 	const closeEnd = stripped.indexOf(">", close) + 1;
-	const lowerInner = stripped.slice(openEnd + 1, close).toLowerCase();
+	const inner = stripped.slice(openEnd + 1, close);
 	const missing = REQUIRED_CHILDREN.filter(
-		(alternatives) => !alternatives.some((name) => hasElement(lowerInner, name)),
+		(alternatives) => !alternatives.some((name) => hasElement(inner, name)),
 	).map((alternatives) => alternatives[0]!);
 	if (missing.length > 0) return { ok: false, reason: "missing_child", missing };
 	return {

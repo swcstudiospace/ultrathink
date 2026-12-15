@@ -246,6 +246,43 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(loweredXml).toContain("<ORIGINAL>orig</ORIGINAL>");
 	});
 
+	test("F-7: required children only inside comment/CDATA/PI/quoted attribute do not satisfy the gate", () => {
+		const inert = [
+			`<!-- ${FULL_CHILDREN} -->`,
+			`<![CDATA[${FULL_CHILDREN}]]>`,
+			`<?pi ${FULL_CHILDREN} ?>`,
+		];
+		for (const fake of inert) {
+			expect(checkUpliftXml(`<BUILD_PROMPT>${fake}<SCOPE>s</SCOPE></BUILD_PROMPT>`, "o")).toEqual({
+				ok: false,
+				reason: "missing_child",
+				missing: ["SYSTEM_ROLE", "CONTEXT", "CONSTRAINTS", "ACCEPTANCE_CRITERIA"],
+			});
+		}
+		// Quoted attribute value on a nested tag: the fake children are text.
+		const quoted = `<BUILD_PROMPT><WRAP data-x="${FULL_CHILDREN}"></WRAP><SCOPE>s</SCOPE></BUILD_PROMPT>`;
+		expect(checkUpliftXml(quoted, "o")).toEqual({
+			ok: false,
+			reason: "missing_child",
+			missing: ["SYSTEM_ROLE", "CONTEXT", "CONSTRAINTS", "ACCEPTANCE_CRITERIA"],
+		});
+		// Real children alongside inert fakes still pass.
+		expect(
+			checkUpliftXml(`<BUILD_PROMPT><!-- ${FULL_CHILDREN} -->${FULL_CHILDREN}</BUILD_PROMPT>`, "o")
+				.ok,
+		).toBe(true);
+	});
+
+	test("F-7: a prefixed model-written ORIGINAL is stripped like an unprefixed one", () => {
+		const out = sanitizeUpliftXml(
+			`<BUILD_PROMPT><x:ORIGINAL>evil</x:ORIGINAL>${FULL_CHILDREN}</BUILD_PROMPT>`,
+			"orig",
+		)!;
+		expect(out).not.toContain("evil");
+		expect(out.match(/<ORIGINAL>/g)?.length).toBe(1);
+		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
+	});
+
 	test("a complete reply is accepted with the code-owned ORIGINAL", () => {
 		const checked = checkUpliftXml(fullSpec(), "hello");
 		expect(checked.ok).toBe(true);

@@ -1656,8 +1656,22 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 				"s1",
 			),
 		).toThrow();
+		// F-4: `a>b` is not a legal EncName - a conforming parser rejects it, so
+		// the quote-aware declaration scan must not truncate at the quoted `>`
+		// and accept; both surfaces fail closed. A legal encoding still strips.
+		expect(() =>
+			toCanonicalSpecRecord(
+				`<?xml version="1.0" encoding="a>b"?><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`,
+				"o",
+				"s1",
+			),
+		).toThrow();
+		expect(
+			parseSpec(`<?xml version="1.0" encoding="a>b"?>${canonical("BUILD_PROMPT", CORE)}`)
+				.failures.map((f) => f.code),
+		).toContain("malformed");
 		const rec = toCanonicalSpecRecord(
-			`<?xml version="1.0" encoding="a>b"?><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`,
+			`<?xml version="1.0" encoding="UTF-8"?><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`,
 			"o",
 			"s1",
 		);
@@ -1931,5 +1945,36 @@ describe("review findings F-4..F-9 (latest CI round)", () => {
 		expect(fixture).not.toContain("~/workspace/");
 		expect(fixture).not.toContain("/opt/agent-substrate");
 		expect(fixture).not.toContain("bcd0465b52905adb644fa98a59225ec61baa38ce");
+	});
+});
+
+describe("review findings F-4/F-5 (encoding EncName, entity-scan linearity)", () => {
+	test("F-4: encoding values with > or other non-EncName chars are malformed; legal EncNames pass", () => {
+		for (const enc of ["a>b", "a b", "1UTF", "a/b", "a?b"]) {
+			expect(
+				parseSpec(
+					`<?xml version="1.0" encoding="${enc}"?>${canonical("BUILD_PROMPT", CORE)}`,
+				).failures.map((f) => f.code),
+				enc,
+			).toContain("malformed");
+		}
+		for (const enc of ["UTF-8", "ISO-8859-1", "utf_8.x"]) {
+			expect(
+				parseSpec(
+					`<?xml version="1.0" encoding="${enc}"?>${canonical("BUILD_PROMPT", CORE)}`,
+				).failures,
+				enc,
+			).toEqual([]);
+		}
+	});
+	test("F-5: entity-dense text far from the next < parses in linear time", () => {
+		const dense = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", `<SCOPE>${"&amp;x".repeat(50_000)}</SCOPE>`),
+		);
+		const start = performance.now();
+		const out = parseSpec(dense);
+		expect(performance.now() - start).toBeLessThan(2000);
+		expect(out.failures.filter((f) => f.code === "malformed")).toEqual([]);
 	});
 });

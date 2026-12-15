@@ -302,7 +302,7 @@ function isValidXmlDeclaration(content: string): boolean {
 		if (at === -1 || at < idx) return false;
 		idx = at + 1;
 		if (name === "version" && val !== "1.0" && val !== "1.1") return false;
-		if (name === "encoding" && !/^[A-Za-z][A-Za-z0-9._>-]*$/.test(val)) return false;
+		if (name === "encoding" && !/^[A-Za-z][A-Za-z0-9._-]*$/.test(val)) return false;
 		if (name === "standalone" && val !== "yes" && val !== "no") return false;
 		rest = rest.slice(m[0].length);
 	}
@@ -399,6 +399,10 @@ const TAG_AT_RE =
 // F-2: also match malformed forms (&;, &0;, &#;, &#x;, &#X..;) so they are recorded
 // as malformed entities rather than slipping through the bare-"&" fallthrough.
 const ENTITY_AT_RE = /&(#x[0-9A-Fa-f]+|#X[0-9A-Fa-f]*|#[0-9]*|[A-Za-z_][\w.-]*|[0-9][\w.-]*|);/y;
+/** Next `<` or `&` in one forward scan (F-5): the entity scan jumps to whichever is
+ * nearest, so ordinary text is scanned once instead of rescanning to a distant `<`
+ * for every entity (quadratic in entity-dense text far from the next `<`). */
+const NEXT_SPECIAL_RE = /[<&]/g;
 
 /** A real-XML qualified name: at most one colon, each part an NCName-shaped token (F-57). */
 function isValidQName(name: string): boolean {
@@ -736,12 +740,14 @@ export function parseSpec(xml: string): ParseOutcome {
 	// terminator (comment --> / CDATA ]]> / PI ?> / declaration end), so a "&"
 	// immediately following the terminator is always entity-scanned next.
 	for (let i = 0; i < xml.length; ) {
-		// F-8: jump to the next `<`/`&` instead of per-char startsWith checks.
+		// F-8/F-5: jump to the next `<`/`&` in a single scan instead of per-char
+		// startsWith checks, and never indexOf both: computing indexOf("<", i) on
+		// every ordinary character rescans to a far-away `<` before advancing only
+		// to a near `&`, which is quadratic in entity-dense text.
 		if (xml[i] !== "<" && xml[i] !== "&") {
-			const lt = xml.indexOf("<", i);
-			const amp = xml.indexOf("&", i);
-			const next = lt === -1 ? amp : amp === -1 ? lt : Math.min(lt, amp);
-			i = next === -1 ? xml.length : next;
+			NEXT_SPECIAL_RE.lastIndex = i;
+			const at = NEXT_SPECIAL_RE.exec(xml);
+			i = at ? at.index : xml.length;
 			continue;
 		}
 		if (xml.startsWith("<!--", i)) {
