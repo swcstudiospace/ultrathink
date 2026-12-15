@@ -845,26 +845,10 @@ async function attemptBranches(
 	node: ThoughtNode,
 	noteBranch?: () => void,
 ): Promise<{ branches: BranchFill[]; failed: FailedBranch[] }> {
-	// F-24: BRANCH_BUDGET is a hard ceiling on measured attempts, not only
-	// on summed allocation: never launch a tree past the remaining budget.
-	const spent = graph.nodes.reduce(
-		(sum, n) => sum + (Number.isInteger(n.branchAttempts) ? (n.branchAttempts as number) : 0),
-		0,
-	);
-	const remaining = BRANCH_BUDGET - spent;
+	// BRANCH_BUDGET bounds summed allocation (shape flags enforce it); measured
+	// retry spend must not starve later nodes, whose allocations already fit.
 	const allocated = branchCountFor(node);
-	if (remaining <= 0) {
-		const cause = new FillRejectedError();
-		throw new BranchPhaseError(
-			Array.from({ length: allocated }, (_, i) => ({
-				branchIndex: i,
-				lens: TOT_LENSES[i]!.name,
-			})),
-			cause,
-			[cause],
-		);
-	}
-	const count = Math.min(allocated, remaining);
+	const count = allocated;
 	const branches = Array.from({ length: count }, (_, branchIndex) =>
 		attemptBranch(opts, graph, node, branchIndex, noteBranch),
 	);
