@@ -1486,8 +1486,8 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	// selector-sanitised text fail-closed on presented-reference verdicts and
 	// reader directives at any length/in any listed language form, so steering
 	// that evades the selector denylist cannot survive verbatim downstream.
-	let installedThinking = sanitizeInstalledText(selectorCandidateText(fill.thinking));
-	let installedConclusion = sanitizeInstalledText(selectorCandidateText(fill.conclusion));
+	const installedThinking = sanitizeInstalledText(selectorCandidateText(fill.thinking));
+	const installedConclusion = sanitizeInstalledText(selectorCandidateText(fill.conclusion));
 	// F-25: never substitute a selector-losing branch when install
 	// sanitisation empties the chosen conclusion: installing the loser's
 	// text under the selector's reason/mode would launder a rejected
