@@ -703,7 +703,10 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 					body: "cache write races on concurrent put",
 					path: "src/c.ts",
 					line: 9,
-					severity: "major",
+					// Minor (not major): same-round clearing is gated to
+					// minor/nit non-security findings (F-1); a stale major
+					// clears only in a later round reviewing the fixed head.
+					severity: "minor",
 					kind: "correctness",
 					provenance: "incumbent",
 				},

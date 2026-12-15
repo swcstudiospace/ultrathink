@@ -370,14 +370,17 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const timeoutMs = input.timeoutMs ?? MUSE_REVIEW_TIMEOUT_MS;
 	// Re-checks the (current, post-refresh) expiry with a 1-minute margin;
 	// called before every terminal publication, not only the check POST.
-	const ensureFreshBotToken = async (): Promise<void> => {
+	const ensureFreshBotToken = async (): Promise<boolean> => {
+		if (!input.bot) return true;
 		if (botExpiresAt === undefined) {
-			// No known expiry and a mint seam exists: refresh once rather
-			// than posting terminal publications on a possibly-lapsed token.
-			if (input.bot?.remint) await refreshBotToken();
-			return;
+			// Bot present but expiry unknown: refresh once via the mint seam
+			// rather than posting on a possibly-lapsed token; fail closed
+			// when no seam can prove freshness.
+			if (input.bot.remint) return refreshBotToken();
+			return false;
 		}
-		if (now() >= botExpiresAt - 60_000) await refreshBotToken();
+		if (now() >= botExpiresAt - 60_000) return refreshBotToken();
+		return true;
 	};
 	const github = input.github ?? createGithub({ cwd: input.cwd, run });
 	const postCheck = input.postCheck ?? postMuseCheck;
@@ -582,7 +585,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// Same-round (cross-run) evidence: paths changed between each stale
 		// finding's head and this head, via the compare API. Fail-closed:
 		// any listing failure contributes nothing, so no same-round clear.
-		const touchedPaths = new Set<string>();
+		const touchedPathsByHead: Record<string, string[]> = {};
 		const staleHeads = new Set(
 			ledger.findings
 				.filter(
@@ -608,8 +611,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					{ cwd: input.cwd, timeoutMs },
 				);
 				if (listing.exitCode === 0)
-					for (const line of listing.stdout.split("\n"))
-						if (line.trim()) touchedPaths.add(line.trim());
+					touchedPathsByHead[oldHead] = listing.stdout
+						.split("\n")
+						.map((line) => line.trim())
+						.filter((line) => line.length > 0);
 			} catch {
 				// Fail closed: no evidence, no same-round address.
 			}
@@ -617,7 +622,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const { raised } = reconcileRound(ledger, raws, {
 			round,
 			headSha: currentHead,
-			touchedPaths: [...touchedPaths],
+			touchedPathsByHead,
 		});
 		// Accepted-risk waivers (Phase 4, SCA): applied to the reconciled
 		// records before scoring, so a waived introduction is on the ledger
@@ -723,7 +728,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// (runs 49576356261 / 49576528801: scored, then 401 at the verdict
 		// post). Refresh with a minute of margin before the first terminal
 		// publication so the common case never posts with a lapsed credential.
-		await ensureFreshBotToken();
+		if (!(await ensureFreshBotToken())) {
+			const reason =
+				"verdict check run could not be posted: posting credential rejected or expired and could not be refreshed [verdict-post-auth-lost: rerun the Ultrathink Muse Review workflow - the credential lapsed after scoring]";
+			console.error(`muse-ci: ${reason}`);
+			return { status: "failed", headSha: finalHead, rounds, reason };
+		}
 		const postArgs = {
 			cwd: input.cwd,
 			repo: input.repo,
@@ -816,7 +826,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const gate = mergeGate({ config, status: fresh, latest });
 		const pushedThisRun = finalHead !== startHead;
 		const armAndReport = async (reason: string): Promise<MuseCiOutcome> => {
-			await ensureFreshBotToken();
+			if (!(await ensureFreshBotToken()))
+				return {
+					status: "failed",
+					headSha: finalHead,
+					rounds,
+					reason:
+						"auto-merge arm failed: posting credential rejected or expired and could not be refreshed [verdict-post-auth-lost: rerun the Ultrathink Muse Review workflow - the credential lapsed after scoring]",
+				};
 			let armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
 			if (!armed.ok && isCheckAuthFailure(armed.error) && (await refreshBotToken())) {
 				armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
@@ -919,7 +936,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// GitHub rejects (not in the diff) is a rendering loss, logged
 			// here, never an outcome change.
 			const postLines = input.postLineComments ?? postFindingLineComments;
-			await ensureFreshBotToken();
+			if (!(await ensureFreshBotToken())) {
+				console.error(
+					"muse-ci: posting credential rejected or expired and could not be refreshed [verdict-post-auth-lost]; skipping line comments and verdict comment",
+				);
+				await ciSuites.close();
+				return outcome;
+			}
 			const lineResult = postLines({
 				run,
 				cwd: input.cwd,
@@ -935,7 +958,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				);
 			}
 			const driverScore = [...rounds].reverse().find((round) => round.driverScore)?.driverScore;
-			await ensureFreshBotToken();
+			if (!(await ensureFreshBotToken())) {
+				console.error(
+					"muse-ci: posting credential rejected or expired and could not be refreshed [verdict-post-auth-lost]; skipping verdict comment",
+				);
+				await ciSuites.close();
+				return outcome;
+			}
 			const verdict = postVerdict({
 				run,
 				cwd: input.cwd,
@@ -1087,7 +1116,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (refreshed) {
 					const headNow = run(["git", "rev-parse", "HEAD"], { cwd: input.cwd, timeoutMs });
 					const headShaNow = headNow.exitCode === 0 ? headNow.stdout.trim() : "";
-					if (/^[0-9a-f]{40}$/i.test(headShaNow) && headShaNow !== fixed.headSha) {
+					if (!/^[0-9a-f]{40}$/i.test(headShaNow)) {
+						console.error(
+							`muse-ci: could not verify HEAD (rev-parse returned "${headShaNow}") since fix round ${round} (${fixed.headSha}); not re-pushing`,
+						);
+					} else if (headShaNow.toLowerCase() !== fixed.headSha.toLowerCase()) {
 						console.error(
 							`muse-ci: HEAD moved (${headShaNow}) since fix round ${round} (${fixed.headSha}); not re-pushing`,
 						);

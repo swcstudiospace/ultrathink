@@ -333,14 +333,23 @@ export function reconcileRound(
 		round: number;
 		headSha: string;
 		/**
-		 * Paths changed between a finding's raised head and `headSha`
-		 * (union over candidate heads). Required evidence for the
-		 * same-round head-change address; absent/empty fails closed.
+		 * Paths changed between a finding's raised head and `headSha`.
+		 * Required evidence for the same-round head-change address;
+		 * absent/empty fails closed. Prefer `touchedPathsByHead` (keyed by
+		 * the finding's raised headSha) so one head's diff cannot clear a
+		 * finding raised on another head; `touchedPaths` (union) is the
+		 * legacy fallback when no per-head map is supplied.
 		 */
 		touchedPaths?: readonly string[];
+		touchedPathsByHead?: Readonly<Record<string, readonly string[]>>;
 	},
 ): ReconcileResult {
 	const touchedPaths = new Set(input.touchedPaths ?? []);
+	const touchedPathsByHead = new Map<string, Set<string>>();
+	if (input.touchedPathsByHead) {
+		for (const [h, paths] of Object.entries(input.touchedPathsByHead))
+			touchedPathsByHead.set(h, new Set(paths));
+	}
 	const openByKey = new Map<string, Finding>();
 	for (const finding of ledger.findings) {
 		if (finding.disposition.status === "open" || finding.disposition.status === "disputed") {
@@ -409,13 +418,18 @@ export function reconcileRound(
 			finding.severity !== "blocker" &&
 			finding.severity !== "major" &&
 			finding.kind !== "security";
+		const touchedForFinding =
+			input.touchedPathsByHead !== undefined
+				? (touchedPathsByHead.get(finding.headSha)?.has(finding.location?.path ?? "") ??
+					false)
+				: touchedPaths.has(finding.location?.path ?? "");
 		const reviewedNewHead =
 			sameRoundEligible &&
 			Boolean(finding.headSha) &&
 			Boolean(input.headSha) &&
 			finding.headSha !== input.headSha &&
 			finding.location?.path !== undefined &&
-			touchedPaths.has(finding.location.path);
+			touchedForFinding;
 		if (
 			finding.disposition.status === "open" &&
 			(laterRound || reviewedNewHead) &&

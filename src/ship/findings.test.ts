@@ -265,6 +265,26 @@ describe("reconcileRound", () => {
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});
 
+	test("per-head touched evidence cannot clear a finding raised on another head (F-2)", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({ severity: "minor" })], {
+			round: 1,
+			headSha: "a".repeat(40),
+		});
+		const wrongHead = reconcileRound(ledger, [], {
+			round: 1,
+			headSha: "c".repeat(40),
+			touchedPathsByHead: { ["b".repeat(40)]: ["src/a.ts"] },
+		});
+		expect(wrongHead.addressed).toEqual([]);
+		const rightHead = reconcileRound(ledger, [], {
+			round: 1,
+			headSha: "c".repeat(40),
+			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+		});
+		expect(rightHead.addressed.map((f) => f.id)).toEqual(["F-1"]);
+	});
+
 	test("a stale blocker clears only on head change, and an open blocker still caps", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({ severity: "blocker" })], {
