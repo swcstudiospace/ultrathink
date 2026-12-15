@@ -2249,7 +2249,7 @@ export async function applyGeneration(
 				// exactly equal this single-quote-doubled literal. Dropping
 				// that `quoted !== literal` check would reopen injection
 				// via a crafted --dir path, so it must stay adjacent.
-				srcDb.exec("VACUUM INTO " + literal);
+				srcDb.exec(`VACUUM INTO ${literal}`);
 			} finally {
 				srcDb.close();
 			}
