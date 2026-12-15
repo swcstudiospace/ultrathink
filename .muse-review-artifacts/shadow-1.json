@@ -1,22 +1,20 @@
 {
-  "briefHash": "4af224cffed5ed95c18c44132f87b713a70d149dbcb3e5c63815c451cd9caf0e",
+  "briefHash": "4003e60bab07b9e8725598e8c8468924d656c5a85d48acef7d00b92b1d859518",
   "verdict": {
-    "briefHash": "4af224cffed5ed95c18c44132f87b713a70d149dbcb3e5c63815c451cd9caf0e",
+    "briefHash": "4003e60bab07b9e8725598e8c8468924d656c5a85d48acef7d00b92b1d859518",
     "repo": "swcstudiospace/ultrathink",
     "pr": 503,
-    "headSha": "3c1a7878cbedc99ad66384a153cfc604ac77ced3",
+    "headSha": "b8121ab8c499373770293112f054200920a2de0c",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 1,
       "openMinors": 1,
       "openNits": 0,
       "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,16 +25,35 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 503,
-        "headSha": "3c1a7878cbedc99ad66384a153cfc604ac77ced3",
+        "headSha": "b8121ab8c499373770293112f054200920a2de0c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json remains tracked: the diff adds .muse-review-artifacts/* to .gitignore claiming bot artifacts are never committed with no exceptions, but the same diff modifies (do",
+        "body": ".muse-review-artifacts/shadow-1.json remains tracked: the diff adds .muse-review-artifacts/* to .gitignore claiming bot artifacts are never committed with no exceptions, but the same diff modifies (does not delete) shadow-1.json, so .gitignore does not untrack it and the file stays committable/modifiable in future heads. The shipped file contains a verdict for PR 503/head 3c1a7878, not this head, contradicting SUMMARY-UTAG.md's own F-8/F-13 correction that this patch deletes the file from the index so absence (no evidence) is the shipped state.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "b8121ab8c499373770293112f054200920a2de0c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": ".muse-review-artifacts/shadow-1.json"
+          "path": ".muse-review-artifacts/shadow-1.json",
+          "lineStart": 1,
+          "side": "RIGHT"
         },
-        "title": "The new .gitignore rule intends .muse-review-artifacts/* to be untracked bot evidence with no exceptions, but shadow-1.json remains a tracked file (truncated to the empty blob e69de29b in this diff). ",
-        "body": "The new .gitignore rule intends .muse-review-artifacts/* to be untracked bot evidence with no exceptions, but shadow-1.json remains a tracked file (truncated to the empty blob e69de29b in this diff). Gitignore does not apply to already-tracked files, so the empty tombstone ships and the path stays modifiable/committable in future heads despite the stated F-8/F-13 invariant that absence, not a tracked placeholder, is the shipped state.\n\nChain: 1) PR adds .muse-review-artifacts/* to .gitignore with no exception, intending shadow artifacts to never be committed evidence. 2) The same diff only truncates the already-tracked shadow-1.json to empty instead of removing it from the index, so the tracked tombstone remains in the shipped tree. 3) Because the file is tracked, gitignore no longer protects the path: a later branch commit can modify/restore shadow-1.json content (e.g. a fabricated verdict/score/headSha/signature JSON, unverifiable in-repo per SUMMARY-UTAG.md) and it will be committed normally. 4) Any downstream tooling that reads the committed artifact path as review evidence can then be presented with attacker-authored or tombstone-placeholder evidence for a superseded/incumbent head instead of treating absence as no evidence, undermining the review-gate evidence chain.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Diff-internal second signal: the .gitignore hunk adds .muse-review-artifacts/* with no exception while the shadow-1.json hunk shows the file truncated to empty blob e69de29b rather than deleted from the index, and SUMMARY-UTAG.md F-13 itself notes the gitignore rule alone does not untrack tracked files.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Tracked shadow review artifact survives the new no-exception .gitignore rule: .muse-review-artifacts/shadow-1.json is modified in the diff rather than deleted from the index, so the path the PR declar",
+        "body": "Tracked shadow review artifact survives the new no-exception .gitignore rule: .muse-review-artifacts/shadow-1.json is modified in the diff rather than deleted from the index, so the path the PR declares must never ship as committed evidence remains committable in future heads (gitignore does not untrack tracked files), with a signer/verdict that cannot be verified from repo contents.\n\nChain: 1) PR adds .muse-review-artifacts/* to .gitignore with no exception, stating absence means no evidence and bot artifacts must never be committed (F-8). 2) The same diff modifies the already-tracked .muse-review-artifacts/shadow-1.json (new briefHash/pr/headSha/score/signature values) instead of removing it from the index, leaving a tracked placeholder at the evidence path. 3) Because the file is tracked, gitignore no longer protects it: a later head can restore or rewrite shadow-1.json with fabricated verdict/score/headSha/signature fields and commit it normally. 4) Any downstream review/merge tooling that reads the committed artifact path as panel evidence (the exact risk SUMMARY-UTAG.md cites) can be presented with author-fabricated or superseded-head evidence instead of treating absence as no evidence, undermining the review-evidence chain.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Diff-internal second signal: the .gitignore hunk adds .muse-review-artifacts/* with no exception while the shadow-1.json hunk modifies rather than deletes the tracked file, and SUMMARY-UTAG.md F-8/F-13 in the same diff notes the gitignore rule alone does not untrack tracked files and the artifact signer cannot be verified in-repo\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -49,12 +66,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "5 parts across 15 files"
+        "detail": "8 parts across 19 files"
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 4 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -74,7 +91,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -183,30 +200,28 @@
         }
       ]
     },
-    "synthesisAt": 1797356232968,
-    "signature": "6c835c82bfea26460f9e86ab126f68dfb0bac00ced4f705d36151d8a4eacd248"
+    "synthesisAt": 1797357072807,
+    "signature": "d3359adbe821e0463f7470c3022b458d06e3a2b8449cde37ff48a68a332eb26b"
   },
   "panelScore": {
-    "score": 4,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 1,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 1,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -227,24 +242,24 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      ".muse-review-artifacts/shadow-1.json|security|The new .gitignore rule intends .muse-review-artifacts/* to be untracked bot evidence with no exceptions, but shadow-1.j"
+      ".muse-review-artifacts/shadow-1.json|security|Tracked shadow review artifact survives the new no-exception .gitignore rule: .muse-review-artifacts/shadow-1.json is mo",
+      "|correctness|.muse-review-artifacts/shadow-1.json remains tracked: the diff adds .muse-review-artifacts/* to .gitignore claiming bot "
     ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-1.json|correctness|Empty tracked tombstone remains: shadow-1.json is truncated to the empty blob e69de29b but still tracked, contradicting ",
-      ".muse-review-artifacts/shadow-1.json|security|The diff gitignores `.muse-review-artifacts/*` and deletes the contents of `.muse-review-artifacts/shadow-1.json`, but l",
-      "src/uplift/run.ts|correctness|Live grammar gate is advisory by default, so parse/FSM/depth/duplicate failures return source=llm; this contradicts the ",
-      "src/uplift/xml.ts|correctness|UpliftCheck gains new reasons oversize/root_spawn/second_root but run.ts maps root_spawn/second_root to grammar_invalid:"
+      ".muse-review-artifacts/shadow-1.json|security|.muse-review-artifacts/shadow-1.json remains tracked and is modified in this diff (carrying the superseded headSha 3c1a7",
+      ".muse-review-artifacts/shadow-1.json|security|The PR gitignores .muse-review-artifacts/* with the stated invariant that absence, not a committed bot artifact, is the ",
+      "src/host/completion-gate.ts|security|The new strict grammar parser rejects DOCTYPE-defined entities and other non-well-formed constructs precisely so this va"
     ]
   },
   "perLens": [
@@ -257,9 +272,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 1,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -285,7 +300,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-503-3c1a7878cbed",
+    "runId": "ci-swcstudiospace/ultrathink-503-b8121ab8c499",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
