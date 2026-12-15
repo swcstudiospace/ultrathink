@@ -445,6 +445,11 @@ function repoRelSegs(relPath: string): string[] {
 	return relPath.split(sep === "/" ? "/" : /[\\/]/);
 }
 
+/** Raw (un-normalized) join preserving `..` segments, so the OS resolves `..` through any preceding symlink (matching HEAD-pin resolution); `path.join` would collapse them lexically first. */
+function rawRepoJoin(rootReal: string, segs: string[]): string {
+	return segs.length > 0 ? `${rootReal}${sep}${segs.join(sep)}` : rootReal;
+}
+
 function containedRepoPathFromReal(rootReal: string, relPath: string): string | null {
 	// Lexical escape check first: a `..` segment that climbs above the root
 	// is rejected even when the root is `/` (where POSIX join would clamp
@@ -458,7 +463,7 @@ function containedRepoPathFromReal(rootReal: string, relPath: string): string | 
 		} else depth += 1;
 	}
 	try {
-		const target = realpathSync(join(rootReal, ...repoRelSegs(relPath)));
+		const target = realpathSync(rawRepoJoin(rootReal, repoRelSegs(relPath)));
 		return isContainedPath(rootReal, target) ? target : null;
 	} catch {
 		return null;
@@ -476,7 +481,7 @@ function containedEntryState(root: string, relPath: string): "missing" | "presen
 	try {
 		// lstat does not follow the final component: a dangling/out-of-tree
 		// symlink still counts as present here.
-		lstatSync(join(rootReal, ...repoRelSegs(relPath)));
+		lstatSync(rawRepoJoin(rootReal, repoRelSegs(relPath)));
 		return "present";
 	} catch (error) {
 		const code = (error as { code?: unknown }).code;
@@ -573,15 +578,10 @@ export function readContainedRepoFile(
 		// symlinked dir) must be judged as the `kb/...` path it names,
 		// not pass because segs[0] is not `kb`. Underflow is already
 		// rejected by containedRepoPathFromReal; fail closed anyway.
-		const requestedSegs: string[] = [];
-		for (const seg of repoRelSegs(relPath)) {
-			if (seg === "" || seg === ".") continue;
-			if (seg === "..") {
-				if (requestedSegs.length === 0) return null;
-				requestedSegs.pop();
-			} else requestedSegs.push(seg);
-		}
-		if (isExcludedPath(canonicalSegs) || isExcludedPath(requestedSegs)) return null;
+		// Exclusion is judged on the OS-resolved canonical target only:
+		// folding `..` lexically here would judge `alias/../kb/...`
+		// (alias -> a/b) as the root kb/ tree it does not name.
+		if (isExcludedPath(canonicalSegs)) return null;
 		// Capture the validated target's identity before open: an intermediate
 		// component swapped between validation and open yields a different
 		// inode, which the fstat comparison below rejects (both post-open
@@ -595,7 +595,7 @@ export function readContainedRepoFile(
 		// (on both the target and the walked path) reject a component swapped
 		// between validation and open. O_NOFOLLOW mode keeps opening the
 		// resolved target, whose final component cannot be a symlink.
-		const walkedPath = join(rootReal, ...repoRelSegs(relPath));
+		const walkedPath = rawRepoJoin(rootReal, repoRelSegs(relPath));
 		const openPath = nofollow === undefined ? walkedPath : target;
 		// O_NONBLOCK: a FIFO/device swapped in after validation must fail the
 		// fstat isFile check below instead of blocking the open indefinitely.
@@ -1922,7 +1922,21 @@ export async function buildUnifiedIndex(
 					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
 						allowNoFollowFallback: true,
 					});
-					if (reread === null || contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
+					// F-19: an unreadable re-read (transient lock/permission
+					// error, common on Windows) degrades this file to the
+					// skipped list like the first-read path, instead of
+					// aborting a build whose first read succeeded. A
+					// readable-but-different re-read is a genuine change
+					// during the build and still refuses.
+					if (reread === null) {
+						db.query(`DELETE FROM lexical WHERE chunk_id IN (SELECT chunk_id FROM chunks WHERE path = ?)`).run(path);
+						db.query(`DELETE FROM chunks WHERE path = ?`).run(path);
+						fileHashByPath.delete(path);
+						perFileChunks.delete(path);
+						skipped.push(path);
+						continue;
+					}
+					if (contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(
 							`file ${path} changed during build (content read for indexing no longer matches the worktree); refusing to stamp it under the build head`,
 						);
@@ -1964,7 +1978,8 @@ export async function buildUnifiedIndex(
 					buildSha: resolveBuildSha(repoRoot, deps.gitHead),
 					builtAt: now().toISOString(),
 					model,
-					chunkCount: chunks.length,
+					chunkCount:
+						db.query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM chunks`).get()?.n ?? chunks.length,
 					// F-31/F-4: pinned builds stamp kb_files rows, so
 					// docCount counts every inventoried file (incl.
 					// zero-chunk). Unpinned builds stamp no kb_files rows,

@@ -937,6 +937,44 @@ function sanitizedGitConfig(commonDir: string): string {
 		"quotepath",
 	]);
 	const kept: Record<string, string[]> = { core: [], extensions: [] };
+	// F-17: a clean CRLF checkout may come from system/global autocrlf/eol
+	// (null'd in the hardened status env), not repo config alone. Copy
+	// validated enums from those scopes first; repo values below win.
+	try {
+		const cfgEnv: Record<string, string | undefined> = { ...process.env };
+		for (const k of Object.keys(cfgEnv)) {
+			if (
+				(AMBIENT_GIT_ENV_KEYS as readonly string[]).includes(k) ||
+				/^GIT_CONFIG_(?:KEY|VALUE)_\d+$/.test(k) ||
+				k === "GIT_CONFIG_COUNT" ||
+				k === "GIT_CONFIG_PARAMETERS" ||
+				k === "GIT_ATTR_SOURCE"
+			)
+				delete cfgEnv[k];
+		}
+		cfgEnv.GIT_TERMINAL_PROMPT = "0";
+		for (const scope of ["--system", "--global"] as const) {
+			for (const [key, rx] of [
+				["autocrlf", /^(true|false|input)$/i],
+				["eol", /^(lf|crlf|native)$/i],
+			] as const) {
+				try {
+					const raw = execFileSync("git", ["config", scope, "--get", `core.${key}`], {
+						encoding: "utf8",
+						env: cfgEnv as Record<string, string>,
+						maxBuffer: GIT_MAX_BUFFER,
+					})
+						.trim()
+						.toLowerCase();
+					if (rx.test(raw)) kept.core?.push(`\t${key} = ${raw}`);
+				} catch {
+					// Unset in this scope: keep earlier/default value.
+				}
+			}
+		}
+	} catch {
+		// Best-effort: defaults below apply.
+	}
 	try {
 		let section = "";
 		for (const line of readFileSync(join(commonDir, "config"), "utf8").split("\n")) {
@@ -1196,10 +1234,12 @@ function gitStatusPorcelain(repoRoot: string): string {
 		} catch {
 			// Unreadable exclude file: status falls back to tracked-files-only view.
 		}
-		// F-19: do NOT copy info/attributes into the fake git dir.
-		// Status below pins GIT_ATTR_SOURCE to the empty tree, so
-		// worktree .gitattributes (filter/textconv/working-tree-encoding/
-		// eol/text assignments) cannot affect status either.
+		// F-19/F-17: do NOT copy info/attributes into the fake git dir, and
+		// status below does not pin GIT_ATTR_SOURCE: worktree
+		// .gitattributes text/eol assignments must apply or a clean CRLF
+		// checkout (`* text=auto`, `eol=crlf`) reports dirty. Filter/textconv
+		// drivers cannot run: the sanitized config defines none and the
+		// hardened env nulls system/global config.
 		// Honour core.excludesFile (repo/global config): the hardened env
 		// nulls global/system config and the sanitized config drops
 		// excludesfile, so without copying it (regular files only) a file
@@ -1239,14 +1279,15 @@ function gitStatusPorcelain(repoRoot: string): string {
 						GIT_COMMON_DIR: fakeCommon,
 						GIT_WORK_TREE: root,
 						GIT_INDEX_FILE: join(statusGitDir, "index"),
-						// F-19: pin attributes to empty tree for status too.
-						GIT_ATTR_SOURCE: emptyTreeShaForRepo(root),
+						// F-17: unpin attributes for status so worktree
+						// .gitattributes text/eol apply (see above).
+						GIT_ATTR_SOURCE: undefined,
 					}
 				: {
 						GIT_DIR: tmp,
 						GIT_WORK_TREE: root,
 						GIT_INDEX_FILE: join(tmp, "index"),
-						GIT_ATTR_SOURCE: emptyTreeShaForRepo(root),
+						GIT_ATTR_SOURCE: undefined,
 					},
 			root,
 		);

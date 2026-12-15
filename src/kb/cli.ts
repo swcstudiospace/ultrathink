@@ -650,7 +650,8 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// F-18: recurse propagating credential context. Descriptor values only:
 	// never invoke getters on the injected client / loaded config objects.
 	const walkCred = (root: unknown): void => {
-		const walk = (o: unknown, depth: number, cred: boolean): void => {
+		const walk = (o: unknown, depth: number, cred: boolean, receiver?: unknown): void => {
+			const recv = receiver ?? o;
 			if (depth > 4 || typeof o !== "object" || o === null) return;
 			for (const k of Object.getOwnPropertyNames(o as Record<string, unknown>)) {
 				const desc = Object.getOwnPropertyDescriptor(o, k);
@@ -662,7 +663,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				if ("value" in desc) v = desc.value;
 				else if (desc.get !== undefined) {
 					try {
-						v = desc.get.call(o);
+						v = desc.get.call(recv);
 					} catch {
 						continue;
 					}
@@ -699,7 +700,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// getters there, invisible to own-property scan of the instance).
 		try {
 			const proto = typeof root === "object" && root !== null ? Object.getPrototypeOf(root) : null;
-			if (proto !== null && proto !== Object.prototype) walk(proto, 0, false);
+			if (proto !== null && proto !== Object.prototype) walk(proto, 0, false, root);
 		} catch {
 			// Best-effort harvest.
 		}
