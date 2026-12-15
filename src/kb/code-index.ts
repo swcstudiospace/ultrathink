@@ -1567,8 +1567,7 @@ export async function buildUnifiedIndex(
 							if (
 								expectedRemote === null
 									? collidesHeadPath
-									: contentHashOf(normalizeLineEndings(expectedRemote)) !==
-										hashes.pinnedHash
+									: contentHashOf(normalizeLineEndings(expectedRemote)) !== hashes.pinnedHash
 							)
 								throw new Error(
 									`remote file ${path} content does not match its HEAD blob; refusing to stamp it under the build head`,

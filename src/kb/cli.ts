@@ -426,13 +426,25 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// below still catch short secrets in Bearer/api-key forms, and EMBED_URL
 	// endpoints are not credentials.
 	const CRED_SEGMENTS = new Set([
-		"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS",
-		"AUTH", "AUTHORIZATION", "BEARER", "KEY",
+		"TOKEN",
+		"SECRET",
+		"PASSWORD",
+		"PASSWD",
+		"CREDENTIAL",
+		"CREDENTIALS",
+		"AUTH",
+		"AUTHORIZATION",
+		"BEARER",
+		"KEY",
 	]);
 	for (const [k, v] of Object.entries(envAll)) {
 		if (!v || v.length < 8) continue;
 		const segments = k.toUpperCase().split(/[_-]/);
-		if (segments.some((s) => CRED_SEGMENTS.has(s)) || /API[_-]?KEY$/i.test(k) || k.toUpperCase().endsWith("_KEY"))
+		if (
+			segments.some((s) => CRED_SEGMENTS.has(s)) ||
+			/API[_-]?KEY$/i.test(k) ||
+			k.toUpperCase().endsWith("_KEY")
+		)
 			secretValues.push(v);
 	}
 	for (const v of secretValues) text = text.split(v).join("***");
