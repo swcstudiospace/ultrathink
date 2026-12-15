@@ -38,7 +38,7 @@
  * Artifacts (best-effort writes under `.muse-review-artifacts/`):
  * `shadow-<round>.json`, `trex-<round>.json`, `certificate.json`.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createMuseCompleter, type MuseCompleter } from "../muse/complete.ts";
 import { redactSecrets } from "../redact.ts";
@@ -428,8 +428,81 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		const leakEscaped = leakSecrets
 			.map((s) => JSON.stringify(s).slice(1, -1))
 			.filter((e) => e.length > 0);
+		// F-47: fail closed on encoded/reversed publications too.
+		const fullwidthOf = (s: string): string =>
+			[...s]
+				.map((ch) => {
+					const c = ch.codePointAt(0) as number;
+					if (c === 32) return "\u3000";
+					if (c >= 33 && c <= 126) return String.fromCodePoint(c + 0xfee0);
+					return ch;
+				})
+				.join("");
+		const transformedForms = (s: string): string[] => {
+			if (s.length < 4) return [];
+			const rev = [...s].reverse().join("");
+			const b64 = Buffer.from(s, "utf8").toString("base64");
+			const hex = Buffer.from(s, "utf8").toString("hex");
+			return [
+				...new Set([
+					rev,
+					b64,
+					b64.replace(/=+$/, ""),
+					b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+					Buffer.from(rev, "utf8").toString("base64"),
+					hex,
+					hex.toUpperCase(),
+					fullwidthOf(s),
+				]),
+			].filter((f) => f.length >= 4 && f !== s);
+		};
+		// F-47: fragments of the secret published in reversed order (suffix fragment first) across strings.
+		const reversedFragmentLeak = (parts: readonly string[], s: string): boolean => {
+			if (s.length < 8) return false;
+			const minFrag = 2;
+			const endFrag = (key: string): string | null => {
+				const [p, r, f] = key.split("|").map(Number);
+				if (r === 0) return key;
+				if ((r as number) < minFrag) return null;
+				return `${p}|0|${Math.min(2, (f as number) + 1)}`;
+			};
+			let states = new Set<string>([`${s.length}|0|0`]);
+			for (const part of parts) {
+				states = new Set([...states].map(endFrag).filter((x): x is string => x !== null));
+				for (const ch of part) {
+					const next = new Set<string>();
+					for (const key of states) {
+						const skipped = endFrag(key);
+						if (skipped) next.add(skipped);
+						const [p, r, f] = key.split("|").map(Number);
+						if ((p as number) > 0 && ch === s[(p as number) - 1])
+							next.add(`${(p as number) - 1}|${Math.min(2, (r as number) + 1)}|${f}`);
+					}
+					states = next;
+					if (states.size === 0) return false;
+				}
+			}
+			for (const key of states) {
+				const [p, r, f] = key.split("|").map(Number);
+				if ((p as number) !== 0) continue;
+				if ((f as number) + ((r as number) >= minFrag ? 1 : 0) >= 2) return true;
+			}
+			return false;
+		};
+		const transformedLeak = (s: string): boolean =>
+			transformedForms(s).some(
+				(f) =>
+					joined.includes(f) ||
+					concatenated.includes(f) ||
+					allStrings.some((p) => p.includes(f)) ||
+					splitAcrossStrings(allStrings, f) ||
+					splitAcrossStrings(valueStrings, f),
+			) ||
+			reversedFragmentLeak(allStrings, s) ||
+			reversedFragmentLeak(valueStrings, s);
 		if (
 			leakSecrets.some(isSplitLeak) ||
+			leakSecrets.some(transformedLeak) ||
 			leakEscaped.some((s) => joined.includes(s) || concatenated.includes(s))
 		)
 			return failClosed();
@@ -833,7 +906,11 @@ export async function createCiSuitesSession(
 	// F-46/F-49: once a trexLoop is abandoned while still live in the shared
 	// cwd, every later round is quarantined from it -- including rounds of a
 	// fresh session for the same cwd (seeded from the module-level registry).
-	let trexLoopQuarantined = abandonedTrexLoopsByCwd.has(cwd) || unrestoredTrexCwds.has(cwd);
+	let trexLoopQuarantined =
+		abandonedTrexLoopsByCwd.has(cwd) ||
+		unrestoredTrexCwds.has(cwd) ||
+		// F-50: persistent marker from an earlier process also quarantines.
+		existsSync(join(cwd, ".trex-loop-quarantine.json"));
 	// F-46: an abandoned (signal-ignoring) loop promise, awaited at the
 	// entry of every later round before any stage touches the shared cwd.
 	let abandonedLoopPromise: Promise<unknown> | undefined = abandonedTrexLoopsByCwd.get(cwd);
@@ -1027,7 +1104,7 @@ export async function createCiSuitesSession(
 		let trex: CiSuitesVerdictInfo["trex"] = { status: "skipped", detail: "no plan" };
 		// F-57: a quarantined (abandoned-but-live) trexLoop may still race
 		// this shared cwd, so later rounds skip the shadow TREX block too.
-		if (trexLoopQuarantined && seams.trexLoop) {
+		if (trexLoopQuarantined) {
 			trex = {
 				status: "skipped",
 				detail:
@@ -1229,6 +1306,15 @@ export async function createCiSuitesSession(
 				if (loopArtefact.transitions?.some((t) => t.detail?.includes("UNRESTORED"))) {
 					unrestoredTrexCwds.add(cwd);
 					trexLoopQuarantined = true;
+					// F-50: persist quarantine for later processes.
+					try {
+						writeFileSync(
+							join(cwd, ".trex-loop-quarantine.json"),
+							`${JSON.stringify({ reason: "UNRESTORED paths left in shared cwd; refusing to re-baseline" })}\n`,
+						);
+					} catch {
+						/* in-memory quarantine still applies this process */
+					}
 				}
 					writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
 					// F-47/F-48: publish only the redacted artefact's outcome

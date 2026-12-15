@@ -280,6 +280,10 @@ const HARNESS_BASENAMES = new Set([
 	"Makefile",
 	"makefile",
 	"GNUmakefile",
+	"gnumakefile",
+	"taskfile.yml",
+	"taskfile.yaml",
+	"rakefile",
 	"justfile",
 	"Justfile",
 	"settings.gradle",
@@ -364,6 +368,8 @@ function isTestHarnessFile(path: string): boolean {
 /** Max bytes content-hashed per file (decision is per-file size only, so the fingerprint format for an unchanged file can never flip between snapshots, F-35). Capture for restore is separately bounded per file/total. */
 const SNAPSHOT_MAX_FILE_BYTES = 16 * 1024 * 1024;
 const SNAPSHOT_MAX_CAPTURE_FILE_BYTES = SNAPSHOT_MAX_FILE_BYTES;
+/** F-51: aggregate in-memory capture bound per snapshot (beyond this, capture spills to disk or is omitted, never another full Buffer). */
+const SNAPSHOT_MAX_CAPTURE_TOTAL_BYTES = 64 * 1024 * 1024;
 
 const SNAPSHOT_MAX_ENTRIES = 200_000;
 const SNAPSHOT_MAX_DEPTH = 64;
@@ -380,6 +386,33 @@ const spoolDirPins = new Map<string, number>();
 // F-46: cwds where a run left unrestored (e.g. truncated beyond-frontier)
 // paths in place; later runs in the same cwd must never re-baseline them.
 const unrestoredTrexCwds = new Set<string>();
+/** F-50: persistent quarantine marker in the checkout, so a later process never re-baselines unrestored (e.g. truncated seen-but-unfingerprinted) edits as pristine. */
+const TREX_QUARANTINE_MARKER = ".trex-loop-quarantine.json";
+function writeTrexQuarantineMarker(cwd: string): void {
+	try {
+		const abs = join(cwd, TREX_QUARANTINE_MARKER);
+		try {
+			if (!lstatSync(abs).isFile()) rmSync(abs, { force: true });
+		} catch {
+			/* absent */
+		}
+		writeFileNoFollow(
+			abs,
+			Buffer.from(
+				`${JSON.stringify({ reason: "UNRESTORED paths left in shared cwd; refusing to re-baseline", paths: [], at: new Date().toISOString() })}\n`,
+			),
+		);
+	} catch {
+		/* best-effort; in-memory set still quarantines this process */
+	}
+}
+function trexQuarantineMarkerExists(cwd: string): boolean {
+	try {
+		return lstatSync(join(cwd, TREX_QUARANTINE_MARKER)).isFile();
+	} catch {
+		return false;
+	}
+}
 function pinSpoolDir(dir: string): void {
 	spoolDirPins.set(dir, (spoolDirPins.get(dir) ?? 0) + 1);
 }
@@ -398,12 +431,12 @@ class SnapshotAborted extends Error {
 /** F-52/F-45: name-only enumeration for truncated audits; symlinked dirs
  * (incl. outside-root) are descended with an ancestor-real cycle guard,
  * since Dirent.isDirectory() is false for links and would miss them. */
-function enumeratePaths(root: string, maxEntries = SNAPSHOT_MAX_ENTRIES, maxDepth = SNAPSHOT_MAX_DEPTH): string[] {
+function enumeratePaths(root: string, maxEntries = SNAPSHOT_MAX_ENTRIES, maxDepth = SNAPSHOT_MAX_DEPTH, signal?: AbortSignal, deadlineMs?: number): string[] {
 	const out: string[] = [];
-	const deadline = Date.now() + SNAPSHOT_DEADLINE_MS;
+	const deadline = deadlineMs ?? Date.now() + SNAPSHOT_DEADLINE_MS;
 	const walkRel = (rel: string, depth = 0, ancestors: readonly string[] = []): void => {
 		if (depth > maxDepth || out.length > maxEntries) return;
-		if (Date.now() > deadline) return;
+		if (signal?.aborted || Date.now() > deadline) return;
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(rel ? join(root, rel) : root, { withFileTypes: true });
@@ -411,7 +444,7 @@ function enumeratePaths(root: string, maxEntries = SNAPSHOT_MAX_ENTRIES, maxDept
 			return;
 		}
 		for (const e of entries) {
-			if (out.length > maxEntries || Date.now() > deadline) return;
+			if (out.length > maxEntries || signal?.aborted || Date.now() > deadline) return;
 			const p = rel ? `${rel}/${e.name}` : e.name;
 			out.push(p);
 			const abs = join(root, p);
@@ -1130,6 +1163,7 @@ function snapshotTree(
 	let truncated = false;
 	let seen = 0;
 	let totalBytes = 0;
+	let capturedBytes = 0;
 	const deadline = Date.now() + SNAPSHOT_DEADLINE_MS;
 	const seenPaths = new Set<string>();
 	// F-51: real targets of symlinked dirs already walked this snapshot.
@@ -1153,6 +1187,8 @@ function snapshotTree(
 		try {
 			entries = readdirSync(rel ? join(root, rel) : root, { withFileTypes: true });
 		} catch {
+			// F-45: an unreadable directory must fail closed (truncated), never silently vanish from fingerprints/seenPaths.
+			truncated = true;
 			return;
 		}
 		for (const entry of entries) {
@@ -1267,7 +1303,17 @@ function snapshotTree(
 											// suffix must not include the hash, or a
 											// capture-on/capture-off snapshot pair for
 											// an untouched link would never match.
-											contents.set(path, Buffer.concat(chunks, total));
+											// F-51: respect the aggregate in-memory bound (and never retain heavy-dir bytes in RAM).
+											if (
+												path !== "node_modules" &&
+												!path.startsWith("node_modules/") &&
+												path !== ".git" &&
+												!path.startsWith(".git/") &&
+												capturedBytes + total <= SNAPSHOT_MAX_CAPTURE_TOTAL_BYTES
+											) {
+												contents.set(path, Buffer.concat(chunks, total));
+												capturedBytes += total;
+											}
 										}
 									}
 								}
@@ -1303,15 +1349,22 @@ function snapshotTree(
 						return;
 					}
 					const capture = opts.captureContents === true;
-					const { fp, content } = fingerprintFile(
-						abs,
-						stat,
-						capture && stat.size <= SNAPSHOT_MAX_CAPTURE_FILE_BYTES,
-						shouldAbortCheck,
-					);
+					// F-51: node_modules/.git bytes spill to disk (never RAM); in-memory capture stops at the aggregate bound.
+					const heavyDir =
+						path === "node_modules" ||
+						path.startsWith("node_modules/") ||
+						path === ".git" ||
+						path.startsWith(".git/");
+					const captureInMemory =
+						capture &&
+						!heavyDir &&
+						stat.size <= SNAPSHOT_MAX_CAPTURE_FILE_BYTES &&
+						capturedBytes + stat.size <= SNAPSHOT_MAX_CAPTURE_TOTAL_BYTES;
+					const { fp, content } = fingerprintFile(abs, stat, captureInMemory, shouldAbortCheck);
 					fingerprints.set(path, fp);
 					if (content !== undefined) {
 						contents.set(path, content);
+						capturedBytes += content.byteLength;
 					} else if (capture) {
 						// F-33/F-48: reuse a spool copy only under a content-hash
 						// fingerprint key -- a stat-only key reuses stale bytes
@@ -1393,9 +1446,10 @@ function snapshotTree(
 	// F-52: a truncated walk still records every current path name (cheap,
 	// no hashing) so restore can delete beyond-frontier creations while
 	// sparing pre-existing paths it merely never fingerprinted.
-	if (truncated) {
+	if (truncated && !opts.signal?.aborted) {
 		try {
-			for (const p of enumeratePaths(root, 1_000_000, 256)) seenPaths.add(p);
+			// F-51: honour caller abort and the original snapshot deadline (no fresh 30s enumeration after abort).
+			for (const p of enumeratePaths(root, 1_000_000, 256, opts.signal, deadline)) seenPaths.add(p);
 		} catch {
 			/* best-effort */
 		}
@@ -1528,6 +1582,12 @@ const FORBIDDEN_FIXER_BASENAMES = new Set([
 	"build.bazel",
 	"sconstruct",
 	"wscript",
+	// F-46: task/make entrypoints execute in CI/build.
+	"taskfile.yml",
+	"taskfile.yaml",
+	"rakefile",
+	"gnumakefile",
+	"makefile",
 ]);
 
 /** Files a fixer must never edit (F-31): test-harness files (isTestHarnessFile), anything under node_modules/ or .git/ (including .git/hooks and .git/config), lockfiles, and credential-shaped files. A patch touching these is refused and restored, never trusted via a clean recheck. */
@@ -1536,6 +1596,14 @@ function isForbiddenFixerFile(path: string): boolean {
 	const segments = normalized.split("/").filter((segment) => segment.length > 0);
 	const base = segments[segments.length - 1] ?? normalized;
 	if (segments.includes("node_modules") || segments.includes(".git")) return true;
+	// F-46: Taskfile/Rakefile/GNUmakefile execute as build/CI tasks.
+	if (/^(?:taskfile(?:\..*)?|rakefile|gnumakefile|makefile)$/i.test(base)) return true;
+	// F-46: extensionless executables under tooling dirs (tools/run, bin/deploy-worker, scripts/ci-run) are CI wiring too.
+	if (
+		segments.some((s) => /^(?:tools?|bin|scripts?|ci|\.ci|docker|ops)$/i.test(s)) &&
+		!/\.[^/]+$/.test(base)
+	)
+		return true;
 	// Round-2 F-46: CI/deployment wiring a fixer must never rewrite -- a
 	// clean recheck must not finish RESOLVED with such an edit in place.
 	if (segments.includes(".github") && segments.includes("workflows")) return true;
@@ -1908,7 +1976,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	};
 
 	const finish = (outcome: TrexLoopOutcome, unresolved: readonly TrexError[]): TrexLoopArtefact => {
-		if (transitions.some((t) => t.detail?.includes("UNRESTORED"))) unrestoredTrexCwds.add(input.cwd);
+		if (transitions.some((t) => t.detail?.includes("UNRESTORED"))) {
+			unrestoredTrexCwds.add(input.cwd);
+			// F-50: persist the quarantine so a later process cannot re-baseline leftover edits.
+			writeTrexQuarantineMarker(input.cwd);
+		}
 		for (const s of runSnapshots) releaseSnapshot(s);
 		runSnapshots.length = 0;
 		// F-49: ENV_GAP is never scored -- on every path (initial or recheck),
@@ -1965,7 +2037,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	const check = resolution.check;
 	// F-46: a prior run left unrestored paths in this cwd; snapshotting now
 	// would fingerprint those edits as pristine baseline.
-	if (unrestoredTrexCwds.has(input.cwd)) {
+	if (unrestoredTrexCwds.has(input.cwd) || trexQuarantineMarkerExists(input.cwd)) {
 		const tamper = syntheticError(
 			"error: prior trex loop left unrestored paths in this checkout; refusing to re-baseline a polluted tree",
 			check.command,
@@ -2047,9 +2119,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// the caller records loopOutcome + trex-loop JSON from it.
 		const detail = error instanceof Error ? error.message : String(error);
 		// F-53: a failed/refused run may already have written artifacts.
+		let unrestoredCatch: string[] = [];
 		try {
 			const afterCatch = snap();
-			restorePaths(
+			unrestoredCatch = restorePaths(
 				input.cwd,
 				beforeInitial,
 				restoreSet(
@@ -2071,11 +2144,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			errorsById.set(refusalError.id, refusalError);
 			transition(
 				"UNRESOLVED",
-				`sandbox refused initial run: ${detail}; scored as unresolved, not NOT_RUNNABLE`,
+				`sandbox refused initial run: ${detail}; scored as unresolved, not NOT_RUNNABLE${unrestoredCatch.length ? `; UNRESTORED paths left in place: ${unrestoredCatch.join(", ")}` : ""}`,
 			);
 			return finish("UNRESOLVED", [refusalError]);
 		}
-		transition("NOT_RUNNABLE", `runner failed: ${detail}`);
+		transition(
+			"NOT_RUNNABLE",
+			`runner failed: ${detail}${unrestoredCatch.length ? `; UNRESTORED paths left in place: ${unrestoredCatch.join(", ")}` : ""}`,
+		);
 		return finish("NOT_RUNNABLE", []);
 	}
 	const afterInitialEarly = snap();
@@ -2161,7 +2237,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		input.signal?.aborted ||
 		(classified.kind === "errors" && classified.result.aborted === true)
 	) {
-		restorePaths(
+		const unrestoredAbort = restorePaths(
 			input.cwd,
 			beforeInitial,
 			restoreSet(beforeInitial, initialChanged, initialTruncated),
@@ -2171,7 +2247,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		}
 		transition(
 			"UNRESOLVED",
-			"aborted via AbortSignal during the initial run; refusing to trust its result",
+			`aborted via AbortSignal during the initial run; refusing to trust its result${unrestoredAbort.length ? `; UNRESTORED paths left in place: ${unrestoredAbort.join(", ")}` : ""}`,
 		);
 		return finish("UNRESOLVED", classified.kind === "errors" ? classified.errors : []);
 	}
@@ -2468,9 +2544,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// errors were found finishes UNRESOLVED with them retained.
 			const detail = error instanceof Error ? error.message : String(error);
 			// F-53: restore any writes the failed recheck attempt made.
+			let unrestoredRecheckCatch: string[] = [];
 			try {
 				const afterCatch = snap();
-				restorePaths(
+				unrestoredRecheckCatch = restorePaths(
 					input.cwd,
 					afterFixerSnapshot,
 					restoreSet(
@@ -2484,9 +2561,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			}
 			transition(
 				"UNRESOLVED",
-				error instanceof SandboxRefusal
+				(error instanceof SandboxRefusal
 					? `recheck refused: ${detail}; prior errors remain unresolved`
-					: `recheck runner failed: ${detail}; prior errors remain unresolved`,
+					: `recheck runner failed: ${detail}; prior errors remain unresolved`) +
+					(unrestoredRecheckCatch.length
+						? `; UNRESTORED paths left in place: ${unrestoredRecheckCatch.join(", ")}`
+						: ""),
 			);
 			return finish("UNRESOLVED", current.errors);
 		}
@@ -2571,14 +2651,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		}
 		// F-28: abort during recheck must not be trusted.
 		if (input.signal?.aborted || (recheck.kind === "errors" && recheck.result.aborted === true)) {
-			restorePaths(
+			const unrestoredRecheckAbort = restorePaths(
 				input.cwd,
 				afterFixerSnapshot,
 				restoreSet(afterFixerSnapshot, recheckChanged, recheckTruncated),
 			);
 			transition(
 				"UNRESOLVED",
-				"aborted via AbortSignal during the recheck; refusing to trust its result",
+				`aborted via AbortSignal during the recheck; refusing to trust its result${unrestoredRecheckAbort.length ? `; UNRESTORED paths left in place: ${unrestoredRecheckAbort.join(", ")}` : ""}`,
 			);
 			return finish("UNRESOLVED", current.errors);
 		}

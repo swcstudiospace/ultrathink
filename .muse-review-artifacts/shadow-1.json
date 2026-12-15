@@ -1,19 +1,19 @@
 {
-  "briefHash": "e2a03a72be1e8e9c76165198056b0513497fa29f5a038f1b42260e070cc63071",
+  "briefHash": "4cc7128c168c3b0e6a540baf2d5e77da845dbaf017b113f0b5a544877ba60af1",
   "verdict": {
-    "briefHash": "e2a03a72be1e8e9c76165198056b0513497fa29f5a038f1b42260e070cc63071",
+    "briefHash": "4cc7128c168c3b0e6a540baf2d5e77da845dbaf017b113f0b5a544877ba60af1",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "fa81c60d045481ba4ecebeb5b0abf74cb1b635d9",
+    "headSha": "bbd6291a7761cdeedf4b538183f65a648ed7013b",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 7,
-      "openMinors": 2,
+      "openMajors": 6,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "fa81c60d045481ba4ecebeb5b0abf74cb1b635d9",
+        "headSha": "bbd6291a7761cdeedf4b538183f65a648ed7013b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security (ci-suites.ts redactArtefact/isSplitLeak): every split check is order-sensitive plain-text only (singleStringSplitLeak, splitAcrossStrings, crossesBoundary, overlapMerged, joined/concatenated",
-        "body": "Security (ci-suites.ts redactArtefact/isSplitLeak): every split check is order-sensitive plain-text only (singleStringSplitLeak, splitAcrossStrings, crossesBoundary, overlapMerged, joined/concatenated). Reversing fragment order across fixerResults changedFiles entries (one secret char per entry with filler, author reverses) or publishing the secret reversed/hex/base64 in a summary evades all of them, so writeArtifact still publishes trex-loop-<round>.json instead of failing closed.",
+        "title": "Security: ci-suites.ts redactArtefact/isSplitLeak only matches the raw secret and order-preserving plain-text splits (crossesBoundary/splitAcrossStrings/singleStringSplitLeak/joined); a fixer can publ",
+        "body": "Security: ci-suites.ts redactArtefact/isSplitLeak only matches the raw secret and order-preserving plain-text splits (crossesBoundary/splitAcrossStrings/singleStringSplitLeak/joined); a fixer can publish the secret base64/hex-encoded, reversed, or with fragments reordered in fixerResults summary/changedFiles and writeArtifact still publishes trex-loop-<round>.json.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "fa81c60d045481ba4ecebeb5b0abf74cb1b635d9",
+        "headSha": "bbd6291a7761cdeedf4b538183f65a648ed7013b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security (loop.ts isForbiddenFixerFile/isTestHarnessFile): concrete predicate misses pass both reported and diff audits and can finish RESOLVED - root build.sh (no ci/scripts segment, not a workflow/c",
-        "body": "Security (loop.ts isForbiddenFixerFile/isTestHarnessFile): concrete predicate misses pass both reported and diff audits and can finish RESOLVED - root build.sh (no ci/scripts segment, not a workflow/ci/install/release/publish prefix, not a harness file), extensionless executables under tools/, bin/ or scripts/ (the tools/bin and scripts rules require a listed extension), and GNUmakefile (HARNESS_BASENAMES contains only the capitalised spelling but both lookups use the lowercased basename). A fixer edit to an existing CI-invoked build.sh, extensionless tools script, or GNUmakefile therefore survives the recheck audit in the working tree.",
+        "title": "Security: loop.ts isForbiddenFixerFile/isTestHarnessFile miss concrete executable wiring: GNUmakefile (the set contains 'GNUmakefile' but both lookups use the lowercased basename), extensionless scrip",
+        "body": "Security: loop.ts isForbiddenFixerFile/isTestHarnessFile miss concrete executable wiring: GNUmakefile (the set contains 'GNUmakefile' but both lookups use the lowercased basename), extensionless scripts under tools/bin/scripts/docker (those rules require a listed extension), and Taskfile/Rakefile names; such fixer edits pass both reported and diff audits and can finish RESOLVED.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "fa81c60d045481ba4ecebeb5b0abf74cb1b635d9",
+        "headSha": "bbd6291a7761cdeedf4b538183f65a648ed7013b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness/security (loop.ts snapshotTree): the walk catches readdirSync errors and returns silently without setting truncated - a subdir chmodded 0000 by the fixer hides creations under it from chan",
-        "body": "Correctness/security (loop.ts snapshotTree): the walk catches readdirSync errors and returns silently without setting truncated - a subdir chmodded 0000 by the fixer hides creations under it from changedSince (the created path is in neither snapshot, and seenPaths misses it too). The fixer audit then evaluates only the parent dir (e.g. src, not forbidden) instead of the hidden creation (e.g. src/__mocks__/x.ts or src/setupFiles.ts), and a dir-mode restore/re-baseline fingerprints the hidden file as baseline. Unreadable dirs (non-ENOENT) must fail closed like discoverShadowPaths does.",
+        "title": "Correctness/security: loop.ts snapshotTree catches readdirSync errors and returns without setting truncated; a subdir chmodded 0000 hides creations beneath it from fingerprints and seenPaths, the audi",
+        "body": "Correctness/security: loop.ts snapshotTree catches readdirSync errors and returns without setting truncated; a subdir chmodded 0000 hides creations beneath it from fingerprints and seenPaths, the audit only sees the parent dir, and a later snapshot can re-baseline the hidden file (contrast sandbox.ts discoverShadowPaths, which fails closed on unreadable dirs).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "fa81c60d045481ba4ecebeb5b0abf74cb1b635d9",
+        "headSha": "bbd6291a7761cdeedf4b538183f65a648ed7013b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness/security (loop.ts restorePaths callers): restorePaths verifies deletions and returns unrestored paths, but the allowed-write callers discard the return and immediately re-baseline or finis",
-        "body": "Correctness/security (loop.ts restorePaths callers): restorePaths verifies deletions and returns unrestored paths, but the allowed-write callers discard the return and immediately re-baseline or finish - allowedInitialWritesNow on clean/env-gap, allowedInitialWrites before the fixer snapshot, fixerArtifactWrites immediately before afterFixerSnapshot = snap(), and allowedRecheckWrites before RESOLVED. When deletion/write still fails (stillExists/unrestored), the planted file is fingerprinted by the next snap() as pristine baseline, or remains on a RESOLVED finish, instead of quarantining the run.",
+        "title": "Correctness/security: several loop.ts restorePaths callers discard the returned unrestored list (initial-abort, recheck-abort and runner/recheck catch restores) and their transitions omit UNRESTORED, ",
+        "body": "Correctness/security: several loop.ts restorePaths callers discard the returned unrestored list (initial-abort, recheck-abort and runner/recheck catch restores) and their transitions omit UNRESTORED, so finish() never adds the cwd to unrestoredTrexCwds; leftover tampered files can be fingerprinted as pristine baseline by the next run in the same cwd.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "fa81c60d045481ba4ecebeb5b0abf74cb1b635d9",
+        "headSha": "bbd6291a7761cdeedf4b538183f65a648ed7013b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security (loop.ts restoreSet/restorePaths/changedSince on harmless-looking truncated snapshots): restoration adds every before.seenPaths path, but restorePaths merely reports seen-but-unfingerprinted ",
-        "body": "Security (loop.ts restoreSet/restorePaths/changedSince on harmless-looking truncated snapshots): restoration adds every before.seenPaths path, but restorePaths merely reports seen-but-unfingerprinted paths unrestored and leaves their edits/deletions in place (no captured bytes). That run fails closed UNRESOLVED, yet there is no cross-run quarantine for unrestored tamper (the ci-suites registry covers only abandoned trexLoop promises), so a later runTrexLoop in the same shared cwd fingerprints the leftover edit as original baseline once the walk frontier reaches it, and changedSince/diff audits no longer see it.",
+        "title": "Correctness/security: ci-suites.ts runRound gates the shadow TREX skip on seams.trexLoop (trexLoopQuarantined && seams.trexLoop) and seeds quarantine only from ci-suites.ts own unrestoredTrexCwds, not",
+        "body": "Correctness/security: ci-suites.ts runRound gates the shadow TREX skip on seams.trexLoop (trexLoopQuarantined && seams.trexLoop) and seeds quarantine only from ci-suites.ts own unrestoredTrexCwds, not loop.ts; a quarantined cwd in a session without the seam, or after a timed-out loop's late artefact is discarded, still runs runRepro in the shared cwd while an abandoned loop may be live, suppressing only the trex-*.json write.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "fa81c60d045481ba4ecebeb5b0abf74cb1b635d9",
+        "headSha": "bbd6291a7761cdeedf4b538183f65a648ed7013b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness/DoS (loop.ts snapshotTree/fingerprintFile capture): capture snapshots retain a full Buffer in contents for every regular file up to 16MiB with no aggregate in-memory bound (spooling only a",
-        "body": "Correctness/DoS (loop.ts snapshotTree/fingerprintFile capture): capture snapshots retain a full Buffer in contents for every regular file up to 16MiB with no aggregate in-memory bound (spooling only applies when no content was read, i.e. mostly >16MiB files), and beforeInitial/preFixer/afterFixer captures are held concurrently; the walk includes node_modules/.git and only stops at the 1GiB total-bytes truncation after accumulating the buffers. A large checkout can therefore consume GiB-scale RAM synchronously, and a truncated walk additionally runs a fresh-deadline enumeratePaths pass (up to 1M entries) that ignores the abort signal.",
+        "title": "Correctness/DoS: loop.ts capture snapshots retain a Buffer per file up to 16MiB with no aggregate bound before the 1GiB total-bytes truncation, holding beforeInitial/preFixer/afterFixer concurrently o",
+        "body": "Correctness/DoS: loop.ts capture snapshots retain a Buffer per file up to 16MiB with no aggregate bound before the 1GiB total-bytes truncation, holding beforeInitial/preFixer/afterFixer concurrently over a walk that includes node_modules/.git; a truncated walk then runs enumeratePaths with a fresh 30s deadline, 1M-entry/256-depth budget and no AbortSignal check, synchronously consuming GiB-scale memory/time.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +127,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "fa81c60d045481ba4ecebeb5b0abf74cb1b635d9",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness (ci-suites.ts runRound shadow TREX gate): the quarantined skip is conditioned on seams.trexLoop (trexLoopQuarantined && seams.trexLoop), so a quarantined fresh session whose seam is absent",
-        "body": "Correctness (ci-suites.ts runRound shadow TREX gate): the quarantined skip is conditioned on seams.trexLoop (trexLoopQuarantined && seams.trexLoop), so a quarantined fresh session whose seam is absent still runs runRepro in the shared cwd while an abandoned loop may be live - only the trex-*.json write is suppressed, while the raced trex status/evidence still reach the verdict.",
+        "headSha": "bbd6291a7761cdeedf4b538183f65a648ed7013b",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/loop.ts"
+        },
+        "title": "Execute-only directory hides a harness file from both fixer audits: snapshotTree silently skips unreadable directories without setting truncated, so a creation under an execute-only directory is in ne",
+        "body": "Execute-only directory hides a harness file from both fixer audits: snapshotTree silently skips unreadable directories without setting truncated, so a creation under an execute-only directory is in neither snapshot and the audit only evaluates the parent directory.\n\nChain: 1) A prompt-injected fixer creates src/setupFiles.ts (or src/__mocks__/x.ts), a file isTestHarnessFile would refuse if its path were audited. 2) The fixer chmods src/ to 0111 (execute-only): known paths under it still load, but readdirSync fails. 3) snapshotTree catches the readdirSync error and returns without setting truncated; seenPaths, fingerprints and changedSince therefore contain only the mode-changed parent `src`, which isForbiddenFixerFile passes. 4) The re-baselined after-fixer snapshot has the same blind spot, and the recheck loads src/setupFiles.ts by its configured path, masking the original errors. 5) The loop finishes RESOLVED with the harness/setup edit still in the working-tree patch the host merges, weakening the test suite.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: snapshotTree readdir-error path returns without truncated in loop.ts, combined with the path-only isForbiddenFixerFile/isTestHarnessFile audit and known-path test loading\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,16 +148,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "fa81c60d045481ba4ecebeb5b0abf74cb1b635d9",
+        "headSha": "bbd6291a7761cdeedf4b538183f65a648ed7013b",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/ci-suites.ts"
+          "path": "src/workflow/worktree-lock.ts"
         },
-        "title": "Encoded secret exfiltration through the published TREX artefact: redactArtefact only detects the raw secret, its JSON-escaped form, and raw-character split partitions, so a credential written only in ",
-        "body": "Encoded secret exfiltration through the published TREX artefact: redactArtefact only detects the raw secret, its JSON-escaped form, and raw-character split partitions, so a credential written only in encoded/normalized form into fixer-controlled artefact strings is published unchanged to the PR author.\n\nChain: 1) PR-planted instructions drive the unsandboxed host fixer, which fixer.ts warns can expose host-tool credentials if it reproduces outside the sandbox, to read a host credential. 2) The fixer writes no raw secret; it writes only encoded forms (base64, hex, reversed, fullwidth/decomposed Unicode, or codepoint lists) into FixerResult.summary/changedFiles, which loop.ts records verbatim in artefact.fixerResults. 3) redactArtefact (per-string redactSecrets, crossesBoundary, splitAcrossStrings, singleStringSplitLeak, joined/escaped checks in ci-suites.ts) matches only raw and raw-split forms, so no check fires and writeArtifact publishes trex-loop-<round>.json. 4) The PR author who planted the instruction decodes/normalizes the published fields and recovers the credential.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: verbatim fixerResults publication in loop.ts plus the host-fixer credential exposure warned in fixer.ts, combined with raw/split-only redaction and trex-loop writeArtifact publication in ci-suites.ts\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Synchronous multi-second snapshots starve the FSM lock heartbeat, allowing a rival owner and a second trex loop in the same checkout whose snapshots and restores race the first loop's audit window.",
+        "body": "Synchronous multi-second snapshots starve the FSM lock heartbeat, allowing a rival owner and a second trex loop in the same checkout whose snapshots and restores race the first loop's audit window.\n\nChain: 1) A PR forces snapshot truncation with a large tree, so snapshotTree runs synchronously to its 30s deadline per snapshot and several captures are taken per loop run; setInterval heartbeat callbacks cannot fire while the event loop is blocked in synchronous readdir/read/hash work. 2) The worktree guard goes stale and a rival session reclaims FSM ownership of the same worktree. 3) The rival starts its own loop in the shared cwd while the first loop is between its audit snapshot and finish/restore. 4) The two loops' snapshot/restore sequences interleave: one loop re-baselines a tree the other is mid-restore on, or restores over the other's audited state, so state that passed one loop's audit is changed by the other before RESOLVED is returned. 5) The host trusts the RESOLVED verdict and merges a tree neither loop actually audited end-to-end.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: snapshotTree synchronous walk with 30s deadline and multiple capture snapshots in loop.ts, combined with timer-based startWorktreeHeartbeat/stale reclaim in worktree-lock.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -165,16 +169,16 @@
         "id": "F-9",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "fa81c60d045481ba4ecebeb5b0abf74cb1b635d9",
+        "headSha": "bbd6291a7761cdeedf4b538183f65a648ed7013b",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/trex/loop/loop.ts"
+          "path": "src/ship/ci-suites.ts"
         },
-        "title": "Bare root build-script denylist gap combined with truncated-snapshot unrestored edits and shared-cwd re-baselining: a fixer edit to a root build.sh/Taskfile/Rakefile that existing CI invokes is neithe",
-        "body": "Bare root build-script denylist gap combined with truncated-snapshot unrestored edits and shared-cwd re-baselining: a fixer edit to a root build.sh/Taskfile/Rakefile that existing CI invokes is neither forbidden nor, after a truncated round, restored, and is then re-baselined as pristine so a later clean recheck finishes RESOLVED with the planted script in the trusted diff.\n\nChain: 1) PR content forces snapshot truncation (large/symlinked tree or deadline); the prompt-injected fixer edits root build.sh (likewise Taskfile.yml/Rakefile): isForbiddenFixerFile covers ci/scripts segments, tools/bin scripts, install/release/publish prefixes and dockerfile/compose shapes, but not a bare root build.sh with none of those segments or prefixes. 2) On the truncated snapshot the pre-existing beyond-frontier path is only in seenPaths; restorePaths reports it unrestored and leaves the edit in the shared cwd while the round fails closed to UNRESOLVED, so no audit attributes it. 3) The next loop run in the same cwd re-baselines the polluted file as the pristine fingerprint (frontier shifted once the PR update removes the filler); a legitimate fixer edit plus clean recheck finishes RESOLVED, with both reported and diff audits applying the same predicate and passing. 4) The host trusts the working-tree diff and merges; the existing CI workflow that invokes ./build.sh/task/rake executes the planted script with the job token/secrets.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: snapshotTree seenPaths enumeration and restorePaths unrestored handling on truncated snapshots in loop.ts, combined with the segment/prefix-only isForbiddenFixerFile build-script rules and successive shared-cwd loop runs re-baselining fingerprints\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A timed-out abandoned loop that later finishes with UNRESTORED paths loses its quarantine: ci-suites only records unrestored cwds from a timely artefact, the late artefact is discarded, settlement cle",
+        "body": "A timed-out abandoned loop that later finishes with UNRESTORED paths loses its quarantine: ci-suites only records unrestored cwds from a timely artefact, the late artefact is discarded, settlement clears the quarantine flag, and the in-memory registries do not survive a fresh process.\n\nChain: 1) A fixer plants an edit to a beyond-frontier file (e.g. root build.sh) on a truncated snapshot; restorePaths reports it UNRESTORED and leaves it in the shared cwd. 2) The trexLoop seam times out and is abandoned after grace; ci-suites discards the late artefact, so its unrestoredTrexCwds therefore never learns about the UNRESTORED edit (that check runs only on a timely loopArtefact). 3) On the next round the entry-wait sees the abandoned promise settled and unconditionally clears trexLoopQuarantined and deletes the cwd registry entry. 4) Shadow TREX (runRepro) is no longer skipped and runs in the polluted cwd, and in a fresh process both in-memory quarantine sets start empty, so the next trex loop fingerprints the planted edit as pristine baseline. 5) A clean recheck finishes RESOLVED and the host merges the planted script, which existing CI then executes with the job token.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: loop.ts finish() records unrestored cwds only via transition detail while ci-suites adds its set only from a timely loopArtefact and clears quarantine on settlement in the entry wait\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -192,7 +196,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.7"
+        "detail": "score 1 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -202,7 +206,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -217,7 +221,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -321,17 +325,17 @@
         }
       ]
     },
-    "synthesisAt": 1797365850866,
-    "signature": "ea90e9df546c2bd62d6f847feaf76a1a0fd8b0ec1abfcf6901f478205a455a93"
+    "synthesisAt": 1797366710854,
+    "signature": "f5756f5a022b8e8bba93d5eff847ac855b1eb0612b096a788c9a4ae900e9d4d7"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
-    "openMinors": 2,
+    "openMajors": 6,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -342,10 +346,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 2,
+    "openMajors": 10,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -374,25 +378,28 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/ci-suites.ts|security|Encoded secret exfiltration through the published TREX artefact: redactArtefact only detects the raw secret, its JSON-es",
-      "src/ship/trex/loop/loop.ts|security|Bare root build-script denylist gap combined with truncated-snapshot unrestored edits and shared-cwd re-baselining: a fi",
-      "|correctness|Correctness (ci-suites.ts runRound shadow TREX gate): the quarantined skip is conditioned on seams.trexLoop (trexLoopQua",
-      "|correctness|Correctness/DoS (loop.ts snapshotTree/fingerprintFile capture): capture snapshots retain a full Buffer in contents for e",
-      "|correctness|Correctness/security (loop.ts restorePaths callers): restorePaths verifies deletions and returns unrestored paths, but t",
-      "|correctness|Correctness/security (loop.ts snapshotTree): the walk catches readdirSync errors and returns silently without setting tr",
-      "|correctness|Security (ci-suites.ts redactArtefact/isSplitLeak): every split check is order-sensitive plain-text only (singleStringSp",
-      "|correctness|Security (loop.ts isForbiddenFixerFile/isTestHarnessFile): concrete predicate misses pass both reported and diff audits ",
-      "|correctness|Security (loop.ts restoreSet/restorePaths/changedSince on harmless-looking truncated snapshots): restoration adds every "
+      "src/ship/ci-suites.ts|security|A timed-out abandoned loop that later finishes with UNRESTORED paths loses its quarantine: ci-suites only records unrest",
+      "src/ship/trex/loop/loop.ts|security|Execute-only directory hides a harness file from both fixer audits: snapshotTree silently skips unreadable directories w",
+      "src/workflow/worktree-lock.ts|security|Synchronous multi-second snapshots starve the FSM lock heartbeat, allowing a rival owner and a second trex loop in the s",
+      "|correctness|Correctness/DoS: loop.ts capture snapshots retain a Buffer per file up to 16MiB with no aggregate bound before the 1GiB ",
+      "|correctness|Correctness/security: ci-suites.ts runRound gates the shadow TREX skip on seams.trexLoop (trexLoopQuarantined && seams.t",
+      "|correctness|Correctness/security: loop.ts snapshotTree catches readdirSync errors and returns without setting truncated; a subdir ch",
+      "|correctness|Correctness/security: several loop.ts restorePaths callers discard the returned unrestored list (initial-abort, recheck-",
+      "|correctness|Security: ci-suites.ts redactArtefact/isSplitLeak only matches the raw secret and order-preserving plain-text splits (cr",
+      "|correctness|Security: loop.ts isForbiddenFixerFile/isTestHarnessFile miss concrete executable wiring: GNUmakefile (the set contains "
     ],
     "incumbentOnly": [
-      "src/ship/ci-suites.ts|security|Abandoned-loop entry-wait timeout lets later rounds proceed in the shared cwd, and the following non-quarantined round r",
-      "src/ship/ci-suites.ts|security|Ordered split-secret detection plus the singleStringSplitLeak r=0 drop bug let a fixer publish a host credential encoded",
-      "src/ship/trex/loop/loop.ts|correctness|Allowed-write restores discard the unrestored array returned by restorePaths and immediately re-baseline: initial allowe",
-      "src/ship/trex/loop/loop.ts|correctness|snapshotTree captures symlinked-file contents with a plain openSync (no O_NOATIME, unlike fingerprintFile) after computi",
-      "src/ship/trex/loop/loop.ts|security|Ignored restorePaths unrestored results before explicit re-baselining let a fixer/sandbox-planted masking file under a r",
-      "src/ship/trex/loop/loop.ts|security|On truncated snapshots, beyond-frontier paths exist only as seenPaths names with no fingerprints or captured contents: c",
-      "src/ship/trex/loop/loop.ts|security|Truncated snapshot frontier, forbidden-fixer-file denylist gaps, and shared-cwd re-baselining combine to let a prompt-in",
-      "src/ship/trex/loop/loop.ts|security|isForbiddenFixerFile gates executable CI wiring by segment or verb, so a root build.sh (likewise docker/entrypoint.sh an"
+      "src/ship/ci-suites.ts|correctness|The shadow TREX quarantine skip is conditioned on seams.trexLoop (trexLoopQuarantined && seams.trexLoop). A fresh quaran",
+      "src/ship/ci-suites.ts|security|Encoded host-credential exfiltration through the published TREX artefact: the host fixer can be steered by PR content to",
+      "src/ship/ci-suites.ts|security|redactArtefact detects only raw, JSON-escaped and traversal-order raw-character split forms: splitAcrossStrings matches ",
+      "src/ship/trex/loop/loop.ts|correctness|Several restorePaths callers discard the returned unrestored array and transition without any UNRESTORED detail: the ini",
+      "src/ship/trex/loop/loop.ts|runtime|Capture snapshots retain a full Buffer in contents for every regular file up to 16MiB with no aggregate in-memory bound ",
+      "src/ship/trex/loop/loop.ts|security|A fixer-created harness file hidden under a chmod 0000 directory is invisible to snapshotTree, so the audit sees only th",
+      "src/ship/trex/loop/loop.ts|security|Abort/failure paths discard restorePaths unrestored results, so no UNRESTORED marker reaches finish() or ci-suites quara",
+      "src/ship/trex/loop/loop.ts|security|On truncated snapshots restoreSet adds every before.seenPaths path, but restorePaths only reports seen-but-unfingerprint",
+      "src/ship/trex/loop/loop.ts|security|Truncated-snapshot unrestored edit to a bare root build script survives across runs in the shared cwd and is re-baseline",
+      "src/ship/trex/loop/loop.ts|security|isForbiddenFixerFile still misses concrete executable CI wiring: the tools/bin and scripts rules require a listed script",
+      "src/ship/trex/loop/loop.ts|security|snapshotTree walk() catches readdirSync errors with a bare return and never sets truncated. A fixer that makes a subdire"
     ]
   },
   "perLens": [
@@ -405,7 +412,7 @@
     },
     {
       "lens": "ember",
-      "raised": 7,
+      "raised": 6,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -419,7 +426,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -433,7 +440,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-fa81c60d0454",
+    "runId": "ci-swcstudiospace/ultrathink-507-bbd6291a7761",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
