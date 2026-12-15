@@ -358,7 +358,9 @@ function isTestHarnessFile(path: string): boolean {
 			word === "testutil" ||
 			word === "testsetup" ||
 			word === "setuptest" ||
-			word === "setuptests",
+			word === "setuptests" ||
+			word.startsWith("helper") ||
+			word.startsWith("support"),
 	);
 }
 /** Max bytes content-hashed per file (decision is per-file size only, so the fingerprint format for an unchanged file can never flip between snapshots, F-35). Capture for restore is separately bounded per file/total. */
@@ -836,6 +838,11 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 			return false;
 		}
 	};
+	const throughBaselineLink = (abs: string): boolean =>
+		ancestorsOf(abs).some((a) => {
+			const rel = a.slice(rootTrim.length + 1);
+			return before.fingerprints.get(rel)?.startsWith("link:");
+		});
 	const ensureRealParents = (abs: string): void => {
 		for (const ancestor of ancestorsOf(abs)) {
 			let stat: Stats;
@@ -872,7 +879,13 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 		const abs = join(root, path);
 		try {
 			if (fp.startsWith("d:")) {
-				ensureRealParents(abs);
+				const throughLink = throughBaselineLink(abs);
+				if (!throughLink) ensureRealParents(abs);
+				if (throughLink && !resolveContained(abs)) {
+					unrestored.push(path);
+					fingerprintCache.delete(abs);
+					continue;
+				}
 				try {
 					if (!lstatSync(abs).isDirectory()) removePathNoFollow(abs);
 				} catch {
@@ -885,7 +898,13 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 					/* best-effort */
 				}
 			} else if (fp.startsWith("link:")) {
-				ensureRealParents(abs);
+				const throughLink = throughBaselineLink(abs);
+				if (!throughLink) ensureRealParents(abs);
+				if (throughLink && !resolveContained(abs)) {
+					unrestored.push(path);
+					fingerprintCache.delete(abs);
+					continue;
+				}
 				removePathNoFollow(abs);
 				const rest = fp.slice(5);
 				// F-49: the `:t:` suffix is appended last; parse it anchored
@@ -1592,6 +1611,13 @@ function classify(
 			),
 		);
 	}
+	// F-49: dedupe by stable ID (first occurrence wins) so PR-controlled
+	// output repeating a synthetic line cannot double-count.
+	const dedupedErrors = errors.filter(
+		(error, index) => errors.findIndex((other) => other.id === error.id) === index,
+	);
+	errors.length = 0;
+	errors.push(...dedupedErrors);
 	return { kind: "errors", result, excerpt, errors };
 }
 

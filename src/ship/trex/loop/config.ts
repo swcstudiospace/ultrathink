@@ -217,7 +217,9 @@ export function dangerousInterpreterFlag(
 					? new Set(["-I", "-r"])
 					: name === "perl"
 						? new Set(["-I", "-M", "-m"])
-						: new Set<string>();
+						: name === "php"
+							? new Set(["-d", "-c"])
+							: new Set<string>();
 	const bunSubcommands = new Set(["run", "test", "x", "dlx", "build", "install", "add"]);
 	let prevWasValueFlag = false;
 	for (const arg of args) {
@@ -238,10 +240,12 @@ export function dangerousInterpreterFlag(
 		// not a boolean short, so the later `e` is not -e).
 		const booleanShorts: ReadonlySet<string> =
 			name === "python"
-				? new Set("bBEsIqSuvx".split(""))
+				? new Set("bBEsIqSuvxiOd".split(""))
 				: name === "perl"
-					? new Set("wWaAcCdDEfiklmnPSstTxXU".split(""))
-					: new Set<string>();
+					? new Set("wWaAcCdDEfiklmnPpPSstTxXU".split(""))
+					: name === "ruby"
+						? new Set("acdnpsuvwxyl".split(""))
+						: new Set<string>();
 		if (/^-[A-Za-z]{2,}$/.test(arg)) {
 			const prev: string[] = [];
 			for (const ch of arg.slice(1)) {
@@ -373,7 +377,9 @@ export type RuntimeCheckResolution =
 	| { state: "not-runnable"; reason: string };
 
 export function resolveRuntimeCheck(config: TrexLoopConfig, repo: string): RuntimeCheckResolution {
-	const check = config.repos[repo];
+	const check = Object.prototype.hasOwnProperty.call(config.repos, repo)
+		? config.repos[repo]
+		: undefined;
 	if (!check) {
 		return {
 			state: "not-runnable",

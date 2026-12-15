@@ -72,7 +72,8 @@ function errorLines(output: string): string[] {
 		.split(/\r?\n/)
 		.map((line) => line.trim())
 		.filter(
-			(line) => line.length > 0 && /(^|\b)(error|fail(ed|ure)?|exception|panic|assert)/i.test(line),
+			(line) =>
+				line.length > 0 && /(^|\b)(error|fail(ed|ure)?|exception|panic|assert)\b/i.test(line),
 		);
 }
 
