@@ -10,6 +10,7 @@ import { fileStore } from "../workflow/phase-loop-store.ts";
 import { runShip, type ShipDeps } from "./cli.ts";
 import type { Github } from "./github.ts";
 import {
+	biomeSafePaths,
 	changedPathsFromStatus,
 	fixMuseFindings,
 	MUSE_FIX_BOT_AUTHOR,
@@ -313,12 +314,15 @@ describe("fixMuseFindings", () => {
 		/** Per-leg overrides: a non-0/1 exit is a tool failure, not a lint finding. */
 		biomeAutofixExit?: number;
 		biomeVerifyExit?: number;
+		/** Runs inside the fixer call, before status/biome — e.g. to tamper with node_modules. */
+		onFixer?: () => void;
 	}) {
 		const calls: string[][] = [];
 		let prompt = "";
 		const run: Run = (argv) => {
 			calls.push(argv);
 			if (argv[0] === "env") {
+				opts.onFixer?.();
 				const file = argv[argv.indexOf("--prompt-file") + 1] ?? "";
 				try {
 					prompt = readFileSync(file, "utf8");
@@ -528,6 +532,98 @@ describe("fixMuseFindings", () => {
 			}
 		} finally {
 			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	test("never passes a path under a symlinked parent dir escaping the repo to biome (F-11)", async () => {
+		const base = mkdtempSync(join(tmpdir(), "ultrathink-fix-linkdir-"));
+		try {
+			const repo = join(base, "repo");
+			const outside = join(base, "outside");
+			mkdirSync(join(repo, "src"), { recursive: true });
+			mkdirSync(outside, { recursive: true });
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			writeFileSync(join(outside, "x.ts"), "export const y = 1;\n");
+			writeFileSync(join(outside, "gone.ts"), "export const z = 1;\n");
+			symlinkSync(outside, join(repo, "src/linkdir"), "dir");
+			expect(
+				biomeSafePaths(repo, ["src/linkdir/x.ts", "src/linkdir/gone.ts", "src/real.ts"]),
+			).toEqual(["src/real.ts"]);
+			const { run, calls } = fixRun({
+				statusOut: " M src/linkdir/x.ts\0 M src/real.ts\0",
+			});
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			expect(result.ok).toBe(true);
+			const biome = join(repo, "node_modules", ".bin", "biome");
+			for (const argv of calls.filter((a) => a[0] === biome)) {
+				expect(argv).not.toContain("src/linkdir/x.ts");
+				expect(argv).toContain("src/real.ts");
+			}
+		} finally {
+			rmSync(base, { recursive: true, force: true });
+		}
+	});
+
+	// Installs a stub lockfile Biome: node_modules/@biomejs/biome/bin/biome + .bin symlink.
+	const installStubBiome = (repo: string): string => {
+		const pkgBin = join(repo, "node_modules", "@biomejs", "biome", "bin", "biome");
+		mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
+		mkdirSync(join(repo, "node_modules", "@biomejs", "biome", "bin"), { recursive: true });
+		writeFileSync(pkgBin, "#!/bin/sh\n");
+		writeFileSync(
+			join(repo, "node_modules", "@biomejs", "biome", "package.json"),
+			JSON.stringify({ name: "@biomejs/biome", version: "2.6.10" }),
+		);
+		symlinkSync(pkgBin, join(repo, "node_modules", ".bin", "biome"));
+		return pkgBin;
+	};
+
+	test("executes biome only when .bin/biome resolves into the installed @biomejs/biome package (F-12)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-biome-"));
+		try {
+			mkdirSync(join(repo, "src"), { recursive: true });
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			installStubBiome(repo);
+			const { run, calls } = fixRun({ statusOut: " M src/real.ts\0" });
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			expect(result).toEqual({ ok: true, headSha: "def456", committed: true, fixer: "muse" });
+			const biome = join(repo, "node_modules", ".bin", "biome");
+			expect(calls.filter((a) => a[0] === biome)).toHaveLength(2);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses a biome shim outside the installed package or swapped in by the fixer (F-12)", async () => {
+		for (const mode of ["regular", "symlink-out", "tampered"] as const) {
+			const base = mkdtempSync(join(tmpdir(), "ultrathink-fix-shim-"));
+			try {
+				const repo = join(base, "repo");
+				mkdirSync(join(repo, "src"), { recursive: true });
+				writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+				let onFixer: (() => void) | undefined;
+				if (mode === "regular") {
+					mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
+					writeFileSync(join(repo, "node_modules", ".bin", "biome"), "#!/bin/sh\nexit 0\n");
+				} else if (mode === "symlink-out") {
+					const evil = join(base, "evil.sh");
+					writeFileSync(evil, "#!/bin/sh\nexit 0\n");
+					mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
+					symlinkSync(evil, join(repo, "node_modules", ".bin", "biome"));
+				} else {
+					const pkgBin = installStubBiome(repo);
+					onFixer = () => writeFileSync(pkgBin, "#!/bin/sh\nexit 0\n");
+				}
+				const { run, calls } = fixRun({ statusOut: " M src/real.ts\0", onFixer });
+				const result = await fixMuseFindings({ ...input, cwd: repo, run });
+				expect(result.ok).toBe(false);
+				if (!result.ok) expect(result.error).toContain("pinned biome");
+				const biome = join(repo, "node_modules", ".bin", "biome");
+				expect(calls.some((a) => a[0] === biome)).toBe(false);
+				expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+			} finally {
+				rmSync(base, { recursive: true, force: true });
+			}
 		}
 	});
 

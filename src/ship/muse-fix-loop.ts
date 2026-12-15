@@ -17,9 +17,18 @@
  * Every round records one ShipAttempt for the audit trail. Commits are authored
  * as github-actions[bot] unless the caller passes another identity.
  */
-import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+	lstatSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
@@ -192,13 +201,25 @@ function biomeToolFailed(exitCode: number): boolean {
  * far beyond the files actually changed), paths escaping `cwd` are dropped,
  * and symlinks / non-regular files are dropped so `biome check --write`
  * cannot write through a link to a target outside the repo (invisible to
- * the later `git add -A`, which stages only the link). A path that cannot
- * be `lstat`ed (e.g. under a mocked cwd in tests) is kept: Biome surfaces
- * the unmatched-path error itself. Callers additionally pass `--` before
- * the paths (defense in depth against option parsing).
+ * the later `git add -A`, which stages only the link). The leaf `lstat` is
+ * not enough: a symlinked *parent* directory inside the repo pointing
+ * outside passes it (the leaf stats the outside file), so whenever the
+ * path (or its nearest existing ancestor) can be `realpath`ed, the real
+ * path must stay inside the real `cwd`. A path that cannot be `lstat`ed
+ * (e.g. under a mocked cwd in tests, where `cwd` itself does not exist) is
+ * kept: Biome surfaces the unmatched-path error itself. Callers additionally
+ * pass `--` before the paths (defense in depth against option parsing).
  */
 export function biomeSafePaths(cwd: string, changed: string[]): string[] {
 	const root = resolve(cwd);
+	let rootReal: string | null = null;
+	try {
+		rootReal = realpathSync(root);
+	} catch {
+		rootReal = null;
+	}
+	const insideRoot = (real: string): boolean =>
+		rootReal !== null && (real === rootReal || real.startsWith(`${rootReal}${sep}`));
 	return changed.filter((path) => {
 		if (!path || path.startsWith("-") || path.endsWith("/")) return false;
 		const abs = resolve(root, path);
@@ -206,11 +227,120 @@ export function biomeSafePaths(cwd: string, changed: string[]): string[] {
 		try {
 			const stat = lstatSync(abs);
 			if (stat.isSymbolicLink() || !stat.isFile()) return false;
+			if (rootReal !== null) {
+				try {
+					if (!insideRoot(realpathSync(abs))) return false;
+				} catch {
+					return false;
+				}
+			}
 		} catch {
-			// Not stat-able here; keep and let Biome judge the path.
+			// Not stat-able (or a mocked cwd): realpath the nearest existing
+			// ancestor instead, so a symlinked parent escaping the repo still
+			// drops the path even when the leaf itself does not exist yet.
+			if (rootReal !== null) {
+				let ancestor = dirname(abs);
+				for (;;) {
+					try {
+						if (!insideRoot(realpathSync(ancestor))) return false;
+						break;
+					} catch {
+						if (ancestor === root || ancestor === dirname(ancestor)) break;
+						ancestor = dirname(ancestor);
+					}
+				}
+			}
 		}
 		return true;
 	});
+}
+
+/** Fingerprint of the pinned Biome entry point before the fixer runs. */
+interface BiomeFingerprint {
+	real: string;
+	hash: string;
+}
+
+/**
+ * Fingerprints `node_modules/.bin/biome` (realpath + content hash), or null
+ * when it cannot be read here (absent, e.g. a mocked cwd in tests).
+ */
+function biomeFingerprint(cwd: string): BiomeFingerprint | null {
+	try {
+		const real = realpathSync(join(cwd, "node_modules", ".bin", "biome"));
+		const hash = createHash("sha256").update(readFileSync(real)).digest("hex");
+		return { real, hash };
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Validates the Biome binary about to execute against the fingerprint taken
+ * before the (untrusted) fixer ran: `.bin/biome` is gitignored and invisible
+ * in the diff, so the fixer could replace it with a shim exiting 0 and
+ * fabricate a clean gate. It must resolve (realpath) to a regular file
+ * inside the lockfile-installed `@biomejs/biome` package, that package must
+ * identify itself by name, and neither the resolved target nor its content
+ * may have changed since the fingerprint. A binary that is simply absent
+ * (mocked cwd) keeps the plain path and lets the spawn fail as a tool
+ * failure; one that appeared, disappeared, moved, or changed is refused.
+ */
+function pinnedBiome(
+	cwd: string,
+	before: BiomeFingerprint | null,
+): { path: string } | { error: string } {
+	const bin = join(cwd, "node_modules", ".bin", "biome");
+	try {
+		lstatSync(bin);
+	} catch {
+		return before
+			? { error: "pinned biome disappeared during the fix round; fix commit refused" }
+			: { path: bin };
+	}
+	if (!before) {
+		return {
+			error:
+				"pinned biome appeared during the fix round (not lockfile-installed beforehand); fix commit refused",
+		};
+	}
+	let real: string;
+	let pkgReal: string;
+	try {
+		real = realpathSync(bin);
+		pkgReal = realpathSync(join(cwd, "node_modules", "@biomejs", "biome"));
+	} catch (error) {
+		return {
+			error: `pinned biome cannot be resolved to the @biomejs/biome package (${error instanceof Error ? error.message : String(error)}); fix commit refused`,
+		};
+	}
+	if (real !== pkgReal && !real.startsWith(`${pkgReal}${sep}`)) {
+		return {
+			error: `pinned biome resolves outside the @biomejs/biome package (${real}); fix commit refused`,
+		};
+	}
+	try {
+		if (!statSync(real).isFile()) {
+			return { error: `pinned biome is not a regular file (${real}); fix commit refused` };
+		}
+		const pkg = JSON.parse(readFileSync(join(pkgReal, "package.json"), "utf8")) as {
+			name?: unknown;
+		};
+		if (pkg.name !== "@biomejs/biome") {
+			return {
+				error: "pinned biome package does not identify as @biomejs/biome; fix commit refused",
+			};
+		}
+		const hash = createHash("sha256").update(readFileSync(real)).digest("hex");
+		if (real !== before.real || hash !== before.hash) {
+			return { error: "pinned biome changed during the fix round; fix commit refused" };
+		}
+	} catch (error) {
+		return {
+			error: `pinned biome validation failed (${error instanceof Error ? error.message : String(error)}); fix commit refused`,
+		};
+	}
+	return { path: bin };
 }
 
 /**
@@ -268,6 +398,9 @@ export async function fixMuseFindings(input: {
 	// both with writes allowed so the fallback can actually edit files.
 	// ULTRATHINK_CHILD=1 marks every fixer child so hooks do not recurse.
 	// Git handling below is unchanged whichever fixer applied the edits.
+	// Fingerprint the pinned Biome binary before the untrusted fixer runs, so
+	// a shim swapped in during the round is detected at the gate below.
+	const biomeBefore = biomeFingerprint(input.cwd);
 	const prompt = `${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${museFixPrompt(input.findings, input.headSha, input.round)}`;
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-muse-fix-"));
 	const promptFile = join(dir, "prompt.txt");
@@ -371,9 +504,13 @@ export async function fixMuseFindings(input: {
 	if (changed.length > 0) {
 		// The repo's own pinned Biome (package.json devDependency via the lockfile
 		// install), never a bare `bunx biome` fetch — parity with the CI gate.
+		// `.bin/biome` is gitignored and fixer-writable, so only execute it when
+		// it still resolves, unchanged, into the installed @biomejs/biome package.
 		// No `--no-errors-on-unmatched`: deletions are already excluded above, so
 		// an unmatched path is a real error and must fail the gate, not skip it.
-		const biome = join(input.cwd, "node_modules", ".bin", "biome");
+		const pinned = pinnedBiome(input.cwd, biomeBefore);
+		if ("error" in pinned) return failed(pinned.error);
+		const biome = pinned.path;
 		const autofix = run([biome, "check", "--write", "--", ...changed], {
 			cwd: input.cwd,
 			timeoutMs,
