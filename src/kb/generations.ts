@@ -1666,6 +1666,9 @@ interface HeldLock {
 	release: () => void;
 }
 
+/** Lock paths held by this process: a same-pid lock in this set is a live concurrent call, never stale-reclaimable (F-25). */
+const generationLocksHeldHere = new Set<string>();
+
 /**
  * Takes the generations lock beside the pointer. The lock is a directory
  * created with one atomic mkdir and held for the whole critical section, so
@@ -1759,7 +1762,7 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				}
 			}
 			if (
-				(holderPid === pid && samePidFresh) ||
+				(holderPid === pid && (samePidFresh || generationLocksHeldHere.has(lockPath))) ||
 				(holderPid !== null && holderPid !== pid && isAlive(holderPid))
 			)
 				throw new GenerationLockError(lockPath, holderPid);
@@ -1896,6 +1899,7 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 		if (error instanceof GenerationLockError) throw error;
 		throw new GenerationLockError(lockPath, holderPidOf());
 	}
+	generationLocksHeldHere.add(lockPath);
 	events.push({ type: "lock-acquired", pid, at: now().toISOString() });
 	return {
 		events,
@@ -1912,6 +1916,7 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				throw new GenerationLockError(lockPath, holderPidOf());
 		},
 		release: () => {
+			generationLocksHeldHere.delete(lockPath);
 			// Claim the dir by atomic rename first, so only a dir verified
 			// (inode + token) as ours is ever deleted, never a successor's.
 			const releasePath = `${lockPath}.release-${pid}-${randomUUID()}`;
@@ -2351,11 +2356,24 @@ export async function applyGeneration(
 		// checked before any unchanged embedding is reused.
 		let storedModel = "";
 		let storedBuilder = "";
+		let legacyEmptyHash = false;
 		try {
 			db = openIndexDb(scratchPath);
 			// F-19: production repair caller: a truncated kb_files on the
 			// scratch copy is backfilled before counts/oversize gate use it.
 			migrateIndexDb(db, { repair: true });
+			// F-28: legacy backfilled rows (content_hash='') dead-ended apply
+			// ("re-bootstrap") while bootstrap refused over an existing
+			// pointer. Detect them here and escalate to a full rebuild below,
+			// which restamps real hashes under the new head.
+			try {
+				legacyEmptyHash =
+					db.query<{ path: string }, []>(
+						"SELECT path FROM kb_files WHERE content_hash = '' LIMIT 1",
+					).get() != null;
+			} catch {
+				legacyEmptyHash = false;
+			}
 			filesBefore = countChunkFiles(db);
 			chunksBefore = countRows(db, "chunks");
 			try {
@@ -2491,7 +2509,9 @@ export async function applyGeneration(
 			// silently reusing unchanged files' old-model embeddings.
 			if (escalate === null) {
 				const cfgModel = deps.embed.config?.model?.trim();
-				if (storedBuilder !== "" && storedBuilder !== builderVersion)
+				if (legacyEmptyHash)
+					escalate = "current generation has legacy empty content_hash rows; full rebuild";
+				else if (storedBuilder !== "" && storedBuilder !== builderVersion)
 					escalate = `builder version changed (${storedBuilder} -> ${builderVersion}); re-embedding all chunks`;
 				else if (cfgModel && storedModel !== "" && cfgModel !== storedModel)
 					escalate = `embed model changed (${storedModel} -> ${cfgModel}); re-embedding all chunks`;

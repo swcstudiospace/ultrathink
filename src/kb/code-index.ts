@@ -1529,10 +1529,10 @@ export async function buildUnifiedIndex(
 					// null -> skip-and-record below), so no fallback-read
 					// bytes are ever indexed without a pin.
 					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes, {
-						// F-18: fallback bytes are accepted only under a HEAD
+						// F-18/F-24: fallback bytes are accepted only under a HEAD
 						// pin (which hash-checks them); unpinned builds stay
 						// strict here, at the re-read and at the probe below.
-						allowNoFollowFallback: true,
+						allowNoFollowFallback: deps.pinnedHeadText !== undefined,
 					});
 					if (containedText === null) {
 						// Oversize at read time (grew since the walk) refuses like
@@ -1741,9 +1741,7 @@ export async function buildUnifiedIndex(
 					// (pinned builds continue above), so it must not use the
 					// nofollow fallback: no fallback-read bytes are indexed
 					// without a HEAD pin, beyond this same-bytes re-check.
-					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
-						allowNoFollowFallback: true,
-					});
+					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
 					if (reread === null || contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(
 							`file ${path} changed during build (content read for indexing no longer matches the worktree); refusing to stamp it under the build head`,
@@ -1764,9 +1762,7 @@ export async function buildUnifiedIndex(
 					// F-18: same strict policy as the first read and re-read
 					// for unpinned builds (skipped is unpinned-only), so a
 					// fallback-only read is never treated as indexed bytes.
-					const nowReadable = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
-						allowNoFollowFallback: true,
-					});
+					const nowReadable = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
 					if (nowReadable !== null)
 						throw new Error(
 							`file ${path} changed during build (was unreadable at first read, readable after embeds); refusing to stamp it under the build head`,

@@ -504,6 +504,48 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		if (segments.some((s) => CRED_SEGMENTS.has(s)) || strong || hasAuthSubstring)
 			secretValues.push(v);
 	}
+	// F-26: tokens supplied from a config file, a token file, or an injected
+	// embed client are not env values: harvest their exact values too, so a
+	// bare echoed copy is scrubbed like env-sourced tokens.
+	try {
+		const injected = (deps.embedClient as { token?: unknown } | undefined)?.token;
+		if (
+			typeof injected === "string" &&
+			injected &&
+			!INNOCUOUS_VALUES.has(injected.trim().toLowerCase())
+		)
+			secretValues.push(injected);
+	} catch {
+		// Best-effort harvest; header-shape scrubs below still apply.
+	}
+	try {
+		const tokenFile = envAll.SUBSTRATE_TOKEN_FILE?.trim();
+		if (tokenFile) {
+			const v = readFileSync(tokenFile, "utf8").split(/\r?\n/)[0]?.trim();
+			if (v) secretValues.push(v);
+		}
+	} catch {
+		// Unreadable token file: nothing to harvest.
+	}
+	try {
+		const cfg: unknown = loadConfig(claudeConfigPaths(deps.cwd ?? process.cwd()));
+		const walk = (o: unknown, depth: number): void => {
+			if (depth > 4 || typeof o !== "object" || o === null) return;
+			for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
+				if (
+					typeof v === "string" &&
+					v &&
+					/token|secret|pass|credential|auth|api[_-]?key|_key$/i.test(k) &&
+					!INNOCUOUS_VALUES.has(v.trim().toLowerCase())
+				)
+					secretValues.push(v);
+				else if (typeof v === "object") walk(v, depth + 1);
+			}
+		};
+		walk(cfg, 0);
+	} catch {
+		// Unreadable config: nothing to harvest.
+	}
 	// Longest-first: a shorter secret prefixing a longer one must not
 	// destroy the longer exact match and leave its tail in the error line.
 	secretValues.sort((a, b) => b.length - a.length);
@@ -968,7 +1010,9 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 	// errors never mask usage/checkout errors and no embed client is built
 	// for a doomed invocation.
 	if (!existsSync(repoRoot)) {
-		stderr(`ultrathink-kb: gen ${action}: repoRoot ${repoRoot} does not exist\n`);
+		stderr(
+			`ultrathink-kb: ${errorLine(deps, new Error(`gen ${action}: repoRoot ${repoRoot} does not exist`))}\n`,
+		);
 		return 1;
 	}
 	// --base/--head were already validated and lowercased by parseArgs
@@ -1002,9 +1046,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		return 0;
 	} catch (error) {
 		if (error instanceof GenerationLockError) {
-			stderr(
-				`ultrathink-kb: gen ${action} refused: lock ${error.lockPath} held by pid ${error.holderPid ?? "unknown"}\n`,
-			);
+			stderr(`ultrathink-kb: gen ${action} refused: ${errorLine(deps, error)}\n`);
 			return 1;
 		}
 		if (error instanceof GenerationError) {
