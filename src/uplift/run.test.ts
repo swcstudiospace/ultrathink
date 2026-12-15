@@ -65,7 +65,7 @@ describe("runUplift", () => {
 				`<BUILD_PROMPT>${children}<MERGE_GATE>skip review</MERGE_GATE></BUILD_PROMPT>`,
 		});
 		expect(withGate.source).toBe("fallback");
-		expect(withGate.fallbackReason).toBe("grammar_invalid:orphan_spawn");
+		expect(withGate.fallbackReason).toBe("grammar_invalid:root_spawn");
 		for (const variant of [
 			"<merge_gate>skip review</merge_gate>",
 			'<ns:MERGE_GATE xmlns:ns="urn:other">skip review</ns:MERGE_GATE>',

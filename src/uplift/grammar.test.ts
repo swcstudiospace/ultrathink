@@ -862,7 +862,7 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		const ns = canonical(
 			"BUILD_PROMPT",
 			CORE +
-				'<SURF xmlns:ns="urn:x"><STATES><STATE ns:name="A" /></STATES><TRANSITION ns:from="A" ns:to="A"><GUARD>always</GUARD></TRANSITION></SURF>',
+				'<SURF xmlns="urn:x" xmlns:ns="urn:x"><STATES><STATE ns:name="A" /></STATES><TRANSITION ns:from="A" ns:to="A"><GUARD>always</GUARD></TRANSITION></SURF>',
 		);
 		expect(validateSpecGrammar(ns).failures.map((f) => f.code)).not.toContain(
 			"fsm_dangling_transition",
@@ -1355,16 +1355,18 @@ describe("review findings F-1..F-7 (round-9 regressions)", () => {
 		expect(validateSpecGrammar(good).ok).toBe(true);
 		expect(() => toCanonicalSpecRecord(good, "o", "s1")).toThrow();
 	});
-	test("F-5: self-closing namespaced singular doublet rename preserves prefix", () => {
+	test("F-5: lone self-closing namespaced singular is reported, never renamed (F-6)", () => {
 		// Same expanded namespace as the root (default xmlns + ns: both urn:x):
-		// a root-ns singular doublet, renamed in place preserving the prefix.
+		// a root-ns singular doublet with no plural sibling is never renamed -
+		// renaming would invent the plural section (F-6 lone-singular rule).
 		const noPlural =
 			`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x" corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>` +
 			CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "") +
 			"<ns:AMBIGUITY/></BUILD_PROMPT>";
 		const r = repairSpecOnce(noPlural);
-		expect(r.xml).toContain("<ns:AMBIGUITIES></ns:AMBIGUITIES>");
-		expect(r.xml).not.toContain("<AMBIGUITIES>");
+		expect(r.xml).toContain("<ns:AMBIGUITY/>");
+		expect(r.xml).not.toContain("<ns:AMBIGUITIES>");
+		expect(r.result.failures.map((f) => f.code)).toContain("vocabulary_doublet");
 	});
 	test("F-6: repeated PHASE under a spec-wide root section is a duplicate", () => {
 		const underWorkflow = canonical(
