@@ -313,9 +313,16 @@ export interface ReconcileResult {
  * Anti-gaming: a head change ALONE is not evidence - a trivial commit that
  * moves `headSha` while leaving the vulnerable file untouched, followed by
  * a reviewer who stochastically misses the unchanged code, must not clear
- * a blocker/major. With no `touchedPaths` evidence (the default) a
- * same-round fold clears NOTHING at any head; a fold over the same head at
- * the same round likewise clears nothing. Disputed
+ * a blocker/major. Nor does TOUCHING the file suffice for those: a
+ * whitespace/comment edit to the vulnerable file plus a stochastic miss
+ * would launder a blocker/major/security finding straight to 5/5. So the
+ * same-round (cross-run) path is gated by severity/kind: only minor/nit
+ * non-security findings may clear on touched-paths + non-reproduction
+ * alone; blocker/major/security findings clear only in a LATER round that
+ * reviewed a fixed head (or via an explicit recorded disposition). With
+ * no `touchedPaths` evidence (the default) a same-round fold clears
+ * NOTHING at any head; a fold over the same head at the same round
+ * likewise clears nothing. Disputed
  * findings are exempt from the auto-transition either way: a dispute is a
  * human stance, and disappearance alone does not settle it.
  */
@@ -396,7 +403,14 @@ export function reconcileRound(
 	const addressed: Finding[] = [];
 	for (const finding of ledger.findings) {
 		const laterRound = finding.roundRaised < input.round;
+		// Severity/kind gate (F-1): touched-paths + non-reproduction alone can
+		// never clear a blocker, major, or security finding in the same round.
+		const sameRoundEligible =
+			finding.severity !== "blocker" &&
+			finding.severity !== "major" &&
+			finding.kind !== "security";
 		const reviewedNewHead =
+			sameRoundEligible &&
 			Boolean(finding.headSha) &&
 			Boolean(input.headSha) &&
 			finding.headSha !== input.headSha &&

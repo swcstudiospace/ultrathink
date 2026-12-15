@@ -1,16 +1,16 @@
 {
-  "briefHash": "947ac29c2300a578f50d4dda31f486dea1c032f00e20f0479807e723c69a1874",
+  "briefHash": "461adf56591754ba27a1ab5678915353b811b4a931aa0350fae6674c8d35553b",
   "verdict": {
-    "briefHash": "947ac29c2300a578f50d4dda31f486dea1c032f00e20f0479807e723c69a1874",
+    "briefHash": "461adf56591754ba27a1ab5678915353b811b4a931aa0350fae6674c8d35553b",
     "repo": "swcstudiospace/ultrathink",
     "pr": 521,
-    "headSha": "7801ff650b239933e5e4c482a1e23dbe7c5bc7d5",
+    "headSha": "bbde6359a485e7eb5f4c3d4916a2c9eb8c48b4bc",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 4,
       "openMinors": 2,
       "openNits": 0,
       "minorDeduction": 1,
@@ -25,18 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "7801ff650b239933e5e4c482a1e23dbe7c5bc7d5",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/findings.ts",
-          "lineStart": 385,
-          "side": "RIGHT"
-        },
-        "title": "Head-change alone auto-addresses any open ledger finding (including blocker/security) seeded from the prior verdict comment, removing its score cap with only a non-reproduction on the new head, not a ",
-        "body": "Head-change alone auto-addresses any open ledger finding (including blocker/security) seeded from the prior verdict comment, removing its score cap with only a non-reproduction on the new head, not a verified fix.\n\nChain: 1. Prior run raises a blocker/major security finding F on head A; it stays open in the verdict-comment ledger seeded into the next fresh run (roundRaised=1, headSha=A). 2. PR author, who controls the head, pushes a trivial/empty commit to B without fixing the vulnerable code, triggering a fresh run whose first fold is round 1. 3. On B the reviewer fails to re-raise F (retry-until-miss sampling, renamed/moved/buried code, or an omitted file) - no fix is required, only absence. 4. reconcileRound: disposition=open, !seen, laterRound=false but reviewedNewHead=true (A!==B), so (laterRound||reviewedNewHead) marks F addressed at round 1; the same-round/same-head anti-gaming guard no longer applies once the SHA merely changed. 5. computeDriverScore no longer caps on the open blocker/major (positively asserted by the new tests: stale blocker flips to addressed and score returns to 5 on head change, and muse-ci asserts a seeded finding addressed on the moved head un-latches to driverScore 5 / status armed), so muse-ci arms/auto-merges head B with the vulnerability intact and the ledger permanently records F addressed in the new verdict.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: findings.test.ts 'a stale blocker clears only on head change, and an open blocker still caps' and muse-ci.test.ts 'a seeded stale finding addressed on the moved head un-latches the driver score' assert blocker/major flips to addressed, score 5, status armed on mere head change with non-reproduction\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "bbde6359a485e7eb5f4c3d4916a2c9eb8c48b4bc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/findings.ts reconcileRound reviewedNewHead plus the muse-ci compare listing: a seeded blocker/security finding can be auto-addressed at the same round when its filename merely appears in the ",
+        "body": "src/ship/findings.ts reconcileRound reviewedNewHead plus the muse-ci compare listing: a seeded blocker/security finding can be auto-addressed at the same round when its filename merely appears in the compare file list and the reviewer does not re-raise it. A PR author controlling the head can satisfy the filename test with a whitespace/comment-only change to the vulnerable file and keep pushing until a review misses the still-present flaw; the finding is then marked addressed, its score cap removed, and auto-merge can arm. Filename touch is not evidence the flagged code changed; require overlap with the finding location/hunks or exempt blocker/major security findings from same-round auto-addressing.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -48,7 +42,81 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "7801ff650b239933e5e4c482a1e23dbe7c5bc7d5",
+        "headSha": "bbde6359a485e7eb5f4c3d4916a2c9eb8c48b4bc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-ci.ts builds touchedPaths as a union over all stale heads and passes one set to reconcileRound, so a finding can clear on touch evidence from a different head's compare (otherHead...curr",
+        "body": "src/ship/muse-ci.ts builds touchedPaths as a union over all stale heads and passes one set to reconcileRound, so a finding can clear on touch evidence from a different head's compare (otherHead...currentHead) instead of its own raised head. With heterogeneous seeded headShas this cross-head contamination weakens the same-round evidence check; the compare result should be matched per finding against its own headSha.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "bbde6359a485e7eb5f4c3d4916a2c9eb8c48b4bc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-check.ts AUTH_FAILURE_PATTERN matches bare 'unauthorized' and 'status 401' anywhere, and postMuseCheck applies it to the full stderr+stdout while muse-ci.ts also applies it to arm errors",
+        "body": "src/ship/muse-check.ts AUTH_FAILURE_PATTERN matches bare 'unauthorized' and 'status 401' anywhere, and postMuseCheck applies it to the full stderr+stdout while muse-ci.ts also applies it to arm errors and git push output. Non-credential gh/git failures whose output echoes attacker-influenced text containing those substrings (for example a branch name containing 'unauthorized' in a remote-rejected push) are misclassified as credential rejection, triggering unnecessary App-token remints and privileged retries of the verdict POST, auto-merge arm, and fix push, and can mislabel a validation loss as verdict-post-auth-lost. Restrict classification to definitive credential-rejection wording/status on gh's actual error line.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "bbde6359a485e7eb5f4c3d4916a2c9eb8c48b4bc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-ci.ts terminal verdict-post failure path logs buildMuseCheckPayload(postArgs) verbatim via console.error, with a ::error annotation giving the re-post command. The payload carries the sc",
+        "body": "src/ship/muse-ci.ts terminal verdict-post failure path logs buildMuseCheckPayload(postArgs) verbatim via console.error, with a ::error annotation giving the re-post command. The payload carries the score, finding-comment summaries, and workOrderText/kbRequestText intended for the check-run surface; when the post fails it never reaches that surface but is disclosed to CI job-log viewers and provides a ready-to-replay verdict body. Log a redacted identifier (repo/PR/head/score/error) instead of the full payload.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "bbde6359a485e7eb5f4c3d4916a2c9eb8c48b4bc",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts",
+          "lineStart": 398,
+          "side": "RIGHT"
+        },
+        "title": "Touched-path laundering completes to auto-merge: the cross-run address rule treats any diff touching the finding's path as fix evidence, and the new credential-retry paths remove the fail-closed termi",
+        "body": "Touched-path laundering completes to auto-merge: the cross-run address rule treats any diff touching the finding's path as fix evidence, and the new credential-retry paths remove the fail-closed terminal friction that previously stopped a cleared-but-invalid verdict from being posted/armed.\n\nChain: 1. Prior head A raises a blocker/major (e.g. injection in src/vuln.ts); the finding is seeded open into the fresh run's ledger from the prior verdict comment (roundRaised=1, headSha=A). 2. PR author pushes head B that makes only a cosmetic touch to the same path (blank line/comment/rename) and buries the vulnerable code deeper in the file, so the real vulnerability is byte-for-byte intact but harder to spot. 3. muse-ci collects touchedPaths via compare A...B, which now contains src/vuln.ts; the reviewer on B stochastically misses the unchanged code and does not re-raise it. 4. reconcileRound: disposition=open, !seen, reviewedNewHead=true (head changed AND touchedPaths.has(path)) — no severity gate and no semantic check that the touch fixed anything — so the blocker is marked addressed and computeDriverScore un-caps to 5. 5. The verdict post and armAndReport then succeed despite a lapsed/misclassified credential: ensureFreshBotToken/refreshBotToken re-mints and the post/arm retries (arm retries on isCheckAuthFailure of any arm error) publish the passing check and arm auto-merge for B. 6. Head B merges with the vulnerability intact and the new verdict ledger permanently records the blocker as addressed, so the seeded ledger no longer resurfaces it.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: findings.ts reviewedNewHead requires only head change plus touchedPaths.has(location.path), and muse-ci.test.ts 'a seeded stale finding addressed on the moved head un-latches the driver score' plus findings.test.ts 'a stale blocker clears only on head change' positively assert score 5 / status armed on that path, while muse-ci.ts armAndReport re-arms after refreshBotToken on isCheckAuthFailure(armed.error)\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "bbde6359a485e7eb5f4c3d4916a2c9eb8c48b4bc",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
@@ -57,9 +125,9 @@
           "lineStart": 53,
           "side": "RIGHT"
         },
-        "title": "The broad auth-failure classification (bare 'unauthorized'/'status 401' anywhere in gh/git stdout+stderr) arms the token-refresh-and-retry paths for both the verdict POST and the auto-merge arm, and a",
-        "body": "The broad auth-failure classification (bare 'unauthorized'/'status 401' anywhere in gh/git stdout+stderr) arms the token-refresh-and-retry paths for both the verdict POST and the auto-merge arm, and a terminal verdict-post failure emits the full re-postable check-run payload to the job log/annotation.\n\nChain: 1. AUTH_FAILURE_PATTERN matches bare 'unauthorized' or 'status 401' anywhere in combined stdout+stderr (isCheckAuthFailure searches the full text, not only gh's error line), and postMuseCheck labels any such failure authFailure. 2. Attacker-influenced content echoed by gh in an error body (PR-controlled strings in a Validation Failed response, a branch/file/comment text containing '401: Unauthorized' or 'token expired') therefore mislabels a non-credential failure as a credential rejection. 3. muse-ci's retry loops (verdict POST and armAndReport) respond by calling refreshBotToken/remint and re-executing the privileged operation (check-run POST, and for arm a merge enable) under a freshly minted App token; repeated crafted failures force remints and privileged replays the operator did not intend for that error class. 4. If all retries fail, the driver logs buildMuseCheckPayload(postArgs) verbatim via console.error plus a ::error annotation containing the gh error text, disclosing the exact verdict payload (score, comments summary, workOrder/kbRequest text) and a ready-to-run re-post command in CI logs visible to anyone with log access, aiding forgery/replay of a passing verdict check-run for the same head_sha once a posting credential is obtained.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: muse-ci.ts retry block calls refreshBotToken() and re-posts/arms on posted.authFailure/isCheckAuthFailure, and on terminal failure console.error(buildMuseCheckPayload(postArgs)) with a ::error annotation; muse-check.test.ts treats 'gh: Validation Failed (status 401)' as authFailure=true\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Broad auth-failure matching on attacker-influenced gh/git output forces a global token remint and privileged replay, and on terminal failure emits the exact re-postable verdict payload (including work",
+        "body": "Broad auth-failure matching on attacker-influenced gh/git output forces a global token remint and privileged replay, and on terminal failure emits the exact re-postable verdict payload (including work-order/kb-request text) to the public job log instead of failing closed silently.\n\nChain: 1. AUTH_FAILURE_PATTERN matches bare 'unauthorized' or 'status 401' anywhere in combined stdout+stderr (isCheckAuthFailure over full text; test treats 'gh: Validation Failed (status 401)' as authFailure=true), and isGitAuthFailure/push and arm paths apply the same whole-text match to git/gh replies that echo PR-controlled strings (branch names such as fix-unauthorized-*, filenames, commit text, or validation-error bodies). 2. A non-credential failure (validation/policy/rejected push) whose echoed text contains 'unauthorized' is therefore mislabelled authFailure, flipping sawAuthFailure and driving muse-ci's retry loops to call refreshBotToken()/remint. 3. refreshBotToken swaps the mutable botRunner so every later gh/git child — verdict re-post, finding line comments, verdict comment, auto-merge arm, fix-commit push — runs under the freshly minted App token and the privileged operation is replayed for an error class the operator never intended to retry; in armAndReport the retry re-executes the merge-enable without re-running mergeGate/head checks. 4. If the crafted failure persists, terminal handling console.error-dumps buildMuseCheckPayload(postArgs) verbatim and emits a ::error annotation with the re-post command. For public repos Actions logs are world-readable, so an attacker harvests the exact head_sha-bound passing payload plus the muse:work-order:v1 / muse:kb-request:v1 text thattn the check-run webhook consumers act on — material the successful verdict comment would only publish after the privileged post succeeds — and combined with step 3's forced remint/replay window has a ready-made, replay-shaped artifact for the same head.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: muse-check.ts AUTH_FAILURE_PATTERN/test 'gh: Validation Failed (status 401) -> true' and muse-ci.ts refreshBotToken mutating botRunner, retry loops calling refreshBotToken on posted.authFailure/isCheckAuthFailure/isGitAuthFailure for post, arm and git push, and terminal console.error(buildMuseCheckPayload(postArgs)) plus ::error re-post annotation\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,8 +144,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 4 confidence 0.7"
       },
       {
         "stage": "claude",
@@ -206,14 +274,14 @@
         }
       ]
     },
-    "synthesisAt": 1797368649591,
-    "signature": "65d03ea886e1c045ac85de7ff483e954c2c228a42c4f6fc73648a304989df578"
+    "synthesisAt": 1797369574810,
+    "signature": "1ab1bddd82b4c1521b0bf70f93abebbd219eb64b3644dbad2d3d661081f925b3"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 4,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -224,13 +292,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 3,
+    "openMajors": 3,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -259,15 +327,21 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/findings.ts|security|Head-change alone auto-addresses any open ledger finding (including blocker/security) seeded from the prior verdict comm",
-      "src/ship/muse-check.ts|security|The broad auth-failure classification (bare 'unauthorized'/'status 401' anywhere in gh/git stdout+stderr) arms the token"
+      "src/ship/findings.ts|security|Touched-path laundering completes to auto-merge: the cross-run address rule treats any diff touching the finding's path ",
+      "src/ship/muse-check.ts|security|Broad auth-failure matching on attacker-influenced gh/git output forces a global token remint and privileged replay, and",
+      "|correctness|src/ship/findings.ts reconcileRound reviewedNewHead plus the muse-ci compare listing: a seeded blocker/security finding ",
+      "|correctness|src/ship/muse-check.ts AUTH_FAILURE_PATTERN matches bare 'unauthorized' and 'status 401' anywhere, and postMuseCheck app",
+      "|correctness|src/ship/muse-ci.ts builds touchedPaths as a union over all stale heads and passes one set to reconcileRound, so a findi",
+      "|correctness|src/ship/muse-ci.ts terminal verdict-post failure path logs buildMuseCheckPayload(postArgs) verbatim via console.error, "
     ],
     "incumbentOnly": [
-      "src/ship/findings.ts|security|Head-change alone auto-addresses any open finding (including blocker/security) seeded from prior verdict comment at roun",
-      "src/ship/findings.ts|security|Head-change alone auto-addresses any open finding at the same round, including blockers/majors seeded from the prior ver",
-      "src/ship/muse-ci.ts|correctness|The verdict-post retry loop calls refreshBotToken() unconditionally on every retry (even for non-auth failures) and also",
-      "src/ship/muse-ci.ts|correctness|ensureFreshBotToken only refreshes when expiresAt is known via botExpiresAt, but refreshBotToken sets botExpiresAt=undef",
-      "src/ship/muse-ci.ts|security|Verdict-post/arm auth-retry path widens auto-merge surface when combined with head-change laundering: broad isCheckAuthF"
+      "src/ship/findings.ts|security|Same-round cross-run addressing now requires only that the compare listing touches the finding's file, not that the vuln",
+      "src/ship/findings.ts|security|Same-round cross-run fold still launders blockers/majors on touched-file + non-reproduction alone: a PR author can touch",
+      "src/ship/muse-check.ts|security|AUTH_FAILURE_PATTERN matches bare 'unauthorized', 'status...401', 'has been revoked', 'token expired' anywhere in combin",
+      "src/ship/muse-check.ts|security|Bare 'unauthorized'/'status 401' anywhere in full gh/git stdout+stderr mislabels non-credential failures as auth losses,",
+      "src/ship/muse-ci.ts|correctness|Git push retry classifies auth failure via isCheckAuthFailure on push.stderr||push.stdout (gh-oriented pattern including",
+      "src/ship/muse-ci.ts|correctness|ensureFreshBotToken is a no-op when botExpiresAt is undefined (bot minted without expiresAt, e.g. legacy callers), so pr",
+      "src/ship/muse-ci.ts|security|On terminal verdict-post failure the driver logs buildMuseCheckPayload(postArgs) verbatim and a ::error annotation with "
     ]
   },
   "perLens": [
@@ -280,9 +354,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 4,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -308,7 +382,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-521-7801ff650b23",
+    "runId": "ci-swcstudiospace/ultrathink-521-bbde6359a485",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

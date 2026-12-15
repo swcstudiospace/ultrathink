@@ -11,10 +11,10 @@
  * (MUSE_FIX_ACTION_ID): GitHub renders it as a button on the check, and
  * clicking it delivers `check_run.requested_action` to the App webhook.
  *
- * `buildMuseCheckPayload` is exported separately so the driver's verdict-post
- * resilience path (muse-ci.ts) can log the exact re-postable body when every
- * attempt fails: the verdict is computed by an expensive review run, and a
- * lapsed posting credential must never silently lose it.
+ * `buildMuseCheckPayload` is exported separately for tests and the driver's
+ * in-memory retry; it is NEVER logged - a complete re-postable verdict body
+ * (score, findings, work-order/KB text) in CI logs would hand anyone with
+ * log access a forgery/replay kit for the same head_sha.
  */
 import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run } from "./types.ts";
@@ -62,11 +62,18 @@ export type MuseCheckResult = { ok: true } | { ok: false; error: string; authFai
  * re-runnable posting loss from a genuine review failure.
  */
 const AUTH_FAILURE_PATTERN =
-	/(?:\bhttp\s+401\b|\bstatus(?:\s+code)?\s*:?\s*401\b|\b401\s*:\s*unauthorized|bad credentials|requires authentication|unauthorized|credentials were rejected|token (?:has )?expired|has been revoked)/i;
+	/(?:\bbad credentials\b|\bhttp\s*401\b|\b401\s*:\s*unauthorized\b|\brequires authentication\b|\bcredentials were rejected\b)/i;
 
-/** True when a failed `gh` reply reads as the posting credential being rejected. */
+/** First non-empty line: gh/git put their own credential error there; later
+ * lines may echo PR-controlled bodies that must never label an auth loss. */
+function firstLine(text: string): string {
+	return text.split("\n").find((l) => l.trim().length > 0) ?? "";
+}
+
+/** True when a failed `gh` reply reads as the posting credential being rejected.
+ * Only compound credential phrases count, and only on the first line. */
 export function isCheckAuthFailure(text: string): boolean {
-	return AUTH_FAILURE_PATTERN.test(text);
+	return AUTH_FAILURE_PATTERN.test(firstLine(text));
 }
 
 /**
@@ -78,7 +85,7 @@ const GIT_AUTH_FAILURE_PATTERN = /(?:authentication failed|invalid username or p
 
 /** True when a failed `git` reply reads as the push credential being rejected. */
 export function isGitAuthFailure(text: string): boolean {
-	return GIT_AUTH_FAILURE_PATTERN.test(text);
+	return GIT_AUTH_FAILURE_PATTERN.test(firstLine(text));
 }
 
 const MUSE_SCORE_PATTERN = new RegExp(
@@ -167,12 +174,14 @@ export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCh
 		},
 	);
 	if (result.exitCode !== 0) {
-		const line = (result.stderr || result.stdout).replace(/\s+/g, " ").trim().slice(0, 200);
+		// Classify on gh's own first error line only (stderr, else stdout):
+		// anything later may echo PR-controlled content in an error body.
+		const line = firstLine(result.stderr || result.stdout).replace(/\s+/g, " ").trim().slice(0, 200);
 		const error = line || "gh api check-runs failed";
 		return {
 			ok: false,
 			error,
-			...(isCheckAuthFailure(`${result.stderr}\n${result.stdout}`) ? { authFailure: true } : {}),
+			...(isCheckAuthFailure(line) ? { authFailure: true } : {}),
 		};
 	}
 	return { ok: true };

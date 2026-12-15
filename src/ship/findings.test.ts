@@ -240,7 +240,13 @@ describe("reconcileRound", () => {
 	// head that no longer reproduces the finding is that evidence.
 	test("a fold at a moved head addresses a stale finding at the same round only with touched-path evidence", () => {
 		const ledger = createLedger("acme/app", 7);
-		reconcileRound(ledger, [raw({}), raw({ body: "second issue", path: "src/b.ts" })], {
+		reconcileRound(
+			ledger,
+			[
+				raw({ severity: "minor" }),
+				raw({ body: "second issue", path: "src/b.ts", severity: "minor" }),
+			],
+			{
 			round: 1,
 			headSha: "a".repeat(40),
 		});
@@ -278,13 +284,18 @@ describe("reconcileRound", () => {
 		});
 		expect(trivial.addressed).toEqual([]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(RUBRIC_V2.blockerCap);
-		// The diff touched the blocker's file and it no longer reproduces.
+		// Even when the diff touched the blocker's file, same-round
+		// touched-paths + non-reproduction alone never clears it (F-1).
 		const movedHead = reconcileRound(ledger, [], {
 			round: 1,
 			headSha: "b".repeat(40),
 			touchedPaths: ["src/a.ts"],
 		});
-		expect(movedHead.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(movedHead.addressed).toEqual([]);
+		expect(computeDriverScore(ledger.findings, RAN).score).toBe(RUBRIC_V2.blockerCap);
+		// A later round reviewing a fixed head does clear it.
+		const later = reconcileRound(ledger, [], { round: 2, headSha: "c".repeat(40) });
+		expect(later.addressed.map((f) => f.id)).toEqual(["F-1"]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});
 

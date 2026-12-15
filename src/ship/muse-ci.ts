@@ -53,7 +53,6 @@ import {
 	scrubMuseBotSecrets,
 } from "./muse-bot.ts";
 import {
-	buildMuseCheckPayload,
 	isCheckAuthFailure,
 	isGitAuthFailure,
 	postMuseCheck,
@@ -329,7 +328,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// the auto-merge arm - picks up the live credential without any
 	// consumer needing rewiring.
 	let botRunner: Run | undefined = input.bot ? botRun(baseRun, input.bot.token) : undefined;
-	let botExpiresAt = input.bot?.expiresAt;
+	// Unknown expiry (legacy mint without expiresAt): estimate ~1h from run
+	// start - the token was minted just before this run - so the pre-expiry
+	// refresh in ensureFreshBotToken still triggers instead of no-opping.
+	let botExpiresAt =
+		input.bot?.expiresAt ?? (input.bot ? (input.now ?? Date.now)() + 3_600_000 : undefined);
 	const run: Run = (argv, opts) => (botRunner ?? baseRun)(argv, opts);
 	const postRetryDelaysMs = input.postRetryDelaysMs ?? [2_000, 5_000];
 	const now = input.now ?? Date.now;
@@ -368,7 +371,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// Re-checks the (current, post-refresh) expiry with a 1-minute margin;
 	// called before every terminal publication, not only the check POST.
 	const ensureFreshBotToken = async (): Promise<void> => {
-		if (botExpiresAt !== undefined && now() >= botExpiresAt - 60_000) await refreshBotToken();
+		if (botExpiresAt === undefined) {
+			// No known expiry and a mint seam exists: refresh once rather
+			// than posting terminal publications on a possibly-lapsed token.
+			if (input.bot?.remint) await refreshBotToken();
+			return;
+		}
+		if (now() >= botExpiresAt - 60_000) await refreshBotToken();
 	};
 	const github = input.github ?? createGithub({ cwd: input.cwd, run });
 	const postCheck = input.postCheck ?? postMuseCheck;
@@ -767,14 +776,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 		}
 		if (!posted.ok) {
+			// Never log the re-postable payload or its posting command: CI
+			// logs are visible beyond the driver, and a complete verdict body
+			// for this head_sha is a forgery/replay kit. Rerunning the
+			// workflow regenerates the verdict; the outcome reason below
+			// carries the (already redacted, first-line) gh error.
 			console.error(
-				`muse-ci: VERDICT-POST-LOST re-postable check-run payload for ${input.repo} #${input.prNumber} @ ${finalHead} (gh api repos/${input.repo}/check-runs --method POST --input -):`,
+				`muse-ci: VERDICT-POST-LOST verdict for ${input.repo} #${input.prNumber} @ ${finalHead} could not be posted after retries; payload withheld from logs`,
 			);
-			console.error(buildMuseCheckPayload(postArgs));
-			// A runner annotation so the loss is visible in the Actions UI,
-			// not only in the log body: the score and the exact re-post
-			// command travel with it; the payload is the log line above.
-			const note = `verdict scored but could not be published${sawAuthFailure ? " (posting credential rejected - rerun this workflow)" : ""}: ${short(posted.error)}; re-post with: gh api repos/${input.repo}/check-runs --method POST --input - < <payload in this job log>`;
+			console.error(`muse-ci: verdict post error: ${short(posted.error)}`);
+			const note = `verdict scored but could not be published${sawAuthFailure ? " (posting credential rejected - rerun this workflow)" : ""}; rerun this workflow to regenerate the verdict`;
 			console.log(
 				`::error title=Ultrathink Muse Review::${note.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")}`,
 			);
@@ -807,8 +818,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const armAndReport = async (reason: string): Promise<MuseCiOutcome> => {
 			await ensureFreshBotToken();
 			let armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
-			if (!armed.ok && isCheckAuthFailure(armed.error)) {
-				await refreshBotToken();
+			if (!armed.ok && isCheckAuthFailure(armed.error) && (await refreshBotToken())) {
 				armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
 			}
 			if (!armed.ok) return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
@@ -1067,19 +1077,27 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// The same hour-lapse that kills the verdict post would strand a
 			// fix commit whose push is rejected mid-loop: refresh once and
 			// retry before reporting the round as failed.
-			if (
-				push.exitCode !== 0 &&
-				(isCheckAuthFailure(push.stderr || push.stdout) ||
-					isGitAuthFailure(`${push.stderr}\n${push.stdout}`))
-			) {
+			if (push.exitCode !== 0 && isGitAuthFailure(push.stderr || push.stdout)) {
 				console.error(
 					`muse-ci: credential rejected pushing fix round ${round}; re-minting and retrying`,
 				);
-				await refreshBotToken();
-				push = run(["git", "push", "origin", `HEAD:${headRef}`], {
-					cwd: input.cwd,
-					timeoutMs,
-				});
+				// Only replay when a fresh credential actually landed, and
+				// only if HEAD is still the fix commit we meant to push.
+				const refreshed = await refreshBotToken();
+				if (refreshed) {
+					const headNow = run(["git", "rev-parse", "HEAD"], { cwd: input.cwd, timeoutMs });
+					const headShaNow = headNow.exitCode === 0 ? headNow.stdout.trim() : "";
+					if (/^[0-9a-f]{40}$/i.test(headShaNow) && headShaNow !== fixed.headSha) {
+						console.error(
+							`muse-ci: HEAD moved (${headShaNow}) since fix round ${round} (${fixed.headSha}); not re-pushing`,
+						);
+					} else {
+						push = run(["git", "push", "origin", `HEAD:${headRef}`], {
+							cwd: input.cwd,
+							timeoutMs,
+						});
+					}
+				}
 			}
 			if (push.exitCode !== 0) {
 				return {

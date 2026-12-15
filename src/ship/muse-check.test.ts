@@ -225,14 +225,17 @@ describe("isCheckAuthFailure", () => {
 		['{"message":"Bad credentials","documentation_url":"https://docs.github.com/rest"}', true],
 		["gh: Bad credentials (HTTP 401)", true],
 		["HTTP 401: Unauthorized", true],
-		["gh: This installation has been revoked", true],
-		["gh: token expired", true],
+		["gh: This installation has been revoked", false],
+		["gh: token expired", false],
+		["unauthorized", false],
+		["status 401", false],
+		["gh: Validation Failed\nBad credentials (HTTP 401)", false],
 		["gh: Validation Failed", false],
 		["connect: network is unreachable", false],
 		["", false],
 		// F-4: a bare 401 (count/id echoed in an error body) is not an auth context.
 		["processed 401 comments; run id 40142", false],
-		["gh: Validation Failed (status 401)", true],
+		["gh: Validation Failed (status 401)", false],
 	])("%s -> %p", (text, expected) => {
 		expect(isCheckAuthFailure(text)).toBe(expected);
 	});
