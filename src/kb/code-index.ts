@@ -1455,7 +1455,7 @@ export async function buildUnifiedIndex(
 					// null -> skip-and-record below), so no fallback-read
 					// bytes are ever indexed without a pin.
 					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes, {
-						allowNoFollowFallback: deps.pinnedHeadText !== undefined,
+						allowNoFollowFallback: true,
 					});
 					if (containedText === null) {
 						// Oversize at read time (grew since the walk) refuses like
@@ -1646,7 +1646,7 @@ export async function buildUnifiedIndex(
 							if (
 								expectedRemote === null
 									? collidesHeadPath
-									: contentHashOf(normalizeLineEndings(expectedRemote)) !== hashes.pinnedHash
+									: hashes.contentHash !== hashes.pinnedHash || contentHashOf(normalizeLineEndings(expectedRemote)) !== hashes.pinnedHash
 							)
 								throw new Error(
 									`remote file ${path} content does not match its HEAD blob; refusing to stamp it under the build head`,
@@ -1658,7 +1658,7 @@ export async function buildUnifiedIndex(
 						const expected = deps.pinnedHeadText(path);
 						if (
 							expected === null ||
-							contentHashOf(normalizeLineEndings(expected)) !== hashes.pinnedHash
+							hashes.contentHash !== hashes.pinnedHash || contentHashOf(normalizeLineEndings(expected)) !== hashes.pinnedHash
 						)
 							throw new Error(
 								`file ${path} content read for indexing does not match its HEAD blob; refusing to stamp it under the build head`,
@@ -1670,7 +1670,7 @@ export async function buildUnifiedIndex(
 					// nofollow fallback: no fallback-read bytes are indexed
 					// without a HEAD pin, beyond this same-bytes re-check.
 					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
-						allowNoFollowFallback: deps.pinnedHeadText !== undefined,
+						allowNoFollowFallback: true,
 					});
 					if (reread === null || contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(

@@ -463,9 +463,9 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			/(?:^|[_-])API[_-]?KEY$/i.test(k) ||
 			k.toUpperCase().endsWith("_KEY") ||
 			k.toUpperCase().endsWith("APIKEY");
-		// Short values scrub only for strong credential names (exact
-		// split is safe there); weaker names (bare AUTH) need length >= 4.
-		if (v.length < 4 && !strong) continue;
+		// Short values scrub for any credential segment (strong or weak:
+		// AUTH/BEARER/AUTHORIZATION): exact split is safe there, and a short
+		// secret echoed bare must not leak into the error line.
 		if (segments.some((s) => CRED_SEGMENTS.has(s)) || strong) secretValues.push(v);
 	}
 	for (const v of secretValues) text = text.split(v).join("***");

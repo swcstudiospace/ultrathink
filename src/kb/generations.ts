@@ -88,6 +88,54 @@ interface HeadPin {
 }
 
 /**
+ * OS-resolves an un-normalized absolute symlink target path (which may contain
+ * `..` after a symlinked component) like walkRepoSource/readContainedRepoFile:
+ * realpath the longest existing prefix (the OS traverses symlinks before
+ * `..`), then fold the nonexistent remainder onto that canonical prefix.
+ * Returns the in-tree posix rel path, null when definitively out-of-tree (or
+ * the root itself), or undefined when the root cannot be resolved (caller
+ * falls back to lexical resolution).
+ */
+function osResolvedSymlinkTarget(root: string, rawAbsPath: string): string | null | undefined {
+	let rootReal: string;
+	try {
+		rootReal = realpathSync(resolve(root));
+	} catch {
+		return undefined;
+	}
+	const segs = rawAbsPath.replace(/\//g, sep).split(sep);
+	let canonical: string | undefined;
+	let remainder: string[] = [];
+	for (let n = segs.length; n >= 0; n -= 1) {
+		try {
+			canonical = realpathSync(segs.slice(0, n).join(sep) || sep);
+			remainder = segs.slice(n);
+			break;
+		} catch {
+			continue;
+		}
+	}
+	if (canonical === undefined) return undefined;
+	const candSegs = canonical.split(sep).filter((s) => s !== "");
+	for (const seg of remainder) {
+		if (seg === "" || seg === ".") continue;
+		if (seg === "..") {
+			if (candSegs.length === 0) return null;
+			candSegs.pop();
+		} else candSegs.push(seg);
+	}
+	const rootSegs = rootReal.split(sep).filter((s) => s !== "");
+	const inside =
+		candSegs.length > rootSegs.length && rootSegs.every((s, i) => candSegs[i] === s);
+	return inside ? candSegs.slice(rootSegs.length).join("/") : null;
+}
+
+/** Raw (un-normalized) joined absolute path for `root` + posix segments, preserving `..`. */
+function rawJoinAbs(rootAbs: string, segs: string[]): string {
+	return segs.length > 0 ? `${rootAbs}${sep}${segs.join(sep)}` : rootAbs;
+}
+
+/**
  * Builds the HEAD pin for `headSha`: every blob path in the HEAD tree
  * (recursing into initialized submodules at their recorded commits) plus
  * blob text per path, following HEAD symlinks to their target blob.
@@ -143,6 +191,21 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 	// checkout-supplied driver.
 	const symlinkTargetRel = (repoRoot: string, linkRel: string, target: string): string | null => {
 		if (target === "") return null;
+		// OS resolution first: `..` after a symlinked component (e.g.
+		// aliasdir/../real.ts) resolves through the symlink, not lexically.
+		if (!isAbsolute(target)) {
+			const dirSegs = linkRel.includes("/")
+				? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/")
+				: [];
+			const osRel = osResolvedSymlinkTarget(
+				repoRoot,
+				rawJoinAbs(resolve(repoRoot), [...dirSegs, ...target.split("/")]),
+			);
+			if (osRel !== undefined) return osRel;
+		} else {
+			const osAbs = osResolvedSymlinkTarget(repoRoot, target);
+			if (typeof osAbs === "string") return osAbs;
+		}
 		// F-16: an absolute target that host-resolves inside this checkout is
 		// in-tree, exactly as walkRepoSource classifies it by realpath
 		// containment; only absolute targets resolving outside (or dangling
@@ -1385,6 +1448,22 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 	};
 	const lexicalTarget = (linkRel: string, target: string): string | null => {
 		if (target === "") return null;
+		// OS resolution first: `..` after a symlinked component (e.g.
+		// aliasdir/../real.ts) resolves through the symlink, not lexically,
+		// matching walkRepoSource/readContainedRepoFile.
+		if (!isAbsolute(target)) {
+			const dirSegs = linkRel.includes("/")
+				? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/")
+				: [];
+			const osRel = osResolvedSymlinkTarget(
+				root,
+				rawJoinAbs(resolve(root), [...dirSegs, ...target.split("/")]),
+			);
+			if (osRel !== undefined) return osRel;
+		} else {
+			const osAbs = osResolvedSymlinkTarget(root, target);
+			if (typeof osAbs === "string") return osAbs;
+		}
 		// Absolute targets resolving inside this checkout are in-tree,
 		// exactly as walkRepoSource (realpath containment) and
 		// makeHeadPin's symlinkTargetRel classify them; only targets
@@ -2601,7 +2680,7 @@ export async function applyGeneration(
 			for (const item of prepared) {
 				if (!item.wasRead) continue;
 				const headText = headPin.text(item.entry.path);
-				if (headText === null || contentHashOf(normalizeLineEndings(headText)) !== item.pinnedHash)
+				if (headText === null || item.contentHash !== item.pinnedHash || contentHashOf(normalizeLineEndings(headText)) !== item.pinnedHash)
 					throw new GenerationError(
 						`file ${item.entry.path} changed during apply (content read for indexing no longer matches the worktree); refusing to stamp it under headSha ${opts.headSha}`,
 					);
