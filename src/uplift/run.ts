@@ -45,13 +45,12 @@ export async function runUplift(input: {
 	/** The completer's report for its most recent call; absent when the route reports nothing. */
 	report?: () => CompletionReport | undefined;
 	/**
-	 * Grammar gate. Default (omitted) is "advisory", preserving the legacy
-	 * five-child acceptance contract: grammar failures are tolerated and the
-	 * sanitised reply is returned. "enforce" opts into the narrower gate,
-	 * blocking on every non-staged grammar failure (parse, dangling-FSM,
-	 * depth, duplicate, orphan, structural, doublet). The seam checks
-	 * (missing_child, root_spawn) still apply in both modes; only the staged
-	 * trio's missing_child is tolerated by enforce.
+	 * Grammar gate. Default (omitted) is "enforce": every non-staged grammar
+	 * failure (parse, dangling-FSM, depth, duplicate, orphan, structural,
+	 * doublet, root_spawn) falls back. Explicit "advisory" is the opt-out,
+	 * tolerating grammar failures and returning the sanitised reply (the seam
+	 * checks missing_child/root_spawn still apply in both modes). Only the
+	 * staged trio's missing_child is tolerated by enforce.
 	 */
 	grammarGate?: "advisory" | "enforce";
 }): Promise<UpliftResult> {
@@ -109,6 +108,9 @@ export async function runUplift(input: {
 			// oversize_reply (distinct, NOT the pre-existing
 			// unparseable_reply); missing_child / no_root -> unparseable_reply.
 			// Detail stays on the typed UpliftCheck for in-repo callers.
+			// F-6: exhaustive over UpliftCheck reasons — every reason is named
+			// explicitly (no fallthrough): oversize/root_spawn/second_root keep
+			// their distinct reasons, no_root/missing_child stay unparseable_reply.
 			const reason =
 				checked.reason === "unclosed_root"
 					? "truncated_reply"
@@ -118,26 +120,27 @@ export async function runUplift(input: {
 							? "grammar_invalid:second_root"
 							: checked.reason === "oversize"
 								? "oversize_reply"
-								: "unparseable_reply";
+								: checked.reason === "no_root" || checked.reason === "missing_child"
+									? "unparseable_reply"
+									: "unparseable_reply";
 			return fallbackWith(original, reason, reply.length, attempts);
 		}
 		const xml = checked.xml;
-		// F-6: wire the grammar gate live on the sanitised document. Only the
-		// staged skeleton trio (OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES, not yet
-		// live-required) is tolerated; every parse/nesting/duplicate failure
-		// (malformed, dangling FSM, depth, duplicates, orphan spawns, DOCTYPE
-		// entities) and any root-level MERGE_GATE/SECRETS/SECURITY_REVIEW
-		// section falls back instead of returning source=llm unexamined.
+		// F-5: the grammar gate is enforced by default on the sanitised
+		// document. Only the staged skeleton trio
+		// (OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES, not yet live-required) is
+		// tolerated; every parse/nesting/duplicate failure (malformed,
+		// dangling FSM, depth, duplicates, orphan spawns, DOCTYPE entities)
+		// and any root-level MERGE_GATE/SECRETS/SECURITY_REVIEW section falls
+		// back instead of returning source=llm unexamined. Explicit
+		// "advisory" opts out of this pass only; the seam checks above still
+		// applied in both modes.
 		const grammar = validateSpecGrammar(xml);
 		const staged = new Set(["OUT_OF_SCOPE", "ASSUMPTIONS", "AMBIGUITIES"]);
-		// Advisory (the default when grammarGate is omitted) tolerates grammar
-		// failures, preserving legacy acceptance; explicit "enforce" blocks on
-		// every failure except the staged trio's missing_child. The seam
-		// root_spawn/missing_child checks above still applied in both modes.
 		const blocking = grammar.failures.filter(
 			(f) => !(f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)),
 		);
-		if (input.grammarGate === "enforce" && blocking.length > 0) {
+		if (input.grammarGate !== "advisory" && blocking.length > 0) {
 			// Prefer a parse failure for the reason: the retained list is capped
 			// and critical entries replace later slots, so blocking[0] need not
 			// be the earliest failure in document order.

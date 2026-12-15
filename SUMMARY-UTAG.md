@@ -62,11 +62,11 @@ legacy/allowRootSpawn opts instead of overriding them; legacy is inert-aware:
 comments/CDATA/PIs/quoted attributes never credit, but any depth/namespace/case
 does, and a trailing element after the first close is dropped rather than rejected
 as `second_root`); `runUplift` never uses legacy. Grammar gate: the default
-(omitted `grammarGate`) is `advisory`, preserving legacy five-child acceptance;
-explicit `grammarGate: "enforce"` opts into the narrower gate - parse,
-dangling-FSM, depth, duplicate, orphan, structural and doublet failures fall back
-(seam `missing_child`/`root_spawn` checks still apply in both modes). Only the
-staged trio's `missing_child` is tolerated by enforce. Direct `ensureOriginal`
+(omitted `grammarGate`) is `enforce` — parse, dangling-FSM, depth, duplicate,
+orphan, structural and doublet failures fall back; explicit
+`grammarGate: "advisory"` is the only opt-out (seam `missing_child`/`root_spawn`
+checks still apply in both modes). Only the staged trio's `missing_child` is
+tolerated by enforce. Direct `ensureOriginal`
 callers get a `RangeError` on oversize input instead of a silent `""`. Model `corr` is
 always stripped quote-aware and only a valid caller id is minted (F-5).
 The live path is also size-capped (`MAX_UPLIFT_INPUT_LENGTH`, at parity with grammar.ts's
@@ -87,7 +87,7 @@ evidence: the only writer of `state/<id>.*` session files is `bin/ultrathink-loo
 - `src/uplift/grammar.test.ts` - NEW: property acceptance (§8.1), malformed fixture (§8.2), baseline regression
 - `src/uplift/fixtures/baseline-specs.json` - NEW: the 10 forensic sessions (FORENSIC §2.5) reduced to session id + distinct-tag list only. The full fragment text is deliberately NOT committed: it exposed extensive internal programme architecture and operational detail far beyond what the distinct-tag-count regression test needs, so text is omitted entirely (not merely artefact-redacted) and the test synthesises a placeholder element per tag; distinct-tag counts unchanged. Consequence (F-6): this fixture is a tag-vocabulary oracle only - it does not exercise the forensic fragments' nesting/attributes/multiplicity, and no parse claim about the real fragments is made from it; shape regressions are covered synthetically in `grammar.test.ts`
 - `SUMMARY-UTAG.md` - this file
-- `.muse-review-artifacts/shadow-1.json` through `shadow-6.json` - STALE shadow artifacts for superseded heads are NOT committed (F-8): `.muse-review-artifacts/*` is gitignored with NO exception; the former `!shadow-1.json` exception/tombstone is removed - a committed bot artifact (even nulled) whose signer cannot be verified in-repo, and whose presence downstream tooling could parse as evidence, must not ship. Absence means no evidence: external tooling must treat a missing artifact as an error, never as `{}` empty/zero evidence; no in-repo code parses these as evidence (`src/ship/ci-suites.ts` regenerates `shadow-<round>.json` per run outside the committed tree); current-head evidence is regenerated per head outside the committed tree. (correction, F-13: the reviewed head instead truncated that file to the empty blob, leaving an empty TRACKED tombstone; the `.gitignore` rule alone does not untrack tracked files, so the file must be removed from the index (`git rm --cached`/delete in the committing patch) - absence, not an empty tracked file, is the intended shipped state, and until that removal lands the tombstone remains tracked.)
+- `.muse-review-artifacts/shadow-1.json` through `shadow-6.json` - STALE shadow artifacts for superseded heads are NOT committed (F-8): `.muse-review-artifacts/*` is gitignored with NO exception; the former `!shadow-1.json` exception/tombstone is removed - a committed bot artifact (even nulled) whose signer cannot be verified in-repo, and whose presence downstream tooling could parse as evidence, must not ship. Absence means no evidence: external tooling must treat a missing artifact as an error, never as `{}` empty/zero evidence; no in-repo code parses these as evidence (`src/ship/ci-suites.ts` regenerates `shadow-<round>.json` per run outside the committed tree); current-head evidence is regenerated per head outside the committed tree. (correction, F-4/F-13: the reviewed head instead truncated that file to the empty blob, leaving an empty TRACKED tombstone; the `.gitignore` rule alone does not untrack tracked files, so this patch deletes `.muse-review-artifacts/shadow-1.json` from the working tree/index - absence, not an empty tracked file, is the shipped state. The committing patch must include that deletion (`git rm --cached`/delete); a merely truncated/empty file does not satisfy F-8.)
 
 ## Property results per request type (§8.1)
 All asserted in `grammar.test.ts` over benchmark specs per type (13 tests, all pass):

@@ -244,7 +244,18 @@ export async function runSecondUplift(input: {
 	if (!checked.ok) {
 		return {
 			...fallback,
-			fallbackReason: checked.reason === "unclosed_root" ? "truncated_reply" : "unparseable_reply",
+			// F-6: name every UpliftCheck reason explicitly; new reasons keep
+			// their distinct fallback reasons instead of collapsing silently.
+			fallbackReason:
+				checked.reason === "unclosed_root"
+					? "truncated_reply"
+					: checked.reason === "root_spawn"
+						? "grammar_invalid:root_spawn"
+						: checked.reason === "second_root"
+							? "grammar_invalid:second_root"
+							: checked.reason === "oversize"
+								? "oversize_reply"
+								: "unparseable_reply",
 		};
 	}
 	// Safety net: the model's answer must carry every gateway ref; if it dropped one,
