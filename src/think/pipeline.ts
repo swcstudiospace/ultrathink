@@ -40,6 +40,7 @@ import {
 } from "./prompts.ts";
 import {
 	allocateBranches,
+	BRANCH_BUDGET,
 	buildShapeBlock,
 	buildTotEvidence,
 	defaultBranchesForKind,
@@ -573,6 +574,11 @@ function selectorCandidateText(text: string): string {
 				);
 			if (lensRef) return false;
 			if (hasSuperlative && (hasExplicitIndex || candidateIndexRef)) return false;
+			// F-26: long declarative verdicts naming a candidate/lens in
+			// superlative terms ("the best branch is the evidence-based ...")
+			// are steering at the selector stage too, whatever their length;
+			// dropped here, not only by sanitizeInstalledText after install.
+			if (hasSuperlative && (hasCandidateRef || hasLens)) return false;
 			// German/Arabic declarative superlative+candidate forms (unlisted
 			// languages cannot be enumerated; name the candidate/superlative).
 			if (
@@ -788,17 +794,18 @@ async function attemptBranch(
 			totBranchUserPayload(opts.uplift, graph, node, branchIndex),
 		);
 	} catch (error) {
-		// F-29: stamp only non-abort settled calls; an aborted call may never have reached the provider, and a still-running sibling must not stamp after rollback.
-		if (!isAbortError(unwrapRetryError(error)) && !opts.signal?.aborted) {
+		// F-23: like attemptSelection, a call already invoked and settled late
+		// (after the tree lost its abort race) was billed: stamp that late
+		// settlement even though opts.signal is now aborted. Only an abort
+		// rejection (call may never have reached the provider) stamps nothing.
+		if (!isAbortError(unwrapRetryError(error))) {
 			noteBranch?.();
 			node.branchAttempts = (node.branchAttempts ?? 0) + 1;
 		}
 		throw error;
 	}
-	if (!opts.signal?.aborted) {
-		noteBranch?.();
-		node.branchAttempts = (node.branchAttempts ?? 0) + 1;
-	}
+	noteBranch?.();
+	node.branchAttempts = (node.branchAttempts ?? 0) + 1;
 	const fill = parseNodeFill(raw);
 	if (!fill.ok) throw new FillRejectedError();
 	opts.throttle?.noteSuccess();
@@ -1070,10 +1077,13 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 				? { transient: true, reason: "fill rejected (malformed)" }
 				: isTransientFailure(r, now),
 		);
-		// F-24: retry when any cause is retryable (malformed or transient); a
-		// provider-classified cause was already handled above, and aborts too.
-		const retryable = verdicts.find((v) => v.transient);
-		return retryable ?? { transient: false, reason: verdicts[0]?.reason ?? "fill rejected" };
+		// F-24: transient only when EVERY cause is retryable (malformed or
+		// transient); any permanent cause makes the whole tree non-retryable
+		// at this layer, so a crafted malformed reply cannot amplify spend
+		// by riding on one transient sibling.
+		const permanent = verdicts.find((v) => !v.transient);
+		if (permanent) return permanent;
+		return verdicts[0] ?? { transient: false, reason: "fill rejected" };
 	}
 	// F-24: a malformed/truncated branch/selector reply retries at the fill
 	// layer within the fillRetries budget (1 + fillRetries allocated trees per
@@ -1169,7 +1179,7 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	// failure when any branch cause carries a completer report.
 	if (root instanceof BranchPhaseError) {
 		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) => rootCause(c));
-		if (roots.length > 0 && roots.every((r) => r instanceof FillRejectedError))
+		if (roots.length > 0 && roots.some((r) => r instanceof FillRejectedError))
 			ctx.malformedFailed.add(node.id);
 		ctx.causes.set(node.id, describeCause(error));
 		if (roots.some((r) => isProviderFailure(r))) ctx.providerFailed.add(node.id);
@@ -1459,6 +1469,12 @@ async function repairPass(
 	for (const node of graph.nodes) {
 		if (!ctx.failed.has(node.id) && !stale.has(node.id)) continue;
 		if (ctx.malformedFailed.has(node.id)) continue;
+		// F-24: measured-budget gate for repairing a node's own failed fill:
+		// once measured branch spend reaches the 48 ceiling, do not re-run
+		// another allocated tree for a failed node. Stale successors (not in
+		// ctx.failed; exempt here) are still refilled against their repaired
+		// predecessor below, as F-27 requires.
+		if (ctx.failed.has(node.id) && ctx.branchCalls >= BRANCH_BUDGET) continue;
 		// The branch budget bounds summed allocation per plan, not measured
 		// repair attempts: a stale successor must always be refilled after its
 		// predecessor is repaired, never retained filled against a
@@ -1504,7 +1520,17 @@ async function repairPass(
 			// node that itself failed (no good fill to keep) is degraded/cause-updated.
 			const hadRealFill =
 				!ctx.failed.has(node.id) && (!!node.conclusion?.trim() || !!node.totEvidence);
-			if (hadRealFill) continue;
+			if (hadRealFill) {
+				// F-27: the kept fill was computed against a "(predecessor
+				// unavailable)" placeholder before its predecessor was repaired;
+				// silently keeping it would deliver a stale-context conclusion
+				// unmarked. Degrade it (cause recorded) and mark its own
+				// successors stale so they refill against the degraded node.
+				degradeNode(ctx, node, error);
+				for (const child of graph.nodes)
+					if (child.dependsOn.includes(node.id)) stale.add(child.id);
+				continue;
+			}
 			// The repair pass is already the second chance: a selector failure here degrades at once (F-26).
 			if (error instanceof SelectorFailedError && error.branches.length > 0) {
 				applySelectorFallback(ctx, node, error);
