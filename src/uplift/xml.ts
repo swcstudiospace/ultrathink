@@ -97,9 +97,32 @@ function findLastClose(text: string, name: string, min: number): number {
 	return -1;
 }
 
-/** Decode predefined/numeric character references in an attribute value, as grammar.ts does. */
+/**
+ * Valid XML 1.0 character range, mirroring grammar.ts `isValidXmlCode`:
+ * rejects NUL, C0 controls (except tab/LF/CR), surrogates and FFFE/FFFF.
+ */
+function isValidXmlCode(code: number): boolean {
+	return (
+		code === 0x9 ||
+		code === 0xa ||
+		code === 0xd ||
+		(code >= 0x20 && code <= 0xd7ff) ||
+		(code >= 0xe000 && code <= 0xfffd) ||
+		(code >= 0x10000 && code <= 0x10ffff)
+	);
+}
+
+/**
+ * Decode an attribute value exactly as grammar.ts `normalizeAttrValue`/
+ * `decodeEntities` do (F-5 parity): literal TAB/LF/CR first become a space
+ * (CRLF one space), so a literal tab never equals a `&#9;` reference;
+ * predefined entities and in-range numeric references decode, while
+ * invalid references (`&#0;`, controls, surrogates) stay unexpanded text.
+ * Duplicated here because grammar.ts imports this module (no cycle).
+ */
 function decodeAttrValue(raw: string): string {
-	return raw.replace(/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g, (entity, body: string) => {
+	const normalized = raw.replace(/\r\n|\r/g, "\n").replace(/[\t\n]/g, " ");
+	return normalized.replace(/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g, (entity, body: string) => {
 		if (body === "amp") return "&";
 		if (body === "lt") return "<";
 		if (body === "gt") return ">";
@@ -107,9 +130,7 @@ function decodeAttrValue(raw: string): string {
 		if (body === "apos") return "'";
 		const code =
 			body[1] === "x" ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10);
-		return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
-			? String.fromCodePoint(code)
-			: entity;
+		return Number.isFinite(code) && isValidXmlCode(code) ? String.fromCodePoint(code) : entity;
 	});
 }
 
@@ -192,7 +213,20 @@ function hasElement(
 	rootNs: { uri: string; prefixes: Map<string, string> },
 ): Set<string> {
 	const found = new Set<string>();
-	const openStack: { name: string; wanted: string | null }[] = [];
+	// F-7 legacy shim: properly-closed/self-closing wanted local names that are
+	// direct children or nested under one non-required wrapper, in any bound
+	// namespace - the pre-tightening presence contract for host/fallback callers.
+	const legacy = new Set<string>();
+	// F-8: a close matching a non-top frame is malformed (grammar.ts rejects
+	// it); poison further credit instead of popping intervening frames.
+	let broken = false;
+	const union = (): Set<string> => new Set([...found, ...legacy]);
+	const openStack: {
+		name: string;
+		local: string;
+		wanted: string | null;
+		legacyWanted: string | null;
+	}[] = [];
 	const openCounts = new Map<string, number>();
 	// F-7: pending-direct state is per stack frame, cleared on pop: a direct
 	// frame counts only when ITS OWN close arrives (even interleaved,
@@ -294,63 +328,88 @@ function hasElement(
 			// prefix/namespace cannot pop or credit this frame, matching grammar.ts.
 			const qnameUpper = rawName.toUpperCase();
 			if (isClose) {
-				if (openCounts.has(qnameUpper)) {
-					let at = -1;
-					for (let s = openStack.length - 1; s >= 0; s--)
-						if (openStack[s]!.name === qnameUpper) {
-							at = s;
-							break;
+				if ((openCounts.get(qnameUpper) ?? 0) > 0) {
+					const top = openStack[openStack.length - 1]!;
+					if (top.name === qnameUpper) {
+						openStack.pop();
+						const c = (openCounts.get(qnameUpper) ?? 1) - 1;
+						if (c <= 0) openCounts.delete(qnameUpper);
+						else openCounts.set(qnameUpper, c);
+						if (!broken) {
+							if (top.wanted !== null) found.add(top.wanted);
+							if (top.legacyWanted !== null) legacy.add(top.legacyWanted);
+							if (found.size === wantedNames.size && legacy.size === wantedNames.size)
+								return union();
 						}
-					if (at !== -1) {
-						const frame = openStack[at]!;
-						for (let s = at; s < openStack.length; s++) {
-							const n = openStack[s]!.name;
+					} else {
+						// F-8: interleaved/mismatched close - pop through the
+						// matched frame WITHOUT crediting it or intervening
+						// frames (grammar.ts: element not closed); later sibling
+						// elements remain creditable on their own proper closes.
+						for (let s = openStack.length - 1; s >= 0; s--) {
+							const frame = openStack[s]!;
+							const n = frame.name;
 							const c = (openCounts.get(n) ?? 1) - 1;
 							if (c <= 0) openCounts.delete(n);
 							else openCounts.set(n, c);
-						}
-						openStack.length = at;
-						if (frame.wanted !== null) {
-							found.add(frame.wanted);
-							if (found.size === wantedNames.size) return found;
+							openStack.pop();
+							if (n === qnameUpper) break;
 						}
 					}
 				}
 			} else {
 				let wanted: string | null = null;
-				if (validQname && openStack.length === 0 && wantedNames.has(localUpper)) {
+				let legacyWanted: string | null = null;
+				if (validQname && wantedNames.has(localUpper)) {
 					const own = parseNamespaceBindings(inner.slice(nameEnd, e));
-					let uri: string | undefined;
-					if (qparts.length === 2) {
-						const prefix = qparts[0]!;
-						uri =
-							prefix === "xml"
-								? XML_NS_URI
-								: prefix === "xmlns"
-									? XMLNS_NS_URI
-									: (own.get(prefix) ?? rootNs.prefixes.get(prefix));
-						if (uri === "") uri = undefined;
-					} else {
-						uri = own.get("") ?? rootNs.uri;
+					if (openStack.length === 0) {
+						let uri: string | undefined;
+						if (qparts.length === 2) {
+							const prefix = qparts[0]!;
+							uri =
+								prefix === "xml"
+									? XML_NS_URI
+									: prefix === "xmlns"
+										? XMLNS_NS_URI
+										: (own.get(prefix) ?? rootNs.prefixes.get(prefix));
+							if (uri === "") uri = undefined;
+						} else {
+							uri = own.get("") ?? rootNs.uri;
+						}
+						if (uri !== undefined && uri === rootNs.uri) wanted = localUpper;
 					}
-					if (uri !== undefined && uri === rootNs.uri) wanted = localUpper;
+					// F-7 shim eligibility: unprefixed, or a bound prefix (any URI);
+					// direct, or under exactly one non-required wrapper element.
+					const parent = openStack[openStack.length - 1];
+					const shimDepth =
+						openStack.length === 0 ||
+						(openStack.length === 1 && parent !== undefined && !wantedNames.has(parent.local));
+					const legacyEligible =
+						qparts.length === 1 ||
+						qparts[0] === "xml" ||
+						qparts[0] === "xmlns" ||
+						own.has(qparts[0]!) ||
+						rootNs.prefixes.has(qparts[0]!);
+					if (shimDepth && legacyEligible) legacyWanted = localUpper;
 				}
 				if (selfClosingSlashAt(inner, i, e) !== -1) {
 					// F-6: a self-closing direct child is present (grammar skeleton
 					// counts presence regardless of self-closing); credit it now.
-					if (wanted !== null) {
-						found.add(wanted);
-						if (found.size === wantedNames.size) return found;
+					if (!broken) {
+						if (wanted !== null) found.add(wanted);
+						if (legacyWanted !== null) legacy.add(legacyWanted);
+						if (found.size === wantedNames.size && legacy.size === wantedNames.size)
+							return union();
 					}
 				} else {
-					openStack.push({ name: qnameUpper, wanted });
+					openStack.push({ name: qnameUpper, local: localUpper, wanted, legacyWanted });
 					openCounts.set(qnameUpper, (openCounts.get(qnameUpper) ?? 0) + 1);
 				}
 			}
 			i = e + 1;
 		}
 	}
-	return found;
+	return union();
 }
 
 /** Quote-aware end (`>` index) of the tag starting at `start`, or -1 (unclosed, or a nested `<` outside quotes). */
@@ -700,10 +759,29 @@ export function checkUpliftXml(raw: string, original: string, correlationId?: st
 		(alternatives) => !alternatives.some((name) => found.has(name)),
 	).map((alternatives) => alternatives[0]!);
 	if (missing.length > 0) return { ok: false, reason: "missing_child", missing };
-	return {
-		ok: true,
-		xml: ensureOriginal(stripped.slice(root.index, closeEnd), original, correlationId),
-	};
+	const sanitized = ensureOriginal(stripped.slice(root.index, closeEnd), original, correlationId);
+	// F-9: re-check presence on the SANITISED document. removeOriginal's
+	// trailing pass extends an unclosed model ORIGINAL opener to the root
+	// close, deleting following siblings; never return that truncation as ok.
+	const allMissing = REQUIRED_CHILDREN.map((alternatives) => alternatives[0]!);
+	const sRoot = findRootOpen(sanitized);
+	let sOpenEnd = sRoot ? tagEndAt(sanitized, sRoot.index) : -1;
+	if (sRoot && sOpenEnd === -1) sOpenEnd = tagEndAtLenient(sanitized, sRoot.index);
+	const sClose = sRoot && sOpenEnd !== -1 ? findLastClose(sanitized, sRoot.name, sOpenEnd + 1) : -1;
+	if (!sRoot || sOpenEnd === -1 || sClose === -1)
+		return { ok: false, reason: "missing_child", missing: allMissing };
+	const sBindings = parseNamespaceBindings(sanitized.slice(sRoot.index + 1 + sRoot.name.length, sOpenEnd));
+	const sPrefixes = new Map<string, string>();
+	for (const [prefix, uri] of sBindings) if (prefix !== "") sPrefixes.set(prefix, uri);
+	const sFound = hasElement(sanitized.slice(sOpenEnd + 1, sClose), new Set(REQUIRED_CHILDREN.flat()), {
+		uri: sBindings.get("") ?? "",
+		prefixes: sPrefixes,
+	});
+	const sMissing = REQUIRED_CHILDREN.filter(
+		(alternatives) => !alternatives.some((name) => sFound.has(name)),
+	).map((alternatives) => alternatives[0]!);
+	if (sMissing.length > 0) return { ok: false, reason: "missing_child", missing: sMissing };
+	return { ok: true, xml: sanitized };
 }
 
 /** The accepted uplift XML, or null for any refusal (see `checkUpliftXml` for the reason). */

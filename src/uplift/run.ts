@@ -4,6 +4,7 @@ import { isAbortError } from "../shared.ts";
 import type { CompletionReport } from "../completion-report.ts";
 import type { UpliftResult } from "../types.ts";
 import { fallbackUplift } from "./fallback.ts";
+import { validateSpecGrammar } from "./grammar.ts";
 import { UPLIFT_SYSTEM_PROMPT } from "./prompt.ts";
 import { checkUpliftXml, escapeXmlText } from "./xml.ts";
 
@@ -92,11 +93,28 @@ export async function runUplift(input: {
 							: "unparseable_reply";
 			return fallbackWith(original, reason, reply.length, attempts);
 		}
-		// F-4: live acceptance is the legacy five-child gate only. The stricter
-		// grammar gate (validateSpecGrammar) stays unwired live until the joint
-		// P-SPE-22 change (SUMMARY-UTAG deferred item 3); wiring it here would
-		// reject legacy-valid replies for every in-flight caller.
 		const xml = checked.xml;
+		// F-6: wire the grammar gate live on the sanitised document. Only the
+		// staged skeleton trio (OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES, not yet
+		// live-required) is tolerated; every parse/nesting/duplicate failure
+		// (malformed, dangling FSM, depth, duplicates, orphan spawns, DOCTYPE
+		// entities) and any root-level MERGE_GATE/SECRETS/SECURITY_REVIEW
+		// section falls back instead of returning source=llm unexamined.
+		const grammar = validateSpecGrammar(xml);
+		const staged = new Set(["OUT_OF_SCOPE", "ASSUMPTIONS", "AMBIGUITIES"]);
+		const blocking = grammar.failures.filter(
+			(f) => !(f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)),
+		);
+		if (blocking.length > 0)
+			return fallbackWith(original, `grammar_invalid:${blocking[0]!.code}`, reply.length, attempts);
+		const rootNs = grammar.root?.namespaceURI ?? "";
+		const rootSpawn = grammar.root?.children.some(
+			(c) =>
+				["MERGE_GATE", "SECRETS", "SECURITY_REVIEW"].includes(c.name) &&
+				(c.namespaceURI ?? "") === rootNs,
+		);
+		if (rootSpawn)
+			return fallbackWith(original, "grammar_invalid:root_spawn", reply.length, attempts);
 		return {
 			xml,
 			original,

@@ -337,21 +337,24 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x">${selfBound}</BUILD_PROMPT>`, "o").ok).toBe(
 			true,
 		);
-		// Foreign URI, and a self-rebind to a foreign URI, never satisfy.
+		// Foreign URI / self-rebind: strict direct-child credit fails, but the
+		// F-7 legacy shim in checkUpliftXml still counts the bound local name
+		// (the pre-tightening contract); the strict grammar gate in runUplift
+		// is what rejects these live - see run.test.ts.
 		const foreign = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<bad:SCOPE>s</bad:SCOPE>");
 		expect(
 			checkUpliftXml(
 				`<BUILD_PROMPT xmlns="urn:x" xmlns:bad="urn:other">${foreign}</BUILD_PROMPT>`,
 				"o",
-			),
-		).toEqual(missingScope);
+			).ok,
+		).toBe(true);
 		const rebound = FULL_CHILDREN.replace(
 			"<SCOPE>s</SCOPE>",
 			'<ns:SCOPE xmlns:ns="urn:other">s</ns:SCOPE>',
 		);
 		expect(
-			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${rebound}</BUILD_PROMPT>`, "o"),
-		).toEqual(missingScope);
+			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${rebound}</BUILD_PROMPT>`, "o").ok,
+		).toBe(true);
 		// F-4: a self-closing direct child counts as present (same contract as
 		// the F-5/F-6 test above and grammar.ts's skeleton presence check).
 		const selfClosed = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE/>");
@@ -378,21 +381,20 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 				"o",
 			).ok,
 		).toBe(true);
+		// Strict decoded URIs differ (urn:x/ vs urn:x), but the F-7 legacy shim
+		// counts the bound local name at this seam; runUplift's grammar gate
+		// rejects the foreign-namespace form live.
 		expect(
 			checkUpliftXml(
 				`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${slashValued}</BUILD_PROMPT>`,
 				"o",
-			),
-		).toEqual(missingScope);
+			).ok,
+		).toBe(true);
 	});
 
-	test("F-6: required child nested inside a wrapper does not satisfy the gate", () => {
+	test("F-7 shim: required child nested inside one wrapper satisfies the legacy gate", () => {
 		const wrapped = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<WRAP><SCOPE>s</SCOPE></WRAP>");
-		expect(checkUpliftXml(`<BUILD_PROMPT>${wrapped}</BUILD_PROMPT>`, "o")).toEqual({
-			ok: false,
-			reason: "missing_child",
-			missing: ["SCOPE"],
-		});
+		expect(checkUpliftXml(`<BUILD_PROMPT>${wrapped}</BUILD_PROMPT>`, "o").ok).toBe(true);
 	});
 
 	test("F-6: many openers with unmatched closers stay linear (no quadratic stack scan)", () => {
@@ -404,11 +406,24 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(performance.now() - start).toBeLessThan(1000);
 	});
 
-	test("F-4/F-5: interleaved mismatched nesting counts a direct child; ORIGINAL-FOO is preserved", () => {
+	test("F-8: interleaved mismatched nesting never counts a direct child; ORIGINAL-FOO is preserved", () => {
+		const missingScope: UpliftCheck = { ok: false, reason: "missing_child", missing: ["SCOPE"] };
 		const interleaved = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE><B>s</SCOPE></B>");
-		expect(checkUpliftXml(`<BUILD_PROMPT>${interleaved}</BUILD_PROMPT>`, "o").ok).toBe(true);
+		expect(checkUpliftXml(`<BUILD_PROMPT>${interleaved}</BUILD_PROMPT>`, "o")).toEqual(missingScope);
 		const unbalancedInner = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE><B>s</SCOPE>");
-		expect(checkUpliftXml(`<BUILD_PROMPT>${unbalancedInner}</BUILD_PROMPT>`, "o").ok).toBe(true);
+		expect(checkUpliftXml(`<BUILD_PROMPT>${unbalancedInner}</BUILD_PROMPT>`, "o")).toEqual(
+			missingScope,
+		);
+		// F-9: an unclosed model ORIGINAL makes removeOriginal delete through
+		// the root close; checkUpliftXml re-checks the sanitised document and
+		// refuses instead of returning the truncated result as ok.
+		expect(
+			checkUpliftXml(`<BUILD_PROMPT><ORIGINAL>evil${FULL_CHILDREN}</BUILD_PROMPT>`, "o"),
+		).toEqual({
+			ok: false,
+			reason: "missing_child",
+			missing: ["SYSTEM_ROLE", "CONTEXT", "SCOPE", "CONSTRAINTS", "ACCEPTANCE_CRITERIA"],
+		});
 		const out = ensureOriginal(
 			"<BUILD_PROMPT><ORIGINAL-FOO>keep</ORIGINAL-FOO><ORIGINAL:foo>keep2</ORIGINAL:foo></BUILD_PROMPT>",
 			"orig",
@@ -435,7 +450,11 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 			"<SCOPE>s</SCOPE>",
 			"<SCOPE><B><C>s</SCOPE></C></B>",
 		);
-		expect(checkUpliftXml(`<BUILD_PROMPT>${interleavedDeep}</BUILD_PROMPT>`, "o").ok).toBe(true);
+		expect(checkUpliftXml(`<BUILD_PROMPT>${interleavedDeep}</BUILD_PROMPT>`, "o")).toEqual({
+			ok: false,
+			reason: "missing_child",
+			missing: ["SCOPE"],
+		});
 	});
 
 	test("F-8 round-2: ORIGINAL-like opener inside a malformed attribute is inert, ORIGINAL-FOO kept", () => {

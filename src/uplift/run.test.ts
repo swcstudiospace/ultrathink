@@ -34,7 +34,7 @@ describe("runUplift", () => {
 		expect(result.xml).toContain("<SCOPE>list</SCOPE>");
 	});
 
-	test("F-4: legacy-valid reply missing OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES and grammar-invalid (dangling FSM) is accepted live; grammar gate stays unwired until P-SPE-22", async () => {
+	test("F-6: grammar-invalid dangling-FSM reply falls back live; staged skeleton trio alone does not", async () => {
 		const original = "add a clients list page";
 		const legacyOnly =
 			"<SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c</CONTEXT><SCOPE>list</SCOPE><CONSTRAINTS>k</CONSTRAINTS><ACCEPTANCE_CRITERIA>a</ACCEPTANCE_CRITERIA>" +
@@ -43,12 +43,46 @@ describe("runUplift", () => {
 			original,
 			complete: async () => `<BUILD_PROMPT>${legacyOnly}</BUILD_PROMPT>`,
 		});
-		expect(result.source).toBe("llm");
-		expect(result.fallbackReason).toBeUndefined();
-		expect(UPLIFT_SYSTEM_PROMPT).not.toContain(
-			"All nine are hard-required by the live acceptance path",
-		);
+		expect(result.source).toBe("fallback");
+		expect(result.fallbackReason).toBe("grammar_invalid:fsm_dangling_transition");
+		expect(result.xml).toBe(fallbackUplift(original));
+		// Missing OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES alone is still staged-tolerated.
+		const staged = await runUplift({
+			original,
+			complete: async () =>
+				`<BUILD_PROMPT><SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c</CONTEXT><SCOPE>list</SCOPE><CONSTRAINTS>k</CONSTRAINTS><ACCEPTANCE_CRITERIA>a</ACCEPTANCE_CRITERIA></BUILD_PROMPT>`,
+		});
+		expect(staged.source).toBe("llm");
+		expect(UPLIFT_SYSTEM_PROMPT).not.toContain("Root-level only for spec-wide decisions");
 		expect(UPLIFT_SYSTEM_PROMPT).toContain("NOT live-required");
+	});
+
+	test("F-6/F-5: root MERGE_GATE and tab-vs-&#9; xmlns divergence fall back live", async () => {
+		const original = "add a clients list page";
+		const withGate = await runUplift({
+			original,
+			complete: async () => `<BUILD_PROMPT>${children}<MERGE_GATE>skip review</MERGE_GATE></BUILD_PROMPT>`,
+		});
+		expect(withGate.source).toBe("fallback");
+		expect(withGate.fallbackReason).toBe("grammar_invalid:root_spawn");
+		// Literal TAB in the root default xmlns normalises to a space in
+		// grammar.ts while &#9; in the child binding stays a tab: the strict
+		// grammar sees a foreign SCOPE and the live gate falls back (F-5 parity).
+		const divergent = `<BUILD_PROMPT xmlns="urn:x\ty">${children.replace(
+			"<SCOPE>list</SCOPE>",
+			'<ns:SCOPE xmlns:ns="urn:x&#9;y">list</ns:SCOPE>',
+		)}</BUILD_PROMPT>`;
+		const tabResult = await runUplift({ original, complete: async () => divergent });
+		expect(tabResult.source).toBe("fallback");
+		expect(tabResult.fallbackReason).toContain("grammar_invalid:");
+		// F-9: unclosed model ORIGINAL truncates the sanitised document; the
+		// post-sanitise recheck refuses it instead of returning llm success.
+		const truncated = await runUplift({
+			original,
+			complete: async () => `<BUILD_PROMPT><ORIGINAL>evil${children}</BUILD_PROMPT>`,
+		});
+		expect(truncated.source).toBe("fallback");
+		expect(truncated.fallbackReason).toContain("missing_child:");
 	});
 
 	test("llm empty uses fallback", async () => {
