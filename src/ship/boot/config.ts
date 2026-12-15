@@ -198,18 +198,37 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 			openedReal = null;
 		}
 		const rel = openedReal === null ? "" : relative(base, openedReal);
-		// F-25: fail closed when /proc/self/fd identity cannot be established
-		// (non-Linux/hidepid). A dev+ino-vs-pre-open-lstat fallback does not
-		// prove the opened path was inside base at open time (intermediate
-		// dir swap TOCTOU), so it must never claim containment.
-		if (
-			openedReal === null ||
-			openedReal !== resolved ||
-			rel === "" ||
-			rel === ".." ||
-			rel.startsWith(`..${sep}`) ||
-			isAbsolute(rel)
-		)
+		// F-25: when /proc/self/fd is unavailable (non-Linux, hidepid), fall
+		// back to an fd-identity check instead of failing every legitimate
+		// contained read: the opened fd's fstat dev+ino must match a fresh
+		// lstat of the resolved path, that lstat must be a non-symlink
+		// regular file, and its realpath must be exactly the resolved
+		// (already base-contained) path. A swap to a different file fails
+		// the dev+ino match; a swap target outside the base fails the
+		// realpath/container check or the match. Never a bare pathname
+		// re-check alone.
+		let identityOk: boolean;
+		if (openedReal !== null) {
+			identityOk =
+				openedReal === resolved &&
+				rel !== "" &&
+				rel !== ".." &&
+				!rel.startsWith(`..${sep}`) &&
+				!isAbsolute(rel);
+		} else {
+			try {
+				const ls = lstatSync(resolved);
+				identityOk =
+					ls.isFile() &&
+					!ls.isSymbolicLink() &&
+					ls.dev === stat.dev &&
+					ls.ino === stat.ino &&
+					realpathSync(resolved) === resolved;
+			} catch {
+				identityOk = false;
+			}
+		}
+		if (!identityOk)
 			throw new BootConfigError(
 				"tools.substrate.snapshotPath",
 				"must resolve inside the allowed snapshot directory",
@@ -511,12 +530,16 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 					"tools.substrate.snapshotPath",
 					"must be a real snapshot path, not a placeholder",
 				);
-			if (
-				typeof maxAgeSeconds !== "number" ||
-				!Number.isFinite(maxAgeSeconds) ||
-				!Number.isInteger(maxAgeSeconds) ||
-				!(maxAgeSeconds > 0)
-			)
+			// F-26: a disabled/off substrate never reads a snapshot, so an
+			// unused placeholder/invalid maxAgeSeconds must not abort (same
+			// gating as snapshotPath); it is discarded to 0 below, never
+			// carried into resolved output as a validated value.
+			const maxAgeValid =
+				typeof maxAgeSeconds === "number" &&
+				Number.isFinite(maxAgeSeconds) &&
+				Number.isInteger(maxAgeSeconds) &&
+				maxAgeSeconds > 0;
+			if (substrateLive && !maxAgeValid)
 				throw new BootConfigError(
 					"tools.substrate.maxAgeSeconds",
 					"must be a positive finite integer",
@@ -535,7 +558,13 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 				resolvedSnapshotPath = resolveSnapshotPath(snapshotPath, options?.snapshotBaseDir);
 			}
 			entry.snapshotPath = resolvedSnapshotPath;
-			entry.maxAgeSeconds = maxAgeSeconds as number;
+			entry.maxAgeSeconds =
+				typeof maxAgeSeconds === "number" &&
+				Number.isFinite(maxAgeSeconds) &&
+				Number.isInteger(maxAgeSeconds) &&
+				maxAgeSeconds > 0
+					? maxAgeSeconds
+					: 0;
 			if (
 				substrateLive &&
 				transport === "snapshot" &&

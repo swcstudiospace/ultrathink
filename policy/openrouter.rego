@@ -90,11 +90,22 @@ violations contains {"rule": "O-R1", "file": source.file, "detail": sprintf("%s:
 	ref != "provider"
 }
 
+# F-24: provider-only boot files are exempt from the generic rule only when
+# every reference is the quoted provider id (the provider-only rule above
+# flags any other kind there); they need no full allow-list entry, and as
+# they carry no refs in the tree a full entry would go stale.
+provider_only_ok(source) if {
+	source.file in openrouter_provider_only
+	count(source.refs) > 0
+	every ref in source.refs { ref == "provider" }
+}
+
 # O-R1: a file that references OpenRouter and is not on the allow-list.
 violations contains {"rule": "O-R1", "file": source.file, "detail": sprintf("%s: OpenRouter is for Jev decisions only (%s)", [source.file, concat(", ", source.refs)])} if {
 	some source in input.sources
 	count(source.refs) > 0
 	not openrouter_allowed[source.file]
+	not provider_only_ok(source)
 }
 
 # O-R1, stale entry: an allow-listed file that no longer references OpenRouter (or is gone) must leave the list, so

@@ -198,13 +198,21 @@ function stageFailureOrdered(
 	if (tool.failure === "abort") {
 		// F-29/F-35: build a sorted COPY (never mutate the caller's array);
 		// BootStageError clones the records again.
+		// F-28: include the failing stage itself (it typically has not been
+		// pushed yet) so callers can tell which stage aborted from stages
+		// alone; rank spawn explicitly last by name, never merely because
+		// the unknown-name fallback coincides at MAX_SAFE_INTEGER.
 		let ordered = stages.map((s) => ({ ...s }));
+		if (!ordered.some((s) => s.name === stage))
+			ordered.push({ name: stage, mode, status: "degraded", detail: safe });
 		if (orderOf && ordered.length) {
+			const rank = (name: string): number =>
+				name === "spawn" ? Number.MAX_SAFE_INTEGER : orderOf(name);
 			// F-27: pin resolve-config explicitly by name, never by position.
 			const pinned = ordered.filter((s) => s.name === "resolve-config");
 			const rest = ordered
 				.filter((s) => s.name !== "resolve-config")
-				.sort((a, b) => orderOf(a.name) - orderOf(b.name));
+				.sort((a, b) => rank(a.name) - rank(b.name));
 			ordered = [...pinned, ...rest];
 		}
 		throw new BootStageError(stage, safe, ordered);
@@ -258,11 +266,44 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 			throw new Error("bootManifest is not safely clonable (fail-closed)");
 		}
 	};
+	// F-27: never spread the hostile artefact ({...artefact} invokes getters
+	// and can throw raw, and assignment-style copying can hit the __proto__
+	// setter). Copy own enumerable keys one by one via defineProperty,
+	// skipping a throwing getter, then define bootManifest the same way.
+	const withManifest = (bm: BootManifest): T & { bootManifest: BootManifest } => {
+		const out: Record<string, unknown> = {};
+		let keys: string[] = [];
+		try {
+			keys = Object.keys(artefact);
+		} catch {
+			keys = [];
+		}
+		for (const k of keys) {
+			if (k === "bootManifest") continue;
+			try {
+				Object.defineProperty(out, k, {
+					value: artefact[k],
+					enumerable: true,
+					writable: true,
+					configurable: true,
+				});
+			} catch {
+				// Throwing getter / hostile proxy trap: skip that key.
+			}
+		}
+		Object.defineProperty(out, "bootManifest", {
+			value: bm,
+			enumerable: true,
+			writable: true,
+			configurable: true,
+		});
+		return out as T & { bootManifest: BootManifest };
+	};
 	try {
 		if (!Object.prototype.hasOwnProperty.call(artefact, "bootManifest"))
-			return { ...artefact, bootManifest: freshManifest() };
+			return withManifest(freshManifest());
 		const prior = artefact.bootManifest;
-		if (!isRecord(prior)) return { ...artefact, bootManifest: freshManifest() };
+		if (!isRecord(prior)) return withManifest(freshManifest());
 		const p = prior as Partial<BootManifest>;
 		const merged: BootManifest = freshManifest();
 		for (const k of ["leg", "configVersion", "swarmVariant", "spawnChannel"] as const) {
@@ -289,12 +330,12 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 					configurable: true,
 				});
 		}
-		return { ...artefact, bootManifest: merged };
+		return withManifest(merged);
 	} catch (e) {
 		// Hostile/cyclic prior: ignore it and attach the fresh manifest; a
 		// freshManifest() failure above rethrows its safe fail-closed Error.
 		if (e instanceof Error && e.message.includes("not safely clonable")) throw e;
-		return { ...artefact, bootManifest: freshManifest() };
+		return withManifest(freshManifest());
 	}
 }
 
