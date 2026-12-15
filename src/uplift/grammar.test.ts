@@ -1148,6 +1148,16 @@ describe("review findings F-66..F-67 (round-6 regressions)", () => {
 		expect(r.repairs.length).toBeLessThanOrEqual(10);
 		expect(r.result.ok).toBe(false);
 	});
+	test("repair budget is shared across all three phases (100 total, not per phase)", () => {
+		const xml = canonical(
+			"BUILD_PROMPT",
+			CORE + "<CONSTRAINT>x</CONSTRAINT>".repeat(60) + "<SURF>x</SURF>".repeat(60),
+		);
+		const r = repairSpecOnce(xml);
+		expect(r.repairs.filter((x) => x.includes("normalised doublet"))).toHaveLength(60);
+		expect(r.repairs.length).toBeLessThanOrEqual(100);
+		expect(r.repairs.filter((x) => x.includes("merged duplicate sibling"))).toHaveLengthLessThan(59);
+	});
 });
 
 describe("review findings F-1..F-8 (round-7 regressions)", () => {

@@ -66,16 +66,16 @@ describe("runUplift", () => {
 		});
 		expect(withGate.source).toBe("fallback");
 		expect(withGate.fallbackReason).toBe("grammar_invalid:root_spawn");
-		// Literal TAB in the root default xmlns normalises to a space in
-		// grammar.ts while &#9; in the child binding stays a tab: the strict
-		// grammar sees a foreign SCOPE and the live gate falls back (F-5 parity).
+		// Literal TAB in the root default xmlns normalises to a space while
+		// &#9; in the child binding stays a tab: the SCOPE is foreign-namespace,
+		// so checkUpliftXml itself reports missing_child (F-5 parity).
 		const divergent = `<BUILD_PROMPT xmlns="urn:x\ty">${children.replace(
 			"<SCOPE>list</SCOPE>",
 			'<ns:SCOPE xmlns:ns="urn:x&#9;y">list</ns:SCOPE>',
 		)}</BUILD_PROMPT>`;
 		const tabResult = await runUplift({ original, complete: async () => divergent });
 		expect(tabResult.source).toBe("fallback");
-		expect(tabResult.fallbackReason).toContain("grammar_invalid:");
+		expect(tabResult.fallbackReason).toBe("missing_child:SCOPE");
 		// F-9: unclosed model ORIGINAL truncates the sanitised document; the
 		// post-sanitise recheck refuses it instead of returning llm success.
 		const truncated = await runUplift({

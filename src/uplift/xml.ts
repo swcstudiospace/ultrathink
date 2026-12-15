@@ -22,7 +22,9 @@ const XMLNS_NS_URI = "http://www.w3.org/2000/xmlns/";
  * legacy child. That says nothing about external hosts (F-7): a downstream gate using
  * strict-equality on the legacy five may reject extras, so the prompt must not present
  * the nine-section form as gate-proof. The stricter nine-child skeleton is enforced
- * only by the grammar validator on canonical spec records (grammar.ts), not wired live.
+ * only by the grammar validator on canonical spec records (grammar.ts); runUplift
+ * also runs that validator live on the sanitised reply, tolerating only the staged
+ * OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES skeleton gaps (see run.ts).
  */
 const REQUIRED_CHILDREN: readonly (readonly string[])[] = [
 	["SYSTEM_ROLE"],
@@ -216,19 +218,13 @@ function hasElement(
 	rootNs: { uri: string; prefixes: Map<string, string> },
 ): Set<string> {
 	const found = new Set<string>();
-	// F-7 legacy shim: properly-closed/self-closing wanted local names that are
-	// direct children or nested under one non-required wrapper, in any bound
-	// namespace - the pre-tightening presence contract for host/fallback callers.
-	const legacy = new Set<string>();
 	// F-8: a close matching a non-top frame is malformed (grammar.ts rejects
 	// it); poison further credit instead of popping intervening frames.
 	const broken = false;
-	const union = (): Set<string> => new Set([...found, ...legacy]);
 	const openStack: {
 		name: string;
 		local: string;
 		wanted: string | null;
-		legacyWanted: string | null;
 	}[] = [];
 	const openCounts = new Map<string, number>();
 	// F-7: pending-direct state is per stack frame, cleared on pop: a direct
@@ -340,9 +336,7 @@ function hasElement(
 						else openCounts.set(qnameUpper, c);
 						if (!broken) {
 							if (top.wanted !== null) found.add(top.wanted);
-							if (top.legacyWanted !== null) legacy.add(top.legacyWanted);
-							if (found.size === wantedNames.size && legacy.size === wantedNames.size)
-								return union();
+							if (found.size === wantedNames.size) return found;
 						}
 					} else {
 						// F-8: interleaved/mismatched close - pop through the
@@ -362,7 +356,6 @@ function hasElement(
 				}
 			} else {
 				let wanted: string | null = null;
-				let legacyWanted: string | null = null;
 				if (validQname && wantedNames.has(localUpper)) {
 					const own = parseNamespaceBindings(inner.slice(nameEnd, e));
 					if (openStack.length === 0) {
@@ -381,37 +374,23 @@ function hasElement(
 						}
 						if (uri !== undefined && uri === rootNs.uri) wanted = localUpper;
 					}
-					// F-7 shim eligibility: unprefixed, or a bound prefix (any URI);
-					// direct, or under exactly one non-required wrapper element.
-					const parent = openStack[openStack.length - 1];
-					const shimDepth =
-						openStack.length === 0 ||
-						(openStack.length === 1 && parent !== undefined && !wantedNames.has(parent.local));
-					const legacyEligible =
-						qparts.length === 1 ||
-						qparts[0] === "xml" ||
-						qparts[0] === "xmlns" ||
-						own.has(qparts[0]!) ||
-						rootNs.prefixes.has(qparts[0]!);
-					if (shimDepth && legacyEligible) legacyWanted = localUpper;
 				}
 				if (selfClosingSlashAt(inner, i, e) !== -1) {
 					// F-6: a self-closing direct child is present (grammar skeleton
 					// counts presence regardless of self-closing); credit it now.
 					if (!broken) {
 						if (wanted !== null) found.add(wanted);
-						if (legacyWanted !== null) legacy.add(legacyWanted);
-						if (found.size === wantedNames.size && legacy.size === wantedNames.size) return union();
+						if (found.size === wantedNames.size) return found;
 					}
 				} else {
-					openStack.push({ name: qnameUpper, local: localUpper, wanted, legacyWanted });
+					openStack.push({ name: qnameUpper, local: localUpper, wanted });
 					openCounts.set(qnameUpper, (openCounts.get(qnameUpper) ?? 0) + 1);
 				}
 			}
 			i = e + 1;
 		}
 	}
-	return union();
+	return found;
 }
 
 /** Quote-aware end (`>` index) of the tag starting at `start`, or -1 (unclosed, or a nested `<` outside quotes). */

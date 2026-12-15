@@ -337,25 +337,22 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x">${selfBound}</BUILD_PROMPT>`, "o").ok).toBe(
 			true,
 		);
-		// Foreign URI / self-rebind: strict direct-child credit fails, but the
-		// F-7 legacy shim in checkUpliftXml still counts the bound local name
-		// (the pre-tightening contract); the strict grammar gate in runUplift
-		// is what rejects these live - see run.test.ts.
+		// Foreign URI / self-rebind: only a direct child in the root's expanded
+		// namespace counts here, so checkUpliftXml itself reports missing_child.
 		const foreign = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<bad:SCOPE>s</bad:SCOPE>");
 		expect(
 			checkUpliftXml(
 				`<BUILD_PROMPT xmlns="urn:x" xmlns:bad="urn:other">${foreign}</BUILD_PROMPT>`,
 				"o",
-			).ok,
-		).toBe(true);
+			),
+		).toEqual(missingScope);
 		const rebound = FULL_CHILDREN.replace(
 			"<SCOPE>s</SCOPE>",
 			'<ns:SCOPE xmlns:ns="urn:other">s</ns:SCOPE>',
 		);
 		expect(
-			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${rebound}</BUILD_PROMPT>`, "o")
-				.ok,
-		).toBe(true);
+			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${rebound}</BUILD_PROMPT>`, "o"),
+		).toEqual(missingScope);
 		// F-4: a self-closing direct child counts as present (same contract as
 		// the F-5/F-6 test above and grammar.ts's skeleton presence check).
 		const selfClosed = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE/>");
@@ -382,20 +379,23 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 				"o",
 			).ok,
 		).toBe(true);
-		// Strict decoded URIs differ (urn:x/ vs urn:x), but the F-7 legacy shim
-		// counts the bound local name at this seam; runUplift's grammar gate
-		// rejects the foreign-namespace form live.
+		// Strict decoded URIs differ (urn:x/ vs urn:x): the child is in a foreign
+		// namespace, so it does not satisfy the gate at this seam either.
 		expect(
 			checkUpliftXml(
 				`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${slashValued}</BUILD_PROMPT>`,
 				"o",
-			).ok,
-		).toBe(true);
+			),
+		).toEqual(missingScope);
 	});
 
-	test("F-7 shim: required child nested inside one wrapper satisfies the legacy gate", () => {
+	test("required child nested inside a wrapper does not satisfy the gate", () => {
 		const wrapped = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<WRAP><SCOPE>s</SCOPE></WRAP>");
-		expect(checkUpliftXml(`<BUILD_PROMPT>${wrapped}</BUILD_PROMPT>`, "o").ok).toBe(true);
+		expect(checkUpliftXml(`<BUILD_PROMPT>${wrapped}</BUILD_PROMPT>`, "o")).toEqual({
+			ok: false,
+			reason: "missing_child",
+			missing: ["SCOPE"],
+		});
 	});
 
 	test("F-6: many openers with unmatched closers stay linear (no quadratic stack scan)", () => {

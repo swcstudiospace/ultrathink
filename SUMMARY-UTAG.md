@@ -122,8 +122,13 @@ that list.
   skeleton and is presence-only (ignores extras) - but that does NOT guarantee downstream
   strict-equality host gates accept extras. Staged contract: the prompt hard-requires only the
   legacy five (+ORIGINAL) live, instructs including OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES when
-  genuinely relevant (no empty stubs), and the stricter nine-child grammar gate stays unwired
-  until the joint P-SPE-22 change (Deferred item 3) updates external gates first.
+  genuinely relevant (no empty stubs). The grammar validator IS wired live in
+  `runUplift` (`src/uplift/run.ts`): every parse/nesting/duplicate failure and any
+  root-level MERGE_GATE/SECRETS/SECURITY_REVIEW section in the root namespace falls
+  back (`grammar_invalid:<code>` / `grammar_invalid:root_spawn`), tolerating only
+  the staged trio's skeleton `missing_child` gaps. What stays deferred to the joint
+  P-SPE-22 change (Deferred item 3) is making all nine children live-required and
+  updating external gates first.
 - Nesting: forensic measured fragment depth 2-3 (counted under a synthetic wrapper), i.e. 3-4
   counted on the canonical artefact (root = depth 1). That figure is retained as the historical
   forensic measurement only - the committed fixture is now text-free (tags only, no nesting), so
@@ -150,8 +155,11 @@ was edited by this unit; no think/ hook was needed by the validator.
    the joint schema change (D-G5); repo-side production + digest surfacing is built here.
 2. P-P4 / D-G2 ratification of the `_FLOW` pattern - pattern implemented as specified, property
    inactive until ratified.
-3. Wiring `validateSpecGrammar` into the live uplift acceptance path (`src/uplift/run.ts`,
-   `src/host/grokbot.ts`) - the validator is built and tested at the xml.ts seam; switching the
-   live gate over changes refusal behaviour for every in-flight caller and should land with the
-   P-SPE-22 joint schema/driver change, not inside this unit's file boundary.
+3. Making the nine-child grammar skeleton live-required (`src/uplift/run.ts`,
+   `src/host/grokbot.ts`) - `validateSpecGrammar` already runs live in `runUplift` on the
+   sanitised reply (all parse/nesting/duplicate failures and root
+   MERGE_GATE/SECRETS/SECURITY_REVIEW fall back), tolerating only the staged trio's
+   skeleton gaps; requiring OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES live changes refusal
+   behaviour for every in-flight caller and should land with the P-SPE-22 joint
+   schema/driver change, not inside this unit's file boundary.
 4. Merge gate: merge only at Code Review 5/5 + all-green CI (see PR for the live gate state).
