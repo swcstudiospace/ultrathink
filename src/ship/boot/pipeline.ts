@@ -343,11 +343,33 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		throw new BootStageError("resolve-config", "pipeline input must be an object (fail-closed)", []);
 	const now = input.now ?? Date.now;
 	const stages: BootStageRecord[] = [];
+	// F-25-r4: cache the untrusted leg exactly once before any use.
+	let legRaw: unknown;
+	try {
+		legRaw = input.leg;
+	} catch {
+		throw new BootStageError("resolve-config", "leg is not a configured leg (fail-closed)", []);
+	}
+	// F-26-r4: cache snapshotBaseDir once; a base pinned on an already-
+	// resolved config wins so resolve and read share one containment root.
+	let pinnedBase: string | undefined;
+	try {
+		const c: unknown = input.config;
+		if (c !== null && typeof c === "object") {
+			const p: unknown = (c as { snapshotBaseDir?: unknown }).snapshotBaseDir;
+			if (typeof p === "string") pinnedBase = p;
+		}
+	} catch {
+		pinnedBase = undefined;
+	}
+	const cachedSnapshotBaseDir: string | undefined = pinnedBase ?? input.snapshotBaseDir;
 
 	// Stage 1: resolve config (fail-closed; resolveBootConfig throws naming the key).
 	const config: BootConfig = resolveBootConfig(input.config, {
-		snapshotBaseDir: input.snapshotBaseDir,
+		snapshotBaseDir: cachedSnapshotBaseDir,
 	});
+	const effectiveSnapshotBaseDir: string | undefined =
+		config.snapshotBaseDir ?? cachedSnapshotBaseDir;
 	// F-28/F-29: ordering helpers are defined BEFORE any abort throw below,
 	// and sortedStages() returns cloned records without mutating `stages`.
 	const toolOrderOf = (name: string): number =>
@@ -382,19 +404,20 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	// Own-property check only: inherited names ('toString', 'constructor',
 	// '__proto__') on a plain object are truthy and must not pass as configured.
 	if (
-		typeof input.leg !== "string" ||
-		!Object.prototype.hasOwnProperty.call(config.legs, input.leg)
+		typeof legRaw !== "string" ||
+		!Object.prototype.hasOwnProperty.call(config.legs, legRaw)
 	)
 		throw new BootStageError(
 			"resolve-config",
-			`leg ${sanitizeDetail(safeString(input.leg))} is not a configured leg (fail-closed)`,
+			`leg ${sanitizeDetail(safeString(legRaw))} is not a configured leg (fail-closed)`,
 			sortedStages(),
 		);
+	const leg = legRaw as BootLeg;
 	stages.push({
 		name: "resolve-config",
 		mode: "fail-closed",
 		status: "ok",
-		detail: `configVersion ${sanitizeDetail(config.configVersion)} legOrder ${config.legs[input.leg].order}`,
+		detail: `configVersion ${sanitizeDetail(config.configVersion)} legOrder ${config.legs[leg].order}`,
 	});
 	const stageFailure = (
 		tool: BootToolConfig,
@@ -403,23 +426,23 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		stageList: BootStageRecord[],
 		mode: string,
 	): void => stageFailureOrdered(tool, stage, detail, stageList, mode, toolOrderOf);
-	const legConfig = config.legs[input.leg];
+	const legConfig = config.legs[leg];
 	if (!legConfig.enabled)
 		throw new BootStageError(
 			"resolve-config",
-			`leg ${sanitizeDetail(safeString(input.leg))} is disabled in boot config`,
+			`leg ${sanitizeDetail(leg)} is disabled in boot config`,
 			sortedStages(),
 		);
 	if (legConfig.transport === "off")
 		throw new BootStageError(
 			"resolve-config",
-			`leg ${sanitizeDetail(safeString(input.leg))} transport is off in boot config`,
+			`leg ${sanitizeDetail(leg)} transport is off in boot config`,
 			sortedStages(),
 		);
 	if (legConfig.transport === "snapshot")
 		throw new BootStageError(
 			"resolve-config",
-			`leg ${sanitizeDetail(safeString(input.leg))} transport snapshot is unsupported for a leg (fail-closed)`,
+			`leg ${sanitizeDetail(leg)} transport snapshot is unsupported for a leg (fail-closed)`,
 			sortedStages(),
 		);
 
@@ -515,7 +538,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	// "per-leg"), and the leg's own promptVariant must name it too - a
 	// cross-leg variant (e.g. the sequential qwen variant on the muse leg)
 	// is rejected rather than silently downgrading independent scrutiny.
-	const variant = SWARM_VARIANTS[input.leg];
+	const variant = SWARM_VARIANTS[leg];
 	const isOwnVariant = (v: string): boolean =>
 		v === variant.name || v === `${variant.name}@${variant.version}`;
 	const wantedVariant =
@@ -701,12 +724,12 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			const snapPath = subTool.snapshotPath;
 			if (typeof snapPath !== "string" || snapPath.trim() === "")
 				throw new Error("snapshot transport requires a snapshot path (fail-closed)");
-			const seamPath = input.readSnapshot
-				? resolveSnapshotPath(snapPath, input.snapshotBaseDir)
-				: snapPath;
+			// F-26-r4: snapPath is already the resolve-time contained path;
+			// never re-resolve against a possibly different base. The read
+			// binds to effectiveSnapshotBaseDir (pinned at resolution).
 			const text = input.readSnapshot
-				? input.readSnapshot(seamPath)
-				: readResolvedSnapshotFile(snapPath, input.snapshotBaseDir);
+				? input.readSnapshot(snapPath)
+				: readResolvedSnapshotFile(snapPath, effectiveSnapshotBaseDir);
 			if (Buffer.byteLength(text) > MAX_SNAPSHOT_BYTES)
 				throw new Error("snapshot exceeds size limit");
 			const snapshot = JSON.parse(text) as SnapshotShape;
@@ -891,7 +914,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	}
 
 	const manifest: BootManifest = {
-		leg: input.leg,
+		leg,
 		configVersion: config.configVersion,
 		stages,
 		swarmVariant,

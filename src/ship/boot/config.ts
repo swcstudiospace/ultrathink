@@ -244,8 +244,19 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 				`exceeds the ${MAX_SNAPSHOT_BYTES}-byte snapshot size limit`,
 			);
 		return buf.subarray(0, total).toString("utf8");
+	} catch (e) {
+		// F-28-r4: post-open fstat/read failures surface as the sanitized
+		// BootConfigError, never raw OS errors; BootConfigErrors pass through.
+		if (e instanceof BootConfigError) throw e;
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"must be a readable regular file inside the allowed snapshot directory",
+		);
 	} finally {
-		closeSync(fd);
+		// F-28-r4: a closeSync failure must never mask the result/error above.
+		try {
+			closeSync(fd);
+		} catch {}
 	}
 }
 export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string): string {
@@ -356,6 +367,8 @@ interface BootSubstrateConfig extends BootToolConfig {
 }
 export interface BootConfig {
 	configVersion: string;
+	/** Canonical containment root pinned at resolution (F-26-r4); non-enumerable on resolved configs so re-resolution ignores it. */
+	snapshotBaseDir?: string;
 	legs: Record<BootLeg, BootLegConfig>;
 	tools: {
 		uplift: BootToolConfig;
@@ -522,20 +535,21 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		// so it must not abort on an unused path/missing base - but its raw
 		// path is then DISCARDED below (resolved snapshotPath=null), never
 		// carried into resolved output where a consumer could trust it as
-		// already-contained. Live-but-empty/null also resolves to null.
+		// already-contained.
+		// F-27-r4: only snapshot transport reads a path, so only it requires
+		// a non-empty string; live transport with null/empty resolves to
+		// null and reaches the pipeline's live-unreachable stage.
 		const substrateLive = enabled && transport !== "off";
 		if (tool === "substrate") {
-			// F-25: validate before any coercion/resolution below: every live
-			// substrate (live or snapshot transport) requires a non-empty
-			// string path, as BootConfigError - never a silently coerced
-			// null/"" that only fails later as a generic pipeline error.
-			if (substrateLive && (typeof snapshotPath !== "string" || snapshotPath.trim() === ""))
+			if (
+				substrateLive &&
+				transport === "snapshot" &&
+				(typeof snapshotPath !== "string" || snapshotPath.trim() === "")
+			)
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
-					"live substrate requires a non-empty snapshot path (fail-closed)",
+					"snapshot transport requires a non-empty snapshot path (fail-closed)",
 				);
-			if (substrateLive && snapshotPath !== null && typeof snapshotPath !== "string")
-				throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path or null");
 			if (substrateLive && typeof snapshotPath === "string" && snapshotPath.includes("\u0000"))
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
@@ -581,15 +595,6 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 				maxAgeSeconds > 0
 					? maxAgeSeconds
 					: 0;
-			if (
-				substrateLive &&
-				transport === "snapshot" &&
-				(typeof resolvedSnapshotPath !== "string" || resolvedSnapshotPath.trim() === "")
-			)
-				throw new BootConfigError(
-					"tools.substrate.snapshotPath",
-					"snapshot transport requires a snapshot path",
-				);
 		}
 		tools[tool] = entry;
 	}
@@ -602,11 +607,22 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 			"tools.uplift",
 			"minimum scrutiny floor: tools.uplift and tools.swarm must not both be disabled/off",
 		);
-	return {
+	const result: BootConfig = {
 		configVersion,
 		legs,
 		tools: tools as unknown as BootConfig["tools"],
 	};
+	// F-26-r4: pin canonical base used at resolution (non-enumerable) so
+	// pipeline reads bind to the same containment root as resolve-time.
+	if (
+		typeof resolvedTools.substrate.snapshotPath === "string" &&
+		typeof options?.snapshotBaseDir === "string"
+	)
+		Object.defineProperty(result, "snapshotBaseDir", {
+			value: realpathOrResolve(resolve(options.snapshotBaseDir)),
+			enumerable: false,
+		});
+	return result;
 }
 
 /** Parses JSON text then resolves; a parse error aborts naming the root. */
