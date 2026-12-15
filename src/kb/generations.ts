@@ -303,9 +303,17 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 				if (batch.length >= 32) break;
 			}
 		}
-		for (const [wantOid, text] of gitCatFileBatch(repoRoot, batch))
-			blobCacheSet(`${repoRoot}\0${wantOid}`, text);
-		return blobCache.get(key) ?? null;
+		const fetched = gitCatFileBatch(repoRoot, batch);
+		// F-17: insert the prefetched neighbours first and the requested oid
+		// last (most-recently-used), and return the fetched text directly:
+		// reading it back from the cache after the batch could find it
+		// evicted by its own batch mates past the entry/char caps.
+		for (const [wantOid, text] of fetched) {
+			if (wantOid !== oid) blobCacheSet(`${repoRoot}\0${wantOid}`, text);
+		}
+		const requested = fetched.get(oid) ?? null;
+		blobCacheSet(key, requested);
+		return requested;
 	};
 	// Pin against the raw blob, never `cat-file --filters`: smudge
 	// conversion would execute filter.<driver>.smudge commands from the

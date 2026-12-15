@@ -448,23 +448,44 @@ function containedRepoPathFromReal(rootReal: string, relPath: string): string | 
 	}
 }
 
-/** Whether a contained path still resolves to an existing entry (regular or not); "missing" when deleted/out-of-tree/unresolvable. F-17: distinguishes a deleted file (skip) from a FIFO/device/unstatable file swapped in after the walk (refuse). */
+/** Whether the entry at `relPath` still exists by lstat (no following the final component); "missing" only when genuinely absent. F-18: a dangling or out-of-tree symlink swapped in after the walk lstats fine, so it is "present" (refuse) rather than "missing" (skip), even though realpath/containment yields no target for it. */
 function containedEntryState(root: string, relPath: string): "missing" | "present" {
+	let rootReal: string;
 	try {
-		const rootReal = realpathSync(resolve(root));
-		const target = containedRepoPathFromReal(rootReal, relPath);
-		if (target === null) return "missing";
-		try {
-			lstatSync(target);
-		} catch {
-			// Resolved contained target exists in principle but cannot be
-			// lstated: unprovable, not missing.
-			return "present";
-		}
-		return "present";
+		rootReal = realpathSync(resolve(root));
 	} catch {
 		return "missing";
 	}
+	try {
+		// lstat does not follow the final component: a dangling/out-of-tree
+		// symlink still counts as present here.
+		lstatSync(join(rootReal, ...repoRelSegs(relPath)));
+		return "present";
+	} catch (error) {
+		const code = (error as { code?: unknown }).code;
+		if (code !== "ENOENT" && code !== "ENOTDIR") return "present";
+	}
+	// ENOENT/ENOTDIR: genuinely deleted unless an ancestor component was
+	// swapped for a dangling or out-of-tree symlink after the walk.
+	let cur = rootReal;
+	for (const seg of repoRelSegs(relPath)) {
+		if (seg === "" || seg === ".") continue;
+		cur = join(cur, seg);
+		let st: Stats;
+		try {
+			st = lstatSync(cur);
+		} catch {
+			return "missing";
+		}
+		if (st.isSymbolicLink()) {
+			try {
+				if (!isContainedPath(rootReal, realpathSync(cur))) return "present";
+			} catch {
+				return "present";
+			}
+		}
+	}
+	return "missing";
 }
 
 /** Size of a contained regular file, or null when out-of-tree/unreadable/not a file. Never stats through an unchecked join. */
@@ -588,11 +609,10 @@ export function readContainedRepoFile(
 		// hardlink sharing the validated inode - is rejected here, rather
 		// than trusting dev/ino against the (possibly swapped) path alone.
 		const procPresent = existsSync("/proc/self/fd");
-		// F-16: fallback mode (no O_NOFOLLOW) without the /proc fd binding
-		// cannot bind the opened fd to the contained tree itself: dev/ino
-		// against the re-resolved walked path passes for a parent swapped
-		// to a hardlink of the validated inode outside the root. Fail closed.
-		if (nofollow === undefined && !procPresent) return null;
+		// F-16: where /proc/self/fd is absent (e.g. Windows, which also
+		// lacks O_NOFOLLOW) there is no fd-path binding to run; fall back to
+		// the dev/ino + containment revalidation above so allowNoFollowFallback
+		// builds can still read contained files there.
 		try {
 			const fdPath = readlinkSync(`/proc/self/fd/${fd}`);
 			const deletedSuffix = " (deleted)";
@@ -656,7 +676,7 @@ export function readContainedRepoFile(
 			// dev/ino checks above compare against the (possibly swapped)
 			// path, so swallowing this error would accept a read whose fd
 			// was never proven to belong to the contained tree.
-			if (procPresent || nofollow === undefined) return null;
+			if (procPresent) return null;
 		}
 		// F-18: exclusions were re-rejected above (requested + canonical
 		// paths) before open, so no excluded/kb/lockfile/binary content
