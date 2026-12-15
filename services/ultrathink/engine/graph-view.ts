@@ -342,7 +342,9 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		delete copy.branches;
 		delete copy.totEvidence;
 		delete copy.selectedBranch;
-		if (!isNodeKind(copy.kind)) delete copy.kind;
+		// F-28: a bogus/missing kind floors to critique (max default), matching
+		// src/host/view.ts unstampedNodes, never MIN_BRANCHES via deletion.
+		if (!isNodeKind(copy.kind)) copy.kind = "critique";
 		return copy;
 	}) as unknown as ThoughtNode[];
 	view.promptAccounting = `${promptAccounting(unstamped)} (derived)`;

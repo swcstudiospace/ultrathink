@@ -381,13 +381,53 @@ function recordedBranchSpendExceeded(record: SessionRecord): boolean {
  * F-27 (round 3): measured spend is operator-facing accounting, not discarded for the nominal allocation. When per-node attempt stamps are recorded, the stamp-derived line governs -- verbatim when a recorded line corroborates the stamp sums exactly, marked `(measured)` when no line was recorded. A recorded line matching neither stamps nor derivation is unauthenticated and falls back to the derived line (undefined here).
  */
 function measuredPromptAccounting(record: SessionRecord): string | undefined {
-	// F-28: stamps and a recorded accounting line come from the same
-	// unauthenticated persisted record, so self-consistency is not
-	// authentication. Never honour a recorded line verbatim and never
-	// label persisted stamp sums "(measured)": buildPlanView always
-	// renders the line derived from unstamped nodes only.
-	void record;
-	return undefined;
+	// F-23: honour a recorded line verbatim only when every node's valid
+	// integer stamps sum exactly to it (and every kind is a real kind, so a
+	// bogus-kind forged record cannot corroborate itself); with stamps but
+	// no recorded line, render the stamp sums marked "(measured)". A lone
+	// or mismatching recorded line falls back to the derived line (undefined).
+	const rawNodes: readonly unknown[] = Array.isArray(record.graph?.nodes)
+		? record.graph.nodes
+		: [];
+	if (rawNodes.length === 0) return undefined;
+	const VALID_KINDS = [
+		"understand",
+		"decompose",
+		"generate",
+		"compare",
+		"critique",
+		"synthesize",
+		"aggregate",
+		"refine",
+	];
+	let branches = 0;
+	let selections = 0;
+	let stamped = false;
+	for (const raw of rawNodes) {
+		if (!isRecord(raw)) return undefined;
+		if (typeof raw.kind !== "string" || !VALID_KINDS.includes(raw.kind)) return undefined;
+		if (!isNonNegativeInt(raw.branchAttempts) || !isNonNegativeInt(raw.selectionAttempts))
+			return undefined;
+		stamped = true;
+		branches += raw.branchAttempts;
+		selections += raw.selectionAttempts;
+	}
+	if (!stamped) return undefined;
+	const line = `1 graph + ${rawNodes.length} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
+	const recorded = record.promptAccounting;
+	if (typeof recorded === "string") {
+		const m = ACCOUNTING_RE.exec(recorded);
+		if (
+			m &&
+			Number(m[1]) === rawNodes.length &&
+			Number(m[2]) === branches &&
+			Number(m[3]) === selections &&
+			Number(m[4]) === branches + selections + 3
+		)
+			return recorded;
+		return undefined;
+	}
+	return `${line} (measured)`;
 }
 
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {

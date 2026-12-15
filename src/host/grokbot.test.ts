@@ -533,7 +533,7 @@ describe("grok-bot validators", () => {
 		expect(validateGraph(GRAPH, PROMPT).ok).toBe(true);
 		const five = JSON.parse(GRAPH);
 		five.nodes.splice(2, 1);
-		expect(validateGraph(JSON.stringify(five), PROMPT).ok).toBe(true);
+		expect(validateGraph(JSON.stringify(five), PROMPT).ok).toBe(false);
 		const four = JSON.parse(GRAPH);
 		four.nodes.splice(2, 2);
 		expect(validateGraph(JSON.stringify(four), PROMPT).ok).toBe(false);

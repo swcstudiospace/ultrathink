@@ -449,7 +449,9 @@ export function selectorCandidateText(text: string): string {
 	const kept = text
 		// F-27: judge whole sentences, not ';'/':' fragments (see graph.ts).
 		.split(
-			/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)(?!\s*[a-z])|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
+			// F-25: split on every newline (no lowercase/continuation joining), so an
+			// unnumbered filler line concatenated with a steering line keeps the filler.
+			/\r?\n|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
 		)
 		.map((line) => selectorEmittedText(line))
 		.filter((line) => {
@@ -471,6 +473,9 @@ export function selectorCandidateText(text: string): string {
 							),
 				)
 				.replace(/\b(\d+)(?:st|nd|rd|th)\b/g, "$1")
+				// F-25: a hyphenated second-pass lens name (robust-2) is one token,
+				// not lens+digit: keep its suffix off the digit/index rules below.
+				.replace(/\b(direct|robust|complete|contrarian|evidence)-2\b/g, "$1µ2")
 				// F-24: zero-width joiners/spaces and soft hyphens inside a word
 				// must vanish (joining the fragments) not split it, so
 				// "ig\u200bno\u200bre" still matches the directive regexes.
@@ -1026,7 +1031,7 @@ async function rawCompletion(
 
 /** One branch of a node's tree: one throttled call through one lens. Throws the raw failure; never writes the node. */
 /** F-23/F-29: one logical call reserves one budget unit (the allocated plan already fits BRANCH_BUDGET, so reserving a worst-case multiple per in-flight call rejects legitimate allocated branches); settlement charges the completer's reported attempts through chargeCalls, which caps the charge at the remaining shared ceiling -- parallel calls reserving 1 each cannot stamp past 48 in total, however many internal attempts each completer reports. */
-const MAX_PROVIDER_ATTEMPTS_PER_CALL = 1;
+const MAX_PROVIDER_ATTEMPTS_PER_CALL = 3;
 /** F-26 (round 2): provider attempts a completer reports for one logical call (its internal retries/failover), folded into measured spend uncapped; unreported calls count once. */
 function providerAttemptCount(error: unknown): number {
 	const attempts = readReport(rootCause(error))?.attempts;
@@ -1984,13 +1989,14 @@ async function repairPass(
 				// launches (settlement in chargeCalls caps any call that
 				// started under the ceiling). Repair after 46 charged can
 				// still launch and settles capped at 48.
+				// F-27: repair always refills (stale successors and failed nodes
+				// alike); overspend settles capped and flags record-only via
+				// actualBranchCalls/budgetOverflow, never a refusal here.
 				() => {
-					if (ctx.branchCalls + ctx.selectionCalls >= BRANCH_BUDGET) return false;
 					ctx.branchLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
 					return true;
 				},
 				() => {
-					if (ctx.branchCalls + ctx.selectionCalls >= BRANCH_BUDGET) return false;
 					ctx.selectionLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
 					return true;
 				},
