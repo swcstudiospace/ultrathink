@@ -608,7 +608,7 @@ live probe evidence closes SC1.
 4. Rerun the section 7 checklist, then probe the new surface:
    `curl -X POST $KB/api/v1/repositories/<repoId>/branches/<branchId>/merge-ping`
    with `{"mergeSha":"<sha>","changedPaths":[{"path":"src/x.cs","status":"Modified"}]}`
-   as the repository owner (or Admin) — anonymous callers get 401 by
+   as the repository owner (or Admin) - anonymous callers get 401 by
    design; `GET $KB/api/v1/incremental-updates/<taskId>/impact` returns
    the per-page ledger.
 5. Probe merge evidence (SC1): after a real merge to ultrathink main (or
@@ -617,12 +617,12 @@ live probe evidence closes SC1.
    and the before/after catalog-hash diff
    (`curl …/api/v1/wiki/swcstudiospace/ultrathink/catalog | jq`) showing
    only affected pages changed; attach to the Phase 192 Linear row.
-6. Rollback: the schema is additive — a rolled-back old image (section
+6. Rollback: the schema is additive - a rolled-back old image (section
    10) runs against the new database without error (extra columns/tables
    ignored). Full-regeneration remains the recovery for bad incremental
    pages: operator `POST /api/v1/repositories/regenerate` (or the admin
    / branch-full surfaces); the cleaner wipes pending incremental tasks.
 7. Rollout order: ultrathink first, then the existing ingest set
    (section 8) via scheduled scan (≤60 min self-heal) until Phase 191
-   ping forwarding lands — the forwarding hook is deferred because
+   ping forwarding lands - the forwarding hook is deferred because
    `src/kb/ping-consumer.ts` is not on main yet.
