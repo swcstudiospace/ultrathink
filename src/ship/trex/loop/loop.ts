@@ -1069,7 +1069,7 @@ function snapshotTree(
 					fingerprints.set(path, fp);
 					if (content !== undefined) {
 						contents.set(path, content);
-					} else if (capture && stat.size <= SNAPSHOT_MAX_CAPTURE_FILE_BYTES) {
+					} else if (capture) {
 						// F-33: reuse a spool copy for an unchanged stat key
 						// instead of re-copying every capture snapshot.
 						const reuseKey = `${abs}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
