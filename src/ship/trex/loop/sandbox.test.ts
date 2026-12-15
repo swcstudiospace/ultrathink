@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TrexSandboxConfig } from "./config.ts";
@@ -389,7 +397,12 @@ describe("trex sandbox runner (real child processes)", () => {
 			writablePaths: ["grandchild-survived"],
 		});
 		expect(result.timedOut).toBe(true);
+		// Real-clock wait: the kill must land against a live child process;
+		// fake timers cannot advance a spawned process group.
 		await new Promise((r) => setTimeout(r, 1_000));
-		expect(existsSync(marker)).toBe(false);
+		// The writable bind source is pre-created (empty placeholder, like
+		// every writable-file bind needs to exist); containment is proven by
+		// the grandchild's "x" overwrite never landing.
+		expect(existsSync(marker) && readFileSync(marker, "utf8")).not.toBe("x");
 	});
 });

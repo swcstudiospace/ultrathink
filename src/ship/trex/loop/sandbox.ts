@@ -52,12 +52,29 @@ import { basename, dirname, join, sep } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
 import { redactSecrets } from "../../../redact.ts";
 
-// F-47: never rewrite exit codes >128 (128+signo) into signals: a
-// plain exit(143)/exit(137) from the test harness is indistinguishable
-// from bwrap forwarding a signal death, and rewriting it misclassifies
-// an ordinary non-zero exit as a signal kill (double-counting any
-// extracted errors in classify()). Real signal deaths arrive via the
-// spawn close event's signal field and are recorded as-is.
+/**
+ * Bubblewrap reports a signal-killed namespace init as exit code
+ * 128 + signal instead of dying by the signal itself, so the host
+ * spawn sees (143, null) for a self-SIGTERM inside bwrap: the close
+ * event's signal field only carries a direct death of bwrap itself,
+ * never the child's. Map the unambiguous 128+signo convention back to
+ * the signal so self-kills are recorded as signals, never as ordinary
+ * non-zero exits (and never as env gaps). 137 stays unmapped (F-51):
+ * it is also the common exit(137) harness convention and cannot be
+ * distinguished from a forwarded SIGKILL.
+ */
+function signalNameFromExitCode(code: number): string | null {
+	// F-51: 137 is also the common OOM/test-harness exit(n) convention;
+	// bwrap forwarding cannot be distinguished from a plain exit(137),
+	// so never rewrite the ambiguous 137 as a SIGKILL.
+	if (code === 137) return null;
+	const signo = code - 128;
+	if (signo < 1 || signo > 64) return null;
+	for (const [name, value] of Object.entries(constants.signals)) {
+		if (value === signo) return name;
+	}
+	return null;
+}
 
 export interface SandboxedRunResult {
 	exitCode: number | null;
@@ -390,12 +407,19 @@ export function buildTrexSandboxArgs(
 		"/dev",
 		// F-53: both tmpfs mounts are size-bounded; a bare --tmpfs is
 		// unbounded (half of RAM) and PR code could fill RAM via /tmp.
+		// bwrap has no inline `:size=` dest suffix (it would mount at the
+		// literal path "/tmp:size=64m"); the size comes from a preceding
+		// --size flag, verified against bwrap 0.9.
+		"--size",
+		`${64 * 1024 * 1024}`,
 		"--tmpfs",
-		"/tmp:size=64m",
+		"/tmp",
 		// Size-bounded tmpfs (RAM-backed, never host disk) instead of a
 		// writable host-directory bind that PR code could use to fill disk.
+		"--size",
+		`${64 * 1024 * 1024}`,
 		"--tmpfs",
-		`${TREX_SANDBOX_TMP}:size=64m`,
+		TREX_SANDBOX_TMP,
 		"--dir",
 		"/tmp/home",
 		"--ro-bind",
@@ -557,7 +581,12 @@ export function isSensitiveName(name: string, isDir = false): boolean {
 			lower.startsWith(".env.")
 		)
 			return true;
-		if (lower === "secrets" || lower === "secret" || lower === "credentials" || lower === "credential")
+		if (
+			lower === "secrets" ||
+			lower === "secret" ||
+			lower === "credentials" ||
+			lower === "credential"
+		)
 			return false;
 		return /(^|[-_.])(credentials?|secrets?|tokens?|passwords?|passwd|vaults?|api[-_]?keys?|service[-_]?accounts?|private[-_]?keys?)([-_.]|$)/i.test(
 			name,
@@ -1084,7 +1113,13 @@ export function createSandboxRunner(
 				// F-45: never leak the abort listener -- a later abort on a
 				// reused signal must not re-enter killGroup() for a settled run.
 				options.signal?.removeEventListener("abort", onAbort);
-				// F-47: no exit-code>128 -> signal rewrite (see header note).
+				if (signal === null && termSignal === null && exitCode !== null && exitCode > 128) {
+					const name = signalNameFromExitCode(exitCode);
+					if (name !== null) {
+						signal = name;
+						exitCode = null;
+					}
+				}
 				// F-45: no cleanupPrecreated() here -- untouched placeholders
 				// are removed by the loop's restore handling AFTER
 				// classify(), so a legitimately produced empty artifact
