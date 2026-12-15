@@ -143,11 +143,13 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
  * opens with O_NOFOLLOW (a swapped-in final symlink fails closed), verifies
  * the opened fd is the resolved file itself. On Linux the /proc/self/fd
  * link for the fd must resolve to the resolved path; if that identity
- * cannot be verified (hidepid, closed-fd race) the read fails closed
- * rather than falling back to a pathname re-resolution, which is a TOCTOU
- * check that does not bind the fd's bytes. On non-Linux hosts (no
- * /proc/self/fd) the read re-verifies the pathname realpath against the
- * resolved path instead of failing closed unconditionally (F-22).
+ * cannot be verified (hidepid, closed-fd race, or a host without
+ * /proc/self/fd such as non-Linux) the read fails closed rather than
+ * falling back to a pathname re-resolution, which is a TOCTOU check that
+ * does not bind the fd's bytes (F-24 r3: the non-Linux pathname re-check
+ * claimed containment it cannot prove - an intermediate directory swapped
+ * outside the base before open and back before the re-check passed while
+ * the fd bytes came from outside).
  * Enforces MAX_SNAPSHOT_BYTES from the
  * fd's stat before reading any bytes, and reads at most
  * MAX_SNAPSHOT_BYTES+1 bytes from the fd so a file grown between the stat
@@ -182,57 +184,32 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 		// merely some file inside the base - an intermediate directory
 		// swapped in after resolve to a different in-base (or outside) file
 		// is rejected.
-		// F-22: on Linux, bind the fd via /proc/self/fd and fail closed when
-		// that identity cannot be established. A pathname re-check does not
-		// bind the open fd, so it is never a fallback where /proc exists by
-		// design but is unavailable for this fd (hidepid/closed-fd race).
-		if (process.platform === "linux") {
-			let openedReal: string | null = null;
-			try {
-				openedReal = realpathSync(`/proc/self/fd/${fd}`);
-			} catch {
-				openedReal = null;
-			}
-			const rel = openedReal === null ? "" : relative(base, openedReal);
-			if (
-				openedReal === null ||
-				openedReal !== resolved ||
-				rel === "" ||
-				rel === ".." ||
-				rel.startsWith(`..${sep}`) ||
-				isAbsolute(rel)
-			)
-				throw new BootConfigError(
-					"tools.substrate.snapshotPath",
-					"must resolve inside the allowed snapshot directory",
-				);
-		} else {
-			// F-22: off Linux there is no /proc/self/fd, so the default read
-			// must still work on macOS/Windows dev/CI hosts instead of
-			// failing closed unconditionally. Re-verify the pathname's
-			// realpath equals the resolved path and stays inside base; the
-			// fd was opened O_NOFOLLOW and size-checked via fstat above, so
-			// a final-symlink swap still fails closed.
-			let reopenedReal: string | null = null;
-			try {
-				reopenedReal = realpathSync(resolved);
-			} catch {
-				reopenedReal = null;
-			}
-			const rel2 = reopenedReal === null ? "" : relative(base, reopenedReal);
-			if (
-				reopenedReal === null ||
-				reopenedReal !== resolved ||
-				rel2 === "" ||
-				rel2 === ".." ||
-				rel2.startsWith(`..${sep}`) ||
-				isAbsolute(rel2)
-			)
-				throw new BootConfigError(
-					"tools.substrate.snapshotPath",
-					"must resolve inside the allowed snapshot directory",
-				);
+		// F-24 r3: bind the fd via /proc/self/fd on every platform and fail
+		// closed when that identity cannot be established (hidepid,
+		// closed-fd race, or no /proc on non-Linux hosts). A pathname
+		// re-check after open does not bind the open fd - an intermediate
+		// directory swapped outside the base before open and back before
+		// the re-check would pass while the fd bytes came from outside -
+		// so it is never used as a fallback claiming containment.
+		let openedReal: string | null = null;
+		try {
+			openedReal = realpathSync(`/proc/self/fd/${fd}`);
+		} catch {
+			openedReal = null;
 		}
+		const rel = openedReal === null ? "" : relative(base, openedReal);
+		if (
+			openedReal === null ||
+			openedReal !== resolved ||
+			rel === "" ||
+			rel === ".." ||
+			rel.startsWith(`..${sep}`) ||
+			isAbsolute(rel)
+		)
+			throw new BootConfigError(
+				"tools.substrate.snapshotPath",
+				"must resolve inside the allowed snapshot directory",
+			);
 		// F-22: bounded read - at most MAX+1 bytes, so growth after the
 		// fstat above cannot force an unbounded allocation before rejection.
 		const buf = Buffer.alloc(MAX_SNAPSHOT_BYTES + 1);
@@ -302,6 +279,23 @@ export function readResolvedSnapshotFile(resolvedPath: string, baseDir?: string)
 			.some((s) => s.endsWith(".json")) ||
 		canonical !== join(base, rel)
 	)
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"must resolve inside the allowed snapshot directory",
+		);
+	// F-24 r3: require the target to exist and to be its own realpath.
+	// realpathOrResolve re-appends a lexical suffix for a non-existent
+	// target (climbing past a symlinked intermediate), so a merely
+	// join(base, rel)-equal canonical form proves nothing for a missing
+	// file; only an existing file whose realpath is the canonical form
+	// may proceed to the fd read.
+	let existingReal: string | null = null;
+	try {
+		existingReal = realpathSync(canonical);
+	} catch {
+		existingReal = null;
+	}
+	if (existingReal !== canonical)
 		throw new BootConfigError(
 			"tools.substrate.snapshotPath",
 			"must resolve inside the allowed snapshot directory",
@@ -493,15 +487,26 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		if (toolOrders.has(order))
 			throw new BootConfigError(`tools.${tool}.order`, "duplicate tool order");
 		toolOrders.add(order);
+		// F-26 r3: snapshotPath containment/placeholder/base checks apply
+		// only when substrate is live (enabled and transport not off) -
+		// the same gate the pipeline applies to promptVariant. A disabled/off
+		// substrate never reads the path, so an unused outside/placeholder
+		// path (or a missing snapshotBaseDir) must not abort an otherwise
+		// valid config. The structural string|null type check still applies.
+		const substrateLive = enabled && transport !== "off";
 		if (tool === "substrate") {
 			if (snapshotPath !== null && typeof snapshotPath !== "string")
 				throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path or null");
-			if (typeof snapshotPath === "string" && snapshotPath.includes("\u0000"))
+			if (
+				substrateLive &&
+				typeof snapshotPath === "string" &&
+				snapshotPath.includes("\u0000")
+			)
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
 					"must not contain NUL bytes (fail-closed)",
 				);
-			if (typeof snapshotPath === "string" && /placeholder/i.test(snapshotPath))
+			if (substrateLive && typeof snapshotPath === "string" && /placeholder/i.test(snapshotPath))
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
 					"must be a real snapshot path, not a placeholder",
@@ -526,12 +531,17 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		};
 		if (tool === "substrate") {
 			let resolvedSnapshotPath = snapshotPath as string | null;
-			if (typeof snapshotPath === "string" && snapshotPath.trim() !== "") {
+			if (
+				substrateLive &&
+				typeof snapshotPath === "string" &&
+				snapshotPath.trim() !== ""
+			) {
 				resolvedSnapshotPath = resolveSnapshotPath(snapshotPath, options?.snapshotBaseDir);
 			}
 			entry.snapshotPath = resolvedSnapshotPath;
 			entry.maxAgeSeconds = maxAgeSeconds as number;
 			if (
+				substrateLive &&
 				transport === "snapshot" &&
 				(typeof resolvedSnapshotPath !== "string" || resolvedSnapshotPath.trim() === "")
 			)

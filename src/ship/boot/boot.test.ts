@@ -1331,4 +1331,119 @@ describe("offline assembly proof: all three legs", () => {
 			}),
 		).rejects.toThrow(/uplift field repo/);
 	});
+	test("F-24-F-28 r3: hostile throws/leg, gated substrate path, non-string repo snapshot, entity cuts, existing-target read", async () => {
+		const base = {
+			leg: "muse" as const,
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [] as string[],
+			diff: "",
+			now: NOW,
+			kbPack: kbPackOk as never,
+			spawn: async () => "ok",
+		};
+		for (const leg of [
+			Object.create(null),
+			{
+				toString() {
+					throw new Error("boom");
+				},
+			},
+		] as never[]) {
+			let caught: unknown;
+			try {
+				await runBootPipeline({ ...base, config: fixtureConfig(), leg });
+			} catch (e) {
+				caught = e;
+			}
+			expect((caught as Error).name).toBe("BootStageError");
+			expect((caught as Error).message).toMatch(/not a configured leg/);
+			expect(Array.isArray((caught as { stages?: unknown }).stages)).toBe(true);
+		}
+		const kbBad = await runBootPipeline({
+			...base,
+			config: fixtureConfig(),
+			kbPack: (async () => {
+				throw Object.create(null);
+			}) as never,
+		});
+		expect(kbBad.manifest.kb.mode).toBe("index-unavailable");
+		const subBad = await runBootPipeline({
+			...base,
+			config: fixtureConfig(),
+			readSnapshot: () => {
+				throw Object.create(null);
+			},
+		});
+		expect(subBad.manifest.substrate.mode).toBe("snapshot-unavailable");
+		await expect(
+			runBootPipeline({
+				...base,
+				config: fixtureConfig(),
+				spawn: (async () => {
+					throw Object.create(null);
+				}) as never,
+			}),
+		).rejects.toThrow(/boot stage spawn aborted/);
+		const gated = fixtureConfig();
+		const gt = (gated.tools as Record<string, Record<string, unknown>>).substrate!;
+		gt.enabled = false;
+		gt.transport = "off";
+		gt.snapshotPath = "/outside/placeholder-snapshot.json";
+		expect(() => resolveBootConfig(gated)).not.toThrow();
+		const gatedRes = await runBootPipeline({ ...base, config: gated });
+		expect(gatedRes.manifest.substrate.mode).toBe("off");
+		const degCfg = fixtureConfig();
+		(degCfg.tools as Record<string, Record<string, unknown>>).uplift!.failure = "degrade-loud";
+		const deg = await runBootPipeline({
+			...base,
+			config: degCfg,
+			repo: 42 as never,
+			readSnapshot: () =>
+				JSON.stringify({
+					repo: 42,
+					generatedAt: "2026-12-11T00:00:00.000Z",
+					decisions: [],
+					conventions: [],
+					priorReviewOutcomes: [],
+				}),
+		});
+		expect(deg.manifest.substrate.mode).toBe("snapshot-unavailable");
+		expect(deg.prompt).not.toContain('repo="42"');
+		const dir = mkdtempSync(join(tmpdir(), "boot-r3-"));
+		const outside = mkdtempSync(join(tmpdir(), "boot-r3-out-"));
+		try {
+			writeFileSync(join(dir, "snap.json"), '{"ok":true}');
+			expect(readResolvedSnapshotFile(join(dir, "snap.json"), dir)).toContain('"ok"');
+			expect(() => readResolvedSnapshotFile(join(dir, "missing.json"), dir)).toThrow(
+				/snapshotPath/,
+			);
+			symlinkSync(outside, join(dir, "linkdir"));
+			expect(() =>
+				readResolvedSnapshotFile(join(dir, "linkdir", "missing.json"), dir),
+			).toThrow(/snapshotPath/);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			rmSync(outside, { recursive: true, force: true });
+		}
+		for (const ch of ["<", ">"]) {
+			const longCause = async () => ({
+				pack: null as never,
+				truncated: 0 as const,
+				cause: {
+					code: "index_missing" as const,
+					detail: `${"x".repeat(256)}${ch}${"y".repeat(50)}`,
+				},
+			});
+			const r = await runBootPipeline({
+				...base,
+				config: fixtureConfig(),
+				kbPack: longCause as never,
+			});
+			const detail = r.manifest.stages.find((s) => s.name === "kb")!.detail;
+			expect(detail.length).toBe(298);
+			expect(detail).not.toMatch(/&(?!amp;|lt;|gt;)/);
+		}
+	});
 });

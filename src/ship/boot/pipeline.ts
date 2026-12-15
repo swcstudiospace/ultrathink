@@ -133,6 +133,29 @@ function escapeXmlText(v: string): string {
 function singleLine(v: string): string {
 	return v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
 }
+/** String() without throwing on null-prototype/throwing-toString hostile values (F-25). */
+function safeString(v: unknown): string {
+	if (typeof v === "string") return v;
+	if (v === null || v === undefined) return "";
+	try {
+		return String(v);
+	} catch {
+		return "";
+	}
+}
+/** Fail-closed reason text for any thrown value, including non-Error hostile throws (F-25). */
+function errorReason(error: unknown): string {
+	if (error instanceof Error) {
+		try {
+			const m: unknown = error.message;
+			return typeof m === "string" ? m : safeString(m);
+		} catch {
+			return "unknown error";
+		}
+	}
+	const s = safeString(error);
+	return s !== "" ? s : "non-Error throw (unprintable)";
+}
 /** Collapses/escapes/truncates manifest detail so file content cannot leak into it (F-18). */
 function sanitizeDetail(v: string): string {
 	// F-30: lone surrogates (incl. a lone low surrogate a cut could leave
@@ -147,8 +170,11 @@ function sanitizeDetail(v: string): string {
 	// F-36: never split an HTML entity at the cut; backtrack past a dangling '&'.
 	// F-30: never split a surrogate pair at the cut; drop a trailing lone surrogate.
 	let cut = escaped.slice(0, 300);
-	const lastAmp = cut.lastIndexOf("&");
-	if (lastAmp !== -1 && cut.indexOf(";", lastAmp) === -1) cut = cut.slice(0, lastAmp);
+	// F-28 r3: drop a trailing partial entity (&, &a/&am/&amp, &l/&lt,
+	// &g/&gt without ';') however it was split by the cut; complete
+	// entities end in ';' and are kept. Escaped text only ever produces
+	// &amp;/&lt;/&gt;, so any trailing '&' prefix is a split entity.
+	cut = cut.replace(/&(?:a(?:m(?:p)?)?|l(?:t)?|g(?:t)?)?$/, "");
 	while (cut.length) {
 		const last = cut.charCodeAt(cut.length - 1);
 		const prev = cut.length > 1 ? cut.charCodeAt(cut.length - 2) : 0;
@@ -305,7 +331,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	)
 		throw new BootStageError(
 			"resolve-config",
-			`leg ${sanitizeDetail(String(input.leg))} is not a configured leg (fail-closed)`,
+			`leg ${sanitizeDetail(safeString(input.leg))} is not a configured leg (fail-closed)`,
 			sortedStages(),
 		);
 	stages.push({
@@ -325,19 +351,19 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	if (!legConfig.enabled)
 		throw new BootStageError(
 			"resolve-config",
-			`leg ${sanitizeDetail(String(input.leg))} is disabled in boot config`,
+			`leg ${sanitizeDetail(safeString(input.leg))} is disabled in boot config`,
 			sortedStages(),
 		);
 	if (legConfig.transport === "off")
 		throw new BootStageError(
 			"resolve-config",
-			`leg ${sanitizeDetail(String(input.leg))} transport is off in boot config`,
+			`leg ${sanitizeDetail(safeString(input.leg))} transport is off in boot config`,
 			sortedStages(),
 		);
 	if (legConfig.transport === "snapshot")
 		throw new BootStageError(
 			"resolve-config",
-			`leg ${sanitizeDetail(String(input.leg))} transport snapshot is unsupported for a leg (fail-closed)`,
+			`leg ${sanitizeDetail(safeString(input.leg))} transport snapshot is unsupported for a leg (fail-closed)`,
 			sortedStages(),
 		);
 
@@ -554,7 +580,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		} catch (error) {
 			// stageFailure above already threw (abort policy); do not re-wrap it.
 			if (error instanceof BootStageError) throw error;
-			const reason = error instanceof Error ? error.message : String(error);
+			const reason = errorReason(error);
 			kb = { mode: "index-unavailable", extractBytes: 0, sources: [] };
 			stageFailure(kbTool, "kb", `kb.mode=index-unavailable: ${reason}`, stages, kb.mode);
 		}
@@ -608,7 +634,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			for (const k of Object.keys(snapshot))
 				if (!["repo", "generatedAt", "decisions", "conventions", "priorReviewOutcomes"].includes(k))
 					throw new Error("snapshot has unknown keys");
-			if (snapshot.repo !== input.repo)
+			if (typeof input.repo !== "string" || snapshot.repo !== input.repo)
 				throw new Error("snapshot repo does not match reviewed repo");
 			if (
 				typeof snapshot.generatedAt !== "string" ||
@@ -692,7 +718,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				detail: `substrate.mode=snapshot integrity=unverified-unsigned (unverified, unsigned) age ${ageSeconds}s`,
 			});
 		} catch (error) {
-			const reason = error instanceof Error ? error.message : String(error);
+			const reason = errorReason(error);
 			substrate = { mode: "snapshot-unavailable" };
 			stageFailure(
 				subTool,
@@ -752,7 +778,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				detail: `spawned via ${legConfig.spawnChannel}`,
 			});
 		} catch (error) {
-			const reason = error instanceof Error ? error.message : String(error);
+			const reason = errorReason(error);
 			// Minimum-scrutiny floor: a failed spawn always aborts, even under
 			// a leg's degrade-loud policy - resolving with no reviewer output
 			// must never look like a completed review.
