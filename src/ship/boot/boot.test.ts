@@ -163,7 +163,9 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 			["configVersion", (c) => throwing(c, "configVersion")],
 			["legs", (c) => throwing(c, "legs")],
 			["tools", (c) => throwing(c, "tools")],
-			[/legs\.muse$/, (c) => throwing(c.legs as Record<string, unknown>, "muse")],
+			// The fail-closed message is "boot config invalid at legs.muse: is
+			// not readable (fail-closed)"; (?!\.) keeps the transport case distinct.
+			[/legs\.muse(?!\.)/, (c) => throwing(c.legs as Record<string, unknown>, "muse")],
 			[
 				/legs\.muse\.transport/,
 				(c) => throwing((c.legs as Record<string, Record<string, unknown>>).muse!, "transport"),
@@ -171,10 +173,7 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 			[
 				/tools\.substrate\.snapshotPath/,
 				(c) =>
-					throwing(
-						(c.tools as Record<string, Record<string, unknown>>).substrate!,
-						"snapshotPath",
-					),
+					throwing((c.tools as Record<string, Record<string, unknown>>).substrate!, "snapshotPath"),
 			],
 		];
 		for (const [keyRe, spoil] of cases) {
@@ -1732,7 +1731,9 @@ describe("offline assembly proof: all three legs", () => {
 			caught = e;
 		}
 		expect((caught as Error).name).toBe("BootStageError");
-		expect((caught as Error).message).toMatch(/boot stage spawn aborted: spawn failed via prompt-file/);
+		expect((caught as Error).message).toMatch(
+			/boot stage spawn aborted: spawn failed via prompt-file/,
+		);
 		expect(Array.isArray((caught as { stages?: unknown }).stages)).toBe(true);
 	});
 	test("F-27: oversized KB pack (chunk count / extract bytes) degrades loud, never enters prompt", async () => {
