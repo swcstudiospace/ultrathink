@@ -47,6 +47,9 @@ function sanitizeTraceText(value: string): string {
 		.replace(/\r\n/g, "\n")
 		.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "")
 		.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
+		// F-49: escape & FIRST (like escapeInlineCode) so entity-smuggled
+		// `&lt;/trex_fix&gt;` renders literally, never as a real tag.
+		.replace(/&/g, "&amp;")
 		.replace(/<(\/?[A-Za-z][^>\n]*)>/g, "&lt;$1&gt;")
 		// F-48: a lone `>` (no opening tag) is escaped too, so no raw angle
 		// bracket survives sanitisation inside the fence.

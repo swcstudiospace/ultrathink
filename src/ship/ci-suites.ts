@@ -229,18 +229,30 @@ export interface CiSuitesSession {
  * written/published, then a whole-serialisation pass so a secret split
  * across adjacent fields (line/signature, stdout-joined boundaries) is
  * still matched against the joined text. */
+const REDACT_FAIL_CLOSED = "[redacted: artefact withheld after redaction failure]";
 function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 	const walk = (v: unknown): unknown => {
 		if (typeof v === "string") return redactSecrets(v, ...secrets);
 		if (Array.isArray(v)) return v.map(walk);
 		if (typeof v === "object" && v !== null) {
-			return Object.fromEntries(
-				Object.entries(v).map(([k, val]) => [redactSecrets(k, ...secrets), walk(val)]),
-			);
+			// F-51: redacted keys collapsing to a duplicate must fail
+			// closed, never silently drop fields via Object.fromEntries.
+			const out: Record<string, unknown> = {};
+			for (const [k, val] of Object.entries(v)) {
+				const rk = redactSecrets(k, ...secrets);
+				if (Object.prototype.hasOwnProperty.call(out, rk)) throw new Error("redacted key collision");
+				out[rk] = walk(val);
+			}
+			return out;
 		}
 		return v;
 	};
-	const redacted = walk(value);
+	let redacted: unknown;
+	try {
+		redacted = walk(value);
+	} catch {
+		return REDACT_FAIL_CLOSED;
+	}
 	try {
 		// F-47: also match the JSON-escaped form of each secret (quotes,
 		// backslashes, control chars) as it appears in the serialised text,
@@ -249,11 +261,16 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		const escapedSecrets = secrets
 			.map((s) => JSON.stringify(s).slice(1, -1))
 			.filter((s) => s.length > 0);
-		return JSON.parse(
+		const parsed = JSON.parse(
 			redactSecrets(JSON.stringify(redacted), ...secrets, ...escapedSecrets),
 		) as unknown;
+		// F-51: fail closed if any secret survives the joined pass.
+		const joined = JSON.stringify(parsed);
+		if (secrets.some((s) => s.length > 0 && joined.includes(s))) return REDACT_FAIL_CLOSED;
+		return parsed;
 	} catch {
-		return redacted;
+		// F-51: never publish the first-pass value on parse failure.
+		return REDACT_FAIL_CLOSED;
 	}
 }
 
@@ -638,6 +655,9 @@ export async function createCiSuitesSession(
 	};
 
 	let lastInfo: CiSuitesVerdictInfo | undefined;
+	// F-46: once a trexLoop is abandoned while still live in the shared
+	// cwd, every later round in this session is quarantined from it.
+	let trexLoopQuarantined = false;
 
 	const runRound = async (input: CiSuitesRoundInput): Promise<CiSuitesRoundOutcome> => {
 		const tier = tierForPaths([...input.changedFiles]);
@@ -881,7 +901,13 @@ export async function createCiSuitesSession(
 		// Runs only when the host injects the seam; fail-open like every
 		// shadow suite here - a loop failure is recorded, never fatal,
 		// and the loop's advisory outcome never touches the gate.
-		if (seams.trexLoop) {
+		if (seams.trexLoop && trexLoopQuarantined) {
+			trex = {
+				...(trex as CiSuitesVerdictInfo["trex"]),
+				loopOutcome:
+					"quarantined: prior trexLoop abandoned while live in shared cwd; loop blocked for later rounds",
+			};
+		} else if (seams.trexLoop) {
 			// `trex` is always initialised above (shadow block default);
 			// snapshot it explicitly so status/detail can never be lost.
 			const trexBeforeLoop: CiSuitesVerdictInfo["trex"] = (trex as
@@ -953,7 +979,10 @@ export async function createCiSuitesSession(
 						}),
 					]);
 					if (grace !== undefined) clearTimeout(grace);
-					if (!loopSettled) abandoned = true;
+					if (!loopSettled) {
+						abandoned = true;
+						trexLoopQuarantined = true;
+					}
 				}
 				if (loopArtefact) {
 					writeArtifact(`trex-loop-${input.round}.json`, redactArtefact(loopArtefact, secrets));

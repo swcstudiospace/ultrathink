@@ -111,11 +111,42 @@ export function dangerousInterpreterFlag(
 			"--location",
 			"--import-map",
 		]);
+		// F-50: only operands before the first script operand are in
+		// subcommand/flag position. `deno run script.ts eval` and
+		// `deno run script.ts -e` are script operands, not flags;
+		// `deno run -e code` (before the script) is inline code. Known
+		// required-value flags consume their next token; unknown flags
+		// fail closed (an `eval` after them is still flagged).
+		let seenSubcommand = false;
 		for (let i = 0; i < args.length; i += 1) {
 			const arg = args[i] as string;
 			if (arg === "--") break;
-			if (arg === "eval" && !(i > 0 && valueFlags.has(args[i - 1] as string))) return "eval";
+			if (!seenSubcommand) {
+				if (valueFlags.has(arg)) {
+					i += 1;
+					continue;
+				}
+				if (arg.startsWith("-")) {
+					if (arg === "-e" || arg === "--eval" || arg.startsWith("--eval=") || /^-[A-Za-z]*e/.test(arg) && arg !== "-e" && !arg.startsWith("--")) return arg.startsWith("-e") ? "-e" : arg;
+					continue;
+				}
+				if (arg === "eval") return "eval";
+				seenSubcommand = true;
+				continue;
+			}
+			// Subcommand seen: scan flags only until the script operand.
+			if (arg.startsWith("-")) {
+				if (valueFlags.has(arg)) {
+					i += 1;
+					continue;
+				}
+				if (arg === "-e" || arg === "--eval" || arg.startsWith("--eval=")) return arg === "-e" ? "-e" : "--eval";
+				if (/^-[A-Za-z]{2,}$/.test(arg) && arg.includes("e") && !arg.startsWith("--")) return "-e";
+				continue;
+			}
+			break;
 		}
+		return undefined;
 	}
 	const flags: readonly string[] =
 		name === "bun" || name === "node" || name === "deno"

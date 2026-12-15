@@ -302,13 +302,8 @@ const HARNESS_WORDS = new Set([
 	"snapshot",
 	"snapshots",
 	"preload",
-	"setup",
 	"mock",
 	"mocks",
-	"harness",
-	"support",
-	"helper",
-	"helpers",
 	"stub",
 	"stubs",
 	"fake",
@@ -321,8 +316,6 @@ const HARNESS_WORDS = new Set([
 	"cypress",
 	"playwright",
 	"setupfiles",
-	"supporting",
-	"helperimpl",
 ]);
 function isTestHarnessFile(path: string): boolean {
 	// F-22: split camelCase before lowercasing (setupFiles -> setup/files),
@@ -353,14 +346,9 @@ function isTestHarnessFile(path: string): boolean {
 	if (/\.(test|spec)\.[^/]+$/.test(base) || base.endsWith(".snap")) return true;
 	const words = normalized.split(/[^a-z0-9]+/).filter((word) => word.length > 0);
 	if (words.some((word) => HARNESS_WORDS.has(word))) return true;
-	const prefixWords = ["setup", "helper", "support", "harness", "fixture", "mock"];
-	if (
-		words.some(
-			(word) =>
-				prefixWords.some((p) => word.startsWith(p)) && !["settings", "setupjson"].includes(word),
-		)
-	)
-		return true;
+	// F-48: no prefix matching -- `supporting`/`mockery`/`helperimpl`
+	// and legitimate `support.ts`/`helper.ts`/`setup.ts` sources are
+	// not harness files by prefix alone.
 	return words.some(
 		(word) =>
 			word === "testutils" ||
@@ -470,7 +458,7 @@ interface TreeSnapshot {
 /** Stat-keyed hash cache: repeated snapshots over an unchanged tree (the common case) cost lstats, not re-hashing every byte (F-35). Keyed on ctimeMs too, which utimes cannot restore, so a same-size rewrite with restored mtime still misses and is re-hashed. */
 const fingerprintCache = new Map<
 	string,
-	{ size: number; mtimeMs: number; ctimeMs: number; ino: number; mode: number; fp: string }
+	{ size: number; mtimeMs: number; ctimeMs: number; ino: number; mode: number; dev: number; fp: string }
 >();
 
 function readFileUpTo(path: string, maxBytes: number, shouldAbort?: () => void): Buffer | null {
@@ -514,6 +502,9 @@ function fingerprintFile(
 	const hit = fingerprintCache.get(abs);
 	if (
 		hit &&
+		// F-47: dev+ino pin the entry to one filesystem object; a reused
+		// temp path/inode on another device can never hit stale.
+		hit.dev === stat.dev &&
 		hit.size === stat.size &&
 		hit.mtimeMs === stat.mtimeMs &&
 		hit.ctimeMs === stat.ctimeMs &&
@@ -561,7 +552,7 @@ function fingerprintFile(
 							hit.fp ===
 								`h:${stat.mode}:${stat.ctimeMs}:${createHash("sha256").update(content).digest("hex")}`;
 						if (hashMatches) {
-							fingerprintCache.set(abs, { ...hit, ctimeMs: nowStat.ctimeMs });
+							fingerprintCache.set(abs, { ...hit, ctimeMs: nowStat.ctimeMs, dev: stat.dev });
 							return { fp: hit.fp, content };
 						}
 					}
@@ -583,6 +574,7 @@ function fingerprintFile(
 							ctimeMs: stat.ctimeMs,
 							ino: stat.ino,
 							mode: stat.mode,
+							dev: stat.dev,
 							fp,
 						});
 						return { fp, content };
@@ -602,6 +594,7 @@ function fingerprintFile(
 			ctimeMs: stat.ctimeMs,
 			ino: stat.ino,
 			mode: stat.mode,
+			dev: stat.dev,
 			fp: metaFp,
 		});
 		return { fp: metaFp };
@@ -634,6 +627,7 @@ function fingerprintFile(
 		ctimeMs: effectiveCtimeMs,
 		ino: stat.ino,
 		mode: stat.mode,
+		dev: stat.dev,
 		fp,
 	});
 	return captureContent ? { fp, content: bytes } : { fp };
@@ -909,7 +903,12 @@ function snapshotTree(
 	root: string,
 	opts: { captureContents?: boolean; signal?: AbortSignal } = {},
 ): TreeSnapshot {
-	if (fingerprintCache.size > 100_000) fingerprintCache.clear();
+	// F-47: evict oldest entries instead of clearing wholesale mid-run.
+	while (fingerprintCache.size > 100_000) {
+		const oldest = fingerprintCache.keys().next().value;
+		if (oldest === undefined) break;
+		fingerprintCache.delete(oldest);
+	}
 	const fingerprints = new Map<string, string>();
 	const contents = new Map<string, Buffer>();
 	const spilled = new Map<string, string>();
@@ -1145,7 +1144,19 @@ function isAllowedRunWrite(
 	requiredArtifacts: readonly string[],
 	before?: TreeSnapshot,
 ): boolean {
-	if (isTestHarnessFile(path)) return false;
+	// F-48: an explicitly required artifact (or a path under/above it)
+	// is an allowed write even when its name contains a harness word.
+	const artifactAllowed = requiredArtifacts.some((artifact) => {
+		const base = artifact.replace(/\/$/, "");
+		if (path === base || base.startsWith(`${path}/`) || path.startsWith(`${base}/`)) return true;
+		return false;
+	});
+	if (artifactAllowed) {
+		// Under-artifact writes still require a dir/new baseline (below).
+		const underArtifact = requiredArtifacts.some((a) => path.startsWith(`${a.replace(/\/$/, "")}/`));
+		if (!underArtifact) return true;
+	}
+	if (isTestHarnessFile(path) && !artifactAllowed) return false;
 	return requiredArtifacts.some((artifact) => {
 		const base = artifact.replace(/\/$/, "");
 		if (path === base) return true;
@@ -2087,8 +2098,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			return finish("UNRESOLVED", current.errors);
 		}
 		// F-30: restore allowed recheck writes on every continuing path so they never become the next round's baseline via re-baseline.
-		const allowedRecheckWrites = recheckChanged.filter((p) =>
-			isAllowedRunWrite(p, check.requiredArtifacts, afterFixerSnapshot),
+		// F-52: on a clean recheck, exact required artifacts the run
+		// produced are kept -- RESOLVED must not claim an artifact the
+		// loop itself then restores away.
+		const exactArtifacts = new Set(check.requiredArtifacts.map((a) => a.replace(/\/+$/, "")));
+		const allowedRecheckWrites = recheckChanged.filter(
+			(p) =>
+				isAllowedRunWrite(p, check.requiredArtifacts, afterFixerSnapshot) &&
+				!(recheck.kind === "clean" && exactArtifacts.has(p)),
 		);
 		if (allowedRecheckWrites.length > 0)
 			restorePaths(input.cwd, afterFixerSnapshot, allowedRecheckWrites);

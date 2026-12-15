@@ -276,13 +276,26 @@ export function startWorktreeHeartbeat(
 ): () => void {
 	const staleMs = opts.staleMs ?? DEFAULT_STALE_MS;
 	const interval = opts.heartbeatMs ?? Math.max(250, Math.floor(staleMs / 5));
-	const timer = setInterval(() => {
+	// F-56: beat immediately (never wait a full first interval, which
+	// under load can exceed the stale window) and tolerate transient
+	// refused beats -- stop only after repeated refusals, which mean
+	// ownership was genuinely lost, not one raced guard read.
+	let refusedBeats = 0;
+	const beatOnce = (): boolean => {
 		try {
-			if (!beatWorktreeLock(worktreeDir, holder, opts)) clearInterval(timer);
+			return beatWorktreeLock(worktreeDir, holder, opts);
 		} catch {
-			// reason: transient IO keeps retrying; missed beats degrade freshness
-			// toward reclaimable instead of throwing out of a timer callback
+			return false;
 		}
+	};
+	beatOnce();
+	const timer = setInterval(() => {
+		if (beatOnce()) {
+			refusedBeats = 0;
+			return;
+		}
+		refusedBeats += 1;
+		if (refusedBeats >= 3) clearInterval(timer);
 	}, interval);
 	// reason: Bun and Node timers both expose unref but type it differently; probe it.
 	const timerHandle: unknown = timer;
@@ -349,6 +362,13 @@ function settleContended(
 
 /** True when the holder's process is alive, unrecycled, and its heartbeat is fresh. */
 function isLive(holder: WorktreeLockHolder, opts: WorktreeLockOptions): boolean {
+	// F-56: a holder in THIS process is alive by construction -- the
+	// rival attempt judging it is running on its event loop. Its
+	// heartbeat timer can be starved by the rival's own synchronous
+	// registry/lock work under load, so lastBeat staleness must never
+	// reclaim a same-process holder (cross-process stale reclaim,
+	// including SIGSTOP owners, is unchanged).
+	if (holder.pid === process.pid) return true;
 	if (opts.identityOf !== undefined) {
 		let current: string | undefined;
 		try {

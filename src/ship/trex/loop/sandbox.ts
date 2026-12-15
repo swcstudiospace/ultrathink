@@ -206,6 +206,9 @@ function descendantPids(rootPid: number): { pids: number[]; complete: boolean } 
 			try {
 				text = readFileSync(`/proc/${pid}/task/${tid}/children`, "utf8");
 			} catch {
+				// F-54: a failed children read means descendants may be
+				// missed; enumeration is incomplete, never silently complete.
+				complete = false;
 				continue;
 			}
 			for (const token of text.split(/\s+/)) {
@@ -789,6 +792,31 @@ export function createSandboxRunner(
 		}
 		// Dedicated empty scratch per run (never the host tmpdir); removed
 		// when the run settles so sandbox writes cannot persist on the host.
+		// F-45: re-validate every writable bind immediately before spawn
+		// (after pre-create, where a symlink swap would land): no symlink
+		// component, contained realpath, and pre-created inodes unchanged.
+		// Any drift refuses the run instead of binding through a swapped link.
+		for (const rawSpec of options.writablePaths ?? []) {
+			const rel = normalizeWritablePath(rawSpec).path;
+			const segs = rel.split("/").filter((s) => s.length > 0 && s !== ".");
+			if (segs.length === 0 || segs.some((s) => s === "..")) continue;
+			if (!containedWritableRealpath(options.cwd, rel)) {
+				cleanupPrecreated();
+				throw new SandboxRefusal(
+					`writable artifact "${rel}" failed pre-spawn containment revalidation (symlink/escape/drift); refusing run`,
+				);
+			}
+			const pre = precreated.find((p) => p.abs === join(options.cwd, ...segs));
+			if (pre) {
+				try {
+					const st = lstatSync(pre.abs);
+					if (st.isSymbolicLink() || st.ino !== pre.ino) throw new SandboxRefusal(`writable artifact "${rel}" changed between pre-create and spawn; refusing run`);
+				} catch (e) {
+					cleanupPrecreated();
+					throw e instanceof SandboxRefusal ? e : new SandboxRefusal(`writable artifact "${rel}" failed pre-spawn revalidation; refusing run`);
+				}
+			}
+		}
 		const scratchDir = mkdtempSync(join(tmpdir(), "trex-scratch-"));
 		const removeScratch = (): void => {
 			try {
@@ -800,19 +828,37 @@ export function createSandboxRunner(
 		return await new Promise<SandboxedRunResult>((resolve, reject) => {
 			let child: ReturnType<typeof spawn>;
 			try {
-				child = spawn(
-					"bwrap",
-					buildTrexSandboxArgs(command, {
-						cwd: options.cwd,
-						env,
-						bunDir: dirname(process.execPath),
-						tmpDirPath: scratchDir,
-						shadowPaths: discoverShadowPaths(options.cwd),
-						writablePaths: options.writablePaths ?? [],
-						binaryPaths: resolvedBinary ? [resolvedBinary] : [],
-					}),
-					{ cwd: options.cwd, env: {}, stdio: ["ignore", "pipe", "pipe"], detached: true },
-				);
+				// F-45: discover shadow binds, build args, then re-discover
+				// and re-validate writable containment immediately before
+				// spawn; any drift (new/vanished shadow path, symlink swap)
+				// refuses instead of binding a stale snapshot of the tree.
+				const shadowPaths = discoverShadowPaths(options.cwd);
+				const bwrapArgs = buildTrexSandboxArgs(command, {
+					cwd: options.cwd,
+					env,
+					bunDir: dirname(process.execPath),
+					tmpDirPath: scratchDir,
+					shadowPaths,
+					writablePaths: options.writablePaths ?? [],
+					binaryPaths: resolvedBinary ? [resolvedBinary] : [],
+				});
+				const shadowAfter = discoverShadowPaths(options.cwd);
+				if (
+					shadowAfter.length !== shadowPaths.length ||
+					shadowAfter.some((p, i) => p !== shadowPaths[i])
+				)
+					throw new SandboxRefusal("shadow discovery changed between args build and spawn; refusing run");
+				for (const rawSpec of options.writablePaths ?? []) {
+					const rel = normalizeWritablePath(rawSpec).path;
+					if (rel && !containedWritableRealpath(options.cwd, rel))
+						throw new SandboxRefusal(`writable artifact "${rel}" failed spawn-time revalidation; refusing run`);
+				}
+				child = spawn("bwrap", bwrapArgs, {
+					cwd: options.cwd,
+					env: {},
+					stdio: ["ignore", "pipe", "pipe"],
+					detached: true,
+				});
 			} catch (error) {
 				removeScratch();
 				cleanupPrecreated();
@@ -950,15 +996,19 @@ export function createSandboxRunner(
 					if (rssKb !== undefined) {
 						seen = true;
 						totalKb += rssKb;
+					} else {
+						// F-54: an enumerated pid whose RSS is unreadable is
+						// not silently skipped -- memory is unenforced.
+						memoryEnumerationFailed = true;
 					}
 				}
 				if (!seen) return;
-				memoryEnforced = true;
+				memoryEnforced = !memoryEnumerationFailed;
 				if (totalKb / 1024 > config.maxMemoryMb) {
 					memoryExceeded = true;
 					killGroup();
 				}
-			}, 250);
+			}, 50);
 			const onAbort = (): void => {
 				// F-28: caller abort is NOT a wall-clock timeout -- marking
 				// timedOut would mint a scored timeout error driving a
