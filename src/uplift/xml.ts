@@ -139,7 +139,13 @@ function parseNamespaceBindings(inner: string): Map<string, string> {
 			} else {
 				const start = i;
 				while (i < inner.length && !/[ \t\r\n]/.test(inner[i]!)) i++;
-				value = decodeAttrValue(inner.slice(start, i));
+				// Unquoted value at the tag end absorbs a trailing self-close `/`
+				// (`xmlns:ns=urn:x/>`, `xmlns:ns=urn:x/ >`): that slash is markup,
+				// not part of the URI. A `/` with a following attribute, or inside
+				// the value (`urn:x/y`), stays in the value.
+				const raw = inner.slice(start, i);
+				const atTagEnd = inner.slice(i).trim() === "";
+				value = decodeAttrValue(atTagEnd && raw.endsWith("/") ? raw.slice(0, -1) : raw);
 			}
 		}
 		if (value === undefined) continue;

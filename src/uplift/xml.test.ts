@@ -339,6 +339,20 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		});
 		const unterminated = `<BUILD_PROMPT><WRAP data-x="<SCOPE>s</SCOPE>${FULL_CHILDREN}</BUILD_PROMPT>`;
 		expect(checkUpliftXml(unterminated, "o").ok).toBe(false);
+		// F-5: an unquoted binding value's trailing `/` before a following
+		// attribute is part of the value (only a tag-end self-close slash is
+		// markup), so it matches a root URI of `urn:x/` but not `urn:x`.
+		const slashValued = FULL_CHILDREN.replace(
+			"<SCOPE>s</SCOPE>",
+			'<ns:SCOPE xmlns:ns=urn:x/ data-x="1">s</ns:SCOPE>',
+		);
+		expect(
+			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x/" xmlns:ns="urn:x/">${slashValued}</BUILD_PROMPT>`, "o")
+				.ok,
+		).toBe(true);
+		expect(
+			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${slashValued}</BUILD_PROMPT>`, "o"),
+		).toEqual(missingScope);
 	});
 
 	test("F-6: required child nested inside a wrapper does not satisfy the gate", () => {
