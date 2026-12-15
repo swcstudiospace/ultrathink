@@ -1068,7 +1068,8 @@ export function checkUpliftXml(
 		return { ok: false, reason: "missing_child", missing: allMissing };
 	let sOpenEnd = sRoot ? tagEndAt(sanitized, sRoot.index) : -1;
 	if (sRoot && sOpenEnd === -1) sOpenEnd = tagEndAtLenient(sanitized, sRoot.index);
-	const sClose = sRoot && sOpenEnd !== -1 ? findMatchingClose(sanitized, sRoot.name, sOpenEnd + 1) : -1;
+	const sClose =
+		sRoot && sOpenEnd !== -1 ? findMatchingClose(sanitized, sRoot.name, sOpenEnd + 1) : -1;
 	// Minted self-closing expansion: `<TAG><ORIGINAL>..</ORIGINAL></TAG>rest`
 	// (children in `rest` were after a self-closing root, never its children).
 	if (
