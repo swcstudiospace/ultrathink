@@ -1964,8 +1964,8 @@ function stepBound(ctx: Ctx): Output {
 }
 
 /**
- * The PR → session direction of the binding: every session in the directory whose live ship — or any archived
- * ship in its history — names this PR. The session id is the state file's name without `.json`. Files that do
+ * The PR → session direction of the binding: every session in the directory whose live ship, or any archived
+ * ship in its history, names this PR. The session id is the state file's name without `.json`. Files that do
  * not parse are skipped and counted, never fatal.
  */
 function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {

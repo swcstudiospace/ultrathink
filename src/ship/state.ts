@@ -151,10 +151,10 @@ export interface BindShipResult {
 
 /**
  * Records the session↔PR binding in the ship section, in one locked cycle: the refusal decision and the write are
- * the same cycle, so no second writer can slip a different PR in between (the `updateShip` rule — a writer that
+ * the same cycle, so no second writer can slip a different PR in between (the `updateShip` rule: a writer that
  * needs the old ship never composes two public writers). A session ships one PR at a time: a different in-flight
  * PR refuses the bind unless `replace` archives it first; a finished PR is archived (the `archiveShip`
- * construction, inline) and the new ship starts clean — no merge stamp, block, assessment or wait state carries
+ * construction, inline) and the new ship starts clean: no merge stamp, block, assessment or wait state carries
  * over from the old PR. Re-binding the same PR refreshes its ref in place and keeps its rounds and attempts.
  * Never throws.
  */
@@ -231,8 +231,8 @@ export interface MarkShipMergedResult {
 /**
  * Records the bound PR's merge, in the same locked cycle that checks the preconditions: no bound PR is
  * `unbound`, and an existing merge stamp makes the call idempotent (`already-merged`, no write). The merge is
- * appended to the attempts log against the PR's head SHA — the merge commit itself rides in the attempt detail,
- * it is not a head SHA — and the block and wait state that only an open PR can hold is cleared. Never throws.
+ * appended to the attempts log against the PR's head SHA. The merge commit itself rides in the attempt detail,
+ * it is not a head SHA, and the block and wait state that only an open PR can hold is cleared. Never throws.
  */
 export function markShipMerged(
 	statePath: string,
