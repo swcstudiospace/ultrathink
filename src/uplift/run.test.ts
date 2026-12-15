@@ -196,10 +196,7 @@ describe("runUplift", () => {
 			["<BUILD_PROMPT><SYSTEM_ROLE>r</SYSTEM_ROLE><SCOPE>s</SCOPE", "truncated_reply"],
 			["<error>rate limited</error>", "unparseable_reply"],
 			["<html><body>502 Bad Gateway</body></html>", "unparseable_reply"],
-			[
-				"<UPLIFTED_PROMPT><SYSTEM_ROLE>r</SYSTEM_ROLE></UPLIFTED_PROMPT>",
-				"unparseable_reply",
-			],
+			["<UPLIFTED_PROMPT><SYSTEM_ROLE>r</SYSTEM_ROLE></UPLIFTED_PROMPT>", "unparseable_reply"],
 		];
 		for (const [reply, reason] of cases) {
 			const result = await runUplift({ original, complete: async () => reply });
