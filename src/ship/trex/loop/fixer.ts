@@ -49,7 +49,8 @@ export type TrexFixer = (
 	ctx?: { signal?: AbortSignal },
 ) => Promise<FixerResult>;
 
-{}/** Builds the uplifted fix prompt for one fixer round. Pure. Contains no untrusted sandbox output. */
+{
+} /** Builds the uplifted fix prompt for one fixer round. Pure. Contains no untrusted sandbox output. */
 export function buildFixerSessionInput(input: {
 	repo: string;
 	prNumber?: number;

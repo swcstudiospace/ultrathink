@@ -53,7 +53,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
 import { redactSecrets } from "../../../redact.ts";
 
-{}export interface SandboxedRunResult {
+export interface SandboxedRunResult {
 	exitCode: number | null;
 	/** Terminating signal when the child was signal-killed (exitCode null); e.g. a PR self-kill SIGKILL. Never an env gap. */
 	signal?: string | null;
