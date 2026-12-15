@@ -2368,9 +2368,11 @@ export async function applyGeneration(
 			// which restamps real hashes under the new head.
 			try {
 				legacyEmptyHash =
-					db.query<{ path: string }, []>(
-						"SELECT path FROM kb_files WHERE content_hash = '' LIMIT 1",
-					).get() != null;
+					db
+						.query<{ path: string }, []>(
+							"SELECT path FROM kb_files WHERE content_hash = '' LIMIT 1",
+						)
+						.get() != null;
 			} catch {
 				legacyEmptyHash = false;
 			}
@@ -2382,13 +2384,13 @@ export async function applyGeneration(
 						?.value ?? "";
 				if (storedModel === "")
 					storedModel =
-						db.query<{ model: string }, []>(
-							"SELECT model FROM chunks WHERE model != '' LIMIT 1",
-						).get()?.model ?? "";
+						db
+							.query<{ model: string }, []>("SELECT model FROM chunks WHERE model != '' LIMIT 1")
+							.get()?.model ?? "";
 				storedBuilder =
-					db.query<{ value: string }, []>(
-						"SELECT value FROM meta WHERE key = 'kb.builder_version'",
-					).get()?.value ?? "";
+					db
+						.query<{ value: string }, []>("SELECT value FROM meta WHERE key = 'kb.builder_version'")
+						.get()?.value ?? "";
 			} catch {
 				// Missing meta tables: stored values stay "" and no
 				// consistency escalation triggers on absent provenance.

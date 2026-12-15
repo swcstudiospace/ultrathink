@@ -581,7 +581,10 @@ export function readContainedRepoFile(
 			// stripped spellings are rejected: a component literally named
 			// " (deleted)" that is a symlink could otherwise stat to the
 			// opened inode under a spelling that is not the validated path.
-			const acceptable = new Set<string>([again, ...(walkedReal !== undefined ? [walkedReal] : [])]);
+			const acceptable = new Set<string>([
+				again,
+				...(walkedReal !== undefined ? [walkedReal] : []),
+			]);
 			const candidates = new Set<string>([fdPath]);
 			if (fdPath.endsWith(deletedSuffix)) candidates.add(fdPath.slice(0, -deletedSuffix.length));
 			let bound = false;
