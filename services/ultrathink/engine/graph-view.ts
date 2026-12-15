@@ -324,9 +324,21 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// must not be presented as measured spend. Never honour the recorded
 	// line verbatim and never label it "(measured)": stamp-derived spend
 	// from a persisted record is labelled (derived), matching host/view.ts.
-	if (hasStamp) {
-		view.promptAccounting = `${promptAccounting(read)} (derived)`;
-	}
+	// F-27: never present persisted stamp sums as accounting; derive from
+	// unstamped nodes only (stamps/allocation/branches/evidence stripped).
+	void hasStamp;
+	const unstamped = read.map((item) => {
+		const copy = { ...(item as unknown as Record<string, unknown>) };
+		delete copy.branchAttempts;
+		delete copy.selectionAttempts;
+		delete copy.allocatedBranches;
+		delete copy.branches;
+		delete copy.totEvidence;
+		delete copy.selectedBranch;
+		if (!isNodeKind(copy.kind)) delete copy.kind;
+		return copy;
+	}) as unknown as ThoughtNode[];
+	view.promptAccounting = `${promptAccounting(unstamped)} (derived)`;
 	return view;
 }
 

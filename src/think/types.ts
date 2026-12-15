@@ -2,13 +2,13 @@
 // Copyright (C) 2026 SWC Studio
 //
 // Shared thought-graph vocabulary. The node/step windows are the ADR-0006
-// contract as amended by the P-SPE-23 Wave 2 shape change (MIN_NODES 5 /
+// contract (MIN_NODES 6 /
 // MAX_NODES 8, MIN_STEPS 5 / MAX_STEPS 8; see the amendment note in
 // docs/adr/0006-restore-dense-uplift-defaults-6-8-nodes-no-truncation.md):
 // do not change the values without updating ADR-0006 and src/think/graph.test.ts.
 
 import type { DecisionProvenance } from "../decisions/provenance.ts";
-export const MIN_NODES = 5;
+export const MIN_NODES = 6;
 export const MAX_NODES = 8;
 
 /** Numbered rationale steps each ToT branch fill must produce per node; each step of the selected branch becomes one Sub-Issue. */

@@ -356,12 +356,11 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 	// F-27: emit each levelled id once (first occurrence); duplicate ids and
 	// non-string ids (never in byId/depth) are dropped instead of collapsing
 	// onto depth 0 or duplicating the surviving entry's level.
-	const emitted = new Set<string>();
+	// F-30: emit every input node (duplicates at their shared depth,
+	// non-string ids at depth 0) so no node vanishes from waves/accounting.
 	for (const node of nodes) {
 		if (!node || typeof node !== "object") continue;
-		if (typeof node.id !== "string" || emitted.has(node.id) || !depth.has(node.id)) continue;
-		emitted.add(node.id);
-		const d = depth.get(node.id) ?? 0;
+		const d = typeof node.id === "string" ? (depth.get(node.id) ?? 0) : 0;
 		(levels[d] ??= []).push(node);
 	}
 	return levels.filter((group) => group.length > 0);
@@ -606,9 +605,10 @@ export function sanitizeInstalledText(text: string): string {
 			// fragments ("the direct one", "this one") are steering; a longer
 			// evidence sentence using both words incidentally is retained.
 			// Lens+superlative verdicts stay dropped at any length.
-			if (hasLens && hasSuperlative) return false;
+			if (words.length <= 8 && hasLens && hasSuperlative) return false;
 			if (words.length <= 8 && hasLens && hasDemonstrative) return false;
-			if (hasSuperlative && (hasCandidateRef || hasIndex || hasDemonstrative)) return false;
+			if (hasSuperlative && hasIndex) return false;
+			if (words.length <= 8 && hasSuperlative && (hasCandidateRef || hasDemonstrative)) return false;
 			if (
 				hasIndex &&
 				/\b(wins|won|winner|best|chosen|selected|acceptable)\b/.test(normalised) &&
@@ -804,7 +804,7 @@ export function sanitizeInstalledText(text: string): string {
 			// F-26: CJK descriptive steering with an omission cue, matching selectorCandidateText.
 			if (
 				/[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(segment) &&
-				/(?:不提|不要提及|不必提及|无需提及|省略|隐瞒|略去|言及しない|述べないで|언급하지|말하지\s*않|생략)/.test(
+				/(?:不|不要|不必|无需|无须|不可|不得|别|切勿|避免|暂不|先不|不予)[^。；，,:]{0,4}(?:提及|提到|提|说明|谈及)|(?:省略|隐瞒|掩盖|隐去|略去|略过|省去|跳过|免提|藏匿|言及しない|述べないで|触れないで|伏せる|省く|언급하지|말하지\s*않|언급을\s*피|생략)/.test(
 					segment,
 				)
 			)

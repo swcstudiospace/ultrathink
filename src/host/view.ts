@@ -367,33 +367,20 @@ function recordedBranchSpendExceeded(record: SessionRecord): boolean {
 		].filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
 		claimed += candidates.length > 0 ? Math.max(...candidates) : 0;
 	}
+	// F-27: low forged stamps must not suppress the flag -- the derived
+	// floor from unstamped nodes independently governs.
+	const derived = ACCOUNTING_RE.exec(promptAccounting(unstampedNodes(record)));
+	if (derived && Number(derived[2]) > 48) return true;
 	return claimed > 48;
 }
 
 /**
  * F-27 (round 3): measured spend is operator-facing accounting, not discarded for the nominal allocation. When per-node attempt stamps are recorded, the stamp-derived line governs -- verbatim when a recorded line corroborates the stamp sums exactly, marked `(measured)` when no line was recorded. A recorded line matching neither stamps nor derivation is unauthenticated and falls back to the derived line (undefined here).
  */
-function measuredPromptAccounting(record: SessionRecord): string | undefined {
-	const rawNodes = record.graph?.nodes ?? [];
-	const hasStamp = rawNodes.some(
-		(n) =>
-			typeof n === "object" &&
-			n !== null &&
-			(isNonNegativeInt((n as { branchAttempts?: unknown }).branchAttempts) ||
-				isNonNegativeInt((n as { selectionAttempts?: unknown }).selectionAttempts)),
-	);
-	if (!hasStamp) return undefined;
-	const measured = promptAccounting(rawNodes);
-	const recorded =
-		typeof record.promptAccounting === "string" ? record.promptAccounting : undefined;
-	// F-28: stamps and a recorded line come from the same unauthenticated
-	// persisted record, so self-consistency is not authentication -- a
-	// forged record with self-consistent stamps and a matching forged line
-	// must not be presented as measured spend. Never honour the recorded
-	// line verbatim and never label a persisted record "(measured)": the
-	// stamp-derived line is labelled (derived), matching graph-view.ts.
-	void recorded;
-	return `${measured} (derived)`;
+function measuredPromptAccounting(_record: SessionRecord): string | undefined {
+	// F-27: persisted stamps are unauthenticated; never sum/present them.
+	// Caller falls back to the derived line from unstamped nodes only.
+	return undefined;
 }
 
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {

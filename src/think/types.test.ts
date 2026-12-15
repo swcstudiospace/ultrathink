@@ -17,7 +17,7 @@ import {
 
 describe("think vocabulary (ADR-0006)", () => {
 	test("node and step windows keep their contract values", () => {
-		expect(MIN_NODES).toBe(5); // ADR-0006 as amended (P-SPE-23 Wave 2): 5-8 window
+		expect(MIN_NODES).toBe(6); // ADR-0006 restored 6-8 contract (F-29)
 		expect(MAX_NODES).toBe(8);
 		expect(MIN_STEPS).toBe(5);
 		expect(MAX_STEPS).toBe(8);

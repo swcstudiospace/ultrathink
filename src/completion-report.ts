@@ -29,6 +29,7 @@ const successAttemptsStore = new AsyncLocalStorage<{ attempts?: number }>();
 export interface AttemptTrackedPromise<T> extends Promise<T> {
 	reportedAttempts?: number;
 }
+const ATTEMPT_STORE_KEY = Symbol.for("ultrathink.attemptStore");
 export function runWithAttemptReporting<T>(fn: () => Promise<T>): AttemptTrackedPromise<T> {
 	const store: { attempts?: number } = {};
 	let tracked: AttemptTrackedPromise<T>;
@@ -39,18 +40,41 @@ export function runWithAttemptReporting<T>(fn: () => Promise<T>): AttemptTracked
 				return value;
 			},
 			(error: unknown) => {
-				if (store.attempts !== undefined) tracked.reportedAttempts = store.attempts;
+				if (store.attempts !== undefined) {
+					tracked.reportedAttempts = store.attempts;
+					// F-24: carry attempts on the error itself so rejection/late
+					// handlers that never see the tracked snapshot still count them.
+					if (readReport(error) === undefined) attachReport(error, { attempts: store.attempts });
+				}
 				throw error;
 			},
 		),
 	) as AttemptTrackedPromise<T>;
+	// F-24: keep a live reference to the store so reportedAttemptsOf can read
+	// attempts reported after settlement (late handlers) even when the
+	// settlement snapshot raced/missed the report.
+	try {
+		Object.defineProperty(tracked, ATTEMPT_STORE_KEY, { value: store, enumerable: false });
+	} catch {
+		// reason: a frozen promise cannot carry the store; the snapshot above still applies
+	}
 	return tracked;
 }
 /** Attempts snapshotted onto a tracked completion at settlement, if its completer reported any. */
 export function reportedAttemptsOf(promise: unknown): number | undefined {
 	if (typeof promise !== "object" || promise === null) return undefined;
 	const value = (promise as { reportedAttempts?: unknown }).reportedAttempts;
-	return typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : undefined;
+	if (typeof value === "number" && Number.isInteger(value) && value >= 1) return value;
+	// F-24: fall back to the live ALS store carried on the tracked promise, so
+	// a report made outside the settlement snapshot (rejection/late handler,
+	// caller continuation after await) is not under-counted to 1.
+	const store = (promise as Record<symbol, unknown>)[ATTEMPT_STORE_KEY] as
+		| { attempts?: unknown }
+		| undefined;
+	const attempts = store?.attempts;
+	return typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1
+		? attempts
+		: undefined;
 }
 export function reportSuccessAttempts(attempts: number): void {
 	if (Number.isInteger(attempts) && attempts >= 1) {

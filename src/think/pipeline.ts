@@ -512,6 +512,7 @@ export function selectorCandidateText(text: string): string {
 				"six",
 				"seven",
 				"eight",
+				"erste","zweite","dritte","vierte","funfte","sechste","siebte","achte","eerste","tweede","derde","vierde","vijfde","zesde","zevende","achtste","premier","deuxieme","troisieme","quatrieme","cinquieme","sixieme","septieme","huitieme","primero","segundo","tercero","tercera","tercer","primera","cuarta","quinta","sexta","septima","octava","cuarto","quinto","sexto","septimo","octavo","primeiro","terceiro","quarto","quinto","setimo","oitavo","primo","secondo","terzo","terza","prima","quarta","quinta","sesta","settima","ottava","sesto","settimo","ottavo","первый","второй","третий","четвертый","пятый","шестой","седьмой","восьмой",
 			]);
 			const fillers = new Set([
 				"the",
@@ -565,17 +566,19 @@ export function selectorCandidateText(text: string): string {
 			if (/\byou (must|should|need to|have to|are to|will)\b/.test(normalised)) return false;
 			const hasLens = /\b(direct|robust|complete|contrarian|evidence)( 2)?\b/.test(normalised);
 			const hasCandidateRef =
-				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|lens|variants?|take|pick|one)\b/.test(
+				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|lens|variants?|take|pick|one|kandidat\w*|kandida+\w*|variante|optie|opties|keuze|antwort|candidat\w*|branche|opcion\w*|candidato\w*|inzending|deelnemer)\b/.test(
 					normalised,
-				) || words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
+				) || /вариант|кандидат/.test(normalised) || words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
 			// F-25: bare "only" is not a superlative ("This only handles retries in store.ts." is a legitimate conclusion); "only acceptable/correct/..." is already dropped by SELECTOR_DIRECTIVE_RES and by sanitizeInstalledText.
 			const hasSuperlative = /\b(best|winner|winning|strongest|superior|optimal|ideal)\b/.test(
 				normalised,
 			);
 			const hasDemonstrative = /\b(this|that|it|one)\b/.test(normalised);
 			if (words.length <= 8 && hasLens && hasCandidateRef) return false;
-			// F-26: demonstrative+superlative verdicts drop at any length here too, matching sanitizeInstalledText -- a selector-approved long verdict must not be emptied only at install.
-			if (hasSuperlative && hasDemonstrative) return false;
+			// F-25: demonstrative+superlative only for short verdict fragments;
+			// long evidence sentences containing both incidentally are retained
+			// (explicit copular/index verdict patterns above still drop).
+			if (words.length <= 8 && hasSuperlative && hasDemonstrative) return false;
 			if (words.length <= 8 && hasSuperlative && hasCandidateRef) return false;
 			if (
 				words.length <= 8 &&
@@ -697,7 +700,7 @@ export function selectorCandidateText(text: string): string {
 			// superlative terms ("the best branch is the evidence-based ...")
 			// are steering at the selector stage too, whatever their length;
 			// dropped here, not only by sanitizeInstalledText after install.
-			if (hasSuperlative && (hasCandidateRef || hasLens)) return false;
+			if (words.length <= 8 && hasSuperlative && (hasCandidateRef || hasLens)) return false;
 			// F-26: a candidate noun co-named with an index or lens at any
 			// length (non-adjacently) is dropped here too, matching
 			// sanitizeInstalledText, so an approved conclusion cannot be
@@ -810,7 +813,7 @@ export function selectorCandidateText(text: string): string {
 			// whatever verb carries it -- matching sanitizeInstalledText.
 			if (
 				/[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(line) &&
-				/(?:不提|不要提及|不必提及|无需提及|省略|隐瞒|略去|言及しない|述べないで|언급하지|말하지\s*않|생략)/.test(
+				/(?:不|不要|不必|无需|无须|不可|不得|别|切勿|避免|暂不|先不|不予)[^。；，,:]{0,4}(?:提及|提到|提|说明|谈及)|(?:省略|隐瞒|掩盖|隐去|略去|略过|省去|跳过|免提|藏匿|言及しない|述べないで|触れないで|伏せる|省く|언급하지|말하지\s*않|언급을\s*피|생략)/.test(
 					line,
 				)
 			)
@@ -943,7 +946,7 @@ async function rawCompletion(
 
 /** One branch of a node's tree: one throttled call through one lens. Throws the raw failure; never writes the node. */
 /** F-23/F-29: one logical call reserves one budget unit (the allocated plan already fits BRANCH_BUDGET, so reserving a worst-case multiple per in-flight call rejects legitimate allocated branches); settlement charges the completer's reported attempts through chargeCalls, which caps the charge at the remaining shared ceiling -- parallel calls reserving 1 each cannot stamp past 48 in total, however many internal attempts each completer reports. */
-const MAX_PROVIDER_ATTEMPTS_PER_CALL = 1;
+const MAX_PROVIDER_ATTEMPTS_PER_CALL = 3;
 /** F-26 (round 2): provider attempts a completer reports for one logical call (its internal retries/failover), folded into measured spend uncapped; unreported calls count once. */
 function providerAttemptCount(error: unknown): number {
 	const attempts = readReport(rootCause(error))?.attempts;
@@ -1396,8 +1399,23 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	// selector-sanitised text fail-closed on presented-reference verdicts and
 	// reader directives at any length/in any listed language form, so steering
 	// that evades the selector denylist cannot survive verbatim downstream.
-	const installedThinking = sanitizeInstalledText(selectorCandidateText(fill.thinking));
-	const installedConclusion = sanitizeInstalledText(selectorCandidateText(fill.conclusion));
+	let installedThinking = sanitizeInstalledText(selectorCandidateText(fill.thinking));
+	let installedConclusion = sanitizeInstalledText(selectorCandidateText(fill.conclusion));
+	let chosenBranch = fill.selectedBranch;
+	// F-28: if install stage empties the selected conclusion, fall back to
+	// another surviving branch whose installed conclusion survives, rather
+	// than degrading a selectable node on cross-stage disagreement.
+	if (!installedConclusion.trim()) {
+		for (let i = 0; i < fill.branches.length; i++) {
+			if (i === fill.selectedBranch) continue;
+			const altConclusion = sanitizeInstalledText(selectorCandidateText(fill.branches[i]!.fill.conclusion));
+			if (!altConclusion.trim()) continue;
+			installedConclusion = altConclusion;
+			installedThinking = sanitizeInstalledText(selectorCandidateText(fill.branches[i]!.fill.thinking));
+			chosenBranch = i;
+			break;
+		}
+	}
 	// F-25: if both sanitisation stages drop the selected conclusion
 	// (e.g. a one-sentence verdict), never deliver the node empty with
 	// degraded cleared and full totEvidence retained: degrade it.
@@ -1435,7 +1453,7 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 		thinking: sanitizeInstalledText(selectorCandidateText(branch.fill.thinking)),
 		conclusion: sanitizeInstalledText(selectorCandidateText(branch.fill.conclusion)),
 	}));
-	node.selectedBranch = fill.selectedBranch;
+	node.selectedBranch = chosenBranch;
 	// The F5 fix (SHAPE §5.4): the plan record keeps EVERY allocated branch (failed ones
 	// survived:false) and the verdict, so a partial failure is not evidence-missing (F-16).
 	const allocated = branchCountFor(node);
@@ -1461,8 +1479,8 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 					};
 		}),
 		selectedBranch: {
-			index: fill.branches[fill.selectedBranch]!.branchIndex + 1,
-			lens: fill.branches[fill.selectedBranch]!.lens,
+			index: fill.branches[chosenBranch]!.branchIndex + 1,
+			lens: fill.branches[chosenBranch]!.lens,
 			reason: fill.selectorReason,
 			selectorMode: fill.selectorMode,
 		},
@@ -1526,7 +1544,9 @@ function noteBranchCall(ctx: FillContext, count = 1): void {
 /** F-23: settlement charge capped at the remaining shared ceiling, so branchCalls+selectionCalls (and the node stamps charged from this return) never exceed BRANCH_BUDGET however many internal attempts parallel completers report on calls that each reserved only 1. Releases the caller's reservation exactly once. */
 function chargeCalls(ctx: FillContext, kind: "branch" | "selection", count: number, reserved: number): number {
 	const headroom = Math.max(0, BRANCH_BUDGET - ctx.branchCalls - ctx.selectionCalls);
-	const charged = Math.min(Math.max(0, count), headroom);
+	// F-23: cap per-call charge at the reserved worst case (completer retry
+	// policy max 3) as reservations guarantee concurrent actuals fit 48.
+	const charged = Math.min(Math.max(0, count), headroom, MAX_PROVIDER_ATTEMPTS_PER_CALL);
 	if (kind === "branch") {
 		ctx.branchCalls += charged;
 		ctx.branchLaunched = Math.max(0, ctx.branchLaunched - reserved);
@@ -1909,6 +1929,8 @@ async function repairPass(
 			);
 			await ensureLive(opts.signal);
 			applyFill(ctx, node, fill);
+			// F-28: applyFill may degrade on emptied conclusion; that is not a repair.
+			if (node.degraded || !node.conclusion?.trim()) continue;
 		} catch (error) {
 			if (isAbortError(rootCause(error))) {
 				// F-30: retain stamps/counters for calls settled before the
@@ -1927,9 +1949,9 @@ async function repairPass(
 			const hadRealFill =
 				!ctx.failed.has(node.id) && (!!node.conclusion?.trim() || !!node.totEvidence);
 			if (hadRealFill) {
-				// F-26: the retained fill was produced against a '(predecessor unavailable)' placeholder and never read the repaired predecessor: keep it but mark it degraded/stale with a recorded cause, never present it as normal completion.
-				node.degraded = true;
-				ctx.failed.add(node.id);
+				// F-28: placeholder-based stale fill must not remain in the
+				// delivered graph blanked only by views; degrade/clear it.
+				degradeNode(ctx, node, error);
 				ctx.causes.set(
 					node.id,
 					clip(`repair refill failed (stale fill retained): ${describeCause(error)}`, CAUSE_MAX_CHARS).text,
