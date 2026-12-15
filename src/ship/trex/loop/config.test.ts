@@ -103,6 +103,16 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 		expect(dangerousInterpreterFlag("node", ["--input-type=module", "-e", "x"])).toBe("-e");
 		expect(dangerousInterpreterFlag("node", ["--eval=x"])).toBe("--eval");
 		expect(dangerousInterpreterFlag("python3", ["-Ic", "x"])).toBe("-c");
+		// F-46: shells and PowerShell inline-code forms are refused too.
+		expect(dangerousInterpreterFlag("bash", ["-c", "evil"])).toBe("-c");
+		expect(dangerousInterpreterFlag("sh", ["-lc", "evil"])).toBe("-c");
+		expect(dangerousInterpreterFlag("zsh", ["-c", "evil"])).toBe("-c");
+		expect(dangerousInterpreterFlag("fish", ["-c", "evil"])).toBe("-c");
+		expect(dangerousInterpreterFlag("pwsh", ["-Command", "evil"])).toBe("-Command");
+		expect(dangerousInterpreterFlag("powershell", ["-EncodedCommand", "evil"])).toBe(
+			"-EncodedCommand",
+		);
+		expect(dangerousInterpreterFlag("bash", ["script.sh"])).toBeUndefined();
 	});
 
 	test("unknown repo resolves NOT_RUNNABLE, never a guessed command", () => {

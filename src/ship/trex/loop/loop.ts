@@ -264,6 +264,10 @@ const HARNESS_BASENAMES = new Set([
 	"package.json",
 	"bunfig.toml",
 	"conftest.py",
+	"sitecustomize.py",
+	"usercustomize.py",
+	"lefthook.yml",
+	"lefthook.yaml",
 	"pyproject.toml",
 	"pytest.ini",
 	"setup.cfg",
@@ -1153,6 +1157,21 @@ async function restorePaths(
 				return false;
 			}
 		});
+	// F-45: true when abs resolves (through any symlink ancestor) to a
+	// canonical in-root path present in the baseline -- deleting the alias
+	// would delete the real baseline file/dir; removing the symlink
+	// itself (its own path) resolves the alias instead.
+	const aliasOfBaseline = (abs: string): boolean => {
+		try {
+			const rootReal = realpathSync(root);
+			const r = realpathSync(abs);
+			if (r === rootReal || !r.startsWith(`${rootReal}/`)) return false;
+			const rel = r.slice(rootReal.length + 1).replace(/\\/g, "/");
+			return before.fingerprints.has(rel) || (before.seenPaths?.has(rel) ?? false);
+		} catch {
+			return false;
+		}
+	};
 	const ensureRealParents = (abs: string): void => {
 		for (const ancestor of ancestorsOf(abs)) {
 			let stat: Stats;
@@ -1189,16 +1208,22 @@ async function restorePaths(
 				return false;
 			}
 		};
+		const isAlias = aliasOfBaseline(abs);
 		try {
-			if (!hasSymlinkAncestor(abs)) removePathNoFollow(abs);
-			else if (resolveContained(abs)) removePathNoFollow(abs);
+			// F-45: never delete through a symlink ancestor onto a baseline
+			// canonical path; only an unchanged baseline link (or a
+			// contained non-baseline target) may be deleted through.
+			if (isAlias) {
+				/* alias of baseline: removing the symlink itself handles it */
+			} else if (!hasSymlinkAncestor(abs)) removePathNoFollow(abs);
+			else if (resolveContained(abs) || baselineLinksUnchanged(abs)) removePathNoFollow(abs);
 			else unrestored.push(path);
 		} catch {
 			/* verified below */
 		}
 		// F-46: verify removal; retry once after chmod-ing a read-only
 		// parent (e.g. 0500), and report unrestored if it still survives.
-		if (stillExists() && !unrestored.includes(path)) {
+		if (stillExists() && !unrestored.includes(path) && !isAlias) {
 			try {
 				chmodSync(dirname(abs), 0o700);
 				removePathNoFollow(abs);
@@ -1206,7 +1231,7 @@ async function restorePaths(
 				/* verified below */
 			}
 		}
-		if (stillExists() && !unrestored.includes(path)) unrestored.push(path);
+		if (stillExists() && !unrestored.includes(path) && !isAlias) unrestored.push(path);
 		fingerprintCache.delete(abs);
 	}
 	for (const path of [...paths].sort((a, b) => depth(a) - depth(b))) {
@@ -1218,7 +1243,7 @@ async function restorePaths(
 			if (fp.startsWith("d:")) {
 				const throughLink = throughBaselineLink(abs);
 				if (!throughLink) ensureRealParents(abs);
-				if (throughLink && !resolveContained(abs)) {
+				if (throughLink && !resolveContained(abs) && !baselineLinksUnchanged(abs)) {
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
@@ -1237,7 +1262,7 @@ async function restorePaths(
 			} else if (fp.startsWith("link:")) {
 				const throughLink = throughBaselineLink(abs);
 				if (!throughLink) ensureRealParents(abs);
-				if (throughLink && !resolveContained(abs)) {
+				if (throughLink && !resolveContained(abs) && !baselineLinksUnchanged(abs)) {
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
@@ -1312,6 +1337,10 @@ async function restorePaths(
 					// host credential file); report unrestored instead.
 					let outsideTarget = true;
 					try {
+						// F-51: re-pin link text immediately before writing
+						// through it -- a swap after the earlier check must
+						// not redirect captured bytes to a new target.
+						if (readlinkSync(abs) !== linkTarget) throw new Error("link changed");
 						const rootReal = realpathSync(root);
 						const targetReal = realpathSync(abs);
 						outsideTarget = !(targetReal === rootReal || targetReal.startsWith(`${rootReal}/`));
@@ -1355,17 +1384,12 @@ async function restorePaths(
 				// hold captured bytes, in which case writing through restores
 				// the outside target's original bytes (undoing the edit)
 				// instead of leaving the host file tampered in place.
-				if (throughLink && !resolveContained(abs)) {
+				if (throughLink && !resolveContained(abs) && !baselineLinksUnchanged(abs)) {
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
 				}
 				if (!throughLink && hasSymlinkAncestor(abs)) {
-					unrestored.push(path);
-					fingerprintCache.delete(abs);
-					continue;
-				}
-				if (throughLink && !resolveContained(abs)) {
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
@@ -1429,7 +1453,7 @@ async function restorePaths(
 			}
 			const abs = join(root, p);
 			try {
-				if (!hasSymlinkAncestor(abs) || resolveContained(abs)) removePathNoFollow(abs);
+				if (!aliasOfBaseline(abs) && (!hasSymlinkAncestor(abs) || resolveContained(abs) || baselineLinksUnchanged(abs))) removePathNoFollow(abs);
 				else if (!unrestored.includes(p)) unrestored.push(p);
 			} catch {
 				/* verified below */
@@ -1650,20 +1674,12 @@ async function snapshotTree(
 						suffix = ":t:unreadable";
 					}
 					fingerprints.set(path, `link:${target}${suffix}`);
-					// F-47: walk symlinked dirs (cycle-guarded) so in-place
-					// edits through the link fingerprint as <link>/<name>.
-					try {
-						const tStat2 = statSync(abs);
-						if (tStat2.isDirectory()) {
-							const real = realpathSync(abs);
-							// F-52: never walk/capture outside-root symlinked dirs.
-							if (snapTargetInside(abs) && !symlinkAncestors.includes(real)) {
-								await walk(path, depth + 1, [...symlinkAncestors, real]);
-							}
-						}
-					} catch {
-						/* unreadable/broken link */
-					}
+					// F-45/F-51: never walk symlinked dirs. In-root targets
+					// are fingerprinted under their canonical names anyway;
+					// walking aliases creates alias fingerprints whose
+					// restore deletion would delete the canonical baseline
+					// files, and a dir link swapped between lstat and the
+					// walk could capture bytes from outside the root.
 				} else if (stat.isFile()) {
 					totalBytes += stat.size;
 					if (totalBytes > SNAPSHOT_MAX_TOTAL_BYTES) {
@@ -1923,6 +1939,10 @@ const FORBIDDEN_FIXER_BASENAMES = new Set([
 	"sconstruct",
 	"wscript",
 	// F-46: task/make entrypoints execute in CI/build.
+	"sitecustomize.py",
+	"usercustomize.py",
+	"lefthook.yml",
+	"lefthook.yaml",
 	"taskfile.yml",
 	"taskfile.yaml",
 	"rakefile",

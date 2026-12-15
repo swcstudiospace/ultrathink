@@ -184,19 +184,36 @@ export function dangerousInterpreterFlag(
 		}
 		return undefined;
 	}
+	const isShell =
+		["bash", "sh", "zsh", "fish", "dash", "ksh", "ash", "csh", "tcsh"].includes(name);
+	const isPowerShell = name === "pwsh" || name === "powershell";
+	// F-46: shells/PowerShell inline-code flags refused like other
+	// interpreters (bash -c, pwsh -Command/-EncodedCommand, ...).
+	if (isPowerShell) {
+		for (const arg of args) {
+			if (arg === "--") break;
+			const low = arg.toLowerCase();
+			if (/^-(command|c|encodedcommand|ec|enc|e)(=|$)/.test(low) || low.startsWith("--command"))
+				return arg.split("=")[0] as string;
+			if (!arg.startsWith("-")) break;
+		}
+		return undefined;
+	}
 	const flags: readonly string[] =
 		name === "bun" || name === "node" || name === "deno"
 			? // F-45: bun supports -p/--print like node (print-and-exit inline/or expression evaluation).
 				["-e", "--eval", ...(name === "node" || name === "bun" ? ["-p", "--print"] : [])]
 			: name === "python"
 				? ["-c"]
-				: name === "perl"
-					? ["-e", "-E", "--eval"]
-					: name === "ruby" || name === "lua" || name === "luajit" || name === "rscript"
-						? ["-e", "--eval"]
-						: name === "php"
-							? ["-r"]
-							: [];
+				: isShell
+					? ["-c", ...(name === "fish" ? ["--command"] : [])]
+					: name === "perl"
+						? ["-e", "-E", "--eval"]
+						: name === "ruby" || name === "lua" || name === "luajit" || name === "rscript"
+							? ["-e", "--eval"]
+							: name === "php"
+								? ["-r"]
+								: [];
 	// F-53: subcommand/script-aware scan (as for deno above): interpreter
 	// flags only precede the script operand; flags after it are argv.
 	// Known value-taking flags consume their next operand as a value.
@@ -251,9 +268,11 @@ export function dangerousInterpreterFlag(
 		// an unknown short stops the cluster (node/bun -level: `l` is
 		// not a boolean short, so the later `e` is not -e).
 		const booleanShorts: ReadonlySet<string> =
-			name === "python"
-				? new Set("bBEsIqSuvxiOd".split(""))
-				: name === "perl"
+			isShell
+				? new Set("abefhilmrstuvx".split(""))
+				: name === "python"
+					? new Set("bBEsIqSuvxiOd".split(""))
+					: name === "perl"
 					? new Set("wWaAcCdDEfiklmnPpPSstTxXU".split(""))
 					: name === "ruby"
 						? new Set("acdnpsuvwxyl".split(""))

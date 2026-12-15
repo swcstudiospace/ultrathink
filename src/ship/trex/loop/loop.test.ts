@@ -190,6 +190,9 @@ describe("trex full loop fixtures", () => {
 			"Directory.Build.targets",
 			"app.fsproj",
 			"app.vbproj",
+			"sitecustomize.py",
+			"usercustomize.py",
+			"lefthook.yml",
 		]) {
 			const dir = mkdtempSync(join(tmpdir(), "trex-f34-"));
 			try {

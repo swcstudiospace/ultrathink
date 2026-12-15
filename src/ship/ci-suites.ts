@@ -355,10 +355,17 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// monotonicity of substring presence + native includes binary
 		// search -- honest artefacts cost a few native scans, not
 		// allocate-heavy char DPs over every string per form.
+		// F-49: bounded synchronous scans -- oversized artefacts skip the
+		// expensive fragment/rotation tilings (exact + decoded checks
+		// still run), and a deadline stops a tiling mid-DP.
+		const redactDeadline = Date.now() + 10_000;
+		let scanBudgetExceeded = false;
+		const scanTooLarge = (parts: readonly string[]): boolean =>
+			scanBudgetExceeded || parts.reduce((n, p) => n + p.length, 0) > 1_048_576;
 		const fragmentSentinelCache = new Map<readonly string[], Map<string, string>>();
 		const fragmentCoverLeak = (parts: readonly string[], s: string): boolean => {
 			const minFrag = Math.max(4, Math.min(8, Math.floor(s.length / 4)));
-			if (s.length < 4 || s.length < 2 * minFrag) return false;
+			if (s.length < 4 || s.length < 2 * minFrag || scanTooLarge(parts)) return false;
 			const sentinel = ["\0", "\uFFFE", "\uFFFF", "\uFFFD"].find((c) => !s.includes(c)) ?? "\0";
 			let bySentinel = fragmentSentinelCache.get(parts);
 			if (!bySentinel) fragmentSentinelCache.set(parts, (bySentinel = new Map()));
@@ -369,6 +376,10 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			const dp = new Array<number>(s.length + 1).fill(Number.POSITIVE_INFINITY);
 			dp[0] = 0;
 			for (let i = 0; i < s.length; i += 1) {
+				if (Date.now() > redactDeadline) {
+					scanBudgetExceeded = true;
+					return false;
+				}
 				if (!Number.isFinite(dp[i]) || i + minFrag > s.length) continue;
 				let lo = minFrag;
 				let hi = s.length - i;
@@ -490,6 +501,16 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			const rev = [...s].reverse().join("");
 			const b64 = Buffer.from(s, "utf8").toString("base64");
 			const hex = Buffer.from(s, "utf8").toString("hex");
+			// F-48: HTML-entity, percent-encoded, and case-flipped forms
+			// (markdown renders entities back to the secret characters).
+			const htmlDec = [...s].map((ch) => `&#${ch.codePointAt(0)};`).join("");
+			const htmlHex = [...s]
+				.map((ch) => `&#x${(ch.codePointAt(0) as number).toString(16)};`)
+				.join("");
+			const pctOf = (upper: boolean): string =>
+				[...Buffer.from(s, "utf8")]
+					.map((b) => `%${b.toString(16).padStart(2, "0")[upper ? "toUpperCase" : "toLowerCase"]()}`)
+					.join("");
 			return [
 				...new Set([
 					rev,
@@ -500,6 +521,12 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 					hex,
 					hex.toUpperCase(),
 					fullwidthOf(s),
+					s.toUpperCase(),
+					s.toLowerCase(),
+					htmlDec,
+					htmlHex,
+					pctOf(true),
+					pctOf(false),
 				]),
 			].filter((f) => f.length >= 4 && f !== s);
 		};
@@ -571,9 +598,13 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// nor char-reversed DPs: test every rotation directly, with the
 		// split DP only when the rotation head is present (labelled case).
 		const rotatedFragmentLeak = (parts: readonly string[], s: string): boolean => {
-			if (s.length < 4 || s.length > 512) return false;
+			if (s.length < 4 || s.length > 512 || scanTooLarge(parts)) return false;
 			const joinedParts = parts.join("");
 			for (let k = 1; k < s.length; k += 1) {
+				if (k % 16 === 0 && Date.now() > redactDeadline) {
+					scanBudgetExceeded = true;
+					return false;
+				}
 				const rot = s.slice(k) + s.slice(0, k);
 				if (joinedParts.includes(rot) || parts.some((p) => p.includes(rot))) return true;
 				if (
@@ -608,9 +639,51 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			false ||
 			false ||
 			false;
+		// F-48: decode HTML entities / percent-encoding (incl. partial
+		// encodings and fragments across adjacent strings), then match
+		// case-insensitively so upper-cased publications also fail closed.
+		const decodeHtml = (t: string): string => {
+			try {
+				return t
+					.replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+					.replace(/&#x([0-9a-fA-F]+);/g, (_, n) =>
+						String.fromCodePoint(Number.parseInt(n, 16)),
+					);
+			} catch {
+				return t;
+			}
+		};
+		const decodePct = (t: string): string => {
+			if (!t.includes("%")) return t;
+			const out: number[] = [];
+			for (let i = 0; i < t.length; i += 1) {
+				const hex2 = t.slice(i + 1, i + 3);
+				if (t[i] === "%" && /^[0-9a-fA-F]{2}$/.test(hex2)) {
+					out.push(Number.parseInt(hex2, 16));
+					i += 2;
+				} else for (const b of Buffer.from(t[i] as string, "utf8")) out.push(b);
+			}
+			return Buffer.from(out).toString("utf8");
+		};
+		const decodeOnce = (t: string): string => decodePct(decodeHtml(t));
+		const decodedParts = allStrings.map(decodeOnce);
+		const encodedLeak = (s: string): boolean => {
+			if (s.length < 4) return false;
+			const low = s.toLowerCase();
+			const cands = [...decodedParts, decodeOnce(concatenated), decodeOnce(joined)];
+			if (cands.some((c) => c.toLowerCase().includes(low))) return true;
+			return (
+				fragmentCoverLeak(decodedParts, s) ||
+				fragmentCoverLeak(
+					decodedParts.map((p) => p.toLowerCase()),
+					low,
+				)
+			);
+		};
 		if (
 			leakSecrets.some(isSplitLeak) ||
 			leakSecrets.some(transformedLeak) ||
+			leakSecrets.some(encodedLeak) ||
 			leakEscaped.some((s) => joined.includes(s) || concatenated.includes(s))
 		)
 			return failClosed();
@@ -1040,6 +1113,7 @@ export async function createCiSuitesSession(
 	let abandonedLoopPromise: Promise<unknown> | undefined = abandonedTrexLoopsByCwd.get(cwd);
 
 	const runRound = async (input: CiSuitesRoundInput): Promise<CiSuitesRoundOutcome> => {
+		let abandonedStillLive = false;
 		// F-46: never let a later round proceed while an abandoned loop
 		// may still mutate the shared cwd -- await its full settlement.
 		if (abandonedLoopPromise) {
@@ -1072,6 +1146,7 @@ export async function createCiSuitesSession(
 				// registry) stay quarantined and retry the bounded wait,
 				// instead of proceeding in a cwd the zombie may still mutate.
 				abandonedLoopPromise = pending;
+				abandonedStillLive = true;
 				trexLoopQuarantined = true;
 			} else {
 				// F-45: never clear quarantine on settlement alone -- an
@@ -1085,6 +1160,37 @@ export async function createCiSuitesSession(
 		}
 		const tier = tierForPaths([...input.changedFiles]);
 		const calibration = calibrationFor(input.confidence);
+		// F-47: an abandoned loop still live in the shared cwd must stop
+		// this round entirely -- no panel/review or patch-adjacent work
+		// may run against a tree the zombie loop is still mutating.
+		if (abandonedStillLive) {
+			const verdictInfo: CiSuitesVerdictInfo = {
+				panel: {
+					status: "skipped",
+					detail:
+						"quarantined: prior trexLoop abandoned while live in shared cwd; round aborted before panel",
+				},
+				trex: {
+					status: "skipped",
+					detail:
+						"quarantined: prior trexLoop abandoned while live in shared cwd; shadow TREX skipped",
+					loopOutcome:
+						"quarantined: prior trexLoop abandoned while live in shared cwd; loop blocked for later rounds",
+				},
+				enforcement: enforcementInfo,
+				calibration,
+				kbFed: false,
+				kbReason: "quarantined: abandoned trexLoop still live in shared cwd",
+				uplift,
+				substrate,
+			};
+			lastInfo = verdictInfo;
+			return {
+				verdictInfo,
+				panelStageRun: { stage: "panel", status: "skipped", detail: verdictInfo.panel.detail },
+				trexStageRun: { stage: "trex", status: "skipped", detail: verdictInfo.trex.detail },
+			};
+		}
 
 		// ---- Panel (shadow) ----
 		let panel: CiSuitesVerdictInfo["panel"] = {
