@@ -84,8 +84,11 @@ describe("buildPlanView double uplift projection", () => {
 		} as unknown as SessionRecord;
 		// F-27 (round 3): stamps summing exactly to the recorded line corroborate
 		// it, so measured spend (80 branches) is displayed, not the nominal 49.
+		// F-26 (view.ts): stamps and line come from the same unauthenticated
+		// persisted record -- never honoured verbatim; the stamp-derived line
+		// renders marked (derived), matching buildGraphView.
 		const view = buildPlanView({ ...stamped, promptAccounting: measured }, 0);
-		expect(view.promptAccounting).toBe(measured);
+		expect(view.promptAccounting).toBe(`${measured} (derived)`);
 		expect(view.branchBudgetExceeded).toBe(true);
 	});
 
@@ -231,7 +234,14 @@ describe("double uplift row builders", () => {
 	});
 
 	test("without recorded metrics the only stage row is the measured final count", () => {
-		const rows = stageLineCountRows(view, p);
+		// F-24/F-28 (round 2): a persisted record is never projected as
+		// fullPromptXml (fail closed), so the view has no measured final count
+		// and renders no stage row at all.
+		expect(stageLineCountRows(view, p)).toHaveLength(0);
+		// With the landed prompt on the live view, the honest fallback row is
+		// the measured final count.
+		const landed: PlanView = { ...view, fullPromptXml: "<spec>\n<node>n1</node>\n</spec>" };
+		const rows = stageLineCountRows(landed, p);
 		expect(rows.join("\n")).toContain("[final] lines:3");
 		expect(rows).toHaveLength(1);
 	});
@@ -267,7 +277,8 @@ describe("double uplift row builders", () => {
 			registerMessageRenderer: (type, renderer) => void (renderers[type] = renderer),
 		});
 		const renderPlan = renderers["ultrathink-plan"]!;
-		const expanded = renderPlan({ content: "", details: view }, { expanded: true }, theme)!
+		const landed: PlanView = { ...view, fullPromptXml: "<spec>\n<node>n1</node>\n</spec>" };
+		const expanded = renderPlan({ content: "", details: landed }, { expanded: true }, theme)!
 			.render(100)
 			.join("\n");
 		expect(expanded).toContain(

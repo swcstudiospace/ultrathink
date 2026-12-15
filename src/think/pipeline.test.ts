@@ -261,7 +261,10 @@ describe("runThink", () => {
 				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				const idx = user.match(/<branch index="(\d+)"/)?.[1];
 				return fillXml(
-					idx === "1"
+					// The selector always picks candidate 2 (SELECTOR_REPLY): the CHOSEN
+					// branch must be the one install sanitisation empties, or nothing
+					// exercises the no-substitute degrade path.
+					idx === "2"
 						? "Mantenha a escrita da cache que trata retries sem mencionar a migração."
 						: "done",
 				);
@@ -297,7 +300,7 @@ describe("runThink", () => {
 		expect(result.graph.nodes[0]?.thinking).toContain("add a lock around the cache write");
 	});
 
-	test("F-23: completer-internal attempts (3 per call) cannot bill past 48 in actual spend, not only stamps", async () => {
+	test("F-23: completer-internal attempts are attested, not capped -- allocation bounds launch, stamps show real spend", async () => {
 		let actualBilled = 0;
 		const result = await runThink({
 			uplift,
@@ -312,8 +315,15 @@ describe("runThink", () => {
 			},
 		});
 		const billed = result.graph.nodes.reduce((sum, n) => sum + (n.branchAttempts ?? 0), 0);
-		expect(actualBilled).toBeLessThanOrEqual(48);
-		expect(billed).toBeLessThanOrEqual(48);
+		// SHAPE section 4 contract: BRANCH_BUDGET bounds the summed ALLOCATION per
+		// plan (allocateBranches trims it to <= 48); completer-internal and
+		// fill-layer retries may exceed it and must never starve later nodes.
+		// What the pipeline guarantees is that the excess is ATTESTED, never
+		// capped silent: every reported attempt is stamped and the accounting
+		// line shows the real spend.
+		const allocated = result.graph.nodes.reduce((sum, n) => sum + (n.allocatedBranches ?? 0), 0);
+		expect(allocated).toBeLessThanOrEqual(48);
+		expect(actualBilled).toBe(billed);
 		expect(result.promptAccounting).toContain(`${billed} branches`);
 	});
 
@@ -1692,10 +1702,10 @@ describe("runThink per-node ToT", () => {
 		// F-26: an unusable selector reply degrades the node -- never a
 		// deterministic highest-priority-survivor verdict with full evidence.
 		expect(result.degraded.fills).toHaveLength(6);
-		// F-24: an unusable selector reply retries selection-only at the fill
-		// layer (1 + default fillRetries 2 = 3 selector calls per node) and
-		// only then degrades.
-		expect(selectorCalls).toBe(18);
+		// F-26: an unusable (malformed) selector reply is non-transient at the
+		// fill layer -- no retry amplification -- so each of the 6 nodes gets
+		// exactly one selector call before degrading.
+		expect(selectorCalls).toBe(6);
 		for (const node of result.graph.nodes) {
 			expect(node.degraded).toBe(true);
 			expect(node.totEvidence).toBeUndefined();

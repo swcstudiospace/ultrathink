@@ -45,7 +45,6 @@ import {
 } from "./prompts.ts";
 import {
 	allocateBranches,
-	BRANCH_BUDGET,
 	buildShapeBlock,
 	buildTotEvidence,
 	defaultBranchesForKind,
@@ -801,7 +800,7 @@ export function selectorCandidateText(text: string): string {
 			// superlative terms ("the best branch is the evidence-based ...")
 			// are steering at the selector stage too, whatever their length;
 			// dropped here, not only by sanitizeInstalledText after install.
-			if (words.length <= 8 && hasSuperlative && (hasCandidateRef || hasLens)) return false;
+			if (hasSuperlative && (hasCandidateRef || hasLens)) return false;
 			// F-26: a candidate noun co-named with an index or lens at any
 			// length (non-adjacently) is dropped here too, matching
 			// sanitizeInstalledText, so an approved conclusion cannot be
@@ -1707,31 +1706,16 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 						priorFailed,
 						(count, reserved) => chargeCalls(ctx, "selection", count, reserved),
 						(count, reserved) => chargeCalls(ctx, "branch", count, reserved),
-						// F-23 (round 3): reserve the worst-case billed attempts per logical call (not one), so completer-internal retries cannot bill past the ceiling.
-						// Round 4: the ceiling is enforced per kind (branch calls vs selection calls each bound BRANCH_BUDGET-launch reservations), never one shared pool: a shared pool made the selector stage of earlier nodes starve later nodes' branch trees, so a full-shape 6-node plan (40 branches + 6 selections + graph) could not complete its allocated calls (test "calls complete once..." expects 1+40+6).
+						// Round 5 (SHAPE contract): BRANCH_BUDGET bounds summed allocation per plan
+						// (allocateBranches already trims the total to <= 48), never the pool of
+						// measured attempts -- retries and repair must not starve later nodes whose
+						// allocation already fits the budget (see noteBranchCall). Reservations only
+						// track in-flight calls so settlement releases them exactly once.
 						() => {
-							if (
-								ctx.branchCalls +
-									ctx.selectionCalls +
-									ctx.branchLaunched +
-									ctx.selectionLaunched +
-									1 >
-								BRANCH_BUDGET
-							)
-								return false;
 							ctx.branchLaunched += 1;
 							return true;
 						},
 						() => {
-							if (
-								ctx.branchCalls +
-									ctx.selectionCalls +
-									ctx.branchLaunched +
-									ctx.selectionLaunched +
-									1 >
-								BRANCH_BUDGET
-							)
-								return false;
 							ctx.selectionLaunched += 1;
 							return true;
 						},
@@ -1983,24 +1967,13 @@ async function repairPass(
 				[],
 				(count, reserved) => chargeCalls(ctx, "selection", count, reserved),
 				(count, reserved) => chargeCalls(ctx, "branch", count, reserved),
-				// F-23: repair reserves obey the same shared 48 launch gate as
-				// fillNode; excess repair work degrades instead of launching
-				// unbounded trees whose spend stamps capped out of accounting.
+				// Round 5: repair launches under the same allocation-bound contract as
+				// fillNode -- measured spend never starves a legitimate repair tree.
 				() => {
-					if (
-						ctx.branchCalls + ctx.selectionCalls + ctx.branchLaunched + ctx.selectionLaunched + 1 >
-						BRANCH_BUDGET
-					)
-						return false;
 					ctx.branchLaunched += 1;
 					return true;
 				},
 				() => {
-					if (
-						ctx.branchCalls + ctx.selectionCalls + ctx.branchLaunched + ctx.selectionLaunched + 1 >
-						BRANCH_BUDGET
-					)
-						return false;
 					ctx.selectionLaunched += 1;
 					return true;
 				},

@@ -724,8 +724,10 @@ describe("grok-bot validators", () => {
 				gappedMismatched,
 			).ok,
 		).toBe(false);
-		// F-27 (round 2): index-less count-stamped legacy payload recovers the
-		// contiguous 1..count contract; out-of-count still fails.
+		// F-31 (round 3): fail closed -- a count stamp alone must not invent a
+		// contiguous 1..count membership set, and index-less <candidate> text in
+		// untrusted payloads is never recounted (supersedes the round-2
+		// recovery expectation; production journals stamp candidateIndices).
 		const indexlessCountOnly = {
 			user: `<candidates><candidate>x</candidate><candidate>y</candidate><candidate>z</candidate></candidates>`,
 			candidateCount: 3,
@@ -735,7 +737,7 @@ describe("grok-bot validators", () => {
 				"<selection><selected>2</selected><reason>ok</reason></selection>",
 				indexlessCountOnly,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>4</selected><reason>ok</reason></selection>",
@@ -768,8 +770,9 @@ describe("grok-bot validators", () => {
 		expect(validateBranchSelection("<selection><selected>1</selected></selection>", dup).ok).toBe(
 			false,
 		);
-		// F-24: legacy unstamped index-less payloads recover 1..count (old journal
-		// shape); a reason-less reply still fails the strict whole-reply shape.
+		// F-31 (round 3): legacy unstamped index-less payloads fail closed --
+		// raw <candidate> markup is never recounted (supersedes the round-2
+		// 1..count recovery); a reason-less reply fails the strict shape too.
 		const indexLess = { user: `<candidates>${"<candidate>x</candidate>".repeat(3)}</candidates>` };
 		expect(
 			validateBranchSelection("<selection><selected>1</selected></selection>", indexLess).ok,
@@ -779,7 +782,7 @@ describe("grok-bot validators", () => {
 				"<selection><selected>1</selected><reason>ok</reason></selection>",
 				indexLess,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>4</selected><reason>ok</reason></selection>",
