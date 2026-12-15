@@ -1676,19 +1676,13 @@ async function repairPass(
 				},
 				() => {
 					// F-29 (round 2): stale successors reserve regardless of the gate.
-					if (
-						!isStaleSuccessor &&
-						ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET
-					)
+					if (!isStaleSuccessor && ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET)
 						return false;
 					ctx.branchLaunched++;
 					return true;
 				},
 				() => {
-					if (
-						!isStaleSuccessor &&
-						ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET
-					)
+					if (!isStaleSuccessor && ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET)
 						return false;
 					ctx.selectionLaunched++;
 					return true;
