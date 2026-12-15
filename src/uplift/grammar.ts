@@ -1885,9 +1885,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 					seenTransitions.set(top, seen);
 				}
 				const guardText = t.children
-					.filter(
-						(c) => c.name === "GUARD" && (c.namespaceURI ?? "") === (t.namespaceURI ?? ""),
-					)
+					.filter((c) => c.name === "GUARD" && (c.namespaceURI ?? "") === (t.namespaceURI ?? ""))
 					.map((c) => subtreeText(c).trim())
 					.join("\u0000");
 				const fromT = localAttrValue(t, "from")?.trim() ?? "";
@@ -2262,9 +2260,7 @@ export function canonicalSpecPath(sessionId: string): string {
 	) {
 		// F-8: escapeFailureValue, not JSON.stringify - the latter leaves
 		// U+2028/U+2029/U+0085 literal, able to forge log lines.
-		throw new Error(
-			`unsafe session id for canonical spec path: ${escapeFailureValue(sessionId)}`,
-		);
+		throw new Error(`unsafe session id for canonical spec path: ${escapeFailureValue(sessionId)}`);
 	}
 	return `state/${sessionId}.spec.xml`;
 }

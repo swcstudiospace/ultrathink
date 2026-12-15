@@ -1869,14 +1869,14 @@ describe("review findings F-4..F-9 (latest CI round)", () => {
 		expect(specMaxDepth("x".repeat(MAX_PARSE_INPUT_LENGTH + 1))).toBeGreaterThan(MAX_DEPTH);
 	});
 	test("F-5: unmatched close flood stays within the failure cap", () => {
-		const xml = "<BUILD_PROMPT>" + "<A>".repeat(200) + "</B>".repeat(2000) + "</BUILD_PROMPT>";
+		const xml = `<BUILD_PROMPT>${"<A>".repeat(200)}${"</B>".repeat(2000)}</BUILD_PROMPT>`;
 		expect(parseSpec(xml).failures.length).toBeLessThanOrEqual(100);
 	});
 	test("F-6/F-7: trimmed STATE names resolve; duplicate STATE/TRANSITION fail", () => {
 		const fsm = (states: string, transitions: string) =>
 			canonical(
 				"BUILD_PROMPT",
-				CORE + `<SURF><STATES>${states}</STATES><TRANSITIONS>${transitions}</TRANSITIONS></SURF>`,
+				`${CORE}<SURF><STATES>${states}</STATES><TRANSITIONS>${transitions}</TRANSITIONS></SURF>`,
 			);
 		const tr = (from: string, guard = "always") =>
 			`<TRANSITION from="${from}" to="${from}"><GUARD>${guard}</GUARD></TRANSITION>`;
