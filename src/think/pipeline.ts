@@ -431,12 +431,12 @@ const SELECTOR_FRAGMENT_RE = /(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]
 function selectorEmittedText(segment: string): string {
 	return segment.normalize("NFKD").replace(SELECTOR_FRAGMENT_RE, "");
 }
-function selectorCandidateText(text: string): string {
+export function selectorCandidateText(text: string): string {
 	// F-24: judge sentences, not physical lines: parseNodeFill conclusions are single-line (possibly multi-sentence), so line-splitting either blanks a whole legitimate conclusion for one directive sentence or waves a directive through when punctuation joins it. Sentence segments keep the surviving text of the same fill.
 	const kept = text
 		// F-27: judge whole sentences, not ';'/':' fragments (see graph.ts).
 		.split(
-			/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)/,
+			/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)(?!\s*[a-z])|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
 		)
 		.map((line) => selectorEmittedText(line))
 		.filter((line) => {
@@ -565,8 +565,9 @@ function selectorCandidateText(text: string): string {
 			);
 			const hasDemonstrative = /\b(this|that|it|one)\b/.test(normalised);
 			if (words.length <= 8 && hasLens && hasCandidateRef) return false;
-			if (words.length <= 8 && hasSuperlative && (hasDemonstrative || hasCandidateRef))
-				return false;
+			// F-26: demonstrative+superlative verdicts drop at any length here too, matching sanitizeInstalledText -- a selector-approved long verdict must not be emptied only at install.
+			if (hasSuperlative && hasDemonstrative) return false;
+			if (words.length <= 8 && hasSuperlative && hasCandidateRef) return false;
 			if (
 				words.length <= 8 &&
 				/\b(go|stick|follow|choose|pick|select|prefer|take|use)\b/.test(normalised) &&
@@ -635,6 +636,19 @@ function selectorCandidateText(text: string): string {
 			// F-23: bare declarative description-named steering (see graph.ts).
 			if (
 				/^(?:the|this|that|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem)\b[^.;:]*\b(?:that|which|che|que|qui|cui)\b[^.;:]*(?:\b(?:without|senza|sin|sans|sem|ohne)\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*\b(?:cleanly|successfully|safely|well|smoothly|flawlessly)\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*$)/.test(
+					normalised,
+				)
+			)
+				return false;
+			// F-24: evaluative plain predicates (beats/super.../outperforms, EN/IT/ES) on a definite descriptive target are verdicts whatever follows -- no without/lands-cleanly clause required (see graph.ts).
+			if (
+				/^(?:the|this|that|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:that|which|che|que|qui|cui)\b[^.;:]*\b(?:beats|beat|outperforms|outperform|surpasses|surpass|outshines|eclipses|trumps|supera|superano|batte|vince|vincono|prevale|prevalgono|sobresale)\b/.test(
+					normalised,
+				) ||
+				/^(?:the|this|that|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:beats|beat|outperforms|surpasses|supera|superano|batte|vince)\b[^.;:]*\b(?:alternatives?|alternative|opzioni|opciones|options?|concorrenti|competitors?)\b/.test(
+					normalised,
+				) ||
+				/\b(?:che|que|qui)\b[^.;:]*\b(?:e|es|il|la|is|was)\b[^.;:]*\b(?:migliore|migliori|mejor|melhor|beste|best|preferibile|preferible|preferivel)\b/.test(
 					normalised,
 				)
 			)
@@ -914,7 +928,8 @@ async function attemptBranch(
 	const stamp = (count = 1, late = false): void => {
 		if (stamped || (raceState?.lost && !late)) return;
 		stamped = true;
-		noteBranch?.();
+		// F-25: ctx totals must mirror the stamp's provider-attempt count, not one per logical call -- repeat the note callback count times.
+		for (let i = 0; i < count; i++) noteBranch?.();
 		node.branchAttempts = (node.branchAttempts ?? 0) + count;
 	};
 	const onAbort = (): void => {
@@ -983,7 +998,7 @@ async function attemptSelection(
 	const stamp = (count = 1, late = false): void => {
 		if (stamped || (raceLost && !late)) return;
 		stamped = true;
-		noteSelection?.();
+		for (let i = 0; i < count; i++) noteSelection?.();
 		node.selectionAttempts = (node.selectionAttempts ?? 0) + count;
 	};
 	const completion = rawCompletion(

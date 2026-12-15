@@ -14,6 +14,7 @@ import {
 	OPAQUE_PROVIDER,
 } from "../claude/output.ts";
 import { dependencyLevels, sanitizeInstalledText } from "../think/graph.ts";
+import { selectorCandidateText } from "../think/pipeline.ts";
 import { promptAccounting } from "../think/double-uplift.ts";
 import type { ModelResolution } from "./engine.ts";
 import { isRecord } from "../shared.ts";
@@ -354,6 +355,8 @@ function recordedBranchSpendExceeded(record: SessionRecord): boolean {
 		if (!isRecord(raw)) continue;
 		const evidence = isRecord(raw.totEvidence) ? raw.totEvidence : undefined;
 		const candidates = [
+			// F-25: measured attempt stamps are spend too -- a record whose stamps alone exceed 48 flags even when allocations are low.
+			raw.branchAttempts,
 			raw.allocatedBranches,
 			Array.isArray(raw.branches) ? raw.branches.length : undefined,
 			evidence?.allocatedBranches,
@@ -387,7 +390,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// Persisted conclusion text is unauthenticated: render it only after
 		// the independent installed-text sanitisation, never verbatim steering.
 		const conclusion =
-			node.conclusion && !node.degraded ? sanitizeInstalledText(node.conclusion) : "";
+			node.conclusion && !node.degraded
+				? sanitizeInstalledText(selectorCandidateText(node.conclusion))
+				: "";
 		return {
 			id: node.id,
 			title: node.title,

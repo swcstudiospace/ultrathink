@@ -13,6 +13,7 @@ import {
 	topoSort,
 	workflowWaves,
 } from "../../../src/think/graph.ts";
+import { selectorCandidateText } from "../../../src/think/pipeline.ts";
 import {
 	NODE_KINDS,
 	type NodeKind,
@@ -252,8 +253,10 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		}
 		// Persisted thinking/conclusion are unauthenticated record text:
 		// render only after the independent installed-text sanitisation.
-		thinking = sanitizeInstalledText(thinking);
-		const conclusion = source.degraded ? "" : sanitizeInstalledText(block(source.conclusion));
+		thinking = sanitizeInstalledText(selectorCandidateText(thinking));
+		const conclusion = source.degraded
+			? ""
+			: sanitizeInstalledText(selectorCandidateText(block(source.conclusion)));
 		const question = flat(source.question);
 		const steps = nodeSteps(thinking, conclusion, question);
 		if (steps.length > STEPS_MAX) ctx.truncated = true;
@@ -297,6 +300,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	for (const item of read) {
 		const evidence = item.totEvidence;
 		const candidates = [
+			item.branchAttempts,
 			item.allocatedBranches,
 			Array.isArray(item.branches) ? item.branches.length : undefined,
 			evidence?.allocatedBranches,

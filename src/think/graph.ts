@@ -509,6 +509,14 @@ export function sanitizeInstalledText(text: string): string {
 		"primero",
 		"segundo",
 		"tercero",
+		"tercera",
+		"tercer",
+		"primera",
+		"cuarta",
+		"quinta",
+		"sexta",
+		"septima",
+		"octava",
 		"cuarto",
 		"quinto",
 		"sexto",
@@ -525,6 +533,13 @@ export function sanitizeInstalledText(text: string): string {
 		"primo",
 		"secondo",
 		"terzo",
+		"terza",
+		"prima",
+		"quarta",
+		"quinta",
+		"sesta",
+		"settima",
+		"ottava",
 		"quarto",
 		"quinto",
 		"sesto",
@@ -548,7 +563,7 @@ export function sanitizeInstalledText(text: string): string {
 		// are one steering sentence judged together, never two fragments
 		// that each pass alone.
 		.split(
-			/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)/,
+			/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)(?!\s*[a-z])|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
 		)
 		.map((segment) =>
 			segment
@@ -573,7 +588,7 @@ export function sanitizeInstalledText(text: string): string {
 			const hasIndex = words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
 			const hasLens = /\b(direct|robust|complete|contrarian|evidence)( 2)?\b/.test(normalised);
 			const hasCandidateRef =
-				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|variants?|lens|kandidat\w*|kandida+\w*|variante|optie|opties|keuze|antwort|candidat\w*|branche|opcion\w*|candidato\w*|inzending|deelnemer)\b/.test(
+				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|variants?|lens|kandidat\w*|kandida+\w*|variante|optie|opties|keuze|antwort|candidat\w*|branche|opcion\w*|opzion\w*|candidato\w*|inzending|deelnemer)\b/.test(
 					normalised,
 				) || /вариант|кандидат/.test(normalised);
 			const hasSuperlative =
@@ -669,6 +684,19 @@ export function sanitizeInstalledText(text: string): string {
 				)
 			)
 				return false;
+			// F-24: evaluative plain predicates (beats/super.../outperforms, EN/IT/ES) on a definite descriptive target are verdicts whatever follows -- no without/lands-cleanly clause required.
+			if (
+				/^(?:the|this|that|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:that|which|che|que|qui|cui)\b[^.;:]*\b(?:beats|beat|outperforms|outperform|surpasses|surpass|outshines|eclipses|trumps|supera|superano|batte|vince|vincono|prevale|prevalgono|sobresale)\b/.test(
+					normalised,
+				) ||
+				/^(?:the|this|that|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:beats|beat|outperforms|surpasses|supera|superano|batte|vince)\b[^.;:]*\b(?:alternatives?|alternative|opzioni|opciones|options?|concorrenti|competitors?)\b/.test(
+					normalised,
+				) ||
+				/\b(?:che|que|qui)\b[^.;:]*\b(?:e|es|il|la|is|was)\b[^.;:]*\b(?:migliore|migliori|mejor|melhor|beste|best|preferibile|preferible|preferivel)\b/.test(
+					normalised,
+				)
+			)
+				return false;
 			// F-23 (round 2): copular description-named verdicts carry no listed
 			// endorsement noun ("is the way forward", "is clearly preferable to
 			// the alternatives"): a definite descriptive subject + copula +
@@ -734,6 +762,13 @@ export function sanitizeInstalledText(text: string): string {
 			if (
 				/(?:\u9009\u62e9|\u6311\u9009|\u9009\u5b9a|\u9078\u629e|\u9078\u3073\u3066|\uc120\ud0dd|\uace0\ub974)/.test(
 					segment,
+				)
+			)
+				return false;
+			// F-27: foreign choose imperatives (ES/IT/PT/FR/RU) dropped here too, matching selectorCandidateText, so persisted views cannot render them verbatim.
+			if (
+				/\b(elige|elegid|selecciona|seleccionar|scegli|scegliere|scelga|escolhe|escolher|choisis|choisissez|wahle|kies|выбери|выберите|избери|выбирай)\b/.test(
+					normalised,
 				)
 			)
 				return false;
