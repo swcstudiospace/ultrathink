@@ -1110,12 +1110,17 @@ describe("review findings F-1..F-8 (round-7 regressions)", () => {
 });
 
 describe("review findings F-1..F-4 (round-8 regressions)", () => {
-	test("F-6: leading comment/PI/DOCTYPE prolog is rejected, never preserved into the canonical record", () => {
-		for (const prolog of ["<!--c-->", "<?pi x?>", "<!DOCTYPE BUILD_PROMPT>"]) {
+	test("F-6: leading comment/PI prolog is rejected in parse; any prolog is rejected in the canonical record", () => {
+		for (const prolog of ["<!--c-->", "<?pi x?>"]) {
 			const xml = `${prolog}<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`;
 			expect(parseSpec(xml).failures.map((f) => f.code)).toContain("malformed");
 			expect(() => toCanonicalSpecRecord(xml, "orig text", "s1", CORR)).toThrow();
 		}
+		// A valid DOCTYPE parses cleanly (round-10 contract) but is never
+		// preserved into a canonical record.
+		const doctypeXml = `<!DOCTYPE BUILD_PROMPT><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`;
+		expect(parseSpec(doctypeXml).failures.map((f) => f.code)).not.toContain("malformed");
+		expect(() => toCanonicalSpecRecord(doctypeXml, "orig text", "s1", CORR)).toThrow();
 	});
 	test("F-4: prompt root list stays in sync with ROOT_TAGS; unknown/prefixed roots rejected", () => {
 		const section = UPLIFT_SYSTEM_PROMPT.slice(
@@ -1240,8 +1245,9 @@ describe("review findings F-1..F-7 (round-9 regressions)", () => {
 			canonical("BUILD_PROMPT", CORE);
 		expect(parseSpec(bad).failures.map((f) => f.code)).toContain("malformed");
 		const good = `<!DOCTYPE BUILD_PROMPT [<!-- a > b -->]>${canonical("BUILD_PROMPT", CORE)}`;
-		expect(parseSpec(good).failures.map((f) => f.code)).toContain("malformed");
-		expect(validateSpecGrammar(good).ok).toBe(false);
+		expect(parseSpec(good).failures.map((f) => f.code)).not.toContain("malformed");
+		expect(validateSpecGrammar(good).ok).toBe(true);
+		expect(() => toCanonicalSpecRecord(good, "o", "s1")).toThrow();
 	});
 	test("F-5: self-closing namespaced singular doublet rename preserves prefix", () => {
 		// Same expanded namespace as the root (default xmlns + ns: both urn:x):
