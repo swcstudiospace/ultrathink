@@ -332,31 +332,39 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	let botExpiresAt = input.bot?.expiresAt;
 	const run: Run = (argv, opts) => (botRunner ?? baseRun)(argv, opts);
 	const postRetryDelaysMs = input.postRetryDelaysMs ?? [2_000, 5_000];
+	const now = input.now ?? Date.now;
 	// Re-mints the Bot's installation token after a credential rejection (or
 	// just before its known expiry) and points every later gh/git child of
 	// this run at the fresh one. No Bot identity, or no mint seam -> no-op.
-	const refreshBotToken = async (): Promise<void> => {
+	const refreshBotToken = async (): Promise<boolean> => {
 		const remint = input.bot?.remint;
-		if (!remint) return;
+		if (!remint) return false;
 		try {
 			const fresh = await remint();
 			if (fresh) {
 				const token = typeof fresh === "string" ? fresh : fresh.token;
 				botRunner = botRun(baseRun, token);
-				botExpiresAt = typeof fresh === "string" ? undefined : fresh.expiresAt;
+				// A legacy string remint (or an object without expiry) still
+				// expires ~1h after mint: estimate it instead of clearing it,
+				// or ensureFreshBotToken would never refresh again.
+				botExpiresAt =
+					typeof fresh === "string" || fresh.expiresAt === undefined
+						? now() + 3_600_000
+						: fresh.expiresAt;
 				if (input.bot) input.bot.expiresAt = botExpiresAt;
-				return;
+				return true;
 			}
 			console.error("muse-ci: credential refresh returned no token; keeping the current one");
+			return false;
 		} catch (error) {
 			console.error(
 				`muse-ci: posting credential could not be re-minted: ${short(error instanceof Error ? error.message : String(error))}; retrying with the current one`,
 			);
+			return false;
 		}
 	};
 	const config = input.config ?? DEFAULT_SHIP_CONFIG;
 	const timeoutMs = input.timeoutMs ?? MUSE_REVIEW_TIMEOUT_MS;
-	const now = input.now ?? Date.now;
 	// Re-checks the (current, post-refresh) expiry with a 1-minute margin;
 	// called before every terminal publication, not only the check POST.
 	const ensureFreshBotToken = async (): Promise<void> => {
@@ -561,9 +569,46 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// reconcile inputs; it never re-runs them).
 		const shadowRaws: RawFinding[] = [...raws];
 		lastStageRuns = security.stageRuns;
+		const currentHead = result.headSha ?? head;
+		// Same-round (cross-run) evidence: paths changed between each stale
+		// finding's head and this head, via the compare API. Fail-closed:
+		// any listing failure contributes nothing, so no same-round clear.
+		const touchedPaths = new Set<string>();
+		const staleHeads = new Set(
+			ledger.findings
+				.filter(
+					(f) =>
+						f.disposition.status === "open" &&
+						f.roundRaised >= round &&
+						f.headSha &&
+						f.headSha !== currentHead &&
+						f.location?.path,
+				)
+				.map((f) => f.headSha),
+		);
+		for (const oldHead of staleHeads) {
+			try {
+				const listing = run(
+					[
+						"gh",
+						"api",
+						`repos/${input.repo}/compare/${oldHead}...${currentHead}`,
+						"--jq",
+						".files[].filename",
+					],
+					{ cwd: input.cwd, timeoutMs },
+				);
+				if (listing.exitCode === 0)
+					for (const line of listing.stdout.split("\n"))
+						if (line.trim()) touchedPaths.add(line.trim());
+			} catch {
+				// Fail closed: no evidence, no same-round address.
+			}
+		}
 		const { raised } = reconcileRound(ledger, raws, {
 			round,
-			headSha: result.headSha ?? head,
+			headSha: currentHead,
+			touchedPaths: [...touchedPaths],
 		});
 		// Accepted-risk waivers (Phase 4, SCA): applied to the reconciled
 		// records before scoring, so a waived introduction is on the ledger
@@ -687,26 +732,38 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// payload is emitted to the job log - the verdict is never silently
 		// lost - and the failure reason carries a distinct label the
 		// orchestrator can rerun the workflow on.
+		let sawAuthFailure = !posted.ok && posted.authFailure === true;
 		if (!posted.ok) {
-			for (const delayMs of postRetryDelaysMs) {
+			let retries = 0;
+			while (!posted.ok) {
+				const isAuth = posted.authFailure === true;
+				if (isAuth) sawAuthFailure = true;
+				const delayMs = postRetryDelaysMs[retries];
+				// An empty schedule still gets ONE refresh-and-repost for an
+				// auth loss; non-auth failures respect the caller's schedule.
+				if (delayMs === undefined && !(isAuth && retries === 0)) break;
+				if (isAuth) {
+					// No mint seam, or a failed remint: re-posting with the same
+					// rejected credential cannot succeed - stop and let the
+					// auth-lost label below (not retry exhaustion) name it.
+					if (!input.bot?.remint) break;
+					const refreshed = await refreshBotToken();
+					if (!refreshed) break;
+					const auth = run(["gh", "auth", "status", "--hostname", "github.com"], {
+						cwd: input.cwd,
+						timeoutMs,
+					});
+					if (auth.exitCode !== 0)
+						console.error(
+							`muse-ci: gh auth status after refresh: ${short(auth.stderr || auth.stdout)}`,
+						);
+				}
 				console.error(
-					`muse-ci: verdict check run post failed (${short(posted.error)}); refreshing the posting credential and re-posting after ${delayMs}ms`,
+					`muse-ci: verdict check run post failed (${short(posted.error)}); re-posting after ${delayMs ?? 0}ms`,
 				);
-				await sleepMs(delayMs);
-				// Surface the credential state before retrying: when this
-				// still says the credential itself is bad, the org secret
-				// behind it needs the owner's attention, not a rerun.
-				const auth = run(["gh", "auth", "status", "--hostname", "github.com"], {
-					cwd: input.cwd,
-					timeoutMs,
-				});
-				if (auth.exitCode !== 0)
-					console.error(
-						`muse-ci: gh auth status before retry: ${short(auth.stderr || auth.stdout)}`,
-					);
-				await refreshBotToken();
+				await sleepMs(delayMs ?? 0);
 				posted = await postCheck({ run, ...postArgs });
-				if (posted.ok) break;
+				retries++;
 			}
 		}
 		if (!posted.ok) {
@@ -717,7 +774,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// A runner annotation so the loss is visible in the Actions UI,
 			// not only in the log body: the score and the exact re-post
 			// command travel with it; the payload is the log line above.
-			const note = `verdict scored but could not be published${posted.authFailure ? " (posting credential rejected - rerun this workflow)" : ""}: ${short(posted.error)}; re-post with: gh api repos/${input.repo}/check-runs --method POST --input - < <payload in this job log>`;
+			const note = `verdict scored but could not be published${sawAuthFailure ? " (posting credential rejected - rerun this workflow)" : ""}: ${short(posted.error)}; re-post with: gh api repos/${input.repo}/check-runs --method POST --input - < <payload in this job log>`;
 			console.log(
 				`::error title=Ultrathink Muse Review::${note.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")}`,
 			);
@@ -725,7 +782,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				status: "failed",
 				headSha: finalHead,
 				rounds,
-				reason: `verdict check run could not be posted: ${posted.error}${posted.authFailure ? " [verdict-post-auth-lost: rerun the Ultrathink Muse Review workflow - the credential lapsed after scoring]" : ""}`,
+				reason: `verdict check run could not be posted: ${posted.error}${sawAuthFailure ? " [verdict-post-auth-lost: rerun the Ultrathink Muse Review workflow - the credential lapsed after scoring]" : ""}`,
 			};
 		}
 		if (latest.status !== "completed") {

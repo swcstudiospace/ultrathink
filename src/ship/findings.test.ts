@@ -238,18 +238,24 @@ describe("reconcileRound", () => {
 	// With only `roundRaised < round` nothing could ever clear there, so the
 	// driver score latched below 5/5 forever. A fold reviewing a DIFFERENT
 	// head that no longer reproduces the finding is that evidence.
-	test("a fold at a moved head addresses a stale open finding at the same round", () => {
+	test("a fold at a moved head addresses a stale finding at the same round only with touched-path evidence", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({}), raw({ body: "second issue", path: "src/b.ts" })], {
 			round: 1,
 			headSha: "a".repeat(40),
 		});
-		// The cross-run fold: still round 1 (a fresh run's first round), but
-		// the PR head moved and neither stale finding reproduces.
-		const fold = reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40) });
+		// Head moved but no evidence the diff touched the findings' files
+		// (e.g. a trivial commit): nothing auto-addresses.
+		const noEvidence = reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40) });
+		expect(noEvidence.addressed).toEqual([]);
+		expect(computeDriverScore(ledger.findings, RAN).score).toBeLessThan(5);
+		// Cross-run fold with diff evidence touching both files: addressed.
+		const fold = reconcileRound(ledger, [], {
+			round: 1,
+			headSha: "b".repeat(40),
+			touchedPaths: ["src/a.ts", "src/b.ts"],
+		});
 		expect(fold.addressed.map((f) => f.id)).toEqual(["F-1", "F-2"]);
-		expect(fold.raised).toEqual([]);
-		// The un-latched ledger scores a full 5/5 again.
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});
 
@@ -264,8 +270,20 @@ describe("reconcileRound", () => {
 		const sameHead = reconcileRound(ledger, [], { round: 1, headSha: "a".repeat(40) });
 		expect(sameHead.addressed).toEqual([]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(RUBRIC_V2.blockerCap);
-		// The head moves and the blocker no longer reproduces: re-dispositionable.
-		const movedHead = reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40) });
+		// The head moves via a trivial commit elsewhere: still NOT cleared.
+		const trivial = reconcileRound(ledger, [], {
+			round: 1,
+			headSha: "b".repeat(40),
+			touchedPaths: ["README.md"],
+		});
+		expect(trivial.addressed).toEqual([]);
+		expect(computeDriverScore(ledger.findings, RAN).score).toBe(RUBRIC_V2.blockerCap);
+		// The diff touched the blocker's file and it no longer reproduces.
+		const movedHead = reconcileRound(ledger, [], {
+			round: 1,
+			headSha: "b".repeat(40),
+			touchedPaths: ["src/a.ts"],
+		});
 		expect(movedHead.addressed.map((f) => f.id)).toEqual(["F-1"]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});

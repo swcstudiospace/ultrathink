@@ -303,24 +303,37 @@ export interface ReconcileResult {
  * that the finding no longer reproduces:
  * - the fold reviews a LATER round of this ledger (`roundRaised < round`),
  *   or
- * - the fold reviews a DIFFERENT head than the one the finding was last
- *   raised against. This is the cross-run case: a fresh driver run seeds its
- *   ledger from the prior verdict comment and folds its first round at
- *   round 1, where the same-round rule alone could never address anything -
- *   stale already-fixed findings would latch the driver score down forever
- *   (the 0/5 latch, SPE-47514 in-flight PRs). The reviewed head moving and
- *   the finding not reappearing on it is the resolution evidence.
- * Anti-gaming is preserved: a fold over the SAME head at the SAME round
- * clears nothing - the reviewer saw that head and an unresolved finding
- * must survive until a later round or a head change settles it. Disputed
+ * - the fold is at the SAME round but a DIFFERENT head, AND the caller
+ *   supplies `touchedPaths` evidence that the diff since the finding was
+ *   raised touched the finding's file. This is the cross-run case: a fresh
+ *   driver run seeds its ledger from the prior verdict comment and folds
+ *   its first round at round 1, where the same-round rule alone could
+ *   never address anything - stale already-fixed findings would latch the
+ *   driver score down forever (the 0/5 latch, SPE-47514).
+ * Anti-gaming: a head change ALONE is not evidence - a trivial commit that
+ * moves `headSha` while leaving the vulnerable file untouched, followed by
+ * a reviewer who stochastically misses the unchanged code, must not clear
+ * a blocker/major. With no `touchedPaths` evidence (the default) a
+ * same-round fold clears NOTHING at any head; a fold over the same head at
+ * the same round likewise clears nothing. Disputed
  * findings are exempt from the auto-transition either way: a dispute is a
  * human stance, and disappearance alone does not settle it.
  */
 export function reconcileRound(
 	ledger: FindingLedger,
 	raws: readonly RawFinding[],
-	input: { round: number; headSha: string },
+	input: {
+		round: number;
+		headSha: string;
+		/**
+		 * Paths changed between a finding's raised head and `headSha`
+		 * (union over candidate heads). Required evidence for the
+		 * same-round head-change address; absent/empty fails closed.
+		 */
+		touchedPaths?: readonly string[];
+	},
 ): ReconcileResult {
+	const touchedPaths = new Set(input.touchedPaths ?? []);
 	const openByKey = new Map<string, Finding>();
 	for (const finding of ledger.findings) {
 		if (finding.disposition.status === "open" || finding.disposition.status === "disputed") {
@@ -384,7 +397,11 @@ export function reconcileRound(
 	for (const finding of ledger.findings) {
 		const laterRound = finding.roundRaised < input.round;
 		const reviewedNewHead =
-			Boolean(finding.headSha) && Boolean(input.headSha) && finding.headSha !== input.headSha;
+			Boolean(finding.headSha) &&
+			Boolean(input.headSha) &&
+			finding.headSha !== input.headSha &&
+			finding.location?.path !== undefined &&
+			touchedPaths.has(finding.location.path);
 		if (
 			finding.disposition.status === "open" &&
 			(laterRound || reviewedNewHead) &&

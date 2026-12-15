@@ -881,6 +881,133 @@ describe("verdict post resilience", () => {
 		// Retries happened: one initial + two scheduled attempts.
 		expect(h.posted.length).toBe(3);
 	});
+
+	test("a non-auth post failure never remints", async () => {
+		const h = harness({
+			reviews: [pass],
+			postResults: [{ ok: false, error: "gh: validation failed" }],
+		});
+		let remints = 0;
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+			bot: {
+				token: "t",
+				author: museBotAuthor("6102545"),
+				remint: async () => {
+					remints++;
+					return "fresh";
+				},
+			},
+			postRetryDelaysMs: [0],
+		});
+		expect(out.status).toBe("failed");
+		expect(remints).toBe(0);
+		expect(h.posted.length).toBe(2);
+	});
+
+	test("an auth loss with an empty retry schedule still gets one refresh retry", async () => {
+		const h = harness({
+			reviews: [pass],
+			postResults: [
+				{ ok: false, error: "gh: Bad credentials (HTTP 401)", authFailure: true },
+				{ ok: true },
+			],
+		});
+		let remints = 0;
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+			bot: {
+				token: "stale",
+				author: museBotAuthor("6102545"),
+				remint: async () => {
+					remints++;
+					return "fresh";
+				},
+			},
+			postRetryDelaysMs: [],
+		});
+		expect(out.status).toBe("armed");
+		expect(remints).toBe(1);
+	});
+
+	test("an auth loss with no remint seam stops at once, labelled auth-lost", async () => {
+		const h = harness({
+			reviews: [pass],
+			postResults: [{ ok: false, error: "gh: Bad credentials (HTTP 401)", authFailure: true }],
+		});
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+			bot: { token: "stale", author: museBotAuthor("6102545") },
+			postRetryDelaysMs: [0, 0],
+		});
+		expect(out.status).toBe("failed");
+		if (out.status === "failed") expect(out.reason).toContain("verdict-post-auth-lost");
+		expect(h.posted.length).toBe(1);
+	});
+
+	test("an early 401 followed by a different error keeps the auth-lost label", async () => {
+		const h = harness({
+			reviews: [pass],
+			postResults: [
+				{ ok: false, error: "gh: Bad credentials (HTTP 401)", authFailure: true },
+				{ ok: false, error: "gh: validation failed" },
+			],
+		});
+		let remints = 0;
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+			bot: {
+				token: "stale",
+				author: museBotAuthor("6102545"),
+				remint: async () => {
+					remints++;
+					return "fresh";
+				},
+			},
+			postRetryDelaysMs: [0, 0],
+		});
+		expect(out.status).toBe("failed");
+		if (out.status === "failed") expect(out.reason).toContain("verdict-post-auth-lost");
+		expect(remints).toBe(1);
+	});
+
+	test("a legacy string remint still expires ~1h later, so a second phase refreshes again", async () => {
+		let fakeNow = 1_000_000;
+		const h = harness({ reviews: [pass], nowFn: () => fakeNow });
+		const origPost = h.postCheck;
+		h.postCheck = ((input: { headSha: string; review: ReviewResult }) => {
+			fakeNow = 4_600_000;
+			return origPost(input);
+		}) as unknown as typeof postMuseCheck;
+		let remints = 0;
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+			bot: {
+				token: "stale",
+				expiresAt: 1_000_000,
+				author: museBotAuthor("6102545"),
+				remint: async () => `fresh-${++remints}`,
+			},
+			postRetryDelaysMs: [0],
+		});
+		expect(out.status).toBe("armed");
+		expect(remints).toBe(2);
+	});
 });
 
 describe("KB context interop (Greptile-Parity Phase 3)", () => {

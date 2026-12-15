@@ -35,11 +35,14 @@ A finding is a record, not a sentence in a comment. Fields:
 
 Fix rounds bind to finding ids: the fixer is handed the ids it must
 address, and a finding counts as addressed only when a fold carries
-evidence it no longer reproduces: a later round of the same run, or any
-round of a fresh run whose ledger was seeded from the prior verdict
-comment, reviewing a head that has moved since the finding was last
-raised, no longer raises it. A fold over the same head at the same round
-clears nothing - the reviewer saw that head and the finding stands.
+evidence it no longer reproduces: a later round of the same run, or -
+for a fresh run whose ledger was seeded from the prior verdict comment
+and folds at the same round on a moved head - diff evidence that the
+change since the finding was raised touched the finding's file, and the
+fold no longer raises it. A head change alone is not evidence: a fold
+with no touched-file evidence, and any fold over the same head at the
+same round, clears nothing - the reviewer saw that head (or a trivial
+commit moved past it) and the finding stands.
 Identity across rounds is path + kind + the finding's opening text (the
 line number is not part of identity; fixes move lines). A disputed
 finding is not auto-addressed by disappearing on any head; a dispute is
