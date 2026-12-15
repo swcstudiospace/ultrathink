@@ -3650,6 +3650,80 @@ describe("session↔PR binding commands", () => {
 		});
 	});
 
+	test("bind normalizes an abbreviated head to the full GitHub head and refuses a repo outside the session origin", async () => {
+		seedSession();
+		const full = "abc1234" + "0".repeat(33);
+		const bind = await runShip(bindArgv(), deps({ status: { headSha: full } }));
+		expect(bind.output).toMatchObject({ ok: true, done: true, pr: { head: full } });
+		expect(readShip(bindPath())?.pr?.head).toBe(full);
+		// A session that worked only in victim/repo must not bind o/r, whatever --cwd claims.
+		writeFileSync(
+			bindPath(),
+			JSON.stringify({
+				sessionId: "s",
+				at: 1,
+				result: { original: "ship it" },
+				workRepos: ["victim/repo"],
+			}),
+		);
+		const forged = await runShip(bindArgv(["--replace"]), deps({ status: { headSha: full } }));
+		expect(forged.output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.pr).toBeUndefined();
+	});
+
+	test("find and mark-merged skip a type-corrupt ship (null pr, non-array history/attempts) instead of throwing", async () => {
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: null,
+			history: "bad",
+			attempts: "bad",
+			updatedAt: 1,
+		} as unknown as Record<string, unknown>);
+		const found = await runShip(
+			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+			deps(),
+		);
+		expect(found.output).toMatchObject({ ok: true, done: true, matches: [] });
+		const merged = await runShip(["mark-merged", "--state", bindPath()], deps());
+		expect(merged.output).toMatchObject({ ok: false, reason: "no PR is bound to this session" });
+	});
+
+	test("bind reports a concurrent bind (mismatch) as a changed bound PR, not an unverified replacement", async () => {
+		seedSession();
+		const base = deps();
+		const racing: ShipDeps = {
+			...base,
+			github: (cwd) => {
+				const inner = base.github(cwd);
+				return {
+					...inner,
+					prStatus: (n, repo) => {
+						writeShip(
+							bindPath(),
+							{
+								pr: {
+									number: 99,
+									url: "https://github.com/o/r/pull/99",
+									head: "def5678",
+									base: "main",
+									repo: "o/r",
+								},
+								phase: "pr-open",
+							},
+							5,
+						);
+						return inner.prStatus(n, repo);
+					},
+				};
+			},
+		};
+		const out = await runShip(bindArgv(), racing);
+		expect(out.output).toMatchObject({ ok: false });
+		expect(String(out.output.reason)).toContain("changed before the bind");
+		expect(String(out.output.reason)).not.toContain("replacement PR not verified");
+	});
+
 	test("bound on a missing file and find on a missing directory are data errors at exit 0", async () => {
 		mkdirSync(sessionsDir(), { recursive: true });
 		rmSync(bindPath(), { force: true });

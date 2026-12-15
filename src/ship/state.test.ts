@@ -351,6 +351,29 @@ describe("bindShip", () => {
 		expect(result.ship?.pending?.headSha).toBe(full);
 	});
 
+	test("a different head sharing only the 7-char prefix is a head change: review state resets", () => {
+		const round = {
+			source: "cli" as const,
+			status: "completed" as const,
+			score: 5,
+			comments: [],
+			headSha: "abc1234" + "0".repeat(33),
+			at: 1,
+		};
+		seed({
+			ship: {
+				phase: "ready",
+				rounds: [round],
+				pr: { ...PR7, head: round.headSha },
+				updatedAt: 5,
+			},
+		});
+		const result = bindShip(statePath, { ...PR7, head: "abc1234" + "f".repeat(33) }, {}, 100);
+		expect(result.outcome).toBe("updated");
+		expect(result.ship?.phase).toBe("pr-open");
+		expect(result.ship?.rounds).toEqual([]);
+	});
+
 	test("re-binding the same PR with a new head resets review/merge state (attempts log kept)", () => {
 		const round = {
 			source: "cli" as const,

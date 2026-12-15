@@ -304,8 +304,35 @@ interface ShipOverride {
 
 /** owner/repo of a recorded PR: its own `repo`, else parsed from a `https://github.com/<owner>/<repo>/pull/<n>` url. */
 function prRepo(pr: PrRef): string | undefined {
-	if (pr.repo) return pr.repo;
+	if (!pr || typeof pr !== "object") return undefined;
+	if (typeof pr.repo === "string" && pr.repo) return pr.repo;
+	if (typeof pr.url !== "string") return undefined;
 	const match = pr.url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/\d+/);
+	return match ? `${match[1]}/${match[2]}` : undefined;
+}
+
+/** Repos the session record itself proves it worked in (`workRepos`, else the plan's labelled repo); empty = unproven. */
+function sessionOriginRepos(record: ShipRecord | undefined): string[] {
+	const repos: string[] = [];
+	if (Array.isArray(record?.workRepos))
+		for (const repo of record.workRepos)
+			if (typeof repo === "string" && repo) repos.push(repo);
+	const labelled = (record?.plan as { task?: { repo?: unknown } } | undefined)?.task?.repo;
+	if (typeof labelled === "string" && labelled) repos.push(labelled);
+	return repos;
+}
+
+/** True when the session proves an origin and `repo` is not one of them (case-insensitive). */
+function originMismatch(record: ShipRecord | undefined, repo: string | undefined): boolean {
+	if (!repo) return false;
+	const origins = sessionOriginRepos(record);
+	return origins.length > 0 && !origins.some((o) => o.toLowerCase() === repo.toLowerCase());
+}
+
+/** owner/repo parsed from a GitHub PR status url, when it carries one. */
+function statusUrlRepo(url: unknown): string | undefined {
+	if (typeof url !== "string") return undefined;
+	const match = url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/\d+\/?$/);
 	return match ? `${match[1]}/${match[2]}` : undefined;
 }
 
@@ -2038,14 +2065,19 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	// archived into history, or used to evict the legitimate entry. The prior-PR snapshot is always
 	// handed to bindShip as the locked re-check (null when the snapshot had none), so a bind landing
 	// between this read and the locked write mismatches instead of being silently displaced/upated.
-	const priorPr = readShip(ctx.statePath)?.pr;
+	const record = readRecord(ctx.statePath);
+	const priorPr = record?.ship?.pr;
+	// Verify against the caller-named repo explicitly (`gh --repo`), never the cwd's repo: a cwd an
+	// attacker controls must not make the check tautological, and a documented invocation with no
+	// --cwd must work outside that repo's checkout. When the session record proves the repos it
+	// worked in, the named repo must be one of them.
 	const github = ctx.deps.github(ctx.cwd);
-	const cwdRepo = github.repo()?.name;
-	const status = github.prStatus(pr.number);
+	const status = github.prStatus(pr.number, pr.repo);
+	const urlRepo = statusUrlRepo(status?.url);
 	if (
 		pr.repo === undefined ||
-		cwdRepo === undefined ||
-		pr.repo !== cwdRepo ||
+		originMismatch(record, pr.repo) ||
+		(urlRepo !== undefined && urlRepo.toLowerCase() !== pr.repo.toLowerCase()) ||
 		!headVerified(status, pr.head)
 	)
 		return {
@@ -2053,24 +2085,37 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 			done: false,
 			reason: replace ? "replacement PR not verified on GitHub" : "PR not verified on GitHub",
 		};
-	const result = bindShip(ctx.statePath, pr, { replace, expectedPriorPr: priorPr ?? null });
+	// Normalize an abbreviated caller head to GitHub's full head SHA: stored heads are exact
+	// (`sameHead`), so a 7-char prefix must never be what later comparisons match against.
+	const boundPr: PrRef = { ...pr, head: status?.headSha ?? pr.head };
+	const result = bindShip(ctx.statePath, boundPr, { replace, expectedPriorPr: priorPr ?? null });
 	switch (result.outcome) {
 		case "bound":
 			return {
 				ok: true,
 				done: true,
-				pr,
+				pr: boundPr,
 				...(result.archivedPr ? { archived: result.archivedPr } : {}),
 				...(result.displaced ? { displaced: result.displaced } : {}),
 			};
 		case "updated":
-			return { ok: true, done: true, pr, updated: true };
+			return { ok: true, done: true, pr: boundPr, updated: true };
 		case "mismatch":
-			return { ok: false, done: false, reason: "replacement PR not verified on GitHub" };
+			return {
+				ok: false,
+				done: false,
+				reason: "bound PR changed before the bind was recorded; run bind again",
+			};
 		case "refused":
 			return { ok: false, done: false, reason: result.reason ?? "session is bound to another PR" };
 		default:
-			return { ok: false, done: false, reason: "state file missing or unreadable" };
+			return {
+				ok: false,
+				done: false,
+				reason: record
+					? STATE_WRITE_ERROR
+					: "state file missing or unreadable",
+			};
 	}
 }
 
@@ -2126,20 +2171,27 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 			skipped++;
 			continue;
 		}
-		const ship = record.ship;
+		const ship =
+			record.ship && typeof record.ship === "object" && !Array.isArray(record.ship)
+				? record.ship
+				: undefined;
 		const session = name.slice(0, -".json".length);
+		const livePr =
+			ship?.pr && typeof ship.pr === "object" ? ship.pr : undefined;
 		const liveMatches =
-			ship?.pr !== undefined && ship.pr.number === prNumber && prRepo(ship.pr) === repo;
+			livePr !== undefined && livePr.number === prNumber && prRepo(livePr) === repo;
+		const historyMatches =
+			Array.isArray(ship?.history) &&
+			ship.history.some((entry) => {
+				const entryPr =
+					entry && typeof entry === "object" && entry.pr && typeof entry.pr === "object"
+						? entry.pr
+						: undefined;
+				return entryPr !== undefined && entryPr.number === prNumber && prRepo(entryPr) === repo;
+			});
 		// A finished live PR (merged/blocked, not yet archived by a rebind) is history, not the active binding.
 		if (liveMatches && !isFinished(ship)) matches.push({ session, where: "current" });
-		else if (
-			liveMatches ||
-			ship?.history?.some(
-				(entry) =>
-					entry.pr?.number === prNumber && entry.pr !== undefined && prRepo(entry.pr) === repo,
-			)
-		)
-			matches.push({ session, where: "history" });
+		else if (liveMatches || historyMatches) matches.push({ session, where: "history" });
 	}
 	return { ok: true, done: true, matches, ...(skipped > 0 ? { skipped } : {}) };
 }
@@ -2148,11 +2200,12 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
 	const boundShip = readShip(ctx.statePath);
-	const pr = boundShip?.pr;
+	const pr =
+		boundShip?.pr && typeof boundShip.pr === "object" ? boundShip.pr : undefined;
 	// Idempotent only when the phase is merged and no recorded passed merge attempt names a
 	// different head (markShipMerged's rule); every other mark-merged writes a new passed
 	// attempt for pr.head and must be verified below, merged phase or not.
-	const recordedMerge = [...(boundShip?.attempts ?? [])]
+	const recordedMerge = [...(Array.isArray(boundShip?.attempts) ? boundShip.attempts : [])]
 		.reverse()
 		.find(
 			(a) =>
@@ -2166,19 +2219,21 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		pr !== undefined &&
 		(recordedMerge === undefined || sameHead(recordedMerge.headSha, pr.head));
 	if (pr && !idempotent) {
-		// Gate on externally verified evidence: GitHub must report this PR MERGED, in a known
-		// repo equal to the cwd repo, at this head (full SHA or an explicit sha-like prefix of it).
+		// Gate on externally verified evidence: GitHub must report this PR MERGED, in the bound
+		// repo queried explicitly (never the cwd's repo, which the caller controls), at this head
+		// (full SHA or an explicit sha-like prefix of it). A session-proven origin repo must also
+		// name the bound repo.
 		const github = ctx.deps.github(ctx.cwd);
 		const boundRepo = prRepo(pr);
-		const cwdRepo = github.repo()?.name;
-		const status = github.prStatus(pr.number);
+		const status = github.prStatus(pr.number, boundRepo);
 		const headMatches = headVerified(status, pr.head);
+		const urlRepo = statusUrlRepo(status?.url);
 		if (
 			!status ||
 			status.state !== "MERGED" ||
 			boundRepo === undefined ||
-			cwdRepo === undefined ||
-			boundRepo !== cwdRepo ||
+			originMismatch(readRecord(ctx.statePath), boundRepo) ||
+			(urlRepo !== undefined && urlRepo.toLowerCase() !== boundRepo.toLowerCase()) ||
 			!headMatches
 		)
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };

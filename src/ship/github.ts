@@ -39,7 +39,8 @@ export interface Github {
 	}): PrRef | { error: string };
 	/** The repo's most recently created PR number (any state), for a creation-time threads presence probe; undefined on any doubt. */
 	latestPrNumber(): { number: number } | undefined;
-	prStatus(number: number): PrStatus | undefined;
+	/** Status of a PR in `repo` (owner/repo) when given, else in the cwd's repo; undefined on any doubt. */
+	prStatus(number: number, repo?: string): PrStatus | undefined;
 	/** Merges without deleting the branch; ok only once GitHub reports the PR MERGED. */
 	merge(input: { number: number; method: ShipConfig["mergeMethod"]; headSha: string }): {
 		ok: boolean;
@@ -430,12 +431,13 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 			if (view.exitCode !== 0) return { error: errorOf(view) };
 			return toPrRef(parseJson(view.stdout)) ?? { error: "could not parse created PR" };
 		},
-		prStatus(number) {
+		prStatus(number, repo) {
 			const r = exec([
 				"gh",
 				"pr",
 				"view",
 				String(number),
+				...(repo ? ["--repo", repo] : []),
 				"--json",
 				"state,headRefOid,mergeable,statusCheckRollup,url",
 			]);

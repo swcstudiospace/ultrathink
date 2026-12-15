@@ -1,20 +1,22 @@
 {
-  "briefHash": "8b719c51613d6e5c34b1fac016c93a942b0cc3db32c9fa0616b01bf0c121cd9d",
+  "briefHash": "b7e41434fb0464a693fac3e5619e81b47bc1bfde9b364479f8d1047291c4b9fc",
   "verdict": {
-    "briefHash": "8b719c51613d6e5c34b1fac016c93a942b0cc3db32c9fa0616b01bf0c121cd9d",
+    "briefHash": "b7e41434fb0464a693fac3e5619e81b47bc1bfde9b364479f8d1047291c4b9fc",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "61a755e79a62622dc175766559f6e4a2ef4ba767",
+    "headSha": "05dd45bdf4dba92a507155d368725a9a0d02336a",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 3,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1.5,
-      "caps": [],
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
@@ -25,58 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "61a755e79a62622dc175766559f6e4a2ef4ba767",
+        "headSha": "05dd45bdf4dba92a507155d368725a9a0d02336a",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/cli.ts"
         },
-        "title": "Residual forged-merge/history chain remains despite exact-head and trusted-sessions fixes: stepBind still performs no GitHub verification for a first bind, a bind after a finished ship, or a same-PR r",
-        "body": "Residual forged-merge/history chain remains despite exact-head and trusted-sessions fixes: stepBind still performs no GitHub verification for a first bind, a bind after a finished ship, or a same-PR rebind, and stepMarkMerged derives the trusted repo from caller-controlled ctx.cwd. An injected ship agent can therefore bind a victim session (in the trusted sessions dir) to an attacker-owned repo/PR whose full head SHA it knows, then call mark-merged with --cwd set to its own checkout of that repo; cwdRepo()==boundRepo, PR state==MERGED and headVerified exact-match all hold tautologically, stamping phase=merged plus a passed merge attempt for a PR that has nothing to do with the victim's work. Repeating bind-after-finished archives each forged ship into bounded history (slice(-MAX_SHIP_HISTORY)), evicting the legitimate entry so stepFind subsequently reports only attacker history/current for the session.\n\nChain: 1) Injected agent binds fresh/finished victim session to attacker/repo#M with the full SHA of attacker's own PR (stepBind verification gate requires priorPr && !isFinished && !samePr, so no GitHub call). 2) Attacker merges PR M in attacker repo. 3) mark-merged --cwd <attacker checkout>: github(cwd).repo() resolves to attacker/repo == boundRepo, prStatus(M)==MERGED, headVerified exact vs bound full SHA passes; markShipMerged stamps victim session merged with passed attempt for attacker's head. 4) Bind attacker PR M+1: finished prior skips verification again, bindShip archives forged merged ship to history. 5) Repeat to fill/evict history (slice(-MAX_SHIP_HISTORY)); stepFind for the legitimate PR finds nothing while attacker PRs resolve to the victim session as current/history, and downstream consumers trusting phase/attempts/history treat forged merges as the victim session's real ships.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: stepBind verification condition (priorPr && prior && !isFinished(prior) && !samePr) leaves bindShip's first/finished/same-PR paths with no GitHub lookup, while stepMarkMerged trusts ctx.cwd-derived repo/status — unverified-bind and caller-controlled-cwd are independent code paths that compose\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "61a755e79a62622dc175766559f6e4a2ef4ba767",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "TOCTOU chain in the --replace fix: stepBind snapshots the prior ship with an unlocked readShip, decides verification (and whether expectedPriorPr is set) from that snapshot, then bindShip re-reads und",
-        "body": "TOCTOU chain in the --replace fix: stepBind snapshots the prior ship with an unlocked readShip, decides verification (and whether expectedPriorPr is set) from that snapshot, then bindShip re-reads under lock but only enforces expectedPriorPr when it was set. If the snapshot had no prior PR, a finished prior, or the same PR, verification is skipped and expectedPriorPr stays undefined; a legit in-flight bind landing between snapshot and lock is then displaced/archived by bindShip's replace path with no GitHub verification of the replacement and no mismatch triggered. This silently evicts the legitimate in-flight PR into bounded history (displaced) using a replacement that was never verified, defeating the stated F-1 re-check purpose for exactly the snapshot cases that skip verification.\n\nChain: 1) stepBind --replace reads prior snapshot unlocked: prior is absent/finished/same-PR, so the GitHub verification block is skipped and expectedPriorPr remains undefined. 2) Legitimate ship agent binds PR L (in-flight) to the same session before bindShip acquires the lock. 3) bindShip under lock re-reads PR L but, with expectedPriorPr unset, performs no equality re-check; opts.replace=true authorises archiving/displacing the in-flight PR L. 4) Attacker replacement PR A (format-valid 7-64 hex head, never GitHub-checked) becomes the live pr-open binding and L is archived into slice(-MAX_SHIP_HISTORY) history. 5) stepFind now resolves L only as history/displaced and A as current, so session discovery and any downstream merge-gate trust follow the unverified replacement while the legitimate reviewed ship is evicted from the live slot.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: stepBind sets expectedPriorPr only inside the verified branch (priorPr && !isFinished && !samePr), while bindShip checks expectedPriorPr only when opts.expectedPriorPr is truthy yet still honours opts.replace to displace any in-flight prior — snapshot-skip and lock-time-replace are independent paths that compose\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "61a755e79a62622dc175766559f6e4a2ef4ba767",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/state.ts"
-        },
-        "title": "Same-PR head-change laundering via preserved attempts/history fields in the head-changed update path: bindShip builds the new ship from scratch but keeps prior.history verbatim and retains non-passing",
-        "body": "Same-PR head-change laundering via preserved attempts/history fields in the head-changed update path: bindShip builds the new ship from scratch but keeps prior.history verbatim and retains non-passing attempts, and only drops passed/waived attempts whose headSha is not exactly the new head. Combined with the unverified same-PR rebind (stepBind skips GitHub for samePr even with --replace), an injected agent can swap the head of the victim's bound PR to a new commit in the same repo/PR while history entries for the old head remain queryable as that session's ships via stepFind 'history', and the kept attempts log still contains the old head's review/merge audit lines. Downstream consumers that scan history/attempts by PR number+repo (not head) attribute the prior head's reviewed/merged record to the session now bound to the unreviewed head.\n\nChain: 1) Legit commit L reviewed/passed and bound to victim session for repo/PR N, with attempts/history recorded. 2) Injected agent rebinds same repo/N with new head A (different full SHA): stepBind samePr=true skips GitHub verification; bindShip head-changed path resets phase/rounds/waiver but carries prior.history unchanged and attempts minus passed-mismatched. 3) stepFind matches history entries by number+repo only (entry.pr.number===prNumber && prRepo(entry.pr)===repo, no head check), so the old reviewed/merged history for L still resolves to this session. 4) Consumers trusting find/history or the retained attempts log by PR identity treat session as the reviewed ship for N even though live pr.head is now unreviewed A; if A is then merged in that repo and mark-merged passes exact-head check against A, the session's history presents a continuous reviewed history for N spanning two different heads.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: bindShip head-changed path copies prior.history and filters attempts only on passed/waived mismatch, while stepFind history matching ignores head entirely — head-reset at bind and head-blind history lookup are independent code paths that compose\" is not driver-verifiable and does not lift the ceiling",
+        "title": "stepBind and stepMarkMerged both anchor GitHub verification to the caller-supplied ctx.cwd: github(ctx.cwd).repo() and prStatus() are resolved in whatever checkout --cwd points at, and the only identi",
+        "body": "stepBind and stepMarkMerged both anchor GitHub verification to the caller-supplied ctx.cwd: github(ctx.cwd).repo() and prStatus() are resolved in whatever checkout --cwd points at, and the only identity check is pr.repo === cwdRepo. An attacker who can invoke the ship CLI (injected ship agent) with --cwd set to a checkout of an attacker-owned repo therefore passes verification tautologically for an attacker PR, and mark-merged stamps phase=merged plus a passed merge attempt boundHead on the victim session for a PR unrelated to the victim's work. Repeated bind/mark-merged cycles then archive each forged ship into bounded history (slice(-MAX_SHIP_HISTORY)), evicting the legitimate entry so stepFind resolves only attacker PRs for the session. No deterministic finding corroborates this (none this round), so severity is capped at minor.\n\nChain: 1) Injected agent runs bind --state <victim sessions/s.json> --cwd <attacker checkout> --repo attacker/repo --pr M --head <full SHA of attacker's PR M>: stepBind inSessionsDir passes (victim file is in trusted sessions dir), github(cwd).repo()==attacker/repo==pr.repo and prStatus(M).headSha matches --head, so bindShip binds victim session to attacker PR with expectedPriorPr satisfied. 2) Attacker merges PR M in attacker repo. 3) mark-merged --cwd <attacker checkout>: stepMarkMerged re-derives repo from the same attacker cwd, prStatus(M)==MERGED, headVerified exact-matches the bound SHA; markShipMerged stamps victim session phase=merged with a passed merge attempt for the attacker's head. 4) Bind attacker PR M+1 (bind after finished archives the forged ship via bindShip history slice(-MAX_SHIP_HISTORY)); repeat M+2... to evict the legitimate history entry. 5) stepFind for the legitimate PR finds nothing while attacker PRs resolve to the victim session as current/history, and downstream consumers trusting phase/attempts/history treat forged merges as the victim session's real ships.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: stepBind trusts ctx.cwd-derived repo for the bind gate while stepMarkMerged independently trusts ctx.cwd-derived repo/status for the merge stamp - two separate caller-controlled-cwd verification sites compose into a full forged bind-to-merged lifecycle; no D-ref or kb-pack on record, honestly capped at minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -104,7 +64,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -119,7 +79,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -223,28 +183,30 @@
         }
       ]
     },
-    "synthesisAt": 1797354717413,
-    "signature": "c4e8ad84ceda4acbd4b1f3be364d7d6b8ab7cc74913b0cc92b224f75e1814ea1"
+    "synthesisAt": 1797355553763,
+    "signature": "ad4728d7e67ee788522e9754c4023966cd0ba84b8a158444b98cd3567b95f2fd"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 3,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1.5,
-    "caps": [],
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
+    "openMajors": 2,
     "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
@@ -276,16 +238,15 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|Residual forged-merge/history chain remains despite exact-head and trusted-sessions fixes: stepBind still performs no Gi",
-      "src/ship/cli.ts|security|TOCTOU chain in the --replace fix: stepBind snapshots the prior ship with an unlocked readShip, decides verification (an",
-      "src/ship/state.ts|security|Same-PR head-change laundering via preserved attempts/history fields in the head-changed update path: bindShip builds th"
+      "src/ship/cli.ts|security|stepBind and stepMarkMerged both anchor GitHub verification to the caller-supplied ctx.cwd: github(ctx.cwd).repo() and p"
     ],
     "incumbentOnly": [
-      "src/ship/cli.ts|correctness|Sessions confinement trusts only the basename/root in defaultStateDir: trustedSessionsReal/inSessionsDir/realSessionsDir",
-      "src/ship/cli.ts|correctness|stepMarkMerged verification dereferences status after headVerified checks typeof, but the idempotent pre-check reads bou",
-      "src/ship/cli.ts|security|Initial and finished-prior binds skip GitHub verification entirely, and mark-merged derives the trusted repo identity so",
-      "src/ship/cli.ts|security|Initial bind and same-PR rebind remain unverified on GitHub: stepBind only calls prStatus when replace && priorPr && !is",
-      "src/ship/cli.ts|security|The --replace GitHub verification decision is made from an unlocked pre-lock snapshot, and bindShip's locked re-verifica"
+      "src/ship/cli.ts|correctness|stepBind reports bindShip's 'mismatch' outcome (the bound PR changed between the snapshot and the locked write, after Gi",
+      "src/ship/cli.ts|runtime|stepFind and stepMarkMerged assume stored types that the state layer itself defensively guards against: stepFind calls s",
+      "src/ship/cli.ts|security|stepBind and stepMarkMerged derive the trusted repo solely from caller-controlled ctx.cwd via github(ctx.cwd).repo() and",
+      "src/ship/cli.ts|security|stepBind/stepMarkMerged verify only against the caller-chosen --cwd repo (github(cwd).repo() === --repo / boundRepo), ne",
+      "src/ship/state.ts|security|Prefix head matching composes across the GitHub gate and the state layer: headVerified accepts a 7-char bound head that ",
+      "src/ship/state.ts|security|sameHead contradicts its own exact-only contract (and cli.ts headVerified's claim that internal bound-vs-bound compariso"
     ]
   },
   "perLens": [
@@ -312,7 +273,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -326,7 +287,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-61a755e79a62",
+    "runId": "ci-swcstudiospace/ultrathink-515-05dd45bdf4db",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
