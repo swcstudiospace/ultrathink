@@ -411,6 +411,11 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			/(\b(?:Authorization|x-api-key|api-key|apikey|api_key|api[_-]?key|access[_-]?token|auth[_-]?token)["']?\s*[:=]\s*)(["'])[^"']*?\2/gi,
 			"$1***",
 		)
+		// F-19: quoted spaced secrets in Bearer/Authorization forms scrub
+		// to the closing quote first, so no tail (e.g. `def` of
+		// `Bearer "abc def"`) survives.
+		.replace(/(\bAuthorization["']?\s*[:=]\s*(?:Bearer\s+)?)(["'])[^"']*?\2/gi, "$1***")
+		.replace(/(\bBearer\s+)(["'])[^"']*?\2/gi, "$1***")
 		.replace(/(\bBearer\s+["']?)[^\s"']+/gi, "$1***")
 		.replace(/(\bAuthorization["']?\s*[:=]\s*["']?(?:Bearer\s+["']?)?)[^\s,;"']+/gi, "$1***")
 		.replace(/(\b(?:x-api-key|api-key|apikey|api_key)["']?\s*[:=]\s*["']?)[^\s,;"']+/gi, "$1***")

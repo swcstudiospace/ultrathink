@@ -1714,16 +1714,39 @@ function recordGeneration(
 		),
 	};
 	manifest.dbSha256 = entry.sha256;
+	// F-20: mark/prune bookkeeping is in-memory until the pointer lands.
+	// Assert the lock BEFORE writing the manifest (not between manifest and
+	// pointer), so a lost lock cannot replace a pre-existing orphan
+	// gen-N.manifest.json and then fail with the pointer uncommitted.
+	markPruned(next);
+	const manifestPath = join(generationsDir(dir), entry.manifestFile);
+	let manifestWritten = false;
 	try {
-		writeJsonAtomic(join(generationsDir(dir), entry.manifestFile), manifest);
-		markPruned(next);
 		assertHeld?.();
+		writeJsonAtomic(manifestPath, manifest);
+		manifestWritten = true;
 		writeJsonAtomic(pointerPath(dir), next);
 	} catch (error) {
-		// No pointer entry was committed: remove the orphaned bundle and
-		// manifest so generation N is not left occupied by unrecorded files.
-		rmSync(bundlePath, { force: true });
-		rmSync(join(generationsDir(dir), entry.manifestFile), { force: true });
+		// No pointer entry was committed: remove the renamed bundle WITH
+		// its sidecars (callers rename scratch into place before this call,
+		// so -wal/-shm/-journal orphans would otherwise remain) and this
+		// attempt's manifest/tmp files, so generation N is retryable. A
+		// pre-existing orphan manifest is preserved when this attempt
+		// never wrote one.
+		for (const suffix of ["", "-wal", "-shm", "-journal"])
+			rmSync(`${bundlePath}${suffix}`, { force: true });
+		if (manifestWritten) rmSync(manifestPath, { force: true });
+		for (const [tmpDir, prefix] of [
+			[generationsDir(dir), `${entry.manifestFile}.tmp-`],
+			[resolve(dir), "generations.json.tmp-"],
+		] as const) {
+			try {
+				for (const name of readdirSync(tmpDir))
+					if (name.startsWith(prefix)) rmSync(join(tmpDir, name), { force: true });
+			} catch {
+				// Best-effort tmp cleanup only.
+			}
+		}
 		throw error;
 	}
 	pruneFiles(next, dir);
@@ -2301,7 +2324,12 @@ export async function applyGeneration(
 						"file-too-large",
 						`${entry.path} is ${walkedSize} bytes (maxFileBytes=${DEFAULT_MAX_FILE_BYTES})`,
 					);
-				const text = readContainedRepoFile(root, entry.path);
+				// F-16: allow the contained-realpath fallback where
+				// O_NOFOLLOW is unavailable (e.g. Windows); the HEAD-blob
+				// pin check below fails closed on swapped content.
+				const text = readContainedRepoFile(root, entry.path, DEFAULT_MAX_FILE_BYTES, {
+					allowNoFollowFallback: true,
+				});
 				if (text === null) {
 					// Grew past the cap since the walk: same typed refusal as
 					// the walked-size check above, not a generic unreadable.

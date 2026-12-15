@@ -171,6 +171,14 @@ describe("walkRepoSource", () => {
 		const capped = walkRepoSource(root, 30).map((file) => file.path);
 		expect(capped).toEqual([".ultrathink/kb/notes.md", "docs/adr/0001-record.md", "src/util.ts"]);
 	});
+
+	test("a regular file named kb is walked and large whitespace-only files yield zero chunks", () => {
+		const root = mkdtempSync(join(tmpdir(), "code-index-kbfile-"));
+		writeTree(root, { kb: "plain text\n", "src/app.ts": "export const x = 1;\n" });
+		expect(walkRepoSource(root).map((file) => file.path)).toEqual(["kb", "src/app.ts"]);
+		// Whitespace-only, large enough to flush early at maxChars=40.
+		expect(chunkCodeFile("src/blank.ts", `${" \t\n".repeat(200)}`, 40)).toEqual([]);
+	});
 });
 
 describe("buildUnifiedIndex", () => {

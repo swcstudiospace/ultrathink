@@ -268,6 +268,10 @@ export function chunkCodeFile(
 	text: string,
 	maxChars = MAX_CHUNK_CHARS,
 ): CodeChunk[] {
+	// F-17: a wholly-whitespace file yields zero chunks regardless of size;
+	// checking only at a single whole-file flush let size-triggered early
+	// flushes emit whitespace chunks for large whitespace-only files.
+	if (text.trim() === "") return [];
 	const lines = text.split("\n");
 	const kind = kindOf(relPath);
 	const chunks: CodeChunk[] = [];
@@ -633,7 +637,10 @@ export function walkRepoSource(
 				if (!isContainedPath(rootReal, entryReal)) continue;
 				entryTargetRel = relative(rootReal, entryReal).split(sep);
 				if (entryTargetRel.some((segment) => EXCLUDED_DIRS.has(segment))) continue;
-				if (entryTargetRel[0] === "kb") continue;
+				// F-18: only the root kb/ tree is excluded; a regular file
+				// literally named kb (single segment) is indexed, as a
+				// symlink file named kb already was.
+				if (entryTargetRel[0] === "kb" && entryTargetRel.length > 1) continue;
 			} catch {
 				// Fail closed under an alias dir: without the canonical
 				// target the exclusion checks cannot run there. Under the
@@ -643,7 +650,7 @@ export function walkRepoSource(
 				if (!isCanonical) continue;
 				entryTargetRel = [...logicalRel, entry.name];
 				if (entryTargetRel.some((segment) => EXCLUDED_DIRS.has(segment))) continue;
-				if (entryTargetRel[0] === "kb") continue;
+				if (entryTargetRel[0] === "kb" && entryTargetRel.length > 1) continue;
 			}
 			if (entry.isDirectory()) {
 				if (EXCLUDED_DIRS.has(entry.name)) continue;
@@ -1347,8 +1354,12 @@ export async function buildUnifiedIndex(
 				if (remote !== undefined) {
 					text = remote.text;
 				} else {
+					// F-16: pinned builds also use the contained-realpath
+					// fallback when O_NOFOLLOW is unavailable (e.g. Windows);
+					// the HEAD-blob pin check below fails closed on any
+					// swapped content, so the fallback cannot stamp wrong bytes.
 					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes, {
-						allowNoFollowFallback: deps.pinnedHeadText === undefined,
+						allowNoFollowFallback: true,
 					});
 					if (containedText === null) {
 						// Oversize at read time (grew since the walk) refuses like
