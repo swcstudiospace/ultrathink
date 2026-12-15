@@ -295,7 +295,7 @@ describe("bindShip", () => {
 		expect(result.ship?.pr).toEqual(PR8);
 	});
 
-	test("re-binding the same PR refreshes the ref and keeps rounds and attempts", () => {
+	test("re-binding the same PR at the same head keeps rounds, phase and attempts", () => {
 		const round = {
 			source: "cli" as const,
 			status: "completed" as const,
@@ -313,13 +313,46 @@ describe("bindShip", () => {
 				updatedAt: 5,
 			},
 		});
+		const result = bindShip(statePath, { ...PR7 }, {}, 100);
+		expect(result.outcome).toBe("updated");
+		expect(result.ship?.phase).toBe("needs-fixes");
+		expect(result.ship?.attempts).toEqual([attempt(1)]);
+		expect(result.ship?.rounds).toEqual([round]);
+	});
+
+	test("re-binding the same PR with a new head resets review/merge state (attempts log kept)", () => {
+		const round = {
+			source: "cli" as const,
+			status: "completed" as const,
+			score: 5,
+			comments: [],
+			headSha: "sha7",
+			at: 1,
+		};
+		seed({
+			ship: {
+				phase: "ready",
+				rounds: [round],
+				attempts: [attempt(1)],
+				pr: PR7,
+				mergedAt: 9,
+				reviewWaiver: { reviewer: "none" as const, headSha: "sha7", at: 1, reason: "x" },
+				waiting: { headSha: "sha7", since: 1 },
+				pending: { headSha: "sha7", source: "cli" as const, since: 1 },
+				updatedAt: 5,
+			},
+		});
 		const moved = { ...PR7, head: "sha7b" };
 		const result = bindShip(statePath, moved, {}, 100);
 		expect(result.outcome).toBe("updated");
 		expect(result.ship?.pr).toEqual(moved);
-		expect(result.ship?.phase).toBe("needs-fixes");
+		expect(result.ship?.phase).toBe("pr-open");
+		expect(result.ship?.rounds).toEqual([]);
+		expect(result.ship?.mergedAt).toBeUndefined();
+		expect(result.ship?.reviewWaiver).toBeUndefined();
+		expect(result.ship?.waiting).toBeUndefined();
+		expect(result.ship?.pending).toBeUndefined();
 		expect(result.ship?.attempts).toEqual([attempt(1)]);
-		expect(result.ship?.rounds).toEqual([round]);
 	});
 
 	test("re-binding the same PR after merged/blocked archives it and starts clean in pr-open", () => {
@@ -417,6 +450,48 @@ describe("markShipMerged", () => {
 		expect(readShip(statePath)?.phase).toBe("merged");
 		expect(readShip(statePath)).not.toHaveProperty("blockedReason");
 		expect(readShip(statePath)?.attempts).toHaveLength(1);
+	});
+
+	test("merged phase with missing/non-numeric mergedAt is still idempotent (no duplicate attempt)", () => {
+		for (const bad of [undefined, "9", null] as const) {
+			seed({
+				ship: {
+					phase: "merged",
+					rounds: [],
+					pr: PR7,
+					...(bad === undefined ? {} : { mergedAt: bad }),
+					attempts: [{ at: 9, step: "merge", headSha: "sha7", outcome: "passed" }],
+					updatedAt: 5,
+				},
+			});
+			const before = readFileSync(statePath, "utf8");
+			const again = markShipMerged(statePath, {}, 300);
+			expect(again.outcome).toBe("already-merged");
+			expect(again.mergedAt).toBeUndefined();
+			expect(readFileSync(statePath, "utf8")).toBe(before);
+		}
+		// No recorded attempt at all (partial write): phase alone is authoritative.
+		seed({ ship: { phase: "merged", rounds: [], pr: PR7, updatedAt: 5 } });
+		expect(markShipMerged(statePath, {}, 300).outcome).toBe("already-merged");
+		expect(readShip(statePath)?.attempts).toBeUndefined();
+	});
+
+	test("already-merged does not short-circuit when the recorded merge was for a different head", () => {
+		seed({
+			ship: {
+				phase: "merged",
+				rounds: [],
+				pr: { ...PR7, head: "sha7b" },
+				mergedAt: 9,
+				attempts: [{ at: 9, step: "merge", headSha: "sha7", outcome: "passed" }],
+				updatedAt: 5,
+			},
+		});
+		const result = markShipMerged(statePath, {}, 300);
+		expect(result.outcome).toBe("merged");
+		expect(result.mergedAt).toBe(300);
+		expect(readShip(statePath)?.attempts).toHaveLength(2);
+		expect(readShip(statePath)?.attempts?.at(-1)?.headSha).toBe("sha7b");
 	});
 
 	test("an explicit mergedAt wins over now, and a repeat call is idempotent", () => {

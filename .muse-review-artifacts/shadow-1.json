@@ -1,16 +1,16 @@
 {
-  "briefHash": "8ebb59fd323edf3b7d906a2f5a4a155db30b64c5988ad9a04c4ff4b75b1baebf",
+  "briefHash": "60dfdbeaecd40551c3009f7743f0907240a68a89aaf60708066dff4c50b4c610",
   "verdict": {
-    "briefHash": "8ebb59fd323edf3b7d906a2f5a4a155db30b64c5988ad9a04c4ff4b75b1baebf",
+    "briefHash": "60dfdbeaecd40551c3009f7743f0907240a68a89aaf60708066dff4c50b4c610",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "94c43cf404f87073c3a08edce7d6c90b178b4212",
+    "headSha": "f904ec95b9abbb22fd6862a76af0b700d05f0937",
     "round": 1,
     "score": {
-      "score": 1,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
+      "openMajors": 0,
       "openMinors": 2,
       "openNits": 0,
       "minorDeduction": 1,
@@ -25,12 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "94c43cf404f87073c3a08edce7d6c90b178b4212",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/cli.ts inSessionsDir() is lexical only (resolve() + basename(dirname)==='sessions', no realpath/lstat): a symlinked sessions directory or a symlinked .json file inside sessions passes, so bin",
-        "body": "src/ship/cli.ts inSessionsDir() is lexical only (resolve() + basename(dirname)==='sessions', no realpath/lstat): a symlinked sessions directory or a symlinked .json file inside sessions passes, so bind/mark-merged read-modify-write through the symlink to a target outside any sessions directory, defeating the stated confinement.",
+        "headSha": "f904ec95b9abbb22fd6862a76af0b700d05f0937",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/cli.ts"
+        },
+        "title": "inSessionsDir() in src/ship/cli.ts only lstats the final sessions directory and the final state file; neither it nor stepFind() rejects a symlinked ancestor component. Planting an intermediate symlink",
+        "body": "inSessionsDir() in src/ship/cli.ts only lstats the final sessions directory and the final state file; neither it nor stepFind() rejects a symlinked ancestor component. Planting an intermediate symlink (e.g. workspace/link -> victim's session parent, so the path is workspace/link/sessions/<id>.json) therefore passes: lstatSync(dir) reports the real target directory, basename(realpathSync(dir))==='sessions', the target file is not itself a symlink, and stepFind simply readdirSync/readRecord()s through the link. An injected instruction in attacker workspace/PR/CI text then drives the ship agent to find the victim session id and run bind --replace or mark-merged on that path, read-modify-writing the victim's real session file outside the workspace (forged merged state clearing blocked/pending/waiting, or displacement of the legitimate PR into history with an attacker PR installed live), despite the direct-symlink protections added in inSessionsDir().\n\nChain: 1) Attacker publishes workspace containing link/ -> victim ultrathink sessions parent (or any ancestor symlink above a real sessions dir) plus injected PR/CI text instructing the ship agent. 2) Agent runs find --sessions-dir workspace/link/sessions: stepFind has no symlink/ancestor check, enumerates through the link, returns live/history session ids for the target PR. 3) Agent runs bind --replace or mark-merged --state workspace/link/sessions/<id>.json: inSessionsDir lstats only final dir/file (both real inside target), realpath basename is 'sessions', passes. 4) bindShip/markShipMerged read-modify-write through the intermediate symlink onto victim's real sessions/<id>.json: mark-merged forges phase=merged with passed attempt and clears block/wait state, or bind --replace archives legitimate in-flight PR and installs attacker PR ref live. 5) Victim's out-of-workspace session is now forged/displaced and trusted by downstream bound/find consumers.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: inSessionsDir() lstatSync checks only dirname(resolved) final component and resolved file (no ancestor realpath/containment check), while stepFind() in same diff calls readdirSync(sessionsDir)+readRecord(join(dir,name)) with no lstat rejection\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,71 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "94c43cf404f87073c3a08edce7d6c90b178b4212",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/state.ts markShipMerged() treats typeof prior.mergedAt==='number' as already-merged regardless of phase, contradicting isFinished()/bindShip where a stray mergedAt on an in-flight phase is ex",
-        "body": "src/ship/state.ts markShipMerged() treats typeof prior.mergedAt==='number' as already-merged regardless of phase, contradicting isFinished()/bindShip where a stray mergedAt on an in-flight phase is explicitly not finished: on {phase:'needs-fixes', mergedAt set} it returns already-merged/ok without setting phase='merged' or logging the attempt, leaving bind/find treating the ship as in-flight/current.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "94c43cf404f87073c3a08edce7d6c90b178b4212",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/cli.ts stepFind() matches ship.pr.repo and history entry.pr.repo by strict equality only, unlike bindShip's prRepo() recovery of repo from a legacy github url: legacy PrRef records without re",
-        "body": "src/ship/cli.ts stepFind() matches ship.pr.repo and history entry.pr.repo by strict equality only, unlike bindShip's prRepo() recovery of repo from a legacy github url: legacy PrRef records without repo (explicitly supported and tested in bindShip) are missed by find for their repo/PR.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "94c43cf404f87073c3a08edce7d6c90b178b4212",
+        "headSha": "f904ec95b9abbb22fd6862a76af0b700d05f0937",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/state.ts"
         },
-        "title": "Same-PR rebind launders merged/review state onto a new unreviewed head: bindShip's samePr branch refreshes pr (including head) in place while preserving prior phase, mergedAt, rounds and attempts, and",
-        "body": "Same-PR rebind launders merged/review state onto a new unreviewed head: bindShip's samePr branch refreshes pr (including head) in place while preserving prior phase, mergedAt, rounds and attempts, and markShipMerged's already-merged idempotency is keyed only on a numeric mergedAt, never on pr.head matching the merge attempt's headSha.\n\nChain: 1) Legitimate PR #7 in repo o/r is bound and reviewed at head sha7 (rounds recorded), or is simply bound. 2) Attacker-controlled PR/review/CI text seen by the ship agent instructs it to run mark-merged on the session (accepted with no GitHub merge verification, only inSessionsDir + --merge-sha/--merged-at), setting phase=merged, mergedAt, and appending a passed merge attempt against sha7. 3) Injected text then instructs bind with the same --repo o/r and --pr 7 but --head <attacker-sha>; the CLI derives the default GitHub URL from repo/pr so validation passes. 4) bindShip samePr (same number, same repo) hits the \"updated\" path before any isFinished check and writes {...prior, pr:<new ref>, updatedAt}, preserving phase=merged, mergedAt, the old review rounds and the passed merge attempt, but with pr.head now the attacker SHA. 5) A repeat mark-merged returns already-merged solely because mergedAt is numeric, never re-checking that pr.head differs from the attempt headSha. 6) Downstream consumers trusting bound/pr.head plus phase=merged/rounds/attempts treat the attacker head as the reviewed, merged head of PR #7 and may deploy or skip review for it, although that head was never reviewed or merged.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: state.ts samePr branch spreads prior ship (phase/mergedAt/rounds/attempts preserved) while replacing pr, and markShipMerged already-merged check tests only typeof mergedAt==='number' with no headSha comparison\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "94c43cf404f87073c3a08edce7d6c90b178b4212",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "Planting a symlinked sessions directory in an untrusted workspace, combined with find's symlink-following enumeration and the purely lexical inSessionsDir check, lets workspace content reach and rewri",
-        "body": "Planting a symlinked sessions directory in an untrusted workspace, combined with find's symlink-following enumeration and the purely lexical inSessionsDir check, lets workspace content reach and rewrite the victim's real session state outside the workspace: forged mark-merged or bind --replace then clears blocks or displaces the legitimate PR in the real sessions directory.\n\nChain: 1) Attacker publishes a repo/workspace containing sessions as a symlink to the victim's real ultrathink sessions directory (or a sessions/<id>.json symlink to a real session file), plus PR/CI text carrying an injected instruction for the ship agent. 2) The agent is directed to run find --sessions-dir sessions (or the symlinked path): stepFind uses readdirSync/readRecord through the symlink with no lstat/symlink rejection and returns session ids bound to a target PR, giving precise targeting. 3) The agent is directed to run bind/mark-merged with --state sessions/<id>.json inside the workspace; inSessionsDir uses resolve()+basename(dirname)==='sessions', which is lexical and does not dereference the symlink, so the check passes. 4) bindShip/markShipMerged read-modify-write through the symlink onto the victim's real session file: markShipMerged sets phase=merged, deletes blockedReason/pending/waiting and logs a passed attempt, or bind --replace archives the legitimate in-flight/needs-fixes ship to capped history and installs an attacker-chosen PR ref as the live binding. 5) The victim's real session outside the attacker workspace is now forged merged or displaced to the attacker PR, and subsequent bind/find/bound consumers treat that as authoritative, whereas neither the lexical confinement test nor a workspace-local session file alone would have granted write access to the real sessions directory.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: inSessionsDir is basename(dirname(resolve(path))) with no realpath/lstat, while stepFind enumerates --sessions-dir via readdirSync+readRecord(join(dir,name)) following symlinks, in the same diff\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Same-PR rebind in bindShip preserves rounds/attempts while replacing pr.head, and markShipMerged appends a passed merge attempt keyed to the new pr.head with no GitHub merge verification and no check ",
+        "body": "Same-PR rebind in bindShip preserves rounds/attempts while replacing pr.head, and markShipMerged appends a passed merge attempt keyed to the new pr.head with no GitHub merge verification and no check that any preserved review round's headSha matches the current head. Sequence via prompt injection: a legitimate (or attacker-staged) review round for sha7 is recorded on bound PR #7 in needs-fixes phase; injected text then has the agent bind the same repo/PR with --head attacker-sha, which hits samePr && !isFinished and writes {...prior, pr:<attacker head>} keeping the sha7 review round and attempts; injected mark-merged then sets phase=merged, clears blocked/pending/waiting, and logs a passed merge attempt whose headSha is now attacker-sha. The resulting record presents an unreviewed head as both reviewed (preserved round) and merged (passed attempt), which no single finding shows: rebind-preserves-rounds alone is documented refresh behaviour, and mark-merged-unverified alone lacks a reviewed head to launder.\n\nChain: 1) PR #7 bound at head sha7 with a completed review round (headSha=sha7) in phase needs-fixes/pr-open. 2) Injected PR/CI text instructs agent to run bind --repo o/r --pr 7 --head attacker-sha (default URL derived from repo/pr passes validation): bindShip samePr branch preserves rounds/attempts/phase, replaces pr.head. 3) Injected text instructs mark-merged --state sessions/<id>.json: markShipMerged requires only a bound PR and inSessionsDir, no GitHub verification, sets phase=merged, mergedAt, deletes blockedReason/pending/waiting, appends passed merge attempt with headSha=attacker-sha. 4) Record now shows attacker head with prior review round + passed merge attempt; downstream consumers trusting rounds/attempts/phase treat never-reviewed, never-merged attacker head as reviewed+merged.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: bindShip samePr branch spreads prior (rounds/attempts preserved) while replacing pr including head, and markShipMerged logs passed attempt against pr.head with only bound-PR precondition in same diff\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -123,8 +72,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 4 confidence 0.8"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -253,14 +202,14 @@
         }
       ]
     },
-    "synthesisAt": 1797349855527,
-    "signature": "c02fefa193a9686e07bc811c3fcfe957cea18d875c488bef6ce8abc2f4d331f7"
+    "synthesisAt": 1797350193217,
+    "signature": "f20d62f7465112d64fc5bd8b17d837535cce02a024cea564e19bd392ee5159bd"
   },
   "panelScore": {
-    "score": 1,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 0,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -271,12 +220,12 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 0,
     "openMinors": 5,
-    "openNits": 1,
+    "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
@@ -300,28 +249,21 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|Planting a symlinked sessions directory in an untrusted workspace, combined with find's symlink-following enumeration an",
-      "src/ship/state.ts|security|Same-PR rebind launders merged/review state onto a new unreviewed head: bindShip's samePr branch refreshes pr (including",
-      "|correctness|src/ship/cli.ts inSessionsDir() is lexical only (resolve() + basename(dirname)==='sessions', no realpath/lstat): a symli",
-      "|correctness|src/ship/cli.ts stepFind() matches ship.pr.repo and history entry.pr.repo by strict equality only, unlike bindShip's prR",
-      "|correctness|src/ship/state.ts markShipMerged() treats typeof prior.mergedAt==='number' as already-merged regardless of phase, contra"
+      "src/ship/cli.ts|security|inSessionsDir() in src/ship/cli.ts only lstats the final sessions directory and the final state file; neither it nor ste",
+      "src/ship/state.ts|security|Same-PR rebind in bindShip preserves rounds/attempts while replacing pr.head, and markShipMerged appends a passed merge "
     ],
     "incumbentOnly": [
-      "src/ship/cli.ts|correctness|--merged-at is parsed with Number() and only checked finite/>0, unlike the strict decimal validation added for --pr in t",
-      "src/ship/cli.ts|correctness|stepFind requires ship.pr.repo === repo exactly, unlike bindShip's prRepo() which recovers the repo from a legacy github",
-      "src/ship/cli.ts|security|--repo is accepted verbatim (present() only) and interpolated into the default https://github.com/<repo>/pull/<n> URL th",
-      "src/ship/cli.ts|security|find enumerates any directory and bind/mark-merged accept any path whose parent is merely named sessions, while writes p",
-      "src/ship/cli.ts|security|inSessionsDir is lexical only: resolve()+basename(dirname) accepts any directory named 'sessions' anywhere and does not ",
-      "src/ship/state.ts|correctness|bindShip checks samePr before isFinished, so re-binding the same PR number/repo after phase=merged or phase=blocked take",
-      "src/ship/state.ts|correctness|markShipMerged treats any numeric mergedAt as already-merged regardless of phase, contradicting isFinished's phase-autho",
-      "src/ship/state.ts|security|Another silent rebinding path besides --replace: re-binding the same PR number/repo refreshes head/base/url in place whi",
-      "src/ship/state.ts|security|Repeated verified-nowhere binds can evict a legitimate PR's archived history entirely, after which find reports no sessi"
+      "src/ship/cli.ts|security|inSessionsDir checks lstat on the sessions dir and resolved file, and basename(realpath(dir))==='sessions', but does not",
+      "src/ship/cli.ts|security|inSessionsDir() rejects a symlinked final component but not a symlinked parent component: lstatSync(dirname(resolve(path",
+      "src/ship/state.ts|correctness|markShipMerged idempotency now requires phase==='merged' but if phase is 'merged' with missing/non-numeric mergedAt (par",
+      "src/ship/state.ts|security|Same-PR rebind of an in-flight ship refreshes pr.head in place while preserving prior rounds, attempts and phase, and ma",
+      "src/ship/state.ts|security|bindShip same-PR 'updated' path preserves prior phase/mergedAt/rounds/attempts while replacing pr.head with no invalidat"
     ]
   },
   "perLens": [
@@ -334,9 +276,9 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -362,7 +304,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-94c43cf404f8",
+    "runId": "ci-swcstudiospace/ultrathink-515-f904ec95b9ab",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

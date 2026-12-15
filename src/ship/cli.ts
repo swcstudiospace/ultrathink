@@ -1930,20 +1930,25 @@ async function stepRun(ctx: Ctx): Promise<Output> {
 	return { ok: merge.ok, assess, pr, review, merge, next };
 }
 
-/** Binding writes are confined to session state files: the resolved state path must sit in a `sessions` directory. */
+/**
+ * Binding writes are confined to session state files: the canonical state path must sit directly in a
+ * real (non-symlink) `sessions` directory. Fail closed on any lstat/realpath error (missing dir/file,
+ * EACCES, ELOOP, ...): bind/mark-merged require an existing state file, so a missing path is refused,
+ * never passed through. The realpath containment check catches a symlinked file or parent component
+ * that resolves outside the canonical sessions directory.
+ */
 function inSessionsDir(statePath: string): boolean {
 	const resolved = resolve(statePath);
 	const dir = dirname(resolved);
 	try {
 		if (lstatSync(dir).isSymbolicLink()) return false;
-		if (basename(realpathSync(dir)) !== "sessions") return false;
-		try {
-			if (lstatSync(resolved).isSymbolicLink()) return false;
-		} catch {}
+		const realDir = realpathSync(dir);
+		if (basename(realDir) !== "sessions") return false;
+		if (lstatSync(resolved).isSymbolicLink()) return false;
+		return dirname(realpathSync(resolved)) === realDir;
 	} catch {
 		return false;
 	}
-	return basename(dir) === "sessions";
 }
 
 /** Strict `owner/repo` for --repo: exactly one slash, GitHub-valid owner and repo segments, no traversal. */

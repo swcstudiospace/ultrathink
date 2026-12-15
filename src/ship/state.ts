@@ -194,7 +194,24 @@ export function bindShip(
 				pr.repo !== undefined &&
 				priorRepo === pr.repo;
 			if (priorPr && samePr && !isFinished(prior)) {
+				if (priorPr.head === pr.head) {
+					const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
+					return writeRecord(statePath, { ...record, ship })
+						? { outcome: "updated", ship }
+						: { outcome: "unavailable" };
+				}
+				// Head changed: prior review/merge state was for the old head and must not
+				// launder onto the new, unreviewed one. Attempts stay as an audit log.
 				const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
+				ship.phase = "pr-open";
+				ship.rounds = (Array.isArray(prior.rounds) ? prior.rounds : []).filter(
+					(round) => round?.headSha === pr.head,
+				);
+				delete ship.mergedAt;
+				delete ship.blockedReason;
+				if (ship.reviewWaiver?.headSha !== pr.head) delete ship.reviewWaiver;
+				if (ship.pending?.headSha !== pr.head) delete ship.pending;
+				if (ship.waiting?.headSha !== pr.head) delete ship.waiting;
 				return writeRecord(statePath, { ...record, ship })
 					? { outcome: "updated", ship }
 					: { outcome: "unavailable" };
@@ -247,7 +264,9 @@ export interface MarkShipMergedResult {
 
 /**
  * Records the bound PR's merge, in the same locked cycle that checks the preconditions: no bound PR is
- * `unbound`, and an existing merge stamp makes the call idempotent (`already-merged`, no write). The merge is
+ * `unbound`, and a `merged` phase whose recorded merge attempt (if any) names the current head makes the
+ * call idempotent (`already-merged`, no write) even when `mergedAt` is missing/non-numeric from a partial
+ * write. A recorded merge for a different head does not short-circuit. The merge is
  * appended to the attempts log against the PR's head SHA. The merge commit itself rides in the attempt detail,
  * it is not a head SHA, and the block and wait state that only an open PR can hold is cleared. Never throws.
  */
@@ -265,8 +284,26 @@ export function markShipMerged(
 			const prior = priorShip(record);
 			const pr = prior.pr;
 			if (!pr) return { outcome: "unbound" };
-			if (prior.phase === "merged" && typeof prior.mergedAt === "number")
-				return { outcome: "already-merged", mergedAt: prior.mergedAt };
+			if (prior.phase === "merged") {
+				const recorded = [...(Array.isArray(prior.attempts) ? prior.attempts : [])]
+					.reverse()
+					.find(
+						(a) =>
+							a?.step === "merge" &&
+							a?.outcome === "passed" &&
+							typeof a.headSha === "string" &&
+							a.headSha !== "",
+					);
+				if (!recorded || recorded.headSha === pr.head) {
+					return {
+						outcome: "already-merged",
+						...(typeof prior.mergedAt === "number" && Number.isFinite(prior.mergedAt)
+							? { mergedAt: prior.mergedAt }
+							: {}),
+					};
+				}
+				// Recorded merge was for a different head: fall through and record this head.
+			}
 			const mergedAt = opts.mergedAt ?? now;
 			const mergeAttempt: ShipAttempt = {
 				at: now,

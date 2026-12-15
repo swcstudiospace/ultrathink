@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionRecord } from "../claude/state.ts";
@@ -3204,6 +3204,38 @@ describe("session↔PR binding commands", () => {
 		"abc",
 		...extra,
 	];
+
+	test("bind/mark-merged refuse a symlinked state file, a symlinked sessions dir, and missing paths", async () => {
+		seedSession();
+		// Symlinked state file inside a real sessions dir.
+		symlinkSync(bindPath(), join(sessionsDir(), "link.json"));
+		const viaLink = await runShip(
+			["bind", "--state", join(sessionsDir(), "link.json"), "--repo", "o/r", "--pr", "7", "--head", "abc"],
+			deps(),
+		);
+		expect(viaLink.output).toMatchObject({ ok: false, reason: "state path is not in a sessions directory" });
+		// Symlinked sessions dir (target also named sessions).
+		const realSessions = join(dir, "real", "sessions");
+		mkdirSync(realSessions, { recursive: true });
+		writeFileSync(join(realSessions, "s.json"), readFileSync(bindPath()));
+		symlinkSync(realSessions, join(dir, "sessions-link"), "dir");
+		const viaDirLink = await runShip(
+			["bind", "--state", join(dir, "sessions-link", "s.json"), "--repo", "o/r", "--pr", "7", "--head", "abc"],
+			deps(),
+		);
+		expect(viaDirLink.output).toMatchObject({ ok: false });
+		// Missing file/dir fail closed (lstat error is not swallowed into a pass).
+		const missing = await runShip(
+			["bind", "--state", join(sessionsDir(), "nope.json"), "--repo", "o/r", "--pr", "7", "--head", "abc"],
+			deps(),
+		);
+		expect(missing.output).toMatchObject({ ok: false });
+		const missingDir = await runShip(
+			["mark-merged", "--state", join(dir, "sessions", "nope2", "s.json")],
+			deps(),
+		);
+		expect(missingDir.output).toMatchObject({ ok: false });
+	});
 
 	test("bind records the PR, bound reads it back, and find locates the session from the PR", async () => {
 		seedSession();
