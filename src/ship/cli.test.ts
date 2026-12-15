@@ -3201,7 +3201,7 @@ describe("session↔PR binding commands", () => {
 		"--pr",
 		"7",
 		"--head",
-		"abc",
+		"abc1234",
 		...extra,
 	];
 
@@ -3219,7 +3219,7 @@ describe("session↔PR binding commands", () => {
 				"--pr",
 				"7",
 				"--head",
-				"abc",
+				"abc1234",
 			],
 			deps(),
 		);
@@ -3242,7 +3242,7 @@ describe("session↔PR binding commands", () => {
 				"--pr",
 				"7",
 				"--head",
-				"abc",
+				"abc1234",
 			],
 			deps(),
 		);
@@ -3258,7 +3258,7 @@ describe("session↔PR binding commands", () => {
 				"--pr",
 				"7",
 				"--head",
-				"abc",
+				"abc1234",
 			],
 			deps(),
 		);
@@ -3282,7 +3282,7 @@ describe("session↔PR binding commands", () => {
 			pr: {
 				number: 7,
 				repo: "o/r",
-				head: "abc",
+				head: "abc1234",
 				base: "main",
 				url: "https://github.com/o/r/pull/7",
 			},
@@ -3304,20 +3304,20 @@ describe("session↔PR binding commands", () => {
 		seedSession();
 		await runShip(bindArgv(), deps());
 		const refused = await runShip(
-			["bind", "--state", bindPath(), "--repo", "o/r", "--pr", "8", "--head", "def"],
+			["bind", "--state", bindPath(), "--repo", "o/r", "--pr", "8", "--head", "def5678"],
 			deps(),
 		);
 		expect(refused.code).toBe(0);
 		expect(refused.output).toMatchObject({ ok: false, done: false });
 		const merged = await runShip(
 			["mark-merged", "--state", bindPath(), "--merge-sha", "m1"],
-			deps({ status: { state: "MERGED" } }),
+			deps({ status: { state: "MERGED", headSha: "abc1234" } }),
 		);
 		expect(merged.output).toMatchObject({ ok: true, done: true });
 		const again = await runShip(["mark-merged", "--state", bindPath()], deps());
 		expect(again.output).toMatchObject({ ok: true, done: true, already: true });
 		const rebind = await runShip(
-			["bind", "--state", bindPath(), "--repo", "o/r", "--pr", "8", "--head", "def"],
+			["bind", "--state", bindPath(), "--repo", "o/r", "--pr", "8", "--head", "def5678"],
 			deps(),
 		);
 		expect(rebind.output).toMatchObject({ ok: true, done: true, pr: { number: 8 } });
@@ -3344,7 +3344,17 @@ describe("session↔PR binding commands", () => {
 		expect(
 			(
 				await runShip(
-					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7", "--head", "abc"],
+					[
+						"find",
+						"--sessions-dir",
+						sessionsDir(),
+						"--repo",
+						"o/r",
+						"--pr",
+						"7",
+						"--head",
+						"abc1234",
+					],
 					deps(),
 				)
 			).code,
@@ -3352,7 +3362,7 @@ describe("session↔PR binding commands", () => {
 		expect(
 			(
 				await runShip(
-					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--head", "abc"],
+					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--head", "abc1234"],
 					deps(),
 				)
 			).code,
@@ -3364,7 +3374,7 @@ describe("session↔PR binding commands", () => {
 
 	test("bind and mark-merged refuse a state path outside a sessions directory", async () => {
 		const out = await runShip(
-			["bind", "--state", statePath, "--repo", "o/r", "--pr", "7", "--head", "abc"],
+			["bind", "--state", statePath, "--repo", "o/r", "--pr", "7", "--head", "abc1234"],
 			deps(),
 		);
 		expect(out.code).toBe(0);
@@ -3385,7 +3395,7 @@ describe("session↔PR binding commands", () => {
 		seedSession();
 		for (const bad of ["07", "7.0", " 7 ", "7e0", "+7", "0x7", "9007199254740993"]) {
 			const out = await runShip(
-				["bind", "--state", bindPath(), "--repo", "o/r", "--pr", bad, "--head", "abc"],
+				["bind", "--state", bindPath(), "--repo", "o/r", "--pr", bad, "--head", "abc1234"],
 				deps(),
 			);
 			expect(out.code).toBe(2);
@@ -3410,7 +3420,7 @@ describe("session↔PR binding commands", () => {
 		writeFileSync(victim, victimText);
 		const traversal = join(sessionsDir(), "..", "evil.json");
 		const bound = await runShip(
-			["bind", "--state", traversal, "--repo", "o/r", "--pr", "7", "--head", "abc"],
+			["bind", "--state", traversal, "--repo", "o/r", "--pr", "7", "--head", "abc1234"],
 			deps(),
 		);
 		expect(bound.output).toEqual({
@@ -3430,7 +3440,10 @@ describe("session↔PR binding commands", () => {
 	test("find reports a merged live PR as history, not current", async () => {
 		seedSession();
 		await runShip(bindArgv(), deps());
-		await runShip(["mark-merged", "--state", bindPath()], deps({ status: { state: "MERGED" } }));
+		await runShip(
+			["mark-merged", "--state", bindPath()],
+			deps({ status: { state: "MERGED", headSha: "abc1234" } }),
+		);
 		const found = await runShip(
 			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
 			deps(),
@@ -3456,7 +3469,7 @@ describe("session↔PR binding commands", () => {
 					pr: {
 						number: 7,
 						repo: "o/r",
-						head: "abc",
+						head: "abc1234",
 						base: "main",
 						url: "https://github.com/o/r/pull/7",
 					},
@@ -3469,7 +3482,7 @@ describe("session↔PR binding commands", () => {
 		expect(
 			(
 				await runShip(
-					["bind", "--state", viaLink, "--repo", "o/r", "--pr", "7", "--head", "abc"],
+					["bind", "--state", viaLink, "--repo", "o/r", "--pr", "7", "--head", "abc1234"],
 					deps(),
 				)
 			).output,
@@ -3503,7 +3516,7 @@ describe("session↔PR binding commands", () => {
 		expect(readShip(bindPath())?.phase).not.toBe("merged");
 		const ok = await runShip(
 			["mark-merged", "--state", bindPath()],
-			deps({ status: { state: "MERGED" } }),
+			deps({ status: { state: "MERGED", headSha: "abc1234" } }),
 		);
 		expect(ok.output).toMatchObject({ ok: true, done: true });
 	});
@@ -3514,7 +3527,7 @@ describe("session↔PR binding commands", () => {
 			expect(
 				(
 					await runShip(
-						["bind", "--state", bindPath(), "--repo", badRepo, "--pr", "7", "--head", "abc"],
+						["bind", "--state", bindPath(), "--repo", badRepo, "--pr", "7", "--head", "abc1234"],
 						deps(),
 					)
 				).code,
@@ -3536,7 +3549,7 @@ describe("session↔PR binding commands", () => {
 		seedSession({
 			phase: "pr-open",
 			rounds: [],
-			pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc", base: "main" },
+			pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main" },
 			updatedAt: 1,
 		});
 		const found = await runShip(

@@ -1952,7 +1952,10 @@ function hasSymlinkComponent(resolved: string): boolean {
 	}
 	for (const root of roots) {
 		if (resolved === root || resolved.startsWith(`${root}${sep}`)) {
-			const relative = resolved.slice(root.length).split(sep).filter((part) => part !== "");
+			const relative = resolved
+				.slice(root.length)
+				.split(sep)
+				.filter((part) => part !== "");
 			let current = root;
 			for (const part of relative) {
 				current = join(current, part);
@@ -2119,7 +2122,8 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 				a.headSha !== "",
 		);
 	const idempotent =
-		boundShip?.phase === "merged" && pr !== undefined &&
+		boundShip?.phase === "merged" &&
+		pr !== undefined &&
 		(recordedMerge === undefined || recordedMerge.headSha === pr.head);
 	if (pr && !idempotent) {
 		// Gate on externally verified evidence: GitHub must report this PR MERGED, in a known
