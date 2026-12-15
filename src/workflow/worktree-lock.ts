@@ -362,13 +362,6 @@ function settleContended(
 
 /** True when the holder's process is alive, unrecycled, and its heartbeat is fresh. */
 function isLive(holder: WorktreeLockHolder, opts: WorktreeLockOptions): boolean {
-	// F-56: a holder in THIS process is alive by construction -- the
-	// rival attempt judging it is running on its event loop. Its
-	// heartbeat timer can be starved by the rival's own synchronous
-	// registry/lock work under load, so lastBeat staleness must never
-	// reclaim a same-process holder (cross-process stale reclaim,
-	// including SIGSTOP owners, is unchanged).
-	if (holder.pid === process.pid) return true;
 	if (opts.identityOf !== undefined) {
 		let current: string | undefined;
 		try {
