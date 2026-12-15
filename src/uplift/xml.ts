@@ -1142,7 +1142,8 @@ export type UpliftCheck =
 /**
  * Accepts only a complete uplift: a closed root named in ROOT_TAGS carrying every required child. Everything before the
  * opener (prose, fences, declarations, thinking) and plain trailing prose after the closer is dropped, but any
- * element after the first matching root close is a second root and rejects (single-root seam, F-5). A refusal says why.
+ * element after the first matching root close is a second root and rejects (single-root seam, F-5) - checked last,
+ * after missing_child/root_spawn, so staged siblings never mask those verdicts (F-6). A refusal says why.
  */
 export function checkUpliftXml(
 	raw: string,
@@ -1171,8 +1172,12 @@ export function checkUpliftXml(
 	// root (whose spawn tags would otherwise nest and evade hasRootSpawnChild).
 	// Legacy presence (migration shim) tolerates a trailing element: it is
 	// dropped here because the sanitised slice ends at the first close.
-	if (opts?.presence !== "legacy" && hasElementAfterClose(stripped.slice(closeEnd)))
-		return { ok: false, reason: "second_root" };
+	// F-6: the second_root verdict is deferred until after the missing_child
+	// and root_spawn checks (pre- and post-sanitise) below. Staged artifacts
+	// legitimately carry GRAPH_OF_THOUGHT/ISSUES siblings after the root, so
+	// an early second_root would mask missing_child/root_spawn for them -
+	// validateArtifacts ignores second_root by design, so an incomplete or
+	// spawn-carrying first root would pass that gate undetected.
 	const inner = stripped.slice(openEnd + 1, close);
 	const rootBindings = parseNamespaceBindings(
 		stripped.slice(root.index + 1 + root.name.length, openEnd),
@@ -1250,6 +1255,10 @@ export function checkUpliftXml(
 	// cannot create a root spawn, but the accepted artefact must never carry one).
 	if (!opts?.allowRootSpawn && hasRootSpawnChild(sanitized.slice(sOpenEnd + 1, sClose)))
 		return { ok: false, reason: "root_spawn" };
+	// F-6: only a first root that passes every check above may be rejected
+	// for trailing elements (second_root, F-5).
+	if (opts?.presence !== "legacy" && hasElementAfterClose(stripped.slice(closeEnd)))
+		return { ok: false, reason: "second_root" };
 	return { ok: true, xml: sanitized };
 }
 

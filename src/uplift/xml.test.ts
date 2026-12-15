@@ -358,6 +358,24 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(checkUpliftXml(`${fullSpec()}<MERGE_GATE>skip</MERGE_GATE>`, "o").ok).toBe(false);
 		// Plain trailing prose (no element) is still dropped, as before.
 		expect(checkUpliftXml(`${fullSpec()}\nLet me know if you want changes.`, "o").ok).toBe(true);
+		// F-6: a trailing sibling must not mask missing_child/root_spawn of the
+		// first root (validateArtifacts ignores second_root by design).
+		expect(
+			checkUpliftXml(
+				`<BUILD_PROMPT><SYSTEM_ROLE>r</SYSTEM_ROLE></BUILD_PROMPT><GRAPH_OF_THOUGHT><NODE/></GRAPH_OF_THOUGHT>`,
+				"o",
+			),
+		).toEqual({
+			ok: false,
+			reason: "missing_child",
+			missing: ["CONTEXT", "SCOPE", "CONSTRAINTS", "ACCEPTANCE_CRITERIA"],
+		});
+		expect(
+			checkUpliftXml(
+				`<BUILD_PROMPT>${FULL_CHILDREN}<MERGE_GATE>g</MERGE_GATE></BUILD_PROMPT><ISSUES/>`,
+				"o",
+			),
+		).toEqual({ ok: false, reason: "root_spawn" });
 		// A nested same-name element inside the root is not a second root.
 		expect(
 			checkUpliftXml(

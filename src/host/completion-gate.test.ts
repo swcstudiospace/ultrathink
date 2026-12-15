@@ -99,6 +99,23 @@ describe("validateArtifacts", () => {
 		expect(verdict.problems[0]).toMatchObject({ code: "missing_child" });
 	});
 
+	test("a staged root missing a required child still fails when GRAPH_OF_THOUGHT/ISSUES are siblings after its close (F-6)", () => {
+		// SPEC without <SCOPE>, with the graph/issue blocks as siblings AFTER
+		// </BUILD_PROMPT> (the staged shape): checkUpliftXml's second_root
+		// must not mask the missing_child verdict validateArtifacts maps to fatal.
+		const inner = plan().replace(/<SCOPE>s<\/SCOPE>/, "");
+		const closeAt = inner.indexOf("</BUILD_PROMPT>");
+		const head = inner.slice(0, closeAt);
+		const graphAt = head.indexOf("<GRAPH_OF_THOUGHT>");
+		const staged = `${head.slice(0, graphAt)}</BUILD_PROMPT>\n${head.slice(graphAt)}`;
+		const verdict = validateArtifacts({ text: staged });
+		expect(verdict.state).toBe("failed_or_cancelled");
+		expect(verdict.problems).toContainEqual(
+			expect.objectContaining({ severity: "fatal", code: "missing_child" }),
+		);
+		expect(verdict.problems.find((p) => p.code === "missing_child")?.detail).toContain("SCOPE");
+	});
+
 	test("an empty plan fails", () => {
 		expect(validateArtifacts({ text: "  \n" }).state).toBe("failed_or_cancelled");
 	});

@@ -1,0 +1,291 @@
+{
+  "briefHash": "6214228e05a5009333da300db01e0942c4d198266ea5828e285420380328ec01",
+  "verdict": {
+    "briefHash": "6214228e05a5009333da300db01e0942c4d198266ea5828e285420380328ec01",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 503,
+    "headSha": "6c928b4a76bf8469f03a0e2dfb5ebdbd96a45e56",
+    "round": 1,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "6c928b4a76bf8469f03a0e2dfb5ebdbd96a45e56",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/host/completion-gate.ts"
+        },
+        "title": "Staged-artifact completion gate deliberately allows a second root while the bare-reply gate rejects it, letting a smuggled sibling document bypass the uplift checks that were just tightened (root_spaw",
+        "body": "Staged-artifact completion gate deliberately allows a second root while the bare-reply gate rejects it, letting a smuggled sibling document bypass the uplift checks that were just tightened (root_spawn, missing_child, second_root). validateArtifacts maps truncated/root_spawn/oversize/missing_child from checkUpliftXml to fatal problems but has no second_root arm (explicit comment), whereas grokbot.validateUplift rejects second_root. checkUpliftXml slices to the FIRST matching root close and reports second_root for any element after it, so in the staged path the first root need only be well-formed; everything after it (e.g. a fake GRAPH_OF_THOUGHT/ISSUES or MERGE_GATE-bearing sibling document) is never scanned for root_spawn/missing_child by this gate.\n\nChain: 1) Attacker-controlled model reply (prompt-injected via the user brief) contains a valid first BUILD_PROMPT root satisfying the legacy five children, closed, followed by a second root/element carrying attacker content (fake plan sections, a root-level MERGE_GATE/SECRETS/SECURITY_REVIEW, or instructions downstream stages parse as the plan). 2) Bare-reply validation (grokbot.validateUplift / checkUpliftXml strict) would reject second_root, but the staged-artifact path in validateArtifacts intentionally adds no second_root fatal because sibling GRAPH_OF_THOUGHT/ISSUES blocks are contractual there. 3) The gate therefore accepts the artifact as complete; downstream consumers that parse the full staged document (not just the first root slice checkUpliftXml returns) read the smuggled sibling as authoritative plan content, bypassing the root_spawn ban and skeleton checks applied to the first root. No single deterministic finding shows this: it requires combining the new first-close slicing/second_root rejection in xml.ts with the explicit exemption in completion-gate.ts.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in-diff: xml.ts checkUpliftXml returns reason second_root via hasElementAfterClose on the tail after first close, grokbot.ts validateUplift maps second_root to ok:false, completion-gate.ts validateArtifacts maps check reasons to fatal problems with an explicit no-second_root comment but no branch\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "8 parts across 20 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797372959205,
+    "signature": "fa974952c72aeca3750470d2247c06c54697eb867429fff112c43d2e13844312"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 2,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 0,
+    "openNits": 0,
+    "minorDeduction": 0,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/host/completion-gate.ts|security|Staged-artifact completion gate deliberately allows a second root while the bare-reply gate rejects it, letting a smuggl"
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-1.json|correctness|Tracked empty tombstone remains: .muse-review-artifacts/shadow-1.json is truncated to the empty blob e69de29b rather tha",
+      "src/host/completion-gate.ts|correctness|Validation logic loses missing_child verdicts for staged artifacts: checkUpliftXml returns second_root before the requir",
+      "src/host/completion-gate.ts|security|In src/host/completion-gate.ts the newly added root_spawn fatal is unreachable for a full plan document: validateArtifac"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-503-6c928b4a76bf",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}
