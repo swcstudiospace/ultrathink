@@ -159,11 +159,11 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 					throw new Error("boom");
 				},
 			});
-		const cases: [string, (cfg: Record<string, never>) => void][] = [
+		const cases: [RegExp | string, (cfg: Record<string, unknown>) => void][] = [
 			["configVersion", (c) => throwing(c, "configVersion")],
 			["legs", (c) => throwing(c, "legs")],
 			["tools", (c) => throwing(c, "tools")],
-			[/legs\.muse$/, (c) => throwing(c.legs as never, "muse")],
+			[/legs\.muse$/, (c) => throwing(c.legs as Record<string, unknown>, "muse")],
 			[
 				/legs\.muse\.transport/,
 				(c) => throwing((c.legs as Record<string, Record<string, unknown>>).muse!, "transport"),
@@ -176,9 +176,9 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 						"snapshotPath",
 					),
 			],
-		] as never[];
-		for (const [keyRe, spoil] of cases as [RegExp | string, (c: never) => void][]) {
-			const cfg = fixtureConfig() as never;
+		];
+		for (const [keyRe, spoil] of cases) {
+			const cfg = fixtureConfig() as Record<string, unknown>;
 			spoil(cfg);
 			let err: unknown;
 			try {
