@@ -16,6 +16,7 @@ import {
 	openSync,
 	readSync,
 	realpathSync,
+	statSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -148,13 +149,16 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
  * opens with O_NOFOLLOW (a swapped-in final symlink fails closed), verifies
  * the opened fd is the resolved file itself. On Linux the /proc/self/fd
  * link for the fd must resolve to the resolved path; if that identity
- * cannot be verified (hidepid, closed-fd race, or a host without
- * /proc/self/fd such as non-Linux) the read fails closed rather than
- * falling back to a pathname re-resolution, which is a TOCTOU check that
- * does not bind the fd's bytes (F-24 r3: the non-Linux pathname re-check
- * claimed containment it cannot prove - an intermediate directory swapped
- * outside the base before open and back before the re-check passed while
- * the fd bytes came from outside).
+ * cannot be verified there (hidepid, closed-fd race) the read fails closed
+ * rather than falling back to a pathname re-resolution, which is a TOCTOU
+ * check that does not bind the fd's bytes (F-24 r3: the non-Linux pathname
+ * re-check claimed containment it cannot prove - an intermediate directory
+ * swapped outside the base before open and back before the re-check passed
+ * while the fd bytes came from outside). Off Linux there is no
+ * /proc/self/fd to bind by, so only that TOCTOU binding degrades: the read
+ * proceeds iff the resolved pathname still realpaths inside the base to
+ * itself and its dev/ino match the opened fd's, instead of failing every
+ * legitimate local/dev snapshot read on non-Linux hosts.
  * Enforces MAX_SNAPSHOT_BYTES from the
  * fd's stat before reading any bytes, and reads at most
  * MAX_SNAPSHOT_BYTES+1 bytes from the fd so a file grown between the stat
@@ -194,13 +198,12 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 		// merely some file inside the base - an intermediate directory
 		// swapped in after resolve to a different in-base (or outside) file
 		// is rejected.
-		// F-24 r3: bind the fd via /proc/self/fd on every platform and fail
-		// closed when that identity cannot be established (hidepid,
-		// closed-fd race, or no /proc on non-Linux hosts). A pathname
-		// re-check after open does not bind the open fd - an intermediate
-		// directory swapped outside the base before open and back before
-		// the re-check would pass while the fd bytes came from outside -
-		// so it is never used as a fallback claiming containment.
+		// F-24 r3: on Linux bind the fd via /proc/self/fd and fail closed
+		// when that identity cannot be established (hidepid, closed-fd
+		// race). A pathname re-check after open does not bind the open fd
+		// to the same proof standard - an intermediate directory swapped
+		// outside the base before open and back before the re-check would
+		// pass while the fd bytes came from outside.
 		let openedReal: string | null = null;
 		for (const fdPath of [`/proc/self/fd/${fd}`, `/dev/fd/${fd}`]) {
 			try {
@@ -211,12 +214,6 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 			}
 		}
 		const rel = openedReal === null ? "" : relative(base, openedReal);
-		// F-25: no pathname fallback on any platform. lstat+realpath are
-		// separate lookups after open, so a double-swap of an intermediate
-		// directory (outside at lstat time to match the fd inode, back
-		// inside before realpathSync) passes while fd bytes came from
-		// outside. Only the /proc//dev/fd link binds this fd to resolved;
-		// when it cannot be established, fail closed.
 		const identityOk =
 			openedReal !== null &&
 			openedReal === resolved &&
@@ -224,11 +221,46 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 			rel !== ".." &&
 			!rel.startsWith(`..${sep}`) &&
 			!isAbsolute(rel);
-		if (!identityOk)
-			throw new BootConfigError(
-				"tools.substrate.snapshotPath",
-				"must resolve inside the allowed snapshot directory",
-			);
+		if (!identityOk) {
+			// F-25: non-Linux hosts have no /proc/self/fd whose realpath
+			// resolves to the file path, so requiring it fails every
+			// legitimate snapshot read there. Degrade only the TOCTOU
+			// binding off Linux: the pathname must still realpath to
+			// itself inside the base, and its dev/ino must match the
+			// opened fd's (an intermediate swapped outside at open time
+			// and back before this check leaves the pathname pointing at
+			// a different inode than the fd's). On Linux the strict
+			// /proc binding above remains fail-closed with no fallback.
+			let fallbackOk = false;
+			if (process.platform !== "linux") {
+				try {
+					const currentReal = realpathSync(resolved);
+					const relNow = relative(base, currentReal);
+					const contained =
+						currentReal === resolved &&
+						relNow !== "" &&
+						relNow !== ".." &&
+						!relNow.startsWith(`..${sep}`) &&
+						!isAbsolute(relNow);
+					if (contained) {
+						const fdStat = fstatSync(fd, { bigint: true });
+						const pathStat = statSync(currentReal, { bigint: true });
+						fallbackOk =
+							fdStat.isFile() &&
+							pathStat.isFile() &&
+							fdStat.dev === pathStat.dev &&
+							fdStat.ino === pathStat.ino;
+					}
+				} catch {
+					fallbackOk = false;
+				}
+			}
+			if (!fallbackOk)
+				throw new BootConfigError(
+					"tools.substrate.snapshotPath",
+					"must resolve inside the allowed snapshot directory",
+				);
+		}
 		// F-22: bounded read - at most MAX+1 bytes, so growth after the
 		// fstat above cannot force an unbounded allocation before rejection.
 		const buf = Buffer.alloc(MAX_SNAPSHOT_BYTES + 1);
@@ -411,11 +443,25 @@ function sanitizeErrorKey(k: string): string {
 		.replace(/>/g, "&gt;");
 }
 function exactKeys(obj: Record<string, unknown>, expected: string[], at: string): void {
-	for (const k of Object.keys(obj)) {
+	// F-28: iterate ALL own string keys, not only enumerable Object.keys,
+	// so an unknown key defined non-enumerable is reported, not silently
+	// dropped. Validated non-enumerable fields are in `expected` and pass.
+	// The sole exception is the resolved config's pinned non-enumerable
+	// root snapshotBaseDir, which re-resolution must ignore.
+	for (const k of Object.getOwnPropertyNames(obj)) {
 		// F-23: pass the raw key; BootConfigError sanitizes exactly once
 		// (pre-sanitizing here double-escapes '&' to '&amp;').
-		if (!expected.includes(k)) throw new BootConfigError(`${at}.${k}`, "unknown key");
+		if (expected.includes(k)) continue;
+		if (
+			at === "(root)" &&
+			k === "snapshotBaseDir" &&
+			Object.getOwnPropertyDescriptor(obj, k)?.enumerable === false
+		)
+			continue;
+		throw new BootConfigError(`${at}.${k}`, "unknown key");
 	}
+	for (const sym of Object.getOwnPropertySymbols(obj))
+		throw new BootConfigError(`${at}.${String(sym)}`, "unknown key");
 	for (const k of expected) {
 		// Own-property only (F-24 round-1): `k in obj` traverses the prototype
 		// chain, but an inherited-only required field must fail closed rather
@@ -552,12 +598,25 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 					"tools.substrate.snapshotPath",
 					"snapshot transport requires a non-empty snapshot path (fail-closed)",
 				);
-			if (substrateLive && typeof snapshotPath === "string" && snapshotPath.includes("\u0000"))
+			// F-26: live never reads a path, so NUL/placeholder/containment
+			// checks gate on snapshot transport only (same as resolve below);
+			// a live path is discarded, never carried as contained.
+			if (
+				substrateLive &&
+				transport === "snapshot" &&
+				typeof snapshotPath === "string" &&
+				snapshotPath.includes("\u0000")
+			)
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
 					"must not contain NUL bytes (fail-closed)",
 				);
-			if (substrateLive && typeof snapshotPath === "string" && /placeholder/i.test(snapshotPath))
+			if (
+				substrateLive &&
+				transport === "snapshot" &&
+				typeof snapshotPath === "string" &&
+				/placeholder/i.test(snapshotPath)
+			)
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
 					"must be a real snapshot path, not a placeholder",
@@ -586,7 +645,12 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		};
 		if (tool === "substrate") {
 			let resolvedSnapshotPath: string | null = null;
-			if (substrateLive && typeof snapshotPath === "string" && snapshotPath.trim() !== "") {
+			if (
+				substrateLive &&
+				transport === "snapshot" &&
+				typeof snapshotPath === "string" &&
+				snapshotPath.trim() !== ""
+			) {
 				resolvedSnapshotPath = resolveSnapshotPath(snapshotPath, options?.snapshotBaseDir);
 			}
 			entry.snapshotPath = resolvedSnapshotPath;

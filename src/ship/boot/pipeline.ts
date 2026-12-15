@@ -344,8 +344,16 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			"pipeline input must be an object (fail-closed)",
 			[],
 		);
-	const now = input.now ?? Date.now;
 	const stages: BootStageRecord[] = [];
+	// F-27: cache now exactly once before any use; a throwing getter fails
+	// closed as BootStageError with stages, never a raw escape.
+	let nowRaw: unknown;
+	try {
+		nowRaw = input.now;
+	} catch {
+		throw new BootStageError("resolve-config", "now is not readable (fail-closed)", []);
+	}
+	const now = (nowRaw ?? Date.now) as () => number;
 	// F-25-r4: cache the untrusted leg exactly once before any use.
 	let legRaw: unknown;
 	try {
@@ -353,22 +361,42 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	} catch {
 		throw new BootStageError("resolve-config", "leg is not a configured leg (fail-closed)", []);
 	}
-	// F-26-r4: cache snapshotBaseDir once; a base pinned on an already-
-	// resolved config wins so resolve and read share one containment root.
+	// F-27: cache config exactly once and use that one object for both the
+	// pinned-base probe and resolveBootConfig, so a getter cannot bind
+	// containment to a first-read base different from the resolved config.
+	let cachedConfig: unknown;
+	try {
+		cachedConfig = input.config;
+	} catch {
+		throw new BootStageError("resolve-config", "config is not readable (fail-closed)", []);
+	}
+	// F-26-r4: a base pinned on an already-resolved config wins so resolve
+	// and read share one containment root.
 	let pinnedBase: string | undefined;
 	try {
-		const c: unknown = input.config;
-		if (c !== null && typeof c === "object") {
-			const p: unknown = (c as { snapshotBaseDir?: unknown }).snapshotBaseDir;
+		if (cachedConfig !== null && typeof cachedConfig === "object") {
+			const p: unknown = (cachedConfig as { snapshotBaseDir?: unknown }).snapshotBaseDir;
 			if (typeof p === "string") pinnedBase = p;
 		}
 	} catch {
 		pinnedBase = undefined;
 	}
-	const cachedSnapshotBaseDir: string | undefined = pinnedBase ?? input.snapshotBaseDir;
+	let inputSnapshotBaseDir: unknown;
+	try {
+		inputSnapshotBaseDir = input.snapshotBaseDir;
+	} catch {
+		throw new BootStageError(
+			"resolve-config",
+			"snapshotBaseDir is not readable (fail-closed)",
+			[],
+		);
+	}
+	const cachedSnapshotBaseDir: string | undefined =
+		pinnedBase ??
+		(typeof inputSnapshotBaseDir === "string" ? inputSnapshotBaseDir : undefined);
 
 	// Stage 1: resolve config (fail-closed; resolveBootConfig throws naming the key).
-	const config: BootConfig = resolveBootConfig(input.config, {
+	const config: BootConfig = resolveBootConfig(cachedConfig, {
 		snapshotBaseDir: cachedSnapshotBaseDir,
 	});
 	const effectiveSnapshotBaseDir: string | undefined =
