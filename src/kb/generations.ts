@@ -1979,76 +1979,76 @@ export async function applyGeneration(
 		// must clean up scratch on any throw, not only leak via outer finally.
 		let escalate: string | null = null;
 		try {
-		const indexedEarly = db
-			.query<{ path: string }, []>("SELECT path FROM kb_files")
-			.all()
-			.map((row) => row.path);
-		const gitlinkEarly = new Set<string>();
-		for (const sha of [opts.headSha, opts.baseSha]) {
-			try {
-				for (const record of gitOut(root, ["ls-tree", "-r", "-z", sha]).split("\0")) {
-					if (record === "") continue;
-					const tab = record.indexOf("\t");
-					if (tab >= 0 && record.slice(0, tab).split(" ")[0] === "160000")
-						gitlinkEarly.add(record.slice(tab + 1));
+			const indexedEarly = db
+				.query<{ path: string }, []>("SELECT path FROM kb_files")
+				.all()
+				.map((row) => row.path);
+			const gitlinkEarly = new Set<string>();
+			for (const sha of [opts.headSha, opts.baseSha]) {
+				try {
+					for (const record of gitOut(root, ["ls-tree", "-r", "-z", sha]).split("\0")) {
+						if (record === "") continue;
+						const tab = record.indexOf("\t");
+						if (tab >= 0 && record.slice(0, tab).split(" ")[0] === "160000")
+							gitlinkEarly.add(record.slice(tab + 1));
+					}
+				} catch {
+					// Incremental path re-derives gitlinks and fails closed there.
 				}
-			} catch {
-				// Incremental path re-derives gitlinks and fails closed there.
 			}
-		}
-		// Count the fully expanded set (mirroring the incremental expansion
-		// below): HEAD-walked files under a changed gitlink (new/bumped
-		// submodule) and every symlink resolving to a changed target count,
-		// not only previously-indexed paths under the prefix.
-		const effectiveEarlyPaths = new Set<string>(
-			changedSet.map((e) => e.path).filter((p) => !gitlinkEarly.has(p)),
-		);
-		// F-21/F-22: any failure expanding the early changed set (git
-		// GenerationError or transient fs error) propagates instead of
-		// degrading the oversize gate and undercounting symlink dependents.
-		const earlyPin = makeHeadPin(root, opts.headSha);
-		const earlyWalked = walkRepoSource(root, Number.POSITIVE_INFINITY)
-			.filter((f) => earlyPin.paths.has(f.path))
-			.map((f) => f.path);
-		for (const entry of changedSet) {
-			if (gitlinkEarly.has(entry.path)) {
-				if (entry.status !== "D")
-					for (const w of earlyWalked.filter((p) => p.startsWith(`${entry.path}/`)))
-						effectiveEarlyPaths.add(w);
-				for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.path}/`)))
+			// Count the fully expanded set (mirroring the incremental expansion
+			// below): HEAD-walked files under a changed gitlink (new/bumped
+			// submodule) and every symlink resolving to a changed target count,
+			// not only previously-indexed paths under the prefix.
+			const effectiveEarlyPaths = new Set<string>(
+				changedSet.map((e) => e.path).filter((p) => !gitlinkEarly.has(p)),
+			);
+			// F-21/F-22: any failure expanding the early changed set (git
+			// GenerationError or transient fs error) propagates instead of
+			// degrading the oversize gate and undercounting symlink dependents.
+			const earlyPin = makeHeadPin(root, opts.headSha);
+			const earlyWalked = walkRepoSource(root, Number.POSITIVE_INFINITY)
+				.filter((f) => earlyPin.paths.has(f.path))
+				.map((f) => f.path);
+			for (const entry of changedSet) {
+				if (gitlinkEarly.has(entry.path)) {
+					if (entry.status !== "D")
+						for (const w of earlyWalked.filter((p) => p.startsWith(`${entry.path}/`)))
+							effectiveEarlyPaths.add(w);
+					for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.path}/`)))
+						effectiveEarlyPaths.add(p);
+				}
+				if (entry.status === "R" && entry.oldPath !== undefined && gitlinkEarly.has(entry.oldPath))
+					for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.oldPath as string}/`)))
+						effectiveEarlyPaths.add(p);
+			}
+			// F-19: reconcile gitlink population vs inventory/walk even when the
+			// gitlink itself is not in the changed set (init/deinit toggle at
+			// the same recorded commit), so the oversize count sees it too.
+			for (const gp of gitlinkEarly) {
+				for (const w of earlyWalked.filter(
+					(p) => p.startsWith(`${gp}/`) && !indexedEarly.includes(p),
+				))
+					effectiveEarlyPaths.add(w);
+				for (const p of indexedEarly.filter(
+					(x) => x.startsWith(`${gp}/`) && !earlyWalked.includes(x),
+				))
 					effectiveEarlyPaths.add(p);
 			}
-			if (entry.status === "R" && entry.oldPath !== undefined && gitlinkEarly.has(entry.oldPath))
-				for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.oldPath as string}/`)))
-					effectiveEarlyPaths.add(p);
-		}
-		// F-19: reconcile gitlink population vs inventory/walk even when the
-		// gitlink itself is not in the changed set (init/deinit toggle at
-		// the same recorded commit), so the oversize count sees it too.
-		for (const gp of gitlinkEarly) {
-			for (const w of earlyWalked.filter(
-				(p) => p.startsWith(`${gp}/`) && !indexedEarly.includes(p),
-			))
-				effectiveEarlyPaths.add(w);
-			for (const p of indexedEarly.filter(
-				(x) => x.startsWith(`${gp}/`) && !earlyWalked.includes(x),
-			))
-				effectiveEarlyPaths.add(p);
-		}
-		const earlyTargets = new Set<string>(effectiveEarlyPaths);
-		for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
-		for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
-			if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
-				effectiveEarlyPaths.add(link);
-		const effectiveChangedCount = effectiveEarlyPaths.size;
-		escalate =
-			filesBefore === 0
-				? changedSet.length === 0
-					? null
-					: "current generation has no indexed files"
-				: effectiveChangedCount > oversizeFraction * filesBefore
-					? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
-					: null;
+			const earlyTargets = new Set<string>(effectiveEarlyPaths);
+			for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
+			for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
+				if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
+					effectiveEarlyPaths.add(link);
+			const effectiveChangedCount = effectiveEarlyPaths.size;
+			escalate =
+				filesBefore === 0
+					? changedSet.length === 0
+						? null
+						: "current generation has no indexed files"
+					: effectiveChangedCount > oversizeFraction * filesBefore
+						? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
+						: null;
 		} catch (error) {
 			try {
 				db.close();
@@ -2258,9 +2258,7 @@ export async function applyGeneration(
 					(x) => x.startsWith(`${gp}/`) && !indexedPaths.includes(x),
 				))
 					addEffective({ path: w, status: "M" });
-				for (const p of indexedPaths.filter(
-					(x) => x.startsWith(`${gp}/`) && !walkedPaths.has(x),
-				))
+				for (const p of indexedPaths.filter((x) => x.startsWith(`${gp}/`) && !walkedPaths.has(x)))
 					addEffective({ path: p, status: "D" });
 			}
 			// Expand final-component symlinks: walkRepoSource indexes a link

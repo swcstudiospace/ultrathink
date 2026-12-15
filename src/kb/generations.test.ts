@@ -1295,7 +1295,16 @@ PRAGMA user_version = 1;
 		const dir = kbDir();
 		await bootstrap(root, dir);
 		expect(fileRows(bundlePath(dir), "vendor/sub/src/sub.ts").kbFile).toBeNull();
-		git(root, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q", "vendor/sub");
+		git(
+			root,
+			"-c",
+			"protocol.file.allow=always",
+			"submodule",
+			"update",
+			"--init",
+			"-q",
+			"vendor/sub",
+		);
 		writeFiles(root, { "src/app.ts": APP_V2 });
 		const head = commitAll(root, "unrelated app change");
 		const manifest = await applyGeneration(
