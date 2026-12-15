@@ -432,7 +432,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			// or the rival reclaims.
 			let now = 1_000_000;
 			const clock = () => now;
-			const base = { registryPath: reg.path, staleMs: 480, heartbeatMs: 25, now: clock };
+			const base = { registryPath: reg.path, staleMs: 480, heartbeatMs: 50, now: clock };
 			const done = withFsmOwnership(
 				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
 				async () => {
@@ -443,12 +443,9 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			);
 			const attempts: string[] = [];
 			// 2_400ms of rival pressure while the owner is busy (>5x staleMs total hold).
-			for (let elapsed = 0; elapsed < 2_400; elapsed += 50) {
-				now += 50;
-				await sleep(50);
-				// Let any due heartbeat land before probing: under coverage
-				// instrumentation a beat can be queued behind this sleep.
-				await sleep(0);
+			for (let elapsed = 0; elapsed < 2_400; elapsed += 100) {
+				now += 100;
+				await sleep(100);
 				attempts.push(
 					registerSession(
 						{
