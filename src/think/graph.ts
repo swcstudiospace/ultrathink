@@ -569,7 +569,10 @@ export function sanitizeInstalledText(text: string): string {
 		// are one steering sentence judged together, never two fragments
 		// that each pass alone.
 		.split(
-			/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)(?!\s*[a-z])|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
+			// Round 3: like selectorCandidateText, never split after a 1-3 digit "N."
+			// ordinal marker -- the split reinserts a newline between the marker and
+			// its step text, mangling the installed rationale numbering.
+			/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)(?!\s*[a-z])|(?<=[.!?])(?<!\d{1,3}[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
 		)
 		// F-27: judge only a normalised copy (in the filter below); emitted text
 		// keeps its original marks and Cyrillic/Greek letters. Stripping \p{M}

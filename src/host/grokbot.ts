@@ -595,7 +595,7 @@ export function validateBranchSelection(
 							// F-31: legacy unstamped payloads fail closed -- never
 							// recount raw index-less <candidate> markup (attacker-
 							// influenceable, section boundaries trickable by nested
-							// </candidates> in conclusion text).
+							// </candidates> in a conclusion text).
 							return parsed;
 						})();
 	const presented = presentedIndices.length;

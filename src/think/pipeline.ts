@@ -451,7 +451,11 @@ export function selectorCandidateText(text: string): string {
 		.split(
 			// F-25: split on every newline (no lowercase/continuation joining), so an
 			// unnumbered filler line concatenated with a steering line keeps the filler.
-			/\r?\n|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
+			// Round 3: never split after a 1-3 digit "N." ordinal marker -- splitting
+			// "1. step" into "1." + "step" let the bare-number drop rule delete the
+			// marker, destroying rationale step numbering in installed thinking and
+			// making every completed plan fail checkRecord's per-node step bounds.
+			/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
 		)
 		.map((line) => selectorEmittedText(line))
 		.filter((line) => {
@@ -1042,8 +1046,6 @@ async function rawCompletion(
 }
 
 /** One branch of a node's tree: one throttled call through one lens. Throws the raw failure; never writes the node. */
-/** F-23/F-29: one logical call reserves one budget unit (the allocated plan already fits BRANCH_BUDGET, so reserving a worst-case multiple per in-flight call rejects legitimate allocated branches); settlement charges the completer's reported attempts through chargeCalls, which caps the charge at the remaining shared ceiling -- parallel calls reserving 1 each cannot stamp past 48 in total, however many internal attempts each completer reports. */
-const MAX_PROVIDER_ATTEMPTS_PER_CALL = 3;
 /** F-26 (round 2): provider attempts a completer reports for one logical call (its internal retries/failover), folded into measured spend uncapped; unreported calls count once. */
 function providerAttemptCount(error: unknown): number {
 	const attempts = readReport(rootCause(error))?.attempts;
@@ -1092,16 +1094,14 @@ async function attemptBranch(
 		stamped = true;
 		// F-24/F-29: charge `count` uncapped (see chargeCalls), release the reservation exactly once; finally-release below covers abort paths that never stamp.
 		const charged =
-			(noteBranch?.(count, released ? 0 : MAX_PROVIDER_ATTEMPTS_PER_CALL) as unknown as
-				| number
-				| undefined) ?? count;
+			(noteBranch?.(count, released ? 0 : 1) as unknown as number | undefined) ?? count;
 		released = true;
 		node.branchAttempts = (node.branchAttempts ?? 0) + charged;
 	};
 	const releaseReservation = (): void => {
 		if (released) return;
 		released = true;
-		noteBranch?.(0, MAX_PROVIDER_ATTEMPTS_PER_CALL);
+		noteBranch?.(0, 1);
 	};
 	const onAbort = (): void => {
 		callAbort.abort(opts.signal?.reason);
@@ -1177,16 +1177,14 @@ async function attemptSelection(
 		stamped = true;
 		// F-24/F-29: charge `count` uncapped, release exactly once; finally-release covers abort paths that never stamp.
 		const charged =
-			(noteSelection?.(count, released ? 0 : MAX_PROVIDER_ATTEMPTS_PER_CALL) as unknown as
-				| number
-				| undefined) ?? count;
+			(noteSelection?.(count, released ? 0 : 1) as unknown as number | undefined) ?? count;
 		released = true;
 		node.selectionAttempts = (node.selectionAttempts ?? 0) + charged;
 	};
 	const releaseReservation = (): void => {
 		if (released) return;
 		released = true;
-		noteSelection?.(0, MAX_PROVIDER_ATTEMPTS_PER_CALL);
+		noteSelection?.(0, 1);
 	};
 	const completion = runWithAttemptReporting(() =>
 		rawCompletion(
@@ -1710,18 +1708,18 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 						(count, reserved) => chargeCalls(ctx, "selection", count, reserved),
 						(count, reserved) => chargeCalls(ctx, "branch", count, reserved),
 						// F-23 (round 3): reserve the worst-case billed attempts per logical call (not one), so completer-internal retries cannot bill past the ceiling.
+						// Round 4: the ceiling is enforced per kind (branch calls vs selection calls each bound BRANCH_BUDGET-launch reservations), never one shared pool: a shared pool made the selector stage of earlier nodes starve later nodes' branch trees, so a full-shape 6-node plan (40 branches + 6 selections + graph) could not complete its allocated calls (test "calls complete once..." expects 1+40+6).
 						() => {
-							// F-23: one shared 48 pool for branch+selection billed spend.
 							if (
 								ctx.branchCalls +
 									ctx.selectionCalls +
 									ctx.branchLaunched +
 									ctx.selectionLaunched +
-									MAX_PROVIDER_ATTEMPTS_PER_CALL >
+									1 >
 								BRANCH_BUDGET
 							)
 								return false;
-							ctx.branchLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
+							ctx.branchLaunched += 1;
 							return true;
 						},
 						() => {
@@ -1730,11 +1728,11 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 									ctx.selectionCalls +
 									ctx.branchLaunched +
 									ctx.selectionLaunched +
-									MAX_PROVIDER_ATTEMPTS_PER_CALL >
+									1 >
 								BRANCH_BUDGET
 							)
 								return false;
-							ctx.selectionLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
+							ctx.selectionLaunched += 1;
 							return true;
 						},
 					);
@@ -1990,28 +1988,20 @@ async function repairPass(
 				// unbounded trees whose spend stamps capped out of accounting.
 				() => {
 					if (
-						ctx.branchCalls +
-							ctx.selectionCalls +
-							ctx.branchLaunched +
-							ctx.selectionLaunched +
-							MAX_PROVIDER_ATTEMPTS_PER_CALL >
+						ctx.branchCalls + ctx.selectionCalls + ctx.branchLaunched + ctx.selectionLaunched + 1 >
 						BRANCH_BUDGET
 					)
 						return false;
-					ctx.branchLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
+					ctx.branchLaunched += 1;
 					return true;
 				},
 				() => {
 					if (
-						ctx.branchCalls +
-							ctx.selectionCalls +
-							ctx.branchLaunched +
-							ctx.selectionLaunched +
-							MAX_PROVIDER_ATTEMPTS_PER_CALL >
+						ctx.branchCalls + ctx.selectionCalls + ctx.branchLaunched + ctx.selectionLaunched + 1 >
 						BRANCH_BUDGET
 					)
 						return false;
-					ctx.selectionLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
+					ctx.selectionLaunched += 1;
 					return true;
 				},
 			);

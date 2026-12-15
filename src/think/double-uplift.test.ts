@@ -67,7 +67,9 @@ describe("promptAccounting", (): void => {
 		nodes[0] = null;
 		(nodes[1] as { kind: string }).kind = "bogus-kind";
 		expect(() => promptAccounting(nodes as never)).not.toThrow();
-		expect(promptAccounting(nodes as never)).toContain("2 node trees");
+		// F-32 (later than this test): the null entry is dropped from the safe
+		// count, so the line reports the one surviving node tree, not two.
+		expect(promptAccounting(nodes as never)).toContain("1 node trees");
 	});
 
 	test("F-25: non-numeric forged attempts/allocation fall back instead of string/NaN accounting", (): void => {
