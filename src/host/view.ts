@@ -330,7 +330,11 @@ function validatedRecordedAccounting(
 		let branches = 0;
 		let selections = 0;
 		for (const n of rawNodes) {
-			if (!isRecord(n) || !isNonNegativeInt(n.branchAttempts) || !isNonNegativeInt(n.selectionAttempts))
+			if (
+				!isRecord(n) ||
+				!isNonNegativeInt(n.branchAttempts) ||
+				!isNonNegativeInt(n.selectionAttempts)
+			)
 				return undefined;
 			branches += n.branchAttempts;
 			selections += n.selectionAttempts;
@@ -338,7 +342,9 @@ function validatedRecordedAccounting(
 		return { branches, selections };
 	})();
 	const stampExact = (branches: number, selections: number): boolean =>
-		stampSums !== undefined && stampSums.branches === branches && stampSums.selections === selections;
+		stampSums !== undefined &&
+		stampSums.branches === branches &&
+		stampSums.selections === selections;
 	const legacy = ACCOUNTING_LEGACY_RE.exec(value);
 	if (legacy) {
 		const nodeCount = Number(legacy[1]);

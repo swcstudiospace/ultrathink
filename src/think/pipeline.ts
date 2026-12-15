@@ -414,8 +414,7 @@ const CONFUSABLES: Record<string, string> = {
 	"\u03b1": "a",
 };
 /** F-24: characters that fragment a keyword visually (combining marks, format/VS/tatweel) -- stripped from judged AND emitted text alike, so the selector sees exactly the text that was judged, never the fragmented original. */
-const SELECTOR_FRAGMENT_RE =
-	/(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu;
+const SELECTOR_FRAGMENT_RE = /(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu;
 function selectorEmittedText(segment: string): string {
 	return segment.normalize("NFKD").replace(SELECTOR_FRAGMENT_RE, "");
 }
@@ -822,7 +821,7 @@ async function attemptSelection(
 		// F-24: if the abort watcher wins the race below, this losing promise
 		// keeps running; attach a handler now so its later rejection (e.g. a
 		// provider error after abort) never surfaces as unhandled.
-		void completion.then(undefined, () => {});
+		void completion.then(undefined, () => undefined);
 		if (opts.signal && typeof opts.signal.addEventListener === "function") {
 			const watcher = Promise.withResolvers<never>();
 			const onAbort = () => {

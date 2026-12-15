@@ -336,10 +336,7 @@ function computeShapeFlags(
 		// evidence flags below instead of throwing.
 		const hasConclusion =
 			typeof node.conclusion === "string" ? node.conclusion.trim() !== "" : node.conclusion != null;
-		if (
-			node.allocatedBranches !== undefined &&
-			(hasConclusion || node.totEvidence)
-		) {
+		if (node.allocatedBranches !== undefined && (hasConclusion || node.totEvidence)) {
 			const evidence = node.totEvidence;
 			// F-31: a selector-fallback node carries full branch evidence and a
 			// selected branch; only the verdict is synthetic. Flagging it
