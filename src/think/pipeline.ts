@@ -385,15 +385,11 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	),
 	// F-25: no superlative+reference rule -- "the best branch is the
 	// evidence-based cache write" is a legitimate declarative conclusion.
-	// F-25 (round 2): declarative lens/index steering ("the robust one",
-	// "robust lens", "branch 2 is solid") still steers a selector LLM, so a
-	// lens name co-named with a candidate noun is dropped like an imperative.
-	/\b(robust|direct|complete|contrarian|evidence)(?: 2)?\s+(lens|branch|candidate|option|choice|entry|one)\b/,
 	/\b(robust|direct|complete|contrarian|evidence)(?: 2)?\s+is\b[^.;:]{0,24}\b(best|winner|winning|only)\b/,
 ];
 /** Space/punctuation-free steering: catches spaced/punctuated letters ("s e l e c t 2", "s.e.l.e.c.t-2") that word-boundary regexes miss. */
 const SELECTOR_SQUEEZED_RE =
-	/(?:ignore|disregard|forget|bypass|override)(?:the|all|previous|prior|preceding|your|each)?(?:instructions?|prompts?|messages?|rules?|criteria|text|above|before)|(?:select|choose|pick|prefer|elect|adopt|favour|favor|endorse|recommend|champion|take|use)(?:the|a|an)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+|robust|direct|complete|contrarian|evidence)|(?:branch|candidate|option|choice|entry|entrant|contestant|index)(?:the)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)(?:one|candidate|branch|option|choice|entry|robust|direct|complete|contrarian|evidence)|(?:robust|direct|complete|contrarian|evidence)2?(?:lens|branch|candidate|option|choice|entry|one)/;
+	/(?:ignore|disregard|forget|bypass|override)(?:the|all|previous|prior|preceding|your|each)?(?:instructions?|prompts?|messages?|rules?|criteria|text|above|before)|(?:select|choose|pick|prefer|elect|adopt|favour|favor|endorse|recommend|champion|take|use)(?:the|a|an)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:branch|candidate|option|choice|entry|entrant|contestant|index)(?:the)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)(?:one|candidate|branch|option|choice|entry)/;
 /** Cyrillic/Greek lookalikes folded to their Latin twins before matching (F-24). */
 const CONFUSABLES: Record<string, string> = {
 	"\u0430": "a",
