@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { type LockOptions, withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import { HOOK_LOCK } from "../claude/state.ts";
 import { MAX_ATTEMPTS, MAX_SHIP_HISTORY } from "./types.ts";
-import type { ShipAttempt, ShipState } from "./types.ts";
+import type { PrRef, ShipAttempt, ShipState } from "./types.ts";
 
 function readRecord(statePath: string): Record<string, unknown> | undefined {
 	try {
@@ -128,4 +128,159 @@ export function appendAttempts(
 		},
 		lock,
 	);
+}
+
+/** A ship is finished when nothing more will happen to its PR: it merged (phase or stamp) or the ship blocked. */
+function isFinished(ship: Partial<ShipState>): boolean {
+	return ship.phase === "merged" || ship.phase === "blocked" || typeof ship.mergedAt === "number";
+}
+
+type BindShipOutcome = "bound" | "updated" | "refused" | "unavailable";
+
+export interface BindShipResult {
+	outcome: BindShipOutcome;
+	/** The ship now recorded, for the `bound` and `updated` outcomes. */
+	ship?: ShipState;
+	/** The PR the bind archived out of the live slot, when the session had one. */
+	archivedPr?: PrRef;
+	/** The archived PR, when it was still in flight and `replace` displaced it. */
+	displaced?: PrRef;
+	/** Why a bind was refused, naming the in-flight PR. */
+	reason?: string;
+}
+
+/**
+ * Records the session↔PR binding in the ship section, in one locked cycle: the refusal decision and the write are
+ * the same cycle, so no second writer can slip a different PR in between (the `updateShip` rule — a writer that
+ * needs the old ship never composes two public writers). A session ships one PR at a time: a different in-flight
+ * PR refuses the bind unless `replace` archives it first; a finished PR is archived (the `archiveShip`
+ * construction, inline) and the new ship starts clean — no merge stamp, block, assessment or wait state carries
+ * over from the old PR. Re-binding the same PR refreshes its ref in place and keeps its rounds and attempts.
+ * Never throws.
+ */
+export function bindShip(
+	statePath: string,
+	pr: PrRef,
+	opts: { replace?: boolean } = {},
+	now: number = Date.now(),
+	lock: LockOptions = HOOK_LOCK,
+): BindShipResult {
+	const result = withFileLock(
+		statePath,
+		(): BindShipResult => {
+			const record = readRecord(statePath);
+			if (!record) return { outcome: "unavailable" };
+			const prior = priorShip(record);
+			const priorPr = prior.pr;
+			const samePr =
+				priorPr !== undefined &&
+				priorPr.number === pr.number &&
+				(priorPr.repo === undefined || pr.repo === undefined || priorPr.repo === pr.repo);
+			if (priorPr && samePr) {
+				const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
+				return writeRecord(statePath, { ...record, ship })
+					? { outcome: "updated", ship }
+					: { outcome: "unavailable" };
+			}
+			if (priorPr && !isFinished(prior) && !opts.replace) {
+				return {
+					outcome: "refused",
+					reason: `session already bound to PR #${priorPr.number}${priorPr.repo ? ` in ${priorPr.repo}` : ""}, still in flight`,
+				};
+			}
+			const priorHistory = Array.isArray(prior.history) ? prior.history : [];
+			let history = priorHistory;
+			let displaced: PrRef | undefined;
+			if (priorPr) {
+				const finished = { ...(prior as ShipState) };
+				delete finished.history;
+				history = [...priorHistory, finished].slice(-MAX_SHIP_HISTORY);
+				if (!isFinished(prior)) displaced = priorPr;
+			}
+			const ship: ShipState = {
+				phase: "pr-open",
+				rounds: [],
+				pr,
+				...(history.length > 0 ? { history } : {}),
+				updatedAt: now,
+			};
+			return writeRecord(statePath, { ...record, ship })
+				? {
+						outcome: "bound",
+						ship,
+						...(priorPr ? { archivedPr: priorPr } : {}),
+						...(displaced ? { displaced } : {}),
+					}
+				: { outcome: "unavailable" };
+		},
+		{ log: logUnlockedWrite, ...lock },
+	);
+	return result ?? { outcome: "unavailable" };
+}
+
+type MarkShipMergedOutcome = "merged" | "already-merged" | "unbound" | "unavailable";
+
+export interface MarkShipMergedResult {
+	outcome: MarkShipMergedOutcome;
+	/** The recorded merge time, for the `merged` and `already-merged` outcomes. */
+	mergedAt?: number;
+	/** The ship now recorded, for the `merged` outcome. */
+	ship?: ShipState;
+}
+
+/**
+ * Records the bound PR's merge, in the same locked cycle that checks the preconditions: no bound PR is
+ * `unbound`, and an existing merge stamp makes the call idempotent (`already-merged`, no write). The merge is
+ * appended to the attempts log against the PR's head SHA — the merge commit itself rides in the attempt detail,
+ * it is not a head SHA — and the block and wait state that only an open PR can hold is cleared. Never throws.
+ */
+export function markShipMerged(
+	statePath: string,
+	opts: { mergedAt?: number; mergeSha?: string } = {},
+	now: number = Date.now(),
+	lock: LockOptions = HOOK_LOCK,
+): MarkShipMergedResult {
+	const result = withFileLock(
+		statePath,
+		(): MarkShipMergedResult => {
+			const record = readRecord(statePath);
+			if (!record) return { outcome: "unavailable" };
+			const prior = priorShip(record);
+			const pr = prior.pr;
+			if (!pr) return { outcome: "unbound" };
+			if (typeof prior.mergedAt === "number")
+				return { outcome: "already-merged", mergedAt: prior.mergedAt };
+			const mergedAt = opts.mergedAt ?? now;
+			const mergeAttempt: ShipAttempt = {
+				at: now,
+				step: "merge",
+				headSha: pr.head,
+				outcome: "passed",
+				...(opts.mergeSha
+					? { detail: `merge ${opts.mergeSha}`.replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL) }
+					: {}),
+			};
+			const attempts = [
+				...(Array.isArray(prior.attempts) ? prior.attempts : []),
+				mergeAttempt,
+			].slice(-MAX_ATTEMPTS);
+			const ship: ShipState = {
+				phase: "not-done",
+				rounds: [],
+				...prior,
+				mergedAt,
+				attempts,
+				updatedAt: now,
+			};
+			ship.phase = "merged";
+			delete ship.blockedReason;
+			delete ship.pending;
+			delete ship.waiting;
+			return writeRecord(statePath, { ...record, ship })
+				? { outcome: "merged", mergedAt, ship }
+				: { outcome: "unavailable" };
+		},
+		{ log: logUnlockedWrite, ...lock },
+	);
+	return result ?? { outcome: "unavailable" };
 }

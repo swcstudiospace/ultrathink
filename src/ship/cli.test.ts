@@ -3176,3 +3176,147 @@ describe("phase verify", () => {
 		expect(out.output).toMatchObject({ ok: false });
 	});
 });
+
+describe("session↔PR binding commands", () => {
+	const sessionsDir = () => join(dir, "sessions");
+	const bindPath = () => join(sessionsDir(), "s.json");
+	function seedSession(shipSection?: Record<string, unknown>): void {
+		mkdirSync(sessionsDir(), { recursive: true });
+		writeFileSync(
+			bindPath(),
+			JSON.stringify({
+				sessionId: "s",
+				at: 1,
+				result: { original: "ship it", uplifted: "ship it" },
+				...(shipSection ? { ship: shipSection } : {}),
+			}),
+		);
+	}
+	const bindArgv = (extra: string[] = []) => [
+		"bind",
+		"--state",
+		bindPath(),
+		"--repo",
+		"o/r",
+		"--pr",
+		"7",
+		"--head",
+		"abc",
+		...extra,
+	];
+
+	test("bind records the PR, bound reads it back, and find locates the session from the PR", async () => {
+		seedSession();
+		const bound0 = await runShip(["bound", "--state", bindPath()], deps());
+		expect(bound0.output).toEqual({ ok: true, done: true, pr: null });
+		const bind = await runShip(bindArgv(), deps());
+		expect(bind.code).toBe(0);
+		expect(bind.output).toMatchObject({
+			ok: true,
+			done: true,
+			pr: {
+				number: 7,
+				repo: "o/r",
+				head: "abc",
+				base: "main",
+				url: "https://github.com/o/r/pull/7",
+			},
+		});
+		const bound1 = await runShip(["bound", "--state", bindPath()], deps());
+		expect(bound1.output).toMatchObject({ ok: true, done: true, pr: { number: 7 } });
+		const found = await runShip(
+			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+			deps(),
+		);
+		expect(found.output).toEqual({
+			ok: true,
+			done: true,
+			matches: [{ session: "s", where: "current" }],
+		});
+	});
+
+	test("bind refuses a second in-flight PR; after mark-merged a rebind archives it and find locates it in history", async () => {
+		seedSession();
+		await runShip(bindArgv(), deps());
+		const refused = await runShip(
+			["bind", "--state", bindPath(), "--repo", "o/r", "--pr", "8", "--head", "def"],
+			deps(),
+		);
+		expect(refused.code).toBe(0);
+		expect(refused.output).toMatchObject({ ok: false, done: false });
+		const merged = await runShip(
+			["mark-merged", "--state", bindPath(), "--merge-sha", "m1"],
+			deps(),
+		);
+		expect(merged.output).toMatchObject({ ok: true, done: true });
+		const again = await runShip(["mark-merged", "--state", bindPath()], deps());
+		expect(again.output).toMatchObject({ ok: true, done: true, already: true });
+		const rebind = await runShip(
+			["bind", "--state", bindPath(), "--repo", "o/r", "--pr", "8", "--head", "def"],
+			deps(),
+		);
+		expect(rebind.output).toMatchObject({ ok: true, done: true, pr: { number: 8 } });
+		const foundOld = await runShip(
+			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+			deps(),
+		);
+		expect(foundOld.output).toEqual({
+			ok: true,
+			done: true,
+			matches: [{ session: "s", where: "history" }],
+		});
+	});
+
+	test("usage errors exit 2: bind without --head, find without --pr, bound with a bind flag, a pipeline command with a bind flag", async () => {
+		seedSession();
+		expect(
+			(await runShip(["bind", "--state", bindPath(), "--repo", "o/r", "--pr", "7"], deps())).code,
+		).toBe(2);
+		expect(
+			(await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r"], deps())).code,
+		).toBe(2);
+		expect((await runShip(["bound", "--state", bindPath(), "--repo", "o/r"], deps())).code).toBe(2);
+		expect((await runShip(["assess", "--state", bindPath(), "--repo", "o/r"], deps())).code).toBe(
+			2,
+		);
+	});
+
+	test("bind and mark-merged refuse a state path outside a sessions directory", async () => {
+		const out = await runShip(
+			["bind", "--state", statePath, "--repo", "o/r", "--pr", "7", "--head", "abc"],
+			deps(),
+		);
+		expect(out.code).toBe(0);
+		expect(out.output).toEqual({
+			ok: false,
+			done: false,
+			reason: "state path is not in a sessions directory",
+		});
+		const out2 = await runShip(["mark-merged", "--state", statePath], deps());
+		expect(out2.output).toEqual({
+			ok: false,
+			done: false,
+			reason: "state path is not in a sessions directory",
+		});
+	});
+
+	test("bound on a missing file and find on a missing directory are data errors at exit 0", async () => {
+		mkdirSync(sessionsDir(), { recursive: true });
+		const out = await runShip(["bound", "--state", bindPath()], deps());
+		expect(out.code).toBe(0);
+		expect(out.output).toEqual({
+			ok: false,
+			done: false,
+			reason: "state file missing or unreadable",
+		});
+		const found = await runShip(
+			["find", "--sessions-dir", join(dir, "nope"), "--repo", "o/r", "--pr", "7"],
+			deps(),
+		);
+		expect(found.output).toEqual({
+			ok: false,
+			done: false,
+			reason: "sessions directory missing or unreadable",
+		});
+	});
+});

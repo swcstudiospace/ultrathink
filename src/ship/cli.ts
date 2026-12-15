@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * ultrathink-ship: assess | pr | review | merge | run | resolve <phase> | status --state <sessions/<id>.json> [--cwd <dir>] | phase repair-runtime --phase <phase> --session <id> --reason <text> --owner <name> [--cwd <dir>] | phase verify --session <id> [--cwd <dir>].
+ * ultrathink-ship: assess | pr | review | merge | run | resolve <phase> | status --state <sessions/<id>.json> [--cwd <dir>] | bind --state <sessions/<id>.json> --repo <owner/repo> --pr <n> --head <sha> [--base <branch>] [--url <url>] [--replace] | bound --state <sessions/<id>.json> | find --sessions-dir <dir> --repo <owner/repo> --pr <n> | mark-merged --state <sessions/<id>.json> [--merged-at <ms>] [--merge-sha <sha>] | phase repair-runtime --phase <phase> --session <id> --reason <text> --owner <name> [--cwd <dir>] | phase verify --session <id> [--cwd <dir>].
  * Prints one JSON object; always exits 0 except usage errors (2). Fails open; the merge gate on the phase record fails closed.
  * `phase verify` is read-only: it checks the phase record and never writes.
  */
-import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import type { ClaudeCompleter } from "../claude/complete.ts";
 import type { SessionRecord } from "../claude/state.ts";
@@ -59,7 +59,14 @@ import { isReviewWaiver, mergeGate, reviewPasses } from "./merge.ts";
 import { buildPr } from "./pr-body.ts";
 import { defaultRun } from "./run.ts";
 import { collectSignals, gatherDiff } from "./signals.ts";
-import { appendAttempts, archiveShip, readShip, writeShip } from "./state.ts";
+import {
+	appendAttempts,
+	archiveShip,
+	bindShip,
+	markShipMerged,
+	readShip,
+	writeShip,
+} from "./state.ts";
 import { GREPTILE_MAX_SCORE } from "./types.ts";
 import type {
 	Assessment,
@@ -115,7 +122,7 @@ type ShipRecord = SessionRecord & { ship?: ShipState };
  * `phase verify` is read-only: it checks the session's phase record and never writes.
  */
 const USAGE =
-	"usage: ultrathink-ship assess|pr|review|merge|run|status --state <sessions/<id>.json> [--cwd <dir>] [--ignore-gsd] [--approve] [--strict-preflight] [--owner <name> --owner-override <reason>] | ultrathink-ship resolve <phase> --state <sessions/<id>.json> --owner <name> --evidence <text> [--cwd <dir>] | ultrathink-ship phase repair-runtime --phase <phase> --session <sessionId> --reason <text> --owner <name> [--cwd <dir>] | ultrathink-ship phase verify --session <sessionId> [--cwd <dir>]";
+	"usage: ultrathink-ship assess|pr|review|merge|run|status --state <sessions/<id>.json> [--cwd <dir>] [--ignore-gsd] [--approve] [--strict-preflight] [--owner <name> --owner-override <reason>] | ultrathink-ship resolve <phase> --state <sessions/<id>.json> --owner <name> --evidence <text> [--cwd <dir>] | ultrathink-ship bind --state <sessions/<id>.json> --repo <owner/repo> --pr <n> --head <sha> [--base <branch>] [--url <url>] [--replace] | ultrathink-ship bound --state <sessions/<id>.json> | ultrathink-ship find --sessions-dir <dir> --repo <owner/repo> --pr <n> | ultrathink-ship mark-merged --state <sessions/<id>.json> [--merged-at <ms>] [--merge-sha <sha>] | ultrathink-ship phase repair-runtime --phase <phase> --session <sessionId> --reason <text> --owner <name> [--cwd <dir>] | ultrathink-ship phase verify --session <sessionId> [--cwd <dir>]";
 const NEXT_FIX =
 	"fix the listed findings, commit only the files you edited, push, then run review again";
 const NEXT_PENDING =
@@ -1922,6 +1929,89 @@ async function stepRun(ctx: Ctx): Promise<Output> {
 	return { ok: merge.ok, assess, pr, review, merge, next };
 }
 
+/** Binding writes are confined to session state files: the state path must sit in a `sessions` directory. */
+function inSessionsDir(statePath: string): boolean {
+	return basename(dirname(statePath)) === "sessions";
+}
+
+function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
+	if (!inSessionsDir(ctx.statePath))
+		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
+	const result = bindShip(ctx.statePath, pr, { replace });
+	switch (result.outcome) {
+		case "bound":
+			return {
+				ok: true,
+				done: true,
+				pr,
+				...(result.archivedPr ? { archived: result.archivedPr } : {}),
+				...(result.displaced ? { displaced: result.displaced } : {}),
+			};
+		case "updated":
+			return { ok: true, done: true, pr, updated: true };
+		case "refused":
+			return { ok: false, done: false, reason: result.reason ?? "session is bound to another PR" };
+		default:
+			return { ok: false, done: false, reason: "state file missing or unreadable" };
+	}
+}
+
+/** The session → PR direction of the binding: the PR recorded in the session's ship section, or null. */
+function stepBound(ctx: Ctx): Output {
+	const record = readRecord(ctx.statePath);
+	if (!record) return { ok: false, done: false, reason: "state file missing or unreadable" };
+	return { ok: true, done: true, pr: record.ship?.pr ?? null };
+}
+
+/**
+ * The PR → session direction of the binding: every session in the directory whose live ship — or any archived
+ * ship in its history — names this PR. The session id is the state file's name without `.json`. Files that do
+ * not parse are skipped and counted, never fatal.
+ */
+function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
+	let names: string[];
+	try {
+		names = readdirSync(sessionsDir);
+	} catch {
+		return { ok: false, done: false, reason: "sessions directory missing or unreadable" };
+	}
+	const matches: { session: string; where: "current" | "history" }[] = [];
+	let skipped = 0;
+	for (const name of names) {
+		if (!name.endsWith(".json")) continue;
+		const record = readRecord(join(sessionsDir, name));
+		if (!record) {
+			skipped++;
+			continue;
+		}
+		const ship = record.ship;
+		const session = name.slice(0, -".json".length);
+		if (ship?.pr && ship.pr.number === prNumber && ship.pr.repo === repo)
+			matches.push({ session, where: "current" });
+		else if (
+			ship?.history?.some((entry) => entry.pr?.number === prNumber && entry.pr?.repo === repo)
+		)
+			matches.push({ session, where: "history" });
+	}
+	return { ok: true, done: true, matches, ...(skipped > 0 ? { skipped } : {}) };
+}
+
+function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }): Output {
+	if (!inSessionsDir(ctx.statePath))
+		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
+	const result = markShipMerged(ctx.statePath, opts);
+	switch (result.outcome) {
+		case "merged":
+			return { ok: true, done: true, mergedAt: result.mergedAt };
+		case "already-merged":
+			return { ok: true, done: true, mergedAt: result.mergedAt, already: true };
+		case "unbound":
+			return { ok: false, done: false, reason: "no PR is bound to this session" };
+		default:
+			return { ok: false, done: false, reason: "state file missing or unreadable" };
+	}
+}
+
 export async function runShip(
 	argv: string[],
 	deps: ShipDeps,
@@ -1942,6 +2032,15 @@ export async function runShip(
 	let repairPhase: string | undefined;
 	let repairSession: string | undefined;
 	let repairReason: string | undefined;
+	let repo: string | undefined;
+	let prNumber: string | undefined;
+	let head: string | undefined;
+	let base: string | undefined;
+	let url: string | undefined;
+	let replace = false;
+	let sessionsDir: string | undefined;
+	let mergedAt: string | undefined;
+	let mergeSha: string | undefined;
 	for (let i = 0; i < rest.length; i++) {
 		const arg = rest[i];
 		if (arg === "--state") state = rest[++i];
@@ -1955,6 +2054,15 @@ export async function runShip(
 		else if (arg === "--phase") repairPhase = rest[++i] ?? "";
 		else if (arg === "--session") repairSession = rest[++i] ?? "";
 		else if (arg === "--reason") repairReason = rest[++i] ?? "";
+		else if (arg === "--repo") repo = rest[++i] ?? "";
+		else if (arg === "--pr") prNumber = rest[++i] ?? "";
+		else if (arg === "--head") head = rest[++i] ?? "";
+		else if (arg === "--base") base = rest[++i] ?? "";
+		else if (arg === "--url") url = rest[++i] ?? "";
+		else if (arg === "--replace") replace = true;
+		else if (arg === "--sessions-dir") sessionsDir = rest[++i] ?? "";
+		else if (arg === "--merged-at") mergedAt = rest[++i] ?? "";
+		else if (arg === "--merge-sha") mergeSha = rest[++i] ?? "";
 		else if (command === "resolve" && phase === undefined && arg && !arg.startsWith("--"))
 			phase = arg;
 		else return { code: 2, output: { ok: false, error: `unknown argument ${arg}`, usage: USAGE } };
@@ -1995,9 +2103,83 @@ export async function runShip(
 		});
 		return { code: 0, output };
 	}
+	const parsePrNumber = (value: string | undefined): number | undefined => {
+		if (value === undefined) return undefined;
+		const parsed = Number(value);
+		return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+	};
+	if (command === "find") {
+		if (state !== undefined) return usageError("find takes --sessions-dir, not --state");
+		if (!present(sessionsDir)) return usageError("find needs --sessions-dir <dir>");
+		if (!present(repo)) return usageError("find needs --repo <owner/repo>");
+		const wanted = parsePrNumber(prNumber);
+		if (wanted === undefined) return usageError("find needs --pr <number>");
+		if (
+			head !== undefined ||
+			base !== undefined ||
+			url !== undefined ||
+			replace ||
+			mergedAt !== undefined ||
+			mergeSha !== undefined
+		)
+			return usageError("find takes --sessions-dir, --repo and --pr only");
+		return { code: 0, output: stepFind(resolve(sessionsDir), repo, wanted) };
+	}
 	if (!state) return { code: 2, output: { ok: false, error: "--state is required", usage: USAGE } };
 	if (repairPhase !== undefined || repairSession !== undefined || repairReason !== undefined)
 		return usageError("--phase, --session and --reason apply to phase repair-runtime");
+	const bindFlagsUsed =
+		repo !== undefined ||
+		prNumber !== undefined ||
+		head !== undefined ||
+		base !== undefined ||
+		url !== undefined ||
+		replace ||
+		sessionsDir !== undefined ||
+		mergedAt !== undefined ||
+		mergeSha !== undefined;
+	let bindPr: PrRef | undefined;
+	let mergedAtMs: number | undefined;
+	if (command === "bind") {
+		if (!present(repo)) return usageError("bind needs --repo <owner/repo>");
+		const wanted = parsePrNumber(prNumber);
+		if (wanted === undefined) return usageError("bind needs --pr <number>");
+		if (!present(head)) return usageError("bind needs --head <sha>");
+		if (sessionsDir !== undefined || mergedAt !== undefined || mergeSha !== undefined)
+			return usageError(
+				"bind takes --state, --repo, --pr, --head, --base, --url and --replace only",
+			);
+		bindPr = {
+			number: wanted,
+			url: present(url) ? url : `https://github.com/${repo}/pull/${wanted}`,
+			head,
+			base: present(base) ? base : "main",
+			repo,
+		};
+	} else if (command === "bound") {
+		if (bindFlagsUsed) return usageError("bound takes --state only");
+	} else if (command === "mark-merged") {
+		if (
+			repo !== undefined ||
+			prNumber !== undefined ||
+			head !== undefined ||
+			base !== undefined ||
+			url !== undefined ||
+			replace ||
+			sessionsDir !== undefined
+		)
+			return usageError("mark-merged takes --state, --merged-at and --merge-sha only");
+		if (mergedAt !== undefined) {
+			const parsed = Number(mergedAt);
+			if (!Number.isFinite(parsed) || parsed <= 0)
+				return usageError("--merged-at must be epoch milliseconds");
+			mergedAtMs = parsed;
+		}
+	} else if (bindFlagsUsed) {
+		return usageError(
+			"--repo, --pr, --head, --base, --url, --replace, --sessions-dir, --merged-at and --merge-sha apply to bind, find and mark-merged",
+		);
+	}
 	let resolution: Resolution | undefined;
 	if (command === "resolve") {
 		if (!present(phase))
@@ -2066,6 +2248,14 @@ export async function runShip(
 					output: { ok: true, ship, ...(phaseLoop ? { phaseLoop } : {}) },
 				};
 			}
+			case "bind": {
+				if (!bindPr) return usageError("bind needs --repo, --pr and --head");
+				return { code: 0, output: stepBind(ctx, bindPr, replace) };
+			}
+			case "bound":
+				return { code: 0, output: stepBound(ctx) };
+			case "mark-merged":
+				return { code: 0, output: stepMarkMerged(ctx, { mergedAt: mergedAtMs, mergeSha }) };
 			default:
 				return {
 					code: 2,
