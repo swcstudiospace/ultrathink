@@ -2186,7 +2186,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// re-scanning; a still-failing result is reported honestly instead.
 	const repairBudget = input.length > 100_000 ? 10 : 100;
 	let repairsUsed = 0;
-	for (let iter = 0; repairsUsed < repairBudget; iter++) {
+	while (repairsUsed < repairBudget) {
 		repairsUsed++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
@@ -2235,7 +2235,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// 2. Merge exact duplicate sibling sections into the first, in document order (F-5).
 	// Both spans come from ONE parse and splice in descending-offset order - no re-parse
 	// first/second-match hunting by parent.start, which could hit the wrong element.
-	for (let iter = 0; repairsUsed < repairBudget; iter++) {
+	while (repairsUsed < repairBudget) {
 		repairsUsed++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
@@ -2288,7 +2288,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// groupings (decision/risk, e.g. HOSTING_DECISION) are never laundered into a
 	// surface by repair; they stay orphan failures for a human/model to place.
 	const RENESTABLE_TYPES = new Set(["surface", "fsm", "workflow", "constraint", "data-flow"]);
-	for (let iter = 0; repairsUsed < repairBudget; iter++) {
+	while (repairsUsed < repairBudget) {
 		repairsUsed++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
