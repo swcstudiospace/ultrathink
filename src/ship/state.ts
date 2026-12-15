@@ -182,7 +182,7 @@ export interface BindShipResult {
 export function bindShip(
 	statePath: string,
 	pr: PrRef,
-	opts: { replace?: boolean; expectedPriorPr?: PrRef } = {},
+	opts: { replace?: boolean; expectedPriorPr?: PrRef | null } = {},
 	now: number = Date.now(),
 	lock: LockOptions = HOOK_LOCK,
 ): BindShipResult {
@@ -197,6 +197,25 @@ export function bindShip(
 			// legacy records that omit it; when neither side establishes a repo the identity is unproven,
 			// so the bind falls through to the refusal/replace path instead of silently rebinding.
 			const priorRepo = priorPr ? prRepo(priorPr) : undefined;
+			// Locked re-verification of the caller's prior-PR snapshot on every path (same-PR,
+			// finished-archive and replace alike): `null` expects no prior PR, a value expects
+			// exactly that PR (number/repo/head) still bound. Any change since the snapshot
+			// mismatches instead of being silently updated/displaced.
+			if (opts.expectedPriorPr !== undefined) {
+				const expected = opts.expectedPriorPr;
+				if (expected === null) {
+					if (priorPr) return { outcome: "mismatch" };
+				} else {
+					const matches =
+						priorPr !== undefined &&
+						priorPr.number === expected.number &&
+						priorRepo !== undefined &&
+						prRepo(expected) !== undefined &&
+						priorRepo === prRepo(expected) &&
+						sameHead(priorPr.head, expected.head);
+					if (!matches) return { outcome: "mismatch" };
+				}
+			}
 			const samePr =
 				priorPr !== undefined &&
 				priorPr.number === pr.number &&
@@ -234,8 +253,21 @@ export function bindShip(
 								),
 							}
 						: {}),
-					...(Array.isArray(prior.history) && prior.history.length > 0
-						? { history: prior.history }
+					...(Array.isArray(prior.history)
+						? {
+								// History entries for this same PR were recorded against the old head:
+								// drop them so find/history cannot attribute the old head's reviewed
+								// record to the session now bound to the unreviewed new head.
+								history: prior.history.filter(
+									(entry) =>
+										!(
+											entry?.pr &&
+											entry.pr.number === pr.number &&
+											pr.repo !== undefined &&
+											prRepo(entry.pr) === pr.repo
+										),
+								),
+							}
 						: {}),
 					updatedAt: now,
 				};

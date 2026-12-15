@@ -1976,11 +1976,19 @@ function hasSymlinkComponent(resolved: string): boolean {
 	return false;
 }
 
-/** Exact GitHub head verification: status present, headSha a string, and exact case-insensitive equality - a short prefix of the real SHA never verifies. */
+/**
+ * GitHub head verification against the authoritative status head SHA: status present, both heads
+ * 7-64 hex, and the bound head equal to the GitHub head or a prefix of it. A short bound SHA (the
+ * form `bind --head` accepts) therefore verifies against the full GitHub SHA, while a bound head
+ * longer than or diverging from the GitHub head never does. Prefix matching is only safe here,
+ * against GitHub's own head; internal bound-vs-bound comparisons stay exact (`sameHead` in state.ts).
+ */
 function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean {
 	if (!status || typeof status.headSha !== "string" || typeof boundHead !== "string") return false;
-	if (!/^[0-9a-f]+$/i.test(boundHead) || !/^[0-9a-f]+$/i.test(status.headSha)) return false;
-	return status.headSha.toLowerCase() === boundHead.toLowerCase();
+	if (!/^[0-9a-f]{7,64}$/i.test(boundHead) || !/^[0-9a-f]{7,64}$/i.test(status.headSha)) return false;
+	const bound = boundHead.toLowerCase();
+	const head = status.headSha.toLowerCase();
+	return head === bound || head.startsWith(bound);
 }
 
 /** The trusted sessions directory only (see trustedSessionsReal), or undefined on any doubt. */
@@ -2026,38 +2034,27 @@ function isValidRepo(value: string): boolean {
 function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
-	let expectedPriorPr: PrRef | undefined;
-	if (replace) {
-		const prior = readShip(ctx.statePath);
-		const priorPr = prior?.pr;
-		const samePr =
-			priorPr !== undefined &&
-			priorPr.number === pr.number &&
-			pr.repo !== undefined &&
-			prRepo(priorPr) === pr.repo;
-		// `--replace` archives the in-flight PR into the bounded history: only a GitHub-verified
-		// replacement (this cwd's repo, existing PR, head exactly matching as in stepMarkMerged) may
-		// displace it, so format-valid fake binds cannot evict the legitimate entry. The verified
-		// prior snapshot is re-checked under lock by bindShip (expectedPriorPr): if the bound PR
-		// changed since this read, the displacement is refused as a mismatch, not applied.
-		if (priorPr && prior && !isFinished(prior) && !samePr) {
-			const github = ctx.deps.github(ctx.cwd);
-			const cwdRepo = github.repo()?.name;
-			const status = github.prStatus(pr.number);
-			if (
-				pr.repo === undefined ||
-				cwdRepo === undefined ||
-				pr.repo !== cwdRepo ||
-				!headVerified(status, pr.head)
-			)
-				return { ok: false, done: false, reason: "replacement PR not verified on GitHub" };
-			expectedPriorPr = priorPr;
-		}
-	}
-	const result = bindShip(ctx.statePath, pr, {
-		replace,
-		...(expectedPriorPr ? { expectedPriorPr } : {}),
-	});
+	// Every bind is GitHub-verified first - first bind, bind after a finished ship, same-PR rebind
+	// and `--replace` alike - so a format-valid but nonexistent/mismatched PR can never be bound,
+	// archived into history, or used to evict the legitimate entry. The prior-PR snapshot is always
+	// handed to bindShip as the locked re-check (null when the snapshot had none), so a bind landing
+	// between this read and the locked write mismatches instead of being silently displaced/upated.
+	const priorPr = readShip(ctx.statePath)?.pr;
+	const github = ctx.deps.github(ctx.cwd);
+	const cwdRepo = github.repo()?.name;
+	const status = github.prStatus(pr.number);
+	if (
+		pr.repo === undefined ||
+		cwdRepo === undefined ||
+		pr.repo !== cwdRepo ||
+		!headVerified(status, pr.head)
+	)
+		return {
+			ok: false,
+			done: false,
+			reason: replace ? "replacement PR not verified on GitHub" : "PR not verified on GitHub",
+		};
+	const result = bindShip(ctx.statePath, pr, { replace, expectedPriorPr: priorPr ?? null });
 	switch (result.outcome) {
 		case "bound":
 			return {

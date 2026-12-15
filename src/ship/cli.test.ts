@@ -56,7 +56,7 @@ const PASSED: ReviewResult = {
 	status: "completed",
 	score: 5,
 	comments: [],
-	headSha: "abc",
+	headSha: "abc1234",
 	at: 1,
 };
 
@@ -133,7 +133,7 @@ function deps(o: FakeOpts = {}): ShipDeps {
 	const signals: ShipSignals = { git };
 	const status: PrStatus = {
 		state: "OPEN",
-		headSha: "abc",
+		headSha: "abc1234",
 		mergeable: "MERGEABLE",
 		checks: "passing",
 		url: PR.url,
@@ -235,11 +235,11 @@ function recordPassingAudit(): void {
 	recordAudit(
 		"s",
 		{
-			id: "review:abc",
+			id: "review:abc1234",
 			kind: "validation",
 			result: "pass",
 			recordedAt: new Date(clock).toISOString(),
-			evidenceRef: "review:abc",
+			evidenceRef: "review:abc1234",
 		},
 		fileStore(phaseLoopDir),
 	);
@@ -345,7 +345,7 @@ describe("runShip", () => {
 		const unwritable = join(dir, `${"s".repeat(245)}.json`);
 		writeFileSync(unwritable, readFileSync(statePath));
 		const out = await runShip(["merge", "--state", unwritable, "--cwd", dir], deps());
-		expect(calls).toContain("merge:squash:abc");
+		expect(calls).toContain("merge:squash:abc1234");
 		expect(out.output).toMatchObject({ ok: false, merged: true });
 		expect(String(out.output.error)).toContain("state write failed");
 		expect(String(out.output.error)).toContain("merged on GitHub");
@@ -2196,7 +2196,7 @@ describe("reviewer none waiver and CodeRabbit reviewer", () => {
 		});
 		const merged = await ship("merge", d);
 		expect(merged.output).toMatchObject({ ok: true, merged: true });
-		expect(calls).toContain("merge:squash:abc");
+		expect(calls).toContain("merge:squash:abc1234");
 	});
 
 	test("merge refuses reviewer none without a recorded waiver", async () => {
@@ -3319,7 +3319,7 @@ describe("session↔PR binding commands", () => {
 		expect(again.output).toMatchObject({ ok: true, done: true, already: true });
 		const rebind = await runShip(
 			["bind", "--state", bindPath(), "--repo", "o/r", "--pr", "8", "--head", "def5678"],
-			deps(),
+			deps({ status: { headSha: "def5678" } }),
 		);
 		expect(rebind.output).toMatchObject({ ok: true, done: true, pr: { number: 8 } });
 		const foundOld = await runShip(
