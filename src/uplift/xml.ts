@@ -253,7 +253,8 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 	const rest = trimmed.slice(openEnd + 1);
 	const slashAt = selfClosingSlashAt(trimmed, 0, openEnd);
 	if (slashAt !== -1) {
-		const attrs = inner.slice(0, slashAt - (1 + tag.length)) + inner.slice(slashAt + 1 - (1 + tag.length));
+		const attrs =
+			inner.slice(0, slashAt - (1 + tag.length)) + inner.slice(slashAt + 1 - (1 + tag.length));
 		return `<${tag}${attrs}${corrAttr}>${originalEl}</${tag}>${rest}`;
 	}
 	return `${trimmed.slice(0, openEnd)}${corrAttr}>\n${originalEl}\n${rest}`;
