@@ -5,6 +5,7 @@ using LibGit2Sharp;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using OpenDeepWiki.Entities;
+using OpenDeepWiki.Services.Wiki;
 using GitRepository = LibGit2Sharp.Repository;
 
 namespace OpenDeepWiki.Services.Repositories;
@@ -327,10 +328,17 @@ public class RepositoryAnalyzer : IRepositoryAnalyzer
             "Getting changed files. Repository: {Org}/{Repo}, FromCommit: {FromCommit}, ToCommit: {ToCommit}",
             workspace.Organization, workspace.RepositoryName, fromCommitId, toCommitId);
 
-        var changedFiles = GetChangedFilesBetweenCommits(
-            workspace.WorkingDirectory, 
-            fromCommitId, 
+        var changedPaths = GetChangedPathsBetweenCommits(
+            workspace.WorkingDirectory,
+            fromCommitId,
             toCommitId);
+
+        // Historical semantics: additions/modifications/renames/copies only, keyed on
+        // the new-side path; deletions were never part of this surface.
+        var changedFiles = changedPaths
+            .Where(p => p.Status != ChangedPathStatus.Deleted)
+            .Select(p => p.Path)
+            .ToArray();
 
         stopwatch.Stop();
         _logger.LogInformation(
@@ -343,6 +351,54 @@ public class RepositoryAnalyzer : IRepositoryAnalyzer
         }
 
         return Task.FromResult(changedFiles);
+    }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ChangedPath>> GetChangedPathsAsync(
+        RepositoryWorkspace workspace,
+        string? fromCommitId,
+        string toCommitId,
+        CancellationToken cancellationToken = default)
+    {
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!workspace.SupportsIncrementalUpdates)
+        {
+            _logger.LogInformation(
+                "Repository source does not support incremental updates. Repository: {Org}/{Repo}, SourceType: {SourceType}",
+                workspace.Organization, workspace.RepositoryName, workspace.SourceType);
+            return Task.FromResult<IReadOnlyList<ChangedPath>>(Array.Empty<ChangedPath>());
+        }
+
+        if (string.IsNullOrEmpty(fromCommitId))
+        {
+            // Baseline-less branch: every tracked file is unattributed (DESIGN §1.2),
+            // reported as Added so the mapper treats the whole tree as new work.
+            _logger.LogInformation(
+                "No previous commit specified, returning all tracked files as added. Repository: {Org}/{Repo}",
+                workspace.Organization, workspace.RepositoryName);
+            var allAdded = (IReadOnlyList<ChangedPath>)GetAllTrackedFiles(workspace.WorkingDirectory)
+                .Select(f => new ChangedPath(f, ChangedPathStatus.Added))
+                .ToArray();
+            stopwatch.Stop();
+            return Task.FromResult(allAdded);
+        }
+
+        _logger.LogInformation(
+            "Getting changed paths. Repository: {Org}/{Repo}, FromCommit: {FromCommit}, ToCommit: {ToCommit}",
+            workspace.Organization, workspace.RepositoryName, fromCommitId, toCommitId);
+
+        var changedPaths = GetChangedPathsBetweenCommits(
+            workspace.WorkingDirectory,
+            fromCommitId,
+            toCommitId);
+
+        stopwatch.Stop();
+        _logger.LogInformation(
+            "Changed paths retrieved. Count: {Count}, Duration: {Duration}ms",
+            changedPaths.Count, stopwatch.ElapsedMilliseconds);
+
+        return Task.FromResult(changedPaths);
     }
 
     /// <summary>
@@ -1693,9 +1749,11 @@ public class RepositoryAnalyzer : IRepositoryAnalyzer
     }
 
     /// <summary>
-    /// Gets files changed between two commits.
+    /// Gets the detailed changed paths between two commits (Phase 192 / KB-42-03).
+    /// Unlike the legacy string[] surface this includes deletions and the old side
+    /// of renames; copies keep their new-path Modified-equivalent status.
     /// </summary>
-    private string[] GetChangedFilesBetweenCommits(
+    private IReadOnlyList<ChangedPath> GetChangedPathsBetweenCommits(
         string workingDirectory,
         string fromCommitId,
         string toCommitId)
@@ -1708,7 +1766,9 @@ public class RepositoryAnalyzer : IRepositoryAnalyzer
         if (fromCommit == null)
         {
             _logger.LogWarning("From commit {CommitId} not found, returning all files", fromCommitId);
-            return GetAllTrackedFiles(workingDirectory);
+            return GetAllTrackedFiles(workingDirectory)
+                .Select(f => new ChangedPath(f, ChangedPathStatus.Added))
+                .ToArray();
         }
 
         if (toCommit == null)
@@ -1718,27 +1778,48 @@ public class RepositoryAnalyzer : IRepositoryAnalyzer
 
         var changes = repo.Diff.Compare<TreeChanges>(fromCommit.Tree, toCommit.Tree);
 
-        var changedFiles = new List<string>();
+        var changedPaths = new List<ChangedPath>();
 
         foreach (var change in changes)
         {
-            // Include added, modified, and renamed files
             switch (change.Status)
             {
                 case ChangeKind.Added:
-                case ChangeKind.Modified:
-                case ChangeKind.Renamed:
-                case ChangeKind.Copied:
-                    changedFiles.Add(change.Path);
+                    changedPaths.Add(new ChangedPath(change.Path, ChangedPathStatus.Added));
                     break;
+                case ChangeKind.Modified:
+                    changedPaths.Add(new ChangedPath(change.Path, ChangedPathStatus.Modified));
+                    break;
+                case ChangeKind.Copied:
+                    changedPaths.Add(new ChangedPath(change.Path, ChangedPathStatus.Added));
+                    break;
+                case ChangeKind.Renamed:
+                {
+                    var oldPath = change.OldPath;
+                    if (string.IsNullOrEmpty(oldPath))
+                    {
+                        // LibGit2Sharp similarity detection lost the old side: synthesize
+                        // the paired Deleted + Added so both sides still select pages
+                        // (DESIGN §1.2).
+                        changedPaths.Add(new ChangedPath(change.Path, ChangedPathStatus.Added));
+                        changedPaths.Add(new ChangedPath(change.Path, ChangedPathStatus.Deleted));
+                    }
+                    else
+                    {
+                        changedPaths.Add(new ChangedPath(change.Path, ChangedPathStatus.Renamed, oldPath));
+                    }
+
+                    break;
+                }
                 case ChangeKind.Deleted:
-                    // We might want to track deleted files separately
-                    // For now, we don't include them in the changed files list
+                    // Deletions matter now: pages referencing a deleted source must be
+                    // selected for update/tombstone (KB-42-03 SC2).
+                    changedPaths.Add(new ChangedPath(change.Path, ChangedPathStatus.Deleted));
                     break;
             }
         }
 
-        return changedFiles.ToArray();
+        return changedPaths;
     }
 
     /// <inheritdoc />

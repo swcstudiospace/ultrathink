@@ -487,6 +487,60 @@ public static class DbInitializer
         await ctx.Database.ExecuteSqlRawAsync(
             "CREATE UNIQUE INDEX IF NOT EXISTS IX_WikiGenerationSlots_SlotIndex ON WikiGenerationSlots (SlotIndex)");
 
+        // Phase 192 (KB-42-03): incremental impact ledger + regeneration state (additive, idempotent)
+        await ctx.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS WikiPageGenerationRecords (
+                Id TEXT NOT NULL PRIMARY KEY,
+                RunId TEXT NOT NULL,
+                RepositoryBranchId TEXT NOT NULL,
+                BranchLanguageId TEXT NOT NULL,
+                MergeCommitSha TEXT,
+                PreviousCommitSha TEXT,
+                ChangedPathsJson TEXT,
+                CatalogPath TEXT NOT NULL,
+                ImpactReason TEXT,
+                BeforeContentSha256 TEXT,
+                AfterContentSha256 TEXT,
+                ModelId TEXT,
+                ToolCallCount INTEGER,
+                Status INTEGER NOT NULL,
+                Error TEXT,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT,
+                DeletedAt TEXT,
+                IsDeleted INTEGER NOT NULL DEFAULT 0,
+                Version BLOB
+            )");
+        await ctx.Database.ExecuteSqlRawAsync(
+            "CREATE INDEX IF NOT EXISTS IX_WikiPageGenerationRecords_RunId ON WikiPageGenerationRecords (RunId)");
+        await ctx.Database.ExecuteSqlRawAsync(@"
+            CREATE INDEX IF NOT EXISTS IX_WikiPageGenerationRecords_BranchLanguageId_CatalogPath_CreatedAt
+                ON WikiPageGenerationRecords (BranchLanguageId, CatalogPath, CreatedAt)");
+        await ctx.Database.ExecuteSqlRawAsync(@"
+            CREATE INDEX IF NOT EXISTS IX_WikiPageGenerationRecords_RepositoryBranchId_CreatedAt
+                ON WikiPageGenerationRecords (RepositoryBranchId, CreatedAt)");
+
+        await ctx.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS WikiRegenerationStates (
+                Id TEXT NOT NULL PRIMARY KEY,
+                BranchLanguageId TEXT NOT NULL,
+                LastIncrementalRunId TEXT,
+                LastIncrementalMergeSha TEXT,
+                ConsecutiveFailures INTEGER NOT NULL DEFAULT 0,
+                DriftFlag INTEGER NOT NULL DEFAULT 0,
+                DriftReason TEXT,
+                DriftRecordedAt TEXT,
+                DriftRecordedBy TEXT,
+                NeedsFollowUpCount INTEGER NOT NULL DEFAULT 0,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT,
+                DeletedAt TEXT,
+                IsDeleted INTEGER NOT NULL DEFAULT 0,
+                Version BLOB
+            )");
+        await ctx.Database.ExecuteSqlRawAsync(
+            "CREATE UNIQUE INDEX IF NOT EXISTS IX_WikiRegenerationStates_BranchLanguageId ON WikiRegenerationStates (BranchLanguageId)");
+
         // Add Description column if not exists
         var connection = ctx.Database.GetDbConnection();
         if (connection.State != System.Data.ConnectionState.Open)
@@ -533,6 +587,8 @@ public static class DbInitializer
         await AddSqliteColumnIfMissingAsync(connection, ctx, "RepositoryProcessingLogs", "GenerationTaskId", "TEXT");
         await AddSqliteColumnIfMissingAsync(connection, ctx, "RepositoryGenerationLocks", "InstanceId", "TEXT");
         await AddSqliteColumnIfMissingAsync(connection, ctx, "RepositoryGenerationLocks", "HeartbeatAt", "TEXT");
+        await AddSqliteColumnIfMissingAsync(connection, ctx, "IncrementalUpdateTasks", "MergeCommitSha", "TEXT");
+        await AddSqliteColumnIfMissingAsync(connection, ctx, "IncrementalUpdateTasks", "ChangedPathsJson", "TEXT");
         await ctx.Database.ExecuteSqlRawAsync(
             "CREATE INDEX IF NOT EXISTS IX_RepositoryProcessingLogs_RepositoryId_BranchId_GenerationTaskId_CreatedAt ON RepositoryProcessingLogs (RepositoryId, BranchId, GenerationTaskId, CreatedAt)");
         await ctx.Database.ExecuteSqlRawAsync(
@@ -803,7 +859,58 @@ public static class DbInitializer
             ALTER TABLE ""RepositoryProcessingLogs"" ADD COLUMN IF NOT EXISTS ""BranchId"" TEXT;
             ALTER TABLE ""RepositoryProcessingLogs"" ADD COLUMN IF NOT EXISTS ""GenerationTaskId"" TEXT;
             ALTER TABLE ""RepositoryGenerationLocks"" ADD COLUMN IF NOT EXISTS ""InstanceId"" TEXT;
-            ALTER TABLE ""RepositoryGenerationLocks"" ADD COLUMN IF NOT EXISTS ""HeartbeatAt"" TIMESTAMP WITH TIME ZONE;");
+            ALTER TABLE ""RepositoryGenerationLocks"" ADD COLUMN IF NOT EXISTS ""HeartbeatAt"" TIMESTAMP WITH TIME ZONE;
+            ALTER TABLE ""IncrementalUpdateTasks"" ADD COLUMN IF NOT EXISTS ""MergeCommitSha"" TEXT;
+            ALTER TABLE ""IncrementalUpdateTasks"" ADD COLUMN IF NOT EXISTS ""ChangedPathsJson"" TEXT;");
+        await ctx.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS ""WikiPageGenerationRecords"" (
+                ""Id"" TEXT NOT NULL PRIMARY KEY,
+                ""RunId"" TEXT NOT NULL,
+                ""RepositoryBranchId"" TEXT NOT NULL,
+                ""BranchLanguageId"" TEXT NOT NULL,
+                ""MergeCommitSha"" TEXT,
+                ""PreviousCommitSha"" TEXT,
+                ""ChangedPathsJson"" TEXT,
+                ""CatalogPath"" TEXT NOT NULL,
+                ""ImpactReason"" TEXT,
+                ""BeforeContentSha256"" TEXT,
+                ""AfterContentSha256"" TEXT,
+                ""ModelId"" TEXT,
+                ""ToolCallCount"" INTEGER,
+                ""Status"" INTEGER NOT NULL,
+                ""Error"" TEXT,
+                ""CreatedAt"" TIMESTAMP WITH TIME ZONE NOT NULL,
+                ""UpdatedAt"" TIMESTAMP WITH TIME ZONE,
+                ""DeletedAt"" TIMESTAMP WITH TIME ZONE,
+                ""IsDeleted"" BOOLEAN NOT NULL DEFAULT FALSE,
+                ""Version"" BYTEA
+            )");
+        await ctx.Database.ExecuteSqlRawAsync(@"
+            CREATE INDEX IF NOT EXISTS ""IX_WikiPageGenerationRecords_RunId"" ON ""WikiPageGenerationRecords"" (""RunId"")");
+        await ctx.Database.ExecuteSqlRawAsync(@"
+            CREATE INDEX IF NOT EXISTS ""IX_WikiPageGenerationRecords_BranchLanguageId_CatalogPath_CreatedAt"" ON ""WikiPageGenerationRecords"" (""BranchLanguageId"", ""CatalogPath"", ""CreatedAt"")");
+        await ctx.Database.ExecuteSqlRawAsync(@"
+            CREATE INDEX IF NOT EXISTS ""IX_WikiPageGenerationRecords_RepositoryBranchId_CreatedAt"" ON ""WikiPageGenerationRecords"" (""RepositoryBranchId"", ""CreatedAt"")");
+        await ctx.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS ""WikiRegenerationStates"" (
+                ""Id"" TEXT NOT NULL PRIMARY KEY,
+                ""BranchLanguageId"" TEXT NOT NULL,
+                ""LastIncrementalRunId"" TEXT,
+                ""LastIncrementalMergeSha"" TEXT,
+                ""ConsecutiveFailures"" INTEGER NOT NULL DEFAULT 0,
+                ""DriftFlag"" BOOLEAN NOT NULL DEFAULT FALSE,
+                ""DriftReason"" TEXT,
+                ""DriftRecordedAt"" TIMESTAMP WITH TIME ZONE,
+                ""DriftRecordedBy"" TEXT,
+                ""NeedsFollowUpCount"" INTEGER NOT NULL DEFAULT 0,
+                ""CreatedAt"" TIMESTAMP WITH TIME ZONE NOT NULL,
+                ""UpdatedAt"" TIMESTAMP WITH TIME ZONE,
+                ""DeletedAt"" TIMESTAMP WITH TIME ZONE,
+                ""IsDeleted"" BOOLEAN NOT NULL DEFAULT FALSE,
+                ""Version"" BYTEA
+            )");
+        await ctx.Database.ExecuteSqlRawAsync(@"
+            CREATE UNIQUE INDEX IF NOT EXISTS ""IX_WikiRegenerationStates_BranchLanguageId"" ON ""WikiRegenerationStates"" (""BranchLanguageId"")");
         await ctx.Database.ExecuteSqlRawAsync(@"
             CREATE INDEX IF NOT EXISTS ""IX_RepositoryProcessingLogs_RepositoryId_BranchId_GenerationTaskId_CreatedAt"" ON ""RepositoryProcessingLogs"" (""RepositoryId"", ""BranchId"", ""GenerationTaskId"", ""CreatedAt"")");
         await ctx.Database.ExecuteSqlRawAsync(@"
