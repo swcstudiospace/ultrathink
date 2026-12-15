@@ -45,11 +45,14 @@ export async function runUplift(input: {
 	/** The completer's report for its most recent call; absent when the route reports nothing. */
 	report?: () => CompletionReport | undefined;
 	/**
-	 * Grammar gate (F-6/F-7, narrowed): accepted for call-site compat.
-	 * "enforce" (default) and "advisory" both block on every grammar failure
-	 * except the staged trio's missing_child — advisory no longer tolerates
-	 * parse/dangling-FSM/depth/duplicate/orphan/structural/root_spawn
-	 * findings, and never retries strict missing_child under legacy presence.
+	 * Grammar gate. BREAKING vs the legacy five-child gate: the default
+	 * ("enforce") blocks on every non-staged grammar failure (parse,
+	 * dangling-FSM, depth, duplicate, orphan, structural, doublet) that the
+	 * legacy gate accepted. "advisory" is the opt-out: grammar failures are
+	 * tolerated and the sanitised reply is returned, restoring the legacy
+	 * acceptance contract. The seam checks (missing_child, root_spawn)
+	 * still apply in both modes; only the staged trio's missing_child is
+	 * tolerated by enforce.
 	 */
 	grammarGate?: "advisory" | "enforce";
 }): Promise<UpliftResult> {
@@ -135,11 +138,10 @@ export async function runUplift(input: {
 		const blocking = grammar.failures.filter(
 			(f) => !(f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)),
 		);
-		// F-6: advisory is narrowed to enforce — every blocking failure
-		// (parse, skeleton non-staged, nesting, duplicate, root_spawn)
-		// falls back in both modes; only staged-trio missing_child above
-		// is tolerated.
-		if (blocking.length > 0) {
+		// F-5 round-2: advisory is the opt-out from this breaking narrowing -
+		// grammar failures are tolerated (legacy acceptance restored); the
+		// seam root_spawn/missing_child checks above still applied.
+		if (input.grammarGate !== "advisory" && blocking.length > 0) {
 			// Prefer a parse failure for the reason: the retained list is capped
 			// and critical entries replace later slots, so blocking[0] need not
 			// be the earliest failure in document order.

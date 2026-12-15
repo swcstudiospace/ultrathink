@@ -2334,6 +2334,9 @@ export function repairSpecOnce(input: string): RepairOutcome {
 				if (!subtreeWellFormed(child)) continue; // F-49/F-55: unclosed dup stays a parse failure, never spliced
 				const key = `${nsOf(child)}\u0000${child.name}`; // F-7: merge only same expanded name
 				const prior = seen.get(key);
+				// F-6 (round-2): symmetric well-formedness - never splice into a
+				// malformed first occurrence (unclosed span strands later content).
+				if (prior && !subtreeWellFormed(prior)) continue;
 				if (prior) {
 					// F-10 (phase 1): merging discards later's open tag; refuse when it
 					// carries non-xmlns attributes, which would be lost silently.
@@ -2469,14 +2472,16 @@ export function canonicalSpecPath(sessionId: string): string {
 	// reserved-name testing applies to that segment exactly (`CON.foo` /
 	// `CON.txt` are reserved, `con-.txt` / `con_.txt` / `COM1x.txt` are not).
 	// The trailing-punctuation rule below still rejects `CON.` / `evil.`.
-	const stem = sessionId.split(".")[0]!.toUpperCase();
+	// F-8: strip trailing -/_ from the stem too: `CON-`/`CON_.txt` must not
+	// slip past the reserved-name check Raw charset still allows them for
+	// non-reserved stems (s1-, a-).
+	const stem = sessionId.split(".")[0]!.replace(/[-_]+$/, "").toUpperCase();
 	const reserved = /^(CON|CONSOLE|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/.test(stem);
 	if (
+		// 128-char ASCII-only cap bounds `<id>.spec.xml` to 137 bytes, below
+		// the 255-byte component limit; a separate byte-length check is dead
+		// code and removed rather than implying filesystem-length enforcement.
 		sessionId.length > 128 ||
-		// Returned filename component must fit filesystem limits (255 bytes
-		// for the component alone, not counting the `state/` directory
-		// prefix; checked before the charset regex).
-		new TextEncoder().encode(`${sessionId}.spec.xml`).length > 255 ||
 		!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId) ||
 		/\.$|\.\./.test(sessionId) ||
 		reserved

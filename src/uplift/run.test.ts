@@ -61,14 +61,13 @@ describe("runUplift", () => {
 		});
 		expect(byDefault.source).toBe("fallback");
 		expect(byDefault.fallbackReason).toBe("grammar_invalid:fsm_dangling_transition");
-		// F-6: advisory narrowed to enforce — dangling FSM falls back too.
+		// F-5 round-2: advisory is the opt-out - dangling FSM tolerated (legacy acceptance).
 		const advisory = await runUplift({
 			original,
 			grammarGate: "advisory",
 			complete: async () => `<BUILD_PROMPT>${legacyOnly}</BUILD_PROMPT>`,
 		});
-		expect(advisory.source).toBe("fallback");
-		expect(advisory.fallbackReason).toBe("grammar_invalid:fsm_dangling_transition");
+		expect(advisory.source).toBe("llm");
 		// F-7: foreign-namespace SCOPE must not satisfy advisory either.
 		const foreign = await runUplift({
 			original,

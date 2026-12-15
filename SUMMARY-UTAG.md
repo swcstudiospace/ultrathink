@@ -58,9 +58,12 @@ substring presence contract (e.g. wrapper-nested required children) will now rec
 Migration (F-9): direct `checkUpliftXml`/`sanitizeUpliftXml` callers relying on the old
 contract may pass `presence: "legacy"` explicitly (now inert-aware: comments/CDATA/PIs/
 quoted attributes never credit, but any depth/namespace/case still does); `runUplift`
-never uses legacy. Advisory grammar gate is narrowed to enforce (F-6/F-7): parse,
-dangling-FSM, depth, duplicate, orphan, structural and root_spawn failures fall back
-in both modes; only the staged trio's `missing_child` is tolerated. Model `corr` is
+never uses legacy. Grammar gate (F-5 round-2): the default `enforce` is a BREAKING
+narrowing vs the legacy five-child gate - parse, dangling-FSM, depth, duplicate,
+orphan, structural and doublet failures that the legacy gate accepted now fall back;
+`grammarGate: "advisory"` is the explicit opt-out restoring legacy acceptance (seam
+`missing_child`/`root_spawn` checks still apply). Only the staged trio's
+`missing_child` is tolerated by enforce. Model `corr` is
 always stripped quote-aware and only a valid caller id is minted (F-5).
 The live path is also size-capped (`MAX_UPLIFT_INPUT_LENGTH`, at parity with grammar.ts's
 `MAX_PARSE_INPUT_LENGTH`) before any scan/`removeOriginal` pass.
@@ -112,11 +115,12 @@ MERGE_GATE/SECRETS/SECURITY_REVIEW itself (`root_spawn`, any case/namespace) in 
 ## Baseline vs new numbers
 - Parse: forensic baseline raw plan-text parse 0/10 (root stripped by render.ts). The committed
   fixture now carries only each session's distinct tags (full fragment text omitted - see the
-  F-5 note under Files changed); the regression test reconstructs a placeholder element per tag,
-  re-wraps them in a root element, and each such SYNTHETIC record parses standalone **10/10** with
-  zero parse failures, and each spec's distinct-tag count reproduces FORENSIC §2.5 exactly
-  (32/18/26/39/26/52/39/22/30/30, plus root + ORIGINAL from the re-wrap). Round-2 correction
-  (F-6): that 10/10 is a parse of the reconstructed placeholders ONLY - it is NOT a parse of the
+  F-5 note under Files changed); the regression test reconstructs a placeholder element per tag
+  and re-wraps them in a root element ONLY to check distinct-tag counts reproduce FORENSIC
+  §2.5 exactly (32/18/26/39/26/52/39/22/30/30, plus root + ORIGINAL from the re-wrap);
+  well-formedness of those synthetic placeholders is by construction and is NOT cited as a
+  parse of the real baselines (F-9 round-2). Round-2 correction
+  (F-6): that check is a parse of the reconstructed placeholders ONLY - it is NOT a parse of the
   real forensic fragments, whose nesting, attributes, repeated-tag multiplicity and
   malformed/root-stripped shapes are not in this repo and are not exercised by the fixture.
   Shape-level parser coverage (nested depth, quoted attributes, self-closing leaves, repeated

@@ -382,6 +382,9 @@ function hasRootSpawnChild(inner: string): boolean {
 	// following MERGE_GATE is a root child (a counter would leave depth 1).
 	const openStack: string[] = [];
 	const openCounts = new Map<string, number>();
+	// F-7: mirror hasElement's poisoning - a non-top (mismatched) close poisons
+	// spawn credit until the stack empties, so both scanners agree on root level.
+	let broken = false;
 	for (let i = 0; i < inner.length; ) {
 		if (inner[i] !== "<") {
 			const nextLt = inner.indexOf("<", i);
@@ -466,6 +469,7 @@ function hasRootSpawnChild(inner: string): boolean {
 		const qnameUpper = rawName.toUpperCase();
 		if (isClose) {
 			if ((openCounts.get(qnameUpper) ?? 0) > 0) {
+				if (openStack[openStack.length - 1] !== qnameUpper) broken = true;
 				for (let s = openStack.length - 1; s >= 0; s--) {
 					const frame = openStack[s]!;
 					const c = (openCounts.get(frame) ?? 1) - 1;
@@ -474,9 +478,10 @@ function hasRootSpawnChild(inner: string): boolean {
 					openStack.pop();
 					if (frame === qnameUpper) break;
 				}
+				if (openStack.length === 0) broken = false;
 			}
 		} else {
-			if (openStack.length === 0 && spawnName) return true;
+			if (!broken && openStack.length === 0 && spawnName) return true;
 			if (selfClosingSlashAt(inner, i, e) === -1) {
 				openStack.push(qnameUpper);
 				openCounts.set(qnameUpper, (openCounts.get(qnameUpper) ?? 0) + 1);

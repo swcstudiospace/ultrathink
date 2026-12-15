@@ -490,6 +490,23 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		});
 	});
 
+	test("F-7: mismatched-close scanners agree on root level for spawns", () => {
+		// Pop-through empties the stack: following MERGE_GATE is a root child in both scans.
+		expect(
+			checkUpliftXml(
+				`<BUILD_PROMPT>${FULL_CHILDREN}<WRAP><INNER></WRAP><MERGE_GATE>g</MERGE_GATE></BUILD_PROMPT>`,
+				"o",
+			),
+		).toEqual({ ok: false, reason: "root_spawn" });
+		// Non-emptying mismatch: spawn stays nested under A, seam accepts.
+		expect(
+			checkUpliftXml(
+				`<BUILD_PROMPT>${FULL_CHILDREN}<A><B><C></B><MERGE_GATE>g</MERGE_GATE></C></A></BUILD_PROMPT>`,
+				"o",
+			).ok,
+		).toBe(true);
+	});
+
 	test("F-6: many openers with unmatched closers stay linear (no quadratic stack scan)", () => {
 		const junk = `${"<A>".repeat(20_000)}${"</B>".repeat(20_000)}${"</A>".repeat(20_000)}`;
 		const start = performance.now();

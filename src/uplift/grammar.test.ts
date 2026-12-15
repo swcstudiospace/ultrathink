@@ -359,7 +359,7 @@ describe("baseline regression: distinct-tag vocabulary oracle only (text-free fi
 	// or renaming-to-an-existing tag in baseline-specs.json fails below.
 	const FORENSIC_DISTINCT_TAG_COUNTS = [32, 18, 26, 39, 26, 52, 39, 22, 30, 30];
 
-	test("10/10 reconstructed placeholder records parse standalone; full grammar gate also exercised (F-11 parse-only)", () => {
+	test("reconstructed placeholder records (synthetic, NOT a parse of the real forensic fragments) are well-formed; distinct-tag counts only", () => {
 		expect(baseline.length).toBe(10);
 		expect(FORENSIC_DISTINCT_TAG_COUNTS.length).toBe(baseline.length);
 		for (const [index, spec] of baseline.entries()) {
@@ -971,8 +971,8 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		// and exact reserved stems reject); pins the non-contradictory rule.
 		expect(canonicalSpecPath("a-")).toBe("state/a-.spec.xml");
 		expect(canonicalSpecPath("a_")).toBe("state/a_.spec.xml");
-		expect(canonicalSpecPath("con-")).toBe("state/con-.spec.xml");
-		expect(canonicalSpecPath("con_")).toBe("state/con_.spec.xml");
+		expect(() => canonicalSpecPath("con-")).toThrow();
+		expect(() => canonicalSpecPath("con_")).toThrow();
 		expect(() => canonicalSpecPath("a..b")).toThrow();
 		expect(() => canonicalSpecPath("CON..txt")).toThrow();
 		// F-9: every malformed position-0 declaration takes the same invalid-declaration path.
@@ -988,6 +988,14 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		);
 		expect(attrRepair.xml).toContain('<AMBIGUITY id="x">only</AMBIGUITY>');
 		expect(attrRepair.repairs.join(" ")).not.toContain("normalised doublet");
+		// F-6 round-2: malformed first duplicate sibling is never a merge target.
+		const badFirst = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF><B></SURF><SURF>later</SURF>`,
+		);
+		const badRepair = repairSpecOnce(badFirst);
+		expect(badRepair.repairs.join(" ")).not.toContain("merged duplicate");
+		expect(badRepair.xml).toContain("later");
 	});
 
 	test("F-31/F-8: empty surface is an orphan-repair candidate; direct TRANSITION beyond cap is NOT depth-exempt", () => {
@@ -1736,8 +1744,8 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 		expect(canonicalSpecPath("COM1x")).toBe("state/COM1x.spec.xml");
 	});
 	test("F-5/F-6 round-2: exact-segment reserved names; foreign-only FSM attrs do not resolve", () => {
-		expect(canonicalSpecPath("con-.txt")).toBe("state/con-.txt.spec.xml");
-		expect(canonicalSpecPath("con_.txt")).toBe("state/con_.txt.spec.xml");
+		expect(() => canonicalSpecPath("con-.txt")).toThrow();
+		expect(() => canonicalSpecPath("con_.txt")).toThrow();
 		const xml = canonical(
 			"BUILD_PROMPT",
 			`${CORE}<SURF xmlns:a="urn:a"><STATES><STATE a:name="A" /></STATES><TRANSITION a:from="A" a:to="A"><GUARD>always</GUARD></TRANSITION></SURF>`,
@@ -1772,10 +1780,9 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 		// F-8 round-1: space/punct-before-dot reserved forms rejected; lookalikes pass.
 		for (const bad of ["CON .txt", "aux .txt", "COM1 .x"])
 			expect(() => canonicalSpecPath(bad), bad).toThrow();
-		// F-5: hyphen/underscore before a dot are not stripped by Windows, so
-		// the exact segment (con-/con_) is not a reserved device name.
-		expect(canonicalSpecPath("con-.txt")).toBe("state/con-.txt.spec.xml");
-		expect(canonicalSpecPath("con_.txt")).toBe("state/con_.txt.spec.xml");
+		// F-8 round-2: trailing -/_ stripped from stem before reserved check.
+		expect(() => canonicalSpecPath("con-.txt")).toThrow();
+		expect(() => canonicalSpecPath("con_.txt")).toThrow();
 		expect(canonicalSpecPath("COM1x")).toBe("state/COM1x.spec.xml");
 		expect(canonicalSpecPath("CONSOLE1")).toBe("state/CONSOLE1.spec.xml");
 		// F-5 round-1: a version-less/malformed declaration fails closed in the
