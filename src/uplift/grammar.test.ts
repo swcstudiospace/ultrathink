@@ -1156,7 +1156,7 @@ describe("review findings F-66..F-67 (round-6 regressions)", () => {
 		const r = repairSpecOnce(xml);
 		expect(r.repairs.filter((x) => x.includes("normalised doublet"))).toHaveLength(60);
 		expect(r.repairs.length).toBeLessThanOrEqual(100);
-		expect(r.repairs.filter((x) => x.includes("merged duplicate sibling"))).toHaveLengthLessThan(59);
+		expect(r.repairs.filter((x) => x.includes("merged duplicate sibling")).length).toBeLessThan(59);
 	});
 });
 
