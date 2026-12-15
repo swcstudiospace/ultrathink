@@ -5,7 +5,7 @@
  * Prints one JSON object; always exits 0 except usage errors (2). Fails open; the merge gate on the phase record fails closed.
  * `phase verify` is read-only: it checks the phase record and never writes.
  */
-import { readFileSync, readdirSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import type { ClaudeCompleter } from "../claude/complete.ts";
@@ -1932,7 +1932,28 @@ async function stepRun(ctx: Ctx): Promise<Output> {
 
 /** Binding writes are confined to session state files: the resolved state path must sit in a `sessions` directory. */
 function inSessionsDir(statePath: string): boolean {
-	return basename(dirname(resolve(statePath))) === "sessions";
+	const resolved = resolve(statePath);
+	const dir = dirname(resolved);
+	try {
+		if (lstatSync(dir).isSymbolicLink()) return false;
+		if (basename(realpathSync(dir)) !== "sessions") return false;
+		try {
+			if (lstatSync(resolved).isSymbolicLink()) return false;
+		} catch {}
+	} catch {
+		return false;
+	}
+	return basename(dir) === "sessions";
+}
+
+/** Strict `owner/repo` for --repo: exactly one slash, GitHub-valid owner and repo segments, no traversal. */
+function isValidRepo(value: string): boolean {
+	const parts = value.split("/");
+	if (parts.length !== 2) return false;
+	const [owner, name] = parts;
+	if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(owner) || owner.length > 39) return false;
+	if (!/^[A-Za-z0-9._-]+$/.test(name) || name === "." || name === ".." || name.includes("..")) return false;
+	return true;
 }
 
 function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
@@ -1988,12 +2009,14 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 		const ship = record.ship;
 		const session = name.slice(0, -".json".length);
 		const liveMatches =
-			ship?.pr !== undefined && ship.pr.number === prNumber && ship.pr.repo === repo;
+			ship?.pr !== undefined && ship.pr.number === prNumber && prRepo(ship.pr) === repo;
 		// A finished live PR (merged/blocked, not yet archived by a rebind) is history, not the active binding.
 		if (liveMatches && !isFinished(ship)) matches.push({ session, where: "current" });
 		else if (
 			liveMatches ||
-			ship?.history?.some((entry) => entry.pr?.number === prNumber && entry.pr?.repo === repo)
+			ship?.history?.some(
+				(entry) => entry.pr?.number === prNumber && entry.pr !== undefined && prRepo(entry.pr) === repo,
+			)
 		)
 			matches.push({ session, where: "history" });
 	}
@@ -2125,6 +2148,7 @@ export async function runShip(
 			return usageError("find takes --sessions-dir, --repo and --pr only");
 		if (!present(sessionsDir)) return usageError("find needs --sessions-dir <dir>");
 		if (!present(repo)) return usageError("find needs --repo <owner/repo>");
+		if (!isValidRepo(repo)) return usageError("find --repo must be <owner/repo>");
 		const wanted = parsePrNumber(prNumber);
 		if (wanted === undefined) return usageError("find needs --pr <number>");
 		return { code: 0, output: stepFind(resolve(sessionsDir), repo, wanted) };
@@ -2146,6 +2170,7 @@ export async function runShip(
 	let mergedAtMs: number | undefined;
 	if (command === "bind") {
 		if (!present(repo)) return usageError("bind needs --repo <owner/repo>");
+		if (!isValidRepo(repo)) return usageError("bind --repo must be <owner/repo>");
 		const wanted = parsePrNumber(prNumber);
 		if (wanted === undefined) return usageError("bind needs --pr <number>");
 		if (!present(head)) return usageError("bind needs --head <sha>");
@@ -2177,8 +2202,9 @@ export async function runShip(
 		)
 			return usageError("mark-merged takes --state, --merged-at and --merge-sha only");
 		if (mergedAt !== undefined) {
+			if (!/^[1-9]\d*$/.test(mergedAt)) return usageError("--merged-at must be epoch milliseconds");
 			const parsed = Number(mergedAt);
-			if (!Number.isFinite(parsed) || parsed <= 0)
+			if (!Number.isSafeInteger(parsed) || parsed <= 0)
 				return usageError("--merged-at must be epoch milliseconds");
 			mergedAtMs = parsed;
 		}

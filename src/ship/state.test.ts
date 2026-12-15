@@ -322,6 +322,19 @@ describe("bindShip", () => {
 		expect(result.ship?.rounds).toEqual([round]);
 	});
 
+	test("re-binding the same PR after merged/blocked archives it and starts clean in pr-open", () => {
+		for (const phase of ["merged", "blocked"] as const) {
+			seed({ ship: { phase, rounds: [], pr: PR7, mergedAt: 9, blockedReason: "x", attempts: [attempt(1)], updatedAt: 5 } });
+			const result = bindShip(statePath, { ...PR7, head: "sha7b" }, {}, 100);
+			expect(result.outcome).toBe("bound");
+			expect(result.archivedPr).toEqual(PR7);
+			expect(result.ship?.phase).toBe("pr-open");
+			expect(result.ship?.mergedAt).toBeUndefined();
+			expect(result.ship?.blockedReason).toBeUndefined();
+			expect(result.ship?.history?.[0]?.pr).toEqual(PR7);
+		}
+	});
+
 	test("a stray mergedAt on an in-flight phase is not finished: bind refuses, replace displaces it", () => {
 		seed({ ship: { phase: "needs-fixes", rounds: [], pr: PR7, mergedAt: 9, updatedAt: 5 } });
 		const before = readFileSync(statePath, "utf8");
@@ -395,6 +408,15 @@ describe("markShipMerged", () => {
 		expect(ship?.attempts).toEqual([
 			{ at: 200, step: "merge", headSha: "sha7", outcome: "passed", detail: "merge m123" },
 		]);
+	});
+
+	test("a stray mergedAt on a non-merged phase does not short-circuit markShipMerged", () => {
+		seed({ ship: { phase: "blocked", rounds: [], pr: PR7, mergedAt: 9, blockedReason: "ci", waiting: { headSha: "sha7", since: 3 }, pending: { headSha: "sha7", since: 3 }, updatedAt: 5 } });
+		const result = markShipMerged(statePath, {}, 200);
+		expect(result.outcome).toBe("merged");
+		expect(readShip(statePath)?.phase).toBe("merged");
+		expect(readShip(statePath)).not.toHaveProperty("blockedReason");
+		expect(readShip(statePath)?.attempts).toHaveLength(1);
 	});
 
 	test("an explicit mergedAt wins over now, and a repeat call is idempotent", () => {

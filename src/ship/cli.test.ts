@@ -3377,6 +3377,20 @@ describe("session↔PR binding commands", () => {
 		});
 	});
 
+	test("bind/find reject malformed --repo, mark-merged rejects non-decimal --merged-at, find recovers legacy repo from url", async () => {
+		seedSession();
+		for (const badRepo of ["noslash", "a/b/c", "o/r/../../x/y"]) {
+			expect((await runShip(["bind", "--state", bindPath(), "--repo", badRepo, "--pr", "7", "--head", "abc"], deps())).code).toBe(2);
+			expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", badRepo, "--pr", "7"], deps())).code).toBe(2);
+		}
+		for (const badAt of ["42.5", "4.2e1", "+42", " 42 ", "0x2a"]) {
+			expect((await runShip(["mark-merged", "--state", bindPath(), "--merged-at", badAt], deps())).code).toBe(2);
+		}
+		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc", base: "main" }, updatedAt: 1 });
+		const found = await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps());
+		expect(found.output).toEqual({ ok: true, done: true, matches: [{ session: "s", where: "current" }] });
+	});
+
 	test("bound on a missing file and find on a missing directory are data errors at exit 0", async () => {
 		mkdirSync(sessionsDir(), { recursive: true });
 		const out = await runShip(["bound", "--state", bindPath()], deps());

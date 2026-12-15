@@ -193,7 +193,7 @@ export function bindShip(
 				priorRepo !== undefined &&
 				pr.repo !== undefined &&
 				priorRepo === pr.repo;
-			if (priorPr && samePr) {
+			if (priorPr && samePr && !isFinished(prior)) {
 				const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
 				return writeRecord(statePath, { ...record, ship })
 					? { outcome: "updated", ship }
@@ -265,7 +265,7 @@ export function markShipMerged(
 			const prior = priorShip(record);
 			const pr = prior.pr;
 			if (!pr) return { outcome: "unbound" };
-			if (typeof prior.mergedAt === "number")
+			if (prior.phase === "merged" && typeof prior.mergedAt === "number")
 				return { outcome: "already-merged", mergedAt: prior.mergedAt };
 			const mergedAt = opts.mergedAt ?? now;
 			const mergeAttempt: ShipAttempt = {
