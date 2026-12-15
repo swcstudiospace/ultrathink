@@ -163,8 +163,8 @@ describe("buildPlanView", () => {
 		expect(buildPlanView({ ...record(), degraded: [] }, 0)).not.toHaveProperty("degraded");
 		expect(buildPlanView(record(), 0)).not.toHaveProperty("degraded");
 	});
-	test("F-24/F-28 (round 2): never dispatches persisted result.xml as fullPromptXml (fail closed)", () => {
-		expect(buildPlanView(record(), 0)).not.toHaveProperty("fullPromptXml");
+	test("F-26: a persisted record exposes its result.xml as fullPromptXml; empty xml exposes none", () => {
+		expect(buildPlanView(record(), 0).fullPromptXml).toBe("<x/>");
 		expect(
 			buildPlanView({ ...record(), result: { ...record().result, xml: "" } }, 0),
 		).not.toHaveProperty("fullPromptXml");

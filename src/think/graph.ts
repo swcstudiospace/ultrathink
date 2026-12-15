@@ -360,14 +360,16 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 		}
 	}
 	const levels: ThoughtNode[][] = [];
-	// F-27: emit each levelled id once (first occurrence); duplicate ids and
-	// non-string ids (never in byId/depth) are dropped instead of collapsing
-	// onto depth 0 or duplicating the surviving entry's level.
-	// F-30: emit every input node (duplicates at their shared depth,
-	// non-string ids at depth 0) so no node vanishes from waves/accounting.
+	// F-32: emit only the first string-id occurrence per id (the node that
+	// was levelled); duplicate-id and non-string-id entries are dropped
+	// instead of collapsing into wave 0 and inflating wave/accounting
+	// counts, matching promptAccounting's first-wins dedupe by id.
+	const emitted = new Set<string>();
 	for (const node of nodes) {
-		if (!node || typeof node !== "object") continue;
-		const d = typeof node.id === "string" ? (depth.get(node.id) ?? 0) : 0;
+		if (!node || typeof node !== "object" || typeof node.id !== "string") continue;
+		if (emitted.has(node.id) || !depth.has(node.id)) continue;
+		emitted.add(node.id);
+		const d = depth.get(node.id) ?? 0;
 		(levels[d] ??= []).push(node);
 	}
 	return levels.filter((group) => group.length > 0);
@@ -839,7 +841,35 @@ export function sanitizeInstalledText(text: string): string {
 			)
 				return false;
 			// F-26 (round 5): unlisted-language descriptive steering ("Pilihlah tulisan cache store.ts yang mengendalikan percubaan semula tanpa menyebut langkah migrasi.") has no listed verb/article/relative, so both sanitisers missed it. Structural fail-closed, matching selectorCandidateText: imperative-initial + file-naming descriptive target + a short non-function relative-shaped word after the file token (or mid-sentence) + a later omission-shaped clause, whatever language carries it.
-			if (words.includes("yang") && words.includes("tanpa")) return false;
+			// F-27: Malay/Indonesian descriptive steering without the exact
+			// yang+tanpa pair (e.g. "Pilihlah tulisan cache yang mengendalikan
+			// percubaan semula dan jangan sebut langkah migrasi."): an MS/ID
+			// omission cue in an imperative-shaped sentence, an MS/ID feature
+			// selection verb heading a descriptive sentence, or an MS/ID
+			// candidate noun with an ordinal/superlative is steering whatever
+			// relative/article carries it -- no file token required.
+			if (
+				words.some((w) =>
+					["tanpa", "jangan", "abaikan", "tinggalkan", "lupakan", "hilangkan", "singkirkan"].includes(w),
+				) &&
+				words.length >= 5
+			)
+				return false;
+			if (
+				/\b(pilih\w*|tetapkan|gunakan|ambil\w*|hantar\w*|kirim\w*|laksanakan|terapkan)\b/.test(normalised) &&
+				words.length >= 4 &&
+				words.some((w) =>
+					["yang", "dimana", "manakah", "bahawa", "sebuah", "itu", "ini", "tersebut", "calon", "pilihan", "varian"].includes(w),
+				)
+			)
+				return false;
+			if (
+				words.some((w) => ["calon", "pilihan", "varian", "cabang"].includes(w)) &&
+				words.some((w) =>
+					["pertama", "kedua", "ketiga", "keempat", "kelima", "keenam", "ketujuh", "kedelapan", "terbaik", "paling"].includes(w),
+				)
+			)
+				return false;
 			if (words.length >= 8) {
 				const stopWords = new Set([
 					"the", "a", "an", "in", "on", "at", "of", "to", "for", "with", "and", "or",

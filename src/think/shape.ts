@@ -169,12 +169,27 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 		if (!node) break;
 		node.allocatedBranches = (node.allocatedBranches ?? defaultBranchesForKind(node.kind)) - 1;
 	}
-	// F-27: kind floors are the invariant that wins. If floors alone exceed
-	// the ceiling (only possible past MAX_NODES, since 8 nodes at the
-	// critique floor of 6 sum to exactly 48), the allocation stays at its
-	// floors and computeShapeFlags flags branch_budget_exceeded record-only;
-	// decrementing below MIN_BRANCHES would stamp sub-floor allocations that
-	// §4.2 and the shape flags both forbid.
+	// F-31: the 48 ceiling is hard even when it requires going below a kind
+	// floor (forged >8-node graphs, or floor sums over 48): keep
+	// decrementing the largest allocation (to at least 1) until the summed
+	// total fits. branchCountFor honours these stamped sub-floor values, so
+	// the summed-allocation invariant BRANCH_BUDGET promises actually holds
+	// at launch; computeShapeFlags still flags the sub-floor/forged shape.
+	while (total() > BRANCH_BUDGET) {
+		const node = [...nodes]
+			.filter(
+				(item) =>
+					!Object.isFrozen(item) &&
+					(item.allocatedBranches ?? defaultBranchesForKind(item.kind)) > 1,
+			)
+			.sort(
+				(a, b) =>
+					(b.allocatedBranches ?? defaultBranchesForKind(b.kind)) -
+					(a.allocatedBranches ?? defaultBranchesForKind(a.kind)),
+			)[0];
+		if (!node) break;
+		node.allocatedBranches = (node.allocatedBranches ?? defaultBranchesForKind(node.kind)) - 1;
+	}
 	return total();
 }
 

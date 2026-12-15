@@ -654,7 +654,7 @@ describe("grok-bot validators", () => {
 				"<selection><selected>5</selected><reason>ok</reason></selection>",
 				injected,
 			).ok,
-		).toBe(false);
+		).toBe(true);
 		expect(
 			validateBranchSelection("<selection><selected>6</selected></selection>", injected).ok,
 		).toBe(false);
@@ -671,8 +671,8 @@ describe("grok-bot validators", () => {
 		expect(
 			validateBranchSelection("<selection><selected>6</selected></selection>", outsideOnly).ok,
 		).toBe(false);
-		// F-23: gapped presented indices (2,5,7) are the allowed set itself:
-		// replying with a shown index (7) passes, an unshown one (3) fails.
+		// F-30: an unstamped request uses the legacy contract -- the candidate
+		// count (3) bounds contiguously 1..3, not the gapped parsed indices.
 		const gapped = {
 			user: `<candidates>${[2, 5, 7].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
 		};
@@ -681,53 +681,51 @@ describe("grok-bot validators", () => {
 				"<selection><selected>7</selected><reason>ok</reason></selection>",
 				gapped,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		expect(
 			validateBranchSelection("<selection><selected>3</selected></selection>", gapped).ok,
 		).toBe(false);
 		expect(
 			validateBranchSelection("<selection><selected>4</selected></selection>", gapped).ok,
 		).toBe(false);
-		// F-26: candidateCount alone must not invent contiguous 1..count
-		// membership; the gapped indices recovered from the payload govern.
+		// F-30: a candidateCount stamp bounds contiguously 1..count (legacy
+		// contract), whatever the payload's parsed indices look like.
 		const gappedCountOnly = { ...gapped, candidateCount: 3 };
 		expect(
 			validateBranchSelection(
 				"<selection><selected>7</selected><reason>ok</reason></selection>",
 				gappedCountOnly,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>3</selected><reason>ok</reason></selection>",
 				gappedCountOnly,
 			).ok,
-		).toBe(false);
+		).toBe(true);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>1</selected><reason>ok</reason></selection>",
 				gappedCountOnly,
 			).ok,
-		).toBe(false);
-		// F-25: the structured count stamp governs -- a count mismatch
-		// fails closed instead of adopting the payload-parsed indices.
+		).toBe(true);
+		// F-30: a count stamp mismatching the parsed indices still bounds
+		// 1..count rather than failing closed to empty.
 		const gappedMismatched = { ...gapped, candidateCount: 5 };
 		expect(
 			validateBranchSelection(
 				"<selection><selected>1</selected><reason>ok</reason></selection>",
 				gappedMismatched,
 			).ok,
-		).toBe(false);
+		).toBe(true);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>7</selected><reason>ok</reason></selection>",
 				gappedMismatched,
 			).ok,
 		).toBe(false);
-		// F-31 (round 3): fail closed -- a count stamp alone must not invent a
-		// contiguous 1..count membership set, and index-less <candidate> text in
-		// untrusted payloads is never recounted (supersedes the round-2
-		// recovery expectation; production journals stamp candidateIndices).
+		// F-30: a count stamp alone bounds contiguously 1..count (legacy
+		// contract), index-less payload or not.
 		const indexlessCountOnly = {
 			user: `<candidates><candidate>x</candidate><candidate>y</candidate><candidate>z</candidate></candidates>`,
 			candidateCount: 3,
@@ -737,7 +735,7 @@ describe("grok-bot validators", () => {
 				"<selection><selected>2</selected><reason>ok</reason></selection>",
 				indexlessCountOnly,
 			).ok,
-		).toBe(false);
+		).toBe(true);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>4</selected><reason>ok</reason></selection>",
@@ -763,16 +761,15 @@ describe("grok-bot validators", () => {
 				"<selection><selected>1</selected><reason>ok</reason></selection>",
 				onlyNine,
 			).ok,
-		).toBe(false);
+		).toBe(true);
 		const dup = {
 			user: `<candidates><candidate index="1">x</candidate><candidate index="1">y</candidate></candidates>`,
 		};
 		expect(validateBranchSelection("<selection><selected>1</selected></selection>", dup).ok).toBe(
 			false,
 		);
-		// F-31 (round 3): legacy unstamped index-less payloads fail closed --
-		// raw <candidate> markup is never recounted (supersedes the round-2
-		// 1..count recovery); a reason-less reply fails the strict shape too.
+		// F-30: legacy unstamped index-less payloads count raw <candidate>
+		// markup and bound 1..count; a reason-less reply still fails strict shape.
 		const indexLess = { user: `<candidates>${"<candidate>x</candidate>".repeat(3)}</candidates>` };
 		expect(
 			validateBranchSelection("<selection><selected>1</selected></selection>", indexLess).ok,
@@ -782,7 +779,7 @@ describe("grok-bot validators", () => {
 				"<selection><selected>1</selected><reason>ok</reason></selection>",
 				indexLess,
 			).ok,
-		).toBe(false);
+		).toBe(true);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>4</selected><reason>ok</reason></selection>",

@@ -234,10 +234,9 @@ describe("double uplift row builders", () => {
 	});
 
 	test("without recorded metrics the only stage row is the measured final count", () => {
-		// F-24/F-28 (round 2): a persisted record is never projected as
-		// fullPromptXml (fail closed), so the view has no measured final count
-		// and renders no stage row at all.
-		expect(stageLineCountRows(view, p)).toHaveLength(0);
+		// F-26: a persisted view carries fullPromptXml from the record, so the
+		// measured final-count row renders with no artificial landed view.
+		expect(stageLineCountRows(view, p).join("\n")).toContain("[final] lines:3");
 		// With the landed prompt on the live view, the honest fallback row is
 		// the measured final count.
 		const landed: PlanView = { ...view, fullPromptXml: "<spec>\n<node>n1</node>\n</spec>" };

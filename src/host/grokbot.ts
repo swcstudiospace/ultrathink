@@ -565,38 +565,27 @@ export function validateBranchSelection(
 					? Number.isInteger(request.candidateCount) &&
 						request.candidateCount >= 0 &&
 						request.candidateCount <= MAX_BRANCHES
-						? (() => {
-								// F-26: a count alone must not invent a contiguous
-								// 1..count membership set -- presented indices are
-								// gapped (2,5,7), so recovering them from the
-								// payload (when their count matches the stamp)
-								// governs. Only a payload with no recoverable
-								// indices falls back to contiguous legacy bounds.
-								const parsed = presentedCandidateIndices(request.user ?? "");
-								// F-25: the structured count stamp governs over the
-								// untrusted payload parse: indices recover only when
-								// their count matches the stamp. A mismatch (e.g.
-								// injected indices inflating/shrinking the set)
-								// fails closed instead of adopting the parsed set.
-								if (parsed.length > 0)
-									return parsed.length === request.candidateCount ? parsed : [];
-								// F-31: fail closed. A count stamp alone must not
-								// invent contiguous 1..count membership, and index-less
-								// <candidate> text in untrusted payloads must not be
-								// counted to inflate the bound.
-								return [];
-							})()
+						? // F-30: restore the legacy count contract -- a count stamp
+							// alone bounds contiguously 1..count (TOT_BRANCHES-style),
+							// parsed-length mismatch or not, so legacy/unstamped-shaped
+							// payloads validate-or-reprompt consistently instead of
+							// always failing closed and degrading the node.
+							Array.from({ length: request.candidateCount }, (_, i) => i + 1)
 						: []
 					: (() => {
-							// F-24: legacy unstamped index-less payloads (no stamps, no
-							// index= anywhere in <candidates>) recover contiguous 1..count
-							// from the raw candidate count; indexed payloads use parsed set.
-							const parsed = presentedCandidateIndices(request.user ?? "");
-							// F-31: legacy unstamped payloads fail closed -- never
-							// recount raw index-less <candidate> markup (attacker-
-							// influenceable, section boundaries trickable by nested
-							// </candidates> in a conclusion text).
-							return parsed;
+							// F-30: legacy unstamped payloads (no stamps at all) count
+							// every <candidate> opening in the <candidates> section --
+							// index-less markup included, as before -- and bound
+							// contiguously 1..count, rather than adopting gapped parsed
+							// indices or failing closed on index-less payloads.
+							const user = request.user ?? "";
+							const open = user.indexOf("<candidates>");
+							const close = open === -1 ? -1 : user.indexOf("</candidates>", open);
+							if (open === -1 || close === -1) return [];
+							const count = (
+								user.slice(open + "<candidates>".length, close).match(/<candidate[\s>]/g) ?? []
+							).length;
+							return Array.from({ length: Math.min(count, MAX_BRANCHES) }, (_, i) => i + 1);
 						})();
 	const presented = presentedIndices.length;
 	// F-28: a payload spanning several nodes (wave-style) cannot bound a

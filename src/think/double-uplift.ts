@@ -81,9 +81,15 @@ const clampedAllocated = (v: unknown): number | undefined => {
 	const n = safeNum(v);
 	return n === undefined ? undefined : Math.min(MAX_BRANCHES, Math.max(MIN_BRANCHES, n));
 };
-/** F-25: a degraded stamp alone earns no zero exemption when the node still carries a fill (conclusion/branches/evidence); only a genuinely empty degraded node (graph-failure skip, degradeNode) counts zero. */
+/**
+ * F-25/F-29: a degraded stamp alone earns no zero exemption when the node
+ * still carries branch evidence (branches/totEvidence); only a genuinely
+ * empty degraded node (graph-failure skip, degradeNode) counts zero. A
+ * non-empty conclusion ALONE is not branch evidence: a degraded node with
+ * conclusion text but no branches array must not fall through to the
+ * clamped allocation/kind default and resurrect suppressed spend.
+ */
 const hasPresentFill = (n: ThoughtNode): boolean =>
-	(typeof n.conclusion === "string" && n.conclusion.trim() !== "") ||
 	(Array.isArray(n.branches) && n.branches.length > 0) ||
 	(typeof n.totEvidence === "object" && n.totEvidence !== null);
 
@@ -136,7 +142,11 @@ export function promptAccounting(
 								: undefined) ??
 							(Array.isArray(n.totEvidence?.branches) && n.totEvidence.branches.length > 0
 								? n.totEvidence.branches.length
-								: undefined))
+								: undefined) ??
+							// F-29: terminal 0 for a degraded node with a present
+							// fill but no branch array -- remembered here so the
+							// clamped-allocation fallback below cannot resurrect it.
+							0)
 						: undefined) ??
 					clampedAllocated(n.allocatedBranches) ??
 					clampedAllocated(n.totEvidence?.allocatedBranches) ??

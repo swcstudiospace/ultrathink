@@ -541,11 +541,16 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(record.skill ? { skill: record.skill.name } : {}),
 		...(plan?.graphId ? { graphId: plan.graphId } : {}),
 		...(graph?.goal ? { goal: graph.goal } : {}),
-		// F-24/F-28 (round 2): a persisted record is unauthenticated session
-		// data, so its result.xml is never dispatched as fullPromptXml and
-		// no recorded field (shape, accounting line, node stamps) decides
-		// withholding -- fail closed by construction. branchBudgetExceeded
-		// below stays advisory surfacing of any recorded claim over 48.
+		// F-26: restore the persisted-view contract: a persisted record's
+		// final prompt is exposed as fullPromptXml (display-only projection;
+		// dispatch gating below still derives from the record's own gate
+		// projection, never from this text) so stageLineCountRows and the
+		// full-prompt renderer work for persisted views exactly as for live
+		// PlanViews, instead of returning no rows until an artificial landed
+		// view is constructed in tests.
+		...(typeof record.result?.xml === "string" && record.result.xml !== ""
+			? { fullPromptXml: record.result.xml }
+			: {}),
 		elapsedMs,
 		...(recordedBranchSpendExceeded(record) ? { branchBudgetExceeded: true } : {}),
 		nodes,
