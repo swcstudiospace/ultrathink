@@ -320,7 +320,11 @@ describe("validator mechanics", () => {
 	test("F-6: unclosed model ORIGINAL strips content through the root close (no leaked siblings)", () => {
 		// Leaked CORE after an unclosed ORIGINAL must not satisfy the skeleton.
 		expect(() =>
-			toCanonicalSpecRecord(`<BUILD_PROMPT><ORIGINAL>paraphrase ${CORE}</BUILD_PROMPT>`, "orig", "s1"),
+			toCanonicalSpecRecord(
+				`<BUILD_PROMPT><ORIGINAL>paraphrase ${CORE}</BUILD_PROMPT>`,
+				"orig",
+				"s1",
+			),
 		).toThrow();
 		expect(() =>
 			toCanonicalSpecRecord(
