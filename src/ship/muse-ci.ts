@@ -932,6 +932,31 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				armed = arm({ prNumber: input.prNumber, method: config.mergeMethod, headSha: finalHead });
 			}
 			if (!armed.ok) return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
+			// F-10: the pre-arm check above and the arm call are not atomic -
+			// a push between them is pinned server-side only when the arm
+			// impl honors headSha (--match-head-commit in the default gh
+			// impl; injected seams must do the equivalent). Re-check after
+			// the arm: if the head moved under a seam that ignored the pin,
+			// best-effort disable the just-armed auto-merge and hold.
+			if (!headUnchanged()) {
+				if (!armed.merged) {
+					try {
+						run(["gh", "pr", "merge", String(input.prNumber), "--disable-auto"], {
+							cwd: input.cwd,
+							timeoutMs,
+						});
+					} catch {
+						// Best effort: the blocked outcome below is the record.
+					}
+				}
+				return {
+					status: "blocked",
+					headSha: finalHead,
+					rounds,
+					reason:
+						"review passed; merge held: PR head moved after auto-merge arm; auto-merge disable attempted, not armed on the unreviewed head",
+				};
+			}
 			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };
 			return { status: "armed", headSha: finalHead, rounds, reason };
 		};

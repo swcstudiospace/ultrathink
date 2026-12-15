@@ -348,7 +348,37 @@ describe("reconcileRound", () => {
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});
 
-	test("legacy later-round fold with no touched evidence keeps legacy rule for located, never clears unlocated blocker/major/security (F-8/F-9)", () => {
+	test("same-round fold never clears located major/security even with touched evidence; later round does (F-8)", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[
+				raw({ severity: "major", kind: "correctness" }),
+				raw({ body: "sec issue", path: "src/s.ts", severity: "minor", kind: "security" }),
+				raw({ body: "minor issue", path: "src/m.ts", severity: "minor" }),
+			],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		const same = reconcileRound(ledger, [], {
+			round: 1,
+			headSha: "b".repeat(40),
+			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts", "src/s.ts", "src/m.ts"] },
+		});
+		// Major and minor-security are high-stakes: same-round cross-run
+		// fold must not clear them on a cosmetic touch + reviewer miss.
+		// Only the minor non-security finding clears (latch fix).
+		expect(same.addressed.map((f) => f.id)).toEqual(["F-3"]);
+		expect(computeDriverScore(ledger.findings, RAN).score).toBeLessThan(5);
+		const later = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts", "src/s.ts"] },
+		});
+		expect(later.addressed.map((f) => f.id)).toEqual(["F-1", "F-2"]);
+		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
+	});
+
+	test("no evidence channel fails closed for every finding; unlocated never clears (F-8/F-9)", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(
 			ledger,
@@ -361,11 +391,15 @@ describe("reconcileRound", () => {
 			{ round: 1, headSha: "a".repeat(40) },
 		);
 		const fold = reconcileRound(ledger, [], { round: 2, headSha: "b".repeat(40) });
-		// F-8: no evidence channel => located clears on later round+moved head.
-		// F-9: unlocated minor clears; unlocated blocker/major/security never.
-		expect(fold.addressed.map((f) => f.id)).toEqual(["F-1", "F-2"]);
-		expect(ledger.findings[2]?.disposition.status).toBe("open");
-		expect(ledger.findings[3]?.disposition.status).toBe("open");
+		// F-8/F-9: no evidence channel => nothing clears, located or not;
+		// unlocated findings never auto-address by disappearance.
+		expect(fold.addressed).toEqual([]);
+		expect(ledger.findings.map((f) => f.disposition.status)).toEqual([
+			"open",
+			"open",
+			"open",
+			"open",
+		]);
 		// With an evidence channel supplied, located fails closed without touch.
 		const ledger2 = createLedger("acme/app", 7);
 		reconcileRound(ledger2, [raw({})], { round: 1, headSha: "a".repeat(40) });

@@ -773,6 +773,82 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		]);
 	});
 
+	// F-12/F-8 at driver level: seeded major and security-kind findings
+	// fixed between runs must NOT reach 5/5 on the same-round cross-run
+	// fold (moved head + touched file + reviewer miss); only minor/nit
+	// non-security findings un-latch in round 1 (test above).
+	test("seeded major/security findings do not un-latch on the same-round moved head at driver level (F-8/F-12)", async () => {
+		const priorLedger = createLedger("acme/app", 7);
+		reconcileRound(
+			priorLedger,
+			[
+				{
+					body: "cache write races on concurrent put",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+				{
+					body: "token logged at debug level",
+					path: "src/s.ts",
+					line: 3,
+					severity: "minor",
+					kind: "security",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4.5 })],
+			outcome: { status: "blocked", reason: "held" },
+			ledger: priorLedger,
+		});
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			priorVerdict,
+			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
+			statuses: [status({ headSha: fixedSha })],
+		});
+		const fr = fixRun();
+		const compareRun: Run = (argv) =>
+			argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")
+				? { exitCode: 0, stdout: "src/c.ts\nsrc/s.ts\n", stderr: "" }
+				: fr.run(argv);
+		const out = await runMuseCiReview({
+			...base,
+			run: compareRun,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+		});
+		// Round 1: both high-stakes findings stay open despite moved head,
+		// touched files, and a clean re-review - no 5/5, no arm.
+		expect(out.rounds[0]?.driverScore?.openMajors).toBe(1);
+		expect(out.rounds[0]?.driverScore?.score).toBe(3.5);
+		expect(out.status).toBe("blocked");
+		expect(h.armed).toEqual([]);
+		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
+		expect(ledger?.findings.map((f) => f.disposition.status)).toEqual(["open", "open"]);
+	});
+
+	test("a head moved after the arm call is held and auto-merge disable is attempted (F-10)", async () => {
+		const h = harness({
+			reviews: [pass],
+			// start, fresh-before-gate, pre-arm check all on SHA_A; the
+			// post-arm re-check sees SHA_B (a seam that ignored headSha).
+			statuses: [status(), status(), status(), status({ headSha: SHA_B })],
+		});
+		const { run, calls } = fixRun();
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("blocked");
+		if (out.status === "blocked") expect(out.reason).toContain("head moved after auto-merge arm");
+		expect(
+			calls.some((argv) => argv.includes("--disable-auto")),
+		).toBe(true);
+	});
+
 	test("a seeded finding reproduced on the same head stays open: the score does not clear without evidence", async () => {
 		const priorLedger = createLedger("acme/app", 7);
 		reconcileRound(
