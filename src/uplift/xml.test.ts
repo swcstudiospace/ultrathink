@@ -2,6 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import {
+	type UpliftCheck,
 	checkUpliftXml,
 	escapeXml,
 	ensureOriginal,
@@ -291,14 +292,15 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 	});
 
 	test("F-5: prefixed required child needs a binding in the root namespace; self-closing does not; malformed '<' attr fake is inert", () => {
-		const missingScope = { ok: false, reason: "missing_child", missing: ["SCOPE"] } as const;
+		const missingScope: UpliftCheck = { ok: false, reason: "missing_child", missing: ["SCOPE"] };
 		// Unbound prefix never satisfies (grammar.ts rejects it).
 		const unbound = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<ns:SCOPE>s</ns:SCOPE>");
 		expect(checkUpliftXml(`<BUILD_PROMPT>${unbound}</BUILD_PROMPT>`, "o")).toEqual(missingScope);
 		// Bound to the root's default namespace (root or self binding) satisfies.
 		const bound = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<ns:SCOPE>s</ns:SCOPE>");
 		expect(
-			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${bound}</BUILD_PROMPT>`, "o").ok,
+			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${bound}</BUILD_PROMPT>`, "o")
+				.ok,
 		).toBe(true);
 		const selfBound = FULL_CHILDREN.replace(
 			"<SCOPE>s</SCOPE>",
@@ -351,7 +353,9 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 	test("F-6: many openers with unmatched closers stay linear (no quadratic stack scan)", () => {
 		const junk = `${"<A>".repeat(20_000)}${"</B>".repeat(20_000)}${"</A>".repeat(20_000)}`;
 		const start = performance.now();
-		expect(checkUpliftXml(`<BUILD_PROMPT>${junk}${FULL_CHILDREN}</BUILD_PROMPT>`, "o").ok).toBe(true);
+		expect(checkUpliftXml(`<BUILD_PROMPT>${junk}${FULL_CHILDREN}</BUILD_PROMPT>`, "o").ok).toBe(
+			true,
+		);
 		expect(performance.now() - start).toBeLessThan(1000);
 	});
 
