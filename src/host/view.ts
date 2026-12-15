@@ -423,10 +423,14 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 			Number(m[3]) === selections &&
 			Number(m[4]) === branches + selections + 3
 		)
-			return recorded;
+			// F-26: stamps+line from the same unauthenticated persisted record
+			// are not authentication; never honour the line verbatim or label
+			// it (measured) -- present the stamp sums as (derived), matching
+			// buildGraphView.
+			return `${line} (derived)`;
 		return undefined;
 	}
-	return `${line} (measured)`;
+	return `${line} (derived)`;
 }
 
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {
@@ -444,8 +448,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				const ref = tracking?.linear.steps[`${node.id}.${row.step}`];
 				return {
 					step: row.step,
-					// F-25: step titles are persisted-record text too: sanitise before rendering, never verbatim.
-					title: sanitizeInstalledText(selectorCandidateText(row.item.replace(NODE_PREFIX, ""))),
+					// F-25/F-33: step titles are persisted-record text too: sanitise
+					// before rendering, never verbatim; guard typeof before replace.
+					title: sanitizeInstalledText(
+						selectorCandidateText(typeof row.item === "string" ? row.item.replace(NODE_PREFIX, "") : ""),
+					),
 					...(ref ? { identifier: ref.identifier, url: ref.url } : {}),
 				};
 			});
@@ -488,7 +495,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	});
 	const clarifications = (record.clarifications ?? []).map((c) => {
 		const options = Array.isArray(c.options) ? c.options : [];
-		const recommended = options.find((o) => o?.label === c.default)?.label ?? c.default;
+		// F-33: guard untrusted option labels/default before use in the view.
+		const defaultLabel = typeof c.default === "string" ? c.default : undefined;
+		const recommended =
+			options.find((o) => typeof o?.label === "string" && o.label === defaultLabel)?.label ??
+			defaultLabel;
 		return {
 			id: c.id,
 			// F-26: forged non-string question must fail closed like title/thinking/conclusion, never reach text.split.

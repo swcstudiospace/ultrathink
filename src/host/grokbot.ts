@@ -519,7 +519,9 @@ export function validateClarify(raw: string, maxQuestions = 4): Validation {
  */
 function presentedCandidateIndices(user: string): number[] {
 	const open = user.indexOf("<candidates>");
-	const close = user.lastIndexOf("</candidates>");
+	// F-31: first close after open, never lastIndexOf -- a nested
+	// </candidates> inside candidate text must not extend the section.
+	const close = user.indexOf("</candidates>", open);
 	if (open === -1 || close === -1 || close < open) return [];
 	const section = user.slice(open + "<candidates>".length, close);
 	const indices = [...section.matchAll(/<candidate index="(\d+)"/g)].map((m) => Number(m[1]));
@@ -578,18 +580,10 @@ export function validateBranchSelection(
 								// fails closed instead of adopting the parsed set.
 								if (parsed.length > 0)
 									return parsed.length === request.candidateCount ? parsed : [];
-								// F-27 (round 2): legacy index-less payloads (no index
-								// attributes anywhere) presented candidates by count
-								// alone -- recover the contiguous 1..count contract
-								// direct callers relied on. Payloads carrying index
-								// attributes that mismatch the stamp stay fail-closed.
-								if (
-									parsed.length === 0 &&
-									request.candidateCount >= 1 &&
-									/<candidates>[\s\S]*?<candidate(?=[\s>])/.test(request.user ?? "") &&
-									!/<candidates>[\s\S]*?<candidate[^>]*\bindex\s*=/.test(request.user ?? "")
-								)
-									return Array.from({ length: request.candidateCount }, (_, i) => i + 1);
+								// F-31: fail closed. A count stamp alone must not
+								// invent contiguous 1..count membership, and index-less
+								// <candidate> text in untrusted payloads must not be
+								// counted to inflate the bound.
 								return [];
 							})()
 						: []
@@ -598,18 +592,11 @@ export function validateBranchSelection(
 							// index= anywhere in <candidates>) recover contiguous 1..count
 							// from the raw candidate count; indexed payloads use parsed set.
 							const parsed = presentedCandidateIndices(request.user ?? "");
-							if (parsed.length > 0) return parsed;
-							const user = request.user ?? "";
-							const section = user.slice(
-								user.indexOf("<candidates>") + "<candidates>".length,
-								user.lastIndexOf("</candidates>"),
-							);
-							if (!/<candidates>/.test(user) || /<candidate[^>]*\bindex\s*=/.test(section))
-								return parsed;
-							const rawCount = section.match(/<candidate(?=[\s>])/g)?.length ?? 0;
-							return rawCount >= 1 && rawCount <= MAX_BRANCHES
-								? Array.from({ length: rawCount }, (_, i) => i + 1)
-								: parsed;
+							// F-31: legacy unstamped payloads fail closed -- never
+							// recount raw index-less <candidate> markup (attacker-
+							// influenceable, section boundaries trickable by nested
+							// </candidates> in conclusion text).
+							return parsed;
 						})();
 	const presented = presentedIndices.length;
 	// F-28: a payload spanning several nodes (wave-style) cannot bound a

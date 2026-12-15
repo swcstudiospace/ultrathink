@@ -719,8 +719,10 @@ export function selectorCandidateText(text: string): string {
 			)
 				return false;
 			// F-27: participle paraphrase ("Ship the store.ts cache write handling retries and drop the migration step.") carries no that/which/it/this anchor: imperative/selection verb + article + -ing participle clause + and/while/without + omission verb is steering.
+			// F-28: fail closed structurally: imperative-initial + definite article
+			// + -ing clause is steering whatever verb follows (no omission list).
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing|leaving)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b[a-z]+ing\b/.test(
 					normalised,
 				) ||
 				/\b(?:choose|select|pick|prefer|elect|adopt|use|take|ship|deploy|deliver|release|keep|retain|maintain)\b[^.;:]*\b(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing|leaving)\b/.test(
@@ -1082,10 +1084,13 @@ async function attemptBranch(
 	// NOT counted as a completed measured attempt, even when opts.signal
 	// itself is still live; no late-settlement handler stamps it.
 	let released = false;
-	const stamp = (count = 1, late = false): void => {
-		if (stamped || (raceState?.lost && !late)) return;
+	const stamp = (count = 1, _late = false): void => {
+		// F-29: a call that settled billed counts exactly once however it
+		// settled (main try, error path, or late handler after race loss);
+		// suppressing a settled success here under-counted billed spend.
+		if (stamped) return;
 		stamped = true;
-		// F-24/F-29: charge `count` (chargeCalls caps it at the remaining ceiling and returns the charged amount), release the reservation exactly once; finally-release below covers abort paths that never stamp.
+		// F-24/F-29: charge `count` uncapped (see chargeCalls), release the reservation exactly once; finally-release below covers abort paths that never stamp.
 		const charged =
 			(noteBranch?.(count, released ? 0 : MAX_PROVIDER_ATTEMPTS_PER_CALL) as unknown as
 				| number
@@ -1165,10 +1170,12 @@ async function attemptSelection(
 	// race outcome counts; a late settlement after the watcher won is
 	// never stamped (no late-settlement handler).
 	let released = false;
-	const stamp = (count = 1, late = false): void => {
-		if (stamped || (raceLost && !late)) return;
+	const stamp = (count = 1, _late = false): void => {
+		// F-29: as attemptBranch -- a settled billed call counts exactly once
+		// via any path; race-lost suppression only in the late handler's guard.
+		if (stamped) return;
 		stamped = true;
-		// F-24/F-29: charge `count` (chargeCalls caps it at the remaining ceiling and returns the charged amount), release exactly once; finally-release covers abort paths that never stamp.
+		// F-24/F-29: charge `count` uncapped, release exactly once; finally-release covers abort paths that never stamp.
 		const charged =
 			(noteSelection?.(count, released ? 0 : MAX_PROVIDER_ATTEMPTS_PER_CALL) as unknown as
 				| number
@@ -1466,7 +1473,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 		if (causeRoot instanceof BudgetExceededError)
 			return { transient: false, reason: "branch budget exhausted" };
 		if (causeRoot instanceof FillRejectedError)
-			return { transient: true, reason: "fill rejected (malformed)" };
+			return { transient: false, reason: "fill rejected (malformed)" };
 		return classifyFill(root.providerCause, now);
 	}
 	// F-24: malformed replies retry at the fill layer (1 + fillRetries attempts
@@ -1536,7 +1543,9 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 		ctx.failed.add(node.id);
 		ctx.causes.set(node.id, describeCause(new FillRejectedError()));
 		ctx.providerFailed.delete(node.id);
-		ctx.malformedFailed.delete(node.id);
+		// F-24: emptied-by-sanitize is deterministic for same content; mark malformed so
+		// repairPass does not re-run the same tree, re-empty, and burn a second tree.
+		ctx.malformedFailed.add(node.id);
 		return;
 	}
 	const effectiveThinking = installedThinking.trim() ? installedThinking : installedConclusion;
@@ -1639,10 +1648,11 @@ function chargeCalls(
 	// attempts each completer reports. The excess over the cap is not
 	// hidden -- it accumulates in budgetOverflow and surfaces via the
 	// shape block's used/flag, so capped stamps never conceal real spend.
-	const alreadyCharged = ctx.branchCalls + ctx.selectionCalls;
-	const charged = Math.min(Math.max(0, count), Math.max(0, BRANCH_BUDGET - alreadyCharged));
-	const excess = Math.max(0, count) - charged;
-	if (excess > 0) ctx.budgetOverflow = (ctx.budgetOverflow ?? 0) + excess;
+	// F-23/F-25: charge the full billed count uncapped. Capping stamps at 48
+	// while diverting excess to an overflow excluded from promptAccounting
+	// attested <=48 while real spend exceeded it. Launch reservations gate
+	// starts; settlement must attest what was actually billed.
+	const charged = Math.max(0, count);
 	if (kind === "branch") {
 		ctx.branchCalls += charged;
 		ctx.branchLaunched = Math.max(0, ctx.branchLaunched - reserved);
@@ -1975,13 +1985,32 @@ async function repairPass(
 				[],
 				(count, reserved) => chargeCalls(ctx, "selection", count, reserved),
 				(count, reserved) => chargeCalls(ctx, "branch", count, reserved),
-				// F-24: repair reserves always launch (no 48 gate, see above);
-				// overspend settles capped in chargeCalls and flags via budgetOverflow.
+				// F-23: repair reserves obey the same shared 48 launch gate as
+				// fillNode; excess repair work degrades instead of launching
+				// unbounded trees whose spend stamps capped out of accounting.
 				() => {
+					if (
+						ctx.branchCalls +
+							ctx.selectionCalls +
+							ctx.branchLaunched +
+							ctx.selectionLaunched +
+							MAX_PROVIDER_ATTEMPTS_PER_CALL >
+						BRANCH_BUDGET
+					)
+						return false;
 					ctx.branchLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
 					return true;
 				},
 				() => {
+					if (
+						ctx.branchCalls +
+							ctx.selectionCalls +
+							ctx.branchLaunched +
+							ctx.selectionLaunched +
+							MAX_PROVIDER_ATTEMPTS_PER_CALL >
+						BRANCH_BUDGET
+					)
+						return false;
 					ctx.selectionLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
 					return true;
 				},

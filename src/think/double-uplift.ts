@@ -101,9 +101,19 @@ export function promptAccounting(
 	if (Array.isArray(nodeCountOrNodes) && nodeCountOrNodes.length > 0) {
 		// F-30: forged/legacy entries may be non-objects or carry a bogus kind;
 		// skip non-objects and let defaultBranchesForKind floor unknown kinds.
-		const safeNodes = nodeCountOrNodes.filter(
+		const filtered = nodeCountOrNodes.filter(
 			(n): n is ThoughtNode => typeof n === "object" && n !== null && !Array.isArray(n),
 		);
+		// F-32: dedupe by string id (first wins, as dependencyLevels) and use
+		// the safe count as nodeCount, so forged nulls/duplicates cannot
+		// inflate the denominator while sums cover only safe unique nodes.
+		const seenIds = new Set<string>();
+		const safeNodes = filtered.filter((n) => {
+			if (typeof n.id !== "string" || n.id === "") return true;
+			if (seenIds.has(n.id)) return false;
+			seenIds.add(n.id);
+			return true;
+		});
 		const branches = safeNodes.reduce(
 			(sum, n) =>
 				sum +
@@ -195,7 +205,7 @@ export function promptAccounting(
 				if (count >= 2) selections++;
 			}
 		}
-		return `1 graph + ${nodeCount} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
+		return `1 graph + ${safeNodes.length} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	}
 	return `1 graph + ${nodeCount} node trees (${TOT_BRANCHES} branches + 1 selection each) + 2 uplifts = ${nodeCount * (TOT_BRANCHES + 1) + 3}`;
 }

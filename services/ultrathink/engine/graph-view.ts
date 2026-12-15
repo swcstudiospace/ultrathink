@@ -319,6 +319,18 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		claimedBranches += candidates.length > 0 ? Math.max(...candidates) : 0;
 	}
 	if (claimedBranches > 48) view.branchBudgetExceeded = true;
+	// F-25: shape.branchBudget.used (incl. overflow in older records) governs
+	// too; never present under-ceiling spend when the recorded used exceeds it.
+	const shapeUsed = (graph as { shape?: { branchBudget?: { used?: unknown } } }).shape?.branchBudget?.used;
+	if (typeof shapeUsed === "number" && shapeUsed > 48) view.branchBudgetExceeded = true;
+	const shapeFlags = (graph as { shape?: { flags?: unknown } }).shape?.flags;
+	if (
+		Array.isArray(shapeFlags) &&
+		shapeFlags.some(
+			(f) => typeof f === "object" && f !== null && (f as { code?: unknown }).code === "branch_budget_exceeded",
+		)
+	)
+		view.branchBudgetExceeded = true;
 	// F-27 (round 3): surface measured spend from valid stamps instead of discarding it for the kind-derived nominal allocation.
 	const hasStamp = read.some(
 		(item) =>
@@ -342,18 +354,23 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		delete copy.branches;
 		delete copy.totEvidence;
 		delete copy.selectedBranch;
+		// F-27: degraded must not leak into the derivation either; a forged
+		// degraded stamp on a filled node (or zero-exemption on empty) would
+		// shift the derived line away from the kind-default floor.
+		delete copy.degraded;
 		// F-28: a bogus/missing kind floors to critique (max default), matching
 		// src/host/view.ts unstampedNodes, never MIN_BRANCHES via deletion.
 		if (!isNodeKind(copy.kind)) copy.kind = "critique";
 		return copy;
 	}) as unknown as ThoughtNode[];
-	view.promptAccounting = `${promptAccounting(unstamped)} (derived)`;
-	// F-25/F-28: bogus kinds derive at critique (max) above, so flag derived
-	// spend over the ceiling too, matching host/view.ts (7 bogus = 56 flagged).
-	if (/^\d+ graph \+ \d+ node trees \((\d+) branches/.exec(view.promptAccounting)?.[1]) {
-		const derivedBranches = Number(/^\d+ graph \+ \d+ node trees \((\d+) branches/.exec(view.promptAccounting)![1]);
-		if (derivedBranches > 48) view.branchBudgetExceeded = true;
-	}
+	const derivedLine = promptAccounting(unstamped);
+	// F-27: present accounting only when stamps are recorded (per the field's
+	// own contract); absent stamps derive nothing here rather than displaying
+	// the nominal allocation as spend. Parse the derived line once (no regex
+	// re-parse for the >48 flag).
+	const derivedMatch = /^\d+ graph \+ \d+ node trees \((\d+) branches/.exec(derivedLine);
+	if (derivedMatch && Number(derivedMatch[1]) > 48) view.branchBudgetExceeded = true;
+	if (hasStamp) view.promptAccounting = `${derivedLine} (derived)`;
 	return view;
 }
 

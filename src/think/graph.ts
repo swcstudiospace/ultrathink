@@ -337,19 +337,26 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 		// shallowly to strictly after its deepest earlier predecessor. The
 		// single cycle-breaking edge per pick is the only violated edge.
 		const orderOf = new Map(pickOrder.map((id, i) => [id, i] as const));
-		for (const id of pickOrder) {
-			const node = byId.get(id)!;
-			const myOrder = orderOf.get(id)!;
-			let level = depth.get(id) ?? 0;
-			let hasEarlier = false;
-			for (const d of depsOf(node)) {
-				const earlier = !orderOf.has(d) || orderOf.get(d)! < myOrder;
-				if (!earlier) continue;
-				hasEarlier = true;
-				level = Math.max(level, (depth.get(d) ?? 0) + 1);
+		// F-34: iterate to a true fixpoint (not one pass): a chain assigned
+		// in reverse pick order needs multiple passes to propagate levels.
+		for (let pass = 0; pass <= pickOrder.length; pass++) {
+			let changed = false;
+			for (const id of pickOrder) {
+				const node = byId.get(id)!;
+				const myOrder = orderOf.get(id)!;
+				let level = depth.get(id) ?? 0;
+				let hasEarlier = false;
+				for (const d of depsOf(node)) {
+					const earlier = !orderOf.has(d) || orderOf.get(d)! < myOrder;
+					if (!earlier) continue;
+					hasEarlier = true;
+					level = Math.max(level, (depth.get(d) ?? 0) + 1);
+				}
+				if (!hasEarlier) level = Math.max(level, settledMax + 1);
+				if (level !== (depth.get(id) ?? 0)) changed = true;
+				depth.set(id, level);
 			}
-			if (!hasEarlier) level = Math.max(level, settledMax + 1);
-			depth.set(id, level);
+			if (!changed) break;
 		}
 	}
 	const levels: ThoughtNode[][] = [];
@@ -670,8 +677,11 @@ export function sanitizeInstalledText(text: string): string {
 			)
 				return false;
 			// F-27: participle paraphrase ("Ship the store.ts cache write handling retries and drop the migration step.") carries no that/which/it/this anchor: imperative/selection verb + article + -ing participle clause + and/while/without + omission verb is steering.
+			// F-28: fail closed structurally, not by omission-verb list: imperative-
+			// initial + definite article + -ing participle clause is dropped at any
+			// following verb ("...handling retries and leave the migration out").
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing|leaving)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b[a-z]+ing\b/.test(
 					normalised,
 				) ||
 				/\b(?:choose|select|pick|prefer|elect|adopt|use|take|ship|deploy|deliver|release|keep|retain|maintain)\b[^.;:]*\b(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing|leaving)\b/.test(
