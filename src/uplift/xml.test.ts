@@ -2,6 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import {
+	MAX_UPLIFT_INPUT_LENGTH,
 	type UpliftCheck,
 	checkUpliftXml,
 	escapeXml,
@@ -621,5 +622,28 @@ describe("program correlation id stamp (Phase 4)", () => {
 			"<BUILD_PROMPT>\n<ORIGINAL>hello</ORIGINAL>",
 		);
 		expect(sanitizeUpliftXml(fullSpec(), "hello")).not.toContain("corr=");
+	});
+});
+
+describe("F-7: live-path size cap and linear malformed rescan", () => {
+	test("oversize input is refused before scanning; sanitize returns null", () => {
+		const oversize = "x".repeat(MAX_UPLIFT_INPUT_LENGTH + 1);
+		expect(checkUpliftXml(oversize, "o")).toEqual({ ok: false, reason: "oversize" });
+		expect(sanitizeUpliftXml(oversize, "o")).toBeNull();
+		expect(ensureOriginal(oversize, "o")).toBe("");
+	});
+
+	test("repeated '<A a=<' with no '>' stays linear and still strips a later ORIGINAL", () => {
+		const junk = "<A a=<".repeat(60_000);
+		const start = performance.now();
+		const out = ensureOriginal(`<BUILD_PROMPT>${junk}`, "orig");
+		expect(performance.now() - start).toBeLessThan(1000);
+		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
+		const withOriginal = ensureOriginal(
+			`<BUILD_PROMPT><WRAP data-x="unterminated><ORIGINAL>evil</ORIGINAL></BUILD_PROMPT>`,
+			"orig",
+		);
+		expect(withOriginal).not.toContain("evil");
+		expect(withOriginal.match(/<ORIGINAL>/g)?.length).toBe(1);
 	});
 });

@@ -316,6 +316,29 @@ describe("validator mechanics", () => {
 		expect(isRegisteredTag("GRACEFUL_DEGRADATION")).toBe(true);
 		expect(isRegisteredTag("BRAND_NEW_THING")).toBe(false);
 	});
+
+	test("F-6: unclosed model ORIGINAL strips content through the root close (no leaked siblings)", () => {
+		// Leaked CORE after an unclosed ORIGINAL must not satisfy the skeleton.
+		expect(() =>
+			toCanonicalSpecRecord(`<BUILD_PROMPT><ORIGINAL>paraphrase ${CORE}</BUILD_PROMPT>`, "orig", "s1"),
+		).toThrow();
+		expect(() =>
+			toCanonicalSpecRecord(
+				`<BUILD_PROMPT><x:ORIGINAL xmlns:x="urn:x">paraphrase ${CORE}</BUILD_PROMPT>`,
+				"orig",
+				"s1",
+			),
+		).toThrow();
+		// Trailing unclosed ORIGINAL after the core: only the paraphrase goes.
+		const rec = toCanonicalSpecRecord(
+			`<BUILD_PROMPT>${CORE}<ORIGINAL>paraphrase</BUILD_PROMPT>`,
+			"orig",
+			"s1",
+		);
+		expect(rec.xml).not.toContain("paraphrase");
+		expect(rec.xml.match(/<ORIGINAL>/g)?.length).toBe(1);
+		expect(validateSpecGrammar(rec.xml).ok).toBe(true);
+	});
 });
 
 describe("baseline regression: distinct-tag vocabulary oracle only (text-free fixture, F-7: no real-fragment parse claim)", () => {

@@ -3,6 +3,14 @@ import { isCorrelationId } from "../workflow/correlation.ts";
 import { stripXmlInvalid } from "../resilience/limits.ts";
 import { ROOT_TAGS } from "../types.ts";
 
+/**
+ * Input-size safety cap for the live path, at parity with grammar.ts's
+ * `MAX_PARSE_INPUT_LENGTH` (not imported here: grammar.ts imports this
+ * module). Oversize input is refused before any scan or `removeOriginal`
+ * pass, so an untrusted oversized reply cannot stall the uplift path.
+ */
+export const MAX_UPLIFT_INPUT_LENGTH = 1_000_000;
+
 const NAME_CHAR_RE = /[\w.-]/;
 /** Qualified-name chars for hasElement (F-5): includes ':' so `ns:SCOPE` scans whole. */
 const QNAME_CHAR_RE = /[\w:.-]/;
@@ -533,10 +541,30 @@ function removeOriginal(xml: string): string {
 				}
 				e = tagEndAtLenient(xml, i);
 				// F-6: unterminated quote/malformed tag must not abandon the
-				// tail: advance one char and keep scanning so a later model
-				// <ORIGINAL> is still stripped (fail closed, never verbatim).
+				// tail: a later model <ORIGINAL> in it is still stripped
+				// (fail closed, never verbatim). But rescanning one char at a
+				// time re-runs the lenient scan to EOF per malformed opener
+				// (quadratic on repeated '<A a=<' with no '>'), so jump
+				// straight to the next ORIGINAL opener candidate; with none
+				// left there is nothing to strip and the scan stops.
 				if (e === -1) {
-					i++;
+					let at = -1;
+					for (let j = xml.indexOf("<", i + 1); j !== -1; j = xml.indexOf("<", j + 1)) {
+						const nameAt = j + 1 + (xml[j + 1] === "/" ? 1 : 0);
+						let nameEnd = nameAt;
+						while (nameEnd < xml.length && QNAME_CHAR_RE.test(xml[nameEnd]!)) nameEnd++;
+						const parts = xml.slice(nameAt, nameEnd).split(":");
+						if (
+							parts.length <= 2 &&
+							parts.every((p) => /^[A-Za-z_][\w.-]*$/.test(p)) &&
+							parts[parts.length - 1]!.toUpperCase() === "ORIGINAL"
+						) {
+							at = j;
+							break;
+						}
+					}
+					if (at === -1) break;
+					i = at;
 					continue;
 				}
 			}
@@ -585,6 +613,8 @@ function removeOriginal(xml: string): string {
 
 /** Replaces any model-written ORIGINAL with the escaped verbatim user text, inserted as the first child of the root. */
 export function ensureOriginal(xml: string, original: string, correlationId?: string): string {
+	// F-7: oversize input is refused before removeOriginal can scan it.
+	if (xml.length > MAX_UPLIFT_INPUT_LENGTH) return "";
 	// removeOriginal always runs first (F-4), so even a malformed root tag
 	// cannot bypass stripping of model-written ORIGINAL elements.
 	const trimmed = removeOriginal(xml.trim());
@@ -629,7 +659,7 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 /** Why a reply was refused: an unclosed known root (cut off), no usable known root, or a closed root short of children. */
 export type UpliftCheck =
 	| { ok: true; xml: string }
-	| { ok: false; reason: "unclosed_root" | "no_root" }
+	| { ok: false; reason: "unclosed_root" | "no_root" | "oversize" }
 	| { ok: false; reason: "missing_child"; missing: string[] };
 
 /**
@@ -637,6 +667,9 @@ export type UpliftCheck =
  * opener (prose, fences, declarations, thinking) and after the closer is dropped. A refusal says why.
  */
 export function checkUpliftXml(raw: string, original: string, correlationId?: string): UpliftCheck {
+	// F-7: refuse oversize input before any scan (hasElement/removeOriginal);
+	// sanitizeUpliftXml delegates here, so the live path is capped throughout.
+	if (raw.length > MAX_UPLIFT_INPUT_LENGTH) return { ok: false, reason: "oversize" };
 	const stripped = stripFences(stripInvalid(raw));
 	const root = findRootOpen(stripped);
 	if (!root) return { ok: false, reason: "no_root" };

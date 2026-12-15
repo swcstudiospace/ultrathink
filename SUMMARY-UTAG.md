@@ -46,10 +46,17 @@ merge, orphan re-nesting only when exactly one well-formed surface candidate exi
 invents content (a `missing_child` is never repairable) and the repaired record is re-validated in
 full - a still-failing result is the rejection list.
 
-`checkUpliftXml()` in `src/uplift/xml.ts` is deliberately NOT behaviour-changed: it has many
-existing callers (host gates, fallback, chaos oracle) whose contract is the legacy 5-child
-skeleton, and the grammar validator is the stricter gate layered at the same seam for canonical
-records. This is recorded here rather than silently widening the legacy function.
+`checkUpliftXml()` in `src/uplift/xml.ts` keeps the legacy five-child skeleton and its
+call-time shape (host gates, fallback, chaos oracle), but its presence semantics WERE
+tightened in this PR - this corrects the earlier "deliberately NOT behaviour-changed"
+claim, which was false: a required child now counts only as a direct root child in the
+root's expanded namespace (a wrapper-nested, foreign-namespace, or inert
+comment/CDATA/PI/quoted-attribute occurrence no longer satisfies the gate), and a
+self-closing direct child now counts as present. Callers relying on the old lowercased
+substring presence contract (e.g. wrapper-nested required children) will now receive
+`missing_child`; the grammar validator remains the stricter gate for canonical records.
+The live path is also size-capped (`MAX_UPLIFT_INPUT_LENGTH`, at parity with grammar.ts's
+`MAX_PARSE_INPUT_LENGTH`) before any scan/`removeOriginal` pass.
 
 Canonical record artefact (D-G5): `toCanonicalSpecRecord()` produces the repo-side artefact -
 root intact, ORIGINAL code-owned via `ensureOriginal()`, `grammar="adaptive-tag-grammar/1"`
@@ -66,7 +73,7 @@ evidence: the only writer of `state/<id>.*` session files is `bin/ultrathink-loo
 - `src/uplift/grammar.test.ts` - NEW: property acceptance (§8.1), malformed fixture (§8.2), baseline regression
 - `src/uplift/fixtures/baseline-specs.json` - NEW: the 10 forensic sessions (FORENSIC §2.5) reduced to session id + distinct-tag list only. The full fragment text is deliberately NOT committed: it exposed extensive internal programme architecture and operational detail far beyond what the distinct-tag-count regression test needs, so text is omitted entirely (not merely artefact-redacted) and the test synthesises a placeholder element per tag; distinct-tag counts unchanged. Consequence (F-6): this fixture is a tag-vocabulary oracle only - it does not exercise the forensic fragments' nesting/attributes/multiplicity, and no parse claim about the real fragments is made from it; shape regressions are covered synthetically in `grammar.test.ts`
 - `SUMMARY-UTAG.md` - this file
-- `.muse-review-artifacts/shadow-1.json` through `shadow-6.json` - STALE shadow artifacts for superseded heads are NOT committed (F-8): `.muse-review-artifacts/*` is gitignored with NO exception; the former `!shadow-1.json` exception/tombstone is removed - a committed bot artifact (even nulled) whose signer cannot be verified in-repo, and whose presence downstream tooling could parse as evidence, must not ship. Absence means no evidence: external tooling must treat a missing artifact as an error, never as `{}` empty/zero evidence; no in-repo code parses these as evidence (`src/ship/ci-suites.ts` regenerates `shadow-<round>.json` per run outside the committed tree); current-head evidence is regenerated per head outside the committed tree. (F-7/F-5 round-2: emptying `shadow-1.json` to the empty blob is NOT deletion - it remains tracked and downstream tooling sees a present artifact. This fix session has no shell/delete tool (verified in-session and in a subagent), so the file could not be removed here. REQUIRED COMMITTER STEP, before committing: run `git rm -f .muse-review-artifacts/shadow-1.json` (removes it from disk and the index in one step; equivalent to `git rm --cached` plus deleting the on-disk file) and verify `git status --porcelain .muse-review-artifacts/shadow-1.json` shows `D`, with the path absent - absence, not an empty tracked file, is the shipped state. Until that step runs, F-5 is instructed-not-done and the `.gitignore` rule alone does not untrack it.)
+- `.muse-review-artifacts/shadow-1.json` through `shadow-6.json` - STALE shadow artifacts for superseded heads are NOT committed (F-8): `.muse-review-artifacts/*` is gitignored with NO exception; the former `!shadow-1.json` exception/tombstone is removed - a committed bot artifact (even nulled) whose signer cannot be verified in-repo, and whose presence downstream tooling could parse as evidence, must not ship. Absence means no evidence: external tooling must treat a missing artifact as an error, never as `{}` empty/zero evidence; no in-repo code parses these as evidence (`src/ship/ci-suites.ts` regenerates `shadow-<round>.json` per run outside the committed tree); current-head evidence is regenerated per head outside the committed tree. (This fix session has no shell/delete tool, so the file content was voided to the empty blob here. REQUIRED COMMITTER STEP, before committing: run `git rm -f .muse-review-artifacts/shadow-1.json` and verify `git status --porcelain .muse-review-artifacts/shadow-1.json` shows `D` with the path absent - absence, not an empty tracked file, is the shipped state; the `.gitignore` rule alone does not untrack it.)
 
 ## Property results per request type (§8.1)
 All asserted in `grammar.test.ts` over benchmark specs per type (13 tests, all pass):

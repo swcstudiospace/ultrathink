@@ -8,9 +8,11 @@
  * is a root-stripped fragment (FORENSIC F6). Four checks - parse, skeleton, nesting,
  * duplicate-surface - with failures in the normative §7.5 format, plus exactly one mechanical
  * repair pass, `repairSpecOnce` (§7.6). This module extends the `checkUpliftXml()` seam in
- * xml.ts; it does not replace it - `checkUpliftXml` keeps its legacy contract for its existing
- * callers (host gates, fallback), and grammar validation is the stricter gate applied to
- * canonical records.
+ * xml.ts; it does not replace it - `checkUpliftXml` keeps the legacy five-child skeleton
+ * for its existing callers (host gates, fallback) but was tightened in this PR
+ * (direct-root-child, root-namespace, inert-region-aware presence; self-closing
+ * counts - see SUMMARY-UTAG.md), and grammar validation is the stricter gate
+ * applied to canonical records.
  *
  * Cross-unit note (P-SPE-23 Wave 2): the FSM graph-state record (enhancement 9, U-SHAPE /
  * src/think/) must import the §4.1 vocabulary from tag-registry.ts rather than re-deriving it.
@@ -2396,8 +2398,7 @@ function stripModelOriginals(xml: string): string {
 	// parseSpec skips comments/CDATA/PIs and quoted attribute values as units, so an
 	// ORIGINAL-like string in those contexts is not an element and is never stripped,
 	// while every real ORIGINAL element (any prefix/namespace, incl. nested in another
-	// ORIGINAL) is removed by its span. An unclosed ORIGINAL's span is just its open
-	// tag, so following content is kept, matching the old opener-drop behaviour.
+	// ORIGINAL) is removed by its span (an unclosed ORIGINAL is extended below).
 	const { root } = parseSpec(xml);
 	// F-7 round-1: fail closed when parseSpec cannot build a tree (oversize,
 	// no_root/multi-root): returning xml unchanged let ensureOriginal insert
@@ -2406,11 +2407,19 @@ function stripModelOriginals(xml: string): string {
 		throw new Error(
 			"canonical spec record cannot strip model ORIGINAL elements: input does not parse to a single-root tree",
 		);
+	// F-6: an unclosed ORIGINAL's parsed span is only its open tag
+	// (end === openEnd, not self-closing); stripping just that span would
+	// leak its text/children as root siblings for ensureOriginal's
+	// code-owned element to sit beside. Extend it through the root close,
+	// mirroring xml.ts removeOriginal, so leaked content never survives.
+	const bound = !root.selfClosing && root.end > root.openEnd ? root.closeStart : xml.length;
 	const spans: { start: number; end: number }[] = [];
 	// Iterative walk (F-5): a recursive collect overflowed the call stack on
 	// trees nested near MAX_PARSE_DEPTH, despite parseSpec itself being iterative.
 	walk(root, (n) => {
-		if (n.name === "ORIGINAL") spans.push({ start: n.start, end: n.end });
+		if (n.name !== "ORIGINAL") return;
+		const unclosed = !n.selfClosing && n.end === n.openEnd;
+		spans.push({ start: n.start, end: unclosed ? Math.max(n.end, bound) : n.end });
 	});
 	if (spans.length === 0) return xml;
 	spans.sort((a, b) => a.start - b.start);
