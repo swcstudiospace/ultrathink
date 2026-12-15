@@ -244,14 +244,7 @@ export async function fixMuseFindings(input: {
 		if (restage.exitCode !== 0) return failed(`git add after autofix failed: ${restage.stderr}`);
 		// Matches the CI lint gate (`biome check --error-on-warnings`).
 		const verify = run(
-			[
-				"bunx",
-				"biome",
-				"check",
-				"--error-on-warnings",
-				"--no-errors-on-unmatched",
-				...changed,
-			],
+			["bunx", "biome", "check", "--error-on-warnings", "--no-errors-on-unmatched", ...changed],
 			{ cwd: input.cwd, timeoutMs },
 		);
 		if (verify.exitCode !== 0) {
