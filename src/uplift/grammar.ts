@@ -1555,7 +1555,11 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				);
 		}
 		const requiredParent = structuralParentRequirement(node);
-		if (requiredParent && !hasRequiredStructuralParent(node) && failures.length < MAX_GRAMMAR_FAILURES) {
+		if (
+			requiredParent &&
+			!hasRequiredStructuralParent(node) &&
+			failures.length < MAX_GRAMMAR_FAILURES
+		) {
 			failures.push(
 				failure(
 					"nesting",
