@@ -8,6 +8,8 @@
  *   ultrathink-kb gen bootstrap [--dir <path>] [--repo-root <path>]
  *   ultrathink-kb gen apply [--dir <path>] [--repo-root <path>] --base <sha> --head <sha>
  *   ultrathink-kb gen status [--dir <path>] [--json]
+ *   ultrathink-kb gen verify [--dir <path>] --against <path> [--json]
+ *   ultrathink-kb gen status-view [--dir <path>] [--repo-root <path>] [--repo-head <sha>] [--out <path>] [--json]
  *
  * `status` reports fresh/stale/missing/empty and exits 0 whatever the state (usage errors
  * exit 2). `sync` mirrors the kb catalog + docs into the local KB dir (see lifecycle.ts);
@@ -25,10 +27,24 @@
  * `gen` manages incremental index generations (see generations.ts): `bootstrap`
  * full-builds generation 0, `apply` chains one `--base`..`--head` commit range
  * onto the current generation (the repo root must be checked out at `--head`),
- * `status` prints the generations pointer.
+ * `status` prints the generations pointer. `verify` runs the four-layer
+ * equivalence harness (see harness.ts) over the current generation against an
+ * independent full-build DB and exits non-zero unless the verdict is
+ * EQUIVALENT. `status-view` renders the chain status (see status-view.ts).
  */
-import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import {
+	closeSync,
+	constants,
+	existsSync,
+	lstatSync,
+	openSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeSync,
+} from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { resolve as resolvePath } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { defaultRun } from "../ship/run.ts";
 import type { Run } from "../ship/types.ts";
@@ -48,8 +64,11 @@ import {
 	GenerationError,
 	GenerationLockError,
 	readGenerationPointer,
+	isLiveGenerationEntry,
+	isSafeSqliteDbFile,
 	type GenerationManifest,
 } from "./generations.ts";
+import { verifyEquivalence } from "./harness.ts";
 import {
 	computeStatus,
 	DEFAULT_KB_BASE_URL,
@@ -67,9 +86,10 @@ import {
 	type KbFetch,
 	type SyncAllKbResult,
 } from "./lifecycle.ts";
+import { buildStatusView, currentBundlePathForVerify } from "./status-view.ts";
 
 const USAGE =
-	"usage: ultrathink-kb status [--dir path] [--json] | ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path] | ultrathink-kb reconcile [--dir path] [--base-url url] [--repo org/name] [--branch name] [--manifest path] | ultrathink-kb daemon (start [--interval-ms ms] [--once] [--manifest path] | stop | status [--json]) [--dir path] | ultrathink-kb gen bootstrap [--dir path] [--repo-root path] | ultrathink-kb gen apply [--dir path] [--repo-root path] --base sha --head sha | ultrathink-kb gen status [--dir path] [--json]";
+	"usage: ultrathink-kb status [--dir path] [--json] | ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path] | ultrathink-kb reconcile [--dir path] [--base-url url] [--repo org/name] [--branch name] [--manifest path] | ultrathink-kb daemon (start [--interval-ms ms] [--once] [--manifest path] | stop | status [--json]) [--dir path] | ultrathink-kb gen bootstrap [--dir path] [--repo-root path] | ultrathink-kb gen apply [--dir path] [--repo-root path] --base sha --head sha | ultrathink-kb gen status [--dir path] [--json] | ultrathink-kb gen verify [--dir path] --against path [--json] | ultrathink-kb gen status-view [--dir path] [--repo-root path] [--repo-head sha] [--out path] [--json]";
 
 export interface KbCliDeps {
 	/** Ship-style synchronous exec for git; never throws. */
@@ -90,7 +110,7 @@ export interface KbCliDeps {
 interface ParsedArgs {
 	command: "status" | "sync" | "reconcile" | "daemon" | "gen";
 	daemonAction?: "start" | "stop" | "status";
-	genAction?: "bootstrap" | "apply" | "status";
+	genAction?: "bootstrap" | "apply" | "status" | "verify" | "status-view";
 	dir?: string;
 	baseUrl?: string;
 	repo?: string;
@@ -100,6 +120,9 @@ interface ParsedArgs {
 	repoRoot?: string;
 	base?: string;
 	head?: string;
+	against?: string;
+	repoHead?: string;
+	out?: string;
 	intervalMs?: number;
 	daemonNotify?: boolean;
 	once?: boolean;
@@ -119,6 +142,9 @@ const VALUE_FLAGS: Record<string, true> = {
 	"--repo-root": true,
 	"--base": true,
 	"--head": true,
+	"--against": true,
+	"--repo-head": true,
+	"--out": true,
 };
 
 function parseArgs(argv: string[]): ParseOutcome {
@@ -190,12 +216,18 @@ function parseArgs(argv: string[]): ParseOutcome {
 			break;
 		}
 		const action = actionIndex >= 0 ? rest[actionIndex] : undefined;
-		if (action !== "bootstrap" && action !== "apply" && action !== "status")
+		if (
+			action !== "bootstrap" &&
+			action !== "apply" &&
+			action !== "status" &&
+			action !== "verify" &&
+			action !== "status-view"
+		)
 			return {
 				ok: false,
 				error: action
 					? `unknown gen action ${action}`
-					: "gen needs an action: bootstrap|apply|status",
+					: "gen needs an action: bootstrap|apply|status|verify|status-view",
 			};
 		args.genAction = action;
 		flags = rest.filter((_, i) => i !== actionIndex);
@@ -223,6 +255,9 @@ function parseArgs(argv: string[]): ParseOutcome {
 					return { ok: false, error: `--interval-ms needs a positive integer of ms, got ${value}` };
 				args.intervalMs = intervalMs;
 			} else if (name === "--manifest") args.manifest = value;
+			else if (name === "--against") args.against = value;
+			else if (name === "--repo-head") args.repoHead = value;
+			else if (name === "--out") args.out = value;
 			else if (name === "--branch") args.branch = value;
 			else return { ok: false, error: `unknown argument ${name}` };
 			continue;
@@ -253,6 +288,9 @@ function parseArgs(argv: string[]): ParseOutcome {
 			else if (arg === "--repo-root") args.repoRoot = value;
 			else if (arg === "--base") args.base = value;
 			else if (arg === "--head") args.head = value;
+			else if (arg === "--against") args.against = value;
+			else if (arg === "--repo-head") args.repoHead = value;
+			else if (arg === "--out") args.out = value;
 			else if (arg === "--interval-ms") {
 				const intervalMs = Number(value);
 				if (!Number.isInteger(intervalMs) || intervalMs <= 0)
@@ -284,12 +322,38 @@ function parseArgs(argv: string[]): ParseOutcome {
 		if (args.once === true) return { ok: false, error: "--once does not apply to `gen`" };
 		if (args.intervalMs !== undefined)
 			return { ok: false, error: "--interval-ms does not apply to `gen`" };
-		if (args.json && args.genAction !== "status")
-			return { ok: false, error: "--json only applies to `gen status`" };
+		if (
+			args.json &&
+			args.genAction !== "status" &&
+			args.genAction !== "verify" &&
+			args.genAction !== "status-view"
+		)
+			return {
+				ok: false,
+				error: "--json only applies to `gen status`, `gen verify`, or `gen status-view`",
+			};
 	}
-	const genStart = args.command === "gen" && args.genAction !== "status";
+	const genStart =
+		args.command === "gen" &&
+		(args.genAction === "bootstrap" ||
+			args.genAction === "apply" ||
+			args.genAction === "status-view");
 	if (args.repoRoot !== undefined && !genStart)
-		return { ok: false, error: "--repo-root only applies to `gen bootstrap` and `gen apply`" };
+		return {
+			ok: false,
+			error: "--repo-root only applies to `gen bootstrap`, `gen apply` and `gen status-view`",
+		};
+	if (args.against !== undefined && !(args.command === "gen" && args.genAction === "verify"))
+		return { ok: false, error: "--against only applies to `gen verify`" };
+	if (args.command === "gen" && args.genAction === "verify" && args.against === undefined)
+		return { ok: false, error: "gen verify needs --against <full-build db path>" };
+	if (
+		(args.repoHead !== undefined || args.out !== undefined) &&
+		!(args.command === "gen" && args.genAction === "status-view")
+	)
+		return { ok: false, error: "--repo-head and --out only apply to `gen status-view`" };
+	if (args.repoHead !== undefined && !/^[0-9a-f]{40}$/.test(args.repoHead))
+		return { ok: false, error: "--repo-head needs a full 40-hex commit sha" };
 	if (
 		(args.base !== undefined || args.head !== undefined) &&
 		!(args.command === "gen" && args.genAction === "apply")
@@ -418,7 +482,17 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			/(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token)["']?\s*[:=]\s*["']?)[^\s,;"']+/gi,
 			"$1***",
 		);
-	return text.replace(/\s+/g, " ").trim().slice(0, 500);
+	// F-118: strip ANSI/C0-C1/bidi controls (via oneLine) so crafted error
+	// text cannot inject terminal escapes or forged lines.
+	return oneLine(text).replace(/\s+/g, " ").trim().slice(0, 500);
+}
+
+/** F-121: one safe line for untrusted text printed in non-JSON mode: strip ANSI/C0-C1/bidi controls. */
+function oneLine(value: string): string {
+	return value
+		.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
 }
 
 function usageError(deps: KbCliDeps, error: string): number {
@@ -849,6 +923,191 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		deps.stdout(`${lines.join("\n")}\n`);
 		return 0;
 	}
+	if (action === "status-view") {
+		let built: ReturnType<typeof buildStatusView>;
+		try {
+			built = buildStatusView(dir, { repoRoot: args.repoRoot, repoHead: args.repoHead });
+		} catch (error) {
+			// Corrupt generations pointer is a failure, never the synthetic
+			// empty view: no --json/--out output, exit 1.
+			(deps.stderr ?? deps.stdout)(`ultrathink-kb: gen status-view: ${errorLine(deps, error)}\n`);
+			return 1;
+		}
+		if (built === null) {
+			// F-122: honour --out/--json on the no-generations path by falling
+			// through with a synthetic empty view (same anchored --out write
+			// and JSON printing as the built path); plain text is unchanged.
+			built = {
+				view: {
+					repo: "",
+					dir,
+					currentGeneration: -1,
+					indexedHead: "",
+					repoHead:
+						args.repoHead !== undefined && /^[0-9a-f]{40}$/.test(args.repoHead)
+							? args.repoHead
+							: null,
+					lagCommits: null,
+					updatedAt: "",
+					generations: [],
+					lastDrift: null,
+					lastReconciliation: null,
+					quarantinedGenerations: [],
+				},
+				markdown: `generations: none in ${oneLine(dir)}\n`,
+			};
+		}
+		if (args.out !== undefined) {
+			const outPath = resolvePath(args.out);
+			// Refuse any symlinked parent component: a planted link must not
+			// redirect the write outside the directory the caller named. Where
+			// O_NOFOLLOW is unavailable (e.g. Windows) fall back to O_EXCL
+			// alone below instead of refusing --out entirely.
+			// F-99: a missing/unreadable ancestor is a refusal, not a pass:
+			// continuing the walk on ENOENT let a missing-then-swapped
+			// component redirect the later open undetected.
+			// Canonicalise the caller-named parent instead of refusing every
+			// symlinked ancestor (F-108: /tmp -> private/tmp on macOS, symlinked
+			// $HOME tmpdirs are legitimate explicit paths). The anchored walk
+			// below then uses canonical components with O_NOFOLLOW, so a
+			// component swapped to a symlink after canonicalisation is refused.
+			let canonicalParent: string;
+			try {
+				canonicalParent = realpathSync(dirname(outPath));
+				if (!lstatSync(canonicalParent).isDirectory()) throw new Error("not a directory");
+			} catch {
+				(deps.stderr ?? deps.stdout)(
+					`ultrathink-kb: --out ${oneLine(args.out)} parent directory is missing or unreadable; refusing\n`,
+				);
+				return 1;
+			}
+			// Single O_EXCL|O_NOFOLLOW open: no exists/stat pre-check to race,
+			// and a symlink planted at --out (dangling or live) is refused
+			// instead of followed. Refuse to silently overwrite anything.
+			const flags =
+				constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+			let fd: number;
+			// Anchor creation to an opened parent-dir fd (via /proc/self/fd on
+			// Linux) so a symlinked parent swapped in after the check above
+			// cannot redirect the write; fall back to the plain path when
+			// dir-fd anchoring is unavailable.
+			let parentFd: number | undefined;
+			try {
+				// F-73: anchor component-by-component from "/" via
+				// /proc/self/fd so an intermediate component swapped after
+				// the lstat check cannot redirect the anchored open.
+				const dirFlags =
+					constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_DIRECTORY ?? 0);
+				parentFd = openSync("/", dirFlags);
+				for (const part of canonicalParent.split("/").filter((p) => p !== "")) {
+					const next = openSync(join(`/proc/self/fd/${parentFd}`, part), dirFlags);
+					closeSync(parentFd);
+					parentFd = next;
+				}
+				if (!existsSync(`/proc/self/fd/${parentFd}`)) {
+					closeSync(parentFd);
+					parentFd = undefined;
+				}
+			} catch (error) {
+				if (parentFd !== undefined) {
+					try {
+						closeSync(parentFd);
+					} catch {
+						// Already closed in the walk.
+					}
+					parentFd = undefined;
+				}
+				if (error instanceof Error && "code" in error && error.code === "ELOOP") {
+					(deps.stderr ?? deps.stdout)(
+						`ultrathink-kb: --out ${oneLine(args.out)} has a symlinked parent component; refusing\n`,
+					);
+					return 1;
+				}
+				// No /proc anchoring (non-Linux): fall back to the checked path.
+			}
+			try {
+				if (parentFd === undefined || !existsSync(`/proc/self/fd/${parentFd}`)) {
+					// F-114: no /proc anchoring (macOS/Windows): checked-path
+					// fallback like generations writeJsonAtomic - re-verify the
+					// canonical parent is a real directory, then O_EXCL|O_NOFOLLOW.
+					const pst = lstatSync(canonicalParent);
+					if (pst.isSymbolicLink() || !pst.isDirectory())
+						throw new Error(`--out ${oneLine(args.out)} parent is not a directory; refusing`);
+					fd = openSync(join(canonicalParent, basename(outPath)), flags);
+				} else fd = openSync(join(`/proc/self/fd/${parentFd}`, basename(outPath)), flags);
+				try {
+					const bytes = Buffer.from(built.markdown, "utf8");
+					let offset = 0;
+					while (offset < bytes.length) {
+						const written = writeSync(fd, bytes, offset, bytes.length - offset);
+						// F-114: a zero/short write must fail, not spin forever.
+						if (written <= 0) throw new Error("short write to --out file");
+						offset += written;
+					}
+					closeSync(fd);
+					fd = -1;
+				} catch (writeError) {
+					if (fd >= 0) {
+						try {
+							closeSync(fd);
+						} catch {
+							// Already closed; still unlink below.
+						}
+						fd = -1;
+					}
+					// F-114: remove the partial file so later runs do not
+					// refuse it as pre-existing.
+					try {
+						rmSync(
+							parentFd !== undefined
+								? join(`/proc/self/fd/${parentFd}`, basename(outPath))
+								: outPath,
+							{ force: true },
+						);
+					} catch {
+						// Best effort: the write error propagates either way.
+					}
+					if (parentFd !== undefined) {
+						try {
+							closeSync(parentFd);
+						} catch {
+							// Already closed.
+						}
+						parentFd = undefined;
+					}
+					throw writeError;
+				}
+				if (parentFd !== undefined) {
+					closeSync(parentFd);
+					parentFd = undefined;
+				}
+			} catch (error) {
+				if (parentFd !== undefined) {
+					try {
+						closeSync(parentFd);
+					} catch {
+						// Already closed with fd above.
+					}
+				}
+				if (
+					error instanceof Error &&
+					"code" in error &&
+					(error.code === "EEXIST" || error.code === "ELOOP")
+				) {
+					(deps.stderr ?? deps.stdout)(
+						`ultrathink-kb: --out ${oneLine(args.out)} already exists (or is a symlink); refusing to overwrite it\n`,
+					);
+					return 1;
+				}
+				(deps.stderr ?? deps.stdout)(
+					`ultrathink-kb: could not write --out ${oneLine(args.out)}: ${errorLine(deps, error)}\n`,
+				);
+				return 1;
+			}
+		}
+		deps.stdout(args.json ? `${JSON.stringify(built.view, null, "\t")}\n` : built.markdown);
+		return 0;
+	}
 	const stderr = deps.stderr ?? deps.stdout;
 	const repoRoot = args.repoRoot ?? deps.cwd ?? process.cwd();
 	// Validate cheap inputs before resolving embed config, so config/network
@@ -866,6 +1125,16 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			!/^[0-9a-fA-F]{4,40}$/.test(args.head))
 	)
 		return usageError(deps, "gen apply needs --base and --head commit shas");
+	// F-123: validate cheap verify inputs before resolving embed config so
+	// a missing --against DB reports exit 1, not an embed-config exit.
+	if (action === "verify") {
+		const against = args.against;
+		if (against === undefined) return usageError(deps, "gen verify needs --against <db path>");
+		if (!existsSync(against)) {
+			stderr(`ultrathink-kb: gen verify failed: --against ${oneLine(against)} does not exist\n`);
+			return 1;
+		}
+	}
 	let embed: EmbedClient;
 	try {
 		embed = deps.embedClient ?? createEmbedClient(resolveEmbedConfig(deps.env ?? process.env));
@@ -881,6 +1150,93 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			});
 			deps.stdout(formatManifestLine(manifest));
 			return 0;
+		}
+		if (action === "verify") {
+			const against = args.against;
+			if (against === undefined) return usageError(deps, "gen verify needs --against <db path>");
+			if (!existsSync(against)) {
+				stderr(`ultrathink-kb: gen verify failed: --against ${oneLine(against)} does not exist\n`);
+				return 1;
+			}
+			let bundle: string | null;
+			try {
+				bundle = currentBundlePathForVerify(dir);
+			} catch (error) {
+				stderr(`ultrathink-kb: gen verify failed: ${errorLine(deps, error)}\n`);
+				return 1;
+			}
+			if (bundle === null) {
+				stderr(`ultrathink-kb: gen verify failed: no generations in ${dir}\n`);
+				return 1;
+			}
+			// F-127: reject non-live current entries up front, before probes.
+			try {
+				const ptr = readGenerationPointer(dir);
+				const cur = ptr?.generations.find((e) => e.generation === ptr.currentGeneration);
+				if (cur === undefined || !isLiveGenerationEntry(cur)) {
+					stderr(`ultrathink-kb: gen verify failed: current generation is not live in ${dir}\n`);
+					return 1;
+				}
+			} catch (error) {
+				stderr(`ultrathink-kb: gen verify failed: ${errorLine(deps, error)}\n`);
+				return 1;
+			}
+			// F-69: gate both DBs on safe-regular-file before any SQLite open.
+			if (!isSafeSqliteDbFile(bundle) || !isSafeSqliteDbFile(against)) {
+				stderr(
+					`ultrathink-kb: gen verify failed: --against and the current bundle must be regular files (not symlinks/FIFOs/devices) within the size limit\n`,
+				);
+				return 1;
+			}
+			{
+				const bundleStat = lstatSync(bundle);
+				const againstStat = lstatSync(against);
+				let sameRealPath = false;
+				try {
+					sameRealPath = realpathSync(bundle) === realpathSync(against);
+				} catch {
+					// Lexical/dev-ino checks above still apply.
+				}
+				if (
+					resolvePath(bundle) === resolvePath(against) ||
+					sameRealPath ||
+					(bundleStat.dev === againstStat.dev && bundleStat.ino === againstStat.ino)
+				) {
+					stderr(
+						`ultrathink-kb: gen verify failed: --against must be a different file from the current bundle (independent full-build DB required)\n`,
+					);
+					return 1;
+				}
+			}
+			stderr(
+				`ultrathink-kb: warning: --against ${oneLine(against)} will be parsed in-process by SQLite; only verify databases from a trusted source\n`,
+			);
+			let report: Awaited<ReturnType<typeof verifyEquivalence>>;
+			try {
+				report = await verifyEquivalence({
+					dbA: bundle,
+					dbB: against,
+					embed,
+					chainDir: dir,
+				});
+			} catch (error) {
+				stderr(`ultrathink-kb: gen verify failed: ${errorLine(deps, error)}\n`);
+				return 1;
+			}
+			if (args.json) {
+				deps.stdout(`${JSON.stringify(report, null, "\t")}\n`);
+			} else {
+				const lines = [
+					`verdict: ${report.verdict}`,
+					`structural: ${report.structural.ok ? "ok" : "FAILED"}`,
+					`accounting: ${report.accounting.ok ? "ok" : "FAILED"}`,
+					`exact: ${report.exact.ok ? "ok" : `FAILED (${report.exact.differingFiles.length} differing files, ${report.exact.filesOnlyInA.length + report.exact.filesOnlyInB.length} one-sided files)`}`,
+					`probes: mean overlap ${report.meanProbeOverlap.toFixed(4)}, min ${report.minProbeOverlap.toFixed(4)} over ${report.probes.length} probes`,
+					`chain: ${report.chain === null ? "not checked" : report.chain.ok ? "ok" : `FAILED (${report.chain.problems.map((p) => oneLine(p)).join("; ")})`}`,
+				];
+				deps.stdout(`${lines.join("\n")}\n`);
+			}
+			return report.verdict === "EQUIVALENT" ? 0 : 1;
 		}
 		if (
 			args.base === undefined ||

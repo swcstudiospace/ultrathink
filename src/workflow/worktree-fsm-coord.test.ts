@@ -449,12 +449,18 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 				// instead of advancing blindly: wait (bounded) for lastBeat to
 				// change after each advance so a lagging real timer on a loaded
 				// runner cannot make fake time race ahead of the beat.
-				const beatBefore = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat;
 				now += 100;
 				await sleep(100);
-				for (let waited = 0; waited < 30; waited += 1) {
-					const beatNow = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat;
-					if (beatNow !== beatBefore) break;
+				// F-128: drive deterministically - wait until a heartbeat has
+				// actually landed stamped at the current logical time before
+				// the rival attempt, rather than loosening tolerances.
+				for (let polls = 0; polls < 100; polls++) {
+					try {
+						const beat = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat;
+						if (typeof beat === "number" && beat >= now) break;
+					} catch {
+						// Guard not yet written; keep polling.
+					}
 					await sleep(10);
 				}
 				attempts.push(

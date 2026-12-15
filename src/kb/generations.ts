@@ -32,12 +32,14 @@
  */
 import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
 	closeSync,
+	constants as fsConstants,
 	existsSync,
 	fstatSync,
 	fsyncSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	openSync,
@@ -50,6 +52,7 @@ import {
 	statSync,
 	symlinkSync,
 	writeFileSync,
+	writeSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -292,13 +295,15 @@ export interface GenerationManifest {
 }
 
 /** One generation's entry in the pointer history. */
-interface GenerationPointerEntry {
+export interface GenerationPointerEntry {
 	generation: number;
 	headSha: string;
 	bundleFile: string;
 	sha256: string;
 	manifestFile: string;
 	pruned?: boolean;
+	/** Additive (Phase D): set to "quarantined" by drift.ts quarantine; absent means live. */
+	status?: string;
 }
 
 /** The fixed pointer contract: names the current generation and retains history. */
@@ -374,14 +379,182 @@ function manifestFileName(generation: number): string {
 	return `gen-${generation}.manifest.json`;
 }
 
-function sha256File(path: string): string {
+/**
+ * Resolves a pointer-supplied bundle/manifest filename inside the generations
+ * dir, or null when it is not exactly the canonical name for its generation.
+ * A crafted `generations.json` must never point reads/writes outside the
+ * generations dir or at another generation's file.
+ */
+export function generationBundlePath(dir: string, entry: GenerationPointerEntry): string | null {
+	return safeGenerationFilePath(dir, entry.generation, entry.bundleFile, "bundle");
+}
+
+function generationManifestPath(dir: string, entry: GenerationPointerEntry): string | null {
+	return safeGenerationFilePath(dir, entry.generation, entry.manifestFile, "manifest");
+}
+
+function safeGenerationFilePath(
+	dir: string,
+	generation: number,
+	file: string,
+	kind: "bundle" | "manifest",
+): string | null {
+	if (typeof file !== "string" || generation < 0) return null;
+	const expected = kind === "bundle" ? bundleFileName(generation) : manifestFileName(generation);
+	if (file !== expected || basename(file) !== file) return null;
+	const base = resolve(generationsDir(dir));
+	const candidate = resolve(join(base, file));
+	return dirname(candidate) === base ? candidate : null;
+}
+
+/** A pruned or quarantined entry is history, never a live bundle source. */
+export function isLiveGenerationEntry(entry: GenerationPointerEntry): boolean {
+	return entry.pruned !== true && entry.status !== "quarantined";
+}
+
+/** Size ceilings for planted-file defence: bundles and generation JSON state. */
+const MAX_GENERATION_BUNDLE_BYTES = 512 * 1024 * 1024;
+const MAX_GENERATION_JSON_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Opens `path` only when it is a plain regular file (never a symlink, FIFO,
+ * or device) within `maxBytes`, anchored via O_NOFOLLOW + an fstat identity
+ * check so a swap after lstat cannot redirect the read. Throws (ENOENT from
+ * lstat/open preserved) for callers to treat as unreadable.
+ */
+function openSafeRegularFile(path: string, maxBytes: number): number {
+	const lst = lstatSync(path);
+	if (lst.isSymbolicLink() || !lst.isFile())
+		throw new GenerationError(`refusing to read non-regular file ${path}`);
+	if (lst.size > maxBytes)
+		throw new GenerationError(
+			`refusing to read oversize file ${path} (${lst.size} bytes > ${maxBytes})`,
+		);
+	const fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+	try {
+		const st = fstatSync(fd);
+		if (!st.isFile() || st.size > maxBytes || st.dev !== lst.dev || st.ino !== lst.ino) {
+			closeSync(fd);
+			throw new GenerationError(`refusing to read non-regular or changed file ${path}`);
+		}
+		return fd;
+	} catch (error) {
+		try {
+			closeSync(fd);
+		} catch {
+			// Already closed above on the identity-failure path.
+		}
+		throw error;
+	}
+}
+
+/** True when `path` is a plain regular file within `maxBytes` (safe to hand to SQLite by path). */
+export function isSafeRegularFile(
+	path: string,
+	maxBytes: number = MAX_GENERATION_BUNDLE_BYTES,
+): boolean {
+	try {
+		const st = lstatSync(path);
+		return !st.isSymbolicLink() && st.isFile() && st.size <= maxBytes;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * SQLite sidecar gate (F-95/F-97): a readonly open auto-opens `<db>-wal`/
+ * `-shm`/`-journal`, so a symlinked/FIFO/device sidecar can hang the process
+ * and a non-empty `-wal`/`-journal` can carry rows absent from the hashed
+ * main file. Lstat-based (never stat/existsSync): dangling symlinks and
+ * FIFOs are caught. Returns a problem description, or null when clean.
+ */
+export function sqliteSidecarProblem(dbPath: string): string | null {
+	const check = (suffix: string, nonemptyIsProblem: boolean): string | null => {
+		const path = `${dbPath}${suffix}`;
+		let st: ReturnType<typeof lstatSync>;
+		try {
+			st = lstatSync(path);
+		} catch (error) {
+			return error instanceof Error && "code" in error && error.code === "ENOENT"
+				? null
+				: `unsafe SQLite sidecar ${path}: unreadable (${error instanceof Error ? error.message : String(error)})`;
+		}
+		if (st.isSymbolicLink() || !st.isFile())
+			return `unsafe SQLite sidecar ${path}: not a regular file (symlink/FIFO/device refused)`;
+		if (st.size > MAX_GENERATION_BUNDLE_BYTES)
+			return `unsafe SQLite sidecar ${path}: oversize (${st.size} bytes)`;
+		if (nonemptyIsProblem && st.size > 0)
+			return `non-empty SQLite sidecar ${path}: post-publication writes are not covered by the recorded sha256`;
+		return null;
+	};
+	return check("-wal", true) ?? check("-journal", true) ?? check("-shm", false);
+}
+
+/** True when the main DB file and all its sidecars are safe for a readonly SQLite open. */
+export function isSafeSqliteDbFile(
+	dbPath: string,
+	maxBytes: number = MAX_GENERATION_BUNDLE_BYTES,
+): boolean {
+	return isSafeRegularFile(dbPath, maxBytes) && sqliteSidecarProblem(dbPath) === null;
+}
+
+/** Throws unless the DB file and its sidecars are safe for a readonly SQLite open. */
+export function assertSafeSqliteDbFile(dbPath: string): void {
+	const problem = sqliteSidecarProblem(dbPath);
+	if (problem !== null) throw new GenerationError(problem);
+	if (!isSafeRegularFile(dbPath))
+		throw new GenerationError(`refusing to open non-regular or oversize DB file ${dbPath}`);
+}
+
+/**
+ * Parent-dir gate for atomic JSON writes (F-106): the destination's immediate
+ * parent must be a real directory, never a symlink swapped in to redirect the
+ * rename. Ancestors above the parent may be symlinks (e.g. /tmp -> private/tmp,
+ * a symlinked ~/.ultrathink): the anchored walk and the parent dev/ino
+ * re-check in the writers protect the rename target from there. Returns the
+ * parent identity so callers can re-check it after the temp write,
+ * immediately before renaming.
+ */
+export function assertSafeWriteParentDir(path: string): { dev: number; ino: number } {
+	const checkDir = (dirPath: string): Exclude<ReturnType<typeof lstatSync>, undefined> => {
+		let st: ReturnType<typeof lstatSync>;
+		try {
+			st = lstatSync(dirPath);
+		} catch {
+			throw new GenerationError(
+				`refusing to write ${path}: parent directory ${dirPath} is missing`,
+			);
+		}
+		if (st === undefined)
+			throw new GenerationError(
+				`refusing to write ${path}: parent directory ${dirPath} is missing`,
+			);
+		if (st.isSymbolicLink() || !st.isDirectory())
+			throw new GenerationError(
+				`refusing to write ${path}: parent directory ${dirPath} is a symlink or non-directory`,
+			);
+		return st;
+	};
+	const parent = dirname(path);
+	const st = checkDir(parent);
+	return { dev: Number(st.dev), ino: Number(st.ino) };
+}
+
+/** Streaming sha256 of a safe regular file; never slurps or follows a planted link/device. */
+export function sha256SafeRegularFile(
+	path: string,
+	maxBytes: number = MAX_GENERATION_BUNDLE_BYTES,
+): string {
 	const hash = createHash("sha256");
-	const fd = openSync(path, "r");
+	const fd = openSafeRegularFile(path, maxBytes);
 	try {
 		const buf = Buffer.alloc(64 * 1024);
+		let total = 0;
 		for (;;) {
 			const n = readSync(fd, buf, 0, buf.length, null);
 			if (n <= 0) break;
+			total += n;
+			if (total > maxBytes) throw new GenerationError(`refusing to hash oversize file ${path}`);
 			hash.update(buf.subarray(0, n));
 		}
 	} finally {
@@ -390,19 +563,216 @@ function sha256File(path: string): string {
 	return hash.digest("hex");
 }
 
-function writeJsonAtomic(path: string, value: unknown): void {
-	// F-24: unique tmp name (no stale same-pid reuse), fsync the tmp file
-	// before rename and the directory after, so a crash/power loss cannot
-	// leave a zero-length manifest/pointer behind the rename.
-	const tmp = `${path}.tmp-${process.pid}-${randomUUID()}`;
-	writeFileSync(tmp, `${JSON.stringify(value, null, "\t")}\n`);
-	let fd = openSync(tmp, "r");
+/**
+ * Copies a safe regular file to a fresh temp file via an O_NOFOLLOW,
+ * identity-checked fd, so later opens by path (SQLite) cannot be redirected
+ * by a swap after the safety check. Caller removes it via removeSafeSnapshot.
+ */
+export function snapshotSafeRegularFile(
+	path: string,
+	maxBytes: number = MAX_GENERATION_BUNDLE_BYTES,
+): string {
+	const fd = openSafeRegularFile(path, maxBytes);
+	let dir: string;
 	try {
-		fsyncSync(fd);
+		dir = mkdtempSync(join(tmpdir(), "kb-safe-snapshot-"));
+	} catch (error) {
+		// F-123: mkdtempSync throwing must not leak the source fd.
+		closeSync(fd);
+		throw error;
+	}
+	const out = join(dir, "snapshot.db");
+	try {
+		const outFd = openSync(
+			out,
+			fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL,
+			0o600,
+		);
+		try {
+			const buf = Buffer.alloc(64 * 1024);
+			let total = 0;
+			for (;;) {
+				const n = readSync(fd, buf, 0, buf.length, null);
+				if (n <= 0) break;
+				total += n;
+				if (total > maxBytes)
+					throw new GenerationError(`refusing to snapshot oversize file ${path}`);
+				let off = 0;
+				while (off < n) {
+					const written = writeSync(outFd, buf, off, n - off);
+					if (written <= 0) throw new GenerationError(`short write to ${out}`);
+					off += written;
+				}
+			}
+		} finally {
+			closeSync(outFd);
+		}
+	} catch (error) {
+		rmSync(dir, { recursive: true, force: true });
+		throw error;
 	} finally {
 		closeSync(fd);
 	}
-	renameSync(tmp, path);
+	return out;
+}
+
+/** Removes a snapshot temp dir created by snapshotSafeRegularFile. */
+export function removeSafeSnapshot(snapshotPath: string): void {
+	rmSync(dirname(snapshotPath), { recursive: true, force: true });
+}
+
+/** Bounded text read of a safe regular file (generation JSON state). */
+export function readSafeRegularFileText(
+	path: string,
+	maxBytes: number = MAX_GENERATION_JSON_BYTES,
+): string {
+	const fd = openSafeRegularFile(path, maxBytes);
+	try {
+		const chunks: Buffer[] = [];
+		const buf = Buffer.alloc(64 * 1024);
+		let total = 0;
+		for (;;) {
+			const n = readSync(fd, buf, 0, buf.length, null);
+			if (n <= 0) break;
+			total += n;
+			if (total > maxBytes) throw new GenerationError(`refusing to read oversize file ${path}`);
+			chunks.push(Buffer.from(buf.subarray(0, n)));
+		}
+		return Buffer.concat(chunks).toString("utf8");
+	} finally {
+		closeSync(fd);
+	}
+}
+
+function sha256File(path: string): string {
+	return sha256SafeRegularFile(path);
+}
+
+function writeJsonAtomic(path: string, value: unknown): void {
+	const parentIdentity = assertSafeWriteParentDir(path);
+	const data = `${JSON.stringify(value, null, "\t")}\n`;
+	const absPath = resolve(path);
+	const tmpName = `${basename(absPath)}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
+	// Anchor temp creation + rename to an opened parent-dir fd (component
+	// walk from "/" via /proc/self/fd) so a parent swapped to a symlink
+	// after the check cannot redirect the write; identity is re-verified
+	// on the fd itself. Falls back to the checked plain path off Linux.
+	let parentFd: number | undefined;
+	// F-123: `walked` tracked outside try so failed component open/fstat closes it.
+	let walked: number | undefined;
+	try {
+		const dirFlags =
+			fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_DIRECTORY ?? 0);
+		walked = openSync("/", dirFlags);
+		if (!existsSync(`/proc/self/fd/${walked}`)) {
+			closeSync(walked);
+			walked = undefined;
+		} else {
+			for (const part of dirname(absPath)
+				.split("/")
+				.filter((p) => p !== "")) {
+				const next = openSync(join(`/proc/self/fd/${walked}`, part), dirFlags);
+				closeSync(walked);
+				walked = next;
+			}
+			const pst = fstatSync(walked);
+			if (!pst.isDirectory() || pst.dev !== parentIdentity.dev || pst.ino !== parentIdentity.ino) {
+				closeSync(walked);
+				walked = undefined;
+				throw new GenerationError(
+					`refusing to write ${path}: parent directory changed during write`,
+				);
+			}
+			parentFd = walked;
+			walked = undefined;
+		}
+	} catch (error) {
+		if (walked !== undefined) {
+			try {
+				closeSync(walked);
+			} catch {
+				// Already closed.
+			}
+			walked = undefined;
+		}
+		if (parentFd !== undefined) {
+			try {
+				closeSync(parentFd);
+			} catch {
+				// Already closed in the walk.
+			}
+			parentFd = undefined;
+		}
+		if (error instanceof GenerationError) throw error;
+	}
+	const tmp =
+		parentFd !== undefined
+			? join(`/proc/self/fd/${parentFd}`, tmpName)
+			: `${path}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
+	const flags =
+		fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0);
+	// F-123: fd starts at -1 inside the try so an openSync(tmp) throw still
+	// reaches the catch that closes parentFd.
+	let fd = -1;
+	try {
+		fd = openSync(tmp, flags, 0o600);
+		const buf = Buffer.from(data, "utf8");
+		let offset = 0;
+		while (offset < buf.length) {
+			const written = writeSync(fd, buf, offset, buf.length - offset);
+			if (written <= 0) throw new GenerationError(`short write to ${tmp}`);
+			offset += written;
+		}
+		fsyncSync(fd);
+		closeSync(fd);
+		fd = -1;
+	} catch (error) {
+		if (fd >= 0) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Still unlink below.
+			}
+		}
+		rmSync(tmp, { force: true });
+		if (parentFd !== undefined) {
+			try {
+				closeSync(parentFd);
+			} catch {
+				// Ignore: original error propagates.
+			}
+		}
+		throw error;
+	}
+	try {
+		if (parentFd !== undefined) {
+			renameSync(tmp, join(`/proc/self/fd/${parentFd}`, basename(absPath)));
+		} else {
+			const nowSt = lstatSync(dirname(path));
+			if (
+				nowSt.isSymbolicLink() ||
+				!nowSt.isDirectory() ||
+				nowSt.dev !== parentIdentity.dev ||
+				nowSt.ino !== parentIdentity.ino
+			)
+				throw new GenerationError(
+					`refusing to rename ${path}: parent directory changed during write`,
+				);
+			renameSync(tmp, path);
+		}
+	} catch (error) {
+		rmSync(tmp, { force: true });
+		if (parentFd !== undefined) {
+			try {
+				closeSync(parentFd);
+			} catch {
+				// Ignore: original error propagates.
+			}
+		}
+		throw error;
+	}
+	// F-24: fsync the directory after rename so a crash/power loss cannot
+	// leave the rename itself unrecorded.
 	try {
 		fd = openSync(dirname(resolve(path)), "r");
 		try {
@@ -414,6 +784,7 @@ function writeJsonAtomic(path: string, value: unknown): void {
 		// Directory fsync unsupported on this platform: file fsync above
 		// still bounds the loss window; rename already landed.
 	}
+	if (parentFd !== undefined) closeSync(parentFd);
 }
 
 const HEX40 = /^[0-9a-fA-F]{40}$/;
@@ -437,7 +808,7 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 		);
 	let raw: string;
 	try {
-		raw = readFileSync(pointerPath(dir), "utf8");
+		raw = readSafeRegularFileText(pointerPath(dir));
 	} catch (error) {
 		if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
 		throw corrupt(
@@ -477,8 +848,12 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 			!HEX40.test(entry.headSha) ||
 			typeof entry.sha256 !== "string" ||
 			!SHA256_HEX.test(entry.sha256) ||
-			entry.bundleFile !== bundleFileName(entry.generation) ||
-			entry.manifestFile !== manifestFileName(entry.generation)
+			typeof entry.bundleFile !== "string" ||
+			typeof entry.manifestFile !== "string" ||
+			// F-74: canonical names only at the structural check, so no
+			// consumer (present or future) can join a crafted traversal name.
+			entry.bundleFile !== bundleFileName(entry.generation as number) ||
+			entry.manifestFile !== manifestFileName(entry.generation as number)
 		) {
 			throw corrupt("generations pointer has a duplicate, non-monotonic, or malformed entry");
 		}
@@ -488,10 +863,16 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 	parsed.headSha = parsed.headSha.toLowerCase();
 	const current = parsed.generations.find((e) => e.generation === parsed.currentGeneration);
 	const newest = parsed.generations[parsed.generations.length - 1];
+	// Quarantine may revert currentGeneration below the newest entry;
+	// every entry after current must then be quarantined or pruned.
+	const afterCurrent = current
+		? parsed.generations.slice(parsed.generations.indexOf(current) + 1)
+		: [];
 	if (
 		current === undefined ||
 		newest === undefined ||
-		newest.generation !== parsed.currentGeneration ||
+		newest.generation < parsed.currentGeneration ||
+		afterCurrent.some((e) => e.status !== "quarantined" && e.pruned !== true) ||
 		current.headSha !== parsed.headSha
 	) {
 		throw corrupt("current generation is not the newest entry or its headSha mismatches");
@@ -562,6 +943,74 @@ function hardenedGitEnv(extra: Record<string, string | undefined> = {}): Record<
 	}
 	return out as Record<string, string>;
 }
+
+/** Full shape check: downstream code dereferences these fields unchecked, so a malformed manifest is unreadable. */
+function isGenerationManifest(value: unknown): value is GenerationManifest {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const m = value as Record<string, unknown>;
+	const counts = m.counts as Record<string, unknown> | null;
+	const isNum = (v: unknown): boolean => typeof v === "number" && Number.isInteger(v) && v >= 0;
+	if (
+		typeof m.repo !== "string" ||
+		!Number.isInteger(m.generation) ||
+		(m.generation as number) < 0 ||
+		!Number.isInteger(m.parentGeneration) ||
+		(m.parentGeneration as number) < -1 ||
+		// F-120: trusted reader validates shapes here, not only equality later.
+		// baseSha may be empty only for legacy empty-root manifests.
+		!(typeof m.baseSha === "string" && (m.baseSha === "" || HEX40.test(m.baseSha))) ||
+		!(typeof m.headSha === "string" && HEX40.test(m.headSha)) ||
+		typeof m.builderVersion !== "string" ||
+		!(typeof m.createdAt === "string" && !Number.isNaN(Date.parse(m.createdAt))) ||
+		!(typeof m.dbSha256 === "string" && SHA256_HEX.test(m.dbSha256)) ||
+		// F-71: legacy manifests may omit embeddingsPending (treated as 0);
+		// a present non-zero value is still malformed for a published gen.
+		(m.embeddingsPending !== undefined && m.embeddingsPending !== 0) ||
+		typeof m.escalatedToFullBuild !== "boolean" ||
+		!(typeof m.escalationReason === "string" || m.escalationReason === null) ||
+		typeof counts !== "object" ||
+		counts === null ||
+		!isNum(counts.filesBefore) ||
+		!isNum(counts.filesAfter) ||
+		!isNum(counts.chunksBefore) ||
+		!isNum(counts.chunksAfter) ||
+		!Array.isArray(m.changedSet) ||
+		!m.changedSet.every(
+			(c) =>
+				typeof c === "object" &&
+				c !== null &&
+				typeof (c as Record<string, unknown>).path === "string" &&
+				["A", "M", "D", "R", "T"].includes((c as Record<string, unknown>).status as string),
+		) ||
+		!Array.isArray(m.lockEvents) ||
+		!m.lockEvents.every(
+			(e) =>
+				typeof e === "object" &&
+				e !== null &&
+				typeof (e as Record<string, unknown>).type === "string",
+		)
+	)
+		return false;
+	return true;
+}
+
+/** Reads one generation's manifest via the pointer, or null when absent/unreadable. */
+export function readGenerationManifest(dir: string, generation: number): GenerationManifest | null {
+	const pointer = readGenerationPointer(dir);
+	const entry = pointer?.generations.find((e) => e.generation === generation);
+	if (pointer === null || entry === undefined) return null;
+	const manifestPath = generationManifestPath(dir, entry);
+	if (manifestPath === null) return null;
+	try {
+		const parsed: unknown = JSON.parse(readSafeRegularFileText(manifestPath));
+		if (!isGenerationManifest(parsed)) return null;
+		if (parsed.embeddingsPending === undefined) parsed.embeddingsPending = 0;
+		return parsed;
+	} catch {
+		return null;
+	}
+}
+
 function gitOut(repoRoot: string, args: string[]): string {
 	// `status` is the one worktree-touching command: on an untrusted checkout
 	// its index refresh would run repo-defined filter drivers, so it runs
@@ -1126,10 +1575,16 @@ function walCheckpointTruncate(db: Database): void {
  */
 function assertBundleFolded(bundlePath: string): void {
 	const walPath = `${bundlePath}-wal`;
-	if (existsSync(walPath) && statSync(walPath).size > 0)
-		throw new GenerationError(
-			`WAL sidecar ${walPath} is non-empty after checkpoint and close; refusing to hash or record a partial bundle`,
-		);
+	try {
+		const walSt = lstatSync(walPath);
+		if (walSt.isSymbolicLink() || !walSt.isFile() || walSt.size > 0)
+			throw new GenerationError(
+				`WAL sidecar ${walPath} is non-regular or non-empty after checkpoint and close; refusing to hash or record a partial bundle`,
+			);
+	} catch (error) {
+		if (error instanceof GenerationError) throw error;
+		if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+	}
 	for (const suffix of ["-wal", "-shm", "-journal"])
 		rmSync(`${bundlePath}${suffix}`, { force: true });
 }
@@ -1374,7 +1829,7 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 	}
 }
 
-interface HeldLock {
+export interface HeldLock {
 	events: LockEvent[];
 	/** Revalidates lock dir inode + pid-file token; throws GenerationLockError when stolen. */
 	assertHeld: () => void;
@@ -1390,7 +1845,7 @@ interface HeldLock {
  * means a concurrent same-process call) is reclaimed, and the reclaim is
  * recorded; any live or unreadable holder refuses.
  */
-function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
+export function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 	mkdirSync(resolve(dir), { recursive: true });
 	const lockPath = join(resolve(dir), "generations.lock");
 	const events: LockEvent[] = [];
@@ -1652,7 +2107,7 @@ function setMeta(db: Database, key: string, value: string): void {
 function markPruned(pointer: GenerationPointer): void {
 	const keepFrom = pointer.currentGeneration - RETAINED_GENERATIONS;
 	for (const entry of pointer.generations) {
-		if (entry.generation < keepFrom) entry.pruned = true;
+		if (entry.generation < keepFrom && entry.pruned !== true) entry.pruned = true;
 	}
 }
 
@@ -1660,8 +2115,11 @@ function markPruned(pointer: GenerationPointer): void {
 function pruneFiles(pointer: GenerationPointer, dir: string): void {
 	for (const entry of pointer.generations) {
 		if (entry.pruned === true) {
-			rmSync(join(generationsDir(dir), entry.bundleFile), { force: true });
-			rmSync(join(generationsDir(dir), entry.manifestFile), { force: true });
+			// F-74 audit: never delete via a raw pointer-supplied name.
+			const bundlePath = generationBundlePath(dir, entry);
+			if (bundlePath !== null) rmSync(bundlePath, { force: true });
+			const manifestPath = generationManifestPath(dir, entry);
+			if (manifestPath !== null) rmSync(manifestPath, { force: true });
 		}
 	}
 }
@@ -1847,6 +2305,10 @@ export interface ApplyGenerationOptions {
 	changedSet?: ChangedFile[];
 	/** Changed-set fraction of indexed files above which apply escalates to a full build. */
 	oversizeFraction?: number;
+	/** Force the full-build escalation path regardless of changed-set size (Phase D reconciliation). */
+	forceFullBuild?: boolean;
+	/** Escalation reason recorded in the manifest when `forceFullBuild` triggers the escalation. */
+	escalationReason?: string;
 }
 
 interface PreparedFile {
@@ -1887,31 +2349,83 @@ export async function applyGeneration(
 		if (pointer === null)
 			throw new GenerationError(`no generations in ${resolve(dir)}; run bootstrap first`);
 		const current = pointer.generations.find((e) => e.generation === pointer.currentGeneration);
-		if (current === undefined || current.pruned === true)
+		if (current === undefined || !isLiveGenerationEntry(current))
 			throw new GenerationError(
-				`current generation ${pointer.currentGeneration} bundle is missing or pruned`,
+				`current generation ${pointer.currentGeneration} bundle is missing, pruned, or quarantined`,
 			);
 		if (current.headSha !== opts.baseSha) throw new WrongBaseError(opts.baseSha, current.headSha);
 		assertCheckoutAtHead(root, opts.headSha);
 
 		const changedSet = opts.changedSet ?? deriveChangedSet(root, opts.baseSha, opts.headSha);
 		validateChangedSet(changedSet);
-		const generation = pointer.currentGeneration + 1;
+		const generation =
+			Math.max(pointer.currentGeneration, ...pointer.generations.map((e) => e.generation)) + 1;
 		const bundlePath = join(generationsDir(dir), bundleFileName(generation));
 		const repo = deps.repo ?? pointer.repo;
-		const currentBundlePath = join(generationsDir(dir), current.bundleFile);
-		try {
-			const actualSha = sha256File(currentBundlePath);
-			if (actualSha !== current.sha256)
-				throw new GenerationError(
-					`integrity mismatch: current bundle ${currentBundlePath} sha256 ${actualSha} does not match pointer sha256 ${current.sha256}; refusing to chain from it`,
-				);
-		} catch (error) {
-			if (error instanceof GenerationError) throw error;
+		const resolvedCurrentBundle = generationBundlePath(dir, current);
+		if (resolvedCurrentBundle === null)
 			throw new GenerationError(
-				`cannot read current bundle ${currentBundlePath} to verify its sha256: ${error instanceof Error ? error.message : String(error)}`,
+				`current generation ${pointer.currentGeneration} has an unsafe bundleFile in the pointer`,
 			);
+		const currentBundlePath = resolvedCurrentBundle;
+		// Verify the current bundle against pointer + manifest before it can be
+		// laundered into a new generation: an incremental apply on a hash-
+		// mismatched bundle is refused.
+		const currentManifest = readGenerationManifest(dir, pointer.currentGeneration);
+		let currentSha256 = "";
+		try {
+			currentSha256 = sha256File(currentBundlePath);
+		} catch {
+			currentSha256 = "";
 		}
+		// F-119 note: this meta snapshot and the VACUUM snapshot below are two
+		// separate copies (up to 512MB each per apply), both bound to the
+		// pointer sha256; the duplication is accepted for simplicity/safety.
+		// F-96: main-file sha alone is not enough - a non-empty/unsafe WAL
+		// sidecar or meta provenance mismatch must also fail the gate, or the
+		// VACUUM INTO snapshot below launders WAL-carried rows into the next
+		// generation while the recorded hash certifies only the main file.
+		const currentSidecarProblem = sqliteSidecarProblem(currentBundlePath);
+		let currentMetaOk = false;
+		if (currentSidecarProblem === null && isSafeRegularFile(currentBundlePath)) {
+			let metaDb: Database | undefined;
+			let metaSnapshot: string | undefined;
+			try {
+				// F-120: open only an O_NOFOLLOW fd snapshot (hash-bound to the
+				// recorded sha), never the caller path after lstat checks.
+				metaSnapshot = snapshotSafeRegularFile(currentBundlePath);
+				if (sha256SafeRegularFile(metaSnapshot) !== current.sha256)
+					throw new GenerationError("current bundle snapshot sha256 mismatch");
+				metaDb = new Database(metaSnapshot, { readonly: true });
+				const metaRows = metaDb
+					.query<{ key: string; value: string }, []>(
+						"SELECT key, value FROM meta WHERE key IN ('kb.head_sha', 'kb.generation')",
+					)
+					.all();
+				const metaMap = new Map(metaRows.map((r) => [r.key, r.value]));
+				currentMetaOk =
+					metaMap.get("kb.head_sha") === current.headSha &&
+					metaMap.get("kb.generation") === String(pointer.currentGeneration);
+			} catch {
+				currentMetaOk = false;
+			} finally {
+				metaDb?.close();
+				if (metaSnapshot !== undefined) removeSafeSnapshot(metaSnapshot);
+			}
+		}
+		const currentIntegrityOk =
+			currentSha256 !== "" &&
+			currentSha256 === current.sha256 &&
+			currentSidecarProblem === null &&
+			currentMetaOk &&
+			currentManifest !== null &&
+			currentManifest.generation === pointer.currentGeneration &&
+			currentManifest.headSha === current.headSha &&
+			currentManifest.dbSha256 === current.sha256;
+		const currentIntegrityDetail = `current generation ${pointer.currentGeneration} bundle sha256 ${currentSha256 || "<unreadable>"} != pointer/manifest record (pointer ${current.sha256}, manifest ${currentManifest?.dbSha256 ?? "<missing>"}, sidecar ${currentSidecarProblem ?? "none"}, metaOk ${currentMetaOk})`;
+		// No early throw: the escalated full-build path below may still
+		// recover from a drifted bundle; the incremental path re-checks
+		// currentIntegrityOk before publishing and refuses there.
 
 		// Work on a scratch copy of the current bundle from here on: the live
 		// bundle is never opened read-write, and a legacy (pre-migration) bundle
@@ -1925,9 +2439,22 @@ export async function applyGeneration(
 		// Consistent snapshot via sqlite itself: VACUUM INTO reads a coherent
 		// view (WAL included) instead of a torn copy of main file + sidecars.
 		// Only the resulting main file is ever renamed into place (see below).
+		let scratchFailed = false;
 		try {
-			const srcDb = new Database(currentBundlePath, { readonly: true });
+			if (!isSafeRegularFile(currentBundlePath))
+				throw new GenerationError(
+					`refusing to open non-regular or oversize current bundle ${currentBundlePath}`,
+				);
+			assertSafeSqliteDbFile(currentBundlePath);
+			// F-120: VACUUM INTO from an O_NOFOLLOW snapshot copy bound to the
+			// recorded sha256, never by path on the original (swap-to-FIFO/DB
+			// between check and open cannot hang or launder unchecked rows).
+			const snapshotPath = snapshotSafeRegularFile(currentBundlePath);
+			let srcDb: Database | undefined;
 			try {
+				if (sha256SafeRegularFile(snapshotPath) !== current.sha256)
+					throw new GenerationError("current bundle snapshot sha256 mismatch");
+				srcDb = new Database(snapshotPath, { readonly: true });
 				if (/[\0-\x1f\x7f]/.test(scratchPath))
 					throw new GenerationError(
 						"scratch bundle path contains a NUL/control character; refusing to snapshot",
@@ -1943,25 +2470,175 @@ export async function applyGeneration(
 					throw new GenerationError("cannot quote scratch bundle path for VACUUM INTO");
 				srcDb.exec(`VACUUM INTO ${quoted}`);
 			} finally {
-				srcDb.close();
+				srcDb?.close();
+				removeSafeSnapshot(snapshotPath);
 			}
 		} catch (error) {
 			for (const suffix of ["", "-wal", "-shm", "-journal"])
 				rmSync(`${scratchPath}${suffix}`, { force: true });
-			throw error instanceof Error
-				? new GenerationError(
-						`cannot snapshot current bundle ${currentBundlePath}: ${error.message}`,
-					)
-				: error;
+			// F-72: a forced full build (reconciliation) recovers from an
+			// unreadable current bundle without needing the scratch copy.
+			if (opts.forceFullBuild === true) scratchFailed = true;
+			else
+				throw error instanceof Error
+					? new GenerationError(
+							`cannot snapshot current bundle ${currentBundlePath}: ${error.message}`,
+						)
+					: error;
 		}
 		let db: Database | undefined;
 		let filesBefore = 0;
 		let chunksBefore = 0;
 		try {
-			db = openIndexDb(scratchPath);
-			migrateIndexDb(db);
-			filesBefore = countChunkFiles(db);
-			chunksBefore = countRows(db, "chunks");
+			if (!scratchFailed) {
+				db = openIndexDb(scratchPath);
+				migrateIndexDb(db);
+				filesBefore = countChunkFiles(db);
+				chunksBefore = countRows(db, "chunks");
+			}
+		} catch (error) {
+			try {
+				db?.close();
+			} catch {
+				// Discarded below either way.
+			}
+			for (const suffix of ["", "-wal", "-shm", "-journal"])
+				rmSync(`${scratchPath}${suffix}`, { force: true });
+			// F-72: forced full build recovers; counts fall back to manifest.
+			if (opts.forceFullBuild === true) {
+				db = undefined;
+				scratchFailed = true;
+				filesBefore = currentManifest?.counts.filesAfter ?? 0;
+				chunksBefore = currentManifest?.counts.chunksAfter ?? 0;
+			} else throw error;
+		}
+
+		// Effective size expands gitlink entries to indexed files under
+		// their prefix, so a submodule bump cannot bypass the threshold.
+		// F-17: this expansion (and the escalated/incremental closes below)
+		// must clean up scratch on any throw, not only leak via outer finally.
+		let escalate: string | null = null;
+		try {
+			const indexedEarly =
+				db === undefined
+					? []
+					: db
+							.query<{ path: string }, []>("SELECT path FROM kb_files")
+							.all()
+							.map((row) => row.path);
+			const gitlinkEarly = new Set<string>();
+			for (const sha of [opts.headSha, opts.baseSha]) {
+				try {
+					for (const record of gitOut(root, ["ls-tree", "-r", "-z", sha]).split("\0")) {
+						if (record === "") continue;
+						const tab = record.indexOf("\t");
+						if (tab >= 0 && record.slice(0, tab).split(" ")[0] === "160000")
+							gitlinkEarly.add(record.slice(tab + 1));
+					}
+				} catch {
+					// Incremental path re-derives gitlinks and fails closed there.
+				}
+			}
+			// Count the fully expanded set (mirroring the incremental expansion
+			// below): HEAD-walked files under a changed gitlink (new/bumped
+			// submodule) and every symlink resolving to a changed target count,
+			// not only previously-indexed paths under the prefix.
+			const effectiveEarlyPaths = new Set<string>(
+				changedSet.map((e) => e.path).filter((p) => !gitlinkEarly.has(p)),
+			);
+			// F-21/F-22: any failure expanding the early changed set (git
+			// GenerationError or transient fs error) propagates instead of
+			// degrading the oversize gate and undercounting symlink dependents.
+			const earlyPin = makeHeadPin(root, opts.headSha);
+			const earlyWalked = walkRepoSource(root, Number.POSITIVE_INFINITY)
+				.filter((f) => earlyPin.paths.has(f.path))
+				.map((f) => f.path);
+			for (const entry of changedSet) {
+				if (gitlinkEarly.has(entry.path)) {
+					if (entry.status !== "D")
+						for (const w of earlyWalked.filter((p) => p.startsWith(`${entry.path}/`)))
+							effectiveEarlyPaths.add(w);
+					for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.path}/`)))
+						effectiveEarlyPaths.add(p);
+				}
+				if (entry.status === "R" && entry.oldPath !== undefined && gitlinkEarly.has(entry.oldPath))
+					for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.oldPath as string}/`)))
+						effectiveEarlyPaths.add(p);
+			}
+			// F-19: reconcile gitlink population vs inventory/walk even when the
+			// gitlink itself is not in the changed set (init/deinit toggle at
+			// the same recorded commit), so the oversize count sees it too.
+			for (const gp of gitlinkEarly) {
+				for (const w of earlyWalked.filter(
+					(p) => p.startsWith(`${gp}/`) && !indexedEarly.includes(p),
+				))
+					effectiveEarlyPaths.add(w);
+				for (const p of indexedEarly.filter(
+					(x) => x.startsWith(`${gp}/`) && !earlyWalked.includes(x),
+				))
+					effectiveEarlyPaths.add(p);
+			}
+			const earlyTargets = new Set<string>(effectiveEarlyPaths);
+			for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
+			for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
+				if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
+					effectiveEarlyPaths.add(link);
+			const effectiveChangedCount = effectiveEarlyPaths.size;
+			// Oversize is measured in touched *indexed* paths: binary/lockfile
+			// changes the walker excludes touch none, and a rename touches both
+			// its old and new indexed paths.
+			// F-118: a corrupt-but-openable scratch is unreadable, but automatic
+			// full-build recovery is gated on explicit forceFullBuild below.
+			let scratchUnreadable = scratchFailed;
+			const indexedPaths = new Set<string>();
+			if (db !== undefined && !scratchFailed) {
+				try {
+					for (const row of db.query<{ path: string }, []>("SELECT path FROM kb_files").all())
+						indexedPaths.add(row.path);
+				} catch {
+					scratchUnreadable = true;
+					indexedPaths.clear();
+				}
+			}
+			let walkedNow = new Set<string>();
+			try {
+				walkedNow = new Set(walkRepoSource(root).map((file) => file.path));
+			} catch {
+				// Fall back to the indexed set alone; the full build re-walks anyway.
+			}
+			const touchedIndexed = new Set<string>();
+			for (const entry of changedSet) {
+				for (const path of [entry.oldPath, entry.path]) {
+					if (path === undefined) continue;
+					if (indexedPaths.has(path) || (path === entry.path && walkedNow.has(path)))
+						touchedIndexed.add(path);
+				}
+			}
+			// F-118: scratchUnreadable alone never launders a corrupt parent into
+			// a fresh generation; recovery requires explicit forceFullBuild.
+			if (scratchUnreadable && opts.forceFullBuild !== true) {
+				try {
+					db?.close();
+				} catch {
+					// Scratch discarded below.
+				}
+				for (const suffix of ["", "-wal", "-shm", "-journal"])
+					rmSync(`${scratchPath}${suffix}`, { force: true });
+				throw new GenerationError(
+					`kb generation apply refused (unreadable current bundle): ${currentIntegrityDetail}; re-bootstrap or reconcile with an explicit forced full build`,
+				);
+			}
+			escalate =
+				opts.forceFullBuild === true
+					? (opts.escalationReason ?? "forced full build")
+					: filesBefore === 0
+						? changedSet.length === 0
+							? null
+							: "current generation has no indexed files"
+						: effectiveChangedCount > oversizeFraction * filesBefore ||
+								touchedIndexed.size > oversizeFraction * filesBefore
+							? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
+							: null;
 		} catch (error) {
 			try {
 				db?.close();
@@ -1972,96 +2649,24 @@ export async function applyGeneration(
 				rmSync(`${scratchPath}${suffix}`, { force: true });
 			throw error;
 		}
-
-		// Effective size expands gitlink entries to indexed files under
-		// their prefix, so a submodule bump cannot bypass the threshold.
-		// F-17: this expansion (and the escalated/incremental closes below)
-		// must clean up scratch on any throw, not only leak via outer finally.
-		let escalate: string | null = null;
-		try {
-		const indexedEarly = db
-			.query<{ path: string }, []>("SELECT path FROM kb_files")
-			.all()
-			.map((row) => row.path);
-		const gitlinkEarly = new Set<string>();
-		for (const sha of [opts.headSha, opts.baseSha]) {
-			try {
-				for (const record of gitOut(root, ["ls-tree", "-r", "-z", sha]).split("\0")) {
-					if (record === "") continue;
-					const tab = record.indexOf("\t");
-					if (tab >= 0 && record.slice(0, tab).split(" ")[0] === "160000")
-						gitlinkEarly.add(record.slice(tab + 1));
-				}
-			} catch {
-				// Incremental path re-derives gitlinks and fails closed there.
-			}
-		}
-		// Count the fully expanded set (mirroring the incremental expansion
-		// below): HEAD-walked files under a changed gitlink (new/bumped
-		// submodule) and every symlink resolving to a changed target count,
-		// not only previously-indexed paths under the prefix.
-		const effectiveEarlyPaths = new Set<string>(
-			changedSet.map((e) => e.path).filter((p) => !gitlinkEarly.has(p)),
-		);
-		// F-21/F-22: any failure expanding the early changed set (git
-		// GenerationError or transient fs error) propagates instead of
-		// degrading the oversize gate and undercounting symlink dependents.
-		const earlyPin = makeHeadPin(root, opts.headSha);
-		const earlyWalked = walkRepoSource(root, Number.POSITIVE_INFINITY)
-			.filter((f) => earlyPin.paths.has(f.path))
-			.map((f) => f.path);
-		for (const entry of changedSet) {
-			if (gitlinkEarly.has(entry.path)) {
-				if (entry.status !== "D")
-					for (const w of earlyWalked.filter((p) => p.startsWith(`${entry.path}/`)))
-						effectiveEarlyPaths.add(w);
-				for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.path}/`)))
-					effectiveEarlyPaths.add(p);
-			}
-			if (entry.status === "R" && entry.oldPath !== undefined && gitlinkEarly.has(entry.oldPath))
-				for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.oldPath as string}/`)))
-					effectiveEarlyPaths.add(p);
-		}
-		// F-19: reconcile gitlink population vs inventory/walk even when the
-		// gitlink itself is not in the changed set (init/deinit toggle at
-		// the same recorded commit), so the oversize count sees it too.
-		for (const gp of gitlinkEarly) {
-			for (const w of earlyWalked.filter(
-				(p) => p.startsWith(`${gp}/`) && !indexedEarly.includes(p),
-			))
-				effectiveEarlyPaths.add(w);
-			for (const p of indexedEarly.filter(
-				(x) => x.startsWith(`${gp}/`) && !earlyWalked.includes(x),
-			))
-				effectiveEarlyPaths.add(p);
-		}
-		const earlyTargets = new Set<string>(effectiveEarlyPaths);
-		for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
-		for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
-			if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
-				effectiveEarlyPaths.add(link);
-		const effectiveChangedCount = effectiveEarlyPaths.size;
-		escalate =
-			filesBefore === 0
-				? changedSet.length === 0
-					? null
-					: "current generation has no indexed files"
-				: effectiveChangedCount > oversizeFraction * filesBefore
-					? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
-					: null;
-		} catch (error) {
-			try {
-				db.close();
-			} catch {
-				// Discarded below either way.
-			}
-			for (const suffix of ["", "-wal", "-shm", "-journal"])
-				rmSync(`${scratchPath}${suffix}`, { force: true });
-			throw error;
-		}
-
 		if (escalate !== null) {
-			db.close();
+			// F-105: escalation must not silently chain a new generation from a
+			// tampered parent. Only a forced full build (reconciliation) or an
+			// unreadable bundle may recover here, and the integrity failure is
+			// recorded in the escalation reason instead of discarded.
+			const integrityRecovery = opts.forceFullBuild === true;
+			if (!currentIntegrityOk && !integrityRecovery) {
+				db?.close();
+				for (const suffix of ["", "-wal", "-shm", "-journal"])
+					rmSync(`${scratchPath}${suffix}`, { force: true });
+				throw new GenerationError(
+					`kb generation apply refused (integrity): ${currentIntegrityDetail}; re-bootstrap or reconcile with a full build (reconciliation:/forceFullBuild)`,
+				);
+			}
+			const recordedEscalationReason = !currentIntegrityOk
+				? `${escalate}; current bundle integrity failed (${currentIntegrityDetail}); full-build recovery`
+				: escalate;
+			db?.close();
 			for (const suffix of ["", "-wal", "-shm", "-journal"])
 				rmSync(`${scratchPath}${suffix}`, { force: true });
 			const escalatedScratchPath = join(
@@ -2173,11 +2778,30 @@ export async function applyGeneration(
 				dbSha256: "",
 				embeddingsPending: 0,
 				escalatedToFullBuild: true,
-				escalationReason: escalate,
+				escalationReason: recordedEscalationReason,
 				lockEvents: lock.events,
 			};
 			recordGeneration(dir, pointer, manifest, bundlePath, () => lock.assertHeld());
 			return manifest;
+		}
+
+		// Non-escalated path: the scratch snapshot opened successfully above.
+		if (db === undefined)
+			throw new GenerationError(
+				"kb generation apply: scratch database unavailable without escalation",
+			);
+
+		if (!currentIntegrityOk) {
+			try {
+				db.close();
+			} catch {
+				// Scratch is discarded below either way.
+			}
+			for (const suffix of ["", "-wal", "-shm", "-journal"])
+				rmSync(`${scratchPath}${suffix}`, { force: true });
+			throw new GenerationError(
+				`kb generation apply refused (integrity): ${currentIntegrityDetail}; re-bootstrap or reconcile with a full build`,
+			);
 		}
 
 		let filesAfter = 0;
@@ -2204,6 +2828,7 @@ export async function applyGeneration(
 			// its prefix; an ordinary tracked directory named in an explicit
 			// changed set must not synthesize M/D entries under it.
 			const gitlinkPaths = new Set<string>();
+			const symlinkPaths = new Set<string>();
 			for (const sha of [opts.headSha, opts.baseSha]) {
 				let raw: string;
 				try {
@@ -2217,11 +2842,15 @@ export async function applyGeneration(
 					if (record === "") continue;
 					const tab = record.indexOf("\t");
 					if (tab < 0) continue;
-					if (record.slice(0, tab).split(" ")[0] === "160000")
-						gitlinkPaths.add(record.slice(tab + 1));
+					const mode = record.slice(0, tab).split(" ")[0];
+					if (mode === "160000") gitlinkPaths.add(record.slice(tab + 1));
+					else if (mode === "120000") symlinkPaths.add(record.slice(tab + 1));
 				}
 			}
-			const isPrefixPath = (p: string): boolean => gitlinkPaths.has(p);
+			// F-113: a symlink path also expands to its prefix (dir symlinks
+			// index per-file rows under the link); otherwise symlinkPaths
+			// was populated but never read.
+			const isPrefixPath = (p: string): boolean => gitlinkPaths.has(p) || symlinkPaths.has(p);
 			const effectiveByPath = new Map<string, ChangedFile>();
 			const addEffective = (e: ChangedFile): void => {
 				if (!effectiveByPath.has(e.path)) effectiveByPath.set(e.path, e);
@@ -2258,9 +2887,7 @@ export async function applyGeneration(
 					(x) => x.startsWith(`${gp}/`) && !indexedPaths.includes(x),
 				))
 					addEffective({ path: w, status: "M" });
-				for (const p of indexedPaths.filter(
-					(x) => x.startsWith(`${gp}/`) && !walkedPaths.has(x),
-				))
+				for (const p of indexedPaths.filter((x) => x.startsWith(`${gp}/`) && !walkedPaths.has(x)))
 					addEffective({ path: p, status: "D" });
 			}
 			// Expand final-component symlinks: walkRepoSource indexes a link
