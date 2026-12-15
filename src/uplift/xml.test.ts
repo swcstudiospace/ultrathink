@@ -571,6 +571,15 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 				"o",
 			).ok,
 		).toBe(true);
+		// F-7: a malformed wrapper tag smuggling a nested spawn is likewise
+		// fail-closed (grammar.ts reports the malformed tag; the spawn is
+		// not accepted as safely nested).
+		expect(
+			checkUpliftXml(
+				`<BUILD_PROMPT>${FULL_CHILDREN}<OUTER><WRAP <MERGE_GATE>g</MERGE_GATE></OUTER></BUILD_PROMPT>`,
+				"o",
+			),
+		).toEqual({ ok: false, reason: "root_spawn" });
 	});
 
 	test("F-6: many openers with unmatched closers stay linear (no quadratic stack scan)", () => {

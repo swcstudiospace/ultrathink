@@ -571,7 +571,11 @@ function hasRootSpawnChild(inner: string): boolean {
 			// returning false on an unterminated quote. A spawn-named opener
 			// at root counts; otherwise re-tokenise from the nested '<'
 			// outside quotes (grammar.ts parity), else fail closed.
-			if (!isClose && openStack.length === 0) {
+			// F-7: a malformed tag is malformed here too (grammar.ts reports
+			// it and pops through), so a spawn rescanned from inside it is
+			// fail-closed at any depth, not only at the root.
+			malformed = true;
+			if (!isClose) {
 				const ns = i + 1;
 				let ne = ns;
 				while (ne < inner.length && QNAME_CHAR_RE.test(inner[ne]!)) ne++;
@@ -595,7 +599,7 @@ function hasRootSpawnChild(inner: string): boolean {
 					break;
 				} else if (ch === ">") break;
 			}
-			if (nested === -1) break;
+			if (nested === -1) return seenSpawn;
 			i = nested;
 			continue;
 		}

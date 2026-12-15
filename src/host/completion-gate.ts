@@ -176,7 +176,15 @@ export function validateArtifacts(
 			let tailCode: "root_spawn" | "second_root" | null = null;
 			if (!tailTags || tailTags.length === 0) tailCode = "second_root";
 			else {
+				// F-5: a "" entry is a malformed-tag sentinel, not an element:
+				// defer it so a spawn smuggled behind it still classifies as
+				// root_spawn; with no later spawn it stays second_root.
+				let malformedTail = false;
 				for (const tag of tailTags) {
+					if (tag === "") {
+						malformedTail = true;
+						continue;
+					}
 					if (tag.split(":").some((part) => TAIL_ROOT_SPAWN_TAGS.has(part))) {
 						tailCode = "root_spawn";
 						break;
@@ -186,6 +194,7 @@ export function validateArtifacts(
 						break;
 					}
 				}
+				if (tailCode === null && malformedTail) tailCode = "second_root";
 			}
 			if (tailCode === "root_spawn")
 				problems.push({
