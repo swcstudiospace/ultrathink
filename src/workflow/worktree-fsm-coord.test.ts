@@ -55,26 +55,27 @@ function trackScratch(dir: string): () => void {
 
 function cleanupScratch(): void {
 	let firstError: unknown;
-	for (const record of [...allScratchRecords]) {
-		if (record.cleaned) continue;
-		const { dir } = record;
-		// F-14: a superseded record must never remove a dir a newer record
-		// owns at the same path; only the live owner removes it.
-		const liveOwner = liveScratchDirs.get(dir);
-		if (liveOwner && liveOwner !== record) {
+	// Two passes: live owners remove their dirs first; only then may a
+	// superseded record (now unowned) remove whatever remains at its path,
+	// so files created before re-tracking are never orphaned (F-4/F-10)
+	// while a superseded record still never removes a live owner's dir
+	// out from under it (F-14).
+	for (let pass = 0; pass < 2; pass++) {
+		for (const record of [...allScratchRecords]) {
+			if (record.cleaned) continue;
+			const { dir } = record;
+			const liveOwner = liveScratchDirs.get(dir);
+			if (liveOwner && liveOwner !== record) continue;
+			try {
+				rmSync(dir, { recursive: true, force: true });
+			} catch (e) {
+				firstError ??= e;
+				continue;
+			}
 			record.cleaned = true;
 			allScratchRecords.delete(record);
-			continue;
+			if (liveScratchDirs.get(dir) === record) liveScratchDirs.delete(dir);
 		}
-		try {
-			rmSync(dir, { recursive: true, force: true });
-		} catch (e) {
-			firstError ??= e;
-			continue;
-		}
-		record.cleaned = true;
-		allScratchRecords.delete(record);
-		if (liveScratchDirs.get(dir) === record) liveScratchDirs.delete(dir);
 	}
 	if (firstError) throw firstError;
 }
@@ -470,6 +471,22 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 		rmSync(dir, { recursive: true, force: true });
 	});
 
+	test("scratch sweep removes files created before re-tracking the same path (F-4/F-10)", () => {
+		const dir = mkdtempSync(join(tmpdir(), "wt-retrack-sweep-"));
+		const first = trackScratch(dir);
+		writeFileSync(join(dir, "first.txt"), "first tracking\n");
+		// Same path re-tracked with different contents: the superseded
+		// record must not orphan the first tracking's files.
+		const second = trackScratch(dir);
+		writeFileSync(join(dir, "second.txt"), "second tracking\n");
+		first();
+		expect(existsSync(join(dir, "first.txt"))).toBe(true);
+		cleanupScratch();
+		expect(existsSync(dir)).toBe(false);
+		second();
+		expect(existsSync(dir)).toBe(false);
+	});
+
 	test("defaultRegistryPath honors ULTRATHINK_HOME, else HOME", () => {
 		expect(defaultRegistryPath({ ULTRATHINK_HOME: "/x" } as NodeJS.ProcessEnv)).toBe(
 			join("/x", WORKTREE_SESSIONS_FILENAME),
@@ -536,9 +553,11 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 				base,
 			);
 			const attempts: string[] = [];
-			// 2_400ms of rival pressure while the owner is busy (2.5x staleMs total hold).
-			for (let elapsed = 0; elapsed < 2_400; elapsed += 100) {
-				now += 100;
+			// 2_600ms of real rival pressure while the owner is busy; the
+			// logical clock advances 200ms per 100ms sleep, so the hold is
+			// 5_200ms logical: >5x staleMs (960) under repeated rival pressure.
+			for (let elapsed = 0; elapsed < 2_600; elapsed += 100) {
+				now += 200;
 				await sleep(100);
 				attempts.push(
 					registerSession(
