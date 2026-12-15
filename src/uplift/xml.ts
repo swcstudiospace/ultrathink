@@ -297,7 +297,7 @@ function hasRootSpawnChild(inner: string): boolean {
 			// at root counts; otherwise re-tokenise from the nested '<'
 			// outside quotes (grammar.ts parity), else fail closed.
 			if (!isClose && openStack.length === 0) {
-				let ns = i + 1;
+				const ns = i + 1;
 				let ne = ns;
 				while (ne < inner.length && QNAME_CHAR_RE.test(inner[ne]!)) ne++;
 				if (

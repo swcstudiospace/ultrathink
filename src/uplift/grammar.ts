@@ -1421,7 +1421,7 @@ export function parseSpec(xml: string): ParseOutcome {
 						reservedDetail = `namespace ${XML_NS_URI} must be bound only to the reserved prefix xml (${attrName} on <${name}>)`;
 					if (reservedDetail)
 						if (failures.length < MAX_GRAMMAR_FAILURES)
-						failures.push(failure("parse", "malformed", name, getAttrPath(), reservedDetail));
+							failures.push(failure("parse", "malformed", name, getAttrPath(), reservedDetail));
 				}
 			}
 			if (qPrefix === "xmlns" && failures.length < MAX_GRAMMAR_FAILURES) {
