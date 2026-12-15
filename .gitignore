@@ -31,5 +31,8 @@ kb/**/TestResults/
 kb/**/.vs/
 .ultrathink/kb/
 
-# Reviewer shadow artifacts (bot-written, never committed)
-.muse-review-artifacts/
+# Reviewer shadow artifacts (bot-written, never committed); the committed
+# shadow-1 tombstone is the sole exception so the superseded-head deletion
+# stays explicit and auditable in-repo rather than silent.
+.muse-review-artifacts/*
+!.muse-review-artifacts/shadow-1.json

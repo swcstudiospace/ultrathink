@@ -1,0 +1,12 @@
+{
+  "briefHash": null,
+  "verdict": null,
+  "incumbentScore": null,
+  "panelScore": null,
+  "tombstone": true,
+  "superseded": {
+    "pr": 503,
+    "headShaPrefix": "aa9a2b2",
+    "reason": "stale signed shadow artifact for a superseded PR #510 head; deleted by this PR and replaced with this explicit tombstone so the deletion is auditable in-repo. Absence-as-evidence remains an error for consumers: never read this tombstone (or a missing artifact) as empty/zero evidence, and never cite it for score/signature/spend; current-head evidence is regenerated per head outside the committed tree."
+  }
+}

@@ -60,6 +60,8 @@ function structuralParentRequirement(node: SpecNode): string | null {
 			return "TRANSITION";
 		case "STATE":
 			return "STATES";
+		case "TRANSITION":
+			return "TRANSITIONS";
 		case "ENTRY_ACTION":
 		case "EXIT_ACTION":
 			return "STATE";
@@ -861,6 +863,17 @@ export function parseSpec(xml: string): ParseOutcome {
 				);
 				break;
 			}
+			if (stack.length === 0) {
+				failures.push(
+					failure(
+						"parse",
+						"malformed",
+						root?.name ?? "",
+						"/",
+						"comment outside the document element is not allowed in a canonical spec record (single-root contract; prolog/epilog comments are not preserved)",
+					),
+				);
+			}
 			// F-4: "--" must not appear inside a comment (and a comment must not
 			// end with "-"); either is rejected by a conforming XML parser.
 			{
@@ -948,6 +961,16 @@ export function parseSpec(xml: string): ParseOutcome {
 						`processing instruction target ${escapeFailureValue(piTarget)} is reserved for the XML declaration at the very start of the document`,
 					),
 				);
+			} else if (stack.length === 0) {
+				failures.push(
+					failure(
+						"parse",
+						"malformed",
+						root?.name ?? "",
+						"/",
+						"processing instruction outside the document element is not allowed in a canonical spec record; only a position-0 XML declaration may precede the root",
+					),
+				);
 			} else if (piTarget.length < piBody.length && !/[ \t\r\n]/.test(piBody[piTarget.length]!)) {
 				// F-5: extraction stops at '?'/'>', but a conforming parser requires
 				// whitespace or the closing "?>" immediately after the PITarget,
@@ -984,6 +1007,17 @@ export function parseSpec(xml: string): ParseOutcome {
 			// consumer and must not be silently skipped.
 			const isDoctype = xml.startsWith("<!DOCTYPE", cursor);
 			const inProlog = stack.length === 0 && root === null;
+			if (isDoctype && inProlog && !seenDoctype) {
+				failures.push(
+					failure(
+						"parse",
+						"malformed",
+						root?.name ?? "",
+						"/",
+						"DOCTYPE declaration is not allowed in a canonical spec record (single-root contract; prolog content is not preserved)",
+					),
+				);
+			}
 			if (!inProlog || !isDoctype || seenDoctype) {
 				failures.push(
 					failure(
@@ -2363,26 +2397,21 @@ export function toCanonicalSpecRecord(
 			throw new Error("canonical spec record has an invalid XML declaration");
 		withoutDecl = xml.slice(declEnd);
 	}
-	// F-1: ensureOriginal anchors at string start, so locate the root first
-	// (skipping whitespace/PIs/comments/declarations) and apply it to the
-	// root slice; the prolog prefix is preserved verbatim before it.
-	let rootAt = 0;
-	for (;;) {
-		const rest = withoutDecl.slice(rootAt).replace(/^[ \t\r\n]+/, "");
-		rootAt = withoutDecl.length - rest.length;
-		if (rest.startsWith("<?")) {
-			const e = rest.indexOf("?>");
-			if (e === -1) break;
-			rootAt += e + 2;
-		} else if (rest.startsWith("<!--")) {
-			const e = rest.indexOf("-->");
-			if (e === -1) break;
-			rootAt += e + 3;
-		} else if (rest.startsWith("<!")) {
-			const e = declarationEnd(withoutDecl, rootAt);
-			if (e === -1) break;
-			rootAt = e;
-		} else break;
+	// F-1/F-6: ensureOriginal anchors at string start, so locate the root first
+	// and apply it to the root slice. Canonical records are a single root
+	// element: after the stripped position-0 XML declaration only whitespace
+	// may precede the root - a comment/PI/DOCTYPE prolog is rejected here
+	// rather than preserved verbatim into the stored/digested record.
+	const rootAt = /^[ \t\r\n]*/.exec(withoutDecl)![0].length;
+	if (
+		rootAt < withoutDecl.length &&
+		(withoutDecl.startsWith("<?", rootAt) ||
+			withoutDecl.startsWith("<!--", rootAt) ||
+			withoutDecl.startsWith("<!", rootAt))
+	) {
+		throw new Error(
+			"canonical spec record must be a single root element with no prolog (comments, processing instructions and DOCTYPE are not preserved); only a position-0 XML declaration, stripped above, may precede the root",
+		);
 	}
 	// F-7: never fall back to ensureOriginal on the whole string - it anchors at
 	// string start, so a leading comment/PI/DOCTYPE in that path silently dropped
@@ -2512,26 +2541,14 @@ export function toCanonicalSpecRecord(
 			`canonical spec record failed parse verification: ${verify.failures.map((f) => f.line).join("; ")}`,
 		);
 	}
-	// F-54: single root only - after the root element closes, only whitespace,
-	// comments and PIs (XML Misc) may follow; anything else rejects explicitly.
+	// F-54/F-6: single root only - after the root element closes only
+	// whitespace may follow; comments/PIs or anything else rejects instead
+	// of riding into the stored/digested record.
 	{
 		const tail = record.slice(verify.root.end);
-		let off = 0;
-		for (;;) {
-			while (off < tail.length && /[ \t\r\n]/.test(tail[off]!)) off++;
-			if (tail.startsWith("<!--", off)) {
-				const e = tail.indexOf("-->", off + 4);
-				if (e === -1) break;
-				off = e + 3;
-			} else if (tail.startsWith("<?", off)) {
-				const e = tail.indexOf("?>", off + 2);
-				if (e === -1) break;
-				off = e + 2;
-			} else break;
-		}
-		if (!/^[ \t\r\n]*$/.test(tail.slice(off))) {
+		if (!/^[ \t\r\n]*$/.test(tail)) {
 			throw new Error(
-				"canonical spec record has content after the document element (single root required)",
+				"canonical spec record has content after the document element (single root required; epilog comments/PIs are not preserved)",
 			);
 		}
 	}

@@ -321,11 +321,13 @@ describe("validator mechanics", () => {
 describe("baseline regression: the 10 forensic specs parse standalone as canonical records", () => {
 	interface Baseline {
 		session: string;
-		fragment: string;
 		tags: string[];
 	}
-	// The baseline specs exist only root-stripped (render.ts strips the root, FORENSIC F6), so
-	// the canonical form is reconstructed by re-wrapping each fragment in a root element.
+	// F-5: the fixture is deliberately text-free - only each session's distinct
+	// tag vocabulary is retained (the full forensic fragment text exposed
+	// internal programme details beyond what this regression test needs). The
+	// canonical form is reconstructed by re-wrapping a placeholder element per
+	// tag in a root element.
 	const baseline = JSON.parse(
 		readFileSync(`${import.meta.dir}/fixtures/baseline-specs.json`, "utf8"),
 	) as Baseline[];
@@ -333,7 +335,8 @@ describe("baseline regression: the 10 forensic specs parse standalone as canonic
 	test("10/10 re-wrapped baseline records parse standalone; full grammar gate also exercised (F-11)", () => {
 		expect(baseline.length).toBe(10);
 		for (const spec of baseline) {
-			const record = `<UPLIFTED_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>baseline</ORIGINAL>${spec.fragment}</UPLIFTED_PROMPT>`;
+			const fragment = spec.tags.map((t) => `<${t}>x</${t}>`).join("");
+			const record = `<UPLIFTED_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>baseline</ORIGINAL>${fragment}</UPLIFTED_PROMPT>`;
 			const { failures } = parseSpec(record);
 			expect({ session: spec.session, failures: failures.map((f) => f.line) }).toEqual({
 				session: spec.session,
@@ -365,6 +368,7 @@ describe("F-4/F-5 round-2: structural parents, quoted > in root attribute", () =
 			"<SURF><EXIT_ACTION>stop</EXIT_ACTION></SURF>",
 			"<SURF><SOURCE>s</SOURCE></SURF>",
 			"<SURF><DESTINATION>d</DESTINATION></SURF>",
+			'<SURF><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></SURF>',
 		]) {
 			const v = validateSpecGrammar(canonical("BUILD_PROMPT", CORE + frag));
 			expect(v.failures.map((f) => f.code)).toContain("structural_parent");
@@ -373,6 +377,14 @@ describe("F-4/F-5 round-2: structural parents, quoted > in root attribute", () =
 		const r = repairSpecOnce(orphan);
 		expect(r.repairs.join(" ")).not.toContain("re-nested");
 		expect(r.result.ok).toBe(false);
+		// F-7: a root TRANSITION is an FSM leaf, not re-nestable surface content.
+		const rootTransition = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF>s</SURF><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION>`,
+		);
+		const rt = repairSpecOnce(rootTransition);
+		expect(rt.repairs.join(" ")).not.toContain("re-nested");
+		expect(rt.result.failures.map((f) => f.code)).toContain("structural_parent");
 	});
 	test("quoted > in root attribute survives toCanonicalSpecRecord", () => {
 		const rec = toCanonicalSpecRecord(
@@ -771,10 +783,11 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		// NO full-gate-pass claim for pre-grammar baselines (see the F-11 test above).
 		const baseline = JSON.parse(
 			readFileSync(`${import.meta.dir}/fixtures/baseline-specs.json`, "utf8"),
-		) as { session: string; fragment: string }[];
+		) as { session: string; tags: string[] }[];
 		expect(baseline.length).toBe(10);
 		for (const spec of baseline) {
-			const record = `<UPLIFTED_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>baseline</ORIGINAL>${spec.fragment}</UPLIFTED_PROMPT>`;
+			const fragment = spec.tags.map((t) => `<${t}>x</${t}>`).join("");
+			const record = `<UPLIFTED_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>baseline</ORIGINAL>${fragment}</UPLIFTED_PROMPT>`;
 			expect(parseSpec(record).failures.filter((f) => f.check === "parse")).toEqual([]);
 			expect(validateSpecGrammar(record).root).not.toBeNull();
 		}
@@ -1097,17 +1110,11 @@ describe("review findings F-1..F-8 (round-7 regressions)", () => {
 });
 
 describe("review findings F-1..F-4 (round-8 regressions)", () => {
-	test("F-1: leading comment/PI/DOCTYPE before root still gets ORIGINAL inserted", () => {
+	test("F-6: leading comment/PI/DOCTYPE prolog is rejected, never preserved into the canonical record", () => {
 		for (const prolog of ["<!--c-->", "<?pi x?>", "<!DOCTYPE BUILD_PROMPT>"]) {
-			const rec = toCanonicalSpecRecord(
-				`${prolog}<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`,
-				"orig text",
-				"s1",
-				CORR,
-			);
-			expect(rec.xml.startsWith(prolog)).toBe(true);
-			expect(rec.xml).toContain("<ORIGINAL>orig text</ORIGINAL>");
-			expect(validateSpecGrammar(rec.xml).ok).toBe(true);
+			const xml = `${prolog}<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`;
+			expect(parseSpec(xml).failures.map((f) => f.code)).toContain("malformed");
+			expect(() => toCanonicalSpecRecord(xml, "orig text", "s1", CORR)).toThrow();
 		}
 	});
 	test("F-4: prompt root list stays in sync with ROOT_TAGS; unknown/prefixed roots rejected", () => {
@@ -1225,7 +1232,7 @@ describe("review findings F-1..F-7 (round-9 regressions)", () => {
 			"fsm_dangling_transition",
 		); // F-4: surface-like WRAP does not leak root scope
 	});
-	test("F-4: DOCTYPE subset comments terminate promptly; terminated subset comment parses", () => {
+	test("F-4/F-6: DOCTYPE subset comments terminate promptly; any DOCTYPE is rejected in a canonical record", () => {
 		const bad =
 			"<!DOCTYPE BUILD_PROMPT [<!--" +
 			"<!--x".repeat(1000) +
@@ -1233,7 +1240,8 @@ describe("review findings F-1..F-7 (round-9 regressions)", () => {
 			canonical("BUILD_PROMPT", CORE);
 		expect(parseSpec(bad).failures.map((f) => f.code)).toContain("malformed");
 		const good = `<!DOCTYPE BUILD_PROMPT [<!-- a > b -->]>${canonical("BUILD_PROMPT", CORE)}`;
-		expect(validateSpecGrammar(good).ok).toBe(true);
+		expect(parseSpec(good).failures.map((f) => f.code)).toContain("malformed");
+		expect(validateSpecGrammar(good).ok).toBe(false);
 	});
 	test("F-5: self-closing namespaced singular doublet rename preserves prefix", () => {
 		// Same expanded namespace as the root (default xmlns + ns: both urn:x):
@@ -1255,20 +1263,15 @@ describe("review findings F-1..F-7 (round-9 regressions)", () => {
 			"duplicate_surface",
 		);
 	});
-	test("F-7: combined prologs get ORIGINAL; unterminated prolog comment rejects", () => {
+	test("F-7/F-6: combined prologs reject; unterminated prolog comment rejects", () => {
 		for (const prolog of [
 			`<?xml version="1.0"?><!--c-->`,
 			`<!--c--><?pi x?>`,
 			`<!DOCTYPE BUILD_PROMPT><!--c-->`,
 		]) {
-			const rec = toCanonicalSpecRecord(
-				`${prolog}<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`,
-				"orig text",
-				"s1",
-				CORR,
-			);
-			expect(rec.xml).toContain("<ORIGINAL>orig text</ORIGINAL>");
-			expect(validateSpecGrammar(rec.xml).ok).toBe(true);
+			expect(() =>
+				toCanonicalSpecRecord(`${prolog}<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "orig text", "s1", CORR),
+			).toThrow();
 		}
 		expect(() =>
 			toCanonicalSpecRecord(`<!--unterminated<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "o", "s1"),

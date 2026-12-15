@@ -64,9 +64,9 @@ evidence: the only writer of `state/<id>.*` session files is `bin/ultrathink-loo
 - `src/uplift/tag-registry.ts` - NEW: coined-tag registry (D-G1)
 - `src/uplift/grammar.ts` - NEW: parser, validator, `repairSpecOnce`, canonical-record production
 - `src/uplift/grammar.test.ts` - NEW: property acceptance (§8.1), malformed fixture (§8.2), baseline regression
-- `src/uplift/fixtures/baseline-specs.json` - NEW: the 10 forensic baseline spec fragments (FORENSIC §2.5 sessions), artefact-redacted (F-10 round-1, completed latest round): home-directory repo paths (`~/src/repos/...`, `~/workspace/...`), the production path (`/opt/agent-substrate/...`) and the full release hash replaced with placeholders so operator-local paths are not baked in as test data; tag structure and distinct-tag counts unchanged
+- `src/uplift/fixtures/baseline-specs.json` - NEW: the 10 forensic sessions (FORENSIC §2.5) reduced to session id + distinct-tag list only. The full fragment text is deliberately NOT committed: it exposed extensive internal programme architecture and operational detail far beyond what the distinct-tag-count regression test needs, so text is omitted entirely (not merely artefact-redacted) and the test synthesises a placeholder element per tag; distinct-tag counts unchanged
 - `SUMMARY-UTAG.md` - this file
-- `.muse-review-artifacts/shadow-1.json` through `.muse-review-artifacts/shadow-6.json` - STALE shadow-review artifacts for superseded heads (F-11 round-1 correction): NO tombstone files for shadow-1..6 are committed - `.muse-review-artifacts/` is gitignored (bot-written, never committed) and this PR deletes only the stale signed shadow-1 (for superseded PR #510 head aa9a2b2, containing signature/spend/stage runs); shadow-2..6 simply have no committed files. None is evidence for the current head and none must be cited for score/signature/spend. Consumer contract (F-9, F-13 round-1, corrected F-11 round-1): a missing artifact file means no evidence - external tooling must treat absence (or, where tooling writes one locally, a tombstone with explicit null `briefHash`/`verdict`/`incumbentScore`/`panelScore`) as an error, never as `{}` empty/zero evidence; no in-repo code parses these artifacts as evidence (`src/ship/ci-suites.ts` regenerates `shadow-<round>.json` per run outside the committed tree, and tests assert only the artifact filename); current-head evidence is regenerated per head by the shadow-review tooling outside the committed tree, never committed as a stale artifact
+- `.muse-review-artifacts/shadow-1.json` through `.muse-review-artifacts/shadow-6.json` - STALE shadow-review artifacts for superseded heads (F-11 round-1 correction): an explicit tombstone for shadow-1 IS committed - `.muse-review-artifacts/` is otherwise gitignored (`*` with a `!shadow-1.json` exception; bot-written artifacts are never committed) and this PR replaces the stale signed shadow-1 (for superseded PR #510 head aa9a2b2, containing signature/spend/stage runs) with that tombstone (explicit null `briefHash`/`verdict`/`incumbentScore`/`panelScore` plus the superseded-head reason), so the deletion stays auditable in-repo rather than silent; shadow-2..6 simply have no committed files. None is evidence for the current head and none must be cited for score/signature/spend. Consumer contract (F-9, F-13 round-1, corrected F-11 round-1): a missing artifact file means no evidence - external tooling must treat absence (or the committed shadow-1 tombstone) as an error, never as `{}` empty/zero evidence; no in-repo code parses these artifacts as evidence (`src/ship/ci-suites.ts` regenerates `shadow-<round>.json` per run outside the committed tree, and tests assert only the artifact filename); current-head evidence is regenerated per head by the shadow-review tooling outside the committed tree, never committed as a stale artifact
 
 ## Property results per request type (§8.1)
 All asserted in `grammar.test.ts` over benchmark specs per type (13 tests, all pass):
@@ -95,10 +95,11 @@ nesting/fsm_dangling_transition, no `<AMBIGUITIES>` is invented, and the spec is
 that list.
 
 ## Baseline vs new numbers
-- Parse: forensic baseline raw plan-text parse 0/10 (root stripped by render.ts). The 10 baseline
-  specs, reconstructed into canonical form by re-wrapping each fragment in a root element (the
-  baseline artefacts exist only root-stripped - stated plainly), now parse standalone **10/10**
-  with zero parse failures, and each spec's distinct-tag count reproduces FORENSIC §2.5 exactly
+- Parse: forensic baseline raw plan-text parse 0/10 (root stripped by render.ts). The committed
+  fixture now carries only each session's distinct tags (full fragment text omitted - see the
+  F-5 note under Files changed); the regression test reconstructs a placeholder element per tag,
+  re-wraps them in a root element, and each such record parses standalone **10/10** with zero
+  parse failures, and each spec's distinct-tag count reproduces FORENSIC §2.5 exactly
   (32/18/26/39/26/52/39/22/30/30, plus root + ORIGINAL from the re-wrap). Round-1 correction
   (F-11): the regression test also runs `validateSpecGrammar` on each re-wrapped baseline and
   asserts only zero *parse* failures plus well-formed failure lines - the baselines predate the
@@ -109,9 +110,11 @@ that list.
   ignores extra core sections), so models emitting the additional sections - empty if genuinely
   nothing to record - cannot be refused by existing host gates; the stricter grammar gate stays
   unwired from the live path until the joint P-SPE-22 change (Deferred item 3).
-- Nesting: forensic measured fragment depth 2-3 (counted under a synthetic wrapper). Canonical
-  records (root = depth 1) measure 3-4 across the same 10 specs - i.e. the same structure counted
-  on the canonical artefact; new specs are held to target 3-4 / cap 4 by the validator.
+- Nesting: forensic measured fragment depth 2-3 (counted under a synthetic wrapper), i.e. 3-4
+  counted on the canonical artefact (root = depth 1). That figure is retained as the historical
+  forensic measurement only - the committed fixture is now text-free (tags only, no nesting), so
+  it is no longer re-derivable from the fixture; new specs are held to target 3-4 / cap 4 by the
+  validator.
 
 ## Verification receipts
 - `bun test src/uplift/` - 364 pass / 0 fail (exit 0), including the 13 new grammar tests.
