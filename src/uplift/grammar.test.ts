@@ -1092,6 +1092,8 @@ describe("review findings F-1..F-8 (round-7 regressions)", () => {
 				CORE.replace("<SCOPE>s</SCOPE>", `<SCOPE>a ${ent} b</SCOPE>`),
 			);
 			expect(parseSpec(xml).failures.map((f) => f.code)).toContain("malformed");
+			// F-5: `&#X41;` (uppercase X) stays unexpanded in the tolerant tree.
+			expect(parseSpec(xml).root!.children.find((c) => c.name === "SCOPE")!.text).toContain(ent);
 		}
 	});
 	test("F-4: STATEs in a different namespace URI do not satisfy a TRANSITION", () => {

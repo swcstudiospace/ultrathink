@@ -303,6 +303,15 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(checkUpliftXml(unterminated, "o").ok).toBe(false);
 	});
 
+	test("F-6: required child nested inside a wrapper does not satisfy the gate", () => {
+		const wrapped = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<WRAP><SCOPE>s</SCOPE></WRAP>");
+		expect(checkUpliftXml(`<BUILD_PROMPT>${wrapped}</BUILD_PROMPT>`, "o")).toEqual({
+			ok: false,
+			reason: "missing_child",
+			missing: ["SCOPE"],
+		});
+	});
+
 	test("a complete reply is accepted with the code-owned ORIGINAL", () => {
 		const checked = checkUpliftXml(fullSpec(), "hello");
 		expect(checked.ok).toBe(true);

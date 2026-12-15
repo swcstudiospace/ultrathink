@@ -94,12 +94,13 @@ function findLastClose(text: string, name: string, min: number): number {
  * those inert regions never satisfies the gate, matching a conforming XML
  * consumer (and the strict grammar parser) instead of the old lowercased
  * substring search. Case-insensitive whole-name match; a non-self-closing
- * opener must be followed by its close tag, as before.
+ * opener must be followed by its close tag, as before. Only a DIRECT child
+ * of the root counts (F-6): a required tag nested inside a wrapper element
+ * does not satisfy the gate, matching downstream direct-child consumers.
  */
 function hasElement(inner: string, name: string): boolean {
 	const wanted = name.toUpperCase();
-	let sawOpen = false;
-	let sawCloseAfterOpen = false;
+	const openStack: string[] = [];
 	for (let i = 0; i < inner.length; ) {
 		if (inner[i] !== "<") {
 			const nextLt = inner.indexOf("<", i);
@@ -190,15 +191,19 @@ function hasElement(inner: string, name: string): boolean {
 			const qparts = rawName.split(":");
 			const localName =
 				qparts.length <= 2 && qparts.every((p) => p.length > 0) ? qparts[qparts.length - 1]! : "";
-			if (localName.toUpperCase() === wanted) {
-				if (isClose) {
-					if (sawOpen) sawCloseAfterOpen = true;
-				} else if (selfClosingSlashAt(inner, i, e) === -1) sawOpen = true;
+			const localUpper = localName.toUpperCase();
+			if (isClose) {
+				if (openStack[openStack.length - 1] === localUpper) {
+					openStack.pop();
+					if (openStack.length === 0 && localUpper === wanted) return true;
+				}
+			} else if (selfClosingSlashAt(inner, i, e) === -1) {
+				openStack.push(localUpper);
 			}
 			i = e + 1;
 		}
 	}
-	return sawOpen && sawCloseAfterOpen;
+	return false;
 }
 
 /** Quote-aware end (`>` index) of the tag starting at `start`, or -1 (unclosed, or a nested `<` outside quotes). */

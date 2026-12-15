@@ -2,7 +2,15 @@
 // Copyright (C) 2026 SWC Studio
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -17,30 +25,42 @@ import {
 import { acquireWorktreeLock, releaseWorktreeLock, worktreeLockPath } from "./worktree-lock.ts";
 
 /**
- * Live scratch dirs, deduplicated by path: every helper allocation is
- * tracked exactly once, and `cleanup`/`cleanupScratch` remove a dir at
- * most once, so a retried attempt (or a second cleanup call) can never
- * add a duplicate node or double-remove. The `afterEach` sweep below
- * cleans any allocation a failed attempt allocated but never reached
- * its `finally` for.
+ * Live scratch dirs, one ownership record per tracking: `cleanup`/
+ * `cleanupScratch` remove a dir at most once and only for the record that
+ * currently owns the path, so a stale closure can never remove a later
+ * dir tracked at the same path. A record is marked cleaned only after
+ * `rmSync` succeeds; on failure it stays tracked (and its closure stays
+ * retryable) and the error propagates instead of leaking silently. The
+ * `afterEach` sweep below cleans any allocation a failed attempt
+ * allocated but never reached its `finally` for.
  */
-const liveScratchDirs = new Set<string>();
+const liveScratchDirs = new Map<string, { cleaned: boolean }>();
 
 function trackScratch(dir: string): () => void {
-	liveScratchDirs.add(dir);
-	let cleaned = false;
+	const record = { cleaned: false };
+	liveScratchDirs.set(dir, record);
 	return () => {
-		if (cleaned || !liveScratchDirs.delete(dir)) return;
-		cleaned = true;
+		if (record.cleaned || liveScratchDirs.get(dir) !== record) return;
 		rmSync(dir, { recursive: true, force: true });
+		record.cleaned = true;
+		if (liveScratchDirs.get(dir) === record) liveScratchDirs.delete(dir);
 	};
 }
 
 function cleanupScratch(): void {
-	for (const dir of [...liveScratchDirs]) {
-		liveScratchDirs.delete(dir);
-		rmSync(dir, { recursive: true, force: true });
+	let firstError: unknown;
+	for (const [dir, record] of [...liveScratchDirs]) {
+		if (record.cleaned || liveScratchDirs.get(dir) !== record) continue;
+		try {
+			rmSync(dir, { recursive: true, force: true });
+		} catch (e) {
+			firstError ??= e;
+			continue;
+		}
+		record.cleaned = true;
+		if (liveScratchDirs.get(dir) === record) liveScratchDirs.delete(dir);
 	}
+	if (firstError) throw firstError;
 }
 
 afterEach(cleanupScratch);
@@ -417,6 +437,21 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 		reg.cleanup();
 		for (const dir of dirs) expect(existsSync(dir)).toBe(false);
 		expect(liveScratchDirs.size).toBe(0);
+	});
+
+	test("scratch cleanup: superseded closure cannot remove a re-tracked dir (F-4)", () => {
+		const dir = mkdtempSync(join(tmpdir(), "wt-retrack-"));
+		const first = trackScratch(dir);
+		const second = trackScratch(dir);
+		first();
+		expect(existsSync(dir)).toBe(true);
+		second();
+		expect(existsSync(dir)).toBe(false);
+		mkdirSync(dir);
+		first();
+		second();
+		expect(existsSync(dir)).toBe(true);
+		rmSync(dir, { recursive: true, force: true });
 	});
 
 	test("defaultRegistryPath honors ULTRATHINK_HOME, else HOME", () => {
