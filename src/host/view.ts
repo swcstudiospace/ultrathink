@@ -386,9 +386,7 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 	// bogus-kind forged record cannot corroborate itself); with stamps but
 	// no recorded line, render the stamp sums marked "(measured)". A lone
 	// or mismatching recorded line falls back to the derived line (undefined).
-	const rawNodes: readonly unknown[] = Array.isArray(record.graph?.nodes)
-		? record.graph.nodes
-		: [];
+	const rawNodes: readonly unknown[] = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
 	if (rawNodes.length === 0) return undefined;
 	const VALID_KINDS = [
 		"understand",
