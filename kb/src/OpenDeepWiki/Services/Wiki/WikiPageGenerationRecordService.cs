@@ -209,6 +209,14 @@ public sealed class WikiPageGenerationRecordService
         // mismatches) for languages the next incremental run does not attempt.
         state.LastIncrementalRunId = null;
         state.LastIncrementalMergeSha = null;
+        // F-3: full regeneration establishes a new content baseline outside
+        // the incremental ledger; stale Written hashes would otherwise make
+        // the (now all-runs) detector re-flag every page. Drop this
+        // language's ledger rows as the new epoch starts.
+        var staleLedger = await _context.WikiPageGenerationRecords
+            .Where(r => r.BranchLanguageId == branchLanguageId)
+            .ToListAsync(cancellationToken);
+        _context.WikiPageGenerationRecords.RemoveRange(staleLedger);
         state.UpdateTimestamp();
         await _context.SaveChangesAsync(cancellationToken);
     }
@@ -251,8 +259,38 @@ public sealed class WikiPageGenerationRecordService
             return 0;
         }
 
+        // F-3: never prune the latest Written row per page — the hash-ledger
+        // detector compares against it long after its run ages out.
+        var latestWrittenIds = (await _context.WikiPageGenerationRecords
+            .AsNoTracking()
+            .Where(r => !r.IsDeleted && r.RepositoryBranchId == repositoryBranchId
+                        && r.Status == WikiPageGenerationRecordStatus.Written
+                        && r.AfterContentSha256 != null)
+            .Select(r => new { r.Id, r.BranchLanguageId, r.CatalogPath, r.CreatedAt })
+            .ToListAsync(cancellationToken))
+            .GroupBy(r => (r.BranchLanguageId, r.CatalogPath), new LatestWrittenKeyComparer())
+            .Select(g => g.OrderByDescending(r => r.CreatedAt).First().Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        stale = stale.Where(r => !latestWrittenIds.Contains(r.Id)).ToList();
+        if (stale.Count == 0)
+        {
+            return 0;
+        }
+
         _context.WikiPageGenerationRecords.RemoveRange(stale);
         await _context.SaveChangesAsync(cancellationToken);
         return stale.Count;
+    }
+
+    private sealed class LatestWrittenKeyComparer : IEqualityComparer<(string BranchLanguageId, string CatalogPath)>
+    {
+        public bool Equals((string BranchLanguageId, string CatalogPath) x, (string BranchLanguageId, string CatalogPath) y) =>
+            string.Equals(x.BranchLanguageId, y.BranchLanguageId, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(x.CatalogPath, y.CatalogPath, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((string BranchLanguageId, string CatalogPath) obj) =>
+            HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.BranchLanguageId ?? string.Empty),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.CatalogPath ?? string.Empty));
     }
 }

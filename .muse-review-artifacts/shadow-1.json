@@ -1,10 +1,10 @@
 {
-  "briefHash": "e90b66b1ecc9802ecf98380a9475ee36575912a0a013c4e0a0f2c741f6c40b3c",
+  "briefHash": "77e8a3f6dc5b459c0b5911607667f3b72d1b0a2f451fa8e21fde2478a7c92a00",
   "verdict": {
-    "briefHash": "e90b66b1ecc9802ecf98380a9475ee36575912a0a013c4e0a0f2c741f6c40b3c",
+    "briefHash": "77e8a3f6dc5b459c0b5911607667f3b72d1b0a2f451fa8e21fde2478a7c92a00",
     "repo": "swcstudiospace/ultrathink",
     "pr": 523,
-    "headSha": "6fc0d221b93a5f64de94fbdab5158192cd865537",
+    "headSha": "01878c94b3c4b454a32924c1b9ff3d5ba6afc578",
     "round": 1,
     "score": {
       "score": 3.5,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "6fc0d221b93a5f64de94fbdab5158192cd865537",
+        "headSha": "01878c94b3c4b454a32924c1b9ff3d5ba6afc578",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
+          "path": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs"
         },
-        "title": "Structural-scout revert uses Dictionary.ContainsKey inside an EF Core query, and its crash is amplified by the retry, failure-streak, and drift-escalation machinery into repeated expensive full regene",
-        "body": "Structural-scout revert uses Dictionary.ContainsKey inside an EF Core query, and its crash is amplified by the retry, failure-streak, and drift-escalation machinery into repeated expensive full regenerations triggerable by a routine contributor merge.\n\nChain: 1) A contributor lands a merge adding more than MaxOrphanAddsBeforeScout=3 unreferenced files, or a top-level directory rename, satisfying ShouldRunStructuralScout. 2) IncrementalUpdatePagesAsync begins the run transaction and RunStructuralScoutAsync spends an LLM/catalog agent call, then the revert query `_context.DocCatalogs.Where(c => preScoutById.ContainsKey(c.Id))` throws EF translation failure on SQLite/Postgres (InMemory tests do not catch it), rolling back and aborting. 3) The branch baseline is deliberately not advanced on failure, so the scheduled scan/worker re-derives the same diff and repeats the scout LLM spend; RecordRunFailureSafelyAsync increments ConsecutiveFailures on each attempt. 4) At DriftEscalationFailureThreshold=2, DriftFlag is recorded and the next pickup's EscalateDriftToFullRegenAsync enqueues EnqueueFullGenerationAsync at ManualTriggerPriority for the whole branch, holding a generation slot and burning provider quota over the full catalog for a 4-file change. 5) RepositoryBranchProcessor clears drift/counters after full generation, so the contributor can repeat the same 4-orphan-add merge pattern to force another scout-crash/full-regen cycle; incremental updates are blocked while each full regeneration runs.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signals: the scout revert query plus a second preScoutDocById.ContainsKey query in WikiGenerator.cs; baseline-withholding and RecordRunFailureSafelyAsync/DriftFlag threshold in IncrementalUpdateService.cs; EscalateDriftToFullRegenAsync using ManualTriggerPriority. No deterministic D-ref this round, hence minor.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Legitimately progressing capped follow-ups are counted as consecutive capped failures and escalate to a manual-priority full regeneration, repeatable on every merge touching a widely referenced source",
+        "body": "Legitimately progressing capped follow-ups are counted as consecutive capped failures and escalate to a manual-priority full regeneration, repeatable on every merge touching a widely referenced source file.\n\nChain: 1) A contributor merges a change to a shared source recorded in more than 24 pages, so WikiImpactMapper deterministically selects >24 pages. 2) Run 1 writes the 12-page cap, records the rest Skipped, withholds the branch baseline, and EnqueueFollowUpTaskAsync requeues the same MergeCommitSha; ApplyRunOutcomeToStateAsync increments NeedsFollowUpCount to 1. 3) The follow-up correctly excludes already-Written pages via ExcludeAlreadyWritten and writes the next 12, but still returns NeedsFollowUp=true, incrementing the stale counter to 2 and setting DriftFlag even though the follow-up was progressing by design. 4) The next pickup sees DriftFlag and EscalateDriftToFullRegenAsync enqueues a whole-branch EnqueueFullGenerationAsync at ManualTriggerPriority before the remaining pages finish incrementally. 5) Full regeneration clears the counters, so the next such merge repeats the prime/cap/cap/full-regen cycle with no error condition; scout-created OrphanAddition pages ordered after SourceMatch pages, and orphans remaining unreferenced until generated, additionally re-spend a scout LLM call on the follow-up.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signals: ExcludeAlreadyWritten/LoadPendingSkippedChangedPathsAsync show multi-run capped completion is intended to progress past the first cap, while ApplyRunOutcomeToStateAsync increments NeedsFollowUpCount on any NeedsFollowUp run with >=2 setting DriftFlag; no D-ref or kb-pack this round, hence minor.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "6fc0d221b93a5f64de94fbdab5158192cd865537",
+        "headSha": "01878c94b3c4b454a32924c1b9ff3d5ba6afc578",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
         },
-        "title": "The new per-page DocTool path restriction blocks WriteDoc/EditDoc to other pages, but the scoped page agent retains branch-wide CatalogTool EditCatalog capability with model-controlled arguments, givi",
-        "body": "The new per-page DocTool path restriction blocks WriteDoc/EditDoc to other pages, but the scoped page agent retains branch-wide CatalogTool EditCatalog capability with model-controlled arguments, giving prompt-injected merged content a side channel to alter catalog nodes for pages the deterministic mapper never selected, invisibly to the ledger and hash detector.\n\nChain: 1) An attacker with merge rights modifies a source file recorded in page A's SourceFiles, embedding a prompt-injection payload in the file body; BuildScopedChangeSection/SanitizeUntrustedPath fence only path strings, while the agent is instructed to read the file body via GitTool to ground page A. 2) WikiImpactMapper deterministically selects only page A and IncrementalUpdatePagesAsync calls GenerateDocumentContentAsync for A; DocTool.ResolveCatalogPath now rejects writes to other catalog paths, but the reused generation toolset still exposes CatalogTool ReadCatalog/EditCatalog (only WriteCatalog was excluded in the incremental toolset pattern) with no per-path restriction on EditCatalog arguments. 3) The injected instruction directs the agent to EditCatalog-update a victim page B's node (rename/retitle/reparent add-or-update-node operations are model-controlled), succeeding against a page outside the impact set; the scout-only pre-existing-row snapshot/revert does not wrap per-page generation. 4) ReadPageDocStateAsync and recordService.Append hash and record only assigned page A before/after, so B's catalog hijack produces no WikiPageGenerationRecord row and nothing in GetTaskStatus/GetTaskImpact output. 5) The next run's DetectOutOfBandMutationAsync only compares content hashes for rows Written in the last incremental run (A), so B's altered catalog structure persists undetected, defeating the only-affected-pages guarantee and ledger-based audit; ledger retention pruning eventually removes even A's run evidence.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signals: DocTool.cs ResolveCatalogPath scoping covers DocTool only; RunStructuralScoutAsync comments confirm EditCatalog is the catalog-wide mutating tool over CatalogStorage(branchLanguage.Id); ReadPageDocStateAsync/Append and DetectOutOfBandMutationAsync are scoped to the assigned CatalogPath and last-run Written rows respectively. No deterministic D-ref this round, hence minor.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Prompt injection in newly added orphan source files can persist through the structural scout into auto-generated wiki pages whose provenance is then seeded, so later edits to the attacker file determi",
+        "body": "Prompt injection in newly added orphan source files can persist through the structural scout into auto-generated wiki pages whose provenance is then seeded, so later edits to the attacker file deterministically reselect the page.\n\nChain: 1) An attacker with merge rights adds more than MaxOrphanAddsBeforeScout=3 unreferenced files, one carrying an injection payload in its body, triggering RunStructuralScoutAsync. 2) The scout has ReadFile/ListFiles/Grep plus branch-wide EditCatalog; only path strings are fenced by SanitizeUntrustedPath, file bodies it reads are merely labelled untrusted in prose, so the payload can steer it to add a catalog leaf. 3) The revert only protects pre-existing rows and drops non-corresponding leaves; ScoutLeafCorresponds also accepts ancestor/descendant matches, so a leaf under the orphan prefix is kept and auto-generated as an OrphanAddition page with no human review. 4) The per-page agent reads the attributed attacker file and its scoped DocTool permits WriteDoc/EditDoc to the assigned page, publishing injected content/links; the run then rotates the public-read cache. 5) Provenance repair always unions the attributed paths into the new page DocFile.SourceFiles even when nothing was read, so every later edit to the attacker file re-selects the page via WikiImpactMapper, and the hash-ledger detector only compares last-run Written rows, leaving the planted page and its provenance persistent across runs and full regenerations.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signals: ScoutLeafCorresponds ancestor/descendant matching and dropped-leaf filtering in WikiGenerator.cs, plus unconditional provenance seeding from attributed pagePaths in IncrementalUpdatePagesAsync/RepairSourceFilesAsync feeding WikiImpactMapper.Compute; no D-ref or kb-pack this round, hence minor.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "6fc0d221b93a5f64de94fbdab5158192cd865537",
+        "headSha": "01878c94b3c4b454a32924c1b9ff3d5ba6afc578",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs"
         },
-        "title": "The pages-per-run cap, follow-up requeue of the same MergeCommitSha, and NeedsFollowUpCount drift threshold combine so a legitimately progressing capped follow-up is treated as a second consecutive ca",
-        "body": "The pages-per-run cap, follow-up requeue of the same MergeCommitSha, and NeedsFollowUpCount drift threshold combine so a legitimately progressing capped follow-up is treated as a second consecutive capped failure, converting a >24-page shared-source change into a full-branch regeneration repeatable on every such merge.\n\nChain: 1) A contributor merges a change to a shared source file recorded in more than 24 pages' SourceFiles (for example README or a common header), so the deterministic mapper selects >24 pages. 2) Run 1 writes the MaxPagesPerIncremental=12 cap, records the rest Skipped, withholds the baseline, and EnqueueFollowUpTaskAsync requeues the same MergeCommitSha; ApplyRunOutcomeToStateAsync increments NeedsFollowUpCount to 1. 3) The follow-up run correctly excludes already-Written pages and writes the next 12, but because pages remain beyond cap it again returns NeedsFollowUp=true, incrementing the stale counter to 2 and setting DriftFlag=follow-up-escalation even though the multi-run follow-up was making deterministic progress by design. 4) The next pickup hits the drift check in ProcessIncrementalUpdateAsync (and RepositoryBranchProcessor) and EscalateDriftToFullRegenAsync enqueues a full-branch regeneration at manual-trigger priority before the remaining few pages are finished incrementally, holding a generation slot and burning provider quota over the entire catalog. 5) Full regeneration clears the counters, so each subsequent merge touching a widely-referenced source file repeats the prime/cap/cap/full-regen cycle without any failure or error condition.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signals: ExcludeAlreadyWritten and LoadPendingSkippedChangedPathsAsync show multi-run capped completion is intended to progress past the first cap; EnqueueFollowUpTaskAsync plus IncrementalUpdateWorker's preserve-Pending handling implement the same-SHA follow-up loop; ApplyRunOutcomeToStateAsync increments NeedsFollowUpCount on any NeedsFollowUp run with >=2 escalating to DriftFlag. No deterministic D-ref this round, hence minor.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Two generation failures against a deliberately withheld baseline escalate to a manual-priority full regeneration, and clearing the counters on completion makes the expensive, slot-holding cycle repeat",
+        "body": "Two generation failures against a deliberately withheld baseline escalate to a manual-priority full regeneration, and clearing the counters on completion makes the expensive, slot-holding cycle repeatable from ordinary contributor merges.\n\nChain: 1) A contributor merges source content that makes per-page generation fail (for example injected/confusing content exhausting agent retries); the run aborts without advancing the branch baseline and RecordRunFailureSafelyAsync increments ConsecutiveFailures. 2) The scheduled scan or a re-ping re-derives the identical diff because the baseline was withheld, the same page fails again, and ConsecutiveFailures reaches the default DriftEscalationFailureThreshold of 2, setting DriftFlag. 3) The next incremental pickup calls EscalateDriftToFullRegenAsync, which enqueues EnqueueFullGenerationAsync at ManualTriggerPriority for the whole branch, competing for the shared WikiGenerationSlots ahead of other repositories' scheduled work while burning provider quota over the full catalog for a one-page problem. 4) RepositoryBranchProcessor clears drift and failure counters only after that full generation completes. 5) The contributor repeats the same failing merge pattern and forces another failure-pair/full-regen cycle, giving a low-privilege merger a repeatable cross-branch generation-slot and quota exhaustion primitive.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signals: DriftEscalationFailureThreshold=2 in IncrementalUpdateOptions/appsettings.json, baseline withholding plus RecordRunFailureSafelyAsync streak counting in IncrementalUpdateService.cs, ManualTriggerPriority full-regen enqueue in EscalateDriftToFullRegenAsync, and ClearDriftAsync in RepositoryBranchProcessor.cs; no D-ref or kb-pack this round, hence minor.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -223,8 +223,8 @@
         }
       ]
     },
-    "synthesisAt": 1797374788843,
-    "signature": "5f0f75f069756ea529e2fe889a435a647460c4698a7c7ddd957e6fc8534cdb06"
+    "synthesisAt": 1797375303267,
+    "signature": "918d67beb5a6f0ca697a4eb9cf99d9c660c9e660843146b1092d928071ae4d5a"
   },
   "panelScore": {
     "score": 3.5,
@@ -243,9 +243,9 @@
   "incumbentScore": {
     "score": 1,
     "rubricVersion": "v2",
-    "openBlockers": 1,
+    "openBlockers": 0,
     "openMajors": 2,
-    "openMinors": 4,
+    "openMinors": 8,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -270,24 +270,27 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|The pages-per-run cap, follow-up requeue of the same MergeCommitSha, and NeedsFollowUpCount drift threshold combine so a",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Structural-scout revert uses Dictionary.ContainsKey inside an EF Core query, and its crash is amplified by the retry, fa",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|The new per-page DocTool path restriction blocks WriteDoc/EditDoc to other pages, but the scoped page agent retains bran"
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Legitimately progressing capped follow-ups are counted as consecutive capped failures and escalate to a manual-priority ",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Two generation failures against a deliberately withheld baseline escalate to a manual-priority full regeneration, and cl",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Prompt injection in newly added orphan source files can persist through the structural scout into auto-generated wiki pa"
     ],
     "incumbentOnly": [
-      "kb/src/OpenDeepWiki/Endpoints/IncrementalUpdateEndpoints.cs|security|GetTaskStatusAsync limitedToPublicStatus handling and error disclosure need re-verification in the merged code: the diff",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|ProcessIncrementalUpdateAsync still has paths where a successful zero-impact language does not reset its streaks in the ",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|Scout pre-existing-row enforcement snapshots by Id (preScoutById) and detects new leaves by Path. If the scout soft-dele",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|WikiGenerator scout revert queries _context.DocCatalogs.Where(c => preScoutById.ContainsKey(c.Id)) (and the analogous Do",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Per-page DocTool scoping (DocTool.ResolveCatalogPath) is bypassed via the retained branch-wide CatalogTool: GenerateDocu",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|SanitizeUntrustedPath strips the untrusted_paths fence with regex <\\s*/?\\s*untrusted_paths\\b[^>]*> repeated 3 times, but",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Scoped per-page generation is only prompt-scoped: GenerateDocumentContentAsync still builds the full branch tool set (in"
+      "kb/src/OpenDeepWiki/Endpoints/IncrementalUpdateEndpoints.cs|correctness|GetTaskStatusAsync limitedToPublicStatus path: for public repositories non-owners still receive task status including Re",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|DetectOutOfBandMutationAsync only compares content hashes for rows Written in the last incremental run (LastIncrementalR",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|Follow-up escalation still treats legitimate multi-run capped progress as failure: EnqueueFollowUpTaskAsync requeues the",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|Zero-impact streak reset is incomplete: ProcessIncrementalUpdateAsync early zero-impact/no-change returns call ApplyRunO",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|A legitimately progressing capped follow-up is counted as a second consecutive capped failure and escalated to a full-br",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Sub-threshold orphan additions withhold the branch baseline, so every subsequent merge re-derives the accumulated diff a",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|Scout revert snapshot logic: preScoutById is keyed by Id and new leaves detected by Path (leafLookup.ContainsKey(leaf.Pa",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Prompt-injected merged source content reaches a branch-wide catalog-capable agent through the structural scout, and the ",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|SanitizeUntrustedPath strips the untrusted_paths fence with regex repeated 3 times and then replaces '<' with fullwidth,",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Scoped per-page generation does not enforce the page restriction at the tool layer in the final code path: GenerateDocum"
     ]
   },
   "perLens": [
@@ -328,7 +331,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-523-6fc0d221b93a",
+    "runId": "ci-swcstudiospace/ultrathink-523-01878c94b3c4",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

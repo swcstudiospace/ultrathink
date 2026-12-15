@@ -585,11 +585,39 @@ Execute the workflow now. The runtime context already contains the directory tre
         }
     }
 
-    /// <summary>F-2: in scoped runs only source-read and assigned-page Doc tools are allowed; catalog-wide writers are excluded.</summary>
+    /// <summary>F-2: fail-closed allowlist — scoped runs get only budgeted source
+    /// reads plus the DocTool pinned to the assigned page. Any other tool
+    /// (catalog writers, skill-snapshot tools, future tools) is denied by name.</summary>
+    private static readonly HashSet<string> ScopedPageAllowedTools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ReadFile", "ListFiles", "Grep", "WriteDoc", "AppendDoc", "EditDoc", "ReadDoc", "DocExists"
+    };
+
     internal static bool IsToolAllowedForScopedPage(string? toolName)
     {
-        if (string.IsNullOrWhiteSpace(toolName)) return false;
-        return !toolName.Contains("Catalog", StringComparison.OrdinalIgnoreCase);
+        return !string.IsNullOrWhiteSpace(toolName) && ScopedPageAllowedTools.Contains(toolName);
+    }
+
+    /// <summary>F-2: pages whose (DocFileId, content hash) changed vs the pre-page
+    /// snapshot, excluding the assigned page. Any hit means the agent mutated
+    /// outside its deterministic impact set (e.g. via injected file content).</summary>
+    internal static IReadOnlyList<string> FindOutOfBandMutations(
+        IReadOnlyDictionary<string, (string? DocFileId, string? ContentSha)> before,
+        IReadOnlyDictionary<string, (string? DocFileId, string? ContentSha)> after,
+        string assignedCatalogPath)
+    {
+        var unexpected = new List<string>();
+        foreach (var (path, value) in after)
+        {
+            if (string.Equals(path, assignedCatalogPath, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!before.TryGetValue(path, out var prior) || prior != value) unexpected.Add(path);
+        }
+        foreach (var path in before.Keys)
+        {
+            if (string.Equals(path, assignedCatalogPath, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!after.ContainsKey(path)) unexpected.Add(path);
+        }
+        return unexpected;
     }
 
     internal static bool ShouldFailDocumentGeneration(int successCount, int failCount)
@@ -793,12 +821,16 @@ Execute the workflow now. The runtime context already contains the directory tre
                     revertedCount++;
                 }
 
+                // F-7: persist the revert (resurrections + colliding-insert
+                // deletions) unconditionally BEFORE any later leaf/catalog
+                // query reads the database — never query dropped leaves
+                // against unsaved in-memory state.
+                await _context.SaveChangesAsync(cancellationToken);
                 if (revertedCount > 0)
                 {
                     _logger.LogWarning(
                         "Structural scout modified {RevertedCount} pre-existing catalog rows; reverting them (scout may only add leaves). Repository: {Org}/{Repo}, Language: {Language}",
                         revertedCount, workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode);
-                    await _context.SaveChangesAsync(cancellationToken);
                 }
 
                 var leavesAfter = await WikiPageGenerationRecordService.LoadLeavesAsync(_context, branchLanguage.Id, cancellationToken);
@@ -828,7 +860,10 @@ Execute the workflow now. The runtime context already contains the directory tre
                     }
 
                     var droppedCatalogs = await _context.DocCatalogs
-                        .Where(c => c.BranchLanguageId == branchLanguage.Id && !c.IsDeleted && droppedPathSet.Contains(c.Path))
+                        .IgnoreQueryFilters()
+                        .Where(c => c.BranchLanguageId == branchLanguage.Id && !c.IsDeleted
+                                    && !preScoutIds.Contains(c.Id)
+                                    && droppedPathSet.Contains(c.Path))
                         .ToListAsync(cancellationToken);
                     foreach (var catalog in droppedCatalogs)
                     {
@@ -976,6 +1011,10 @@ Execute the workflow now. The runtime context already contains the directory tre
             .GroupBy(r => r.CatalogPath, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
+        // F-2: snapshot every page's (DocFileId, hash) so a page agent that
+        // mutates anything outside its assigned page aborts the run.
+        var pageStateSnapshot = await SnapshotAllPageStatesAsync(branchLanguage.Id, cancellationToken);
+
         foreach (var impact in toProcess)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -998,6 +1037,15 @@ Execute the workflow now. The runtime context already contains the directory tre
                     scopedChangedPaths: pagePaths);
 
                 var (afterDocFileId, afterSha) = await ReadPageDocStateAsync(branchLanguage.Id, impact.CatalogPath, cancellationToken);
+
+                var pageStatesAfter = await SnapshotAllPageStatesAsync(branchLanguage.Id, cancellationToken);
+                var outOfBand = FindOutOfBandMutations(pageStateSnapshot, pageStatesAfter, impact.CatalogPath);
+                if (outOfBand.Count > 0)
+                {
+                    throw new InvalidOperationException(
+                        $"Scoped page generation mutated pages outside its assigned page '{impact.CatalogPath}': {string.Join(", ", outOfBand)}");
+                }
+                pageStateSnapshot[impact.CatalogPath] = (afterDocFileId, afterSha);
 
                 // DESIGN §1.5: provenance repair — the page run's read files are unioned
                 // into DocFile.SourceFiles so the next merge's mapping stays accurate
@@ -1222,13 +1270,27 @@ Execute the workflow now. The runtime context already contains the directory tre
             cleaned = stripped;
         }
 
-        cleaned = Regex.Replace(cleaned, "<\\s*/?\\s*untrusted_paths\\b[^>]*", string.Empty, RegexOptions.IgnoreCase);
+        // F-6: an unterminated fence opener must fail closed — drop it and
+        // everything after it, never leave the crafted remainder as text.
+        var unterminatedFence = Regex.Match(cleaned, "<\\s*/?\\s*untrusted_paths\\b", RegexOptions.IgnoreCase);
+        if (unterminatedFence.Success)
+        {
+            cleaned = cleaned[..unterminatedFence.Index];
+        }
         // F-3: fail closed for every other tag-like sequence, not just the
         // fence name — escape '<' so no crafted path can emit markup that
         // closes the fence (e.g. </untrusted_paths/> variants).
         cleaned = cleaned.Replace('<', '＜');
         cleaned = cleaned.Trim();
-        return cleaned.Length > 200 ? cleaned[..200] : cleaned;
+        if (cleaned.Length > 200)
+        {
+            cleaned = cleaned[..200];
+            if (cleaned.Length > 0 && char.IsHighSurrogate(cleaned[^1]))
+            {
+                cleaned = cleaned[..^1];
+            }
+        }
+        return cleaned;
     }
 
     internal static bool HasTopLevelDirectoryRename(IReadOnlyList<ChangedPath> changedPaths)
@@ -1370,6 +1432,37 @@ For minor deltas prefer EditDoc(oldContent, newContent, path) against this page 
             .Where(path => path.Status is ChangedPathStatus.Added or ChangedPathStatus.Renamed
                 && ScoutLeafCorresponds(leaf, Array.Empty<string>(), new[] { path }))
             .ToList();
+    }
+
+    private async Task<Dictionary<string, (string? DocFileId, string? ContentSha)>> SnapshotAllPageStatesAsync(
+        string branchLanguageId,
+        CancellationToken cancellationToken)
+    {
+        var catalogs = await _context.DocCatalogs
+            .AsNoTracking()
+            .Where(c => c.BranchLanguageId == branchLanguageId && !c.IsDeleted)
+            .Select(c => new { c.Path, c.DocFileId })
+            .ToListAsync(cancellationToken);
+        var docFileIds = catalogs.Where(c => !string.IsNullOrEmpty(c.DocFileId)).Select(c => c.DocFileId!).Distinct().ToList();
+        var contents = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        if (docFileIds.Count > 0)
+        {
+            var docs = await _context.DocFiles.AsNoTracking()
+                .Where(d => docFileIds.Contains(d.Id) && !d.IsDeleted)
+                .Select(d => new { d.Id, d.Content })
+                .ToListAsync(cancellationToken);
+            foreach (var doc in docs) contents[doc.Id] = doc.Content;
+        }
+        var snapshot = new Dictionary<string, (string? DocFileId, string? ContentSha)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var catalog in catalogs)
+        {
+            snapshot[catalog.Path] = (
+                catalog.DocFileId,
+                catalog.DocFileId is not null && contents.TryGetValue(catalog.DocFileId, out var content) && content is not null
+                    ? WikiContentHash.Sha256Hex(content)
+                    : null);
+        }
+        return snapshot;
     }
 
     private async Task<(string? DocFileId, string? ContentSha)> ReadPageDocStateAsync(

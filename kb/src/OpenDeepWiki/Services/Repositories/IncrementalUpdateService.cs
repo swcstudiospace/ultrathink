@@ -153,6 +153,8 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             repositoryId, branchId, taskId ?? "none");
 
         string? currentLanguageId = null;
+        var knownLanguageIds = new List<string>();
+        var succeededLanguageIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             var repository = await _context.Repositories
@@ -190,6 +192,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             // Recorded drift turns this run into the operator-path full regen
             // (DESIGN §3.2): the incremental engine must not run at all.
             var branchLanguageIds = branchLanguages.Select(bl => bl.Id).ToList();
+            knownLanguageIds.AddRange(branchLanguageIds);
 
             var driftedStates = await _context.WikiRegenerationStates
                 .Where(s => !s.IsDeleted && s.DriftFlag && branchLanguageIds.Contains(s.BranchLanguageId))
@@ -434,6 +437,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                     // but still a successful run for this language: reset its
                     // failure/follow-up streaks and record this run/merge.
                     await ApplyRunOutcomeToStateAsync(branchLanguage.Id, runId, currentCommitId, needsFollowUp: false, cancellationToken);
+                    succeededLanguageIds.Add(branchLanguage.Id);
                     continue;
                 }
 
@@ -453,7 +457,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 affectedPagesCount += pageResult.PagesWritten;
                 needsFollowUp |= pageResult.NeedsFollowUp;
 
-                await ApplyRunOutcomeToStateAsync(branchLanguage.Id, runId, currentCommitId, pageResult.NeedsFollowUp, cancellationToken);
+                await ApplyRunOutcomeToStateAsync(branchLanguage.Id, runId, currentCommitId, pageResult.NeedsFollowUp, cancellationToken, pagesWritten: pageResult.PagesWritten);
 
                 if (repository.GenerateSkill)
                 {
@@ -468,6 +472,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 // Clear only after skill generation: a failure there must be
                 // recorded against this language alone, not every language (F-3).
                 currentLanguageId = null;
+                succeededLanguageIds.Add(branchLanguage.Id);
                 updatedLanguagesCount++;
             }
 
@@ -539,8 +544,12 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             // threshold counts consecutive misses (DESIGN §3.1.1 / §4.1).
             if (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                await RecordRunFailureSafelyAsync(branchId, ex.Message, cancellationToken,
-                    currentLanguageId is null ? null : new[] { currentLanguageId });
+                var failureLanguageIds = currentLanguageId is not null
+                    ? new List<string> { currentLanguageId }
+                    : knownLanguageIds.Count > 0
+                        ? knownLanguageIds.Where(id => !succeededLanguageIds.Contains(id)).ToList()
+                        : null;
+                await RecordRunFailureSafelyAsync(branchId, ex.Message, cancellationToken, failureLanguageIds);
             }
 
             return new IncrementalUpdateResult
@@ -822,12 +831,18 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     /// records the run, and escalates two consecutive NeedsFollowUp runs to drift
     /// (DESIGN §2 step 3 / §3.1.1 / §3.3).
     /// </summary>
+    /// <summary>F-1: a capped run that wrote pages made progress — only a
+    /// follow-up run with zero pages written counts toward escalation.</summary>
+    internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten) =>
+        needsFollowUp && pagesWritten <= 0;
+
     private async Task ApplyRunOutcomeToStateAsync(
         string branchLanguageId,
         string runId,
         string currentCommitId,
         bool needsFollowUp,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int pagesWritten = 0)
     {
         try
         {
@@ -836,7 +851,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             state.LastIncrementalMergeSha = currentCommitId;
             state.ConsecutiveFailures = 0;
 
-            if (needsFollowUp)
+            if (IsFollowUpStall(needsFollowUp, pagesWritten))
             {
                 state.NeedsFollowUpCount++;
                 if (state.NeedsFollowUpCount >= 2 && !state.DriftFlag)
@@ -888,7 +903,9 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 dbContext.ChangeTracker.Clear();
             }
 
-            var branchLanguageIds = onlyLanguageIds is { Count: > 0 }
+            // null = failure before any language was identified (all languages);
+            // an empty list = every attempted language already succeeded.
+            var branchLanguageIds = onlyLanguageIds is not null
                 ? onlyLanguageIds.ToList()
                 : await _context.BranchLanguages
                     .Where(bl => bl.RepositoryBranchId == branchId && !bl.IsDeleted)
@@ -943,7 +960,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             var state = await _context.WikiRegenerationStates
                 .FirstOrDefaultAsync(s => !s.IsDeleted && s.BranchLanguageId == branchLanguage.Id, cancellationToken);
 
-            if (state?.LastIncrementalRunId is not { Length: > 0 } lastRunId || state.DriftFlag)
+            if (state is null || state.DriftFlag)
             {
                 continue;
             }
@@ -954,13 +971,21 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 ? impacts.Select(i => i.CatalogPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
                 : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            var writtenRows = await _context.WikiPageGenerationRecords
+            // F-3: latest Written row per page across ALL runs, not only the
+            // last run — a mutation of a page written in an earlier run (or
+            // never in the last run) must still be detected. PruneLedgerAsync
+            // preserves these latest-per-page rows.
+            var writtenRows = (await _context.WikiPageGenerationRecords
+                .AsNoTracking()
                 .Where(r => !r.IsDeleted
-                            && r.RunId == lastRunId
                             && r.BranchLanguageId == branchLanguage.Id
                             && r.Status == WikiPageGenerationRecordStatus.Written
                             && r.AfterContentSha256 != null)
-                .ToListAsync(cancellationToken);
+                .Select(r => new { r.CatalogPath, r.AfterContentSha256, r.CreatedAt })
+                .ToListAsync(cancellationToken))
+                .GroupBy(r => r.CatalogPath, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.OrderByDescending(r => r.CreatedAt).First())
+                .ToList();
 
             if (writtenRows.Count == 0)
             {

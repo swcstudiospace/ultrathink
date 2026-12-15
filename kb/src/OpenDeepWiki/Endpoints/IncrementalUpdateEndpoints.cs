@@ -503,14 +503,22 @@ public static class IncrementalUpdateEndpoints
                 });
             }
 
+            // F-4: decide ownership/publicity from a direct projection, never
+            // from the Repository navigation (its loading depends on the
+            // include fixup behaviour of the query above).
+            var repositoryAccess = await context.Repositories
+                .AsNoTracking()
+                .Where(r => r.Id == task.RepositoryId)
+                .Select(r => new { r.IsPublic, r.OwnerUserId })
+                .FirstOrDefaultAsync(cancellationToken);
             var isOwnerOrAdmin = userContext.IsAuthenticated
                                  && !string.IsNullOrWhiteSpace(userContext.UserId)
-                                 && (task.Repository?.OwnerUserId == userContext.UserId
+                                 && (repositoryAccess?.OwnerUserId == userContext.UserId
                                      || userContext.User?.IsInRole("Admin") == true);
             var limitedToPublicStatus = false;
             if (!isOwnerOrAdmin)
             {
-                if (task.Repository?.IsPublic == true)
+                if (repositoryAccess?.IsPublic == true)
                 {
                     // Public repos: status polling stays available, but per-page
                     // evidence (hashes/errors) is withheld from non-owners.
@@ -530,19 +538,19 @@ public static class IncrementalUpdateEndpoints
             {
                 Success = true,
                 TaskId = task.Id,
-                RepositoryId = task.RepositoryId,
+                RepositoryId = limitedToPublicStatus ? null : task.RepositoryId,
                 RepositoryName = task.Repository != null
                     ? $"{task.Repository.OrgName}/{task.Repository.RepoName}"
                     : null,
-                BranchId = task.BranchId,
+                BranchId = limitedToPublicStatus ? null : task.BranchId,
                 BranchName = task.Branch?.BranchName,
                 Status = task.Status.ToString(),
                 Priority = task.Priority,
                 IsManualTrigger = task.IsManualTrigger,
-                PreviousCommitId = task.PreviousCommitId,
-                TargetCommitId = task.TargetCommitId,
+                PreviousCommitId = limitedToPublicStatus ? null : task.PreviousCommitId,
+                TargetCommitId = limitedToPublicStatus ? null : task.TargetCommitId,
                 MergeCommitSha = limitedToPublicStatus ? null : task.MergeCommitSha,
-                ChangedPathsCount = limitedToPublicStatus ? 0 : WikiImpactMapper.DeserializeChangedPaths(task.ChangedPathsJson).Count,
+                ChangedPathsCount = WikiImpactMapper.DeserializeChangedPaths(task.ChangedPathsJson).Count,
                 AffectedPages = limitedToPublicStatus ? [] : (await context.WikiPageGenerationRecords
                         .AsNoTracking()
                         .Where(r => !r.IsDeleted && r.RunId == task.Id)
