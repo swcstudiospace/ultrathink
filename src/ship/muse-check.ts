@@ -72,7 +72,7 @@ function firstLine(text: string): string {
 
 /**
  * True when a failed `gh` reply reads as the posting credential being
- * rejected. F-11: first non-empty line only — anything later may echo
+ * rejected. F-11: first non-empty line only - anything later may echo
  * PR-controlled content and must not drive credential remint/retry.
  */
 export function isCheckAuthFailure(text: string): boolean {
