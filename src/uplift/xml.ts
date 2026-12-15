@@ -258,25 +258,25 @@ function hasRootSpawnChild(inner: string): boolean {
 		}
 		if (inner.startsWith("<!--", i)) {
 			const e = inner.indexOf("-->", i + 4);
-			if (e === -1) return false;
+			if (e === -1) return true;
 			i = e + 3;
 			continue;
 		}
 		if (inner.startsWith("<![CDATA[", i)) {
 			const e = inner.indexOf("]]>", i + 9);
-			if (e === -1) return false;
+			if (e === -1) return true;
 			i = e + 3;
 			continue;
 		}
 		if (inner.startsWith("<?", i)) {
 			const e = inner.indexOf("?>", i + 2);
-			if (e === -1) return false;
+			if (e === -1) return true;
 			i = e + 2;
 			continue;
 		}
 		if (inner.startsWith("<!", i)) {
 			const e = declarationEndAt(inner, i);
-			if (e === -1) return false;
+			if (e === -1) return true;
 			i = e + 1;
 			continue;
 		}
@@ -288,9 +288,37 @@ function hasRootSpawnChild(inner: string): boolean {
 		}
 		const e = tagEndAt(inner, i);
 		if (e === -1) {
-			const le = tagEndAtLenient(inner, i);
-			if (le === -1) return false;
-			i = le + 1;
+			// F-5 round-3: fail closed on a malformed tag instead of jumping
+			// its lenient span (which hid a nested <MERGE_GATE> opener) or
+			// returning false on an unterminated quote. A spawn-named opener
+			// at root counts; otherwise re-tokenise from the nested '<'
+			// outside quotes (grammar.ts parity), else fail closed.
+			if (!isClose && openStack.length === 0) {
+				let ns = i + 1;
+				let ne = ns;
+				while (ne < inner.length && QNAME_CHAR_RE.test(inner[ne]!)) ne++;
+				if (
+					inner
+						.slice(ns, ne)
+						.split(":")
+						.some((p) => ROOT_SPAWN_TAGS.has(p.toUpperCase()))
+				)
+					return true;
+			}
+			let quote = "";
+			let nested = -1;
+			for (let j = i + 1; j < inner.length; j++) {
+				const ch = inner[j]!;
+				if (quote) {
+					if (ch === quote) quote = "";
+				} else if (ch === '"' || ch === "'") quote = ch;
+				else if (ch === "<") {
+					nested = j;
+					break;
+				} else if (ch === ">") break;
+			}
+			if (nested === -1) return true;
+			i = nested;
 			continue;
 		}
 		const nameStart = i + 1 + (isClose ? 1 : 0);
@@ -298,8 +326,9 @@ function hasRootSpawnChild(inner: string): boolean {
 		while (nameEnd < inner.length && QNAME_CHAR_RE.test(inner[nameEnd]!)) nameEnd++;
 		const rawName = inner.slice(nameStart, nameEnd);
 		const qparts = rawName.split(":");
-		const validQname = qparts.length <= 2 && qparts.every((p) => p.length > 0);
-		const localUpper = validQname ? qparts[qparts.length - 1]!.toUpperCase() : "";
+		// F-5 round-3: any colon segment matching a spawn tag counts, including
+		// multi-colon names (<a:b:MERGE_GATE>) whose localUpper was "" before.
+		const spawnName = qparts.some((p) => ROOT_SPAWN_TAGS.has(p.toUpperCase()));
 		const qnameUpper = rawName.toUpperCase();
 		if (isClose) {
 			if ((openCounts.get(qnameUpper) ?? 0) > 0) {
@@ -313,7 +342,7 @@ function hasRootSpawnChild(inner: string): boolean {
 				}
 			}
 		} else {
-			if (openStack.length === 0 && ROOT_SPAWN_TAGS.has(localUpper)) return true;
+			if (openStack.length === 0 && spawnName) return true;
 			if (selfClosingSlashAt(inner, i, e) === -1) {
 				openStack.push(qnameUpper);
 				openCounts.set(qnameUpper, (openCounts.get(qnameUpper) ?? 0) + 1);

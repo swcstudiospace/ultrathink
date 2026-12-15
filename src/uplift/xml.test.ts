@@ -267,6 +267,10 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 			"<secrets>k</secrets>",
 			'<ns:SECURITY_REVIEW xmlns:ns="urn:other">r</ns:SECURITY_REVIEW>',
 			"<MERGE_GATE/>",
+			"<a:b:MERGE_GATE>g</a:b:MERGE_GATE>",
+			"<!-- unterminated <MERGE_GATE>g</MERGE_GATE>",
+			'<WRAP data-x="unterminated><MERGE_GATE>g</MERGE_GATE>',
+			"<WRAP <MERGE_GATE>g</MERGE_GATE>",
 		]) {
 			const spec = `<BUILD_PROMPT>${FULL_CHILDREN}${variant}</BUILD_PROMPT>`;
 			expect(checkUpliftXml(spec, "o")).toEqual({ ok: false, reason: "root_spawn" });

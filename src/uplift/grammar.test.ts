@@ -1093,6 +1093,15 @@ describe("review findings F-54..F-59 (round-5 regressions)", () => {
 		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).not.toContain("orphan_spawn");
 		expect(repairSpecOnce(xml).repairs.join(" ")).not.toContain("re-nested");
 	});
+	test("F-6 round-3: huge ancestor names are segment-bounded in failure paths (no quadratic pathOf)", () => {
+		const huge = "A".repeat(5000);
+		const xml = `<BUILD_PROMPT><${huge}>${'<C xmlns:xml="urn:x"></C>'.repeat(200)}</${huge}></BUILD_PROMPT>`;
+		const { failures } = validateSpecGrammar(xml);
+		expect(failures.length).toBeGreaterThan(0);
+		expect(failures.length).toBeLessThanOrEqual(100);
+		expect(JSON.stringify(failures).length).toBeLessThan(20000);
+	});
+
 	test("F-4: root MERGE_GATE/SECRETS/SECURITY_REVIEW fail as root_spawn (any case/namespace) and are refused canonically", () => {
 		for (const variant of [
 			"<MERGE_GATE>g</MERGE_GATE>",

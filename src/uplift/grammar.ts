@@ -385,7 +385,11 @@ function doctypeRejection(decl: string): string | null {
 function pathOf(node: SpecNode | null): string {
 	if (!node) return "/";
 	const parts: string[] = [];
-	for (let n: SpecNode | null = node; n; n = n.parent) parts.unshift(n.name);
+	// F-6 round-3: bound each segment's length (not just the segment count),
+	// so a ~500KB ancestor name costs O(1) per formatted path instead of
+	// copying the huge segment per descendant/comment/attribute failure.
+	for (let n: SpecNode | null = node; n; n = n.parent)
+		parts.unshift(n.name.length > 64 ? `${n.name.slice(0, 64)}…` : n.name);
 	// Bounded-work (F-4): never format an unbounded path. Parser depth is capped
 	// well below this, so truncation only fires for hand-built deep trees.
 	if (parts.length > 40) return `/${parts.slice(0, 40).join("/")}/…`;
@@ -898,7 +902,10 @@ export function parseSpec(xml: string): ParseOutcome {
 			// end with "-"); either is rejected by a conforming XML parser.
 			{
 				const content = xml.slice(cursor + 4, endComment);
-				if (content.includes("--") || content.endsWith("-")) {
+				if (
+					failures.length < MAX_GRAMMAR_FAILURES &&
+					(content.includes("--") || content.endsWith("-"))
+				) {
 					failures.push(
 						failure(
 							"parse",
@@ -1061,6 +1068,7 @@ export function parseSpec(xml: string): ParseOutcome {
 			// F-5: comments inside the declaration (internal subset) are checked
 			// for "--" / trailing "-" here - declarationEnd only skips over them.
 			for (const _bad of invalidCommentStarts(xml, cursor, endDecl)) {
+				if (failures.length >= MAX_GRAMMAR_FAILURES) break;
 				failures.push(
 					failure(
 						"parse",
@@ -1395,10 +1403,11 @@ export function parseSpec(xml: string): ParseOutcome {
 					else if (attrValue === XML_NS_URI && declaredPrefix !== "xml")
 						reservedDetail = `namespace ${XML_NS_URI} must be bound only to the reserved prefix xml (${attrName} on <${name}>)`;
 					if (reservedDetail)
-						failures.push(failure("parse", "malformed", name, pathOf(node), reservedDetail));
+						if (failures.length < MAX_GRAMMAR_FAILURES)
+						failures.push(failure("parse", "malformed", name, getAttrPath(), reservedDetail));
 				}
 			}
-			if (qPrefix === "xmlns") {
+			if (qPrefix === "xmlns" && failures.length < MAX_GRAMMAR_FAILURES) {
 				failures.push(
 					failure(
 						"parse",
