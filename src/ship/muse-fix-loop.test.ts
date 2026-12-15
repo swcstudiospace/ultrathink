@@ -1013,6 +1013,39 @@ describe("fixMuseFindings", () => {
 		}
 	});
 
+	test("refuses a mismatched @biomejs/cli-* sibling and stages only verified paths (F-40/F-41/F-47)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-cli-"));
+		try {
+			mkdirSync(join(repo, "src"), { recursive: true });
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			installStubBiome(repo);
+			const cliDir = join(repo, "node_modules", "@biomejs", "cli-linux-x64");
+			mkdirSync(cliDir, { recursive: true });
+			writeFileSync(
+				join(cliDir, "package.json"),
+				JSON.stringify({ name: "@biomejs/cli-linux-x64", version: "9.9.9" }),
+			);
+			const bad = fixRun({ statusOut: " M src/real.ts\0" });
+			const badResult = await fixMuseFindings({ ...input, cwd: repo, run: bad.run });
+			expect(badResult.ok).toBe(false);
+			if (!badResult.ok) expect(badResult.error).toContain("pinned biome");
+			writeFileSync(
+				join(cliDir, "package.json"),
+				JSON.stringify({ name: "@biomejs/cli-linux-x64", version: "2.6.10" }),
+			);
+			const { run, calls } = fixRun({ statusOut: " M src/real.ts\0" });
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			expect(result.ok).toBe(true);
+			const adds = calls.filter((argv) => argv[0] === "git" && argv[1] === "add");
+			expect(adds).toEqual([
+				["git", "add", "-A", "--", "src/real.ts"],
+				["git", "add", "-A", "--", "src/real.ts"],
+			]);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
 	test("refuses a malformed -z rename instead of dropping its new side (F-46)", async () => {
 		const { run, calls } = fixRun({ statusOut: "R  src/new.ts\0" });
 		const result = await fixMuseFindings({ ...input, run });
