@@ -89,7 +89,9 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 		// --allow-* flag does not swallow the script operand (so a -e after
 		// the script is argv, not flagged).
 		expect(dangerousInterpreterFlag("deno", ["run", "-level2"])).toBeUndefined();
-		expect(dangerousInterpreterFlag("deno", ["run", "--allow-read", "script.ts", "-e", "x"])).toBeUndefined();
+		expect(
+			dangerousInterpreterFlag("deno", ["run", "--allow-read", "script.ts", "-e", "x"]),
+		).toBeUndefined();
 		// F-53: flags after the script operand are argv, not interpreter flags.
 		expect(dangerousInterpreterFlag("python3", ["script.py", "-c", "x"])).toBeUndefined();
 		expect(dangerousInterpreterFlag("node", ["script.js", "-e", "x"])).toBeUndefined();
