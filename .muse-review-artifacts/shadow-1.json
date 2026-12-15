@@ -1,0 +1,338 @@
+{
+  "briefHash": "720f0d2827b7d29cc1072959108c3b7f9006da8a4b5675a22adf76730e040325",
+  "verdict": {
+    "briefHash": "720f0d2827b7d29cc1072959108c3b7f9006da8a4b5675a22adf76730e040325",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 503,
+    "headSha": "a9487a6aec3758c23c9df5e134c9ece89c52dc4d",
+    "round": 1,
+    "score": {
+      "score": 1,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 4,
+      "openMinors": 0,
+      "openNits": 0,
+      "minorDeduction": 0,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "a9487a6aec3758c23c9df5e134c9ece89c52dc4d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json is emptied to the zero-byte blob but remains tracked; .gitignore does not untrack it, and SUMMARY-UTAG.md itself says the required git rm -f step is still outstand",
+        "body": ".muse-review-artifacts/shadow-1.json is emptied to the zero-byte blob but remains tracked; .gitignore does not untrack it, and SUMMARY-UTAG.md itself says the required git rm -f step is still outstanding, so the PR ships a present empty tombstone artifact instead of absence-as-no-evidence.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "a9487a6aec3758c23c9df5e134c9ece89c52dc4d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Live-gate contradiction and regression: SUMMARY-UTAG.md says validateSpecGrammar stays unwired/deferred and the prompt hard-requires only the legacy five live, but prompt.ts now hard-requires all nine",
+        "body": "Live-gate contradiction and regression: SUMMARY-UTAG.md says validateSpecGrammar stays unwired/deferred and the prompt hard-requires only the legacy five live, but prompt.ts now hard-requires all nine sections and run.ts runUplift falls back whenever validateSpecGrammar fails, so legacy five-child or otherwise grammar-invalid replies previously accepted via checkUpliftXml now degrade to fallback and extras are exposed to the external strict-equality host gates the summary warns about.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "a9487a6aec3758c23c9df5e134c9ece89c52dc4d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "checkUpliftXml behaviour changed despite SUMMARY-UTAG.md claiming it is deliberately not behaviour-changed: xml.ts hasElement now credits only direct root children whose expanded namespace equals the ",
+        "body": "checkUpliftXml behaviour changed despite SUMMARY-UTAG.md claiming it is deliberately not behaviour-changed: xml.ts hasElement now credits only direct root children whose expanded namespace equals the root's (with new self-closing/prefixed-bound crediting), reversing the old substring search that accepted required children nested under wrappers, changing outcomes for existing host-gate callers.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "a9487a6aec3758c23c9df5e134c9ece89c52dc4d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "toCanonicalSpecRecord/stripModelOriginals leaks unclosed model ORIGINAL content: an unclosed ORIGINAL element's span is only its open tag, so stripping deletes just the opener and leaves its text/chil",
+        "body": "toCanonicalSpecRecord/stripModelOriginals leaks unclosed model ORIGINAL content: an unclosed ORIGINAL element's span is only its open tag, so stripping deletes just the opener and leaves its text/child elements as siblings; ensureOriginal then inserts the code-owned ORIGINAL and the leaked remainder can pass validateSpecGrammar, bypassing xml.ts removeOriginal's strip-content-through-root-close handling for unclosed openers.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "4 parts across 13 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 3 confidence 0.82"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "0 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (12 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "0 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797323157466,
+    "signature": "2a76cada5a20dd77e78aa4e72413291eaa01db1d76afc26507bdd0cb5c7629d1"
+  },
+  "panelScore": {
+    "score": 1,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 4,
+    "openMinors": 0,
+    "openNits": 0,
+    "minorDeduction": 0,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 2.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 1,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (12 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "2 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "|correctness|.muse-review-artifacts/shadow-1.json is emptied to the zero-byte blob but remains tracked; .gitignore does not untrack i",
+      "|correctness|Live-gate contradiction and regression: SUMMARY-UTAG.md says validateSpecGrammar stays unwired/deferred and the prompt h",
+      "|correctness|checkUpliftXml behaviour changed despite SUMMARY-UTAG.md claiming it is deliberately not behaviour-changed: xml.ts hasEl",
+      "|correctness|toCanonicalSpecRecord/stripModelOriginals leaks unclosed model ORIGINAL content: an unclosed ORIGINAL element's span is "
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-1.json|security|Review-evidence tombstone shipped instead of deletion. shadow-1.json is emptied to the empty blob but remains tracked, w",
+      "src/uplift/grammar.ts|correctness|EMPTY_DECLARED is a shared mutable Set returned for unresolved scopes and grp...dead",
+      "src/uplift/run.ts|correctness|Live gate now rejects legacy-valid replies missing OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES and any grammar violation (dupli",
+      "src/uplift/xml.ts|security|Pre-cap quadratic rescan in the legacy sanitiser runs before the grammar parser's size cap. grammar.ts parseSpec enforce"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 4,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-503-a9487a6aec37",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

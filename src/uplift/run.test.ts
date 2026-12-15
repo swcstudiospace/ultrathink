@@ -34,6 +34,21 @@ describe("runUplift", () => {
 		expect(result.xml).toContain("<SCOPE>list</SCOPE>");
 	});
 
+	test("F-4: legacy-valid reply missing OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES and grammar-invalid (dangling FSM) is accepted live; grammar gate stays unwired until P-SPE-22", async () => {
+		const original = "add a clients list page";
+		const legacyOnly =
+			"<SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c</CONTEXT><SCOPE>list</SCOPE><CONSTRAINTS>k</CONSTRAINTS><ACCEPTANCE_CRITERIA>a</ACCEPTANCE_CRITERIA>" +
+			'<SURF><TRANSITIONS><TRANSITION from="NOPE" to="DONE"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SURF>';
+		const result = await runUplift({
+			original,
+			complete: async () => `<BUILD_PROMPT>${legacyOnly}</BUILD_PROMPT>`,
+		});
+		expect(result.source).toBe("llm");
+		expect(result.fallbackReason).toBeUndefined();
+		expect(UPLIFT_SYSTEM_PROMPT).not.toContain("All nine are hard-required by the live acceptance path");
+		expect(UPLIFT_SYSTEM_PROMPT).toContain("NOT live-required");
+	});
+
 	test("llm empty uses fallback", async () => {
 		let called = 0;
 		const original = "hi";

@@ -5,7 +5,6 @@ import type { CompletionReport } from "../completion-report.ts";
 import type { UpliftResult } from "../types.ts";
 import { fallbackUplift } from "./fallback.ts";
 import { UPLIFT_SYSTEM_PROMPT } from "./prompt.ts";
-import { validateSpecGrammar } from "./grammar.ts";
 import { checkUpliftXml, escapeXmlText } from "./xml.ts";
 
 function buildPayload(original: string, conversation?: string): string {
@@ -84,10 +83,10 @@ export async function runUplift(input: {
 			const reason = checked.reason === "unclosed_root" ? "truncated_reply" : "unparseable_reply";
 			return fallbackWith(original, reason, reply.length, attempts);
 		}
-		// F-8: live acceptance applies the stricter grammar gate, not only the
-		// legacy five-child presence gate in checkUpliftXml.
-		if (!validateSpecGrammar(checked.xml).ok)
-			return fallbackWith(original, "unparseable_reply", reply.length, attempts);
+		// F-4: live acceptance is the legacy five-child gate only. The stricter
+		// grammar gate (validateSpecGrammar) stays unwired live until the joint
+		// P-SPE-22 change (SUMMARY-UTAG deferred item 3); wiring it here would
+		// reject legacy-valid replies for every in-flight caller.
 		const xml = checked.xml;
 		return {
 			xml,

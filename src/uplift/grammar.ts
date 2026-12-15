@@ -1804,7 +1804,6 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 		const scopeDeclared = new Map<SpecNode, Map<string, Set<string>>>();
 		const scopeHasOwn = new Map<SpecNode, Set<string>>();
 		const rootDeclaredByUri = new Map<string, Set<string>>();
-		const EMPTY_DECLARED: Set<string> = new Set();
 		for (const s of root.children) {
 			if (s.name !== "STATES") continue;
 			const uri = nsOf(s);
@@ -1902,12 +1901,14 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 		// F-4: declared states are scoped by expanded namespace URI as well as
 		// surface - a TRANSITION in urn:b never sees STATEs declared in urn:a
 		// (or rebound prefixes), matching a namespace-aware consumer.
-		const declaredFor = (t: SpecNode): Set<string> => {
+		// F-5: unresolved scopes get a fresh empty set per lookup, never a shared
+		// mutable one another scope/lookup could pollute.
+		const declaredFor = (t: SpecNode): ReadonlySet<string> => {
 			const uri = t.namespaceURI ?? "";
-			if (t.parent === root) return rootDeclaredByUri.get(uri) ?? EMPTY_DECLARED;
+			if (t.parent === root) return rootDeclaredByUri.get(uri) ?? new Set<string>();
 			let top = t;
 			while (top.parent && top.parent !== root) top = top.parent;
-			if (scopeHasOwn.get(top)?.has(uri)) return scopeDeclared.get(top)?.get(uri) ?? EMPTY_DECLARED;
+			if (scopeHasOwn.get(top)?.has(uri)) return scopeDeclared.get(top)?.get(uri) ?? new Set<string>();
 			// F-8: exactly one scope - the root-direct fallback applies ONLY to
 			// a root-level FSM container (TRANSITIONS/STATES), never to a core
 			// section (SCOPE, CONSTRAINTS, ...) or a registered spec-wide
@@ -1917,8 +1918,8 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 			// qualifies - one nested under a WRAP inside root TRANSITIONS must
 			// not leak root scope, matching a WRAP at root under a surface.
 			if ((top.name === "TRANSITIONS" || top.name === "STATES") && t.parent === top)
-				return rootDeclaredByUri.get(uri) ?? EMPTY_DECLARED;
-			return EMPTY_DECLARED;
+				return rootDeclaredByUri.get(uri) ?? new Set<string>();
+			return new Set<string>();
 		};
 		const seenTransitions = new Map<SpecNode, Set<string>>();
 		for (const t of transitions) {

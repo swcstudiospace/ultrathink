@@ -47,7 +47,7 @@ Pick exactly one root:
 - CHANGE_PROMPT - refactor, rename, migrate, restyle, adjust existing behavior
 - UPLIFTED_PROMPT - none of the above fits cleanly
 
-Required children on every root (all SCREAMING_SNAKE). All nine are hard-required by the live acceptance path (runUplift applies validateSpecGrammar after the legacy five-child checkUpliftXml gate): ORIGINAL, SYSTEM_ROLE, CONTEXT/APP_CONTEXT, SCOPE, CONSTRAINTS, ACCEPTANCE_CRITERIA, OUT_OF_SCOPE, ASSUMPTIONS, AMBIGUITIES. OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES must be present (write a brief substantive entry such as "None." rather than omitting them when there is nothing to record; a RESEARCH spec's AMBIGUITIES must be non-empty):
+Required children on every root (all SCREAMING_SNAKE). Live-required (the legacy gate in runUplift/checkUpliftXml): ORIGINAL (code-owned), SYSTEM_ROLE, CONTEXT/APP_CONTEXT, SCOPE, CONSTRAINTS, ACCEPTANCE_CRITERIA. OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES are NOT live-required: include them when genuinely relevant (do not force empty stubs live). The stricter nine-child grammar skeleton applies only to canonical spec records (validateSpecGrammar, unwired live until the joint P-SPE-22 change); on a canonical record they must be present (a brief substantive entry such as "None." rather than omitting them; a RESEARCH spec's AMBIGUITIES must be non-empty):
 - ORIGINAL - the current user request verbatim, not paraphrased, not conversation text
 - SYSTEM_ROLE - the coding-agent stance for this work
 - CONTEXT or APP_CONTEXT - one of these; APP_CONTEXT when the work is a product/app surface

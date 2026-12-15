@@ -748,6 +748,22 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		);
 	});
 
+	test("F-5: unresolved FSM scopes never share a mutable declared set (no cross-scope/cross-call pollution)", () => {
+		const xml = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF_A><TRANSITION from="X" to="X"><GUARD>always</GUARD></TRANSITION></SURF_A><SURF_B><TRANSITION from="X" to="X"><GUARD>always</GUARD></TRANSITION></SURF_B><TRANSITION from="X" to="X"><GUARD>always</GUARD></TRANSITION>',
+		);
+		const first = validateSpecGrammar(xml).failures.filter(
+			(f) => f.code === "fsm_dangling_transition",
+		).length;
+		const second = validateSpecGrammar(xml).failures.filter(
+			(f) => f.code === "fsm_dangling_transition",
+		).length;
+		expect(first).toBe(6);
+		expect(second).toBe(first);
+	});
+
 	test("F-18: prompt-permitted root placements are not orphans", () => {
 		const xml = canonical(
 			"BUILD_PROMPT",
