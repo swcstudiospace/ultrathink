@@ -47,7 +47,7 @@ import {
 	MAX_STEPS,
 	MIN_NODES,
 	MIN_STEPS,
-		type ThoughtNode,
+	type ThoughtNode,
 } from "../think/types.ts";
 import { nodeStepTitles, splitRationaleSteps } from "../track/plan.ts";
 import { UPLIFT_SYSTEM_PROMPT } from "../uplift/prompt.ts";

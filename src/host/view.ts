@@ -430,9 +430,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			? {
 					// F-27: always the derived line -- a recorded line is unauthenticated
 					// session data and is never honoured verbatim.
-					promptAccounting:
-						
-						`${promptAccounting(unstampedNodes(record))} (derived)`,
+					promptAccounting: `${promptAccounting(unstampedNodes(record))} (derived)`,
 				}
 			: {}),
 		...(projectDispatchGate(record)

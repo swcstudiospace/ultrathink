@@ -1135,7 +1135,14 @@ async function attemptFill(
 		);
 	}
 	try {
-		const verdict = await attemptSelection(opts, graph, node, successes, noteSelection, reserveSelection);
+		const verdict = await attemptSelection(
+			opts,
+			graph,
+			node,
+			successes,
+			noteSelection,
+			reserveSelection,
+		);
 		// Per-node selector (wave-of-one / repair path): never labelled wave-bundled (F-18).
 		return treeFillFrom(successes, verdict.selected, "per-node", verdict.reason, failed);
 	} catch (error) {
