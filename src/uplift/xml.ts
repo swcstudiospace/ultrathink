@@ -299,7 +299,16 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 			// smuggled MERGE_GATE sibling was never classified). Rescan past
 			// this '<' so the nested tag is still classified.
 			tags.push("");
-			if (isSpawn && qname) tags.push(qname);
+			// F-5: a malformed nested spawn counts only at tail top level or
+			// inside an allowed sibling, never under a disallowed element
+			// (that element itself is the second_root verdict).
+			if (
+				isSpawn &&
+				qname &&
+				(stack.length === 0 ||
+					["GRAPH_OF_THOUGHT", "ISSUES"].includes(stack[0]!.split(":").pop() ?? ""))
+			)
+				tags.push(qname);
 			i++;
 			continue;
 		}
@@ -324,8 +333,16 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 				if (!wellFormed) tags.push("");
 			}
 		} else {
-			// F-7: spawn tags nested inside an allowed sibling still classify.
-			if (isSpawn && qname && stack.length > 0) tags.push(qname);
+			// F-5/F-7: spawn tags nested inside an allowed sibling still
+			// classify; nested under any other trailing element they do not
+			// (that element is itself the second_root verdict).
+			if (
+				isSpawn &&
+				qname &&
+				stack.length > 0 &&
+				["GRAPH_OF_THOUGHT", "ISSUES"].includes(stack[0]!.split(":").pop() ?? "")
+			)
+				tags.push(qname);
 			if (stack.length === 0 && qname) tags.push(qname);
 			if (selfClosingSlashAt(tail, i, e) === -1) stack.push(qname);
 		}
