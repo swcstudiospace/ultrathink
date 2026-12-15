@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
@@ -10,6 +10,7 @@ import { fileStore } from "../workflow/phase-loop-store.ts";
 import { runShip, type ShipDeps } from "./cli.ts";
 import type { Github } from "./github.ts";
 import {
+	biomeSafePaths,
 	changedPathsFromStatus,
 	fixMuseFindings,
 	MUSE_FIX_BOT_AUTHOR,
@@ -308,14 +309,23 @@ describe("fixMuseFindings", () => {
 		ompExit?: number;
 		qwenExit?: number;
 		commitExit?: number;
-		/** Exit code for `bunx biome check ...`; only the verify leg can refuse a commit. */
+		/** Exit code for both pinned-biome legs; only the verify leg can refuse a commit. */
 		biomeExit?: number;
+		/** Per-leg overrides: a non-0/1 exit is a tool failure, not a lint finding. */
+		biomeAutofixExit?: number;
+		biomeVerifyExit?: number;
+		/** Runs inside the fixer call, before status/biome — e.g. to tamper with node_modules. */
+		onFixer?: () => void;
+		/** Runs inside a biome leg, before its exit is decided — e.g. swap the binary mid-autofix. */
+		onBiome?: (argv: string[]) => void;
 	}) {
 		const calls: string[][] = [];
+		const biomeEnvs: (Record<string, string> | undefined)[] = [];
 		let prompt = "";
-		const run: Run = (argv) => {
+		const run: Run = (argv, runOpts) => {
 			calls.push(argv);
 			if (argv[0] === "env") {
+				opts.onFixer?.();
 				const file = argv[argv.indexOf("--prompt-file") + 1] ?? "";
 				try {
 					prompt = readFileSync(file, "utf8");
@@ -334,9 +344,17 @@ describe("fixMuseFindings", () => {
 				return { exitCode: 0, stdout: opts.statusOut, stderr: "" };
 			}
 			if (argv[0] === "git" && argv[1] === "add") return { exitCode: 0, stdout: "", stderr: "" };
-			if (argv[0] === "bunx") {
-				if (opts.biomeExit !== undefined && opts.biomeExit !== 0) {
-					return { exitCode: opts.biomeExit, stdout: "lint problems", stderr: "" };
+			if ((argv[0] ?? "").endsWith("node_modules/.bin/biome")) {
+				biomeEnvs.push(runOpts?.env);
+				opts.onBiome?.(argv);
+				const leg =
+					opts.biomeAutofixExit !== undefined && argv.includes("--write")
+						? opts.biomeAutofixExit
+						: opts.biomeVerifyExit !== undefined && argv.includes("--error-on-warnings")
+							? opts.biomeVerifyExit
+							: opts.biomeExit;
+				if (leg !== undefined && leg !== 0) {
+					return { exitCode: leg, stdout: "lint problems", stderr: "" };
 				}
 				return { exitCode: 0, stdout: "", stderr: "" };
 			}
@@ -351,7 +369,7 @@ describe("fixMuseFindings", () => {
 			}
 			throw new Error(`unexpected argv ${argv.join(" ")}`);
 		};
-		return { run, calls, prompt: () => prompt };
+		return { run, calls, biomeEnvs, prompt: () => prompt };
 	}
 
 	const input = {
@@ -454,31 +472,19 @@ describe("fixMuseFindings", () => {
 	});
 
 	test("formats the changed files before committing the fix", async () => {
-		const { run, calls } = fixRun({ statusOut: " M src/x.ts\n?? src/y.ts\n" });
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\0?? src/y.ts\0 D old.ts\0" });
 		const result = await fixMuseFindings({ ...input, run });
 		expect(result).toEqual({ ok: true, headSha: "def456", committed: true, fixer: "muse" });
+		const biome = join("/repo", "node_modules", ".bin", "biome");
 		const autofix = calls.find(
-			(argv) => argv[0] === "bunx" && argv.includes("--write") && argv.includes("commit") === false,
+			(argv) => argv[0] === biome && argv.includes("--write") && argv.includes("commit") === false,
 		);
-		expect(autofix).toEqual([
-			"bunx",
-			"biome",
-			"check",
-			"--write",
-			"--no-errors-on-unmatched",
-			"src/x.ts",
-			"src/y.ts",
-		]);
-		const verify = calls.filter((argv) => argv[0] === "bunx").at(-1);
-		expect(verify).toEqual([
-			"bunx",
-			"biome",
-			"check",
-			"--error-on-warnings",
-			"--no-errors-on-unmatched",
-			"src/x.ts",
-			"src/y.ts",
-		]);
+		expect(autofix).toEqual([biome, "check", "--write", "--", "src/x.ts", "src/y.ts"]);
+		const verify = calls.filter((argv) => argv[0] === biome).at(-1);
+		expect(verify).toEqual([biome, "check", "--error-on-warnings", "--", "src/x.ts", "src/y.ts"]);
+		expect(calls.some((argv) => argv.includes("--no-errors-on-unmatched"))).toBe(false);
+		const status = calls.find((argv) => argv[0] === "git" && argv[1] === "status");
+		expect(status).toEqual(["git", "status", "--porcelain", "-z", "--untracked-files=all"]);
 		// The verify leg runs after `git add -A` re-stages the autofixed files,
 		// and the commit leg runs after both.
 		const joined = calls.map((argv) => argv.join(" "));
@@ -490,6 +496,314 @@ describe("fixMuseFindings", () => {
 		expect(restageAt).toBeGreaterThan(autofixAt);
 		expect(verifyAt).toBeGreaterThan(restageAt);
 		expect(commitAt).toBeGreaterThan(verifyAt);
+	});
+
+	test("refuses the commit for leading-dash/collapsed paths instead of silently excluding them (F-6/F-8/F-15)", async () => {
+		const { run, calls } = fixRun({
+			statusOut: " M --config-path=evil.ts\0 M --write\0?? src/newdir/\0 M src/x.ts\0",
+		});
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.error).toContain("dropped from biome verification");
+			expect(result.error).toContain("--config-path=evil.ts");
+			expect(result.error).toContain("src/newdir/");
+			expect(result.error).toContain("fix commit refused");
+		}
+		const biome = join("/repo", "node_modules", ".bin", "biome");
+		expect(calls.some((argv) => argv[0] === biome)).toBe(false);
+		expect(calls.some((argv) => argv[0] === "git" && argv.includes("commit"))).toBe(false);
+	});
+
+	test("drops unstatable and biome config paths in a real workspace (F-16/F-17)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-safe-"));
+		try {
+			mkdirSync(join(repo, "src"), { recursive: true });
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			expect(biomeSafePaths(repo, ["src/missing.ts", "src/real.ts"])).toEqual(["src/real.ts"]);
+			expect(biomeSafePaths(repo, ["biome.json", "src/biome.jsonc", "src/real.ts"])).toEqual([
+				"src/real.ts",
+			]);
+			const { run, calls } = fixRun({ statusOut: " M biome.json\0 M src/real.ts\0" });
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			expect(result.ok).toBe(false);
+			if (!result.ok) expect(result.error).toContain("biome configuration");
+			expect(calls.some((argv) => argv[0] === "git" && argv.includes("commit"))).toBe(false);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	test("never passes a symlink to biome --write (F-7)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-symlink-"));
+		try {
+			mkdirSync(join(repo, "src"));
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			writeFileSync(join(repo, "outside.ts"), "export const y = 1;\n");
+			symlinkSync(join(repo, "outside.ts"), join(repo, "src/link.ts"));
+			expect(biomeSafePaths(repo, ["src/link.ts", "src/real.ts"])).toEqual(["src/real.ts"]);
+			const { run, calls } = fixRun({ statusOut: " M src/link.ts\0 M src/real.ts\0" });
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			// A dropped path refuses the commit: never silently excluded from verification.
+			expect(result.ok).toBe(false);
+			if (!result.ok) expect(result.error).toContain("dropped from biome verification");
+			const biome = join(repo, "node_modules", ".bin", "biome");
+			expect(calls.some((argv) => argv[0] === biome)).toBe(false);
+			expect(calls.some((argv) => argv[0] === "git" && argv.includes("commit"))).toBe(false);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	test("never passes a path under a symlinked parent dir escaping the repo to biome (F-11)", async () => {
+		const base = mkdtempSync(join(tmpdir(), "ultrathink-fix-linkdir-"));
+		try {
+			const repo = join(base, "repo");
+			const outside = join(base, "outside");
+			mkdirSync(join(repo, "src"), { recursive: true });
+			mkdirSync(outside, { recursive: true });
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			writeFileSync(join(outside, "x.ts"), "export const y = 1;\n");
+			writeFileSync(join(outside, "gone.ts"), "export const z = 1;\n");
+			symlinkSync(outside, join(repo, "src/linkdir"), "dir");
+			expect(
+				biomeSafePaths(repo, ["src/linkdir/x.ts", "src/linkdir/gone.ts", "src/real.ts"]),
+			).toEqual(["src/real.ts"]);
+			const { run, calls } = fixRun({
+				statusOut: " M src/linkdir/x.ts\0 M src/real.ts\0",
+			});
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			expect(result.ok).toBe(false);
+			if (!result.ok) expect(result.error).toContain("dropped from biome verification");
+			const biome = join(repo, "node_modules", ".bin", "biome");
+			expect(calls.some((a) => a[0] === biome)).toBe(false);
+			expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+		} finally {
+			rmSync(base, { recursive: true, force: true });
+		}
+	});
+
+	// Installs a stub lockfile Biome: node_modules/@biomejs/biome/bin/biome + .bin symlink,
+	// plus a bun.lock anchor (lockVersion: null omits it — the fail-closed cases).
+	const installStubBiome = (
+		repo: string,
+		stubOpts: { version?: string; lockVersion?: string | null } = {},
+	): string => {
+		const version = stubOpts.version ?? "2.6.10";
+		const pkgBin = join(repo, "node_modules", "@biomejs", "biome", "bin", "biome");
+		mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
+		mkdirSync(join(repo, "node_modules", "@biomejs", "biome", "bin"), { recursive: true });
+		writeFileSync(pkgBin, "#!/bin/sh\n");
+		writeFileSync(
+			join(repo, "node_modules", "@biomejs", "biome", "package.json"),
+			JSON.stringify({ name: "@biomejs/biome", version }),
+		);
+		if (stubOpts.lockVersion !== null) {
+			writeFileSync(
+				join(repo, "bun.lock"),
+				`"@biomejs/biome": ["@biomejs/biome@${stubOpts.lockVersion ?? version}", "", {}],\n`,
+			);
+		}
+		symlinkSync(pkgBin, join(repo, "node_modules", ".bin", "biome"));
+		return pkgBin;
+	};
+
+	test("executes biome only when .bin/biome resolves into the installed @biomejs/biome package (F-12)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-biome-"));
+		try {
+			mkdirSync(join(repo, "src"), { recursive: true });
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			installStubBiome(repo);
+			const { run, calls, biomeEnvs } = fixRun({ statusOut: " M src/real.ts\0" });
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			expect(result).toEqual({ ok: true, headSha: "def456", committed: true, fixer: "muse" });
+			const biome = join(repo, "node_modules", ".bin", "biome");
+			expect(calls.filter((a) => a[0] === biome)).toHaveLength(2);
+			// Both legs run with launcher/module-resolution redirects neutralised (F-24).
+			expect(biomeEnvs).toHaveLength(2);
+			for (const env of biomeEnvs) {
+				expect(env?.BIOME_BINARY).toBe("");
+				expect(env?.NODE_PATH).toBe("");
+				expect(env?.NODE_OPTIONS).toBe("");
+			}
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses a biome shim outside the installed package or swapped in by the fixer (F-12)", async () => {
+		for (const mode of ["regular", "symlink-out", "tampered"] as const) {
+			const base = mkdtempSync(join(tmpdir(), "ultrathink-fix-shim-"));
+			try {
+				const repo = join(base, "repo");
+				mkdirSync(join(repo, "src"), { recursive: true });
+				writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+				let onFixer: (() => void) | undefined;
+				if (mode === "regular") {
+					mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
+					writeFileSync(join(repo, "node_modules", ".bin", "biome"), "#!/bin/sh\nexit 0\n");
+				} else if (mode === "symlink-out") {
+					const evil = join(base, "evil.sh");
+					writeFileSync(evil, "#!/bin/sh\nexit 0\n");
+					mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
+					symlinkSync(evil, join(repo, "node_modules", ".bin", "biome"));
+				} else {
+					const pkgBin = installStubBiome(repo);
+					onFixer = () => writeFileSync(pkgBin, "#!/bin/sh\nexit 0\n");
+				}
+				const { run, calls } = fixRun({ statusOut: " M src/real.ts\0", onFixer });
+				const result = await fixMuseFindings({ ...input, cwd: repo, run });
+				expect(result.ok).toBe(false);
+				if (!result.ok) expect(result.error).toContain("pinned biome");
+				const biome = join(repo, "node_modules", ".bin", "biome");
+				expect(calls.some((a) => a[0] === biome)).toBe(false);
+				expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+			} finally {
+				rmSync(base, { recursive: true, force: true });
+			}
+		}
+	});
+
+	test("refuses when a node_modules package outside @biomejs changes during the round (F-24)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-sibling-"));
+		try {
+			mkdirSync(join(repo, "src"), { recursive: true });
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			installStubBiome(repo);
+			const sibling = join(repo, "node_modules", "sibling-loader", "index.js");
+			mkdirSync(join(repo, "node_modules", "sibling-loader"), { recursive: true });
+			writeFileSync(sibling, "clean\n");
+			const { run, calls } = fixRun({
+				statusOut: " M src/real.ts\0",
+				onFixer: () => writeFileSync(sibling, "payload\n"),
+			});
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			expect(result.ok).toBe(false);
+			if (!result.ok) expect(result.error).toContain("pinned biome");
+			const biome = join(repo, "node_modules", ".bin", "biome");
+			expect(calls.some((a) => a[0] === biome)).toBe(false);
+			expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses a biome with no matching lockfile/pin version anchor, fail closed (F-25)", async () => {
+		for (const mode of ["mismatch", "no-anchor"] as const) {
+			const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-anchor-"));
+			try {
+				mkdirSync(join(repo, "src"), { recursive: true });
+				writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+				// Tampered before the round's fingerprint: only the independent
+				// lockfile/pin anchor (or its absence, fail-closed) can refuse it.
+				installStubBiome(
+					repo,
+					mode === "mismatch"
+						? { version: "9.9.9", lockVersion: "2.6.10" }
+						: { version: "9.9.9", lockVersion: null },
+				);
+				const { run, calls } = fixRun({ statusOut: " M src/real.ts\0" });
+				const result = await fixMuseFindings({ ...input, cwd: repo, run });
+				expect(result.ok).toBe(false);
+				if (!result.ok) expect(result.error).toContain("pinned biome");
+				const biome = join(repo, "node_modules", ".bin", "biome");
+				expect(calls.some((a) => a[0] === biome)).toBe(false);
+				expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+			} finally {
+				rmSync(repo, { recursive: true, force: true });
+			}
+		}
+	});
+
+	test("drops paths under a symlinked intermediate dir to a gitignored in-repo target (F-26)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-linkignored-"));
+		try {
+			mkdirSync(join(repo, "src"), { recursive: true });
+			mkdirSync(join(repo, "node_modules"), { recursive: true });
+			writeFileSync(join(repo, "node_modules/ignored.ts"), "export const y = 1;\n");
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			symlinkSync(join(repo, "node_modules"), join(repo, "src/linkdir"), "dir");
+			expect(
+				biomeSafePaths(repo, ["src/linkdir/ignored.ts", "node_modules/ignored.ts", "src/real.ts"]),
+			).toEqual(["src/real.ts"]);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses a gitignored biome.json created in a changed file's subdirectory (F-27)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-subconfig-"));
+		try {
+			mkdirSync(join(repo, "src", "sub"), { recursive: true });
+			writeFileSync(join(repo, "src/sub/real.ts"), "export const x = 1;\n");
+			installStubBiome(repo);
+			// Pre-existing nested config, unchanged: the round may proceed.
+			writeFileSync(join(repo, "src/sub/biome.json"), "{}\n");
+			const okRun = fixRun({ statusOut: " M src/sub/real.ts\0" });
+			const okResult = await fixMuseFindings({ ...input, cwd: repo, run: okRun.run });
+			expect(okResult.ok).toBe(true);
+			// Created during the round (gitignored, absent from status): refused.
+			mkdirSync(join(repo, "src/sub/nested"), { recursive: true });
+			const { run, calls } = fixRun({
+				statusOut: " M src/sub/real.ts\0",
+				onFixer: () => writeFileSync(join(repo, "src/sub/nested/biome.json"), "{}\n"),
+			});
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			expect(result.ok).toBe(false);
+			if (!result.ok) expect(result.error).toContain("biome configuration changed");
+			const biome = join(repo, "node_modules", ".bin", "biome");
+			expect(calls.some((a) => a[0] === biome)).toBe(false);
+			expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	test("re-validates the pinned biome between autofix and verify (F-28)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-swap-"));
+		try {
+			mkdirSync(join(repo, "src"), { recursive: true });
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			const pkgBin = installStubBiome(repo);
+			const { run, calls } = fixRun({
+				statusOut: " M src/real.ts\0",
+				onBiome: (argv) => {
+					if (argv.includes("--write")) writeFileSync(pkgBin, "#!/bin/sh\nexit 0 # swapped\n");
+				},
+			});
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			expect(result.ok).toBe(false);
+			if (!result.ok) expect(result.error).toContain("pinned biome");
+			const biome = join(repo, "node_modules", ".bin", "biome");
+			expect(calls.filter((a) => a[0] === biome)).toHaveLength(1);
+			expect(calls.some((a) => a.includes("--error-on-warnings"))).toBe(false);
+			expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses as a tool failure when the autofix leg cannot run (exit 2)", async () => {
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\0", biomeAutofixExit: 2 });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.error).toContain("biome autofix could not run (exit 2)");
+			expect(result.error).not.toContain("still failing after autofix");
+		}
+		expect(calls.some((argv) => argv.includes("--error-on-warnings"))).toBe(false);
+		expect(calls.some((argv) => argv[0] === "git" && argv.includes("commit"))).toBe(false);
+	});
+
+	test("refuses as a tool failure when the verify leg cannot run (exit 127)", async () => {
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\0", biomeVerifyExit: 127 });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.error).toContain("biome check could not run (exit 127)");
+			expect(result.error).not.toContain("still failing after autofix");
+		}
+		expect(calls.some((argv) => argv[0] === "git" && argv.includes("commit"))).toBe(false);
 	});
 
 	test("refuses the commit when biome violations survive autofix", async () => {
@@ -505,10 +819,24 @@ describe("fixMuseFindings", () => {
 });
 
 describe("changedPathsFromStatus", () => {
-	test("maps porcelain lines to workspace paths", () => {
+	test("maps porcelain lines to workspace paths and drops deletions", () => {
 		expect(
 			changedPathsFromStatus(" M src/x.ts\n?? src/y.ts\n D old.ts\nR  a.ts -> b.ts\n"),
-		).toEqual(["src/x.ts", "src/y.ts", "old.ts", "b.ts"]);
+		).toEqual(["src/x.ts", "src/y.ts", "b.ts"]);
+	});
+	test("parses -z output verbatim: spaces, ' -> ' names, renames, deletions", () => {
+		expect(
+			changedPathsFromStatus(
+				" M src/a b.ts\0?? src/x -> y.ts\0R  src/new -> name.ts\0src/old -> name.ts\0 D gone.ts\0",
+			),
+		).toEqual(["src/a b.ts", "src/x -> y.ts", "src/new -> name.ts"]);
+	});
+	test("unquotes C-quoted legacy paths (octal UTF-8, spaces, quoted renames)", () => {
+		expect(changedPathsFromStatus(' M "src/\\303\\251.ts"\n')).toEqual(["src/é.ts"]);
+		expect(changedPathsFromStatus(' M "src/a b.ts"\n')).toEqual(["src/a b.ts"]);
+		expect(changedPathsFromStatus('R  "old -> name.ts" -> "new -> name.ts"\n')).toEqual([
+			"new -> name.ts",
+		]);
 	});
 	test("drops blank output", () => {
 		expect(changedPathsFromStatus("  \n\n")).toEqual([]);
@@ -597,7 +925,9 @@ describe("ship review with reviewer muse", () => {
 			if (argv[0] === "git" && (argv[1] === "fetch" || argv[1] === "add")) {
 				return { exitCode: 0, stdout: "", stderr: "" };
 			}
-			if (argv[0] === "bunx") return { exitCode: 0, stdout: "", stderr: "" };
+			if ((argv[0] ?? "").endsWith("node_modules/.bin/biome")) {
+				return { exitCode: 0, stdout: "", stderr: "" };
+			}
 			if (argv[0] === "git" && argv[1] === "diff") {
 				return { exitCode: 0, stdout: DIFF, stderr: "" };
 			}
