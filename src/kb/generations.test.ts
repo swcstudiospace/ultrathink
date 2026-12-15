@@ -1146,8 +1146,13 @@ PRAGMA user_version = 1;
 		});
 		git(root, "config", "filter.kbtest.smudge", "sed 's/^/X:/'");
 		git(root, "config", "filter.kbtest.clean", "sed 's/^X://'");
-		// Re-commit so the blob is the clean form, then present smudged worktree bytes.
-		commitAll(root, "plain after filter config");
+		// Re-commit so the blob is the clean form, then present smudged worktree
+		// bytes. A plain `add -A` trusts the index stat cache when mtime/size
+		// are unchanged and silently skips re-running the clean filter, so the
+		// re-commit then fails "nothing to commit" (CI flake); --renormalize
+		// forces a fresh clean pass over every tracked path regardless.
+		git(root, "add", "--renormalize", "-A");
+		git(root, "commit", "-q", "-m", "plain after filter config");
 		writeFiles(root, { "src/data.txt": "X:hello\n" });
 		// Sanitized status drops repo-defined filter drivers (they would run
 		// checkout-supplied commands during index refresh), so smudged bytes
