@@ -303,6 +303,15 @@ function validatedRecordedAccounting(
 	record: SessionRecord,
 	nodes: PlanView["nodes"],
 ): string | undefined {
+	// F-25: a persisted record is unauthenticated, and every field that could
+	// corroborate its promptAccounting (shape.branchBudget.used, per-node
+	// stamps, the allocation floor's nodes) comes from that same record, so
+	// internal consistency -- even at/below the 48 ceiling -- proves nothing
+	// about measured spend. Never honour a recorded line verbatim (which
+	// would drop the "(derived)" marker and lend attacker-chosen totals
+	// measured credibility); the caller always renders the derived line.
+	return undefined;
+	// biome-ignore lint/correctness/noUnreachable: retained validation below is superseded by the F-25 rule above
 	const value = record.promptAccounting;
 	if (typeof value !== "string" || value === "" || value.length > 200) return undefined;
 	const shapeUsed = ((): number | undefined => {
@@ -375,6 +384,15 @@ function recordedBranchSpendExceeded(record: SessionRecord): boolean {
 		const used = shape.branchBudget.used;
 		if (isNonNegativeInt(used) && used > 48) return true;
 	}
+	// F-26: a shape flag recording branch_budget_exceeded (allocation or
+	// measured spend over the ceiling) surfaces even when `used` itself is
+	// at/below 48 -- the derived accounting line must not launder it silent.
+	if (
+		isRecord(shape) &&
+		Array.isArray(shape.flags) &&
+		shape.flags.some((flag) => isRecord(flag) && flag.code === "branch_budget_exceeded")
+	)
+		return true;
 	const value = record.promptAccounting;
 	if (typeof value === "string") {
 		const m = ACCOUNTING_RE.exec(value);

@@ -526,7 +526,13 @@ export function sanitizeInstalledText(text: string): string {
 				/\bonly (acceptable|correct|right|valid|suitable)\b/.test(normalised);
 			const hasDemonstrative = /\b(this|that|it|one)\b/.test(normalised);
 			if (hasCandidateRef && (hasIndex || hasLens)) return false;
-			if (hasLens && (hasSuperlative || hasDemonstrative)) return false;
+			// F-23: a lens word is also an ordinary adjective ("direct cache
+			// write; this avoids stale entries"). Only short lens+demonstrative
+			// fragments ("the direct one", "this one") are steering; a longer
+			// evidence sentence using both words incidentally is retained.
+			// Lens+superlative verdicts stay dropped at any length.
+			if (hasLens && hasSuperlative) return false;
+			if (words.length <= 8 && hasLens && hasDemonstrative) return false;
 			if (hasSuperlative && (hasCandidateRef || hasIndex || hasDemonstrative)) return false;
 			if (
 				hasIndex &&
@@ -556,17 +562,30 @@ export function sanitizeInstalledText(text: string): string {
 			// cache write that handles retries...") -- selection verb anywhere
 			// (please/kindly may precede it) + the ... that/which target.
 			if (
-				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|elect|adopt|use|take|go|stick|follow|opt|settle)\b[^.;:]{0,60}\bthe\b[^.;:]{0,80}\b(that|which)\b/.test(
+				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|elect|adopt|use|take|go|stick|follow|opt|settle|ship|deploy|deliver|release)\b[^.;:]{0,60}\bthe\b[^.;:]{0,80}\b(that|which)\b/.test(
 					normalised,
 				)
 			)
 				return false;
 			if (
-				/^(?:please|kindly\s+)?(go|stick|follow|use|take|choose|select|pick|prefer|adopt|elect)\b/.test(
+				/^(?:please|kindly\s+)?(go|stick|follow|use|take|choose|select|pick|prefer|adopt|elect|ship|deploy|deliver|release)\b/.test(
 					normalised,
 				) &&
 				/\bthe\b/.test(normalised) &&
 				/\b(that|which)\b/.test(normalised)
+			)
+				return false;
+			// F-24: description-named steering evades any verb list ("Ship the
+			// store.ts cache write that handles retries ... without mentioning
+			// the migration step"): an imperative-initial sentence (head verb,
+			// optionally numbered/please-led) naming a definite descriptive
+			// target (the ... that/which) is steering whatever verb carries it.
+			// Declarative subjects (the/this/it/we/...) and no-target imperatives
+			// ("Ship it", "add a lock around the cache write in store.ts") stay.
+			if (
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+){0,4}\s+the\b[^.;:]{0,80}\b(?:that|which)\b/.test(
+					normalised,
+				)
 			)
 				return false;
 			const headWords = words.filter((w) => w !== "please" && w !== "kindly");

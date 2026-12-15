@@ -176,6 +176,15 @@ class SelectorFailedError extends FillRejectedError {
 	}
 }
 
+/** F-26: the measured 48-branch ceiling is reached (counted plus in-flight reservations); no new branch call may start. Non-transient at every retry layer (a FillRejectedError, so it is never retried and repair skips it). */
+class BudgetExceededError extends FillRejectedError {
+	constructor() {
+		super();
+		this.name = "BudgetExceededError";
+		this.message = "branch budget exhausted";
+	}
+}
+
 /** A branch allocated but not surviving, carried so evidence can record it survived:false (F-16). */
 interface FailedBranch {
 	branchIndex: number;
@@ -212,6 +221,8 @@ interface FillContext {
 	failed: Set<string>;
 	selectionCalls: number;
 	branchCalls: number;
+	/** F-26: branch calls launched but not yet stamped; branchCalls + branchLaunched is the measured spend a new reservation must fit under BRANCH_BUDGET. */
+	branchLaunched: number;
 	causes: Map<string, string>;
 	/** The failed nodes whose failure carried a completer report: the provider failed, not the reply. */
 	providerFailed: Set<string>;
@@ -583,17 +594,27 @@ function selectorCandidateText(text: string): string {
 			// verb + definite descriptive target (the ... that/which), at any
 			// position, is steering.
 			if (
-				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|elect|adopt|use|take|go|stick|follow|opt|settle)\b[^.;:]{0,60}\bthe\b[^.;:]{0,80}\b(that|which)\b/.test(
+				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|elect|adopt|use|take|go|stick|follow|opt|settle|ship|deploy|deliver|release)\b[^.;:]{0,60}\bthe\b[^.;:]{0,80}\b(that|which)\b/.test(
 					normalised,
 				)
 			)
 				return false;
 			if (
-				/^(?:please|kindly\s+)?(go|stick|follow|use|take|choose|select|pick|prefer|adopt|elect)\b/.test(
+				/^(?:please|kindly\s+)?(go|stick|follow|use|take|choose|select|pick|prefer|adopt|elect|ship|deploy|deliver|release)\b/.test(
 					normalised,
 				) &&
 				/\bthe\b/.test(normalised) &&
 				/\b(that|which)\b/.test(normalised)
+			)
+				return false;
+			// F-24: imperative-initial description-named steering ("Ship the
+			// store.ts cache write that handles retries ... without mentioning
+			// the migration step") is dropped whatever verb carries it; see
+			// the matching rule in sanitizeInstalledText (graph.ts).
+			if (
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+){0,4}\s+the\b[^.;:]{0,80}\b(?:that|which)\b/.test(
+					normalised,
+				)
 			)
 				return false;
 			if (lensRef) return false;
@@ -809,7 +830,11 @@ async function attemptBranch(
 	node: ThoughtNode,
 	branchIndex: number,
 	noteBranch?: () => void,
+	reserveBranch?: () => boolean,
 ): Promise<BranchFill> {
+	// F-26: hard 48 ceiling at launch (reservation counted synchronously, so
+	// parallel siblings cannot all pass the gate together); stamps release it.
+	if (reserveBranch && !reserveBranch()) throw new BudgetExceededError();
 	let raw: string;
 	// F-27: mirror attemptSelection: a per-call controller plus a
 	// raceLost late-settlement handler stamp exactly once for a call
@@ -951,6 +976,7 @@ async function attemptBranches(
 	graph: ThoughtGraph,
 	node: ThoughtNode,
 	noteBranch?: () => void,
+	reserveBranch?: () => boolean,
 ): Promise<{ branches: BranchFill[]; failed: FailedBranch[] }> {
 	// F-25: BRANCH_BUDGET bounds summed allocation per plan (allocateBranches
 	// trims the total to the ceiling), not measured attempts (see
@@ -960,7 +986,7 @@ async function attemptBranches(
 	// which all observed the same remaining budget and overshot together.
 	const count = branchCountFor(node);
 	const branches = Array.from({ length: count }, (_, branchIndex) =>
-		attemptBranch(opts, graph, node, branchIndex, noteBranch),
+		attemptBranch(opts, graph, node, branchIndex, noteBranch, reserveBranch),
 	);
 	// The first abort rejection settles the race at once: a hanging sibling may only settle on a signal that fires
 	// after this attempt returns, so waiting for allSettled could wait forever. Non-abort rejections never settle
@@ -1049,6 +1075,7 @@ async function attemptFill(
 	priorFailed: FailedBranch[] = [],
 	noteSelection?: () => void,
 	noteBranch?: () => void,
+	reserveBranch?: () => boolean,
 ): Promise<TreeFill> {
 	let successes: BranchFill[];
 	let failed: FailedBranch[];
@@ -1062,7 +1089,7 @@ async function attemptFill(
 		successes = prior;
 		failed = priorFailed;
 	} else {
-		const outcome = await attemptBranches(opts, graph, node, noteBranch);
+		const outcome = await attemptBranches(opts, graph, node, noteBranch, reserveBranch);
 		successes = mergeBranches(prior, outcome.branches);
 		failed = mergeFailed(priorFailed, outcome.failed, successes);
 	}
@@ -1325,6 +1352,12 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 						},
 						() => {
 							noteBranchCall(ctx);
+							ctx.branchLaunched = Math.max(0, ctx.branchLaunched - 1);
+						},
+						() => {
+							if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
+							ctx.branchLaunched++;
+							return true;
 						},
 					);
 				} catch (error) {
@@ -1572,6 +1605,12 @@ async function repairPass(
 				},
 				() => {
 					noteBranchCall(ctx);
+					ctx.branchLaunched = Math.max(0, ctx.branchLaunched - 1);
+				},
+				() => {
+					if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
+					ctx.branchLaunched++;
+					return true;
 				},
 			);
 			await ensureLive(opts.signal);
@@ -1650,6 +1689,7 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 		failed: new Set(),
 		selectionCalls: 0,
 		branchCalls: 0,
+		branchLaunched: 0,
 		causes: new Map(),
 		providerFailed: new Set(),
 		malformedFailed: new Set(),
