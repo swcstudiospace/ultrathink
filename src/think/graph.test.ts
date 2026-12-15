@@ -219,11 +219,8 @@ describe("dependencyLevels", () => {
 			{ id: "d", title: "D", kind: "generate", question: "q", dependsOn: ["c"] },
 		];
 		const levelOf = new Map<string, number>();
-		dependencyLevels(nodes).forEach((group, i) =>
-			group.forEach((n) => {
-				levelOf.set(n.id, i);
-			}),
-		);
+		for (const [i, group] of dependencyLevels(nodes).entries())
+			for (const n of group) levelOf.set(n.id, i);
 		expect(levelOf.get("c")!).toBeGreaterThan(levelOf.get("a")!);
 		expect(levelOf.get("d")!).toBeGreaterThan(levelOf.get("c")!);
 	});
