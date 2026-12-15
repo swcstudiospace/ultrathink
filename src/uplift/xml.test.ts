@@ -731,6 +731,43 @@ describe("program correlation id stamp (Phase 4)", () => {
 		expect(out).toContain(`data-x=' corr="spoof"' corr="${CORR}"`);
 	});
 
+	test("F-5: legacy fallback (non-strict root) strips model corr, mints once, self-closing slash recomputed on stripped inner", () => {
+		// Unquoted attribute + model corr, no caller id: forged corr gone.
+		const stripped = ensureOriginal(
+			`<BUILD_PROMPT corr=forged data-x=1><SCOPE>a</SCOPE></BUILD_PROMPT>`,
+			"hello",
+		);
+		expect(stripped).not.toContain("forged");
+		expect(stripped).not.toContain("corr=");
+		// Unquoted attribute + model corr + valid caller id: exactly one minted corr.
+		const minted = ensureOriginal(
+			`<BUILD_PROMPT corr=forged data-x=1><SCOPE>a</SCOPE></BUILD_PROMPT>`,
+			"hello",
+			CORR,
+		);
+		expect(minted).not.toContain("forged");
+		expect(minted.match(/corr="/g)?.length).toBe(1);
+		expect(minted).toContain(`corr="${CORR}"`);
+		// '<'-bearing quoted attribute (non-strict) + model corr + caller id.
+		const ltMinted = ensureOriginal(
+			`<BUILD_PROMPT corr="forged" data-x="<b>"><SCOPE>a</SCOPE></BUILD_PROMPT>`,
+			"hello",
+			CORR,
+		);
+		expect(ltMinted).not.toContain("forged");
+		expect(ltMinted.match(/corr="/g)?.length).toBe(1);
+		expect(ltMinted).toContain(`data-x="<b>" corr="${CORR}"`);
+		// Self-closing legacy root: slash must be located in the stripped inner.
+		const selfClosed = ensureOriginal(
+			`<BUILD_PROMPT corr="forged" data-x="<b>"/>`,
+			"hello",
+			CORR,
+		);
+		expect(selfClosed).toBe(
+			`<BUILD_PROMPT data-x="<b>" corr="${CORR}"><ORIGINAL>hello</ORIGINAL></BUILD_PROMPT>`,
+		);
+	});
+
 	test("ensureOriginal stamps a self-closing root too", () => {
 		const out = ensureOriginal("<BUILD_PROMPT/>", "hello", CORR);
 		expect(out).toBe(`<BUILD_PROMPT corr="${CORR}"><ORIGINAL>hello</ORIGINAL></BUILD_PROMPT>`);

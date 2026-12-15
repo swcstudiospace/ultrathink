@@ -1,1 +1,404 @@
-{}
+{
+  "briefHash": "69c453e684e1b0cdcff5ac6a28be03d3073ba4780dae8d7bb31f5f727e106337",
+  "verdict": {
+    "briefHash": "69c453e684e1b0cdcff5ac6a28be03d3073ba4780dae8d7bb31f5f727e106337",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 503,
+    "headSha": "f819bee81a0c01a999157a811a516e48fe7a03b3",
+    "round": 1,
+    "score": {
+      "score": 0,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 5,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "f819bee81a0c01a999157a811a516e48fe7a03b3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/grammar.test.ts is self-contradictory on canonicalSpecPath: one block expects a-/a_/con-/con_ to return state/... paths, a later round-10 block expects the same ids to throw; src/uplift/gra",
+        "body": "src/uplift/grammar.test.ts is self-contradictory on canonicalSpecPath: one block expects a-/a_/con-/con_ to return state/... paths, a later round-10 block expects the same ids to throw; src/uplift/grammar.ts only rejects trailing dots/empty segments and exact reserved stems, so at least one block fails at head.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "f819bee81a0c01a999157a811a516e48fe7a03b3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/grammar.test.ts dupSafe expects repairSpecOnce to merge duplicate SURF elements that both carry xmlns:ns='urn:x' and pass, but mergeNamespaceSafe in src/uplift/grammar.ts fails closed whene",
+        "body": "src/uplift/grammar.test.ts dupSafe expects repairSpecOnce to merge duplicate SURF elements that both carry xmlns:ns='urn:x' and pass, but mergeNamespaceSafe in src/uplift/grammar.ts fails closed whenever the later element carries any xmlns declaration, so no merge occurs and duplicate_surface remains.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "f819bee81a0c01a999157a811a516e48fe7a03b3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/xml.test.ts root_spawn loop expects reason root_spawn for unterminated-comment and unterminated-quote variants, but checkUpliftXml's findMatchingClose returns -1 (unclosed_root) on those in",
+        "body": "src/uplift/xml.test.ts root_spawn loop expects reason root_spawn for unterminated-comment and unterminated-quote variants, but checkUpliftXml's findMatchingClose returns -1 (unclosed_root) on those inputs before hasRootSpawnChild is reachable, so the exact expectations fail.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "f819bee81a0c01a999157a811a516e48fe7a03b3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/xml.ts ensureOriginal legacy fallback: the non-self-closing branch returns trimmed.slice(0,openEnd)+corrAttr instead of the stripCorrAttributes(inner) result, so a root needing the fallback",
+        "body": "src/uplift/xml.ts ensureOriginal legacy fallback: the non-self-closing branch returns trimmed.slice(0,openEnd)+corrAttr instead of the stripCorrAttributes(inner) result, so a root needing the fallback (e.g. bare/unquoted attribute) keeps a model-supplied corr and duplicates it when a caller id is minted, violating the always-strip-then-mint invariant for direct sanitizeUpliftXml callers.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "f819bee81a0c01a999157a811a516e48fe7a03b3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json is still tracked and truncated to {} in this diff; the new .gitignore rule does not untrack it, so the shipped empty tombstone contradicts the stated absence-means",
+        "body": ".muse-review-artifacts/shadow-1.json is still tracked and truncated to {} in this diff; the new .gitignore rule does not untrack it, so the shipped empty tombstone contradicts the stated absence-means-no-evidence intent (SUMMARY-UTAG.md F-13 admits the index removal is still needed).",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "f819bee81a0c01a999157a811a516e48fe7a03b3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/uplift/xml.ts"
+        },
+        "title": "Model-supplied correlation id can be smuggled past the code-owned corr stripping via a same-namespace prefixed attribute (ns:corr): xml.ts stripCorrAttributes only removes the exact unprefixed name co",
+        "body": "Model-supplied correlation id can be smuggled past the code-owned corr stripping via a same-namespace prefixed attribute (ns:corr): xml.ts stripCorrAttributes only removes the exact unprefixed name corr, while grammar.ts aliases a bound prefixed attribute whose URI equals the element namespace to the plain local name corr (it explicitly refuses this aliasing for grammar/xmlns but not corr). runUplift passes no caller correlationId, so no minted corr overrides it, and the sanitised XML returned as llm success carries the forged ns:corr that local-name/regex corr extraction downstream reads as the programme correlation stamp.\n\nChain: 1) Attacker-influenced model reply opens root as <BUILD_PROMPT xmlns=\"urn:x\" xmlns:ns=\"urn:x\" ns:corr=\"<victim-valid-format-corr>\"> with otherwise valid direct children. 2) checkUpliftXml/ensureOriginal strip only exact corr attributes, keep ns:corr verbatim, and mint nothing because runUplift supplies no correlationId. 3) validateSpecGrammar/parseSpec resolve ns:corr (URI urn:x equals root default namespace urn:x) into attrs.corr, with no corr format/authority check. 4) Downstream programme correlation handling that reads corr by local name or substring from the accepted uplift(xml.ts-era consumers are substring-based) attributes the attacker-written spec to the victim programme/run instead of treating corr as code-owned.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: grammar.ts parseAttrs/parser alignment deliberately aliases same-namespace prefixed attributes to their local name and explicitly excludes grammar/xmlns spoofing but not corr, contradicting SUMMARY-UTAG.md F-5 claim that model corr is always stripped quote-aware.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "f819bee81a0c01a999157a811a516e48fe7a03b3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": ".muse-review-artifacts/shadow-1.json",
+          "lineStart": 1,
+          "side": "RIGHT"
+        },
+        "title": "The signed shadow panel verdict at .muse-review-artifacts/shadow-1.json (score capped at 4/5 for a missing incumbent stage, with signature) is replaced in-tree by an empty {} tombstone, while the new ",
+        "body": "The signed shadow panel verdict at .muse-review-artifacts/shadow-1.json (score capped at 4/5 for a missing incumbent stage, with signature) is replaced in-tree by an empty {} tombstone, while the new .gitignore rule prevents later shadow artifacts from being committed; a gitignore does not untrack the still-tracked file, so the authoritative artifact path in the PR head now parses successfully as empty evidence rather than being absent.\n\nChain: 1) PR head truncates shadow-1.json signed verdict to {}. 2) Added .muse-review-artifacts/* ignore rule means regenerated shadow-2.. artifacts are not committed, leaving the {} tombstone as the only committed artifact at the expected path. 3) Any downstream merge-gate/tooling that checks out the PR head and JSON-parses that path as panel evidence, defaulting absent verdict/openBlockers fields, sees zero blockers instead of the original capped/missing-stage verdict. 4) Result is review-gate evidence erasure/bypass for the head, even though absence of the file would correctly mean no evidence.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: SUMMARY-UTAG.md F-8/F-13 itself states a committed tombstone could be parsed downstream as evidence, absence must be treated as error never {}, and the gitignore rule alone does not untrack tracked files, yet this diff modifies shadow-1.json to {} instead of deleting it from the index.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "5 parts across 15 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 2 confidence 0.9"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797348223406,
+    "signature": "83a3314b1f350a5be130d8787756a6ef9ace1e380b86fedda61906e1e8b8f56a"
+  },
+  "panelScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 5,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "2 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      ".muse-review-artifacts/shadow-1.json|security|The signed shadow panel verdict at .muse-review-artifacts/shadow-1.json (score capped at 4/5 for a missing incumbent sta",
+      "src/uplift/xml.ts|security|Model-supplied correlation id can be smuggled past the code-owned corr stripping via a same-namespace prefixed attribute",
+      "|correctness|.muse-review-artifacts/shadow-1.json is still tracked and truncated to {} in this diff; the new .gitignore rule does not",
+      "|correctness|src/uplift/grammar.test.ts dupSafe expects repairSpecOnce to merge duplicate SURF elements that both carry xmlns:ns='urn",
+      "|correctness|src/uplift/grammar.test.ts is self-contradictory on canonicalSpecPath: one block expects a-/a_/con-/con_ to return state",
+      "|correctness|src/uplift/xml.test.ts root_spawn loop expects reason root_spawn for unterminated-comment and unterminated-quote variant",
+      "|correctness|src/uplift/xml.ts ensureOriginal legacy fallback: the non-self-closing branch returns trimmed.slice(0,openEnd)+corrAttr "
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-1.json|correctness|Tracked shadow-1.json is truncated to {} instead of being removed from the index. The new .gitignore rule does not untra",
+      ".muse-review-artifacts/shadow-1.json|security|Tracked empty review-evidence tombstone combined with gitignoring future shadow artifacts can erase/spoof the review ver",
+      "src/uplift/run.ts|correctness|The comment claims missing_child/oversize keep the pre-existing unparseable_reply fallbackReason for compatibility, but ",
+      "src/uplift/xml.ts|correctness|ensureOriginal's legacy fallback for a non-strict root tag ignores the corr-stripped inner text for non-self-closing roo",
+      "src/uplift/xml.ts|pattern-consistency|CheckUpliftXmlOptions documentation contradicts the implementation and run.ts: it describes legacy presence as including",
+      "src/uplift/xml.ts|security|Forged correlation-id survives the live uplift seam via a prefixed attribute: xml.ts stripCorrAttributes only removes th"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 5,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-503-f819bee81a0c",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

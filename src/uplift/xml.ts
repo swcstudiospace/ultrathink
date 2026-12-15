@@ -346,15 +346,21 @@ function parseNamespaceBindings(inner: string): Map<string, string> {
 export interface CheckUpliftXmlOptions {
 	/**
 	 * "strict" (default): direct root child only, root-namespace only,
-	 * case-sensitive, inert-region aware. "legacy": pre-tightening presence
-	 * (case-insensitive whole-tag search at any depth/namespace, including
-	 * inert regions) for callers migrating off the old contract (F-7).
+	 * case-sensitive, inert-region aware; a non-self-closing opener counts
+	 * only when its matching close arrives. "legacy": migration shim for
+	 * direct callers off the pre-tightening contract — case-insensitive
+	 * whole-qname local match at any depth/namespace, and an opener alone
+	 * (no following close required, unlike strict/pre-tightening hasElement)
+	 * credits; but it is tag-aware: inert regions (comments/CDATA/PIs/
+	 * declarations) and quoted attribute values are skipped whole and never
+	 * credit (legacyHasElement) (F-7).
 	 */
 	presence?: "strict" | "legacy";
 	/**
-	 *_root-spawn rejection (F-5) is on by default in both presence modes.
-	 * `allowRootSpawn: true` is only for runUplift's explicit advisory grammar
-	 * gate, where validateSpecGrammar's root_spawn is reported but not enforced.
+	 * Root-spawn rejection (F-5) is on by default in both presence modes.
+	 * `allowRootSpawn: true` opts out at this seam for direct checkUpliftXml
+	 * callers only; runUplift always passes `allowRootSpawn: false` (also
+	 * under its advisory grammar gate), so live replies never opt out here.
 	 */
 	allowRootSpawn?: boolean;
 }
@@ -1059,11 +1065,15 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 	const rest = trimmed.slice(openEnd + 1);
 	const slashAt = selfClosingSlashAt(trimmed, 0, openEnd);
 	if (slashAt !== -1) {
+		// Recompute the slash on the corr-stripped `inner`: offsets into the
+		// unstripped text are wrong once a model `corr` attribute is removed.
+		const synthetic = `<${tag}${inner}`;
+		const innerSlashAt = selfClosingSlashAt(synthetic, 0, synthetic.length) - (1 + tag.length);
 		const attrs =
-			inner.slice(0, slashAt - (1 + tag.length)) + inner.slice(slashAt + 1 - (1 + tag.length));
+			innerSlashAt === -1 ? inner : inner.slice(0, innerSlashAt) + inner.slice(innerSlashAt + 1);
 		return `<${tag}${attrs}${corrAttr}>${originalEl}</${tag}>${rest}`;
 	}
-	return `${trimmed.slice(0, openEnd)}${corrAttr}>\n${originalEl}\n${rest}`;
+	return `<${tag}${inner}${corrAttr}>\n${originalEl}\n${rest}`;
 }
 
 /** Why a reply was refused: an unclosed known root (cut off), no usable known root, or a closed root short of children. */
