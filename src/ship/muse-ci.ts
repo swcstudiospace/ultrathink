@@ -582,16 +582,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const shadowRaws: RawFinding[] = [...raws];
 		lastStageRuns = security.stageRuns;
 		const currentHead = result.headSha ?? head;
-		// Same-round (cross-run) evidence: paths changed between each stale
+		// Touched-path evidence for every stale finding, same-round
+		// (cross-run) and later-round alike: paths changed between each
 		// finding's head and this head, via the compare API. Fail-closed:
-		// any listing failure contributes nothing, so no same-round clear.
+		// any listing failure contributes nothing, so no clear.
 		const touchedPathsByHead: Record<string, string[]> = {};
 		const staleHeads = new Set(
 			ledger.findings
 				.filter(
 					(f) =>
 						f.disposition.status === "open" &&
-						f.roundRaised >= round &&
 						f.headSha &&
 						f.headSha !== currentHead &&
 						f.location?.path,

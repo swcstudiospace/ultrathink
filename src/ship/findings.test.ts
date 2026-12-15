@@ -304,18 +304,34 @@ describe("reconcileRound", () => {
 		});
 		expect(trivial.addressed).toEqual([]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(RUBRIC_V2.blockerCap);
-		// Even when the diff touched the blocker's file, same-round
-		// touched-paths + non-reproduction alone never clears it (F-1).
+		// With per-head touched evidence on a moved head, same-round
+		// non-reproduction clears it at blocker severity too (F-2: no
+		// severity gate; a seeded blocker fixed between runs must not latch).
 		const movedHead = reconcileRound(ledger, [], {
 			round: 1,
 			headSha: "b".repeat(40),
 			touchedPaths: ["src/a.ts"],
 		});
-		expect(movedHead.addressed).toEqual([]);
-		expect(computeDriverScore(ledger.findings, RAN).score).toBe(RUBRIC_V2.blockerCap);
-		// A later round reviewing a fixed head does clear it.
-		const later = reconcileRound(ledger, [], { round: 2, headSha: "c".repeat(40) });
-		expect(later.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(movedHead.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
+	});
+
+	test("a later-round cosmetic commit that did not touch the file does not clear a major (F-1)", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		const cosmetic = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			touchedPathsByHead: { ["a".repeat(40)]: ["README.md"] },
+		});
+		expect(cosmetic.addressed).toEqual([]);
+		expect(computeDriverScore(ledger.findings, RAN).score).toBe(4);
+		const fixed = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+		});
+		expect(fixed.addressed.map((f) => f.id)).toEqual(["F-1"]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});
 

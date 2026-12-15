@@ -35,14 +35,22 @@ A finding is a record, not a sentence in a comment. Fields:
 
 Fix rounds bind to finding ids: the fixer is handed the ids it must
 address, and a finding counts as addressed only when a fold carries
-evidence it no longer reproduces: a later round of the same run, or -
-for a fresh run whose ledger was seeded from the prior verdict comment
-and folds at the same round on a moved head - diff evidence that the
-change since the finding was raised touched the finding's file, and the
-fold no longer raises it. A head change alone is not evidence: a fold
-with no touched-file evidence, and any fold over the same head at the
-same round, clears nothing - the reviewer saw that head (or a trivial
-commit moved past it) and the finding stands.
+evidence it no longer reproduces, on the same terms at every severity
+and kind (there is no severity/kind gate and no human disposition is
+required): the fold reviews a different head than the finding was
+raised on, per-head diff evidence shows the change since it was raised
+touched the finding's file, and the fold no longer raises it. This
+applies identically to a later round of the same run and to a fresh
+run whose ledger was seeded from the prior verdict comment and folds
+at the same round - a seeded blocker/major/security finding fixed
+between runs therefore clears automatically in round 1, with no fixer
+commit in the fresh run required. A later-round exception does not
+exist: a later round with no touched-file evidence clears a located
+finding nothing, exactly like a same-round fold - a cosmetic commit
+that leaves the finding's file untouched, followed by a reviewer miss,
+never addresses it. Any fold over the same head clears nothing.
+Unlocated findings have no file to touch and require a later round on
+a moved head.
 Identity across rounds is path + kind + the finding's opening text (the
 line number is not part of identity; fixes move lines). A disputed
 finding is not auto-addressed by disappearing on any head; a dispute is

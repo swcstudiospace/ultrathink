@@ -1,10 +1,10 @@
 {
-  "briefHash": "95410c9593d98aa94cc8a0d55edc9f63a292d4bdf381773f9e8617695a9f53da",
+  "briefHash": "d1f340b91cd5ea6dab1aaf2a24672ef24cd60477c162d13181b57ebbc0d32b52",
   "verdict": {
-    "briefHash": "95410c9593d98aa94cc8a0d55edc9f63a292d4bdf381773f9e8617695a9f53da",
+    "briefHash": "d1f340b91cd5ea6dab1aaf2a24672ef24cd60477c162d13181b57ebbc0d32b52",
     "repo": "swcstudiospace/ultrathink",
     "pr": 521,
-    "headSha": "6a2a5c823dc0e8a2391776ae1a28785246b969ac",
+    "headSha": "c14bf5800b189aa35fcaf8f1848670df9851ad9d",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,18 +25,18 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "6a2a5c823dc0e8a2391776ae1a28785246b969ac",
+        "headSha": "c14bf5800b189aa35fcaf8f1848670df9851ad9d",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/findings.ts",
-          "lineStart": 402,
+          "lineStart": 414,
           "side": "RIGHT"
         },
-        "title": "Later-round auto-address still bypasses the new F-1 severity/kind gate: reconcileRound addresses any open finding with roundRaised < round that is not re-raised, with no touched-path, head-change, or ",
-        "body": "Later-round auto-address still bypasses the new F-1 severity/kind gate: reconcileRound addresses any open finding with roundRaised < round that is not re-raised, with no touched-path, head-change, or severity condition. The same-round gate (minor/nit non-security only) therefore only delays laundering by one round within the same run: a seeded or round-1 blocker/major/security finding can be cleared at round 2 if the fix loop produces a new head (even a cosmetic fixer commit touching/burying the vulnerable file, influenced by PR-controlled code/comments) and that round's reviewer stochastically misses the unchanged vulnerability. computeDriverScore then un-caps, the verdict posts success, and mergeGate/armAndReport arm auto-merge; the new ledger records the finding addressed so later seeded runs no longer resurface it. This is the pre-existing laterRound term preserved by this PR alongside the new same-round term, so fixing only reviewedNewHead does not close touched-path laundering to merge.\n\nChain: 1. Round 1 raises/seeds a blocker/major/security finding (e.g. injection in src/vuln.ts); same-round touched-path clearing is now correctly denied. 2. Attacker PR content steers the fix loop (or a trivial fixer commit) to a new head that cosmetically touches src/vuln.ts but leaves the flaw byte-for-byte intact, ideally buried deeper. 3. Round 2 reviews that head and misses the flaw, so the finding is not in `seen`. 4. reconcileRound: laterRound=true (roundRaised=1 < round=2), so the else-branch addresses it regardless of severity, kind, touchedPaths, or headSha change. 5. Driver score un-caps to 5, postCheck succeeds (with ensureFreshBotToken/refreshBotToken healing any lapsed credential), mergeGate passes and armAndReport arms/merges. 6. Persisted verdict ledger marks the security finding addressed, permanently laundering it from seeded future runs.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: findings.test.ts 'a stale blocker clears only on head change' asserts a blocker DOES clear at round 2 on the later round (expect later.addressed F-1, score 5) with no touched-path evidence, proving laterRound has no severity/head gate, while the same-round test proves the new gate applies only to reviewedNewHead.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Later-round auto-address remains ungated and is chained with the new credential-healing publication path: any open blocker/major/security finding from round 1 is marked addressed at round 2 solely bec",
+        "body": "Later-round auto-address remains ungated and is chained with the new credential-healing publication path: any open blocker/major/security finding from round 1 is marked addressed at round 2 solely because roundRaised < round and it is not re-raised, with no touched-path, head-change, severity, or kind condition. A cosmetic fixer commit (steerable by PR-controlled code/comments fed to the fix loop) followed by a stochastic reviewer miss therefore launders the finding to a 5/5 driver score, and the token-refresh logic guarantees the laundered verdict still posts and arms merge even when the long fix loop outlives the original bot token. The persisted ledger then records the security finding as addressed, so seeded future runs no longer resurface it from the open set.\n\nChain: 1. Round 1 raises or seeds a blocker/major/security finding (e.g. injection in src/vuln.ts); the new same-round severity/kind gate correctly denies same-round touched-path clearing. 2. PR-controlled content steers the fix loop, or a trivial fixer commit, to a new head that cosmetically touches src/vuln.ts but leaves the flaw intact; the git-push auth-retry with token refresh helps that commit land even after token expiry. 3. Round 2 reviews the new head and stochastically misses the unchanged vulnerability, so the finding is absent from seen. 4. reconcileRound sets laterRound=true (roundRaised=1 < round=2) and addresses it regardless of severity, kind, touchedPaths, or headSha. 5. computeDriverScore un-caps to 5; ensureFreshBotToken/refreshBotToken heals any lapsed credential before postCheck and armAndReport, so the success verdict posts and auto-merge arms/merges. 6. The verdict ledger persists the finding as addressed, permanently removing it from the open set consulted by seeded future runs.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: findings.test.ts 'a stale blocker clears only on head change' expects round-2 later.addressed F-1 and score 5 with no touchedPaths evidence, while muse-ci.ts ensureFreshBotToken/refreshBotToken heals the credential before postCheck and armAndReport.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -48,18 +48,18 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "6a2a5c823dc0e8a2391776ae1a28785246b969ac",
+        "headSha": "c14bf5800b189aa35fcaf8f1848670df9851ad9d",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts",
-          "lineStart": 590,
+          "lineStart": 828,
           "side": "RIGHT"
         },
-        "title": "Cross-head touchedPaths union still contaminates same-round clearing for minor/nit findings, and combined with the later-round term can launder a finding whose own file was never touched since its rai",
-        "body": "Cross-head touchedPaths union still contaminates same-round clearing for minor/nit findings, and combined with the later-round term can launder a finding whose own file was never touched since its raised head. muse-ci.ts unions compare listings over ALL stale heads (oldHead...currentHead for every distinct stale headSha) into one set passed to reconcileRound, which only checks touchedPaths.has(finding.location.path) globally rather than per-finding head. An attacker who controls multiple pushed heads can arrange one stale head's compare to touch the target file (e.g. a branch/commit that touches src/a.ts after a second finding's head) while the target finding's own A...current diff never touches src/a.ts (reverted/rebased away). If that minor/nit non-security finding is also the last score deduction, its wrongful addressed status un-latches the driver to 5 and arms merge despite other checks never seeing a fix on its own head range.\n\nChain: 1. Seed two open minor findings: F-target on src/a.ts raised at head A, F-other on src/other.ts raised at head B (heterogeneous headShas in seeded ledger). 2. Attacker pushes current head C such that B...C touches src/a.ts but A...C does not (touch introduced after B / undone relative to A via three-dot merge-base semantics). 3. muse-ci builds touchedPaths as union over {A,B} compares, so src/a.ts is present from B's listing. 4. Fresh round-1 reviewer does not re-raise F-target (missed or moved code). 5. reconcileRound reviewedNewHead=true for F-target (head differs + union contains path + minor/nit eligible) and marks it addressed even though its own head diff never touched src/a.ts. 6. Score un-caps/deduction removed, verdict posts and auto-merge arms; ledger persists wrongful addressed.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: muse-ci.ts staleHeads collects every distinct open finding headSha and adds all compare filenames to one touchedPaths Set with no per-finding head association, and findings.ts reviewedNewHead checks only set membership for the finding's path.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The auto-merge arm is PR-scoped (arm takes only prNumber and method, no headSha) and armAndReport awaits credential refreshes after mergeGate has passed, with no revalidation of finalHead, PR head, or",
+        "body": "The auto-merge arm is PR-scoped (arm takes only prNumber and method, no headSha) and armAndReport awaits credential refreshes after mergeGate has passed, with no revalidation of finalHead, PR head, or fresh status before arming. The git-push retry path explicitly re-verifies the HEAD sha after refreshBotToken before re-pushing, but armAndReport has no analogous recheck, so a head swap during the refresh await window arms auto-merge on an unreviewed head while the posted verdict/check still describe the previously gated head.\n\nChain: 1. A reviewed head passes mergeGate and armAndReport is entered for finalHead. 2. armAndReport first awaits ensureFreshBotToken (near the known expiry margin) or, after an arm auth failure classified by isCheckAuthFailure, awaits refreshBotToken; the attacker prolongs the fix loop past the 59-minute margin or induces an auth-phrased arm error. 3. During that remint await window the attacker pushes a new, unreviewed malicious commit to the PR branch. 4. armAndReport calls arm({prNumber, method}) with no headSha pin and no re-fetch/recheck of finalHead or gate state, enabling PR-level auto-merge on whatever head is now current. 5. The verdict/check for the old gated head has already posted success, so auto-merge can proceed on the swapped head once GitHub-side merge conditions are met, bypassing review of the merged content.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: the git-push retry in muse-ci.ts re-verifies HEAD sha after refreshBotToken before re-pushing (explicit HEAD-moved guard), while armAndReport awaits ensureFreshBotToken/refreshBotToken with no finalHead recheck and arm() is invoked with only prNumber/method.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -206,8 +206,8 @@
         }
       ]
     },
-    "synthesisAt": 1797370079629,
-    "signature": "dc63106f0661d8a1120eb90b824e77f3295712b4127c5d5d1348537024bf6aec"
+    "synthesisAt": 1797370687976,
+    "signature": "7f0b843139d2174b590c3e106833c478f7e5d1ee02a4ab3cd378e14f34a58365"
   },
   "panelScore": {
     "score": 4,
@@ -224,13 +224,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0.5,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 3,
+    "openMajors": 1,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -259,16 +259,15 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/findings.ts|security|Later-round auto-address still bypasses the new F-1 severity/kind gate: reconcileRound addresses any open finding with r",
-      "src/ship/muse-ci.ts|security|Cross-head touchedPaths union still contaminates same-round clearing for minor/nit findings, and combined with the later"
+      "src/ship/findings.ts|security|Later-round auto-address remains ungated and is chained with the new credential-healing publication path: any open block",
+      "src/ship/muse-ci.ts|security|The auto-merge arm is PR-scoped (arm takes only prNumber and method, no headSha) and armAndReport awaits credential refr"
     ],
     "incumbentOnly": [
-      "src/ship/findings.ts|security|Same-round severity/kind gate is bypassed by advancing one fix round, and minor findings still clear on union touched-pa",
-      "src/ship/muse-ci.test.ts|correctness|Seeded major finding test contradicts the new severity gate: findings.ts now blocks same-round clearing for major/blocke",
-      "src/ship/muse-ci.ts|correctness|Cross-head contamination remains (now partly exploited via the minor/nit path): muse-ci.ts unions touchedPaths over ever",
-      "src/ship/muse-ci.ts|correctness|Git push retry does not verify the refreshed push actually targets the intended ref state beyond HEAD sha: when headShaN",
-      "src/ship/muse-ci.ts|correctness|ensureFreshBotToken fail-open/no-op case: if botExpiresAt is undefined (now only reachable if bot set without expiresAt ",
-      "src/ship/muse-ci.ts|security|Compound auth phrases on the first line of attacker-echoed gh/git output still force a global token remint and privilege"
+      "docs/review-rubric.md|pattern-consistency|The rubric text added here says a fold with no touched-file evidence clears nothing and describes same-round touched-evi",
+      "src/ship/findings.ts|correctness|The same-round severity gate blocks blocker/major/security findings even with per-head touched evidence and non-reproduc",
+      "src/ship/findings.ts|security|Later-round auto-address clears a blocker/major/security finding on non-reproduction alone, with no head-change, touched",
+      "src/ship/findings.ts|security|The same-round cross-run path clears minor/nit non-security findings on mere touched-path plus non-reproduction, where t",
+      "src/ship/findings.ts|security|laterRound (roundRaised < round) clears any open finding the round does not re-raise, with no severity/kind, touched-pat"
     ]
   },
   "perLens": [
@@ -309,7 +308,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-521-6a2a5c823dc0",
+    "runId": "ci-swcstudiospace/ultrathink-521-c14bf5800b18",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

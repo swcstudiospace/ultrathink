@@ -53,6 +53,8 @@ function fixRun(): { run: Run; calls: string[][] } {
 	let commits = 0;
 	const run: Run = (argv) => {
 		calls.push(argv);
+		if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/"))
+			return { exitCode: 0, stdout: "f.ts\nsrc/c.ts\nsrc/d.ts\nsrc/ship/c.ts\n", stderr: "" };
 		if (argv[0] === "git" && argv[1] === "status")
 			return { exitCode: 0, stdout: " M f.ts\n", stderr: "" };
 		if (argv[0] === "git" && argv[1] === "rev-parse") {
@@ -703,10 +705,11 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 					body: "cache write races on concurrent put",
 					path: "src/c.ts",
 					line: 9,
-					// Minor (not major): same-round clearing is gated to
-					// minor/nit non-security findings (F-1); a stale major
-					// clears only in a later round reviewing the fixed head.
-					severity: "minor",
+					// Major: same-round clearing now applies at every
+					// severity on per-head touched evidence (F-2), so a
+					// seeded major fixed between runs reaches 5 in round 1
+					// with no fixer commit in this run.
+					severity: "major",
 					kind: "correctness",
 					provenance: "incumbent",
 				},
