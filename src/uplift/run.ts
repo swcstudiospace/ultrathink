@@ -79,8 +79,17 @@ export async function runUplift(input: {
 		if (!reply.trim()) return fallbackWith(original, "empty_reply", reply.length, attempts);
 		const checked = checkUpliftXml(reply, original);
 		if (!checked.ok) {
-			// A root opened and never closed is a cut-off reply; everything else is a reply that is not an uplift.
-			const reason = checked.reason === "unclosed_root" ? "truncated_reply" : "unparseable_reply";
+			// A root opened and never closed is a cut-off reply; a closed root short of
+			// direct children (tightened gate, F-7/F-8) surfaces its missing names
+			// instead of collapsing into unparseable_reply; everything else is not an uplift.
+			const reason =
+				checked.reason === "unclosed_root"
+					? "truncated_reply"
+					: checked.reason === "missing_child"
+						? `missing_child:${checked.missing.join(",")}`
+						: checked.reason === "oversize"
+							? "oversize_reply"
+							: "unparseable_reply";
 			return fallbackWith(original, reason, reply.length, attempts);
 		}
 		// F-4: live acceptance is the legacy five-child gate only. The stricter

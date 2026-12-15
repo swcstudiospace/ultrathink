@@ -495,8 +495,11 @@ function removeOriginal(xml: string): string {
 			const e = xml.indexOf("?>", i + 2);
 			i = e === -1 ? xml.length : e + 2;
 		} else if (xml.startsWith("<!", i)) {
+			// F-16: an unterminated declaration is inert as a unit (matching
+			// grammar.ts declarationEnd fail-closed); never rescan its interior
+			// char-by-char, which could tokenise inert ORIGINAL-like text.
 			const e = declarationEndAt(xml, i);
-			i = e === -1 ? i + 1 : e + 1;
+			i = e === -1 ? xml.length : e + 1;
 		} else if (xml[i] === "<") {
 			// A stray `<` in text (not a tag opener) is one char, not a jump to the next
 			// `>`: jumping would skip a following `<ORIGINAL>` opener inside that span.

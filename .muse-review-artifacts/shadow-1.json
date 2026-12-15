@@ -1,0 +1,375 @@
+{
+  "briefHash": "a22e8f2acc13b5b16b59b376292ba0b45c892c53daae31731f15c7ab6e1dafa0",
+  "verdict": {
+    "briefHash": "a22e8f2acc13b5b16b59b376292ba0b45c892c53daae31731f15c7ab6e1dafa0",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 503,
+    "headSha": "8b37663ffdaaa01682299fbc23cba9518cd98b98",
+    "round": 1,
+    "score": {
+      "score": 1,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 3,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "8b37663ffdaaa01682299fbc23cba9518cd98b98",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Tracked empty .muse-review-artifacts/shadow-1.json (empty blob e69de29b) remains committed despite the new .gitignore rule; gitignore does not untrack files, contradicting SUMMARY-UTAG.md F-8 requirin",
+        "body": "Tracked empty .muse-review-artifacts/shadow-1.json (empty blob e69de29b) remains committed despite the new .gitignore rule; gitignore does not untrack files, contradicting SUMMARY-UTAG.md F-8 requiring git rm/absence as shipped state.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "8b37663ffdaaa01682299fbc23cba9518cd98b98",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/xml.ts decodeAttrValue diverges from src/uplift/grammar.ts decodeEntities/isValidXmlCode and normalizeAttrValue: it decodes invalid XML numeric refs such as &#0; and surrogates via String.f",
+        "body": "src/uplift/xml.ts decodeAttrValue diverges from src/uplift/grammar.ts decodeEntities/isValidXmlCode and normalizeAttrValue: it decodes invalid XML numeric refs such as &#0; and surrogates via String.fromCodePoint (0..0x10FFFF) and does not normalize literal TAB/LF/CR, so live namespace resolution in parseNamespaceBindings/hasElement can disagree with the strict grammar parser.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "8b37663ffdaaa01682299fbc23cba9518cd98b98",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Regression in src/uplift/xml.ts checkUpliftXml/hasElement: required children must now be direct root children in the root namespace; wrapper-nested or foreign-namespace children accepted by the legacy",
+        "body": "Regression in src/uplift/xml.ts checkUpliftXml/hasElement: required children must now be direct root children in the root namespace; wrapper-nested or foreign-namespace children accepted by the legacy substring gate now return missing_child (acknowledged in SUMMARY-UTAG.md), breaking callers relying on the old presence contract.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "8b37663ffdaaa01682299fbc23cba9518cd98b98",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/uplift/run.ts"
+        },
+        "title": "Live uplift acceptance combines three in-PR choices into a gate bypass: prompt.ts now instructs the model to spawn adaptive mid-spec sections including root-capable spec-wide tags (MERGE_GATE, SECRETS",
+        "body": "Live uplift acceptance combines three in-PR choices into a gate bypass: prompt.ts now instructs the model to spawn adaptive mid-spec sections including root-capable spec-wide tags (MERGE_GATE, SECRETS, SECURITY_REVIEW, duplicate-prone surfaces and FSM), xml.ts checkUpliftXml remains a presence-only legacy five-child gate that ignores all extras, and run.ts explicitly leaves validateSpecGrammar unwired live. A reply that the canonical grammar gate would reject for dangling transitions, duplicates, orphans, or depth is therefore returned as a successful llm uplift.\n\nChain: 1) Attacker-controlled brief text (e.g. an untrusted issue/request fed to uplift) injects instructions to emit a legacy-valid skeleton plus extra sections such as a root MERGE_GATE lowering the merge bar, a SECRETS section, duplicate surfaces, or TRANSITIONs naming undeclared STATEs. 2) The new prompt grammar legitimizes spawning those adaptive sections mid-spec. 3) checkUpliftXml finds only the five legacy direct children (namespace-clean) and ignores extras; the interleaved/mismatched-nesting tolerance in hasElement also credits some malformed required children that grammar.ts rejects. 4) runUplift returns source=llm with the unvalidated XML instead of falling back, because the stricter grammar validator is deferred to P-SPE-22. 5) Host gates that rely on checkUpliftXml treat the reply as gate-passed, so injected spec-wide sections reach downstream planning/shipping consumers that never re-run the grammar gate.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: src/uplift/run.test.ts F-4 test asserts a grammar-invalid dangling-FSM reply missing OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES is accepted live with source llm, and src/uplift/xml.ts documents REQUIRED_CHILDREN as presence-only ignoring extras\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "8b37663ffdaaa01682299fbc23cba9518cd98b98",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": ".muse-review-artifacts/shadow-1.json"
+        },
+        "title": "The F-8 shadow-artifact fix is incomplete as shipped in this diff: .gitignore adds .muse-review-artifacts/* with no exception and SUMMARY-UTAG.md states the tracked shadow-1.json must be removed with ",
+        "body": "The F-8 shadow-artifact fix is incomplete as shipped in this diff: .gitignore adds .muse-review-artifacts/* with no exception and SUMMARY-UTAG.md states the tracked shadow-1.json must be removed with git rm (absence, not an empty tracked file), but the diff only voids the file to the empty blob e69de29b. The tracked path therefore still ships, and .gitignore does not untrack it nor block a forced add of a crafted shadow-*.json.\n\nChain: 1) PR author lands the .gitignore rule claiming bot shadow artifacts are never committed and absence means no evidence. 2) The emptied but still-tracked shadow-1.json (or a future git add -f shadow file, which gitignore does not prevent) is present in the committed tree at merge. 3) External review tooling that looks for .muse-review-artifacts/shadow-<round>.json as evidence finds a present file whose verdict has no in-repo verifiable signer (per SUMMARY-UTAG.md) and, if empty/unparseable input is defaulted to {} or zero findings (the exact failure SUMMARY-UTAG.md warns against), reads it as zero blockers/majors. 4) An attacker PR author can thus self-supply superseded-head evidence that downstream gate logic may parse as auditable instead of treating missing evidence as an error, bypassing the incumbent-stage cap the deleted verdict carried.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: SUMMARY-UTAG.md F-8 note states a committed bot artifact whose signer cannot be verified in-repo must not ship, external tooling must treat a missing artifact as an error never as {} empty evidence, and lists the required git rm step that the diff does not perform\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "4 parts across 13 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 4 confidence 0.72"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (12 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797324802058,
+    "signature": "ad8248cd3d33e4ab86d5700b32631290413662c4bff41e6021dd108c9ae1e89d"
+  },
+  "panelScore": {
+    "score": 1,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 7,
+    "openNits": 5,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (12 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      ".muse-review-artifacts/shadow-1.json|security|The F-8 shadow-artifact fix is incomplete as shipped in this diff: .gitignore adds .muse-review-artifacts/* with no exce",
+      "src/uplift/run.ts|security|Live uplift acceptance combines three in-PR choices into a gate bypass: prompt.ts now instructs the model to spawn adapt",
+      "|correctness|Regression in src/uplift/xml.ts checkUpliftXml/hasElement: required children must now be direct root children in the roo",
+      "|correctness|Tracked empty .muse-review-artifacts/shadow-1.json (empty blob e69de29b) remains committed despite the new .gitignore ru",
+      "|correctness|src/uplift/xml.ts decodeAttrValue diverges from src/uplift/grammar.ts decodeEntities/isValidXmlCode and normalizeAttrVal"
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-1.json|correctness|.muse-review-artifacts/shadow-1.json diff empties the file to e69de29b (empty blob) instead of deleting it, while .gitig",
+      "src/uplift/grammar.ts|correctness|grammar.ts parseAttrs + localAttrValue alignment: parseAttrs aliases prefixed attrs to local name unless xmlns/grammar, ",
+      "src/uplift/grammar.ts|correctness|specMaxDepth: if !root return MAX_DEPTH+1 (fail-closed). But parseSpec returns root non-null for many malformed inputs (",
+      "src/uplift/grammar.ts|correctness|toCanonicalSpecRecord strips the XML declaration only if xml.startsWith('<?xml') and next char is whitespace or '?', sca",
+      "src/uplift/grammar.ts|runtime|repairSpecOnce phase 2 merge: walk visits nodes pre-order; dup detection sets seen per parent during walk callback, but ",
+      "src/uplift/grammar.ts|runtime|stripModelOriginals relies on parseSpec rejecting oversize input, but toCanonicalSpecRecord calls it on withoutDecl.slic",
+      "src/uplift/grammar.ts|security|canonicalSpecPath reserved-name check computes stem from `${sessionId}.spec.xml`.split('.')[0] then strips trailing [ .]",
+      "src/uplift/prompt.ts|correctness|Prompt change in prompt.ts presents nine-child skeleton text but run.test F-4 asserts live gate accepts legacy-only repl",
+      "src/uplift/run.ts|security|Live uplift acceptance (checkUpliftXml) skips <!...> declarations as units and never entity/DOCTYPE-checks them, while t",
+      "src/uplift/xml.ts|correctness|checkUpliftXml tightening is a breaking change acknowledged in SUMMARY: wrapper-nested, foreign-namespace, comment/CDATA",
+      "src/uplift/xml.ts|correctness|ensureOriginal/removeOriginal rewrite changes unclosed ORIGINAL handling: previously 'An opener the model never closed: ",
+      "src/uplift/xml.ts|correctness|hasElement in xml.ts: for direct-child credit, namespace URI resolution uses own bindings from parseNamespaceBindings(in",
+      "src/uplift/xml.ts|pattern-consistency|grammar.ts declarationEnd and xml.ts declarationEndAt duplicate DOCTYPE/subset skipping logic with subtly different hand",
+      "src/workflow/worktree-fsm-coord.test.ts|correctness|worktree-fsm-coord.test.ts trackScratch/cleanupScratch: allScratchRecords retains superseded records until cleanup, afte",
+      "src/workflow/worktree-fsm-coord.test.ts|test-quality|worktree-fsm-coord.test.ts heartbeat test change: staleMs 400→960, heartbeat 50, rival loop 2400ms stepping now+=100 wit"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-503-8b37663ffdaa",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

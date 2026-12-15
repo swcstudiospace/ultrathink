@@ -546,6 +546,10 @@ function localAttrValue(node: SpecNode, local: string): string | undefined {
 		if (uri === undefined) continue;
 		if (uri === (node.namespaceURI ?? "")) return node.attrs[k];
 	}
+	// F-10: hand-built nodes (no parseAttrs record) whose local key coexists
+	// with an unresolvable prefixed candidate still resolve to that local
+	// key, matching a parsed node where the local key is genuine.
+	if (!genuine && local in node.attrs) return node.attrs[local];
 	return undefined;
 }
 
@@ -1125,7 +1129,9 @@ export function parseSpec(xml: string): ParseOutcome {
 		cursor += m[0]!.length;
 		// F-57: a real XML consumer rejects multi-colon/empty-part qualified names and
 		// any attribute or self-closing slash on a close tag.
-		if (!isValidQName(name)) {
+		// F-4: guard pathOf formatting on the live failure count - the cap
+		// bounds retention, this also bounds formatting work per bad tag.
+		if (!isValidQName(name) && failures.length < MAX_GRAMMAR_FAILURES) {
 			failures.push(
 				failure(
 					"parse",
@@ -1136,7 +1142,11 @@ export function parseSpec(xml: string): ParseOutcome {
 				),
 			);
 		}
-		if (slash === "/" && (!/^[ \t\r\n]*$/.test(rawAttrs ?? "") || selfClose === "/")) {
+		if (
+			slash === "/" &&
+			(!/^[ \t\r\n]*$/.test(rawAttrs ?? "") || selfClose === "/") &&
+			failures.length < MAX_GRAMMAR_FAILURES
+		) {
 			failures.push(
 				failure(
 					"parse",
@@ -1317,8 +1327,14 @@ export function parseSpec(xml: string): ParseOutcome {
 				/([A-Za-z_][\w:.-]*)[ \t\r\n]*=[ \t\r\n]*(?:"[^"<]*"|'[^'<]*')/g,
 			)) {
 				const attrName = am[1]!;
-				const attrPath = pathOf(parent) === "/" ? `/${name}` : `${pathOf(parent)}/${name}`;
-				if (!isValidQName(attrName)) {
+				// F-4: no pathOf formatting once the failure cap is reached.
+				const attrPath =
+					failures.length < MAX_GRAMMAR_FAILURES
+						? pathOf(parent) === "/"
+							? `/${name}`
+							: `${pathOf(parent)}/${name}`
+						: `/${name}`;
+				if (!isValidQName(attrName) && failures.length < MAX_GRAMMAR_FAILURES) {
 					failures.push(
 						failure(
 							"parse",
@@ -1342,7 +1358,7 @@ export function parseSpec(xml: string): ParseOutcome {
 								? nsUriOf(`xmlns:${attrPrefix}`)
 								: "";
 				const expanded = `${attrUri}\u0000${attrLocal}`;
-				if (seenAttrs.has(expanded)) {
+				if (seenAttrs.has(expanded) && failures.length < MAX_GRAMMAR_FAILURES) {
 					failures.push(
 						failure(
 							"parse",
@@ -1404,7 +1420,7 @@ export function parseSpec(xml: string): ParseOutcome {
 				let bound = `xmlns:${prefix}` in node.attrs;
 				for (let anc = parent; anc && !bound; anc = anc.parent)
 					bound = `xmlns:${prefix}` in anc.attrs;
-				if (!bound)
+				if (!bound && failures.length < MAX_GRAMMAR_FAILURES)
 					failures.push(
 						failure(
 							"parse",
@@ -2170,7 +2186,8 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// re-scanning; a still-failing result is reported honestly instead.
 	const repairBudget = input.length > 100_000 ? 10 : 100;
 	let repairParses = 0;
-	for (let iter = 0; iter < repairBudget && repairParses < repairBudget; iter++) {
+	// F-11: per-phase budgets - a shared counter let phase 1 starve phases 2-3.
+	for (let iter = 0; iter < repairBudget; iter++) {
 		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
@@ -2219,7 +2236,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// 2. Merge exact duplicate sibling sections into the first, in document order (F-5).
 	// Both spans come from ONE parse and splice in descending-offset order - no re-parse
 	// first/second-match hunting by parent.start, which could hit the wrong element.
-	for (let iter = 0; iter < repairBudget && repairParses < repairBudget; iter++) {
+	for (let iter = 0; iter < repairBudget; iter++) {
 		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
@@ -2272,7 +2289,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// groupings (decision/risk, e.g. HOSTING_DECISION) are never laundered into a
 	// surface by repair; they stay orphan failures for a human/model to place.
 	const RENESTABLE_TYPES = new Set(["surface", "fsm", "workflow", "constraint", "data-flow"]);
-	for (let iter = 0; iter < repairBudget && repairParses < repairBudget; iter++) {
+	for (let iter = 0; iter < repairBudget; iter++) {
 		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;

@@ -84,9 +84,8 @@ Shape hint - adaptive, not the only schema. Replace NAMED_SURFACE with real doma
     <GRACEFUL_DEGRADATION>...</GRACEFUL_DEGRADATION>
   </NAMED_SURFACE>
   <ACCEPTANCE_CRITERIA>...</ACCEPTANCE_CRITERIA>
-  <OUT_OF_SCOPE>...</OUT_OF_SCOPE>
-  <ASSUMPTIONS>...</ASSUMPTIONS>
-  <AMBIGUITIES>...</AMBIGUITIES>
 </BUILD_PROMPT>
+
+OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES are omitted from this live shape hint on purpose (F-13): they are not live-required, so add them only when genuinely relevant with substantive content - never as empty stubs; the nine-child form applies only to canonical spec records, not to live replies.
 
 Density bar: operational nested spec a senior would hand a teammate. Not a 10-field template. Not motivational filler.`;

@@ -58,6 +58,14 @@ function cleanupScratch(): void {
 	for (const record of [...allScratchRecords]) {
 		if (record.cleaned) continue;
 		const { dir } = record;
+		// F-14: a superseded record must never remove a dir a newer record
+		// owns at the same path; only the live owner removes it.
+		const liveOwner = liveScratchDirs.get(dir);
+		if (liveOwner && liveOwner !== record) {
+			record.cleaned = true;
+			allScratchRecords.delete(record);
+			continue;
+		}
 		try {
 			rmSync(dir, { recursive: true, force: true });
 		} catch (e) {
@@ -528,7 +536,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 				base,
 			);
 			const attempts: string[] = [];
-			// 2_400ms of rival pressure while the owner is busy (>5x staleMs total hold).
+			// 2_400ms of rival pressure while the owner is busy (2.5x staleMs total hold).
 			for (let elapsed = 0; elapsed < 2_400; elapsed += 100) {
 				now += 100;
 				await sleep(100);
