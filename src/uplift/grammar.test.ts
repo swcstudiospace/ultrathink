@@ -280,9 +280,9 @@ describe("validator mechanics", () => {
 		expect(codes).toContain("grammar_extension_proposed");
 	});
 
-	test("F-4: specMaxDepth for unparseable input stays within 0..4", () => {
-		// Unclosed deep nesting: tolerant tree is depth 7, but input is malformed.
-		expect(specMaxDepth("<BUILD_PROMPT><A><B><C><D><E><F>")).toBe(4);
+	test("F-5: specMaxDepth for unparseable input returns its true tolerant depth", () => {
+		// Unclosed deep nesting: tolerant tree is depth 7, so a <=4 gate fails it.
+		expect(specMaxDepth("<BUILD_PROMPT><A><B><C><D><E><F>")).toBe(7);
 		// Shallow unparseable input keeps its (in-range) depth.
 		expect(specMaxDepth("<BUILD_PROMPT><A>")).toBe(2);
 		expect(specMaxDepth("no xml")).toBe(0);
@@ -1411,6 +1411,13 @@ describe("review findings F-4..F-9 (round-10 regressions)", () => {
 		expect(parseSpec(`<?xml version="1.0"?>${canonical("BUILD_PROMPT", CORE)}`).failures).toEqual(
 			[],
 		);
+		// Trailing non-XML whitespace (NBSP, form feed) is not declaration S.
+		for (const bad of [" ", "\f"])
+			expect(
+				parseSpec(`<?xml version="1.0"${bad}?>${canonical("BUILD_PROMPT", CORE)}`).failures.map(
+					(f) => f.code,
+				),
+			).toContain("malformed");
 		expect(
 			parseSpec(` <?xml version="1.0"?>${canonical("BUILD_PROMPT", CORE)}`).failures.map(
 				(f) => f.code,
@@ -1430,6 +1437,16 @@ describe("review findings F-4..F-9 (round-10 regressions)", () => {
 });
 
 describe("review findings F-2/F-3 (round-11 regressions)", () => {
+	test("F-7: identical TRANSITION split between root and root TRANSITIONS is a duplicate", () => {
+		const xml = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<STATES><STATE name="A"/></STATES><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS>`,
+		);
+		expect(
+			validateSpecGrammar(xml).failures.filter((f) => f.code === "fsm_duplicate_transition"),
+		).toHaveLength(1);
+	});
+
 	test("F-2: surface with no STATES never unions root-direct STATES", () => {
 		const xml = canonical(
 			"BUILD_PROMPT",

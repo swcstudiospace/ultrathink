@@ -291,7 +291,7 @@ function isValidXmlDeclaration(content: string): boolean {
 	const order = ["version", "encoding", "standalone"];
 	let idx = 0;
 	const seen = new Set<string>();
-	while (rest.trim() !== "") {
+	while (rest.replace(/^[ \t\r\n]+/, "") !== "") {
 		const m = rest.match(/^[ \t\r\n]+([A-Za-z]+)[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')/);
 		if (!m) return false;
 		const name = m[1]!;
@@ -1929,6 +1929,11 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 			{
 				let top: SpecNode = t.parent === root ? root : t;
 				while (top.parent && top.parent !== root) top = top.parent;
+				// declaredFor resolves a direct child of a root-level
+				// TRANSITIONS/STATES container against rootDeclaredByUri, so
+				// key it by root like a root-direct TRANSITION.
+				if ((top.name === "TRANSITIONS" || top.name === "STATES") && t.parent === top)
+					top = root;
 				let seen = seenTransitions.get(top);
 				if (!seen) {
 					seen = new Set();
@@ -2599,12 +2604,9 @@ export function specMaxDepth(xml: string): number {
 		if (isDepthExempt(n)) return;
 		if (n.depth > max) max = n.depth;
 	});
-	// F-4: unparseable input has no valid depth; clamp the tolerant tree's
-	// depth to the 0..MAX_DEPTH range. Well-formed deep records keep their
-	// true depth (> MAX_DEPTH) for the validator's depth_exceeded diagnostic.
-	// F-6: a parser-truncated record (depth_exceeded at MAX_PARSE_DEPTH) keeps
-	// its true lower-bound depth, so callers gating on specMaxDepth still fail
-	// it instead of seeing the clamped cap.
-	const truncated = failures.some((f) => f.check === "parse" && f.code === "depth_exceeded");
-	return failures.length > 0 && !truncated ? Math.min(max, MAX_DEPTH) : max;
+	// Return the tolerant tree's true depth even for parse-failed input, so a
+	// malformed deep record fails a specMaxDepth <= MAX_DEPTH gate just like a
+	// parser-truncated one, instead of being clamped open at the cap.
+	void failures;
+	return max;
 }

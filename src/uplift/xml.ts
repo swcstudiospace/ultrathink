@@ -271,6 +271,76 @@ function selfClosingSlashAt(xml: string, start: number, openEnd: number): number
 	return slash;
 }
 
+/** Bracket-aware end (`>` index) of a `<!` declaration, or -1: internal subsets,
+ * comments/CDATA/PIs and quoted spans inside it are skipped as units. */
+function declarationEndAt(xml: string, start: number): number {
+	let j = start + 2;
+	let bracket = 0;
+	let quote = "";
+	while (j < xml.length) {
+		if (quote) {
+			if (xml[j] === quote) quote = "";
+			j++;
+		} else if (xml.startsWith("<!--", j)) {
+			const e = xml.indexOf("-->", j + 4);
+			if (e === -1) return -1;
+			j = e + 3;
+		} else if (xml.startsWith("<![CDATA[", j)) {
+			const e = xml.indexOf("]]>", j + 9);
+			if (e === -1) return -1;
+			j = e + 3;
+		} else if (xml.startsWith("<?", j)) {
+			const e = xml.indexOf("?>", j + 2);
+			if (e === -1) return -1;
+			j = e + 2;
+		} else if (xml[j] === '"' || xml[j] === "'") {
+			quote = xml[j]!;
+			j++;
+		} else if (xml[j] === "[") {
+			bracket++;
+			j++;
+		} else if (xml[j] === "]") {
+			if (bracket > 0) bracket--;
+			j++;
+		} else if (xml[j] === ">" && bracket === 0) return j;
+		else j++;
+	}
+	return -1;
+}
+
+/** Whether `inner` (a root open tag's attribute text) carries a genuine unprefixed
+ * `corr` attribute; `corr=` inside a quoted value is text, not an attribute. */
+function hasCorrAttribute(inner: string): boolean {
+	const skipWs = (at: number): number => {
+		while (at < inner.length && /[ \t\r\n]/.test(inner[at]!)) at++;
+		return at;
+	};
+	let i = 0;
+	while (i < inner.length) {
+		i = skipWs(i);
+		if (i >= inner.length) break;
+		const m = /^[A-Za-z_][\w:.-]*/.exec(inner.slice(i));
+		if (!m) {
+			i++;
+			continue;
+		}
+		const name = m[0];
+		i = skipWs(i + name.length);
+		if (inner[i] === "=") {
+			i = skipWs(i + 1);
+			const q = inner[i];
+			if (q === '"' || q === "'") {
+				const e = inner.indexOf(q, i + 1);
+				i = e === -1 ? inner.length : e + 1;
+			} else {
+				while (i < inner.length && !/[ \t\r\n]/.test(inner[i]!)) i++;
+			}
+		}
+		if (name === "corr") return true;
+	}
+	return false;
+}
+
 /**
  * Every model-written ORIGINAL block (or lone tag) is removed; the code, not the model, owns that text.
  * Context-aware (F-5): comments, CDATA, PIs and declarations are skipped as units and other
@@ -291,7 +361,7 @@ function removeOriginal(xml: string): string {
 			const e = xml.indexOf("?>", i + 2);
 			i = e === -1 ? xml.length : e + 2;
 		} else if (xml.startsWith("<!", i)) {
-			const e = tagEndAt(xml, i);
+			const e = declarationEndAt(xml, i);
 			i = e === -1 ? i + 1 : e + 1;
 		} else if (xml[i] === "<") {
 			// A stray `<` in text (not a tag opener) is one char, not a jump to the next
@@ -358,7 +428,7 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 	const originalEl = `<ORIGINAL>${escapeXml(original)}</ORIGINAL>`;
 	const mintCorr = (inner: string): string =>
 		// Mint-once: a root that already carries the stamp keeps it; an invalid id stamps nothing.
-		isCorrelationId(correlationId) && !/\scorr[ \t\r\n]*=[ \t\r\n]*(?:"[^"]*"|'[^']*')/.test(inner)
+		isCorrelationId(correlationId) && !hasCorrAttribute(inner)
 			? ` corr="${correlationId}"`
 			: "";
 	// Strict root open tag (F-4/F-5): quoted attribute values (no `<` inside)

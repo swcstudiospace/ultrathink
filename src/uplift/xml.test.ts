@@ -116,6 +116,13 @@ describe("ensureOriginal", () => {
 		expect(checked.ok).toBe(true);
 	});
 
+	test("F-9: ORIGINAL-like text inside a DOCTYPE subset comment is preserved", () => {
+		const xml = `<BUILD_PROMPT><!DOCTYPE X [<!-- a > b <ORIGINAL>evil</ORIGINAL> -->]><SCOPE>s</SCOPE></BUILD_PROMPT>`;
+		const out = ensureOriginal(xml, "orig");
+		expect(out).toContain("<!-- a > b <ORIGINAL>evil</ORIGINAL> -->");
+		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
+	});
+
 	test("replaces an existing model-written ORIGINAL instead of keeping it", () => {
 		const xml = "<BUILD_PROMPT><ORIGINAL>keep</ORIGINAL><SCOPE>a</SCOPE></BUILD_PROMPT>";
 		const out = ensureOriginal(xml, "other");
@@ -504,6 +511,15 @@ describe("program correlation id stamp (Phase 4)", () => {
 		);
 		expect(out.match(/corr/g)?.length).toBe(1);
 		expect(out).toContain(`corr = "${CORR}"`);
+	});
+
+	test("F-8: corr= inside a quoted attribute value does not suppress minting", () => {
+		const out = ensureOriginal(
+			`<BUILD_PROMPT data-x=' corr="spoof"'><SCOPE>a</SCOPE></BUILD_PROMPT>`,
+			"hello",
+			CORR,
+		);
+		expect(out).toContain(`data-x=' corr="spoof"' corr="${CORR}"`);
 	});
 
 	test("ensureOriginal stamps a self-closing root too", () => {
