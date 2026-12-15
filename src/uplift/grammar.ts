@@ -422,16 +422,21 @@ function isValidXmlCode(code: number): boolean {
  * Uppercase `&#X..;` is likewise left unexpanded (F-4): XML allows only lowercase
  * `&#x`, so the tolerant tree must agree with the fail-closed entity scan. */
 function decodeEntities(value: string): string {
-	return value.replace(/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g, (entity, body: string) => {
-		if (body === "amp") return "&";
-		if (body === "lt") return "<";
-		if (body === "gt") return ">";
-		if (body === "quot") return '"';
-		if (body === "apos") return "'";
-		const code =
-			body[1] === "x" ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10);
-		return Number.isFinite(code) && isValidXmlCode(code) ? String.fromCodePoint(code) : entity;
-	});
+	return value.replace(
+		/&(#x[0-9A-Fa-f]+|#X[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g,
+		(entity, body: string) => {
+			if (body === "amp") return "&";
+			if (body === "lt") return "<";
+			if (body === "gt") return ">";
+			if (body === "quot") return '"';
+			if (body === "apos") return "'";
+			const code =
+				body[1] === "x" || body[1] === "X"
+					? Number.parseInt(body.slice(2), 16)
+					: Number.parseInt(body.slice(1), 10);
+			return Number.isFinite(code) && isValidXmlCode(code) ? String.fromCodePoint(code) : entity;
+		},
+	);
 }
 
 /**
