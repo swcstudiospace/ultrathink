@@ -61,6 +61,7 @@ import {
 	deleteIndexedFile,
 	indexOneFile,
 	insertIndexedFile,
+	isWalkIndexablePath,
 	KB_BUILDER_VERSION,
 	migrateIndexDb,
 	normalizeLineEndings,
@@ -2990,6 +2991,25 @@ export async function applyGeneration(
 			// since the opening assert: re-verify HEAD and cleanliness now,
 			// before anything is written under opts.headSha.
 			assertCheckoutAtHead(root, opts.headSha);
+
+			// F-17: coverage against the HEAD pin after the final assert.
+			// A changed/expanded path that is indexable and present in the
+			// HEAD pin but was never walked/read (wasRead === false) must
+			// fail closed, not be treated as deleted: it may have been
+			// deleted after the opening assert but before/during the shared
+			// walk and restored before this assert. Legitimately un-walked
+			// entries stay exempt: paths deleted in the range or under a
+			// deinitialized submodule are absent from the pin, walk-excluded
+			// paths are not indexable, and gitlink paths / dangling symlinks
+			// have no HEAD blob text.
+			for (const item of prepared) {
+				if (item.wasRead || !headPin.paths.has(item.entry.path)) continue;
+				if (!isWalkIndexablePath(item.entry.path)) continue;
+				if (headPin.text(item.entry.path) !== null)
+					throw new GenerationError(
+						`file ${item.entry.path} is in the HEAD pin at ${opts.headSha} but was not walked/read during apply; refusing to treat it as deleted`,
+					);
+			}
 
 			const applyTx = db.transaction(() => {
 				lock.assertHeld();

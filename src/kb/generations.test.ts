@@ -1653,6 +1653,23 @@ PRAGMA user_version = 1;
 		expect(existsSync(dbPath)).toBe(false);
 	});
 
+	test("F-18: pinned build fails closed when an indexable pinned path was not walked", async () => {
+		const { buildUnifiedIndex } = await import("./code-index.ts");
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dbPath = join(kbDir(), "index.db");
+		await expect(
+			buildUnifiedIndex({
+				repoRoot: root,
+				dbPath,
+				embed: fakeEmbed(),
+				pinnedHeadPaths: new Set(["src/app.ts", "src/ghost.ts"]),
+				pinnedHeadText: (p) => (p === "src/ghost.ts" ? "export const ghost = 1;\n" : APP_V1),
+				now: () => NOW,
+			}),
+		).rejects.toThrow(/was not walked\/read/);
+		expect(existsSync(dbPath)).toBe(false);
+	});
+
 	test("F-17: errorLine keeps SHAs under AUTH_ENABLED=1 and scrubs longest secret first", async () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });
 		const dir = kbDir();

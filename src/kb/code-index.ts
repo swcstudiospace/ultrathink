@@ -106,6 +106,23 @@ const DEFAULT_BUDGETS: BuildBudgets = {
 /** Default per-file byte cap, shared with the incremental generation updater so both paths refuse the same oversize files. */
 export const DEFAULT_MAX_FILE_BYTES = DEFAULT_BUDGETS.maxFileBytes;
 
+/**
+ * Lexical walk-exclusion test for a repo-relative posix path, mirroring
+ * `walkRepoSource`/`readContainedRepoFile`: excluded directory segments
+ * (all but the file name), the root-level `kb/` tree, lockfiles, and binary
+ * extensions are not indexable; everything else is.
+ */
+export function isWalkIndexablePath(relPath: string): boolean {
+	const segs = relPath.split("/");
+	if (segs.length === 0 || segs.some((s) => s === "")) return false;
+	if (segs.slice(0, -1).some((s) => EXCLUDED_DIRS.has(s))) return false;
+	if (segs[0] === "kb" && segs.length > 1) return false;
+	const base = segs[segs.length - 1] as string;
+	if (LOCKFILES.has(base)) return false;
+	const dot = base.lastIndexOf(".");
+	return !(dot >= 0 && BINARY_EXTS.has(base.slice(dot).toLowerCase()));
+}
+
 /** CRLF/CR -> LF: worktree bytes (eol=crlf/autocrlf checkout) vs raw blob text differ only by line endings on a clean tree. */
 export function normalizeLineEndings(text: string): string {
 	return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -1542,6 +1559,45 @@ export async function buildUnifiedIndex(
 					? allLocalWalked.filter((file) => pinnedHeadPaths.has(file.path))
 					: allLocalWalked;
 			const localPaths = new Set(localWalked.map((file) => file.path));
+			// F-18: a HEAD-pinned build must fail closed when an indexable
+			// pinned path was never walked/read (e.g. deleted after the
+			// caller's clean-checkout assert and restored during embeds):
+			// the read/pin loops below only see walked files, so a missing
+			// path would otherwise be silently absent from chunks and the
+			// kb_files inventory under a valid 40-hex buildSha. Exempt
+			// paths the walk legitimately never reports: alias paths whose
+			// canonical target was walked (or is itself walk-excluded,
+			// e.g. a symlink to a binary), gitlink paths and dangling
+			// symlinks (no HEAD blob text), and walk-excluded paths.
+			if (pinnedHeadPaths !== undefined && deps.pinnedHeadText !== undefined) {
+				let rootReal = repoRoot;
+				try {
+					rootReal = realpathSync(repoRoot);
+				} catch {
+					// Unresolvable root: the canonical excuse below just misses.
+				}
+				for (const path of pinnedHeadPaths) {
+					if (localPaths.has(path) || !isWalkIndexablePath(path)) continue;
+					let canonicalCovered = false;
+					try {
+						const canonicalRel = relative(
+							rootReal,
+							realpathSync(join(rootReal, ...path.split("/"))),
+						)
+							.split(sep)
+							.join("/");
+						canonicalCovered =
+							localPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel);
+					} catch {
+						// Missing/dangling at coverage time: not covered.
+					}
+					if (canonicalCovered) continue;
+					if (deps.pinnedHeadText(path) !== null)
+						throw new Error(
+							`file ${path} is in the HEAD pin but was not walked/read for indexing; refusing to silently omit it under the build head`,
+						);
+				}
+			}
 			const remoteByPath = new Map(
 				(deps.remoteDocs ?? [])
 					.filter((doc) => !localPaths.has(doc.path))
