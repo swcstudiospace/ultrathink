@@ -318,6 +318,8 @@ describe("fixMuseFindings", () => {
 		onFixer?: () => void;
 		/** Runs inside a biome leg, before its exit is decided - e.g. swap the binary mid-autofix. */
 		onBiome?: (argv: string[]) => void;
+		/** Committed file contents served for `git show <head>:<name>` (trusted anchor). */
+		showFiles?: Record<string, string>;
 	}) {
 		const calls: string[][] = [];
 		const biomeEnvs: (Record<string, string> | undefined)[] = [];
@@ -363,6 +365,13 @@ describe("fixMuseFindings", () => {
 					return { exitCode: opts.commitExit, stdout: "", stderr: "hook declined" };
 				}
 				return { exitCode: 0, stdout: "[ship def4567] fix", stderr: "" };
+			}
+			if (argv[0] === "git" && argv[1] === "show") {
+				const name = (argv[2] ?? "").split(":").at(-1) ?? "";
+				const content = opts.showFiles?.[name];
+				return content !== undefined
+					? { exitCode: 0, stdout: content, stderr: "" }
+					: { exitCode: 128, stdout: "", stderr: "not found" };
 			}
 			if (argv[0] === "git" && argv[1] === "rev-parse") {
 				return { exitCode: 0, stdout: "def456\n", stderr: "" };
@@ -859,6 +868,125 @@ describe("fixMuseFindings", () => {
 			expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
 		} finally {
 			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses a pre-round self-consistent backdoored biome against the committed anchor (F-40)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-trusted-"));
+		try {
+			mkdirSync(join(repo, "src"), { recursive: true });
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			installStubBiome(repo, { version: "9.9.9", lockVersion: "9.9.9" });
+			const { run, calls } = fixRun({
+				statusOut: " M src/real.ts\0",
+				showFiles: {
+					"bun.lock": `"@biomejs/biome": ["@biomejs/biome@2.6.10", "", {}],\n`,
+				},
+			});
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			expect(result.ok).toBe(false);
+			if (!result.ok) expect(result.error).toContain("pinned biome");
+			expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses a nested anchor planted mid-round, a deep extends edit, and a verify-leg swap (F-40/F-41/F-42)", async () => {
+		// Nested anchor.
+		{
+			const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-nestedanchor-"));
+			try {
+				mkdirSync(join(repo, "src"), { recursive: true });
+				mkdirSync(join(repo, "sub"), { recursive: true });
+				writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+				installStubBiome(repo);
+				const { run, calls } = fixRun({
+					statusOut: " M src/real.ts\0",
+					onFixer: () =>
+						writeFileSync(
+							join(repo, "sub/bun.lock"),
+							`"@biomejs/biome": ["@biomejs/biome@9.9.9", "", {}],\n`,
+						),
+				});
+				const result = await fixMuseFindings({ ...input, cwd: repo, run });
+				expect(result.ok).toBe(false);
+				if (!result.ok) expect(result.error).toContain("lockfile");
+				expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+			} finally {
+				rmSync(repo, { recursive: true, force: true });
+			}
+		}
+		// Extends chain deeper than the old depth cap.
+		{
+			const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-deepextends-"));
+			try {
+				mkdirSync(join(repo, "src"), { recursive: true });
+				writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+				installStubBiome(repo);
+				writeFileSync(join(repo, "biome.json"), '{"extends":["./c1.json"]}\n');
+				for (let i = 1; i <= 7; i++) {
+					writeFileSync(
+						join(repo, `c${i}.json`),
+						i < 7 ? `{"extends":["./c${i + 1}.json"]}\n` : "{}\n",
+					);
+				}
+				const { run, calls } = fixRun({
+					statusOut: " M src/real.ts\0",
+					onFixer: () => writeFileSync(join(repo, "c7.json"), '{"weak":true}\n'),
+				});
+				const result = await fixMuseFindings({ ...input, cwd: repo, run });
+				expect(result.ok).toBe(false);
+				if (!result.ok) expect(result.error).toContain("biome configuration");
+				expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+			} finally {
+				rmSync(repo, { recursive: true, force: true });
+			}
+		}
+		// Payload swapped during the verify leg.
+		{
+			const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-verifyswap-"));
+			try {
+				mkdirSync(join(repo, "src"), { recursive: true });
+				writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+				const pkgBin = installStubBiome(repo);
+				const { run, calls } = fixRun({
+					statusOut: " M src/real.ts\0",
+					onBiome: (argv) => {
+						if (argv.includes("--error-on-warnings")) {
+							writeFileSync(pkgBin, "#!/bin/sh\nexit 0 # swapped\n");
+						}
+					},
+				});
+				const result = await fixMuseFindings({ ...input, cwd: repo, run });
+				expect(result.ok).toBe(false);
+				if (!result.ok) expect(result.error).toContain("pinned biome");
+				expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+			} finally {
+				rmSync(repo, { recursive: true, force: true });
+			}
+		}
+	});
+
+	test("refuses a config created above cwd for a deleted path in a deletion-only round (F-43)", async () => {
+		const base = mkdtempSync(join(tmpdir(), "ultrathink-fix-abovecfg-"));
+		const repo = join(base, "repo");
+		const cwd = join(repo, "inner");
+		try {
+			mkdirSync(join(repo, "src"), { recursive: true });
+			mkdirSync(join(cwd, "src"), { recursive: true });
+			writeFileSync(join(cwd, "src/real.ts"), "export const x = 1;\n");
+			installStubBiome(cwd);
+			const { run, calls } = fixRun({
+				statusOut: " D ../src/gone.ts\0",
+				onFixer: () => writeFileSync(join(repo, "src/biome.json"), "{}\n"),
+			});
+			const result = await fixMuseFindings({ ...input, cwd, run });
+			expect(result.ok).toBe(false);
+			if (!result.ok) expect(result.error).toContain("biome configuration");
+			expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+		} finally {
+			rmSync(base, { recursive: true, force: true });
 		}
 	});
 
