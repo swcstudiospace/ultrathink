@@ -245,7 +245,11 @@ const ROOT_SPAWN_TAGS = new Set(["MERGE_GATE", "SECRETS", "SECURITY_REVIEW"]);
  * values are skipped whole, and nested occurrences do not count.
  */
 function hasRootSpawnChild(inner: string): boolean {
-	let depth = 0;
+	// F-4 round-2: pop-through stack like hasElement/grammar.ts, not a depth
+	// counter: `</WRAP>` closes <WRAP><INNER> through both frames, so a
+	// following MERGE_GATE is a root child (a counter would leave depth 1).
+	const openStack: string[] = [];
+	const openCounts = new Map<string, number>();
 	for (let i = 0; i < inner.length; ) {
 		if (inner[i] !== "<") {
 			const nextLt = inner.indexOf("<", i);
@@ -292,14 +296,28 @@ function hasRootSpawnChild(inner: string): boolean {
 		const nameStart = i + 1 + (isClose ? 1 : 0);
 		let nameEnd = nameStart;
 		while (nameEnd < inner.length && QNAME_CHAR_RE.test(inner[nameEnd]!)) nameEnd++;
-		const qparts = inner.slice(nameStart, nameEnd).split(":");
+		const rawName = inner.slice(nameStart, nameEnd);
+		const qparts = rawName.split(":");
 		const validQname = qparts.length <= 2 && qparts.every((p) => p.length > 0);
 		const localUpper = validQname ? qparts[qparts.length - 1]!.toUpperCase() : "";
+		const qnameUpper = rawName.toUpperCase();
 		if (isClose) {
-			if (depth > 0) depth--;
+			if ((openCounts.get(qnameUpper) ?? 0) > 0) {
+				for (let s = openStack.length - 1; s >= 0; s--) {
+					const frame = openStack[s]!;
+					const c = (openCounts.get(frame) ?? 1) - 1;
+					if (c <= 0) openCounts.delete(frame);
+					else openCounts.set(frame, c);
+					openStack.pop();
+					if (frame === qnameUpper) break;
+				}
+			}
 		} else {
-			if (depth === 0 && ROOT_SPAWN_TAGS.has(localUpper)) return true;
-			if (selfClosingSlashAt(inner, i, e) === -1) depth++;
+			if (openStack.length === 0 && ROOT_SPAWN_TAGS.has(localUpper)) return true;
+			if (selfClosingSlashAt(inner, i, e) === -1) {
+				openStack.push(qnameUpper);
+				openCounts.set(qnameUpper, (openCounts.get(qnameUpper) ?? 0) + 1);
+			}
 		}
 		i = e + 1;
 	}

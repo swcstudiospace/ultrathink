@@ -1313,24 +1313,28 @@ export function parseSpec(xml: string): ParseOutcome {
 		// prefixes (element or attribute names) fail closed instead of passing here only.
 		{
 			const seenAttrs = new Set<string>();
+			// F-5 round-2: lazy, memoised per element - pathOf(parent) copies
+			// ancestor names (unbounded length) and must run only when an
+			// attribute failure is actually emitted, never per attribute.
+			let attrPath: string | undefined;
+			const getAttrPath = (): string => {
+				if (attrPath === undefined) {
+					const p = pathOf(parent);
+					attrPath = p === "/" ? `/${name}` : `${p}/${name}`;
+				}
+				return attrPath;
+			};
 			for (const am of (rawAttrs ?? "").matchAll(
 				/([A-Za-z_][\w:.-]*)[ \t\r\n]*=[ \t\r\n]*(?:"[^"<]*"|'[^'<]*')/g,
 			)) {
 				const attrName = am[1]!;
-				// F-4: no pathOf formatting once the failure cap is reached.
-				const attrPath =
-					failures.length < MAX_GRAMMAR_FAILURES
-						? pathOf(parent) === "/"
-							? `/${name}`
-							: `${pathOf(parent)}/${name}`
-						: `/${name}`;
 				if (!isValidQName(attrName) && failures.length < MAX_GRAMMAR_FAILURES) {
 					failures.push(
 						failure(
 							"parse",
 							"malformed",
 							name,
-							attrPath,
+							getAttrPath(),
 							`invalid qualified attribute name ${attrName} on <${name}>`,
 						),
 					);
@@ -1354,7 +1358,7 @@ export function parseSpec(xml: string): ParseOutcome {
 							"parse",
 							"malformed",
 							name,
-							attrPath,
+							getAttrPath(),
 							`duplicate attribute ${attrName} on <${name}>`,
 						),
 					);
@@ -1755,7 +1759,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 		const ancestorExceeds = node.parent !== null && depthSuppressed.has(node.parent);
 		if (exceedsDepth || ancestorExceeds) depthSuppressed.add(node);
 		if (exceedsDepth) {
-			if (!ancestorExceeds)
+			if (!ancestorExceeds && failures.length < MAX_GRAMMAR_FAILURES)
 				failures.push(
 					failure(
 						"nesting",
