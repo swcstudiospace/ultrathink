@@ -1932,8 +1932,11 @@ export async function applyGeneration(
 			for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
 				if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
 					effectiveEarlyPaths.add(link);
-		} catch {
-			// Incremental path re-derives the expansion and fails closed there.
+		} catch (error) {
+			// F-21: a GenerationError (e.g. ls-tree failure in makeHeadPin or
+			// symlinkTargetMap) is a real git failure, not "not oversize";
+			// fail closed here instead of hiding it behind the estimate.
+			if (error instanceof GenerationError) throw error;
 		}
 		const effectiveChangedCount = effectiveEarlyPaths.size;
 		const escalate =

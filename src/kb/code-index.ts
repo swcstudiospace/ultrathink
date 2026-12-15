@@ -787,6 +787,12 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 				"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'kb_files'",
 			)
 			.get()?.n ?? 0;
+	const chunksExisted =
+		db
+			.query<{ n: number }, []>(
+				"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'chunks'",
+			)
+			.get()?.n ?? 0;
 	if (version >= KB_SCHEMA_VERSION) {
 		// Version stamp alone must not skip DDL: a DB stamped 1 without
 		// kb_files (partial/manual/external bump) would otherwise throw
@@ -799,7 +805,7 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 		// present (O(1) EXISTS probes) triggers backfill. The full
 		// missing-paths probe runs only behind the explicit repair flag.
 		let needsBackfill = kbFilesExisted === 0;
-		if (!needsBackfill && opts?.repair === true) {
+		if (!needsBackfill && opts?.repair === true && chunksExisted > 0) {
 			const missing =
 				db
 					.query<{ n: number }, []>(
@@ -812,7 +818,10 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 			const kbFilesEmpty =
 				db.query<Record<string, never>, []>("SELECT 1 FROM kb_files LIMIT 1").get() === undefined;
 			if (kbFilesEmpty) {
+				// F-20: a kb_files-only DB stamped 1 has no chunks table; probing
+				// it would throw instead of stamping/backfilling.
 				const chunksExist =
+					chunksExisted > 0 &&
 					db.query<Record<string, never>, []>("SELECT 1 FROM chunks LIMIT 1").get() !== undefined;
 				needsBackfill = chunksExist;
 			}
@@ -1475,12 +1484,32 @@ export async function buildUnifiedIndex(
 							);
 						continue;
 					}
-					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
-						allowNoFollowFallback: true,
-					});
+					// F-17: this re-read gates stamping, so it must fail closed
+					// without O_NOFOLLOW rather than use the fallback.
+					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
 					if (reread === null || contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(
 							`file ${path} changed during build (content read for indexing no longer matches the worktree); refusing to stamp it under the build head`,
+						);
+				}
+				// F-16: files skipped at first read on unpinned builds are not
+				// in fileHashByPath, so the pin loop above never re-checks them.
+				// Re-probe after embeds: oversize now refuses, and a file that
+				// has become readable changed during the build, so fail closed
+				// instead of silently dropping it under the stamped buildSha.
+				for (const path of skipped) {
+					const probeSize = statContainedRepoFileSize(repoRoot, path);
+					if (probeSize !== null && probeSize > budgets.maxFileBytes)
+						throw new OverBudgetError(
+							"file-too-large",
+							`${path} is ${probeSize} bytes (maxFileBytes=${budgets.maxFileBytes})`,
+						);
+					const nowReadable = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
+						allowNoFollowFallback: deps.pinnedHeadText === undefined,
+					});
+					if (nowReadable !== null)
+						throw new Error(
+							`file ${path} changed during build (was unreadable at first read, readable after embeds); refusing to stamp it under the build head`,
 						);
 				}
 				const model: string = resolvedModel;
@@ -1521,21 +1550,28 @@ export async function buildUnifiedIndex(
 					throw new Error(
 						`refusing to stamp kb_files/provenance for a HEAD-pinned build with empty/invalid buildSha ${JSON.stringify(state.buildSha)}; generation builds require a resolvable 40-hex HEAD`,
 					);
-				for (const [path, hashes] of fileHashByPath) {
-					upsertKbFile(db, {
-						path,
-						contentHash: hashes.contentHash,
-						chunkCount: perFileChunks.get(path)?.length ?? 0,
+				// F-19: only a 40-hex buildSha is chainable (generation pointers
+				// reject anything else); unpinned builds with an empty/planted
+				// non-40-hex SHA keep their legacy meta stamp but must not
+				// pollute kb_files/provenance with unchainable rows. Pinned
+				// builds already refused above.
+				if (/^[0-9a-fA-F]{40}$/.test(state.buildSha)) {
+					for (const [path, hashes] of fileHashByPath) {
+						upsertKbFile(db, {
+							path,
+							contentHash: hashes.contentHash,
+							chunkCount: perFileChunks.get(path)?.length ?? 0,
+							headSha: state.buildSha,
+						});
+					}
+					stampKbProvenance(db, {
+						generation: 0,
+						baseSha: state.buildSha,
 						headSha: state.buildSha,
+						builderVersion: KB_BUILDER_VERSION,
+						generatedAt: state.builtAt,
 					});
 				}
-				stampKbProvenance(db, {
-					generation: 0,
-					baseSha: state.buildSha,
-					headSha: state.buildSha,
-					builderVersion: KB_BUILDER_VERSION,
-					generatedAt: state.builtAt,
-				});
 				db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
 				db.close();
 

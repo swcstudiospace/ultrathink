@@ -257,7 +257,13 @@ function parseArgs(argv: string[]): ParseOutcome {
 			else return { ok: false, error: `unknown argument ${arg}` };
 			continue;
 		}
-		return { ok: false, error: `unknown argument ${arg}` };
+		// F-18: a bare token reaching here under `gen` is a second bare
+		// token after the action (values are consumed above); report it on
+		// the unknown-action path, matching the pre-action scan.
+		return {
+			ok: false,
+			error: args.command === "gen" ? `unknown gen action ${arg}` : `unknown argument ${arg}`,
+		};
 	}
 	if (args.daemonNotify === true && args.command !== "sync")
 		return { ok: false, error: "--daemon-notify only applies to sync" };
