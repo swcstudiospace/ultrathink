@@ -67,6 +67,8 @@ openrouter_allowed := {
 	"src/route-defaults.ts": "Scrub list: the Jev key variables are dropped from model-CLI child envs",
 	"src/ship/boot/config.ts": "Boot config schema: openrouter leg of the three-bot hierarchy named as a boot leg, no key handling (owner decision 2026-12-10)",
 	"src/ship/boot/fixtures/boot-config.json": "Boot config fixture: names the openrouter boot leg for resolver tests (owner decision 2026-12-10)",
+	"src/ship/boot/pipeline.ts": "Boot pipeline: openrouter leg spawn channel named as a boot leg only, no key handling (owner decision 2026-12-10)",
+	"src/ship/boot/variants.ts": "Boot swarm variants: openrouter leg key naming the omp variant only, no key handling (owner decision 2026-12-10)",
 	"src/ship/review-hierarchy.ts": "Three-bot chain: openrouter leg credential check and model resolution (owner decision 2026-12-10)",
 	"src/stack/decisions.ts": "Jev: stack probe names the Jev key variables and the retired OPENROUTER_API_KEY export",
 	"src/uplift/commands.ts": "Jev: status line for the provider and its key source",

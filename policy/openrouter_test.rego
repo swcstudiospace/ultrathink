@@ -35,6 +35,16 @@ test_o_r1_boot_config_env_reference_fails if {
 	openrouter_summary(vs) == {["O-R1", "src/ship/boot/config.ts"]}
 }
 
+# F-24: pipeline/variants are allow-listed provider-only; provider passes, env fails.
+test_o_r1_boot_provider_only_files_pass_and_env_fails if {
+	every f in ["src/ship/boot/pipeline.ts", "src/ship/boot/variants.ts"] {
+		vs1 := violations with input as sources_input(array.concat(allowed_sources, [{"file": f, "refs": ["provider"]}]))
+		openrouter_summary(vs1) == set()
+		vs2 := violations with input as sources_input(array.concat(allowed_sources, [{"file": f, "refs": ["provider", "env"]}]))
+		openrouter_summary(vs2) == {["O-R1", f]}
+	}
+}
+
 test_o_r1_new_host_reference_fails if {
 	extra := [{"file": "src/new.ts", "refs": ["host"]}]
 	vs := violations with input as sources_input(array.concat(allowed_sources, extra))

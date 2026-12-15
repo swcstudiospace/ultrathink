@@ -19,6 +19,7 @@ import {
 	MAX_SNAPSHOT_BYTES,
 	readResolvedSnapshotFile,
 	resolveBootConfig,
+	resolveSnapshotPath,
 	TOOL_TRANSPORTS,
 	type BootConfig,
 	type BootLeg,
@@ -235,45 +236,66 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 ): T & { bootManifest: BootManifest } {
 	const isRecord = (v: unknown): v is Record<string, unknown> =>
 		v !== null && typeof v === "object" && !Array.isArray(v);
-	// F-26: deep-clone arrays/records so merged never aliases prior/manifest
-	// nested state (e.g. kb.sources, stage records) either way.
-	const clone = (v: unknown): unknown =>
-		Array.isArray(v)
-			? v.map(clone)
-			: isRecord(v)
-				? Object.fromEntries(Object.entries(v).map(([k, val]) => [k, clone(val)]))
-				: v;
-	if (!Object.prototype.hasOwnProperty.call(artefact, "bootManifest"))
-		return { ...artefact, bootManifest: clone(manifest) as BootManifest };
-	const prior = artefact.bootManifest;
-	if (!isRecord(prior)) return { ...artefact, bootManifest: clone(manifest) as BootManifest };
-	const p = prior as Partial<BootManifest>;
-	const merged: BootManifest = clone(manifest) as BootManifest;
-	for (const k of ["leg", "configVersion", "swarmVariant", "spawnChannel"] as const) {
-		if (p[k] !== undefined) merged[k] = clone(p[k]) as never;
-	}
-	if (Array.isArray(p.stages) && p.stages.length > 0) merged.stages = clone(p.stages) as never;
-	for (const k of ["kb", "substrate", "core"] as const) {
-		if (isRecord(p[k])) {
-			const priorNested = Object.fromEntries(
-				Object.entries(p[k] as Record<string, unknown>).filter(([, v]) => v !== undefined),
-			);
-			merged[k] = clone({ ...manifest[k], ...priorNested }) as never;
+	// F-26/F-28: deep-clone with cycle tracking (path set, so shared DAG refs
+	// ok); a cycle/hostile getter/proxy throws and is caught below - it must
+	// never stack-overflow or escape raw from this additive merge.
+	const clone = (v: unknown, seen: Set<object> = new Set()): unknown => {
+		if (!Array.isArray(v) && !isRecord(v)) return v;
+		if (seen.has(v)) throw new Error("cyclic bootManifest value (fail-closed)");
+		seen.add(v);
+		try {
+			return Array.isArray(v)
+				? v.map((x) => clone(x, seen))
+				: Object.fromEntries(Object.entries(v).map(([k, val]) => [k, clone(val, seen)]));
+		} finally {
+			seen.delete(v);
 		}
+	};
+	const freshManifest = (): BootManifest => {
+		try {
+			return clone(manifest) as BootManifest;
+		} catch {
+			throw new Error("bootManifest is not safely clonable (fail-closed)");
+		}
+	};
+	try {
+		if (!Object.prototype.hasOwnProperty.call(artefact, "bootManifest"))
+			return { ...artefact, bootManifest: freshManifest() };
+		const prior = artefact.bootManifest;
+		if (!isRecord(prior)) return { ...artefact, bootManifest: freshManifest() };
+		const p = prior as Partial<BootManifest>;
+		const merged: BootManifest = freshManifest();
+		for (const k of ["leg", "configVersion", "swarmVariant", "spawnChannel"] as const) {
+			if (p[k] !== undefined) merged[k] = clone(p[k]) as never;
+		}
+		if (Array.isArray(p.stages) && p.stages.length > 0) merged.stages = clone(p.stages) as never;
+		for (const k of ["kb", "substrate", "core"] as const) {
+			if (isRecord(p[k])) {
+				const priorNested = Object.fromEntries(
+					Object.entries(p[k] as Record<string, unknown>).filter(([, v]) => v !== undefined),
+				);
+				merged[k] = clone({ ...manifest[k], ...priorNested }) as never;
+			}
+		}
+		// F-25 (r2): own-property check + defineProperty, so '__proto__'/'toString'
+		// prior keys become own data properties instead of invoking the
+		// __proto__ setter or being hidden behind inherited members.
+		for (const [k, v] of Object.entries(prior)) {
+			if (v !== undefined && !Object.prototype.hasOwnProperty.call(merged, k))
+				Object.defineProperty(merged, k, {
+					value: clone(v),
+					enumerable: true,
+					writable: true,
+					configurable: true,
+				});
+		}
+		return { ...artefact, bootManifest: merged };
+	} catch (e) {
+		// Hostile/cyclic prior: ignore it and attach the fresh manifest; a
+		// freshManifest() failure above rethrows its safe fail-closed Error.
+		if (e instanceof Error && e.message.includes("not safely clonable")) throw e;
+		return { ...artefact, bootManifest: freshManifest() };
 	}
-	// F-25 (r2): own-property check + defineProperty, so '__proto__'/'toString'
-	// prior keys become own data properties instead of invoking the
-	// __proto__ setter or being hidden behind inherited members.
-	for (const [k, v] of Object.entries(prior)) {
-		if (v !== undefined && !Object.prototype.hasOwnProperty.call(merged, k))
-			Object.defineProperty(merged, k, {
-				value: clone(v),
-				enumerable: true,
-				writable: true,
-				configurable: true,
-			});
-	}
-	return { ...artefact, bootManifest: merged };
 }
 
 interface SnapshotShape {
@@ -564,11 +586,18 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				].join("\n");
 				pushSection("kb", extract);
 				kb = { mode: "index-loaded", extractBytes: Buffer.byteLength(extract), sources };
+				// F-29: read truncated exactly once into a validated local; never
+				// invoke a hostile getter/valueOf on re-read/comparison.
+				const truncatedRaw: unknown = result.truncated;
+				const truncatedCount =
+					typeof truncatedRaw === "number" && Number.isFinite(truncatedRaw) && truncatedRaw > 0
+						? Math.floor(truncatedRaw)
+						: 0;
 				stages.push({
 					name: "kb",
 					mode: kb.mode,
 					status: "ok",
-					detail: `cited ${sources.length} source(s) from the unified index${result.truncated > 0 ? `; ${result.truncated} chunk(s) truncated` : ""}`,
+					detail: `cited ${sources.length} source(s) from the unified index${truncatedCount > 0 ? `; ${truncatedCount} chunk(s) truncated` : ""}`,
 				});
 			} else {
 				const reason = result.cause
@@ -623,9 +652,17 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			// the trusted reader a contained path (F-26: no containment
 			// claim for what the seam itself opens).
 			// F-24: reuse the resolve-time resolved snapshotPath without re-deriving it; the default fd read verifies against that same path.
+			// F-27: never cast a null/empty/raw path to the seam; verify a
+			// non-empty contained path in-pipeline and hand the seam that.
+			const snapPath = subTool.snapshotPath;
+			if (typeof snapPath !== "string" || snapPath.trim() === "")
+				throw new Error("snapshot transport requires a snapshot path (fail-closed)");
+			const seamPath = input.readSnapshot
+				? resolveSnapshotPath(snapPath, input.snapshotBaseDir)
+				: snapPath;
 			const text = input.readSnapshot
-				? input.readSnapshot(subTool.snapshotPath as string)
-				: readResolvedSnapshotFile(subTool.snapshotPath as string, input.snapshotBaseDir);
+				? input.readSnapshot(seamPath)
+				: readResolvedSnapshotFile(snapPath, input.snapshotBaseDir);
 			if (Buffer.byteLength(text) > MAX_SNAPSHOT_BYTES)
 				throw new Error("snapshot exceeds size limit");
 			const snapshot = JSON.parse(text) as SnapshotShape;

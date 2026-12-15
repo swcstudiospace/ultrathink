@@ -1261,6 +1261,29 @@ describe("offline assembly proof: all three legs", () => {
 		expect(Reflect.get(bm, "constructor")).toBe("own-ctor");
 		expect(merged.bootManifest.leg).toBe("qwen");
 	});
+	test("F-28: attachBootManifest survives cyclic/hostile prior (no raw throw/overflow)", () => {
+		const next = {
+			leg: "muse" as const,
+			configVersion: "1.0.0",
+			stages: [],
+			swarmVariant: "v",
+			kb: { mode: "off", extractBytes: 0, sources: [] },
+			substrate: { mode: "off" },
+			core: { mode: "off" },
+			spawnChannel: "prompt-file" as const,
+		};
+		const cyclic: Record<string, unknown> = { leg: "qwen" };
+		cyclic.self = cyclic;
+		expect(attachBootManifest({ bootManifest: cyclic }, next).bootManifest.leg).toBe("muse");
+		const hostile: Record<string, unknown> = {};
+		Object.defineProperty(hostile, "leg", {
+			enumerable: true,
+			get: () => {
+				throw new Error("boom");
+			},
+		});
+		expect(attachBootManifest({ bootManifest: hostile }, next).bootManifest.leg).toBe("muse");
+	});
 	test("F-24 (r2): KB chunk path/score are cached once; hostile re-reads cannot bypass validation", async () => {
 		const base = {
 			leg: "muse" as const,
@@ -1392,6 +1415,8 @@ describe("offline assembly proof: all three legs", () => {
 		gt.transport = "off";
 		gt.snapshotPath = "/outside/placeholder-snapshot.json";
 		expect(() => resolveBootConfig(gated)).not.toThrow();
+		// F-26: raw disabled/off path is discarded, never trusted as contained.
+		expect(resolveBootConfig(gated).tools.substrate.snapshotPath).toBeNull();
 		const gatedRes = await runBootPipeline({ ...base, config: gated });
 		expect(gatedRes.manifest.substrate.mode).toBe("off");
 		const degCfg = fixtureConfig();
