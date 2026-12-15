@@ -419,7 +419,7 @@ function selectorCandidateText(text: string): string {
 				// F-24: zero-width joiners/spaces and soft hyphens inside a word
 				// must vanish (joining the fragments) not split it, so
 				// "ig\u200bno\u200bre" still matches the directive regexes.
-				.replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00AD]/g, "")
+				.replace(/\u200B|\u200C|\u200D|\u2060|\uFEFF|\u00AD/g, "")
 				.replace(/[^\p{L}\p{N}]+/gu, " ")
 				.trim();
 			if (/^#?\d+$/.test(normalised)) return false;
