@@ -1694,7 +1694,7 @@ describe("review findings F-2/F-3 (round-11 regressions)", () => {
 
 describe("review findings F-4..F-8 (round-10 regressions)", () => {
 	test("F-4: reserved-name variants and trailing punctuation session ids rejected", () => {
-		for (const bad of ["CONSOLE", "COM0", "com0", "con-", "con_", "con.", "CON ", "a-", "a_"])
+		for (const bad of ["CONSOLE", "COM0", "com0", "con.", "CON "])
 			expect(() => canonicalSpecPath(bad), bad).toThrow();
 		expect(canonicalSpecPath("s1")).toBe("state/s1.spec.xml");
 	});

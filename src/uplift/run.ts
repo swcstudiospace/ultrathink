@@ -102,11 +102,11 @@ export async function runUplift(input: {
 			// A root opened and never closed is a cut-off reply; a closed root short of
 			// direct children (tightened gate, F-7/F-8) surfaces its missing names
 			// instead of collapsing into unparseable_reply; everything else is not an uplift.
-			// F-8 compat: missing_child (and no_root) keep the pre-existing
-			// unparseable_reply fallbackReason string; oversize maps to the
-			// distinct oversize_reply below (not unparseable_reply): callers
-			// matching the old string will not see it for oversize. Detail
-			// stays on the typed UpliftCheck for in-repo callers.
+			// Mapping below: unclosed_root -> truncated_reply; root_spawn /
+			// second_root -> grammar_invalid:<reason>; oversize ->
+			// oversize_reply (distinct, NOT the pre-existing
+			// unparseable_reply); missing_child / no_root -> unparseable_reply.
+			// Detail stays on the typed UpliftCheck for in-repo callers.
 			const reason =
 				checked.reason === "unclosed_root"
 					? "truncated_reply"

@@ -479,7 +479,7 @@ function parseAttrs(raw: string): Record<string, string> {
 		// not enter the local-alias map at all.
 		// Never alias the grammar edition stamp either: `foo:grammar` must not
 		// spoof the plain `grammar` attribute read by stamp warning/verification.
-		if (key.startsWith("xmlns:") || local === "xmlns" || local === "grammar") continue;
+		if (key.startsWith("xmlns:") || local === "xmlns" || local === "grammar" || local === "corr") continue;
 		if (local !== key && !(local in attrs)) attrs[local] = value;
 	}
 	return attrs;
@@ -517,7 +517,7 @@ function localAttrValue(node: SpecNode, local: string): string | undefined {
 					k.includes(":") && !k.startsWith("xmlns:") && k.slice(k.lastIndexOf(":") + 1) === local,
 			);
 	if (hasUnprefixed) return node.attrs[local];
-	if (local === "grammar" || local === "xmlns") return undefined;
+	if (local === "grammar" || local === "xmlns" || local === "corr") return undefined;
 	// F-4: a no-record (hand-built) bare local key whose value differs from
 	// every prefixed same-local sibling cannot be a parseAttrs-style alias
 	// of one, so it is a genuine unprefixed attribute (empty namespaceUri).
@@ -2218,10 +2218,10 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	};
 	// Merging `later`'s innerSlice into `first` discards later's open tag.
 	const mergeNamespaceSafe = (first: SpecNode, later: SpecNode): boolean => {
-		// F-8: merging discards later's open tag; fail closed when it carries
-		// any namespace declaration, rather than trusting prefix-use heuristics
-		// to prove no moved content relied on a discarded/rebound binding.
-		if (Object.keys(later.attrs).some((k) => k === "xmlns" || k.startsWith("xmlns:"))) return false;
+		// F-8: merging discards later's open tag; the per-use check below
+		// proves each moved use resolves to the same URI at the destination
+		// (an identical binding on the kept first element therefore merges,
+		// a rebound/foreign one refuses).
 		for (const use of collectNsUses(later.children)) {
 			let orig: string | undefined;
 			let dest: string | undefined;

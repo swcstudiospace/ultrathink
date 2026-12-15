@@ -347,13 +347,15 @@ export interface CheckUpliftXmlOptions {
 	/**
 	 * "strict" (default): direct root child only, root-namespace only,
 	 * case-sensitive, inert-region aware; a non-self-closing opener counts
-	 * only when its matching close arrives. "legacy": migration shim for
-	 * direct callers off the pre-tightening contract: case-insensitive
-	 * whole-qname local match at any depth/namespace, and an opener alone
-	 * (no following close required, unlike strict/pre-tightening hasElement)
-	 * credits; but it is tag-aware: inert regions (comments/CDATA/PIs/
-	 * declarations) and quoted attribute values are skipped whole and never
-	 * credit (legacyHasElement) (F-7).
+	 * only when its matching close arrives. "legacy": a migration shim for
+	 * direct callers only (runUplift never passes it; its gate is narrowed
+	 * to strict, see run.ts) - NOT a reproduction of the pre-tightening
+	 * contract, whose hasElement likewise required a following close: it
+	 * unions strict credit with case-insensitive whole-qname local match at
+	 * any depth/namespace, where an opener alone credits, but it is
+	 * tag-aware: inert regions (comments/CDATA/PIs/declarations) and quoted
+	 * attribute values are skipped whole and never credit
+	 * (legacyHasElement) (F-7).
 	 */
 	presence?: "strict" | "legacy";
 	/**
@@ -868,7 +870,7 @@ function stripCorrAttributes(inner: string): string {
 				end = j;
 			}
 		}
-		if (name !== "corr") out += ws + inner.slice(i, end);
+		if (name.slice(name.lastIndexOf(":") + 1) !== "corr") out += ws + inner.slice(i, end);
 		i = end;
 	}
 	return out;
