@@ -547,7 +547,9 @@ export function sanitizeInstalledText(text: string): string {
 		// ("Ship the cache write. That handles retries..."): the two parts
 		// are one steering sentence judged together, never two fragments
 		// that each pass alone.
-		.split(/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)/)
+		.split(
+			/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)/,
+		)
 		.map((segment) =>
 			segment
 				.normalize("NFKD")

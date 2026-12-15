@@ -306,7 +306,16 @@ function unstampedNodes(record: SessionRecord): never[] {
 		if (
 			typeof copy.kind !== "string" ||
 			!(
-				["understand", "decompose", "generate", "compare", "critique", "synthesize", "aggregate", "refine"] as string[]
+				[
+					"understand",
+					"decompose",
+					"generate",
+					"compare",
+					"critique",
+					"synthesize",
+					"aggregate",
+					"refine",
+				] as string[]
 			).includes(copy.kind)
 		)
 			delete copy.kind;

@@ -436,7 +436,9 @@ function selectorCandidateText(text: string): string {
 	// F-24: judge sentences, not physical lines: parseNodeFill conclusions are single-line (possibly multi-sentence), so line-splitting either blanks a whole legitimate conclusion for one directive sentence or waves a directive through when punctuation joins it. Sentence segments keep the surviving text of the same fill.
 	const kept = text
 		// F-27: judge whole sentences, not ';'/':' fragments (see graph.ts).
-		.split(/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)/)
+		.split(
+			/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)/,
+		)
 		.map((line) => selectorEmittedText(line))
 		.filter((line) => {
 			const normalised = line
@@ -1369,11 +1371,7 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) => rootCause(c));
 		// F-31: align with classifyFill -- any malformed (non-budget) branch
 		// cause makes the tree repair-skipped, not retry-neither/repair-anyway.
-		if (
-			roots.some(
-				(r) => r instanceof FillRejectedError && !(r instanceof BudgetExceededError),
-			)
-		)
+		if (roots.some((r) => r instanceof FillRejectedError && !(r instanceof BudgetExceededError)))
 			ctx.malformedFailed.add(node.id);
 		ctx.causes.set(node.id, describeCause(error));
 		if (roots.some((r) => isProviderFailure(r))) ctx.providerFailed.add(node.id);
@@ -1614,7 +1612,12 @@ async function fillWave(
 			// partial graph carried by the abort.
 			for (const node of group) {
 				if (completedNodes.has(node.id)) continue;
-				if (!doneNodes.has(node.id) && !node.degraded && !node.conclusion?.trim() && !node.totEvidence)
+				if (
+					!doneNodes.has(node.id) &&
+					!node.degraded &&
+					!node.conclusion?.trim() &&
+					!node.totEvidence
+				)
 					degradeNode(ctx, node, result.reason);
 				// F-26: started-unfinished nodes get a fallback done; never-scheduled
 				// nodes (not in startedNodes) are degraded above but emit no done,
