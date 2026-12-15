@@ -1979,33 +1979,30 @@ export async function applyGeneration(
 		const effectiveEarlyPaths = new Set<string>(
 			changedSet.map((e) => e.path).filter((p) => !gitlinkEarly.has(p)),
 		);
-		try {
-			const earlyPin = makeHeadPin(root, opts.headSha);
-			const earlyWalked = walkRepoSource(root, Number.POSITIVE_INFINITY)
-				.filter((f) => earlyPin.paths.has(f.path))
-				.map((f) => f.path);
-			for (const entry of changedSet) {
-				if (gitlinkEarly.has(entry.path)) {
-					if (entry.status !== "D")
-						for (const w of earlyWalked.filter((p) => p.startsWith(`${entry.path}/`)))
-							effectiveEarlyPaths.add(w);
-					for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.path}/`)))
-						effectiveEarlyPaths.add(p);
-				}
-				if (entry.status === "R" && entry.oldPath !== undefined && gitlinkEarly.has(entry.oldPath))
-					for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.oldPath as string}/`)))
-						effectiveEarlyPaths.add(p);
+		// F-21/F-22: any failure expanding the early changed set (git
+		// GenerationError or transient fs error) propagates instead of
+		// degrading the oversize gate and undercounting symlink dependents.
+		const earlyPin = makeHeadPin(root, opts.headSha);
+		const earlyWalked = walkRepoSource(root, Number.POSITIVE_INFINITY)
+			.filter((f) => earlyPin.paths.has(f.path))
+			.map((f) => f.path);
+		for (const entry of changedSet) {
+			if (gitlinkEarly.has(entry.path)) {
+				if (entry.status !== "D")
+					for (const w of earlyWalked.filter((p) => p.startsWith(`${entry.path}/`)))
+						effectiveEarlyPaths.add(w);
+				for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.path}/`)))
+					effectiveEarlyPaths.add(p);
 			}
-			const earlyTargets = new Set<string>(effectiveEarlyPaths);
-			for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
-			for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
-				if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
-					effectiveEarlyPaths.add(link);
-		} catch (error) {
-			// F-21/F-22: any failure here (git GenerationError or a transient
-			// fs error from walkRepoSource/symlink expansion) is not "not
-			// oversize": rethrow instead of degrading the oversize gate to
-			// changedSet+indexedPaths and undercounting symlink dependents.
+			if (entry.status === "R" && entry.oldPath !== undefined && gitlinkEarly.has(entry.oldPath))
+				for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.oldPath as string}/`)))
+					effectiveEarlyPaths.add(p);
+		}
+		const earlyTargets = new Set<string>(effectiveEarlyPaths);
+		for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
+		for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
+			if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
+				effectiveEarlyPaths.add(link);
 			throw error;
 		}
 		const effectiveChangedCount = effectiveEarlyPaths.size;
