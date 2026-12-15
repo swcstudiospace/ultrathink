@@ -167,7 +167,8 @@ class SelectorFailedError extends FillRejectedError {
 		this.providerCause = providerCause;
 		if (providerCause !== undefined) {
 			this.cause = providerCause;
-			const rootText = providerCause instanceof Error ? providerCause.message : String(providerCause ?? "");
+			const rootText =
+				providerCause instanceof Error ? providerCause.message : String(providerCause ?? "");
 			if (rootText) this.message = rootText;
 		}
 	}
