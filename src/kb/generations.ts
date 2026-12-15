@@ -148,17 +148,14 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		const key = `${repoRoot}\0${commit}`;
 		const hit = cache.get(key);
 		if (hit !== undefined) return hit;
-		let raw: string;
-		try {
-			raw = gitOut(repoRoot, ["ls-tree", "-r", "-z", commit]);
-		} catch {
-			// Unreadable tree (e.g. partially initialized submodule): treat
-			// as empty/unpinned instead of aborting the whole bootstrap;
-			// pinned-path/text checks then fail closed per-file.
-			const empty = new Map<string, HeadTreeEntry>();
-			cache.set(key, empty);
-			return empty;
-		}
+		// F-18: a failed ls-tree must refuse, never cache an empty tree:
+		// an empty map is indistinguishable from a legitimately empty
+		// HEAD tree, so bootstrap/escalated builds would filter the walk
+		// to nothing and stamp an empty generation-0 inventory under the
+		// valid 40-hex buildSha. Uninitialized submodules never reach
+		// here (callers gate on `.git` existence), so propagating the
+		// gitOut failure is the fail-closed behaviour.
+		const raw = gitOut(repoRoot, ["ls-tree", "-r", "-z", commit]);
 		const map = new Map<string, HeadTreeEntry>();
 		for (const record of raw.split("\0")) {
 			if (record === "") continue;

@@ -703,14 +703,16 @@ export function walkRepoSource(
 					const linkDot = entry.name.lastIndexOf(".");
 					if (linkDot >= 0 && BINARY_EXTS.has(entry.name.slice(linkDot).toLowerCase())) continue;
 					if (st.size > maxFileBytes) continue;
-					// Under an alias dir, report the canonical link path (the
-					// real dir's segments + link name) so pinned HEAD-path
-					// filtering and dedup see the canonical git path, not
-					// the alias-prefixed one.
-					const linkRel =
-						isExactCanonical || realRelSegs.some((seg) => seg === "..")
-							? [...logicalRel, entry.name]
-							: [...realRelSegs, entry.name];
+					// F-19: always report the canonical link path (real
+					// parent dir segments + link name), never the logical
+					// (possibly alias-prefixed, or case-fold-equal) path:
+					// pinned HEAD-path filtering and dedup must see the
+					// canonical git path regardless of visit order, so an
+					// alias-first push and the canonical re-walk collapse
+					// to one dedup key. `realRelSegs` comes from
+					// relative(rootReal, realDir) for a contained dir, so
+					// it cannot climb out of the tree here.
+					const linkRel = [...realRelSegs, entry.name];
 					out.push({ path: linkRel.join("/"), bytes: st.size });
 				}
 				continue;
@@ -1461,7 +1463,7 @@ export async function buildUnifiedIndex(
 					// null -> skip-and-record below), so no fallback-read
 					// bytes are ever indexed without a pin.
 					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes, {
-						allowNoFollowFallback: true,
+						allowNoFollowFallback: deps.pinnedHeadText !== undefined,
 					});
 					if (containedText === null) {
 						// Oversize at read time (grew since the walk) refuses like
@@ -1671,7 +1673,7 @@ export async function buildUnifiedIndex(
 					// nofollow fallback: no fallback-read bytes are indexed
 					// without a HEAD pin, beyond this same-bytes re-check.
 					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
-						allowNoFollowFallback: true,
+						allowNoFollowFallback: deps.pinnedHeadText !== undefined,
 					});
 					if (reread === null || contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(
@@ -1697,7 +1699,7 @@ export async function buildUnifiedIndex(
 					// misclassification as unchanged, and no fallback-only
 					// read treated as a change by the strict path).
 					const nowReadable = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
-						allowNoFollowFallback: true,
+						allowNoFollowFallback: deps.pinnedHeadText !== undefined,
 					});
 					if (nowReadable !== null)
 						throw new Error(
