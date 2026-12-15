@@ -181,10 +181,12 @@ export function isValidRepo(value: unknown): boolean {
 }
 
 /**
- * The one PrRef invariant set, enforced at the state layer exactly as the CLI enforces it for
- * live calls: integer number > 0, hex head, non-empty base, and a canonical
+ * The one PrRef invariant set: integer number > 0, hex head, non-empty base, and a canonical
  * `https://github.com/<owner>/<repo>/pull/<number>` url naming that number (and the recorded
- * repo, when present). Legacy branch-name heads and non-SHA test heads are not bindable.
+ * repo, when present). `author` is optional for legacy refs recorded before it existed (a
+ * present author must be a valid login); the CLI always stamps a GitHub-verified author on
+ * new binds and, for legacy author-less refs, requires GitHub author == authenticated user
+ * at mark-merged, so legacy entries stay visible to state readers instead of vanishing.
  */
 export function isValidPrRef(value: unknown): value is PrRef {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -192,11 +194,11 @@ export function isValidPrRef(value: unknown): value is PrRef {
 	if (typeof pr.number !== "number" || !Number.isInteger(pr.number) || pr.number <= 0) return false;
 	if (!isValidHead(pr.head)) return false;
 	if (typeof pr.base !== "string" || !pr.base) return false;
-	// Author is required (no legacy author-less refs): recorded-author continuity is what
-	// stops a short-head bind/mark-merged from laundering another user's PR. Valid GitHub login only.
+	// Author optional (legacy refs predate it); when present it must be a valid login.
 	if (
-		typeof pr.author !== "string" ||
-		!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(pr.author)
+		pr.author !== undefined &&
+		(typeof pr.author !== "string" ||
+			!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(pr.author))
 	)
 		return false;
 	if (typeof pr.url !== "string") return false;
@@ -305,11 +307,10 @@ export function bindShip(
 				}
 				// Head changed: prior review/merge state was for the old head and must not
 				// launder onto the new, unreviewed one. Build the ship from scratch keeping
-				// only history and audit attempts: no assessment (it has no reliable head
+				// only history: no assessment (it has no reliable head
 				// key), waiver, pending/waiting, merge/block stamps or any unenumerated
-				// prior field carries over. A passing attempt (review or merge) without an
-				// exact head match - including a missing/non-string headSha - is dropped;
-				// non-passing attempts stay as audit log.
+				// prior field carries over. Every attempt without an exact head match -
+				// including non-passing and missing/non-string headSha - is dropped.
 				const ship: ShipState = {
 					phase: "pr-open",
 					rounds: (Array.isArray(prior.rounds) ? prior.rounds : []).filter((round) =>
@@ -456,7 +457,7 @@ export function markShipMerged(
 				// attempt for the bound head, so recovery re-derives the evidence instead of
 				// trusting the phase. A recorded merge matches on exact equality or the
 				// legacy short/full prefix form (GitHub re-verifies in the CLI path).
-				if (recorded && sameHead(recorded.headSha, pr.head)) {
+				if (recorded && headsCompatible(recorded.headSha, pr.head)) {
 					return {
 						outcome: "already-merged",
 						...(typeof prior.mergedAt === "number" && Number.isFinite(prior.mergedAt)

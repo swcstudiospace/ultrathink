@@ -5,7 +5,7 @@
  * Prints one JSON object; always exits 0 except usage errors (2). Fails open; the merge gate on the phase record fails closed.
  * `phase verify` is read-only: it checks the phase record and never writes.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import type { ClaudeCompleter } from "../claude/complete.ts";
@@ -327,24 +327,23 @@ function sessionOriginRepos(record: ShipRecord | undefined): string[] {
 }
 
 /**
- * True when `repo` is proven not a session origin (case-insensitive). A session that proves no
- * origins (no `workRepos`, no labelled plan repo — e.g. recorded before `workRepos` existed) is
- * unproven, not mismatched: GitHub verification (URL repo, fork, author, head) still gates
- * bind/mark-merged, so such sessions are not permanently unbindable.
+ * Fail-closed origin gate: true unless `repo` (case-insensitive) is one of the repos the
+ * session record itself proves it worked in. A session proving no origins (no `workRepos`,
+ * no labelled plan repo — e.g. recorded before `workRepos` existed) mismatches every repo,
+ * so bind/mark-merged refuse it even when GitHub verifies the PR.
  */
 function originMismatch(record: ShipRecord | undefined, repo: string | undefined): boolean {
-	// Fail closed: no proven origins (legacy/unlabelled session) mismatches every repo.
 	if (!repo) return true;
 	const origins = sessionOriginRepos(record);
 	return !origins.some((o) => o.toLowerCase() === repo.toLowerCase());
 }
 
-/** Login of the authenticated `gh` user, or undefined on any doubt. Only the production `authenticatedUser` seam counts; aliases/spoofed empty padded logins fail closed. */
+/** Login of the authenticated `gh` user, or undefined on any doubt. `authenticatedUser` counts, else its documented `currentUser` alias; spoofed/empty/padded logins fail closed. */
 function authenticatedGhUser(github: Github): string | undefined {
-	const login = github.authenticatedUser?.();
-	return typeof login === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(login)
-		? login
-		: undefined;
+	for (const login of [github.authenticatedUser?.(), github.currentUser?.()])
+		if (typeof login === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(login))
+			return login;
+	return undefined;
 }
 
 /** owner/repo parsed from a GitHub PR status url, when it carries one. */
@@ -1988,6 +1987,9 @@ async function stepRun(ctx: Ctx): Promise<Output> {
 /** Trusted sessions root: only `<defaultStateDir>/sessions` (realpath). A directory merely named `sessions` anywhere else is not a sessions dir. */
 function trustedSessionsReal(): string | undefined {
 	try {
+		// A symlinked sessions dir itself is never trusted, however it resolves;
+		// callers also gate candidate paths with hasSymlinkComponent.
+		if (lstatSync(join(defaultStateDir(), "sessions")).isSymbolicLink()) return undefined;
 		return realpathSync(join(defaultStateDir(), "sessions"));
 	} catch {
 		// A not-yet-created sessions dir must not make the trusted root undefined
@@ -2025,22 +2027,29 @@ function hasSymlinkComponent(resolved: string): boolean {
 		if (!exemptRoots.some((root) => root.startsWith(`${prefix}${sep}`))) return false;
 		// Only genuine OS links (e.g. /var -> /private/var): the link's target must also be a
 		// proper ancestor of the real state dir. A link into the sessions dir itself is not.
+		// When the state dir does not exist yet realpath of a root fails: fall back to the
+		// lexical ancestor check (downstream realpath containment still gates the result).
 		try {
 			const realPrefix = realpathSync(prefix);
 			return exemptRoots.some(
 				(root) => {
-					try { return realpathSync(root).startsWith(`${realPrefix}${sep}`); } catch { return false; }
+					try { return realpathSync(root).startsWith(`${realPrefix}${sep}`); } catch { return root.startsWith(`${prefix}${sep}`); }
 				},
 			);
 		} catch {
-			return false;
+			return true;
 		}
 	};
 	const parts = resolved.split(sep).filter((part) => part !== "");
 	let current = resolved.startsWith(sep) ? sep : "";
 	for (const part of parts) {
 		current = current === sep || current === "" ? join(current, part) : join(current, part);
-		if (lstatSync(current).isSymbolicLink() && !isExempt(current)) return true;
+		try {
+			if (lstatSync(current).isSymbolicLink() && !isExempt(current)) return true;
+		} catch {
+			// Missing component (dir/file not created yet): no symlink at/below it
+			// can exist; callers fail closed via their realpath/containment checks.
+		}
 	}
 	return false;
 }
@@ -2052,26 +2061,19 @@ function hasSymlinkComponent(resolved: string): boolean {
  * `sameHead` reset means expanded state never inherits the short head's review state.
  */
 function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean {
-	// Exact equality only: an abbreviated caller head must not prefix-match GitHub's full head.
+	// Prefix form allowed: an abbreviated (7-char) caller/bound head verifies against
+	// GitHub's full head; callers store GitHub's full head (see stepBind).
 	if (!status) return false;
-	return sameHead(status.headSha, boundHead);
+	return headsCompatible(status.headSha, boundHead);
 }
 
-/** Session-work tie (F-1): this session's checked-out local HEAD must exactly be the PR head. */
-function localHeadVerified(ctx: Ctx, expectedHead: string): boolean {
-	try {
-		const local = ctx.deps.run(["git", "rev-parse", "HEAD"], { cwd: ctx.cwd });
-		return local.exitCode === 0 && sameHead(local.stdout.trim(), expectedHead);
-	} catch {
-		return false;
-	}
-}
-
-/** True when GitHub proves this is not a fork PR in `repo`: explicitly non-cross-repo, or its head repo is `repo`. */
+/** True when GitHub does not prove this is a non-fork PR in `repo`. */
 function forkUnproven(status: PrStatus | undefined, repo: string): boolean {
-	// Proven non-fork only on explicit isCrossRepository=false, consistent with any head repo reported.
-	if (!status || status.isCrossRepository !== false) return true;
-	return status.headRepo !== undefined && status.headRepo.toLowerCase() !== repo.toLowerCase();
+	if (!status) return true;
+	// headRepo === repo proves non-fork even when gh omits isCrossRepository (old gh).
+	if (status.headRepo !== undefined)
+		return status.headRepo.toLowerCase() !== repo.toLowerCase();
+	return status.isCrossRepository !== false;
 }
 
 /** The trusted sessions directory only (see trustedSessionsReal), or undefined on any doubt. */
@@ -2143,16 +2145,15 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		status.author.toLowerCase() !== authUser.toLowerCase() ||
 		urlRepo === undefined ||
 		urlRepo.toLowerCase() !== pr.repo.toLowerCase() ||
-		!headVerified(status, pr.head) ||
-		!localHeadVerified(ctx, status.headSha)
+		!headVerified(status, pr.head)
 	)
 		return {
 			ok: false,
 			done: false,
 			reason: replace ? "replacement PR not verified on GitHub" : "PR not verified on GitHub",
 		};
-	// Store GitHub's exact head SHA (already verified equal to the caller's head by
-	// `headVerified`): stored heads are exact (`sameHead`), never a short prefix form.
+	// Store GitHub's exact head SHA (verified against the caller's possibly abbreviated
+	// head by `headVerified`): stored heads are full (`sameHead`), never a short prefix.
 	// Base: GitHub's reported base wins; otherwise preserve the prior bound base when
 	// re-binding the same PR, so omitting --base never overwrites it with the 'main' default.
 	const samePriorPr =
@@ -2214,6 +2215,31 @@ function validatedPrRef(value: unknown): PrRef | null {
 	};
 }
 
+/** Reads a record via an O_NOFOLLOW fd with explicit-position reads (a symlink swapped in after lstat checks fails the open, never followed); undefined on any doubt. */
+function readRecordNoFollow(path: string): ShipRecord | undefined {
+	if (constants.O_NOFOLLOW === undefined) return undefined;
+	let fd: number | undefined;
+	try {
+		fd = openSync(path, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
+		const size = fstatSync(fd).size;
+		const buf = Buffer.alloc(size);
+		let off = 0;
+		while (off < size) {
+			const n = readSync(fd, buf, off, size - off, off);
+			if (n <= 0) break;
+			off += n;
+		}
+		const parsed: unknown = JSON.parse(buf.toString("utf8", 0, off));
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+			? (parsed as ShipRecord)
+			: undefined;
+	} catch {
+		return undefined;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+
 /** The session → PR direction of the binding: the PR recorded in the session's ship section, or null. */
 function stepBound(ctx: Ctx): Output {
 	try {
@@ -2223,28 +2249,8 @@ function stepBound(ctx: Ctx): Output {
 	}
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
-	// Open with O_NOFOLLOW and read the fd: a symlink swapped in after the checks
-	// above fails the open instead of being followed into the record read.
-	let record: ShipRecord | undefined;
-	let fd: number;
-	if (constants.O_NOFOLLOW === undefined)
-		return { ok: false, done: false, reason: "state file missing or unreadable" };
-	try {
-		fd = openSync(resolve(ctx.statePath), (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
-	} catch {
-		return { ok: false, done: false, reason: "state file missing or unreadable" };
-	}
-	try {
-		if (!fstatSync(fd).isFile()) return { ok: false, done: false, reason: "state file missing or unreadable" };
-		const parsed: unknown = JSON.parse(readFileSync(fd, "utf8"));
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-			return { ok: false, done: false, reason: "state file missing or unreadable" };
-		record = parsed as ShipRecord;
-	} catch {
-		return { ok: false, done: false, reason: "state file missing or unreadable" };
-	} finally {
-		closeSync(fd);
-	}
+	const record = readRecordNoFollow(resolve(ctx.statePath));
+	if (!record) return { ok: false, done: false, reason: "state file missing or unreadable" };
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
 	return { ok: true, done: true, pr: validatedPrRef(record.ship?.pr) };
@@ -2287,7 +2293,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 			skipped++;
 			continue;
 		}
-		const record = readRecord(join(sessionsDir, name));
+		const record = readRecordNoFollow(join(sessionsDir, name));
 		if (!record) {
 			skipped++;
 			continue;
@@ -2370,8 +2376,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase()) ||
 			urlRepo === undefined ||
 			urlRepo.toLowerCase() !== boundRepo.toLowerCase() ||
-			!headMatches ||
-			!localHeadVerified(ctx, status.headSha)
+			!headMatches
 		)
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
 	}

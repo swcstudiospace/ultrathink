@@ -3683,7 +3683,7 @@ describe("session↔PR binding commands", () => {
 		expect(legacyOk.output).toMatchObject({ ok: true, done: true });
 	});
 
-	test("F-3: bind and mark-merged allow a session with no proven origin repos when GitHub verifies", async () => {
+	test("F-3: bind and mark-merged refuse a session with no proven origin repos (fail closed)", async () => {
 		rmSync(sessionsDir(), { recursive: true, force: true });
 		mkdirSync(sessionsDir(), { recursive: true });
 		writeFileSync(
@@ -3691,12 +3691,24 @@ describe("session↔PR binding commands", () => {
 			JSON.stringify({ sessionId: "s", at: 1, result: { original: "ship it" } }),
 		);
 		const bind = await runShip(bindArgv(), deps());
-		expect(bind.output).toMatchObject({ ok: true, done: true, pr: { number: 7, repo: "o/r" } });
-		const merged = await runShip(
-			["mark-merged", "--state", bindPath()],
-			deps({ status: { state: "MERGED", headSha: "abc1234" } }),
+		expect(bind.output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.pr).toBeUndefined();
+	});
+
+	test("bind accepts headRepo==repo without isCrossRepository, and a currentUser-only fake", async () => {
+		seedSession();
+		const noCross = await runShip(
+			bindArgv(),
+			deps({ status: { isCrossRepository: undefined } }),
 		);
-		expect(merged.output).toMatchObject({ ok: true, done: true });
+		expect(noCross.output).toMatchObject({ ok: true, done: true, pr: { number: 7 } });
+		seedSession();
+		const base = deps();
+		const aliasOnly: ShipDeps = {
+			...base,
+			github: (cwd) => ({ ...base.github(cwd), authenticatedUser: undefined, currentUser: () => "dev" }),
+		};
+		expect((await runShip(bindArgv(), aliasOnly)).output).toMatchObject({ ok: true, done: true });
 	});
 
 	test("bind/find reject malformed --repo, mark-merged rejects non-decimal --merged-at, find recovers legacy repo from url", async () => {
@@ -3739,9 +3751,15 @@ describe("session↔PR binding commands", () => {
 			done: true,
 			matches: [{ session: "s", where: "current" }],
 		});
+		// Legacy author-less bound PR stays readable via bound.
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+			ok: true,
+			done: true,
+			pr: { number: 7 },
+		});
 	});
 
-	test("bind refuses an abbreviated head by prefix and refuses a repo outside the session origin", async () => {
+	test("bind accepts an abbreviated head by prefix (stored expanded) and refuses a repo outside the session origin", async () => {
 		seedSession();
 		const full = "abc1234" + "0".repeat(33);
 		// Legacy migration: a correct abbreviated head verifies by exact prefix and
