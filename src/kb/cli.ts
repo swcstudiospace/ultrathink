@@ -927,9 +927,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		} catch (error) {
 			// Corrupt generations pointer is a failure, never the synthetic
 			// empty view: no --json/--out output, exit 1.
-			(deps.stderr ?? deps.stdout)(
-				`ultrathink-kb: gen status-view: ${errorLine(deps, error)}\n`,
-			);
+			(deps.stderr ?? deps.stdout)(`ultrathink-kb: gen status-view: ${errorLine(deps, error)}\n`);
 			return 1;
 		}
 		if (built === null) {

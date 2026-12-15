@@ -546,10 +546,7 @@ describe("kb drift", () => {
 		// Corrupt pointer: status-view exits 1 and honours neither --json nor --out.
 		const outPath = join(dir, "status-out.md");
 		expect(
-			await runKbCli(
-				["gen", "status-view", "--dir", dir, "--json", "--out", outPath],
-				deps,
-			),
+			await runKbCli(["gen", "status-view", "--dir", dir, "--json", "--out", outPath], deps),
 		).toBe(1);
 		expect(existsSync(outPath)).toBe(false);
 	});
@@ -565,8 +562,6 @@ describe("kb drift", () => {
 		).not.toThrow();
 		const linkParent = join(base, "link-parent");
 		symlinkSync(realParent, linkParent, "dir");
-		expect(() => assertSafeWriteParentDir(join(linkParent, "generations.json"))).toThrow(
-			/symlink/,
-		);
+		expect(() => assertSafeWriteParentDir(join(linkParent, "generations.json"))).toThrow(/symlink/);
 	});
 });
