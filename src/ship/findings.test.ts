@@ -373,6 +373,28 @@ describe("reconcileRound", () => {
 		expect(open.map((f) => f.id)).toEqual(["F-1", "F-2"]);
 	});
 
+	// F-8: a fixer commit reviewed locally before the push moves the PR
+	// head folds round 2 at the SAME headSha; the legacy later-round rule
+	// must address on non-reproduction there (moved-head folds above still
+	// require touched evidence).
+	test("a later round at the same head addresses a finding (F-8)", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		const fold = reconcileRound(ledger, [], { round: 2, headSha: "a".repeat(40) });
+		expect(fold.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
+		const unlocated = createLedger("acme/app", 7);
+		reconcileRound(unlocated, [raw({ path: undefined, severity: "minor" })], {
+			round: 1,
+			headSha: "a".repeat(40),
+		});
+		const unlocatedFold = reconcileRound(unlocated, [], {
+			round: 2,
+			headSha: "a".repeat(40),
+		});
+		expect(unlocatedFold.addressed.map((f) => f.id)).toEqual(["F-1"]);
+	});
+
 	test("a finding re-raised at the moved head keeps its id and follows the head", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });

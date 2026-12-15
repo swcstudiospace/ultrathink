@@ -301,8 +301,12 @@ export interface ReconcileResult {
  * raw finding becomes a new record with the next id. An open finding this
  * round does not raise counts as addressed when the fold carries evidence
  * that the finding no longer reproduces:
- * - the fold reviews a LATER round of this ledger (`roundRaised < round`),
- *   or
+ * - the fold reviews a LATER round of this ledger (`roundRaised < round`)
+ *   at the SAME head (F-8: a fixer modifies the file locally and the
+ *   re-review runs before the push moves the PR head, so the fold still
+ *   carries the raised headSha - the pre-existing later-round rule
+ *   addresses on non-reproduction there), or at a DIFFERENT head with
+ *   touched-path evidence for the finding's file, or
  * - the fold is at the SAME round but a DIFFERENT head, AND the caller
  *   supplies `touchedPaths` evidence that the diff since the finding was
  *   raised touched the finding's file. This is the cross-run case: a fresh
@@ -323,10 +327,10 @@ export interface ReconcileResult {
  * the same-round cross-run clear on moved-head plus touched-file evidence
  * (the latch fix: seeded majors fixed between runs must reach 5/5 in round
  * 1). Unlocated blockers never auto-address by disappearance; unlocated
- * non-blockers require a later round on a moved head. Callers supplying no touched-path evidence at all
- * fail closed for located findings: a later-round fold on a moved head
- * alone clears nothing (no later-round exception). A fold over the same
- * head clears nothing. Disputed
+ * non-blockers require a later round. Callers supplying no touched-path evidence at all
+ * fail closed for located findings on a moved head: a later-round fold on a
+ * moved head alone clears nothing. A same-round fold over the same head
+ * clears nothing. Disputed
  * findings are exempt from the auto-transition either way: a dispute is a
  * human stance, and disappearance alone does not settle it.
  */
@@ -438,8 +442,14 @@ export function reconcileRound(
 		// file plus non-reproduction (or via an explicit human
 		// waived/false-positive disposition). Minor/nit non-security
 		// findings keep the same-round cross-run latch fix. Without any
-		// evidence channel (legacy callers), a located finding fails
-		// closed: later-round plus moved head alone never clears it.
+		// evidence channel (legacy callers), a located finding on a moved
+		// head fails closed: later-round plus moved head alone never
+		// clears it. A later-round fold at the SAME head clears on
+		// non-reproduction (F-8): the muse-ci loop pushes each fix commit
+		// before re-reviewing, so its folds move head - but a driver that
+		// commits and re-reviews locally before pushing folds round 2 at
+		// the raised headSha, and requiring headMoved there made such
+		// findings unaddressable within the run at any severity.
 		// Orchestrator decision (SPE-47514): the gate is BLOCKER-only. A
 		// same-round cross-run fold must still clear seeded majors and
 		// security findings on moved-head + touched-file evidence, or the
@@ -449,9 +459,15 @@ export function reconcileRound(
 		// the later-round requirement (F-8): one reviewer miss plus a cosmetic
 		// file touch must never launder a blocker to 5/5.
 		const highStakes = finding.severity === "blocker";
+		// F-8: a later-round fold at the same head addresses on
+		// non-reproduction (the legacy rule); a moved head still requires
+		// touched-path evidence, and a same-round fold still requires a
+		// moved head plus touched evidence (non-blockers only).
 		const eligible = located
-			? evidenceSupplied && headMoved && touchedForFinding && (!highStakes || laterRound)
-			: !highStakes && laterRound && headMoved;
+			? laterRound
+				? !headMoved || (evidenceSupplied && touchedForFinding)
+				: evidenceSupplied && headMoved && touchedForFinding && !highStakes
+			: !highStakes && laterRound;
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {
 			finding.disposition = { status: "addressed", round: input.round };
 			finding.roundResolved = input.round;
