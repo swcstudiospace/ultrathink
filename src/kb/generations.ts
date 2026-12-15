@@ -250,11 +250,23 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 	const blobText = (repoRoot: string, oid: string): string | null => {
 		const key = `${repoRoot}\0${oid}`;
 		if (blobCache.has(key)) return blobCache.get(key) ?? null;
-		// F-17: fetch ONLY the requested oid. Callers demand blob text only
-		// for walked/pinned paths (and HEAD symlink blobs), so excluded
-		// blobs (binary/lockfile/oversize/vendor) are never fetched or
-		// cached, and one unreadable blob nulls only its own path.
-		for (const [wantOid, text] of gitCatFileBatch(repoRoot, [oid]))
+		// F-18: batch-prefetch up to 31 following uncached blob oids from
+		// the already-listed trees in the same cat-file invocation, so the
+		// pin loop costs ~O(files/32) subprocesses, not one per blob. The
+		// requested oid is always first; a failed blob nulls only itself.
+		const batch: string[] = [oid];
+		const inBatch = new Set(batch);
+		for (const [treeKey, tree] of cache) {
+			if (batch.length >= 32) break;
+			if (!treeKey.startsWith(`${repoRoot}\0`)) continue;
+			for (const entry of tree.values()) {
+				if (blobCache.has(`${repoRoot}\0${entry.oid}`) || inBatch.has(entry.oid)) continue;
+				batch.push(entry.oid);
+				inBatch.add(entry.oid);
+				if (batch.length >= 32) break;
+			}
+		}
+		for (const [wantOid, text] of gitCatFileBatch(repoRoot, batch))
 			blobCache.set(`${repoRoot}\0${wantOid}`, text);
 		return blobCache.get(key) ?? null;
 	};
@@ -314,12 +326,19 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		}
 		// Intermediate symlink component: thread the remainder through the
 		// link target (e.g. `linkdir/file` where `linkdir` is a symlink).
+		// F-18: longest ancestor prefix via segment map lookups, not an
+		// O(tree) scan per resolved path.
 		let linkPath = "";
 		let linkEntry: HeadTreeEntry | undefined;
-		for (const [p, e] of tree) {
-			if (e.mode === "120000" && relPath.startsWith(`${p}/`) && p.length > linkPath.length) {
-				linkPath = p;
-				linkEntry = e;
+		{
+			const segs = relPath.split("/");
+			for (let i = 1; i < segs.length; i += 1) {
+				const p = segs.slice(0, i).join("/");
+				const e = tree.get(p);
+				if (e?.mode === "120000") {
+					linkPath = p;
+					linkEntry = e;
+				}
 			}
 		}
 		if (linkEntry !== undefined) {
@@ -339,10 +358,15 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		}
 		let bestPath = "";
 		let best: HeadTreeEntry | undefined;
-		for (const [p, e] of tree) {
-			if (e.mode === "160000" && relPath.startsWith(`${p}/`) && p.length > bestPath.length) {
-				bestPath = p;
-				best = e;
+		{
+			const segs = relPath.split("/");
+			for (let i = 1; i < segs.length; i += 1) {
+				const p = segs.slice(0, i).join("/");
+				const e = tree.get(p);
+				if (e?.mode === "160000") {
+					bestPath = p;
+					best = e;
+				}
 			}
 		}
 		if (best === undefined) return null;
@@ -1583,9 +1607,11 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		// validation on Linux and be treated as a not-walked entry that
 		// still records a new generation. On non-POSIX separators (where
 		// LF/CR cannot occur in filenames) keep rejecting LF/CR too.
-		!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(path) &&
+		// F-22: LF/CR rejected on every platform (line-oriented legacy
+		// consumers and the sorted JSON manifest stay unambiguous); TAB
+		// stays legal POSIX and is carried intact by the -z stream.
+		!/[\x00-\x08\x0a\x0b\x0c\x0d\x0e-\x1f\x7f]/.test(path) &&
 		!path.includes("\\") &&
-		(sep === "/" || !/[\n\r]/.test(path)) &&
 		path.split("/").every(
 			(seg) =>
 				seg !== "" &&
@@ -1691,7 +1717,18 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 			// claim across a long (minutes) embed; age-based expiry would
 			// delete its in-flight claim. A future process (dead pid)
 			// sweeps it via the isAlive check above.
-			if (owner === pid) continue;
+			if (owner === pid) {
+				// F-23: a same-pid orphan from a crashed predecessor whose
+				// pid was reused is reclaimable once stale; a fresh one may
+				// be a concurrent same-process claim, so keep it.
+				let fresh = true;
+				try {
+					fresh = Date.now() - statSync(join(resolve(dir), name)).mtimeMs <= EMPTY_LOCK_STALE_MS;
+				} catch {
+					fresh = true;
+				}
+				if (fresh) continue;
+			}
 			rmSync(join(resolve(dir), name), { recursive: true, force: true });
 		}
 	} catch {
@@ -1704,7 +1741,27 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 		} catch (error) {
 			if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
 			const holderPid = holderPidOf();
-			if (holderPid === pid || (holderPid !== null && isAlive(holderPid)))
+			// F-23: a stale lock carrying our own (reused) pid from a crashed
+			// predecessor falls through to the atomic reclaim below; only a
+			// fresh same-pid lock (concurrent same-process holder) refuses.
+			let samePidFresh = false;
+			if (holderPid === pid) {
+				try {
+					let latest = statSync(lockPath).mtimeMs;
+					try {
+						latest = Math.max(latest, statSync(join(lockPath, "pid")).mtimeMs);
+					} catch {
+						// No pid file: dir mtime alone decides.
+					}
+					samePidFresh = Date.now() - latest <= EMPTY_LOCK_STALE_MS;
+				} catch {
+					samePidFresh = true;
+				}
+			}
+			if (
+				(holderPid === pid && samePidFresh) ||
+				(holderPid !== null && holderPid !== pid && isAlive(holderPid))
+			)
 				throw new GenerationLockError(lockPath, holderPid);
 			if (holderPid === null) {
 				// Pid-less lock: a holder still between mkdir and pid-write is
@@ -2290,6 +2347,10 @@ export async function applyGeneration(
 		let db: Database | undefined;
 		let filesBefore = 0;
 		let chunksBefore = 0;
+		// F-20: stored embed model / builder version of the current bundle,
+		// checked before any unchanged embedding is reused.
+		let storedModel = "";
+		let storedBuilder = "";
 		try {
 			db = openIndexDb(scratchPath);
 			// F-19: production repair caller: a truncated kb_files on the
@@ -2297,6 +2358,23 @@ export async function applyGeneration(
 			migrateIndexDb(db, { repair: true });
 			filesBefore = countChunkFiles(db);
 			chunksBefore = countRows(db, "chunks");
+			try {
+				storedModel =
+					db.query<{ value: string }, []>("SELECT value FROM meta WHERE key = 'model'").get()
+						?.value ?? "";
+				if (storedModel === "")
+					storedModel =
+						db.query<{ model: string }, []>(
+							"SELECT model FROM chunks WHERE model != '' LIMIT 1",
+						).get()?.model ?? "";
+				storedBuilder =
+					db.query<{ value: string }, []>(
+						"SELECT value FROM meta WHERE key = 'kb.builder_version'",
+					).get()?.value ?? "";
+			} catch {
+				// Missing meta tables: stored values stay "" and no
+				// consistency escalation triggers on absent provenance.
+			}
 		} catch (error) {
 			try {
 				db?.close();
@@ -2407,6 +2485,17 @@ export async function applyGeneration(
 					: effectiveChangedCount > oversizeFraction * filesBefore
 						? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
 						: null;
+			// F-20: never mix vector spaces / builder versions in one
+			// generation: a model or builder change escalates to a full
+			// rebuild (which re-embeds mismatched chunks) instead of
+			// silently reusing unchanged files' old-model embeddings.
+			if (escalate === null) {
+				const cfgModel = deps.embed.config?.model?.trim();
+				if (storedBuilder !== "" && storedBuilder !== builderVersion)
+					escalate = `builder version changed (${storedBuilder} -> ${builderVersion}); re-embedding all chunks`;
+				else if (cfgModel && storedModel !== "" && cfgModel !== storedModel)
+					escalate = `embed model changed (${storedModel} -> ${cfgModel}); re-embedding all chunks`;
+			}
 		} catch (error) {
 			try {
 				db.close();
@@ -2737,6 +2826,13 @@ export async function applyGeneration(
 						});
 					}
 				}
+				// F-19: unchanged files keep their rows/content, but their
+				// head_sha must advance to the new head like every other
+				// row, or the inventory stays mixed-stale after chaining.
+				db.query("UPDATE kb_files SET head_sha = ? WHERE head_sha != ?").run(
+					opts.headSha,
+					opts.headSha,
+				);
 				stampKbProvenance(db, {
 					generation,
 					baseSha: opts.baseSha,

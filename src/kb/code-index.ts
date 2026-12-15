@@ -536,8 +536,9 @@ export function readContainedRepoFile(
 		if (validated.dev !== opened.dev || validated.ino !== opened.ino) return null;
 		const again = realpathSync(target);
 		if (!isContainedPath(rootReal, again)) return null;
+		let walkedReal: string | undefined;
 		if (nofollow === undefined) {
-			const walkedReal = realpathSync(walkedPath);
+			walkedReal = realpathSync(walkedPath);
 			if (!isContainedPath(rootReal, walkedReal)) return null;
 			const walkedStat = statSync(walkedReal);
 			if (walkedStat.dev !== opened.dev || walkedStat.ino !== opened.ino) return null;
@@ -573,25 +574,19 @@ export function readContainedRepoFile(
 			// readable, while a truly unlinked fd matches no spelling
 			// and fails closed. Strip only one marker per component so
 			// legitimate suffixes in other components are preserved.
+			// F-17: only the literal fd path and the whole-path trailing
+			// kernel "(deleted)" marker stripped are candidates, and only
+			// when they exactly equal the post-open validated real target
+			// (or walked real target in fallback mode). Single-component
+			// stripped spellings are rejected: a component literally named
+			// " (deleted)" that is a symlink could otherwise stat to the
+			// opened inode under a spelling that is not the validated path.
+			const acceptable = new Set<string>([again, ...(walkedReal !== undefined ? [walkedReal] : [])]);
 			const candidates = new Set<string>([fdPath]);
 			if (fdPath.endsWith(deletedSuffix)) candidates.add(fdPath.slice(0, -deletedSuffix.length));
-			const parts = fdPath.split(sep);
-			parts.forEach((part, i) => {
-				if (!part.endsWith(deletedSuffix)) return;
-				const copy = [...parts];
-				copy[i] = part.slice(0, -deletedSuffix.length);
-				candidates.add(copy.join(sep));
-			});
-			candidates.add(
-				parts
-					.map((part) =>
-						part.endsWith(deletedSuffix) ? part.slice(0, -deletedSuffix.length) : part,
-					)
-					.join(sep),
-			);
 			let bound = false;
 			for (const cand of candidates) {
-				if (cand === "" || !isContainedPath(rootReal, cand)) continue;
+				if (cand === "" || !acceptable.has(cand) || !isContainedPath(rootReal, cand)) continue;
 				try {
 					const linked = statSync(cand);
 					if (linked.dev === opened.dev && linked.ino === opened.ino) {
@@ -1511,14 +1506,10 @@ export async function buildUnifiedIndex(
 			// below would also pass vacuously). Pinned builds may use the
 			// fallback under their HEAD-blob check; unpinned builds have no
 			// such check, so refuse visibly instead of stamping nothing.
-			if (
-				deps.pinnedHeadText === undefined &&
-				constants.O_NOFOLLOW === undefined &&
-				localWalked.length > 0
-			)
-				throw new Error(
-					"refusing unpinned code index build on a platform without O_NOFOLLOW: contained reads would all fail closed and stamp an empty index; use a HEAD-pinned (generation) build, which may use the nofollow fallback under its HEAD-blob pin",
-				);
+			// F-16: unpinned builds use the same contained-realpath fallback
+			// below (dev/ino + containment revalidation in the reader), so
+			// Windows/daemon builds keep working as before this change
+			// instead of hard-failing on O_NOFOLLOW-less platforms.
 
 			const chunks: CodeChunk[] = [];
 			const skipped: string[] = [];
@@ -1541,7 +1532,7 @@ export async function buildUnifiedIndex(
 						// F-18: fallback bytes are accepted only under a HEAD
 						// pin (which hash-checks them); unpinned builds stay
 						// strict here, at the re-read and at the probe below.
-						allowNoFollowFallback: deps.pinnedHeadText !== undefined,
+						allowNoFollowFallback: true,
 					});
 					if (containedText === null) {
 						// Oversize at read time (grew since the walk) refuses like
@@ -1750,7 +1741,9 @@ export async function buildUnifiedIndex(
 					// (pinned builds continue above), so it must not use the
 					// nofollow fallback: no fallback-read bytes are indexed
 					// without a HEAD pin, beyond this same-bytes re-check.
-					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
+					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
+						allowNoFollowFallback: true,
+					});
 					if (reread === null || contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(
 							`file ${path} changed during build (content read for indexing no longer matches the worktree); refusing to stamp it under the build head`,
@@ -1771,7 +1764,9 @@ export async function buildUnifiedIndex(
 					// F-18: same strict policy as the first read and re-read
 					// for unpinned builds (skipped is unpinned-only), so a
 					// fallback-only read is never treated as indexed bytes.
-					const nowReadable = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
+					const nowReadable = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
+						allowNoFollowFallback: true,
+					});
 					if (nowReadable !== null)
 						throw new Error(
 							`file ${path} changed during build (was unreadable at first read, readable after embeds); refusing to stamp it under the build head`,

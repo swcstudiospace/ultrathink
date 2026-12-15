@@ -498,11 +498,9 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			k.toUpperCase().endsWith("_KEY") ||
 			k.toUpperCase().endsWith("APIKEY");
 		if (INNOCUOUS_VALUES.has(v.trim().toLowerCase())) continue;
-		// Exact scrubbing only for values >=8 chars for every credential
-		// shape: a 4-char value split/join would corrupt SHAs/identifiers
-		// containing it. Header-shape scrubs below and the named
-		// ULTRATHINK_KB_TOKEN scrub above still catch short secrets.
-		if (v.trim().length < 8) continue;
+		// Exact-scrub every non-innocuous credential value, however short
+		// (F-21): a 4-7 char embed/KB token echoed bare must not leak;
+		// innocuous flag values were filtered above so diagnostics stay intact.
 		if (segments.some((s) => CRED_SEGMENTS.has(s)) || strong || hasAuthSubstring)
 			secretValues.push(v);
 	}

@@ -1280,6 +1280,92 @@ PRAGMA user_version = 1;
 		expect(moved.chunks.map((c) => c.text).join("\n")).toContain("sub = 1");
 	});
 
+	test("F-19/F-22: unchanged rows advance head_sha; explicit LF changed set is rejected", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app only");
+		await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(fileRows(bundlePath(dir), "src/util.ts").kbFile?.head_sha).toBe(head);
+		writeFiles(root, { "src/app.ts": APP_V1 });
+		const head2 = commitAll(root, "revert app");
+		await expect(
+			applyGeneration(
+				dir,
+				{
+					repoRoot: root,
+					baseSha: head,
+					headSha: head2,
+					oversizeFraction: 1,
+					changedSet: [{ path: "src/bad\nname.ts", status: "M" }],
+				},
+				{ embed: fakeEmbed(), now: () => NOW },
+			),
+		).rejects.toThrow(/invalid changed-set/);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(1);
+	});
+
+	test("F-20: embed model change escalates apply to a full rebuild", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed("mini-2"), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(true);
+		expect(manifest.escalationReason).toContain("embed model changed");
+		expect(metaValue(bundlePath(dir), "model")).toBe("mini-2");
+	});
+
+	test("F-21: short embed token echoed bare is scrubbed from the error line", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: root,
+			env: { ULTRATHINK_EMBED_TOKEN: "zk9xQ" },
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error("embed failed zk9xQ tail");
+				},
+			} as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain("zk9xQ");
+	});
+
+	test("F-23: stale lock carrying a reused own pid is reclaimed", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		const lockDir = join(dir, "generations.lock");
+		mkdirSync(lockDir, { recursive: true });
+		const pidPath = join(lockDir, "pid");
+		writeFileSync(pidPath, `pid=${process.pid} token=stale-token startedAt=old\n`);
+		const old = new Date(Date.now() - 60_000);
+		utimesSync(pidPath, old, old);
+		utimesSync(lockDir, old, old);
+		await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW });
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(0);
+	});
+
 	test("F-17: tab-containing filename applies through validateChangedSet", async () => {
 		const { root, head: base } = makeRepo({ "src/with\ttab.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		const dir = kbDir();
