@@ -165,7 +165,8 @@ function parseArgs(argv: string[]): ParseOutcome {
 			const token = rest[i] as string;
 			if (token.startsWith("--")) {
 				if (token.includes("=")) {
-					const eq = splitEqFlag(token) as { name: string; value: string };
+					const eq = splitEqFlag(token);
+					if (eq === null) return { ok: false, error: `unknown argument ${token}` };
 					const name = eq.name;
 					const value = eq.value;
 					// F-29: `=value` form of a boolean gen-inapplicable flag gets

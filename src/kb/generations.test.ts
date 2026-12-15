@@ -1505,6 +1505,9 @@ PRAGMA user_version = 1;
 		errOut = "";
 		expect(await runKbCli(["gen", "--dir=--json", "status"], deps)).toBe(2);
 		expect(errOut).toContain("--dir needs a value");
+		errOut = "";
+		expect(await runKbCli(["gen", "--=x", "bootstrap"], deps)).toBe(2);
+		expect(errOut).toContain("unknown argument --=x");
 	});
 
 	test("F-17: dirty submodule at recorded HEAD refuses bootstrap", async () => {

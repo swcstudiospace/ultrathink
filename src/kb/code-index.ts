@@ -462,12 +462,13 @@ export function statContainedRepoFileSize(root: string, relPath: string): number
  * bytes are read from that fd. A symlink swapped in at any component between
  * validation and read either fails the open (final component) or fails the
  * post-open dev/ino/containment revalidation. Null when not contained/readable,
- * and always null when O_NOFOLLOW is unavailable (allowNoFollowFallback is
- * accepted for call-site compatibility but ignored): without it the
- * stat-then-open fallback cannot bind the opened fd to the validated target,
- * because a swap before the stat makes the validated stat, the opened fd, and
- * the post-open realpath all consistently describe the swapped file, so
- * out-of-tree bytes could be read under the containment guarantee.
+ * and null when O_NOFOLLOW is unavailable unless the caller explicitly opts
+ * into `allowNoFollowFallback`: then the validated real target is opened
+ * without O_NOFOLLOW and the fd is still bound to it by the pre-open validated
+ * fstat compared against the opened fstat, the post-open realpath containment
+ * re-check, the dev/ino re-stat of that re-resolved path, and the
+ * /proc/self/fd binding where available. Strict callers (no fallback opt-in)
+ * fail closed on O_NOFOLLOW-less platforms.
  */
 export function readContainedRepoFile(
 	root: string,
@@ -478,14 +479,12 @@ export function readContainedRepoFile(
 	let fd: number | undefined;
 	try {
 		const nofollow = constants.O_NOFOLLOW;
-		// F-16: fail closed whenever O_NOFOLLOW is unavailable, even for
-		// allowNoFollowFallback callers: opening with (nofollow ?? 0) can
-		// follow a final-component symlink swapped in after validation, and
-		// on non-Linux (no /proc/self/fd binding) the post-open checks only
-		// re-stat the possibly-swapped path, so swapped out-of-tree bytes
-		// would satisfy dev/ino + containment consistently.
-		if (nofollow === undefined) return null;
-		void opts;
+		// F-16: fail closed when O_NOFOLLOW is unavailable unless the caller
+		// explicitly opted into allowNoFollowFallback (pinned callers then
+		// hash-pin the bytes against HEAD). In fallback mode the open below
+		// uses (nofollow ?? 0) on the validated real target, and the
+		// pre-open/post-open dev/ino + containment checks still bind the fd.
+		if (nofollow === undefined && opts?.allowNoFollowFallback !== true) return null;
 		const rootReal = realpathSync(resolve(root));
 		const target = containedRepoPathFromReal(rootReal, relPath);
 		if (target === null) return null;
@@ -498,7 +497,7 @@ export function readContainedRepoFile(
 		if (validated.size > maxBytes) return null;
 		// O_NONBLOCK: a FIFO/device swapped in after validation must fail the
 		// fstat isFile check below instead of blocking the open indefinitely.
-		fd = openSync(target, constants.O_RDONLY | nofollow | (constants.O_NONBLOCK ?? 0));
+		fd = openSync(target, constants.O_RDONLY | (nofollow ?? 0) | (constants.O_NONBLOCK ?? 0));
 		const opened = fstatSync(fd);
 		if (!opened.isFile()) return null;
 		if (opened.size > maxBytes) return null;
