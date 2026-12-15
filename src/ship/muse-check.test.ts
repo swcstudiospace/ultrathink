@@ -248,7 +248,10 @@ describe("isGitAuthFailure (F-5)", () => {
 		["remote: Invalid username or password", true],
 		["gh: Bad credentials (HTTP 401)", false],
 		["error: failed to push some refs", false],
-		["error: failed to push some refs\nremote: Authentication failed for 'https://github.com/acme/app.git/'", true],
+		[
+			"error: failed to push some refs\nremote: Authentication failed for 'https://github.com/acme/app.git/'",
+			true,
+		],
 	])("%s -> %p", (text, expected) => {
 		expect(isGitAuthFailure(text)).toBe(expected);
 	});

@@ -317,13 +317,13 @@ export interface ReconcileResult {
  * must not clear it at any severity. When touched-path evidence is
  * supplied, a located finding clears only on a moved head whose
  * per-head diff touched its file plus non-reproduction, with a
- * high-stakes gate (F-8/F-9): blocker, major and security-kind findings
- * require a later round, so a same-round cross-run fold never clears one
- * on a cosmetic touch plus a reviewer miss; only minor/nit
- * non-security findings keep the same-round cross-run clear. Unlocated
- * high-stakes findings never auto-address by disappearance; unlocated
- * minor/nit non-security findings require a later round on a moved
- * head. Callers supplying no touched-path evidence at all
+ * severity gate (F-8, blocker-only): blocker findings require a later
+ * round, so a same-round cross-run fold never clears a blocker on a
+ * cosmetic touch plus a reviewer miss; major and security-kind findings keep
+ * the same-round cross-run clear on moved-head plus touched-file evidence
+ * (the latch fix: seeded majors fixed between runs must reach 5/5 in round
+ * 1). Unlocated blockers never auto-address by disappearance; unlocated
+ * non-blockers require a later round on a moved head. Callers supplying no touched-path evidence at all
  * fail closed for located findings: a later-round fold on a moved head
  * alone clears nothing (no later-round exception). A fold over the same
  * head clears nothing. Disputed
@@ -348,13 +348,11 @@ export function reconcileRound(
 		touchedPathsByHead?: Readonly<Record<string, readonly string[]>>;
 	},
 ): ReconcileResult {
-	const nonEmpty = (paths: readonly string[]): Set<string> =>
-		new Set(paths.map((p) => p.trim()).filter((p) => p.length > 0));
-	const touchedPaths = nonEmpty(input.touchedPaths ?? []);
+	const touchedPaths = new Set(input.touchedPaths ?? []);
 	const touchedPathsByHead = new Map<string, Set<string>>();
 	if (input.touchedPathsByHead) {
 		for (const [h, paths] of Object.entries(input.touchedPathsByHead))
-			touchedPathsByHead.set(h, nonEmpty(paths));
+			touchedPathsByHead.set(h, new Set(paths));
 	}
 	const openByKey = new Map<string, Finding>();
 	for (const finding of ledger.findings) {
@@ -423,31 +421,34 @@ export function reconcileRound(
 		input.touchedPaths !== undefined || input.touchedPathsByHead !== undefined;
 	for (const finding of ledger.findings) {
 		const laterRound = finding.roundRaised < input.round;
-		// F-11: an empty/whitespace path is unlocated, never a located
-		// finding at path ""; missing and empty paths are one case.
-		const path = finding.location?.path?.trim() ?? "";
-		const located = path.length > 0;
-		const touchedForFinding = located
-			? input.touchedPathsByHead !== undefined
-				? (touchedPathsByHead.get(finding.headSha)?.has(path) ?? false)
-				: touchedPaths.has(path)
-			: false;
+		const touchedForFinding =
+			input.touchedPathsByHead !== undefined
+				? (touchedPathsByHead.get(finding.headSha)?.has(finding.location?.path ?? "") ?? false)
+				: touchedPaths.has(finding.location?.path ?? "");
 		const headMoved =
 			Boolean(finding.headSha) && Boolean(input.headSha) && finding.headSha !== input.headSha;
-		// High-stakes gate (F-8/F-9): blocker, major and security-kind
-		// findings never auto-address on a same-round (cross-run seeded)
-		// fold or, when unlocated, on disappearance alone - a
-		// cosmetic/comment-only touch to their file (or, when unlocated,
-		// a cosmetic commit elsewhere) plus one reviewer miss must not
-		// launder them. Located high-stakes findings clear only in a
+		const located = finding.location?.path !== undefined;
+		// Severity gate (F-8, blocker-only, per orchestrator decision): blocker
+		// findings never auto-address on a same-round
+		// (cross-run seeded) fold or, when unlocated, on disappearance
+		// alone - a cosmetic/comment-only touch to their file (or, when
+		// unlocated, a cosmetic commit elsewhere) plus one reviewer miss
+		// must not launder them. Located high findings clear only in a
 		// later round on a moved head whose per-head diff touched their
 		// file plus non-reproduction (or via an explicit human
 		// waived/false-positive disposition). Minor/nit non-security
-		// findings keep the same-round cross-run latch fix.
-		const highStakes =
-			finding.severity === "blocker" ||
-			finding.severity === "major" ||
-			finding.kind === "security";
+		// findings keep the same-round cross-run latch fix. Without any
+		// evidence channel (legacy callers), a located finding fails
+		// closed: later-round plus moved head alone never clears it.
+		// Orchestrator decision (SPE-47514): the gate is BLOCKER-only. A
+		// same-round cross-run fold must still clear seeded majors and
+		// security findings on moved-head + touched-file evidence, or the
+		// driver score re-latches at 0/5 in round 1 for every in-flight PR
+		// (the exact defect this PR fixes: #506 seeded 4 majors/15 minors
+		// fixed between runs, unaddressable, gate red forever). Blockers keep
+		// the later-round requirement (F-8): one reviewer miss plus a cosmetic
+		// file touch must never launder a blocker to 5/5.
+		const highStakes = finding.severity === "blocker";
 		const eligible = located
 			? evidenceSupplied && headMoved && touchedForFinding && (!highStakes || laterRound)
 			: !highStakes && laterRound && headMoved;

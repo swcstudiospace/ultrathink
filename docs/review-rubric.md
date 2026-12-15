@@ -38,15 +38,15 @@ address, and a finding counts as addressed only when a fold carries
 evidence it no longer reproduces: the fold reviews a different head
 than the finding was raised on, per-head diff evidence shows the
 change since it was raised touched the finding's file, and the fold
-no longer raises it. High-stakes gate: blocker, major and
-security-kind findings require a later round, so a same-round fold of
-a fresh run seeded from the prior verdict comment never clears one -
-a cosmetic/comment-only touch to its file plus one reviewer miss
-cannot launder it; it clears when a later round no longer reproduces
-it on a touched, moved head, or by an explicit human
-waived/false-positive disposition. Only minor/nit non-security
-findings clear cross-run at the same round on that evidence (the
-latch fix, SPE-47514). A later
+no longer raises it. Severity gate (blocker-only): blocker findings
+require a later round, so a same-round fold of a fresh run seeded from
+the prior verdict comment never clears a blocker - a
+cosmetic/comment-only touch to its file plus one reviewer miss cannot
+launder it; it clears when a later round no longer reproduces it on a
+touched, moved head, or by an explicit human waived/false-positive
+disposition. Major, security-kind, minor and nit findings clear
+cross-run at the same round on that evidence - seeded majors fixed
+between runs reach 5/5 in round 1 (the latch fix, SPE-47514). A later
 round with no touched-file evidence clears a located finding nothing
 - a cosmetic commit that leaves the finding's file untouched,
 followed by a reviewer miss, never addresses it. Any fold over the
