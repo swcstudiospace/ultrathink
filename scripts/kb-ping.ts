@@ -4,7 +4,7 @@
  * KB merge-ping sender (DESIGN.md §1): pure builders + a `--post` CLI, run by
  * `.github/workflows/kb-ping.yml` on push to the default branch. A squash merge
  * is one push = one merge SHA = exactly one thin signed ping (KB-42-01). The
- * caller holds ONLY the HMAC secret — no KB store credential exists on this
+ * caller holds ONLY the HMAC secret - no KB store credential exists on this
  * path, so the ping is a notification, never an ingestion command.
  *
  * `buildPingPayload` / `signPingPayload` are pure (fixed event, secret, ts,
@@ -65,7 +65,7 @@ function prFromEvent(event: PushEventLike): PingEnvelope["pr"] {
 	const record = headCommit as Record<string, unknown>;
 	// GitHub push payloads include pull-request metadata inconsistently; accept
 	// either shape seen in practice (`pull-request` object or a `pull_requests`
-	// array), best-effort per §8.3 — no GITHUB_TOKEN lookup in v1.
+	// array), best-effort per §8.3 - no GITHUB_TOKEN lookup in v1.
 	const direct = record["pull-request"] ?? record.pull_request;
 	if (direct !== null && typeof direct === "object") {
 		const pr = direct as { number?: unknown; html_url?: unknown };
@@ -78,7 +78,7 @@ function prFromEvent(event: PushEventLike): PingEnvelope["pr"] {
 
 /**
  * Build the thin envelope from a push event: `before` → baseSha, `after` →
- * mergeSha, added/modified/removed → changedPaths (A/M/D — renames are
+ * mergeSha, added/modified/removed → changedPaths (A/M/D - renames are
  * reconstructed receiver-side from the git range, §1). Caps the path list at
  * `KB_PING_MAX_CHANGED_PATHS` with `truncated: true`, and refuses to emit an
  * envelope whose serialized body would exceed the 32 KiB wire cap by degrading
@@ -94,13 +94,13 @@ export function buildPingPayload(input: BuildPayloadInput): PingEnvelope | null 
 		return null;
 	}
 	// An all-zero `after` is a branch deletion; an all-zero `before` a fresh
-	// branch — neither is a merge to be published.
+	// branch - neither is a merge to be published.
 	if (/^0+$/.test(mergeSha) || /^0+$/.test(baseSha)) return null;
 	const headCommitId = typeof event.head_commit?.id === "string" ? event.head_commit.id : null;
 	if (headCommitId !== null && headCommitId !== mergeSha) return null;
 
 	// Net change across the push's commits, in order: a path added then
-	// modified nets to A; removed nets to D (re-adding after a delete nets M —
+	// modified nets to A; removed nets to D (re-adding after a delete nets M -
 	// conservative, and the receiver cross-checks the range anyway, §3.3).
 	const net = new Map<string, "A" | "M" | "D">();
 	for (const commit of Array.isArray(event.commits) ? event.commits : []) {
@@ -244,7 +244,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<numb
 	}
 	const shapeError = kbPingEnvelopeError(envelope);
 	if (shapeError !== null) {
-		process.stderr.write(`kb-ping: refusing to send — ${shapeError}\n`);
+		process.stderr.write(`kb-ping: refusing to send - ${shapeError}\n`);
 		return 1;
 	}
 	try {

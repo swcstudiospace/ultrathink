@@ -2,15 +2,15 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * KB ping consumer (DESIGN.md §3): drains `.kb-pings` inside the daemon's
- * existing single-flight funnel, one coalesced `applyGeneration` per repo —
+ * existing single-flight funnel, one coalesced `applyGeneration` per repo -
  * the changed-only publish that satisfies KB-42-02 without ever calling
  * bootstrap or a full ingestion (SC3).
  *
  * T4 gate: the atomic generation publish lives in `src/kb/generations.ts`
  * (`applyGeneration` / `readGenerationPointer` / `ChangedFile`), which is open
- * PR #508 — NOT on main yet. This module therefore consumes that API through
+ * PR #508 - NOT on main yet. This module therefore consumes that API through
  * the injectable seam below (mirroring #508's frozen contract exactly), and
- * `drainPingsIfWired` — the daemon's single call site — is a deliberate no-op
+ * `drainPingsIfWired` - the daemon's single call site - is a deliberate no-op
  * until `generations.ts` exists on the host. Nothing here fakes a publish: an
  * unwired drain leaves the queue untouched so the ping is consumed the moment
  * #508 lands and the daemon ticks again. The T1 tracer test injects a stub
@@ -19,7 +19,7 @@
  * Failure semantics (§5): a failed apply leaves the queue record `queued` for
  * retry (first failure), writes the incident JSON via `ping-alert.ts`, and on
  * the second consecutive failure raises the env-gated Linear sub-issue. The
- * live generation keeps serving by construction — this module never swaps the
+ * live generation keeps serving by construction - this module never swaps the
  * pointer itself, only `applyGeneration` does.
  *
  * Phase 191, KB-42-02.
@@ -196,7 +196,7 @@ export function isAncestor(
 /**
  * Cross-check the ping's changedPaths against the mirror's git range (§3.3).
  * Returns the ping list when it matches path-for-path; `undefined` (derive
- * from the git range inside `applyGeneration`) otherwise — a null/truncated or
+ * from the git range inside `applyGeneration`) otherwise - a null/truncated or
  * mismatching list is never trusted for correctness, only for thinness.
  */
 export function resolveChangedSet(
@@ -316,7 +316,7 @@ export async function drainPings(
 		const base = pointer?.headSha ?? lastApplied?.lastAppliedSha ?? null;
 		if (base === null) {
 			// No generation exists to chain onto. Bootstrapping is out of scope
-			// here (SC3 — pings never trigger a first full build); leave queued.
+			// here (SC3 - pings never trigger a first full build); leave queued.
 			skipped.push(repo);
 			continue;
 		}
@@ -395,7 +395,7 @@ export async function drainPings(
 					baseSha: base,
 					stage: "escalated-to-full-build",
 					error:
-						"applyGeneration recorded an oversize escalation — surfaced as an exception, not routine",
+						"applyGeneration recorded an oversize escalation - surfaced as an exception, not routine",
 					git,
 					failedAt: now().toISOString(),
 					mirrorRoot: repoRoot,
@@ -409,7 +409,7 @@ export async function drainPings(
 				error instanceof PingWrongBaseError ||
 				(error instanceof Error && error.name === "WrongBaseError")
 			) {
-				// Chain diverged: re-drain next tick against the live pointer — the
+				// Chain diverged: re-drain next tick against the live pointer - the
 				// newest-queued target still ahead covers the missed commits (§3.5).
 				skipped.push(repo);
 				continue;
@@ -443,7 +443,7 @@ export async function drainPings(
 					deps.env ?? process.env,
 				);
 			}
-			// Record stays `queued` — first failure retries next tick (§5).
+			// Record stays `queued` - first failure retries next tick (§5).
 		}
 	}
 	writeCounters(dir, counters);
@@ -453,7 +453,7 @@ export async function drainPings(
 /**
  * The daemon's single call site: dynamic-import the generation stack so the
  * daemon runs unchanged without #508's `generations.ts`; drain only when both
- * the stack and a non-empty queue exist. Never throws — ping consumption must
+ * the stack and a non-empty queue exist. Never throws - ping consumption must
  * not take the build loop down.
  */
 export async function drainPingsIfWired(

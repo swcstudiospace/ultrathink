@@ -3,12 +3,12 @@
 /**
  * KB merge-ping receiver (DESIGN.md §2): a loopback HTTP endpoint the adopted
  * repos' Actions workflows POST signed thin pings to. Runs beside the KB
- * daemon on the host (`bin/ultrathink-kb-ping`), never exposed directly —
+ * daemon on the host (`bin/ultrathink-kb-ping`), never exposed directly -
  * ingress is a reverse proxy / tunnel terminating TLS (§8 HITL).
  *
  * Checks, in order, each with its own code so tests can name them:
  *   413 body over the thin cap · 400 malformed envelope · 401 HMAC mismatch
- *   (current or previous secret — one rotation window) · 408 |now − ts| over
+ *   (current or previous secret - one rotation window) · 408 |now − ts| over
  *   the freshness window · 409 nonce replay · 200 {"status":"duplicate"} when
  *   `repo + mergeSha` is already in the queue (the verifiable no-op, KB-42-01),
  *   otherwise 200 {"status":"queued"} + a `notifyDaemon` kick so the daemon
@@ -128,7 +128,7 @@ export function handlePingBody(
 	const shapeError = kbPingEnvelopeError(envelope);
 	if (shapeError !== null) return reject("malformed", 400, repoFor(""));
 
-	// Check 1 — HMAC over the reconstructed signing string, current or previous
+	// Check 1 - HMAC over the reconstructed signing string, current or previous
 	// secret (constant-time inside). Missing secret is fail-closed 401.
 	const signatureOk =
 		kbPingSignatureMatches({ envelope, signature: headers.signature, secret: opts.secret }) ||
@@ -141,7 +141,7 @@ export function handlePingBody(
 			: false);
 	if (!signatureOk) return reject("bad-signature", 401, envelope.repo);
 
-	// Check 2 — freshness on the body ts, cross-checked against the timestamp
+	// Check 2 - freshness on the body ts, cross-checked against the timestamp
 	// header so a replay cannot move the window by re-stamping headers.
 	const skewSeconds = Math.abs(Math.floor(now().getTime() / 1000) - envelope.ts);
 	const headerSkew =
@@ -156,12 +156,12 @@ export function handlePingBody(
 		return reject("ts-skew", 408, envelope.repo);
 	}
 
-	// Check 2b — exact-resend nonce ledger (409).
+	// Check 2b - exact-resend nonce ledger (409).
 	if (nonceLedger.rejects(envelope.repo, envelope.nonce)) {
 		return reject("nonce-replay", 409, envelope.repo);
 	}
 
-	// Check 3 — the queue is the real dedupe: duplicate = 200 verifiable no-op.
+	// Check 3 - the queue is the real dedupe: duplicate = 200 verifiable no-op.
 	const outcome = enqueuePing(dir, envelope, now().toISOString());
 	if (outcome.status === "duplicate") return json(200, { status: "duplicate" });
 

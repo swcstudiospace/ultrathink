@@ -3,7 +3,7 @@
 /**
  * Phase 191 alert path (DESIGN.md §6 row 5, §5): incident JSON shape (with the
  * reconcile diff via a seeded mirror), the SECOND consecutive failure calling
- * Linear with a stubbed fetch — asserting the search-before-create dedupe, the
+ * Linear with a stubbed fetch - asserting the search-before-create dedupe, the
  * create payload, and silent degradation when env is unset. The alert path must
  * NEVER throw, whatever Linear answers.
  */
@@ -148,7 +148,7 @@ describe("Linear sub-issue (env-gated, second consecutive failure)", () => {
 		ULTRATHINK_LINEAR_KB_PARENT_ID: "parent-1",
 	};
 
-	test("missing env degrades silently — no fetch, no throw, degraded marker", async () => {
+	test("missing env degrades silently - no fetch, no throw, degraded marker", async () => {
 		const calls: unknown[] = [];
 		const transport = {
 			fetch: (async () => {
@@ -184,7 +184,7 @@ describe("Linear sub-issue (env-gated, second consecutive failure)", () => {
 		expect(result.raised).toBe(false);
 		expect(result.deduped).toBe(true);
 		expect(result.issueId).toBe("OLD-1");
-		// Only the search query ran — never a create.
+		// Only the search query ran - never a create.
 		expect(stub.calls.length).toBe(1);
 		expect(stub.calls[0]?.query).toContain("KbPingDedupe");
 		expect(stub.calls[0]?.variables).toEqual({ parentId: "parent-1", text: MERGE_SHA.slice(0, 7) });
@@ -222,7 +222,7 @@ describe("Linear sub-issue (env-gated, second consecutive failure)", () => {
 		expect(input.description).toContain("stub apply boom");
 	});
 
-	test("Linear transport failure degrades — never throws from the alert path", async () => {
+	test("Linear transport failure degrades - never throws from the alert path", async () => {
 		const throwing = {
 			fetch: (async () => {
 				throw new Error("network down");

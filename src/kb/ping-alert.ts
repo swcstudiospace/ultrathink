@@ -7,9 +7,9 @@
  *
  * - Incident: `.kb-pings/incidents/<org__repo>-<sha7>.json` carrying
  *   {failedAt, stage, error, baseSha, headSha, changedFiles[],
- *   lastGoodGeneration, consecutiveFailures} — the last-good baseline vs the
+ *   lastGoodGeneration, consecutiveFailures} - the last-good baseline vs the
  *   pinged HEAD diff, kept human- and machine-readable.
- * - Linear: REST API search-before-create dedupe — never re-opens while an open
+ * - Linear: REST API search-before-create dedupe - never re-opens while an open
  *   sub-issue names the same repo+sha. Env `ULTRATHINK_LINEAR_API_KEY` +
  *   `ULTRATHINK_LINEAR_KB_PARENT_ID`; when unset the path degrades to
  *   {raised:false, degraded:"linear-env-unset"} and NEVER throws (an alert
@@ -256,7 +256,7 @@ export async function recordApplyFailure(
 		error = record.error;
 		failedAt = record.failedAt;
 	} catch {
-		// Incident file unreadable — the alert still carries repo/sha identity.
+		// Incident file unreadable - the alert still carries repo/sha identity.
 	}
 	return raiseLinearApplyFailure({ ...input, error, failedAt }, env, transport);
 }

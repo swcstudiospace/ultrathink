@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * Phase 191 KB-42-01 sender golden vectors (DESIGN.md §6 row 1): the signing
- * string and HMAC are versioned wire format — a silent change here breaks every
+ * string and HMAC are versioned wire format - a silent change here breaks every
  * adopted repo's ping. Vectors are hand-pinned below (computed once from the
  * §1 canonical definition; the receiver recomputes independently from its own
  * primitives, so a shared-bug drift still fails this test).
@@ -145,7 +145,7 @@ describe("signature verification (receiver side of the same core)", () => {
 	});
 });
 
-describe("buildPingPayload — push event extraction", () => {
+describe("buildPingPayload - push event extraction", () => {
 	function pushEvent(overrides: Partial<PushEventLike> = {}): PushEventLike {
 		return {
 			ref: "refs/heads/main",
@@ -237,7 +237,7 @@ describe("buildPingPayload — push event extraction", () => {
 
 	test("a body that would exceed the thin cap degrades to git-derive (changedPaths null)", () => {
 		// 500 paths at the entry cap can still blow the 32 KiB wire limit with
-		// long names — the sender must fall back to null, never POST oversized.
+		// long names - the sender must fall back to null, never POST oversized.
 		const event = pushEvent({
 			commits: Array.from({ length: 500 }, (_, i) => ({
 				added: [`src/very/long/directory/path/for-cap-testing/file-${i}-${"x".repeat(60)}.ts`],

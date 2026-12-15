@@ -4,16 +4,16 @@
  * Persisted, idempotent KB ping queue (DESIGN.md §2).
  *
  * Layout under `ULTRATHINK_KB_DIR` (one shared ledger):
- *   .kb-pings/queue.jsonl      — every accepted ping envelope + its lifecycle
+ *   .kb-pings/queue.jsonl      - every accepted ping envelope + its lifecycle
  *                                status (`queued` → `applied`/`coalesced`/`stale`/`failed`),
  *                                plus `acceptedGeneration` and the manifest digest
  *                                filled on apply. Doubles as the PR/run provenance
- *                                store (§4) — the join key incident/report tooling reads.
- *   .kb-pings/last-applied.json — per-repo {repo, lastAppliedSha, generation,
+ *                                store (§4) - the join key incident/report tooling reads.
+ *   .kb-pings/last-applied.json - per-repo {repo, lastAppliedSha, generation,
  *                                appliedAt, result}; written atomically (tmp +
  *                                rename, the lifecycle.ts #510 discipline) so a
  *                                crash leaves the prior file byte-identical.
- *   .kb-pings/nonces.jsonl     — rolling nonce ledger (last 4096 repo|nonce
+ *   .kb-pings/nonces.jsonl     - rolling nonce ledger (last 4096 repo|nonce
  *                                pairs) rejecting exact resends inside the
  *                                freshness window.
  *
@@ -80,7 +80,7 @@ export interface QueueView {
 /** The drain plan the consumer executes (single-flight, coalescing, §2/§3). */
 export interface PingDrainPlan {
 	repo: string;
-	/** Newest queued SHA — the single `applyGeneration` target. */
+	/** Newest queued SHA - the single `applyGeneration` target. */
 	target: QueueRecord;
 	/** Queued records older than the target; marked `coalesced` when the apply lands. */
 	coalesce: QueueRecord[];
@@ -134,7 +134,7 @@ function readJsonl(file: string): unknown[] {
 		try {
 			rows.push(JSON.parse(trimmed));
 		} catch {
-			// A torn row can only predate append discipline; skip it — the reader
+			// A torn row can only predate append discipline; skip it - the reader
 			// must never crash the daemon over one bad line.
 		}
 	}
@@ -192,7 +192,7 @@ export function loadQueue(dir: string): QueueView {
 }
 
 /**
- * Idempotent enqueue: a `repo + mergeSha` already recorded is a duplicate — no
+ * Idempotent enqueue: a `repo + mergeSha` already recorded is a duplicate - no
  * bytes written (KB-42-01 dedupe, SC2 replay). The only exception is a
  * previously `failed` key, which re-enqueues so a fixed cause can retry.
  */
@@ -231,7 +231,7 @@ export function recordLastApplied(dir: string, entry: LastApplied): void {
 /**
  * Transition records by appending updated copies (append-only ledger; the
  * collapse in `loadQueue` makes last-write-wins the semantics). Transitions
- * for keys absent from the ledger are ignored — enqueue is the only writer of
+ * for keys absent from the ledger are ignored - enqueue is the only writer of
  * fresh keys.
  */
 export function markRecords(
@@ -267,7 +267,7 @@ export function markRecords(
  * Plan one coalescing drain for a repo (§2): newest queued record is the
  * target; everything older in the queue coalesces into the single range apply.
  * The consumer derives `base` from `lastApplied` / the live pointer, never from
- * the plan — N merges during one daemon sleep produce one re-index (SC3).
+ * the plan - N merges during one daemon sleep produce one re-index (SC3).
  */
 export function planDrain(queue: QueueView, repo: string): PingDrainPlan | null {
 	const pending = queue.recordsFor(repo).filter((record) => record.status === "queued");

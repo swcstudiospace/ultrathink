@@ -4,7 +4,7 @@
  * Phase 191 KB-42-01 receiver auth/dedupe matrix (DESIGN.md §6 row 2): every
  * rejection code is exercised through a real `Bun.serve` on an ephemeral
  * 127.0.0.1 port (port 0), and the duplicate path must leave the ledger bytes
- * untouched — the replay is a verifiable no-op (SC2).
+ * untouched - the replay is a verifiable no-op (SC2).
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
@@ -196,7 +196,7 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 		try {
 			const env = envelope({ nonce: "replay-nonce" });
 			expect((await post(env)).status).toBe(200);
-			// Exact resend (same repo|nonce): the ledger rejects it 409 — this check
+			// Exact resend (same repo|nonce): the ledger rejects it 409 - this check
 			// runs before the queue dedupe, so a byte-identical POST is always a
 			// named reject; the `duplicate` no-op path covers fresh-nonce re-runs.
 			const replay = await post(env);
@@ -221,7 +221,7 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 			const nonceBytes = readFileSync(pingQueuePaths(dir).noncesFile);
 			const kicksBefore = kicks.length;
 			// A workflow re-run produces a new nonce (and a new runId) for the same
-			// merge SHA — the queue dedupe is the real, durable no-op.
+			// merge SHA - the queue dedupe is the real, durable no-op.
 			const response = await post(envelope({ nonce: "fresh-nonce-2", runId: "run-2" }));
 			expect(response.status).toBe(200);
 			expect(await response.json()).toEqual({ status: "duplicate" });

@@ -4,7 +4,7 @@
  * Phase 191 consumer / tracer (DESIGN.md §6 row 4, §10 T1).
  *
  * T4 GATE FLAG: the real `applyGeneration`/`readGenerationPointer` live in
- * `src/kb/generations.ts`, which is open PR #508 — not merged. Per the design,
+ * `src/kb/generations.ts`, which is open PR #508 - not merged. Per the design,
  * these tests drive the consumer through a faithful stub injected via the
  * `PingGenerationStack` seam (same options/result shapes as #508's frozen
  * contract, atomic pointer tmp+rename swap, manifest with dbSha256/counts,
@@ -14,7 +14,7 @@
  *
  * Covers: tracer end-to-end (enqueue → kick → drain → pointer at merge SHA,
  * §10 T1); coalescing (one apply for N queued, intermediates coalesced);
- * replay-after-success is a verifiable no-op (SC2 — ledger byte-identical,
+ * replay-after-success is a verifiable no-op (SC2 - ledger byte-identical,
  * generation count unchanged); changedSet cross-check trust + git-derive
  * fallback; last-known generation serving through a failed apply + incident
  * with the correct diff (KB-42-02, SC1 negative); stale ping behind the pointer.
@@ -308,7 +308,7 @@ describe("tracer end-to-end (§10 T1)", () => {
 		await drainPings(dir, stack, deps);
 		const pointerBefore = readFileSync(join(dir, "generations", "pointer.json"));
 		const ledgerBefore = readFileSync(pingQueuePaths(dir).queueFile);
-		// Receiver-side replay: queue dedupe (no bytes) — asserted in receiver test.
+		// Receiver-side replay: queue dedupe (no bytes) - asserted in receiver test.
 		// Consumer-side replay: even a forced re-enqueue of the applied key is
 		// refused by the ledger; nothing to drain.
 		const replay = enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t1");
@@ -390,7 +390,7 @@ describe("failure semantics (§5, offline equivalents)", () => {
 		};
 		const outcome = await drainPings(dir, stack, deps);
 		expect(outcome.status).toBe("drained");
-		// Pointer untouched — the serving generation is the old one.
+		// Pointer untouched - the serving generation is the old one.
 		expect(readFileSync(join(dir, "generations", "pointer.json")).equals(pointerBefore)).toBe(true);
 		expect(stack.readGenerationPointer(dir)?.generation).toBe(7);
 		// Record stays queued (retry next tick), not failed-terminal.

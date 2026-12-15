@@ -9,7 +9,7 @@
  * Signing string (versioned, DESIGN.md §1):
  *   signed = "v1|" + repo + "|" + mergeSha + "|" + digest
  *   digest = sha256hex( sorted(changedPaths[].path).join("\u0000") ), or the
- *            literal "none" when changedPaths is null/omitted — the signature
+ *            literal "none" when changedPaths is null/omitted - the signature
  *            stays thin even when the body carries hundreds of paths.
  *   sig    = hmac_sha256(secret, signed) hex, sent as `sha256=<hex>`.
  *
@@ -90,7 +90,7 @@ export function kbPingSignatureHeader(secret: string, envelope: PingEnvelope): s
 
 /**
  * Constant-time check of `sha256=<hex>` against the envelope under `secret`.
- * Fail closed: missing/malformed inputs return false, never throw — mirrors
+ * Fail closed: missing/malformed inputs return false, never throw - mirrors
  * `verifyWebhookSignature` in `src/github-app/webhook.ts`, but recomputes over
  * the reconstructed signing string (the body may carry capped path lists).
  */
