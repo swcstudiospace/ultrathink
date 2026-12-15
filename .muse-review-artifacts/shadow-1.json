@@ -1,12 +1,339 @@
 {
-  "briefHash": null,
-  "verdict": null,
-  "incumbentScore": null,
-  "panelScore": null,
-  "tombstone": true,
-  "superseded": {
+  "briefHash": "7d17cb810e85d9dd228a776928b2cd15ce756c83d1b3cbcd3bed033257ed8cee",
+  "verdict": {
+    "briefHash": "7d17cb810e85d9dd228a776928b2cd15ce756c83d1b3cbcd3bed033257ed8cee",
+    "repo": "swcstudiospace/ultrathink",
     "pr": 503,
-    "headShaPrefix": "aa9a2b2",
-    "reason": "stale signed shadow artifact for a superseded PR #510 head; deleted by this PR and replaced with this explicit tombstone so the deletion is auditable in-repo. Absence-as-evidence remains an error for consumers: never read this tombstone (or a missing artifact) as empty/zero evidence, and never cite it for score/signature/spend; current-head evidence is regenerated per head outside the committed tree."
+    "headSha": "0a9f2c91e26cb7ca2d09bd9228e6d7d029968a61",
+    "round": 1,
+    "score": {
+      "score": 1.5,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 3,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "0a9f2c91e26cb7ca2d09bd9228e6d7d029968a61",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/grammar.ts isValidXmlDeclaration: the encoding regex allows '>' in an encoding name, so validateSpecGrammar/toCanonicalSpecRecord accept encoding=\"a>b\" that a conforming XML parser rejects ",
+        "body": "src/uplift/grammar.ts isValidXmlDeclaration: the encoding regex allows '>' in an encoding name, so validateSpecGrammar/toCanonicalSpecRecord accept encoding=\"a>b\" that a conforming XML parser rejects (fail-open divergence).",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "0a9f2c91e26cb7ca2d09bd9228e6d7d029968a61",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/grammar.ts parseSpec entity scan: for any char that is not '<' or '&' it unconditionally runs indexOf('<', i) before indexOf('&', i); in entity-dense text far from the next '<' this rescans",
+        "body": "src/uplift/grammar.ts parseSpec entity scan: for any char that is not '<' or '&' it unconditionally runs indexOf('<', i) before indexOf('&', i); in entity-dense text far from the next '<' this rescans the suffix to that '<' for every entity (quadratic within the 1MB cap, amplified by repairSpecOnce reparses).",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "0a9f2c91e26cb7ca2d09bd9228e6d7d029968a61",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json tombstone: superseded.pr is 503 but its reason (and the replaced artifact) identify superseded PR #510 head aa9a2b2; the audit metadata is internally inconsistent.",
+        "body": ".muse-review-artifacts/shadow-1.json tombstone: superseded.pr is 503 but its reason (and the replaced artifact) identify superseded PR #510 head aa9a2b2; the audit metadata is internally inconsistent.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "0a9f2c91e26cb7ca2d09bd9228e6d7d029968a61",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/uplift/xml.ts"
+        },
+        "title": "Legacy uplift gate authorizes specs by raw string search while the new strict grammar parser is deliberately unwired from the live path, giving an attacker-controlled model reply two different views o",
+        "body": "Legacy uplift gate authorizes specs by raw string search while the new strict grammar parser is deliberately unwired from the live path, giving an attacker-controlled model reply two different views of the same document.\n\nChain: 1. Attacker-controlled user brief steers the model to emit a BUILD_PROMPT whose required legacy children (SYSTEM_ROLE/CONTEXT/SCOPE/CONSTRAINTS/ACCEPTANCE_CRITERIA) appear only inside a comment/CDATA or as unbalanced string hits, plus arbitrary active content elsewhere. 2. checkUpliftXml()/hasElement() lowercases the raw inner text and searches for <tag>/</tag> substrings without skipping comments, CDATA, PIs or quoted attribute values (the context-aware skipping added in this PR covers only removeOriginal/ensureOriginal), so the legacy host gate returns ok and the reply is accepted and rendered/executed downstream. 3. A conforming XML consumer downstream sees no such children (comment/CDATA text is inert) or a different tree, so gate integrity is bypassed: content the gate believes is a complete, code-owned-ORIGINAL spec is in fact attacker-shaped text reaching the execution/rendering stage. The strict grammar.ts validator that would reject this is explicitly deferred from the live uplift path (SUMMARY deferred item 3), so no second check catches the differential before use.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: grammar.ts parseSpec skips comments/CDATA/PIs as units and checkUpliftXml tests in this PR (commented ORIGINAL-like text passing) demonstrate the two parsers tokenize identical input differently; SUMMARY-UTAG.md states validateSpecGrammar is not wired into src/uplift/run.ts or src/host/grokbot.ts while checkUpliftXml keeps many live callers\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "4 parts across 11 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 4 confidence 0.62"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797308314328,
+    "signature": "ff77127e346705078fc54b18d54d7568c0fdb1e736e632d05c9891d213ae9fca"
+  },
+  "panelScore": {
+    "score": 1.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 4.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "0 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/uplift/xml.ts|security|Legacy uplift gate authorizes specs by raw string search while the new strict grammar parser is deliberately unwired fro",
+      "|correctness|.muse-review-artifacts/shadow-1.json tombstone: superseded.pr is 503 but its reason (and the replaced artifact) identify",
+      "|correctness|src/uplift/grammar.ts isValidXmlDeclaration: the encoding regex allows '>' in an encoding name, so validateSpecGrammar/t",
+      "|correctness|src/uplift/grammar.ts parseSpec entity scan: for any char that is not '<' or '&' it unconditionally runs indexOf('<', i)"
+    ],
+    "incumbentOnly": [
+      "src/workflow/worktree-fsm-coord.test.ts|test-quality|cleanup on retried attempts: the test helper does not deduplicate worktrees, so each retry call is free to add another n"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-503-0a9f2c91e26c",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
   }
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -16,10 +16,39 @@ import {
 } from "./worktree-fsm-coord.ts";
 import { acquireWorktreeLock, releaseWorktreeLock, worktreeLockPath } from "./worktree-lock.ts";
 
+/**
+ * Live scratch dirs, deduplicated by path: every helper allocation is
+ * tracked exactly once, and `cleanup`/`cleanupScratch` remove a dir at
+ * most once, so a retried attempt (or a second cleanup call) can never
+ * add a duplicate node or double-remove. The `afterEach` sweep below
+ * cleans any allocation a failed attempt allocated but never reached
+ * its `finally` for.
+ */
+const liveScratchDirs = new Set<string>();
+
+function trackScratch(dir: string): () => void {
+	liveScratchDirs.add(dir);
+	let cleaned = false;
+	return () => {
+		if (cleaned || !liveScratchDirs.delete(dir)) return;
+		cleaned = true;
+		rmSync(dir, { recursive: true, force: true });
+	};
+}
+
+function cleanupScratch(): void {
+	for (const dir of [...liveScratchDirs]) {
+		liveScratchDirs.delete(dir);
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+afterEach(cleanupScratch);
+
 /** Fresh scratch worktree; removed after each test. */
 function scratchWorktree(): { dir: string; cleanup: () => void } {
 	const dir = mkdtempSync(join(tmpdir(), "wt-coord-"));
-	return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+	return { dir, cleanup: trackScratch(dir) };
 }
 
 /** Fresh scratch registry file; removed after each test. */
@@ -27,7 +56,7 @@ function scratchRegistry(): { path: string; cleanup: () => void } {
 	const dir = mkdtempSync(join(tmpdir(), "wt-reg-"));
 	return {
 		path: join(dir, "registry.json"),
-		cleanup: () => rmSync(dir, { recursive: true, force: true }),
+		cleanup: trackScratch(dir),
 	};
 }
 
@@ -378,6 +407,18 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 		}
 	});
 
+	test("scratch cleanup deduplicates: repeated cleanup is a no-op (F-4)", () => {
+		const a = scratchWorktree();
+		const reg = scratchRegistry();
+		const dirs = new Set([a.dir, join(reg.path, "..")]);
+		a.cleanup();
+		a.cleanup();
+		reg.cleanup();
+		reg.cleanup();
+		for (const dir of dirs) expect(existsSync(dir)).toBe(false);
+		expect(liveScratchDirs.size).toBe(0);
+	});
+
 	test("defaultRegistryPath honors ULTRATHINK_HOME, else HOME", () => {
 		expect(defaultRegistryPath({ ULTRATHINK_HOME: "/x" } as NodeJS.ProcessEnv)).toBe(
 			join("/x", WORKTREE_SESSIONS_FILENAME),
@@ -475,6 +516,12 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			}
 			expect(attempts.length).toBeGreaterThan(0);
 			expect(attempts.every((status) => status === "parked")).toBe(true);
+			// Retried rival attempts added no node: exactly one registry
+			// session, still owner-a, and the rival worktree holds no guard.
+			const sessionsAfterRetries = JSON.parse(readFileSync(reg.path, "utf8")).sessions;
+			expect(Object.keys(sessionsAfterRetries)).toEqual(["run-1"]);
+			expect(sessionsAfterRetries["run-1"].owner).toBe("owner-a");
+			expect(existsSync(worktreeLockPath(b.dir))).toBe(false);
 			// The guard beat stayed fresh the whole hold: no stale reclaim window
 			// opened. Beats are stamped with the injected logical clock
 			// (`beatWorktreeLock` uses `opts.now`), but each beat lands on a real
