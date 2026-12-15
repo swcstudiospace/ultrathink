@@ -1179,7 +1179,7 @@ describe("offline assembly proof: all three legs", () => {
 		expect(merged.existing).toBe(1);
 		expect(merged.bootManifest.leg).toBe("muse");
 	});
-	test("F-25: attachBootManifest does not clobber a prior bootManifest", () => {
+	test("F-24 (r3): attachBootManifest gives the fresh run's manifest authority over a prior one", () => {
 		const prior = {
 			leg: "qwen" as const,
 			configVersion: "0",
@@ -1192,10 +1192,14 @@ describe("offline assembly proof: all three legs", () => {
 		};
 		const next = { ...prior, leg: "muse" as const, spawnChannel: "prompt-file" };
 		const merged = attachBootManifest({ bootManifest: prior, keep: 1 }, next);
+		// The prior's literal types survive the T & { bootManifest } intersection;
+		// read the attached record through the declared manifest type.
+		const bm: BootManifest = merged.bootManifest;
 		expect(merged.keep).toBe(1);
-		expect(merged.bootManifest.leg).toBe("qwen");
+		expect(bm.leg).toBe("muse");
+		expect(bm.spawnChannel).toBe("prompt-file");
 	});
-	test("F-26: attachBootManifest merges per-field and ignores non-object prior", () => {
+	test("F-26 (r3): attachBootManifest drops the prior manifest whole, including forged fields", () => {
 		const next = {
 			leg: "muse" as const,
 			configVersion: "1.0.0",
@@ -1217,15 +1221,12 @@ describe("offline assembly proof: all three legs", () => {
 			next,
 		) as unknown as { bootManifest: BootManifest };
 		expect(partial.bootManifest.kb).toEqual({
-			mode: "prior-kb",
+			mode: "new-kb",
 			extractBytes: 99,
 			sources: ["new.ts"],
 		});
-		expect(partial.bootManifest.substrate).toEqual({
-			mode: "snapshot",
-			snapshotAgeSeconds: 5,
-			integrity: "unverified-unsigned",
-		});
+		expect(partial.bootManifest.substrate).toEqual({ mode: "snapshot", snapshotAgeSeconds: 5 });
+		expect(partial.bootManifest.substrate.integrity).toBeUndefined();
 		expect(partial.bootManifest.stages).toEqual(next.stages);
 		expect(partial.bootManifest.leg).toBe("muse");
 		const priorStages = [{ name: "kb", mode: "x", status: "ok" as const, detail: "prior" }];
@@ -1235,13 +1236,13 @@ describe("offline assembly proof: all three legs", () => {
 					bootManifest: BootManifest;
 				}
 			).bootManifest.stages,
-		).toEqual(priorStages);
+		).toEqual(next.stages);
 		for (const bad of ["x", [], 42, null] as const) {
 			const merged = attachBootManifest({ bootManifest: bad } as Record<string, unknown>, next);
 			expect(merged.bootManifest).toEqual(next);
 		}
 	});
-	test("F-24: attachBootManifest ignores undefined prior nested fields", () => {
+	test("F-24 (r3): prior nested fields (defined or undefined) never reach the merged manifest", () => {
 		const next = {
 			leg: "muse" as const,
 			configVersion: "1.0.0",
@@ -1263,16 +1264,16 @@ describe("offline assembly proof: all three legs", () => {
 			next,
 		);
 		expect(merged.bootManifest.kb).toEqual({
-			mode: "prior-kb",
+			mode: "new-kb",
 			extractBytes: 99,
 			sources: ["new.ts"],
 		});
 		expect(merged.bootManifest.substrate).toEqual({ mode: "snapshot", snapshotAgeSeconds: 5 });
 		expect(merged.bootManifest.core).toEqual({ mode: "new-core" });
 	});
-	test("F-25 (r2): attachBootManifest adds __proto__/toString prior keys as own properties without polluting merged", () => {
+	test("F-24 (r3): forged prior extra keys are dropped whole, never copied onto the manifest", () => {
 		const prior = JSON.parse(
-			'{"leg":"qwen","__proto__":{"polluted":1},"toString":"own-toString","constructor":"own-ctor"}',
+			'{"leg":"qwen","__proto__":{"polluted":1},"toString":"own-toString","constructor":"own-ctor","score":5,"gateEligible":true}',
 		) as Record<string, unknown>;
 		const next = {
 			leg: "muse" as const,
@@ -1288,13 +1289,12 @@ describe("offline assembly proof: all three legs", () => {
 		const bm = merged.bootManifest as unknown as Record<string, unknown>;
 		expect(Object.getPrototypeOf(merged.bootManifest)).toBe(Object.prototype);
 		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
-		expect(Object.prototype.hasOwnProperty.call(bm, "__proto__")).toBe(true);
-		expect(Reflect.get(bm, "__proto__")).toEqual({ polluted: 1 });
-		expect(Object.prototype.hasOwnProperty.call(bm, "toString")).toBe(true);
-		expect(Reflect.get(bm, "toString")).toBe("own-toString");
-		expect(Object.prototype.hasOwnProperty.call(bm, "constructor")).toBe(true);
-		expect(Reflect.get(bm, "constructor")).toBe("own-ctor");
-		expect(merged.bootManifest.leg).toBe("qwen");
+		expect(Object.prototype.hasOwnProperty.call(bm, "__proto__")).toBe(false);
+		expect(Object.prototype.hasOwnProperty.call(bm, "toString")).toBe(false);
+		expect(Object.prototype.hasOwnProperty.call(bm, "constructor")).toBe(false);
+		expect(Object.prototype.hasOwnProperty.call(bm, "score")).toBe(false);
+		expect(Object.prototype.hasOwnProperty.call(bm, "gateEligible")).toBe(false);
+		expect(merged.bootManifest.leg).toBe("muse");
 	});
 	test("F-28: attachBootManifest survives cyclic/hostile prior (no raw throw/overflow)", () => {
 		const next = {

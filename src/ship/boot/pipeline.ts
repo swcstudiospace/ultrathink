@@ -256,7 +256,7 @@ function renderBootSummary(manifest: BootManifest): string {
 	return lines.join("\n");
 }
 
-/** Additively attaches a boot manifest; an existing bootManifest is preserved/merged (prior wins, new fills gaps) per-field, never silently clobbered. */
+/** Additively attaches the fresh boot manifest: every other artefact key is preserved as-is, and a pre-existing bootManifest is replaced wholesale by the fresh run's authoritative record (F-24). */
 export function attachBootManifest<T extends Record<string, unknown>>(
 	artefact: T,
 	manifest: BootManifest,
@@ -318,49 +318,14 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 		});
 		return out as T & { bootManifest: BootManifest };
 	};
-	try {
-		if (!Object.prototype.hasOwnProperty.call(artefact, "bootManifest"))
-			return withManifest(freshManifest());
-		const prior = artefact.bootManifest;
-		if (!isRecord(prior)) return withManifest(freshManifest());
-		const p = prior as Partial<BootManifest>;
-		const merged: BootManifest = freshManifest();
-		for (const k of ["leg", "configVersion", "swarmVariant", "spawnChannel"] as const) {
-			if (p[k] !== undefined) merged[k] = clone(p[k]) as never;
-		}
-		if (Array.isArray(p.stages) && p.stages.length > 0) merged.stages = clone(p.stages) as never;
-		for (const k of ["kb", "substrate", "core"] as const) {
-			// F-28: guard per nested key so one hostile proxy/getter discards
-			// only that key's prior values, not every legitimate prior leg.
-			try {
-				if (isRecord(p[k])) {
-					const priorNested = Object.fromEntries(
-						Object.entries(p[k] as Record<string, unknown>).filter(([, v]) => v !== undefined),
-					);
-					merged[k] = clone({ ...manifest[k], ...priorNested }) as never;
-				}
-			} catch {
-				// Keep the fresh manifest value for this key only.
-			}
-		}
-		// F-25 (r2): own-property check + defineProperty, so '__proto__'/'toString'
-		// prior keys become own data properties instead of invoking the
-		// __proto__ setter or being hidden behind inherited members.
-		for (const [k, v] of Object.entries(prior)) {
-			if (v !== undefined && !Object.prototype.hasOwnProperty.call(merged, k))
-				Object.defineProperty(merged, k, {
-					value: clone(v),
-					enumerable: true,
-					writable: true,
-					configurable: true,
-				});
-		}
-		return withManifest(merged);
-	} catch {
-		// Hostile/cyclic prior: ignore it and attach the fresh manifest; a
-		// freshManifest() failure above rethrows its safe fail-closed Error.
-		return withManifest(freshManifest());
-	}
+	// F-24: the attached manifest is always the fresh pipeline run's own record,
+	// cloned fail-closed (a cyclic/hostile FRESH manifest throws its safe Error).
+	// A pre-existing artefact bootManifest is evidence assembled from leg/model
+	// output, which a PR author can influence via prompt injection, so it never
+	// overrides any field of the fresh record: it is dropped whole, and none of
+	// its extra keys (forged stages/modes/integrity, score, gateEligible,
+	// __proto__) are copied. withManifest keeps every other artefact key as-is.
+	return withManifest(freshManifest());
 }
 
 interface SnapshotShape {
