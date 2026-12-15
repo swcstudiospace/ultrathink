@@ -986,15 +986,12 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		).toThrow(/invalid XML declaration/);
 		// F-10: attribute-bearing singular is not merged (attributes would be lost).
 		const attrRepair = repairSpecOnce(
-			canonical("BUILD_PROMPT", CORE + '<AMBIGUITY id="x">only</AMBIGUITY>'),
+			canonical("BUILD_PROMPT", `${CORE}<AMBIGUITY id="x">only</AMBIGUITY>`),
 		);
 		expect(attrRepair.xml).toContain('<AMBIGUITY id="x">only</AMBIGUITY>');
 		expect(attrRepair.repairs.join(" ")).not.toContain("normalised doublet");
 		// F-6 round-2: malformed first duplicate sibling is never a merge target.
-		const badFirst = canonical(
-			"BUILD_PROMPT",
-			`${CORE}<SURF><B></SURF><SURF>later</SURF>`,
-		);
+		const badFirst = canonical("BUILD_PROMPT", `${CORE}<SURF><B></SURF><SURF>later</SURF>`);
 		const badRepair = repairSpecOnce(badFirst);
 		expect(badRepair.repairs.join(" ")).not.toContain("merged duplicate");
 		expect(badRepair.xml).toContain("later");
@@ -1738,9 +1735,13 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 			"BUILD_PROMPT",
 			`${CORE}<SURF><STATES><STATE name="A" /></STATES><TRANSITION a:from="A" a:to="A"><GUARD>always</GUARD></TRANSITION></SURF>`,
 		);
-		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).toContain(
-			"fsm_dangling_transition",
-		);
+		// Fail-closed contract (F-28, real-XML parity): an unbound prefix is a
+		// parse-level malformed failure, and validateSpecGrammar reports parse
+		// failures alone as the complete verdict on the partial tree (F-6
+		// short-circuit, locked by "a parse failure short-circuits
+		// skeleton/nesting/duplicate"). The from/to values are never resolved,
+		// so the spec is refused without needing the dangling-FSM code path.
+		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).toContain("malformed");
 		for (const bad of ["CON.foo", "con.txt", "COM1.txt"])
 			expect(() => canonicalSpecPath(bad), bad).toThrow();
 		expect(canonicalSpecPath("COM1x")).toBe("state/COM1x.spec.xml");

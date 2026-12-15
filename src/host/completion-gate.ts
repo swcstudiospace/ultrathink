@@ -156,17 +156,15 @@ export function validateArtifacts(
 				code: "truncated",
 				detail: "the uplift XML root is never closed",
 			});
+		// No second_root fatal here: the staged artifact is the FULL plan
+		// document, where GRAPH_OF_THOUGHT/ISSUES sibling blocks after the
+		// uplift root are the contract. second_root guards bare replies only
+		// (grokbot.validateUplift).
 		else if (checked.reason === "root_spawn")
 			problems.push({
 				severity: "fatal",
 				code: "root_spawn",
 				detail: "the uplift XML carries a root-level MERGE_GATE/SECRETS/SECURITY_REVIEW section",
-			});
-		else if (checked.reason === "second_root")
-			problems.push({
-				severity: "fatal",
-				code: "second_root",
-				detail: "the plan carries more than one uplift root element",
 			});
 		else if (checked.reason === "oversize")
 			problems.push({

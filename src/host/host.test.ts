@@ -1473,7 +1473,10 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 		const { root, env } = planHarness();
 		const stateDir = env.ULTRATHINK_STATE_DIR!;
 		const tail = "NATIVE_XML_TAIL_BEYOND_4096";
-		const body = `<SPECIFICATION>${"Preserve the exact widget requirement. ".repeat(150)}<ACCEPTANCE_CRITERIA>${tail}</ACCEPTANCE_CRITERIA></SPECIFICATION>`;
+		// The strict seam credits only direct root children (F-7/F-8): the large
+		// custom SPECIFICATION section rides under the root, and the required
+		// ACCEPTANCE_CRITERIA carrying the tail sits beside it as a root child.
+		const body = `<SPECIFICATION>${"Preserve the exact widget requirement. ".repeat(150)}</SPECIFICATION><ACCEPTANCE_CRITERIA>${tail}</ACCEPTANCE_CRITERIA>`;
 		const xml = `<BUILD_PROMPT><ORIGINAL>add a widget</ORIGINAL><SYSTEM_ROLE>Senior engineer.</SYSTEM_ROLE><CONTEXT>A widget app.</CONTEXT><SCOPE>One widget.</SCOPE><CONSTRAINTS>No new dependencies.</CONSTRAINTS>${body}</BUILD_PROMPT>`;
 		// The pipeline owns ORIGINAL: it re-seats the user's words as the first child and keeps every other byte of the reply.
 		const head = "<BUILD_PROMPT><ORIGINAL>add a widget</ORIGINAL>";

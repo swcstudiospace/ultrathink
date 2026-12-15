@@ -256,10 +256,29 @@ function truncateFailures(list: GrammarFailure[]): void {
 function cappedList<T>(max: number): T[] {
 	const list: T[] = [];
 	const realPush = list.push.bind(list);
+	// F-6 round-3: identical (check, code, tag, path, detail) entries repeat
+	// O(occurrences) times on adversarial input (200 children of one huge
+	// ancestor all fail the same way); retaining duplicates costs bytes with
+	// zero diagnostic value, so the cap is spent on distinct verdicts.
+	// Object identity passes through: the no_root rebuild clears the list and
+	// re-pushes already-retained objects, which must survive.
+	const seenKeys = new Set<string>();
+	const registered = new WeakSet<T>();
 	list.push = (...items: T[]): number => {
 		const room = max - list.length;
 		if (room <= 0) return list.length;
-		return realPush(...items.slice(0, room));
+		const fresh: T[] = [];
+		for (const item of items) {
+			if (!registered.has(item)) {
+				const key = JSON.stringify(item);
+				if (seenKeys.has(key)) continue;
+				seenKeys.add(key);
+				registered.add(item);
+			}
+			fresh.push(item);
+			if (fresh.length >= room) break;
+		}
+		return realPush(...fresh);
 	};
 	return list;
 }
@@ -2475,7 +2494,10 @@ export function canonicalSpecPath(sessionId: string): string {
 	// F-8: strip trailing -/_ from the stem too: `CON-`/`CON_.txt` must not
 	// slip past the reserved-name check Raw charset still allows them for
 	// non-reserved stems (s1-, a-).
-	const stem = sessionId.split(".")[0]!.replace(/[-_]+$/, "").toUpperCase();
+	const stem = sessionId
+		.split(".")[0]!
+		.replace(/[-_]+$/, "")
+		.toUpperCase();
 	const reserved = /^(CON|CONSOLE|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/.test(stem);
 	if (
 		// 128-char ASCII-only cap bounds `<id>.spec.xml` to 137 bytes, below

@@ -496,7 +496,7 @@ function hasRootSpawnChild(inner: string): boolean {
 /**
  * Legacy presence (F-7/F-9 migration shim for direct checkUpliftXml callers
  * only; runUplift never uses it): case-insensitive whole-qname local match,
- * any depth/namespace, but tag-aware — inert regions and quoted attribute
+ * any depth/namespace, but tag-aware: inert regions and quoted attribute
  * values are skipped whole, so comment/PI/CDATA/attribute text never credits.
  */
 function legacyHasElement(inner: string, wantedNames: ReadonlySet<string>): Set<string> {
@@ -678,18 +678,23 @@ function hasElement(
 							if (top.wanted !== null) found.add(top.wanted);
 							if (found.size === wantedNames.size) return found;
 						}
-						// F-9: a matched close that empties the stack ends any
-						// poisoning scoped above (e.g. `<SCOPE><B><C>s</B></C>
-						// </SCOPE>`: the mismatched </B> leaves SCOPE open, the
-						// later matched </SCOPE> pops it without credit above,
-						// and following siblings may credit again).
-						if (openStack.length === 0) broken = false;
+						// F-7 round-2: a nested same-qname close never satisfies the
+						// outer direct child (per-frame pending), and the chain it
+						// just paired cannot close those frames any more: discard
+						// them uncredited so following siblings are root children
+						// again (`<SCOPE><SCOPE>s</SCOPE>` names only SCOPE missing;
+						// CONSTRAINTS/ACCEPTANCE_CRITERIA credit).
+						while (openStack.length > 0 && openStack[openStack.length - 1]!.name === qnameUpper) {
+							openStack.pop();
+							const cc = (openCounts.get(qnameUpper) ?? 1) - 1;
+							if (cc <= 0) openCounts.delete(qnameUpper);
+							else openCounts.set(qnameUpper, cc);
+						}
 					} else {
 						// F-8: interleaved/mismatched close - pop through the
 						// matched frame WITHOUT crediting it or intervening
 						// frames (grammar.ts: element not closed), and poison
-						// (`broken`) credit until the poisoned subtree closes
-						// (stack empties, F-9 below).
+						// (`broken`) credit until the stack next reaches root.
 						broken = true;
 						for (let s = openStack.length - 1; s >= 0; s--) {
 							const frame = openStack[s]!;
@@ -700,13 +705,26 @@ function hasElement(
 							openStack.pop();
 							if (n === qnameUpper) break;
 						}
-						// F-9: poisoning is scoped to the affected subtree: once
-						// the pop empties the stack (here or at the matched
-						// close above), later well-formed root siblings may
-						// credit again.
-						if (openStack.length === 0) broken = false;
 					}
+				} else {
+					// F-7 round-2: a close matching no open frame (stray `</SCOPE>`
+					// under `<SCOPE_X>`, or a mixed-case close of an exact-case
+					// opener) can only belong to an unclosed wrapper: a conforming
+					// parser refuses the document outright. Discard every open
+					// frame uncredited so following well-formed siblings return to
+					// root level and credit again: a single broken child reports
+					// ONLY its own name missing.
+					for (const f of openStack) {
+						const c = (openCounts.get(f.name) ?? 1) - 1;
+						if (c <= 0) openCounts.delete(f.name);
+						else openCounts.set(f.name, c);
+					}
+					openStack.length = 0;
 				}
+				// F-9: poisoning is scoped to the affected subtree: reaching
+				// root level (stack empty) ends it, so later well-formed root
+				// siblings may credit again.
+				if (openStack.length === 0) broken = false;
 			} else {
 				let wanted: string | null = null;
 				if (validQname && wantedNames.has(localUpper)) {
@@ -883,6 +901,18 @@ function stripCorrAttributes(inner: string): string {
 	return out;
 }
 
+/** Copy [from, to) of xml, escaping any mangled `<` offsets (F-8 round-2). */
+function copyMangled(xml: string, from: number, to: number, mangles: number[]): string {
+	let out = "";
+	let cursor = from;
+	for (const m of mangles) {
+		if (m < cursor || m >= to) continue;
+		out += `${xml.slice(cursor, m)}&lt;`;
+		cursor = m + 1;
+	}
+	return out + xml.slice(cursor, to);
+}
+
 /**
  * Every model-written ORIGINAL block (or lone tag) is removed; the code, not the model, owns that text.
  * Context-aware (F-5): comments, CDATA, PIs and declarations are skipped as units and other
@@ -892,6 +922,10 @@ function stripCorrAttributes(inner: string): string {
 function removeOriginal(xml: string): string {
 	const spans: { start: number; end: number }[] = [];
 	const unclosed: { start: number; end: number }[] = [];
+	// F-8 round-2: `<` offsets inside jumped malformed tags that carry an
+	// ORIGINAL-like literal; escaped to `&lt;` on output so the element
+	// count stays code-owned (exactly one ORIGINAL).
+	const mangles: number[] = [];
 	for (let i = 0; i < xml.length; ) {
 		if (xml.startsWith("<!--", i)) {
 			const e = xml.indexOf("-->", i + 4);
@@ -951,6 +985,23 @@ function removeOriginal(xml: string): string {
 					}
 				}
 				e = tagEndAtLenient(xml, i);
+				// F-8 round-2: the jumped span is inert text, but a literal
+				// `<ORIGINAL` inside it must never survive to output as a
+				// second ORIGINAL-looking opener: escape its `<` to `&lt;`.
+				if (e !== -1) {
+					for (let j = xml.indexOf("<", i + 1); j !== -1 && j <= e; j = xml.indexOf("<", j + 1)) {
+						const nameAt = j + 1 + (xml[j + 1] === "/" ? 1 : 0);
+						let ne = nameAt;
+						while (ne < xml.length && QNAME_CHAR_RE.test(xml[ne]!)) ne++;
+						const parts = xml.slice(nameAt, ne).split(":");
+						if (
+							parts.length <= 2 &&
+							parts.every((q) => /^[A-Za-z_][\w.-]*$/.test(q)) &&
+							parts[parts.length - 1]!.toUpperCase() === "ORIGINAL"
+						)
+							mangles.push(j);
+					}
+				}
 				// F-6: unterminated quote/malformed tag must not abandon the
 				// tail: a later model <ORIGINAL> in it is still stripped
 				// (fail closed, never verbatim). But rescanning one char at a
@@ -1016,10 +1067,10 @@ function removeOriginal(xml: string): string {
 	let out = "";
 	let copied = 0;
 	for (const s of spans) {
-		out += xml.slice(copied, s.start);
+		out += copyMangled(xml, copied, s.start, mangles);
 		copied = Math.max(copied, s.end);
 	}
-	return out + xml.slice(copied);
+	return out + copyMangled(xml, copied, xml.length, mangles);
 }
 
 /**

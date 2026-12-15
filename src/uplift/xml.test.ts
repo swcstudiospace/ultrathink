@@ -806,7 +806,10 @@ describe("program correlation id stamp (Phase 4)", () => {
 			"hello",
 			CORR,
 		);
-		expect(out.match(/corr/g)?.length).toBe(1);
+		// One genuine corr ATTRIBUTE survives (model corr stripped, caller id
+		// reminted once); the minted id itself starts with "corr", so count
+		// the attribute form, as the sibling mint-once tests do.
+		expect(out.match(/corr="/g)?.length).toBe(1);
 		expect(out).toContain(`corr="${CORR}"`);
 	});
 
