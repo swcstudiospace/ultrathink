@@ -572,7 +572,10 @@ export function validateBranchSelection(
 								// governs. Only a payload with no recoverable
 								// indices falls back to contiguous legacy bounds.
 								const parsed = presentedCandidateIndices(request.user ?? "");
-								return parsed.length === request.candidateCount ? parsed : [];
+								if (parsed.length === request.candidateCount) return parsed;
+								if (parsed.length === 0)
+									return Array.from({ length: request.candidateCount }, (_, i) => i + 1);
+								return [];
 							})()
 						: []
 					: presentedCandidateIndices(request.user ?? "");

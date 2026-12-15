@@ -205,6 +205,13 @@ describe("SHAPE §7 shape block and flags", () => {
 		expect(() => buildShapeBlock(graphOf(withNull))).not.toThrow();
 		expect(() => derivedTopLevelCalls(graphOf(withNull))).not.toThrow();
 	});
+	test("F-26: fractional allocatedBranches flags branch_count_out_of_range and is not summed", () => {
+		const n = node("n1", "understand");
+		(n as unknown as Record<string, unknown>).allocatedBranches = 5.5;
+		const shape = buildShapeBlock(graphOf([n]));
+		expect(shape.flags.map((f) => f.code)).toContain("branch_count_out_of_range");
+		expect(Number.isInteger(shape.branchBudget.used)).toBe(true);
+	});
 	test("F-35: legacy (pre-shape) and degraded nodes are not flagged tot_evidence_missing", () => {
 		const legacy = node("n1", "understand");
 		legacy.conclusion = "done before shape existed";

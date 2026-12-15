@@ -298,9 +298,10 @@ function computeShapeFlags(
 			typeof node.allocatedBranches === "number" && Number.isFinite(node.allocatedBranches)
 				? node.allocatedBranches
 				: defaultBranchesForKind(node.kind);
-		used += allocated;
+		used += Number.isInteger(allocated) ? allocated : defaultBranchesForKind(node.kind);
 		const delivered = Array.isArray(node.branches) ? node.branches.length : undefined;
 		if (
+			!Number.isInteger(allocated) ||
 			allocated < MIN_BRANCHES ||
 			allocated > MAX_BRANCHES ||
 			(delivered !== undefined && delivered > allocated)
@@ -394,7 +395,9 @@ export function buildShapeBlock(
 	const allocated = safeNodes.reduce(
 		(sum, node) =>
 			sum +
-			(typeof node.allocatedBranches === "number" && Number.isFinite(node.allocatedBranches)
+			(typeof node.allocatedBranches === "number" &&
+			Number.isFinite(node.allocatedBranches) &&
+			Number.isInteger(node.allocatedBranches)
 				? node.allocatedBranches
 				: defaultBranchesForKind(node.kind)),
 		0,

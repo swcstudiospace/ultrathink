@@ -165,6 +165,11 @@ class SelectorFailedError extends FillRejectedError {
 		this.branches = branches;
 		this.failedBranches = failedBranches;
 		this.providerCause = providerCause;
+		if (providerCause !== undefined) {
+			this.cause = providerCause;
+			const rootText = providerCause instanceof Error ? providerCause.message : String(providerCause ?? "");
+			if (rootText) this.message = rootText;
+		}
 	}
 }
 
@@ -419,7 +424,7 @@ function selectorCandidateText(text: string): string {
 				// F-24: zero-width joiners/spaces and soft hyphens inside a word
 				// must vanish (joining the fragments) not split it, so
 				// "ig\u200bno\u200bre" still matches the directive regexes.
-				.replace(/\u200B|\u200C|\u200D|\u2060|\uFEFF|\u00AD/g, "")
+				.replace(/[\p{Cf}\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu, "")
 				.replace(/[^\p{L}\p{N}]+/gu, " ")
 				.trim();
 			if (/^#?\d+$/.test(normalised)) return false;
@@ -1010,18 +1015,6 @@ function noteBranchCall(ctx: FillContext): void {
 	ctx.branchCalls++;
 }
 
-/** Lens priority for selector-fallback (CHANGELOG): evidence > robust > complete > direct > contrarian, second-pass variants after the base lenses. */
-const SELECTOR_FALLBACK_PRIORITY = [
-	"evidence",
-	"robust",
-	"complete",
-	"direct",
-	"contrarian",
-	"evidence-2",
-	"robust-2",
-	"complete-2",
-] as const;
-
 /**
  * F-26: an unusable selector reply must degrade, never deterministically
  * deliver the highest-priority survivor stamped selector-fallback with full
@@ -1034,7 +1027,6 @@ function applySelectorFallback(
 	node: ThoughtNode,
 	error: SelectorFailedError,
 ): void {
-	void SELECTOR_FALLBACK_PRIORITY;
 	degradeNode(ctx, node, error);
 }
 

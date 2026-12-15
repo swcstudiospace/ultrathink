@@ -717,6 +717,23 @@ describe("grok-bot validators", () => {
 				gappedMismatched,
 			).ok,
 		).toBe(false);
+		// F-23: index-less count-stamped payload falls back to contiguous 1..count.
+		const indexlessCountOnly = {
+			user: `<candidates><candidate>x</candidate><candidate>y</candidate><candidate>z</candidate></candidates>`,
+			candidateCount: 3,
+		};
+		expect(
+			validateBranchSelection(
+				"<selection><selected>2</selected><reason>ok</reason></selection>",
+				indexlessCountOnly,
+			).ok,
+		).toBe(true);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>4</selected><reason>ok</reason></selection>",
+				indexlessCountOnly,
+			).ok,
+		).toBe(false);
 		// F-27: only presented index 9 (over MAX_BRANCHES) fails closed at journal time.
 		const onlyNine = { user: `<candidates><candidate index="9">x</candidate></candidates>` };
 		expect(
