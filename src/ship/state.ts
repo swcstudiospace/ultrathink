@@ -192,7 +192,13 @@ export function isValidPrRef(value: unknown): value is PrRef {
 	if (typeof pr.number !== "number" || !Number.isInteger(pr.number) || pr.number <= 0) return false;
 	if (!isValidHead(pr.head)) return false;
 	if (typeof pr.base !== "string" || !pr.base) return false;
-	if (pr.author !== undefined && (typeof pr.author !== "string" || !pr.author)) return false;
+	// Author is required (no legacy author-less refs): recorded-author continuity is what
+	// stops a short-head bind/mark-merged from laundering another user's PR. Valid GitHub login only.
+	if (
+		typeof pr.author !== "string" ||
+		!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(pr.author)
+	)
+		return false;
 	if (typeof pr.url !== "string") return false;
 	const match = pr.url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/);
 	if (!match) return false;
@@ -450,7 +456,7 @@ export function markShipMerged(
 				// attempt for the bound head, so recovery re-derives the evidence instead of
 				// trusting the phase. A recorded merge matches on exact equality or the
 				// legacy short/full prefix form (GitHub re-verifies in the CLI path).
-				if (recorded && headsCompatible(recorded.headSha, pr.head)) {
+				if (recorded && sameHead(recorded.headSha, pr.head)) {
 					return {
 						outcome: "already-merged",
 						...(typeof prior.mergedAt === "number" && Number.isFinite(prior.mergedAt)

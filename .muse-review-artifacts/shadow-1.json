@@ -1,20 +1,22 @@
 {
-  "briefHash": "0e4b4b33312f692de5de2b4fbb7b28b223c3e3ea8451f4373eaa84e7a96767bd",
+  "briefHash": "fff5755be9c0fbeeba925e1e7da0134dccefc1c7b99f9c3f64433f5b9b878492",
   "verdict": {
-    "briefHash": "0e4b4b33312f692de5de2b4fbb7b28b223c3e3ea8451f4373eaa84e7a96767bd",
+    "briefHash": "fff5755be9c0fbeeba925e1e7da0134dccefc1c7b99f9c3f64433f5b9b878492",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "4a21ed9855879cc302be4f0955c148c9d0a084e1",
+    "headSha": "0ea037b121e85586066d3094e7ae7adc4933c74e",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 2,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1,
-      "caps": [],
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
@@ -25,37 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "4a21ed9855879cc302be4f0955c148c9d0a084e1",
+        "headSha": "0ea037b121e85586066d3094e7ae7adc4933c74e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/cli.ts"
         },
-        "title": "stepBind ties a PR to the gh-authenticated user and to a session-proven repo, but never to this session's branch, work, or review history. In a victim-context (prompt-injected) session whose gh login ",
-        "body": "stepBind ties a PR to the gh-authenticated user and to a session-proven repo, but never to this session's branch, work, or review history. In a victim-context (prompt-injected) session whose gh login is the victim, any other victim-authored OPEN non-fork PR in a workRepos repo verifies tautologically, and repeated --replace binds archive/displace the legitimate ship until bindShip's history slice evicts it; when the selected PR later merges normally, mark-merged stamps this session merged/passed for a PR it never worked on.\n\nChain: 1) Injected agent runs in a victim session with workRepos containing victim/repo and gh authenticated as the victim. 2) It enumerates the victim's other OPEN, non-fork PRs in victim/repo and reads their public head SHAs. 3) For each, bind --replace --repo victim/repo --pr <n> --head <full head> passes originMismatch (repo membership), OPEN/non-fork, urlRepo, headVerified, and author==authenticatedUser (victim); bindShip archives the displaced legitimate ship into history.slice(-MAX_SHIP_HISTORY). 4) Repeating with successive victim-authored PRs evicts the legitimate entry from bounded history, so bound/find resolve only attacker-selected PRs. 5) When a selected PR merges on GitHub in the ordinary course, mark-merged re-verifies MERGED at the bound head and author==recorded victim author and stamps phase=merged with a passed merge attempt for this session.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: stepBind compares status.author only to gh authenticatedUser (never to session id, branch, or worked-on head) and state.ts bindShip archives displaced ships via history.slice(-MAX_SHIP_HISTORY); no D-ref or kb-pack on record\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "4a21ed9855879cc302be4f0955c148c9d0a084e1",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "Legacy PrRefs without author remain mark-mergeable: validatedPrRef/isValidPrRef accept author-undefined records, stepMarkMerged skips the author check when pr.author is undefined, and head verificatio",
-        "body": "Legacy PrRefs without author remain mark-mergeable: validatedPrRef/isValidPrRef accept author-undefined records, stepMarkMerged skips the author check when pr.author is undefined, and head verification/idempotence use prefix compatibility (headsCompatible) rather than exact head equality. A short-head legacy binding can therefore be completed against a full-SHA MERGED PR by a different author sharing the stored number/repo and 7-char head prefix, with markShipMerged's locked check only requiring exact equality to the stored short form itself.\n\nChain: 1) Victim session carries a legacy ship: pr.head is a 7-char short SHA, pr.author is undefined, repo is in workRepos (isValidPrRef still accepts this). 2) The stored PR number/repo names a MERGED, non-fork PR by another author whose full head SHA starts with the stored 7-char prefix. 3) mark-merged queries GitHub by stored number/repo: MERGED, forkUnproven, urlRepo and originMismatch pass; headVerified accepts via headsCompatible(short, full); the author check is skipped because pr.author is undefined. 4) markShipMerged's locked expectedPr check compares the stored short head to itself (sameHead exact), and either returns already-merged via headsCompatible(recorded attempt, short head) or stamps a fresh passed merge attempt. 5) Downstream bound/find/attempt history now attribute that other author's merged full-SHA PR to this session as its reviewed, merged ship, without author continuity or exact-head evidence.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: state.ts isValidPrRef allows author-undefined PrRefs and markShipMerged idempotence uses headsCompatible, while cli.ts stepMarkMerged author check is conditional on pr.author !== undefined and headVerified uses headsCompatible; no D-ref or kb-pack on record\" is not driver-verifiable and does not lift the ceiling",
+        "title": "originMismatch fails open for sessions with no proven origins (no workRepos and no labelled plan repo), while stepBind/stepMarkMerged only require status.author == gh-authenticated user. In a prompt-i",
+        "body": "originMismatch fails open for sessions with no proven origins (no workRepos and no labelled plan repo), while stepBind/stepMarkMerged only require status.author == gh-authenticated user. In a prompt-injected victim session that leaves both checks tautological for any victim-authored PR in any repo, and bind --replace plus mark-merged then formalise the hijack. Proven in-repo by the F-3 test admitting bind/mark-merged with no proven origin repos when GitHub verifies.\n\nChain: 1) Injected agent runs in a victim session whose record has no workRepos and no plan.task.repo (or the agent picks such a session), with gh authenticated as the victim. 2) originMismatch returns false because sessionOriginRepos is empty, so the repo check that normally confines binding to repos this session worked in is skipped in both stepBind and stepMarkMerged. 3) Agent enumerates victim-authored OPEN non-fork PRs in an unrelated repo via gh (public head SHAs), and bind --replace --repo <unrelated> --pr <n> --head <full head> passes urlRepo, OPEN/non-fork, headVerified and author==authenticatedUser (both victim). 4) bindShip archives/displaces the legitimate ship into history.slice(-MAX_SHIP_HISTORY); repeating with successive victim-authored PRs evicts the legitimate entry from bounded history, so bound/find resolve only attacker-selected PRs. 5) When the selected PR merges on GitHub in the ordinary course, mark-merged re-verifies MERGED at the bound head with author==victim and stamps phase=merged with a passed merge attempt, and find attributes the PR to this session (current/history) — a session that never worked in that repo now carries reviewed/merged evidence for it, with the original ship's history destroyed. No single check shows this: the origin check is empty-set-open, the author check is same-principal, and history eviction is silent.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: originMismatch returns false when sessionOriginRepos(record) is empty (cli.ts) and bindShip archives via history.slice(-MAX_SHIP_HISTORY) (state.ts); the F-3 cli.test.ts case explicitly binds and mark-merges with no proven origin repos; no D-ref or kb-pack on record\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -83,7 +64,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -98,7 +79,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -202,30 +183,32 @@
         }
       ]
     },
-    "synthesisAt": 1797359313878,
-    "signature": "f0819611014713302909181bea152af6df72bf0e21c722e300a53fde3ed23ebc"
+    "synthesisAt": 1797359835426,
+    "signature": "296960798774233a92951063992e5938be2e2323844bd3e936717f3c3d7c0ee1"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
-    "caps": [],
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 5,
-    "openNits": 0,
+    "openMajors": 1,
+    "openMinors": 10,
+    "openNits": 1,
     "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
@@ -255,15 +238,21 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|Legacy PrRefs without author remain mark-mergeable: validatedPrRef/isValidPrRef accept author-undefined records, stepMar",
-      "src/ship/cli.ts|security|stepBind ties a PR to the gh-authenticated user and to a session-proven repo, but never to this session's branch, work, "
+      "src/ship/cli.ts|security|originMismatch fails open for sessions with no proven origins (no workRepos and no labelled plan repo), while stepBind/s"
     ],
     "incumbentOnly": [
-      "src/ship/cli.ts|correctness|originMismatch fails closed when the session record has neither workRepos nor a labelled plan repo, so bind and mark-mer",
-      "src/ship/cli.ts|security|Legacy PrRefs without author remain valid via isValidPrRef/validatedPrRef, and stepMarkMerged skips author continuity wh",
-      "src/ship/cli.ts|security|stepBind now binds only PRs authored by the authenticated gh user, but stepMarkMerged never re-checks the status author ",
-      "src/ship/cli.ts|security|stepBind ties a PR only to the current gh authenticated user, the origin repo set, and public GitHub OPEN/head/url data;",
-      "src/ship/cli.ts|security|stepMarkMerged skips the author check entirely when the bound PR has no author (legacy records allowed by isValidPrRef),"
+      "src/ship/cli.ts|correctness|stepFind returns an error for the whole scan if any .json entry is a symlink (ok:false, skipped+1), instead of skipping ",
+      "src/ship/cli.ts|correctness|trustedSessionsReal falls back to resolve(join(defaultStateDir(),'sessions')) when both the sessions dir and state dir r",
+      "src/ship/cli.ts|security|Legacy author-less PrRefs remain accepted by isValidPrRef/validatedPrRef and stepMarkMerged skips the recorded-author ch",
+      "src/ship/cli.ts|security|hasSymlinkComponent exempts any proper ancestor of the lexical/real defaultStateDir root. If an ancestor above the state",
+      "src/ship/cli.ts|security|headVerified uses headsCompatible (7-64 hex prefix) for bind, and bind accepts an abbreviated --head that prefix-matches",
+      "src/ship/cli.ts|security|originMismatch returns false (no mismatch) when sessionOriginRepos is empty, so sessions recorded before workRepos / wit",
+      "src/ship/cli.ts|security|stepBind requires only GitHub-public facts (OPEN, non-fork, author==gh-authenticated user, head prefix) and originMismat",
+      "src/ship/cli.ts|security|stepBind/stepMarkMerged only require status.author == authenticated gh user and repo in workRepos (or no proven origins)",
+      "src/ship/cli.ts|security|stepBound opens the state file with O_NOFOLLOW but readFileSync(fd,'utf8') after fstat may read from current offset; if ",
+      "src/ship/github.ts|correctness|prStatus parses headRepository/nameWithOwner and isCrossRepository optionally; forkUnproven returns `status.isCrossRepos",
+      "src/ship/github.ts|security|authenticatedGhUser falls back to currentUser/viewerLogin accessors on the Github object. In production createGithub set",
+      "src/ship/state.ts|security|Legacy author-less PrRefs remain valid (isValidPrRef/validatedPrRef accept author undefined) and headsCompatible (7-char"
     ]
   },
   "perLens": [
@@ -290,7 +279,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -304,7 +293,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-4a21ed985587",
+    "runId": "ci-swcstudiospace/ultrathink-515-0ea037b121e8",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
