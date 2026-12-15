@@ -420,18 +420,21 @@ function isValidXmlCode(code: number): boolean {
  * Custom DOCTYPE entities (&x;) are left unexpanded here and flagged as parse failures
  * in parseSpec, failing closed rather than diverging from a downstream XML consumer. */
 function decodeEntities(value: string): string {
-	return value.replace(/&(#x[0-9A-Fa-f]+|#[xX][0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g, (entity, body: string) => {
-		if (body === "amp") return "&";
-		if (body === "lt") return "<";
-		if (body === "gt") return ">";
-		if (body === "quot") return '"';
-		if (body === "apos") return "'";
-		const code =
-			body[1] === "x" || body[1] === "X"
-				? Number.parseInt(body.slice(2), 16)
-				: Number.parseInt(body.slice(1), 10);
-		return Number.isFinite(code) && isValidXmlCode(code) ? String.fromCodePoint(code) : entity;
-	});
+	return value.replace(
+		/&(#x[0-9A-Fa-f]+|#[xX][0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g,
+		(entity, body: string) => {
+			if (body === "amp") return "&";
+			if (body === "lt") return "<";
+			if (body === "gt") return ">";
+			if (body === "quot") return '"';
+			if (body === "apos") return "'";
+			const code =
+				body[1] === "x" || body[1] === "X"
+					? Number.parseInt(body.slice(2), 16)
+					: Number.parseInt(body.slice(1), 10);
+			return Number.isFinite(code) && isValidXmlCode(code) ? String.fromCodePoint(code) : entity;
+		},
+	);
 }
 
 /**

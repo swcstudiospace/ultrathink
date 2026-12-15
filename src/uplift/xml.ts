@@ -158,8 +158,7 @@ function removeOriginal(xml: string): string {
 			let e = tagEndAt(xml, i);
 			// F-4: a model ORIGINAL whose attribute contains `<` (invalid XML)
 			// must still be stripped, not left beside the code-owned element.
-			if (e === -1 && /^<(\/?)ORIGINAL\b/i.test(xml.slice(i, i + 12)))
-				e = tagEndAtLenient(xml, i);
+			if (e === -1 && /^<(\/?)ORIGINAL\b/i.test(xml.slice(i, i + 12))) e = tagEndAtLenient(xml, i);
 			if (e === -1) {
 				i++;
 				continue;
@@ -218,8 +217,7 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 	if (strictOpen) {
 		const [, tag, inner = "", selfClose = ""] = strictOpen;
 		const rest = trimmed.slice(strictOpen[0].length);
-		if (selfClose === "/")
-			return `<${tag}${inner}${mintCorr(inner)}>${originalEl}</${tag}>${rest}`;
+		if (selfClose === "/") return `<${tag}${inner}${mintCorr(inner)}>${originalEl}</${tag}>${rest}`;
 		return `${strictOpen[0].slice(0, -1)}${mintCorr(inner)}>\n${originalEl}\n${rest}`;
 	}
 	// Legacy fallback for a non-strict (bare/unquoted-attribute or `<`-bearing)

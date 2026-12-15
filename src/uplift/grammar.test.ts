@@ -1774,7 +1774,8 @@ describe("review findings F-4..F-9 (CI round regressions)", () => {
 		);
 	});
 	test("F-7: self-closing plural absorbs a singular doublet; F-9: &#X41; flagged yet decoded in tolerant tree", () => {
-		const body = CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "") +
+		const body =
+			CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "") +
 			"<AMBIGUITIES/><AMBIGUITY>q?</AMBIGUITY>";
 		const repaired = repairSpecOnce(canonical("BUILD_PROMPT", body));
 		expect(repaired.repairs.join(" ")).toContain("normalised doublet");

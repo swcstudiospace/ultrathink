@@ -107,9 +107,7 @@ describe("ensureOriginal", () => {
 			expect(out).not.toContain("evil");
 		}
 		const selfClosed = ensureOriginal(`<BUILD_PROMPT data-x="a/"/>`, "hello");
-		expect(selfClosed).toBe(
-			`<BUILD_PROMPT data-x="a/"><ORIGINAL>hello</ORIGINAL></BUILD_PROMPT>`,
-		);
+		expect(selfClosed).toBe(`<BUILD_PROMPT data-x="a/"><ORIGINAL>hello</ORIGINAL></BUILD_PROMPT>`);
 		// Quoted `>`/`/` in the root attribute does not fake a self-close in the gate.
 		const checked = checkUpliftXml(
 			`<BUILD_PROMPT data-x="a/" data-y="c>d">${FULL_CHILDREN}</BUILD_PROMPT>`,
