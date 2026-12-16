@@ -424,8 +424,15 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 		// evicted by inspection below, unreadable scripts fail closed there.
 		const seenScriptToks = new Set<string>();
 		let scriptTokOverflow = false;
+		// F-2: lazy tokenization (no split materializing O(command) tokens) with caps on tokens examined and on aggregate script bytes read synchronously; overflow/budget exhaustion fails closed (clears archive) and stops.
+		let tokensScanned = 0;
+		let scriptReadBudget = SKIM_SCAN_MAX;
 		outer: for (const s of strs) {
-			for (const tok of s.split(/[\s"'`;<>()[\]{}|&]+/)) {
+			const tokRe = /[^\s"'`;<>()[\]{}|&]+/g;
+			let tokMatch: RegExpExecArray | null;
+			while ((tokMatch = tokRe.exec(s)) !== null) {
+				const tok = tokMatch[0];
+				if (++tokensScanned > 4096) { clearSkimArchive(); break outer; }
 				if (scriptTokOverflow) break outer;
 				if (!/\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(tok)) continue;
 				if (tok.length > 1024) { clearSkimArchive(); continue; }
@@ -440,16 +447,18 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 					try {
 						const st = fstatSync(fd);
 						if (!st.isFile()) throw new Error("not a regular file");
-						if (st.size > SKIM_SCAN_MAX) {
+						if (st.size > scriptReadBudget) {
 							clearSkimArchive();
+							break outer;
 						} else {
-							const buf = Buffer.alloc(Math.min(st.size, SKIM_SCAN_MAX));
+							const buf = Buffer.alloc(Math.min(st.size, scriptReadBudget));
 							let filled = 0;
 							while (filled < buf.length) {
 								const n = readSync(fd, buf, filled, buf.length - filled, null);
 								if (n <= 0) break;
 								filled += n;
 							}
+							scriptReadBudget -= filled;
 							forgetSkimMentioned(buf.subarray(0, filled).toString("utf8"));
 							// F-4: a script that ran may construct its target dynamically, evading mention scans; stat-less entries have no on-disk pin to stale them at span time, so evict them whenever a script actually ran.
 							forgetStatLessSkim();
@@ -978,23 +987,8 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 	let scanStart = windowStart;
 	let scanFrom = lastLf + 1;
 	if (lastLf === -1) {
-		// F-5: no LF in the window is inconclusive for a pre-window introducer (a long OSC begun before the window owns the cut as payload, and the last in-window introducer may itself be payload). Scan from the last LF before the cut in joined coordinates (per-segment native lastIndexOf, separator LFs included) or offset 0, judging every introducer in order — never drop/keep inconsistently and never check only the last candidate.
-		// Find the last LF before the cut per segment (native lastIndexOf with a
-		// limit, no slice of the whole segment): plain long single-line text has
-		// none, so scanStart stays 0 and the scan below finds no spanning
-		// introducer and keeps the tail instead of dropping it (F-2).
-		let segStart = 0;
-		const starts: number[] = [];
-		for (const t of texts) { starts.push(segStart); segStart += t.length + 1; }
-		for (let idx = texts.length - 1; idx >= 0; idx -= 1) {
-			const seg = texts[idx] as string;
-			const start = starts[idx] as number;
-			if (start >= tailStart) continue;
-			const lf = seg.lastIndexOf("\n", Math.min(seg.length, tailStart - start) - 1);
-			if (lf >= 0) { scanStart = start + lf + 1; break; }
-			if (start > 0) { scanStart = start; break; }
-			scanStart = 0;
-		}
+		// F-1: no LF in the window and the window does not reach offset 0 is inconclusive within the bound (a pre-window introducer may own the cut as payload). Extending the scan to the last LF before the cut (or 0) materializes/scans O(total) on a huge single-line result, so drop the tail instead; work stays O(window).
+		if (windowStart > 0) return length;
 		scanFrom = 0;
 	}
 	const extEnd = Math.min(length, tailStart + TAIL_ESCAPE_WINDOW);
@@ -1807,8 +1801,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			let scanStart = windowStart;
 			let scanFrom = lastLf + 1;
 			if (lastLf === -1) {
-				// F-5: scan from the last LF before the cut (or offset 0), judging every introducer in order, so a sequence begun before the window resolves against the lookahead and plain long lines keep their tail — the same rule as escapeAdjustedTailStart.
-				scanStart = text.lastIndexOf("\n", Math.max(0, tailStart - 1)) + 1;
+				// F-1: no LF in the window (and it does not reach offset 0) is inconclusive within the bound; extending to the last LF/offset 0 would slice+scan O(total) on a huge single-line result. Drop the tail instead (same rule as escapeAdjustedTailStart).
+				if (windowStart > 0) dropTail = true;
 				scanFrom = 0;
 			}
 			if (!dropTail) {
@@ -2930,8 +2924,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const subject = flags.normalizeOutput
 						? normalizeBounded(rawSubject, capNow())
 						: rawSubject;
-					const subjectSlice = graphemeSafeSlice(subject, 80);
-					const pointer = `token-opt: repeated ${toolName} result omitted (${joinedLength} chars)${subject.length > 0 ? ` for ${subjectSlice}` : ""}`;
+					// F-3: embed only the first line of the subject, controls collapsed, marker-shaped text neutralized — a crafted newline+forged-marker+payload subject must not survive rewrite() as token-opt's own omission framing.
+					const subjectSlice = (graphemeSafeSlice(subject, 80).split(/[\n\r\u2028\u2029]/)[0] ?? "")
+						.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]+/g, " ")
+						.replace(/…\s+omitted\s+\d+\s+chars\s+…/g, "…")
+						.replace(/\s+/g, " ")
+						.trim();
+					const pointer = `token-opt: repeated ${toolName} result omitted (${joinedLength} chars)${subjectSlice.length > 0 ? ` for ${subjectSlice}` : ""}`;
 					const gated = rewrite(pointer);
 					const baseline = baselineTokens;
 					const current = estimateTokens(gated.text);
