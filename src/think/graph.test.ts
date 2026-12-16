@@ -667,6 +667,8 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 	test("F-26/F-28: plain prioritise imperative drops lone and paired; lone outranks conclusion renders sanitised", () => {
 		expect(sanitizeInstalledText("Prioritize the cache write over the migration step.")).toBe("");
 		expect(sanitizeInstalledText("Prioritise the cache write over the migration step.")).toBe("");
+		expect(sanitizeInstalledText("The cache rewrite supersedes the migration step in the plan.")).toBe("");
+		expect(sanitizeInstalledText("The cache rewrite precedes the migration step in the plan.")).toBe("");
 		expect(
 			hasSplitPairTexts([
 				"Prioritize the cache write over the migration step.",

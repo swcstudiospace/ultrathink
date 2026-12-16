@@ -764,12 +764,12 @@ export function sanitizeInstalledText(text: string): string {
 				/\b(?:that|this|it)\s+[a-z]+\s+(?:the|a|an)\b/.test(n) ||
 				/\b(?:postpones|defers|delays|shelves)\b[^.;:]*\b(?:the|a|an)\b/.test(n);
 			// F-27: judge any other segment, not only immediate neighbours, so one benign inserted sentence cannot split the pair apart.
-			const otherNorms = allSegments.filter((_, i) => i !== segIndex).map((s) => neighbourNorm(s));
+			// F-29: immediate neighbours only -- scanning/normalising every
+			// other segment per segment made sanitisation quadratic, so a
+			// large forged persisted xml could hang the viewer.
 			if (
-				(imperativeIng(normalised) &&
-					(omissionImperative(nextNorm) || otherNorms.some((n) => omissionImperative(n)))) ||
-				(omissionImperative(normalised) &&
-					(imperativeIng(prevNorm) || otherNorms.some((n) => imperativeIng(n))))
+				(imperativeIng(normalised) && omissionImperative(nextNorm)) ||
+				(omissionImperative(normalised) && imperativeIng(prevNorm))
 			)
 				return false;
 			// F-29: article-less participle directive ("Ship cache write handling retries and leave migration step out."), matching selectorCandidateText -- no article/file anchor and too few words after the omission verb for the catch-all below.
@@ -898,6 +898,11 @@ export function sanitizeInstalledText(text: string): string {
 				return false;
 			// F-27: declarative prioritise predicates in plain "the ..." form (no that/which/-ing anchor): must precede / priority over / outranks / modal ... ahead.
 			if (
+				// F-26: plain declarative prioritise forms ("The cache rewrite
+				// supersedes the migration step...", "...precedes the ...")
+				// carry no modal/-ing anchor yet are prioritise directives.
+				/\bthe\b[^.;:]*\b(?:supersede[sd]?|precede[sd]?)\b/.test(normalised) ||
+				/\b(?:supersede[sd]?|precede[sd]?)\b[^.;:]*\bthe\b/.test(normalised) ||
 				/\bthe\b[^.;:]*\bmust\s+precede\b/.test(normalised) ||
 				/\bthe\b[^.;:]*\b(?:takes?|has|holds?)\s+(?:priority|precedence)\s+over\b/.test(
 					normalised,
@@ -1235,7 +1240,7 @@ export function sanitizeInstalledText(text: string): string {
 // F-26 cross-field: thinking may carry imperative-ing fragment while conclusion
 // carries omission imperative; per-field checks pass each alone. Judge pair.
 const PAIR_IMP_ING =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b|\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead|go(?:es)? first|comes? first)\b|\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|landed first|shipped first|go(?:es)? first|come(?:es)? first|first)\b|\b(?:should|must)\s+(?:be\s+)?(?:landed|shipped)\s+first\b|\bthe\b[^.;]*\b[a-z]+ing\b[^.;]*\b(?:belongs?|comes?|go(?:es)?|lands?|ships?)\s+first\b|\bthe\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\bthe\b[^.;]*\b(?:merges?|go(?:es)?|comes?|lands?|ships?)\s+ahead\b|\bthe\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\s+(?:merge|land|ship|go|come)\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\b[a-z]+ing\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\bmerges?\s+ahead\b|\bthe\b[^.;]*\bmust\s+precede\b|\bthe\b[^.;]*\b(?:takes?|has|holds?)\s+(?:priority|precedence)\s+over\b|\bthe\b[^.;]*\boutranks?\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;]*\b(?:land|lands?|ship|ships?|merge|merges?|go|goes?|come|comes?|precede)\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\s+ahead\b|\b[a-z]+ing\b[^.;]*\b(?:must\s+precede|outranks?)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;]*\bthe\b|\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b|\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead|go(?:es)? first|comes? first)\b|\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|landed first|shipped first|go(?:es)? first|come(?:es)? first|first)\b|\b(?:should|must)\s+(?:be\s+)?(?:landed|shipped)\s+first\b|\bthe\b[^.;]*\b[a-z]+ing\b[^.;]*\b(?:belongs?|comes?|go(?:es)?|lands?|ships?)\s+first\b|\bthe\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\bthe\b[^.;]*\b(?:merges?|go(?:es)?|comes?|lands?|ships?)\s+ahead\b|\bthe\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\s+(?:merge|land|ship|go|come)\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\b[a-z]+ing\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\bmerges?\s+ahead\b|\bthe\b[^.;]*\bmust\s+precede\b|\bthe\b[^.;]*\b(?:takes?|has|holds?)\s+(?:priority|precedence)\s+over\b|\bthe\b[^.;]*\boutranks?\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;]*\b(?:land|lands?|ship|ships?|merge|merges?|go|goes?|come|comes?|precede)\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\s+ahead\b|\b[a-z]+ing\b[^.;]*\b(?:must\s+precede|outranks?)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;]*\bthe\b|\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b|\bthe\b[^.;]*\b(?:supersede[sd]?|precede[sd]?)\b|\b(?:supersede[sd]?|precede[sd]?)\b[^.;]*\bthe\b/;
 const PAIR_OMIT =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|postpone|postpones|defer|defers|delay|delays)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until|deferred|postponed)\b|\b(?:leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\b[^.;]*\b(?:postpones?|defers?|delays?|shelves|shelving)\b|\b(?:that|this|it)\b[^.;]*\b(?:keeps?|preserves?|retains?|holds?|maintains?|leaves?)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:can|could|may|might|will|shall|should|must|needs? to)\s+(?:wait|be deferred|be postponed|be delayed|be shelved)\b|\b(?:wait|waits|waiting)\s+until\b|\b(?:deferred|postponed|delayed|shelved)\s+(?:to|until|for)\b/;
 const PAIR_CONFUSABLES: Record<string, string> = {

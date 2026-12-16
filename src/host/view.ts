@@ -756,10 +756,14 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	const xmlTextEmitted = xmlText
 		.normalize("NFC")
 		.replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu, "");
+	// F-29: cap the gate scan -- a forged persisted record with a huge xml
+	// must fail closed (suppress fullPromptXml) without running both
+	// sanitisers over the whole text.
 	const xmlSanitizedDrops =
 		xmlText.trim() !== "" &&
-		sanitizeInstalledText(selectorCandidateText(xmlText)).replace(/\s+/g, " ").trim() !==
-			benignIndexStripped(xmlTextEmitted).replace(/\s+/g, " ").trim();
+		(xmlText.length > 262144 ||
+			sanitizeInstalledText(selectorCandidateText(xmlText)).replace(/\s+/g, " ").trim() !==
+				benignIndexStripped(xmlTextEmitted).replace(/\s+/g, " ").trim());
 	return {
 		root: record.result.root,
 		source: record.result.source,

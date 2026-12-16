@@ -81,7 +81,11 @@ export function reportedSuccessAttempts(): number | undefined {
 /** F-26: per-call reported attempts are stored uncapped: the billed attempts already happened inside the completer, so capping the report at 48 would attest less spend than was incurred and hide the ceiling breach. Settlement (chargeCalls) likewise charges the full count; the 48 ceiling then blocks every new launch. */
 export function reportSuccessAttempts(attempts: number): void {
 	const store = successAttemptsStore.getStore();
-	if (store !== undefined && Number.isInteger(attempts) && attempts >= 1) store.attempts = attempts;
+	// F-27: accumulate rather than overwrite -- a completer reporting each
+	// internal attempt (or successive retry batches) must sum, not have an
+	// earlier report clobbered by a later smaller one.
+	if (store !== undefined && Number.isInteger(attempts) && attempts >= 1)
+		store.attempts = (store.attempts ?? 0) + attempts;
 }
 
 /**
