@@ -460,6 +460,36 @@ export function trexQuarantineMarkerPath(cwd: string): string {
 function trexQuarantineMirrorPath(cwd: string): string {
 	return join(tmpdir(), "ultrathink-trextend-quarantine", `${trexQuarantineCwdHash(cwd)}.json`);
 }
+/** F-47: third anchor inside the checkout's .git (never collected into a
+ * patch, shadowed from the sandbox): deleting the state-dir + tmpdir
+ * markers and the secret still leaves this pointer, and its mere
+ * presence fails closed (see trexQuarantineMarkerExists). */
+function trexQuarantineGitPointerPath(cwd: string): string {
+	return join(cwd, ".git", "ultrathink-trextend-quarantine", `${trexQuarantineCwdHash(cwd)}.json`);
+}
+function trexQuarantineMirrorSecretPath(): string {
+	return join(tmpdir(), "ultrathink-trextend-quarantine", ".host-secret");
+}
+/** F-47: mirrored secret read (same checks as the primary secret). */
+function readTrexQuarantineMirrorSecret(): Buffer | null {
+	try {
+		const dir = dirname(trexQuarantineMirrorSecretPath());
+		const dst = lstatSync(dir);
+		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+		if (dst.isSymbolicLink() || !dst.isDirectory()) return null;
+		if (euid !== undefined && dst.uid !== euid) return null;
+		if ((dst.mode & 0o777) !== 0o700) return null;
+		const path = trexQuarantineMirrorSecretPath();
+		const st = lstatSync(path);
+		if (st.isSymbolicLink() || !st.isFile()) return null;
+		if (euid !== undefined && st.uid !== euid) return null;
+		if ((st.mode & 0o777) !== 0o600) return null;
+		const buf = Buffer.from(readFileSync(path, "utf8").trim(), "hex");
+		return buf.length >= 32 ? buf : null;
+	} catch {
+		return null;
+	}
+}
 /** F-46/F-47: quarantine dir must be a real dir, never a planted symlink. */
 function trexQuarantineDirSafe(create: boolean): string | null {
 	const dir = trexQuarantineBaseDir();
@@ -548,8 +578,25 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 			const mirrorDir = dirname(trexQuarantineMirrorPath(cwd));
 			mkdirSync(mirrorDir, { mode: 0o700 });
 			writeFileNoFollow(trexQuarantineMirrorPath(cwd), content);
+			// F-47: mirror the SAME secret so deleting the primary secret
+			// alone cannot invalidate every marker copy.
+			try {
+				const sp = trexQuarantineMirrorSecretPath();
+				lstatSync(sp);
+			} catch {
+				writeFileNoFollow(sp, Buffer.from(`${secret.toString("hex")}\n`));
+			}
 		} catch {
 			/* best-effort mirror; primary marker above still quarantines */
+		}
+		try {
+			// F-47: .git pointer anchor (only when .git is a real dir).
+			if (lstatSync(join(cwd, ".git")).isDirectory()) {
+				mkdirSync(dirname(trexQuarantineGitPointerPath(cwd)), { mode: 0o700 });
+				writeFileNoFollow(trexQuarantineGitPointerPath(cwd), content);
+			}
+		} catch {
+			/* best-effort pointer; state+tmpdir markers above still quarantine */
 		}
 	} catch {
 		/* best-effort; in-memory set still quarantines this process */
@@ -558,11 +605,12 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 /** F-46: only an authenticated, cwd-bound, unexpired marker quarantines -- a planted file at the predictable path (empty, forged, stale, or for another cwd) is ignored. */
 export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 	try {
-		if (!trexQuarantineDirSafe(false)) return false;
-		const secret = trexQuarantineSecret(false);
-		if (!secret) return false;
+		const secretsList = [trexQuarantineSecret(false), readTrexQuarantineMirrorSecret()].filter(
+			(s): s is Buffer => s !== null,
+		);
+		if (secretsList.length === 0) return false;
 		const cwdHash = trexQuarantineCwdHash(cwd);
-		const validAt = (abs: string): boolean => {
+		const validAt = (abs: string, secret: Buffer): boolean => {
 			try {
 				const st = lstatSync(abs);
 				if (!st.isFile() || st.size > 4096) return false;
@@ -584,14 +632,19 @@ export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 				return false;
 			}
 		};
-		// F-50: either location authenticates -- deleting one copy of a
-		// real quarantine marker no longer clears it.
-		return validAt(trexQuarantineMarkerPath(cwd)) || validAt(trexQuarantineMirrorPath(cwd));
+		// F-47/F-50: any location x either secret authenticates -- deleting
+		// one marker copy (or the primary secret) no longer clears it.
+		const markerPaths = [
+			trexQuarantineMarkerPath(cwd),
+			trexQuarantineMirrorPath(cwd),
+			trexQuarantineGitPointerPath(cwd),
+		];
+		return markerPaths.some((p) => secretsList.some((s) => validAt(p, s)));
 	} catch {
 		return false;
 	}
 }
-function trexQuarantineMarkerExists(cwd: string): boolean {
+export function trexQuarantineMarkerExists(cwd: string): boolean {
 	// F-49: a legacy in-tree marker is removed, never honoured.
 	try {
 		rmSync(join(cwd, TREX_QUARANTINE_MARKER), { force: true });
@@ -604,7 +657,14 @@ function trexQuarantineMarkerExists(cwd: string): boolean {
 	// not silently clear cross-process quarantine). A lone invalid
 	// primary is still ignored (PR-plantable shape, never honoured).
 	try {
-		return lstatSync(trexQuarantineMirrorPath(cwd)).isFile();
+		if (lstatSync(trexQuarantineMirrorPath(cwd)).isFile()) return true;
+	} catch {
+		/* absent */
+	}
+	// F-47: a surviving .git pointer (state+tmpdir copies and secret
+	// deleted by a same-uid helper) still fails closed.
+	try {
+		return lstatSync(trexQuarantineGitPointerPath(cwd)).isFile();
 	} catch {
 		return false;
 	}
@@ -680,26 +740,11 @@ async function enumeratePaths(
 					seenRealDirs.add(real);
 					await walkRel(p, depth + 1, [...ancestors, real]);
 				}
-			} else if (e.isSymbolicLink()) {
-				try {
-					if (statSync(abs).isDirectory()) {
-						const real = realpathSync(abs);
-						let rootRealEnum = root;
-						try {
-							rootRealEnum = realpathSync(root);
-						} catch {
-							/* lexical */
-						}
-						const insideEnum = real === rootRealEnum || real.startsWith(`${rootRealEnum}/`);
-						if (insideEnum && !ancestors.includes(real) && !seenRealDirs.has(real)) {
-							seenRealDirs.add(real);
-							await walkRel(p, depth + 1, [...ancestors, real]);
-						}
-					}
-				} catch {
-					/* broken link */
-				}
 			}
+			// F-49: never descend symlinked dirs -- snapshot fingerprints
+			// never include alias children (canonical names only), so
+			// enumerated alias children were spuriously "changed"/unrestored
+			// under truncation, order-dependently via real-dir dedup.
 		}
 	};
 	await walkRel("");
@@ -1270,6 +1315,9 @@ async function restorePaths(
 		// the edit cannot survive, and still report it unrestored.
 		if (before.seenPaths?.has(path)) {
 			const seenAbs = join(root, path);
+			// F-49: alias of a baseline canonical path -- spare entirely
+			// (no deletion AND no unrestored report).
+			if (aliasOfBaseline(seenAbs)) continue;
 			try {
 				if (
 					!aliasOfBaseline(seenAbs) &&
@@ -2030,6 +2078,21 @@ function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
 		// F-45: on truncation only a path fingerprinted identically in BOTH
 		// snapshots is proven unchanged; seen-but-unfingerprinted paths
 		// (beyond-frontier edits/creations/deletions) are changed.
+		// F-49: alias children under a link:-fingerprinted ancestor are
+		// never fingerprinted by design -- not changes.
+		const segs = path.split("/");
+		let underLinkAncestor = false;
+		for (let idx = 1; idx < segs.length; idx += 1) {
+			const anc = segs.slice(0, idx).join("/");
+			if (
+				before.fingerprints.get(anc)?.startsWith("link:") ||
+				after.fingerprints.get(anc)?.startsWith("link:")
+			) {
+				underLinkAncestor = true;
+				break;
+			}
+		}
+		if (b === undefined && a === undefined && underLinkAncestor) continue;
 		const unreadable =
 			(before.unreadableDirs ?? []).includes(path) || (after.unreadableDirs ?? []).includes(path);
 		if (unreadable || (truncated ? !(b !== undefined && b === a) : b !== a)) changed.push(path);

@@ -1,16 +1,16 @@
 {
-  "briefHash": "954ccd445ba74706f9789f7b3208ce9b5d1777747b98333ce0347351e52b685c",
+  "briefHash": "d5a16d91499833566592b02ee3ea9953bc4f5f4b665782f9aaf2a763361efbc4",
   "verdict": {
-    "briefHash": "954ccd445ba74706f9789f7b3208ce9b5d1777747b98333ce0347351e52b685c",
+    "briefHash": "d5a16d91499833566592b02ee3ea9953bc4f5f4b665782f9aaf2a763361efbc4",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "275b7e483a47af3e83f1c0357249bc35d4945412",
+    "headSha": "232cbdf2e7d3f11ac0a810e7d797acce81b415f3",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 7,
+      "openMajors": 8,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "275b7e483a47af3e83f1c0357249bc35d4945412",
+        "headSha": "232cbdf2e7d3f11ac0a810e7d797acce81b415f3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts restorePaths rescan: enumeratePaths walks in-root symlinked dirs while snapshotTree never does, so children of a baseline in-root dir symlink are rescan extras not in finger",
-        "body": "src/ship/trex/loop/loop.ts restorePaths rescan: enumeratePaths walks in-root symlinked dirs while snapshotTree never does, so children of a baseline in-root dir symlink are rescan extras not in fingerprints/seenPaths; aliasOfBaseline is true for them and the rescan else-branch pushes them as unrestored instead of sparing the alias, spuriously setting hasUnrestoredPaths, writing a quarantine marker, and quarantining later runs for any restore in a tree with an in-root dir symlink.",
+        "title": "src/ship/ci-suites.ts redactArtefact/fragmentCoverLeak: detection requires the first/last minFrag (4-8 chars) contiguous in one sentinel-joined string and a tiling by >=minFrag fragments; a credential",
+        "body": "src/ship/ci-suites.ts redactArtefact/fragmentCoverLeak: detection requires the first/last minFrag (4-8 chars) contiguous in one sentinel-joined string and a tiling by >=minFrag fragments; a credential split into labelled sub-minFrag chunks separated by filler in one fixer-summary string or across non-adjacent strings fails the probe/DP, and the split/encoded/transformed fragment checks delegate to the same gate, so the artefact is published unredacted.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "275b7e483a47af3e83f1c0357249bc35d4945412",
+        "headSha": "232cbdf2e7d3f11ac0a810e7d797acce81b415f3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/ci-suites.ts redactArtefact decodeHtml: the hex-entity regex is case-sensitive on the x in &#x..; and transformedForms only generates lowercase &#x forms, so a secret published with &#X..; en",
-        "body": "src/ship/ci-suites.ts redactArtefact decodeHtml: the hex-entity regex is case-sensitive on the x in &#x..; and transformedForms only generates lowercase &#x forms, so a secret published with &#X..; entities (valid HTML5) matches neither decodeOnce/encodedLeak nor the transformed forms and passes the fail-closed check; also one out-of-range entity makes String.fromCodePoint throw and decodeHtml returns the whole string undecoded.",
+        "title": "src/ship/ci-suites.ts redactArtefact/rotatedFragmentLeak: returns false unconditionally for secrets over 512 chars (a contiguous rotated long secret is never tested), and when scanTooLarge (>1MiB) ret",
+        "body": "src/ship/ci-suites.ts redactArtefact/rotatedFragmentLeak: returns false unconditionally for secrets over 512 chars (a contiguous rotated long secret is never tested), and when scanTooLarge (>1MiB) returns false unless a 4-char rotation head appears contiguously in the joined parts, so a rotated secret split into sub-4-char heads across non-adjacent strings in an oversized artefact evades the fail-closed treatment fragmentCoverLeak applies under the same condition.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "275b7e483a47af3e83f1c0357249bc35d4945412",
+        "headSha": "232cbdf2e7d3f11ac0a810e7d797acce81b415f3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/ci-suites.ts redactArtefact fragmentCoverLeak: publication is only detected when the first and last minFrag (= up to 8 chars for long secrets) characters appear contiguously in one string, so",
-        "body": "src/ship/ci-suites.ts redactArtefact fragmentCoverLeak: publication is only detected when the first and last minFrag (= up to 8 chars for long secrets) characters appear contiguously in one string, so splitting a credential into fragments shorter than minFrag across fields (e.g. labelled 4-char chunks in a fixer summary) never reaches the DP and is published unredacted.",
+        "title": "src/ship/trex/loop/loop.ts changedSince/restorePaths/snapshotTree: on a truncated snapshot (200k-entry/30s/depth/total caps, with node_modules included in the walk) changedSince marks every seen-but-u",
+        "body": "src/ship/trex/loop/loop.ts changedSince/restorePaths/snapshotTree: on a truncated snapshot (200k-entry/30s/depth/total caps, with node_modules included in the walk) changedSince marks every seen-but-unfingerprinted beyond-frontier path changed, restoreSet passes them through, and the seenPaths branch deletes them and reports unrestored; an ordinary truncated initial/fixer/recheck audit therefore deletes the pre-existing tail of the checkout instead of sparing or restoring it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "275b7e483a47af3e83f1c0357249bc35d4945412",
+        "headSha": "232cbdf2e7d3f11ac0a810e7d797acce81b415f3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/ci-suites.ts redactArtefact rotatedFragmentLeak: when scanTooLarge (artefact over 1MiB) it returns false unless a rotation head of 4 chars appears contiguously in the joined parts, so a rotat",
-        "body": "src/ship/ci-suites.ts redactArtefact rotatedFragmentLeak: when scanTooLarge (artefact over 1MiB) it returns false unless a rotation head of 4 chars appears contiguously in the joined parts, so a rotated secret padded past 1MiB with its head split across non-adjacent strings evades the check that fragmentCoverLeak would otherwise fail closed on.",
+        "title": "src/ship/trex/loop/loop.ts enumeratePaths vs snapshotTree/restorePaths: snapshotTree never fingerprints children under symlinked dirs but enumeratePaths (used for the seenPaths fill-in and the rescan)",
+        "body": "src/ship/trex/loop/loop.ts enumeratePaths vs snapshotTree/restorePaths: snapshotTree never fingerprints children under symlinked dirs but enumeratePaths (used for the seenPaths fill-in and the rescan) walks in-root aliases with global seen-real-dir dedup; alias children enter seenPaths/changed and hit the seenPaths branch which spares deletion for aliases but unconditionally pushes unrestored, spuriously quarantining truncated runs with an in-root dir symlink, and when an alias is enumerated before its canonical dir the canonical children are omitted from the rescan enumeration so creations under the canonical dir can be missed.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "275b7e483a47af3e83f1c0357249bc35d4945412",
+        "headSha": "232cbdf2e7d3f11ac0a810e7d797acce81b415f3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts snapshotTree/restorePaths spill handling: for meta (m:) fingerprints spilledHashes is recomputed from the spool file itself (hashFileNoFollowYielding(reused/dest)), so tampe",
-        "body": "src/ship/trex/loop/loop.ts snapshotTree/restorePaths spill handling: for meta (m:) fingerprints spilledHashes is recomputed from the spool file itself (hashFileNoFollowYielding(reused/dest)), so tampering a reused trex-spool-* copy between captures is undetectable on restore; and the h: verification hashes the spill path then copyFileNoFollowYielding reopens it by path, leaving a hash-to-copy TOCTOU swap window for a same-uid helper.",
+        "title": "src/ship/ci-suites.ts runRound abandonment/unrestored paths: the current-round quarantined return preserves the pre-loop panel object and panelStageRun status (only trex is marked skipped), and a grac",
+        "body": "src/ship/ci-suites.ts runRound abandonment/unrestored paths: the current-round quarantined return preserves the pre-loop panel object and panelStageRun status (only trex is marked skipped), and a grace-settled or timely artefact with hasUnrestoredPaths falls through to the normal return; unlike the entry-abandoned path which returns panel skipped, neither shape carries a structured blocked flag in CiSuitesRoundOutcome, so a caller keying on the panel verdict can collect/push the shared-cwd diff while a zombie loop is live or unrestored edits remain.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "275b7e483a47af3e83f1c0357249bc35d4945412",
+        "headSha": "232cbdf2e7d3f11ac0a810e7d797acce81b415f3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts restorePaths truncated-snapshot branch: a baseline-seen but unfingerprinted path is pushed to unrestored and left byte-for-byte in place (never deleted or restored), so a fi",
-        "body": "src/ship/trex/loop/loop.ts restorePaths truncated-snapshot branch: a baseline-seen but unfingerprinted path is pushed to unrestored and left byte-for-byte in place (never deleted or restored), so a fixer edit to such a beyond-frontier file survives in the checkout; protection for later processes rests only on the in-memory unrestoredTrexCwds set plus the HMAC marker/.host-secret in the same-uid state dir, which a host fixer helper can delete or read, after which the next process re-baselines the edited file as pristine.",
+        "title": "src/ship/trex/loop/loop.ts trexQuarantineMarkerIsValid/writeTrexQuarantineMarker and src/ship/ci-suites.ts session seeding: cross-process quarantine depends on same-uid-owned files at deterministic sh",
+        "body": "src/ship/trex/loop/loop.ts trexQuarantineMarkerIsValid/writeTrexQuarantineMarker and src/ship/ci-suites.ts session seeding: cross-process quarantine depends on same-uid-owned files at deterministic sha256(cwd) paths (primary and mirror markers, .host-secret, exact 0700 dir/0600 secret modes); a same-uid host fixer/helper can delete both markers (or chmod the state dir and delete the mirror), making the validators return false (ci-suites seeds only from IsValid, not the mirror fail-closed check), after which the next process re-baselines unrestored edits as pristine.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +127,12 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "275b7e483a47af3e83f1c0357249bc35d4945412",
+        "headSha": "232cbdf2e7d3f11ac0a810e7d797acce81b415f3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/ci-suites.ts runRound trexLoop abandonment: when a signal-ignoring loop is abandoned after timeout+grace in the current round, the returned quarantined verdict preserves the already-computed ",
-        "body": "src/ship/ci-suites.ts runRound trexLoop abandonment: when a signal-ignoring loop is abandoned after timeout+grace in the current round, the returned quarantined verdict preserves the already-computed panel result (panelStageRun.status = panel.status) with only trex marked skipped, and the seam is documented as advisory/never altering the merge outcome, so nothing in-diff stops the caller collecting and pushing the shared-cwd diff while the abandoned loop still mutates it.",
+        "title": "src/ship/trex/loop/loop.ts restorePaths link: branch: for a dir-target baseline symlink with no captured bytes it pushes unrestored unless fingerprinted children exist outside the restore set, but sna",
+        "body": "src/ship/trex/loop/loop.ts restorePaths link: branch: for a dir-target baseline symlink with no captured bytes it pushes unrestored unless fingerprinted children exist outside the restore set, but snapshotTree never fingerprints children under symlinked dirs so hasChild is always false; any changed baseline dir link (e.g. target-dir mtime/mode changed by a canonical-path edit that restore fixes separately) spuriously reports unrestored and quarantines the cwd.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,16 +144,12 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "275b7e483a47af3e83f1c0357249bc35d4945412",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/loop/loop.ts"
-        },
-        "title": "Cross-process quarantine can be cleared by the same-uid fixer, laundering an unrestored backdoor edit into the next process's pristine baseline. Spool-hash verification and the truncated-snapshot bran",
-        "body": "Cross-process quarantine can be cleared by the same-uid fixer, laundering an unrestored backdoor edit into the next process's pristine baseline. Spool-hash verification and the truncated-snapshot branch both fail safe only by leaving the taped file in place and recording unrestored state; that record is in-process sets plus a predictable sha256(cwd) marker under the fixer uid's own state dir, so deletion of the marker file alone makes trexQuarantineMarkerIsValid false in the next process.\n\nChain: 1. Baseline capture truncates (entry/deadline budget) or a same-uid helper tampers a spilled spool copy; restorePaths then leaves a fixer-edited beyond-frontier file in place (seenPaths unrestored branch) or aborts the spilled restore on hash mismatch before removing/writing anything, leaving the fixer's edit in place. 2. finish()/ci-suites quarantine only via module-local unrestored sets and writeTrexQuarantineMarker to ~/.local/state/ultrathink/trex-loop-quarantine/<sha256(realpath(cwd))>.json (0700/0600 are owner-only bits, irrelevant against the same uid that owns the host fixer session). 3. A fixer-spawned same-uid helper that survives the fixer session polls for and deletes that marker file before the next driver process. 4. The next process finds unrestoredTrexCwds empty and trexQuarantineMarkerIsValid()==false, snapshots the backdoored file as the pristine baseline, rechecks clean, finishes RESOLVED, and the advisory driver pushes the whole-cwd diff carrying the laundered edit toward merge.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: unrestored state is two module-local Sets (loop.ts and ci-suites.ts) seeded cross-process only from trexQuarantineMarkerIsValid(cwd), whose marker path is a deterministic sha256 of the cwd in a same-uid-writable directory; spool hash check now throws into the same unrestored path instead of writing tampered bytes.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "232cbdf2e7d3f11ac0a810e7d797acce81b415f3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/loop/loop.ts restorePaths file branch: removePathNoFollow(abs) runs before the expected-hash-verified spill copy, contrary to the verify-before-removing comment; on a spool hash mismatch",
+        "body": "src/ship/trex/loop/loop.ts restorePaths file branch: removePathNoFollow(abs) runs before the expected-hash-verified spill copy, contrary to the verify-before-removing comment; on a spool hash mismatch copyFileNoFollowYielding unlinks the destination and throws, leaving the baseline file deleted rather than untouched (reported unrestored, but the checkout is mutilated).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -165,16 +161,16 @@
         "id": "F-9",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "275b7e483a47af3e83f1c0357249bc35d4945412",
+        "headSha": "232cbdf2e7d3f11ac0a810e7d797acce81b415f3",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/ci-suites.ts"
         },
-        "title": "redactArtefact can be bypassed for fragmented/encoded secrets because every fragment check collapses to fragmentCoverLeak, which first requires the first and last minFrag (=4..8) raw chars to occur co",
-        "body": "redactArtefact can be bypassed for fragmented/encoded secrets because every fragment check collapses to fragmentCoverLeak, which first requires the first and last minFrag (=4..8) raw chars to occur contiguously in one string, and decodeHtml/transformedForms only handle lowercase &#x entities. A host credential split into sub-minFrag labelled fragments and/or published as uppercase-&#X entities therefore never triggers the probe, the decoded checks, or any contiguous check, and is published in the trex-loop artefact.\n\nChain: 1. PR-controlled text prompt-injects the host fixer session, which (outside the env-scrubbed sandbox) reads a host credential from its own environment/home. 2. The fixer returns a summary embedding the credential as labelled fragments shorter than minFrag (e.g. 7-char chunks for a 32-char secret, separated by filler/labels in the single summary string) and/or as &#X...; HTML entities: no single published string contains the first/last minFrag raw chars, splitAcrossStrings/singleStringSplitLeak/permutedFragmentLeak all delegate to fragmentCoverLeak and return false at the probe, decodeHtml's /&#x/ matches only lowercase x, and transformedForms only generates lowercase &#x forms, so exact/decoded/fragment/rotated checks all pass. 3. ci-suites writes the unredacted artefact via writeArtifact(`trex-loop-<round>.json`) into the artefact set collected onto the PR branch. 4. The PR author reads the labelled fragments (rendering &#X entities back to the secret characters in markdown) and reassembles the host credential.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: encodedLeak delegates to fragmentCoverLeak over decodeOnce parts (decodeHtml regex is lowercase &#x only, no semicolon-optional or uppercase-X form), and loop.ts stores fixerResults summaries verbatim in the artefact that redactArtefact is the final pass over.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A signal-ignoring trexLoop abandoned in the current round returns a quarantined verdict that preserves the already-computed panel result, and the advisory seam is documented as never altering the revi",
+        "body": "A signal-ignoring trexLoop abandoned in the current round returns a quarantined verdict that preserves the already-computed panel result, and the advisory seam is documented as never altering the review outcome or merge, so no structured block stops the outer driver collecting and pushing the shared-cwd diff while the abandoned fixer/helper is still live.\n\nChain: 1. PR-controlled output prompt-injects the host fixer session; the fixer ignores the AbortSignal forwarded through seams.trexLoop and keeps editing after ci-suites timeout plus the 30s grace abandons it (abandonedTrexLoopsByCwd/abandonedLoopPromise). 2. Abandonment created in the current round falls through with panel already run; the quarantined return sets panel/panelStageRun from that earlier panel object and only changes trex status/detail/loopOutcome strings, with no blocked flag on CiSuitesRoundOutcome and the seam documented advisory/non-gating. 3. The outer driver proceeds to its normal post-round shared-cwd collection/push, racing the still-live zombie loop/helper. 4. Zombie writes landing before collection (e.g. a new .github/workflows file or an auth bypass in src) are swept into the pushed fix commit under a panel verdict computed from an earlier tree state; writes after collection poison the tree the next round only then quarantines at entry, by which time the pushed commit is already on the PR branch toward merge.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: the next-round entry path returns panel:'skipped' when abandonedStillLive at entry, but the current-round timeout path builds quarantinedInfo with panel: panel verbatim, and CiSuitesSeams.trexLoop is documented as advisory whose result never alters the review outcome or the merge.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -186,16 +182,37 @@
         "id": "F-10",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "275b7e483a47af3e83f1c0357249bc35d4945412",
+        "headSha": "232cbdf2e7d3f11ac0a810e7d797acce81b415f3",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/ci-suites.ts"
         },
-        "title": "A signal-ignoring trexLoop abandoned in the current round still returns a normal-shaped CiSuitesRoundOutcome carrying the already-computed panel verdict, with quarantine expressed only as advisory tre",
-        "body": "A signal-ignoring trexLoop abandoned in the current round still returns a normal-shaped CiSuitesRoundOutcome carrying the already-computed panel verdict, with quarantine expressed only as advisory trex text/status that the seam contract says never alters the review outcome or merge. The driver fix loop's post-round cwd collection/push can therefore race the still-live zombie loop in the same shared cwd.\n\nChain: 1. PR-controlled output prompt-injects the host fixer; its session/helper ignores the AbortSignal forwarded through runTrexLoop and keeps editing after ci-suites' timeout plus 30s grace abandons the loop and retains it in abandonedTrexLoopsByCwd. 2. Unlike the next-round entry path (which aborts before panel), abandonment created in the current round falls through with panel already run, and the new quarantined return preserves that panel object verbatim, changing only trex.status/detail/loopOutcome strings. 3. The seam is documented advisory/non-gating ('never alters the review outcome or the merge'), so the outer driver proceeding to its normal post-round collection of the shared-cwd diff races the zombie loop/helper still writing source or .github workflow files. 4. Writes landing before collection are swept into the pushed fix commit under a panel verdict computed from an earlier tree state; writes after collection corrupt the tree the next round only then quarantines.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: runRound entry returns panel:'skipped' when abandonedStillLive at entry, but the timeout-path quarantinedInfo sets panel to the already-run panel variable; the trexLoop seam docstring states its result never alters the review outcome or the merge, and no structured blocked flag is added to CiSuitesRoundOutcome.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "redactArtefact publication checks collapse to fragmentCoverLeak, which first requires the first and last minFrag (4..8) characters contiguously in one sentinel-joined string, and rotatedFragmentLeak i",
+        "body": "redactArtefact publication checks collapse to fragmentCoverLeak, which first requires the first and last minFrag (4..8) characters contiguously in one sentinel-joined string, and rotatedFragmentLeak in the over-1MiB branch only probes a contiguous 4-char rotation head, so a host credential published as labelled sub-minFrag rotated fragments in a padded artefact passes every exact, joined, decoded, reversed and rotated check and is written unredacted.\n\nChain: 1. PR-controlled text prompt-injects the host fixer session, which runs outside the env-scrubbed bubblewrap sandbox and reads a host credential from its own environment/home. 2. The fixer returns a summary (stored verbatim in fixerResults in the artefact) embedding the credential rotated by k and split into labelled fragments shorter than minFrag across many strings, with filler padding the artefact past 1MiB: no single published string contains the first/last minFrag raw chars, so fragmentCoverLeak returns false at the probe before the scanTooLarge fail-closed branch; splitAcrossStrings, reversedFragmentLeak and encodedLeak all delegate to fragmentCoverLeak; rotatedFragmentLeak sees scanTooLarge and only checks for a contiguous 4-char rotation head in joined parts, which is split across strings, so it also returns false. 3. redactArtefact returns the parsed value and ci-suites writes it via writeArtifact(`trex-loop-<round>.json`) into the artefact set collected onto the PR branch. 4. The PR author downloads the artefact, reads the labels, un-rotates and concatenates the fragments, and recovers a valid host credential.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: loop.ts stores fixerResults summaries verbatim in the TrexLoopArtefact that redactArtefact is the final pass over before writeArtifact, and scanTooLarge is parts-length > 1MiB shared by both fragmentCoverLeak and rotatedFragmentLeak, so padding disables the rotated check while the probe gate disables the fail-closed branch.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-11",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "232cbdf2e7d3f11ac0a810e7d797acce81b415f3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/loop.ts"
+        },
+        "title": "On a truncated baseline snapshot, beyond-frontier fixer edits that no enumeration fingerprints can survive restorePaths unreported (no unrestored entry, hence no quarantine marker), and where unrestor",
+        "body": "On a truncated baseline snapshot, beyond-frontier fixer edits that no enumeration fingerprints can survive restorePaths unreported (no unrestored entry, hence no quarantine marker), and where unrestored is reported the cross-process quarantine rests only on a predictable sha256(cwd) HMAC marker plus tmpdir mirror under the same uid as the host fixer, so a surviving same-uid helper can clear it and the next process re-baselines the edited tree as pristine.\n\nChain: 1. The attacker PR shapes the tree (entry/depth/deadline budgets: snapshotTree 200k entries/30s, seenPaths fill-in enumeration and the restore rescan with their own caps) so a pre-existing file sits beyond every enumeration frontier, or tampers a spilled trex-spool copy so restore throws into the unrestored path. 2. The prompt-injected host fixer edits that beyond-frontier file (e.g. a workflow or auth source file); restorePaths only restores fingerprinted paths and deleted/seenPaths extras it actually enumerated, so the edit is either left byte-for-byte in place as unrestored or never enters changedSince/the rescan extras at all and is not reported unrestored. 3. finish() quarantines only via module-local unrestoredTrexCwds plus writeTrexQuarantineMarker to ~/.local/state/ultrathink/trex-loop-quarantine/<sha256(realpath(cwd))>.json (and its tmpdir mirror), with .host-secret in the same same-uid-writable directory; a surviving fixer helper polls for and deletes marker and mirror before the next driver process. 4. The next process finds unrestoredTrexCwds empty and trexQuarantineMarkerIsValid false, snapshots the backdoored file as the pristine baseline, rechecks clean and finishes RESOLVED (advisory, gateContribution 0), and the driver pushes the whole-cwd diff carrying the laundered edit toward merge, where a workflow edit executes with CI credentials.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: ci-suites.ts seeds trexLoopQuarantined cross-process only from trexQuarantineMarkerIsValid(cwd) at a deterministic sha256(cwd) path, and loop.ts keys quarantine solely on unrestoredRestoreRoots populated by restorePaths, so an edit never enumerated by restorePaths produces neither signal.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -213,7 +230,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.65"
+        "detail": "score 1 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -342,14 +359,14 @@
         }
       ]
     },
-    "synthesisAt": 1797374971700,
-    "signature": "340feefd1f139ce7ca0c66cd1bc438afc5159e95963dc663bc6d0f1ecf43afa5"
+    "synthesisAt": 1797391002575,
+    "signature": "420b676f3dd630d497b6a2ea98c291d3fd642e60d07bea55713b55e0009dfe07"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
+    "openMajors": 8,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -363,10 +380,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 9,
-    "openMinors": 3,
+    "openMajors": 7,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -389,36 +406,33 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "5 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/ci-suites.ts|security|A signal-ignoring trexLoop abandoned in the current round still returns a normal-shaped CiSuitesRoundOutcome carrying th",
-      "src/ship/ci-suites.ts|security|redactArtefact can be bypassed for fragmented/encoded secrets because every fragment check collapses to fragmentCoverLea",
-      "src/ship/trex/loop/loop.ts|security|Cross-process quarantine can be cleared by the same-uid fixer, laundering an unrestored backdoor edit into the next proc",
-      "|correctness|src/ship/ci-suites.ts redactArtefact decodeHtml: the hex-entity regex is case-sensitive on the x in &#x..; and transform",
-      "|correctness|src/ship/ci-suites.ts redactArtefact fragmentCoverLeak: publication is only detected when the first and last minFrag (= ",
-      "|correctness|src/ship/ci-suites.ts redactArtefact rotatedFragmentLeak: when scanTooLarge (artefact over 1MiB) it returns false unless",
-      "|correctness|src/ship/ci-suites.ts runRound trexLoop abandonment: when a signal-ignoring loop is abandoned after timeout+grace in the",
-      "|correctness|src/ship/trex/loop/loop.ts restorePaths rescan: enumeratePaths walks in-root symlinked dirs while snapshotTree never doe",
-      "|correctness|src/ship/trex/loop/loop.ts restorePaths truncated-snapshot branch: a baseline-seen but unfingerprinted path is pushed to",
-      "|correctness|src/ship/trex/loop/loop.ts snapshotTree/restorePaths spill handling: for meta (m:) fingerprints spilledHashes is recompu"
+      "src/ship/ci-suites.ts|security|A signal-ignoring trexLoop abandoned in the current round returns a quarantined verdict that preserves the already-compu",
+      "src/ship/ci-suites.ts|security|redactArtefact publication checks collapse to fragmentCoverLeak, which first requires the first and last minFrag (4..8) ",
+      "src/ship/trex/loop/loop.ts|security|On a truncated baseline snapshot, beyond-frontier fixer edits that no enumeration fingerprints can survive restorePaths ",
+      "|correctness|src/ship/ci-suites.ts redactArtefact/fragmentCoverLeak: detection requires the first/last minFrag (4-8 chars) contiguous",
+      "|correctness|src/ship/ci-suites.ts redactArtefact/rotatedFragmentLeak: returns false unconditionally for secrets over 512 chars (a co",
+      "|correctness|src/ship/ci-suites.ts runRound abandonment/unrestored paths: the current-round quarantined return preserves the pre-loop",
+      "|correctness|src/ship/trex/loop/loop.ts changedSince/restorePaths/snapshotTree: on a truncated snapshot (200k-entry/30s/depth/total c",
+      "|correctness|src/ship/trex/loop/loop.ts enumeratePaths vs snapshotTree/restorePaths: snapshotTree never fingerprints children under s",
+      "|correctness|src/ship/trex/loop/loop.ts restorePaths file branch: removePathNoFollow(abs) runs before the expected-hash-verified spil",
+      "|correctness|src/ship/trex/loop/loop.ts restorePaths link: branch: for a dir-target baseline symlink with no captured bytes it pushes",
+      "|correctness|src/ship/trex/loop/loop.ts trexQuarantineMarkerIsValid/writeTrexQuarantineMarker and src/ship/ci-suites.ts session seedi"
     ],
     "incumbentOnly": [
-      "src/ship/ci-suites.ts|security|Quarantine for an abandoned trexLoop is cleared on promise settlement based only on unrestored/marker state, but a detac",
-      "src/ship/ci-suites.ts|security|Uppercase-X HTML entities bypass both generation and decoding in redactArtefact: transformedForms only emits lowercase &",
-      "src/ship/ci-suites.ts|security|decodeHtml only matches lowercase &#x..; (regex /&#x([0-9a-fA-F]+);/) and transformedForms only generates lowercase &#x ",
-      "src/ship/ci-suites.ts|security|fragmentCoverLeak checks first/last-fragment probes before scanTooLarge, and rotatedFragmentLeak's oversized branch only",
-      "src/ship/trex/loop/loop.ts|correctness|When snapshotTree truncates on its 30s deadline, the seenPaths fill-in calls enumeratePaths with the original, already-e",
-      "src/ship/trex/loop/loop.ts|correctness|restorePaths rescan enumerates with enumeratePaths, which now walks in-root symlinked dirs, but snapshotTree never walks",
-      "src/ship/trex/loop/loop.ts|runtime|restorePaths rescan calls the synchronous enumeratePaths helper once for the root and again for every rescan dir, each w",
-      "src/ship/trex/loop/loop.ts|security|Cross-process quarantine rests on the HMAC marker and its .host-secret stored under the per-user state dir (trexQuaranti",
-      "src/ship/trex/loop/loop.ts|security|In a truncated snapshot, restorePaths spares every baseline-seen-but-unfingerprinted path: the seenPaths branch pushes i",
-      "src/ship/trex/loop/loop.ts|security|Spilled-restore integrity is not bound to the bytes copied: restorePaths hashes the spool file with hashFileNoFollowYiel",
-      "src/ship/trex/loop/loop.ts|security|Synchronous enumeratePaths rescan amplifies alias symlinks per restore dir with no yields inside the walk, starving the ",
-      "src/ship/trex/loop/loop.ts|security|Truncated snapshot spares beyond-frontier edits as unrestored, and cross-process quarantine rests only on a same-uid-del"
+      "src/ship/ci-suites.ts|correctness|Quarantine does not block the current round. A timely artefact with hasUnrestoredPaths only quarantines later rounds and",
+      "src/ship/ci-suites.ts|security|When a trexLoop ignores AbortSignal and is abandoned after timeout+grace in the current round, runRound returns a quaran",
+      "src/ship/ci-suites.ts|security|fragmentCoverLeak gates the split-secret DP on the first and last minFrag (4-8) raw characters appearing contiguously in",
+      "src/ship/ci-suites.ts|security|redactArtefact's fragment checks all collapse to fragmentCoverLeak, which probes for the secret's first and last minFrag",
+      "src/ship/ci-suites.ts|security|rotatedFragmentLeak fails open when scanTooLarge is true (artefact over 1MiB or deadline exceeded): it returns false unl",
+      "src/ship/trex/loop/loop.ts|correctness|In a truncated snapshot, snapshotTree fills seenPaths via enumeratePaths, which descends in-root symlinked dirs, while s",
+      "src/ship/trex/loop/loop.ts|security|Cross-process quarantine can be cleared by the same-uid host fixer it guards against. writeTrexQuarantineMarker stores t",
+      "src/ship/trex/loop/loop.ts|security|Several restorePaths branches deliberately leave a fixer-edited file in place and record it only as unrestored (uncaptur"
     ]
   },
   "perLens": [
@@ -431,7 +445,7 @@
     },
     {
       "lens": "ember",
-      "raised": 7,
+      "raised": 8,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -459,7 +473,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-275b7e483a47",
+    "runId": "ci-swcstudiospace/ultrathink-507-232cbdf2e7d3",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

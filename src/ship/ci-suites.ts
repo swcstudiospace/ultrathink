@@ -93,6 +93,7 @@ import {
 } from "./trex/repo-plans.ts";
 import { evidenceComments, runRepro } from "./trex/reproduce.ts";
 import {
+	trexQuarantineMarkerExists,
 	trexQuarantineMarkerIsValid,
 	writeTrexQuarantineMarker,
 	type TrexLoopArtefact,
@@ -137,6 +138,8 @@ export interface CiSuitesVerdictInfo {
 	calibration: CiSuitesNote;
 	kbFed: boolean;
 	kbReason?: string;
+	/** Structured quarantine block: caller must not collect/push a patch for this round. */
+	blocked?: boolean;
 	uplift: CiSuitesNote;
 	substrate: CiSuitesNote;
 }
@@ -177,7 +180,9 @@ export interface CiSuitesSeams {
 	 * artefact is written as `trex-loop-<round>.json`; only its outcome
 	 * string joins the verdict info. Absent (the default), the shadow
 	 * wiring behaves exactly as before. The loop is advisory and its
-	 * result never alters the review outcome or the merge.
+	 * result never alters the review outcome or the merge, EXCEPT a
+	 * quarantine block (abandoned live loop or unrestored in-place edits):
+	 * that round is returned `blocked` and must not collect/push a patch.
 	 */
 	trexLoop?: (input: {
 		round: number;
@@ -213,6 +218,8 @@ interface CiSuitesRoundOutcome {
 	verdictInfo: CiSuitesVerdictInfo;
 	panelStageRun: StageRun;
 	trexStageRun: StageRun;
+	/** Structured quarantine block (see CiSuitesVerdictInfo.blocked). */
+	blocked?: boolean;
 }
 
 export interface CiSuitesSession {
@@ -370,18 +377,20 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			scanBudgetExceeded || parts.reduce((n, p) => n + p.length, 0) > 1_048_576;
 		const fragmentSentinelCache = new Map<readonly string[], Map<string, string>>();
 		const fragmentCoverLeak = async (parts: readonly string[], s: string): Promise<boolean> => {
-			const minFrag = Math.max(4, Math.min(8, Math.floor(s.length / 4)));
+			// F-45: minFrag is 4 always -- a credential split into 4-char
+			// labelled fragments must tile the DP; gating probes on the
+			// first/last minFrag chars missed sub-minFrag head/tail chunks.
+			const minFrag = 4;
 			if (s.length < 4 || s.length < 2 * minFrag) return false;
 			const sentinel = ["\0", "\uFFFE", "\uFFFF", "\uFFFD"].find((c) => !s.includes(c)) ?? "\0";
 			let bySentinel = fragmentSentinelCache.get(parts);
 			if (!bySentinel) fragmentSentinelCache.set(parts, (bySentinel = new Map()));
 			let text = bySentinel.get(sentinel);
 			if (text === undefined) bySentinel.set(sentinel, (text = parts.join(sentinel)));
-			if (!text.includes(s.slice(0, minFrag)) || !text.includes(s.slice(s.length - minFrag)))
-				return false;
-			// F-47: both fragment probes are present but the scan is over the
-			// size bound (or a prior call burned the deadline) -- fail closed
-			// (treat as a leak, withhold the artefact) instead of publishing.
+			// F-45: no first/last probe gate -- run the DP (it explores
+			// only reachable positions, so absent heads cost ~one search).
+			// Oversized/deadline-burned scans fail closed unconditionally:
+			// padding past the bound must never publish unchecked (F-46).
 			if (scanTooLarge(parts)) return true;
 			const dp = new Array<number>(s.length + 1).fill(Number.POSITIVE_INFINITY);
 			dp[0] = 0;
@@ -499,11 +508,9 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			const joinedParts = parts.join("");
 			// F-47: over the size bound / past deadline fail closed when any
 			// rotation head is present, instead of publishing unchecked.
-			if (scanTooLarge(parts)) {
-				for (let k2 = 1; k2 < s.length; k2 += 1)
-					if (joinedParts.includes((s.slice(k2) + s.slice(0, k2)).slice(0, 4))) return true;
-				return false;
-			}
+			// F-46: oversized/deadline-burned -- fail closed unconditionally
+			// (like fragmentCoverLeak), never publish a padded artefact unchecked.
+			if (scanTooLarge(parts)) return true;
 			for (let k = 1; k < s.length; k += 1) {
 				if (k % 16 === 0 && Date.now() > redactDeadline) {
 					scanBudgetExceeded = true;
@@ -996,9 +1003,9 @@ export async function createCiSuitesSession(
 		unrestoredTrexCwds.has(cwd) ||
 		// F-50/F-49: persistent tmpdir marker from an earlier process also
 		// quarantines; an in-tree marker is never honoured.
-		// F-46: only an authenticated, unexpired marker counts -- mere
-		// existence at the predictable path is plantable by any fixer.
-		trexQuarantineMarkerIsValid(cwd);
+		// F-46/F-47: fail-closed existence (any surviving anchor) counts --
+		// deleting the secret must not clear quarantine at session seed.
+		trexQuarantineMarkerExists(cwd);
 	// F-46: an abandoned (signal-ignoring) loop promise, awaited at the
 	// entry of every later round before any stage touches the shared cwd.
 	let abandonedLoopPromise: Promise<unknown> | undefined = abandonedTrexLoopsByCwd.get(cwd);
@@ -1071,12 +1078,14 @@ export async function createCiSuitesSession(
 				calibration,
 				kbFed: false,
 				kbReason: "quarantined: abandoned trexLoop still live in shared cwd",
+				blocked: true,
 				uplift,
 				substrate,
 			};
 			lastInfo = verdictInfo;
 			return {
 				verdictInfo,
+				blocked: true,
 				panelStageRun: { stage: "panel", status: "skipped", detail: verdictInfo.panel.detail },
 				trexStageRun: { stage: "trex", status: "skipped", detail: verdictInfo.trex.detail },
 			};
@@ -1349,6 +1358,8 @@ export async function createCiSuitesSession(
 			// F-34: clear the timer on every settle path and abort the seam
 			// on timeout so a winning-late loop does not keep mutating the
 			// checkout (or the event loop) after the verdict proceeds.
+			// F-48: quarantine arising THIS round (timely/grace unrestored or abandoned) blocks patch collection now.
+			let blockedThisRound = false;
 			const controller = new AbortController();
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			let timedOut = false;
@@ -1421,9 +1432,11 @@ export async function createCiSuitesSession(
 					if (graceOutcome === "settled" && artefactHasUnrestored(graceArtefact)) {
 						quarantineCwdForUnrestored(cwd);
 						trexLoopQuarantined = true;
+						blockedThisRound = true;
 					}
 					if (graceOutcome !== "settled") {
 						abandoned = true;
+						blockedThisRound = true;
 						trexLoopQuarantined = true;
 						// F-46/F-49: retain the live promise in the cwd-scoped
 						// registry; the next runRound entry (this or a fresh
@@ -1457,6 +1470,7 @@ export async function createCiSuitesSession(
 					if (artefactHasUnrestored(loopArtefact)) {
 						unrestoredTrexCwds.add(cwd);
 						trexLoopQuarantined = true;
+						blockedThisRound = true;
 						// F-50/F-47: persist quarantine for later processes via
 						// the authenticated O_NOFOLLOW writer (never plain
 						// writeFileSync through a planted symlink).
@@ -1499,9 +1513,14 @@ export async function createCiSuitesSession(
 		// F-46: a loop abandoned this round is STILL LIVE in the shared cwd --
 		// return a quarantined verdict now, before patch collection/push can
 		// race the zombie loop (later rounds await its settlement at entry).
-		if (abandonedLoopPromise) {
+		if (abandonedLoopPromise || blockedThisRound) {
 			const quarantinedInfo: CiSuitesVerdictInfo = {
-				panel,
+				panel: {
+					status: "skipped",
+					detail:
+						"quarantined: trexLoop abandoned live or left unrestored paths in shared cwd; panel superseded, round blocked before patch collection",
+				},
+				blocked: true,
 				trex: {
 					status: "skipped",
 					detail:
@@ -1519,7 +1538,8 @@ export async function createCiSuitesSession(
 			lastInfo = quarantinedInfo;
 			return {
 				verdictInfo: quarantinedInfo,
-				panelStageRun: { stage: "panel", status: panel.status, detail: panel.detail },
+				blocked: true,
+				panelStageRun: { stage: "panel", status: "skipped", detail: quarantinedInfo.panel.detail },
 				trexStageRun: {
 					stage: "trex",
 					status: "skipped",
