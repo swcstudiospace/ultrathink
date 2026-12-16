@@ -250,6 +250,15 @@ describe("SHAPE §7 shape block and flags", () => {
 		n.branches = [];
 		expect(derivedTopLevelCalls(graphOf([n]))).toBe(4 + 1 + 1);
 	});
+	test("F-28: padded and bare ids dedupe by trimmed id, matching promptAccounting", () => {
+		const padded = node(" n1 ", "generate");
+		padded.allocatedBranches = 7;
+		padded.branches = Array.from({ length: 7 }, () => ({ thinking: "t", conclusion: "c" }));
+		const bare = node("n1", "generate");
+		bare.allocatedBranches = 7;
+		bare.branches = Array.from({ length: 7 }, () => ({ thinking: "t", conclusion: "c" }));
+		expect(derivedTopLevelCalls(graphOf([padded, bare]))).toBe(4 + 1 + 1);
+	});
 	test("F-25: verdict-less node with no allocation counts via the kind default, forged string included", () => {
 		const bare = node("n1", "generate");
 		expect(derivedTopLevelCalls(graphOf([bare]))).toBe(4 + 1 + 1);

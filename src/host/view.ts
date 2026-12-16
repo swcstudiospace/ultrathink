@@ -873,18 +873,10 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				}),
 		);
 		if (goalMismatch) return true;
-		const outsideText = norm2(outside.replace(/<[^>]*>/g, " "));
-		if (sentenceMismatch(outsideText, globalOracle)) return true;
-		const attrText = norm2(
-			[...outside.matchAll(/<[^>]*>/g)]
-				.flatMap((tag) =>
-					[...tag[0].matchAll(/=\s*(?:"([^"]*)"|'([^']*)')/g)].map(
-						(a) => a[1] ?? a[2] ?? "",
-					),
-				)
-				.join(" "),
-		);
-		return sentenceMismatch(attrText, globalOracle);
+		// F-26: decode quote-aware (xmlDecodedText) so comment/CDATA bodies and every
+		// attribute value -- including attrs after a quoted '>' and unquoted attrs,
+		// which /<[^>]*>/ stripping lost -- reach the same oracle as plain text.
+		return sentenceMismatch(norm2(outside), globalOracle);
 	})();
 	// F-27: benign bare-index fragments ("One.", "Two three", "four") are dropped
 	// by selectorCandidateText's short idx/filler rule but carry no steering;

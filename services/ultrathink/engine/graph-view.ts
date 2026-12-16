@@ -158,6 +158,43 @@ function block(value: unknown): string {
 		.trim();
 }
 
+// F-27: mirror buildPlanView's quote-aware xmlDecodedText (src/host/view.ts) so xml
+// halves carried only in comments, CDATA or attribute values are judged here too.
+const decodeXmlEntities = (s: string): string =>
+	s
+		.replace(/&#x([0-9a-fA-F]+);/g, (m, h: string) => {
+			const cp = Number.parseInt(h, 16);
+			return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+		})
+		.replace(/&#(\d+);/g, (m, d: string) => {
+			const cp = Number(d);
+			return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+		})
+		.replace(/&quot;/g, '"')
+		.replace(/&apos;/g, "'")
+		.replace(/&lt;/g, "<")
+		.replace(/&gt;/g, ">")
+		.replace(/&amp;/g, "&");
+function xmlDecodedText(xml: string): string {
+	const parts: string[] = [];
+	const token = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--([\s\S]*?)-->|<(?:[^>"']|"[^"]*"|'[^']*')*>/g;
+	let last = 0;
+	let m: RegExpExecArray | null;
+	while ((m = token.exec(xml)) !== null) {
+		parts.push(decodeXmlEntities(xml.slice(last, m.index)));
+		if (m[1] !== undefined) parts.push(m[1]);
+		else if (m[2] !== undefined) parts.push(m[2]);
+		else {
+			for (const a of m[0].matchAll(/\b[\w:-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g))
+				parts.push(decodeXmlEntities(a[1] ?? a[2] ?? a[3] ?? ""));
+			parts.push(" ");
+		}
+		last = m.index + m[0].length;
+	}
+	parts.push(decodeXmlEntities(xml.slice(last)));
+	return parts.join(" ");
+}
+
 function isNodeKind(value: unknown): value is NodeKind {
 	return typeof value === "string" && (NODE_KINDS as readonly string[]).includes(value);
 }
@@ -278,7 +315,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 					typeof row?.item === "string" ? [row.item.replace(/^\[[^\]]*\]\s*/, "")] : [],
 				)
 			: []),
-		typeof record.result?.xml === "string" ? record.result.xml.replace(/<[^>]*>/g, " ") : "",
+		typeof record.result?.xml === "string" ? xmlDecodedText(record.result.xml).slice(0, 262144) : "",
 	];
 	const cleanRead = sanitizeInstalledGraph(read, jointTexts);
 	for (const [i, item] of cleanRead.entries()) sourceById.set(ids[i]!, item);

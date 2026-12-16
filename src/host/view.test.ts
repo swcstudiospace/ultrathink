@@ -219,6 +219,18 @@ describe("buildPlanView", () => {
 		const outside = record();
 		outside.result.xml = `<spec><GOAL>The cache rewrite is ahead of the migration step.</GOAL></spec>`;
 		expect(buildPlanView(outside, 0).fullPromptXml).toBeUndefined();
+		// F-26: same sentence survives both sanitisers and pair patterns, so only the
+		// outside-NODE oracle can stop it -- comment/CDATA bodies and an attribute
+		// after a quoted '>' must reach that oracle, not be tag-stripped away.
+		for (const xml of [
+			`<spec><!-- The cache rewrite is ahead of the migration step. --></spec>`,
+			`<spec><![CDATA[The cache rewrite is ahead of the migration step.]]></spec>`,
+			`<spec note="a > b" data="The cache rewrite is ahead of the migration step."></spec>`,
+		]) {
+			const hidden = record();
+			hidden.result.xml = xml;
+			expect(buildPlanView(hidden, 0).fullPromptXml).toBeUndefined();
+		}
 	});
 	test("F-26: a persisted record exposes its result.xml as fullPromptXml; empty xml exposes none", () => {
 		expect(buildPlanView(record(), 0).fullPromptXml).toBe("<x/>");
