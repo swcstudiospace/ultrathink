@@ -471,6 +471,10 @@ function trexQuarantineCachePath(cwd: string): string {
 function trexQuarantineGitFilePath(cwd: string): string {
 	return join(cwd, ".git", `ultrathink-trextend-quarantine-${trexQuarantineCwdHash(cwd)}.json`);
 }
+/** F-50: extra anchor outside the state/tmp/cache/.git/journal/config set a fixer helper sweeps -- deleting all of those no longer clears quarantine. */
+function trexQuarantineConfigPath(cwd: string): string {
+	return join(homedir(), ".config", "ultrathink", "trex-loop-quarantine", `${trexQuarantineCwdHash(cwd)}.json`);
+}
 /** F-47: third anchor inside the checkout's .git (never collected into a
  * patch, shadowed from the sandbox): deleting the state-dir + tmpdir
  * markers and the secret still leaves this pointer, and its mere
@@ -621,6 +625,12 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 		} catch {
 			/* best-effort .git file anchor */
 		}
+		try {
+			mkdirSync(dirname(trexQuarantineConfigPath(cwd)), { mode: 0o700 });
+			writeFileNoFollow(trexQuarantineConfigPath(cwd), content);
+		} catch {
+			/* best-effort config anchor */
+		}
 		// F-50: additional anchors outside the three known marker locations
 		// (parent-of-state-dir journal + .git/config entry). Deleting the
 		// state/mirror/.git-pointer markers and same-uid secrets alone no
@@ -699,6 +709,7 @@ export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 			trexQuarantineMarkerPath(cwd),
 			trexQuarantineMirrorPath(cwd),
 			trexQuarantineGitPointerPath(cwd),
+			trexQuarantineConfigPath(cwd),
 		];
 		return markerPaths.some((p) => secretsList.some((s) => validAt(p, s)));
 	} catch {
@@ -747,7 +758,7 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 			if (m && fresh(Date.parse(m[1] as string))) return true;
 		}
 	} catch { /* absent */ }
-	for (const p of [trexQuarantineCachePath(cwd), trexQuarantineGitFilePath(cwd)])
+	for (const p of [trexQuarantineCachePath(cwd), trexQuarantineGitFilePath(cwd), trexQuarantineConfigPath(cwd)])
 		if (freshFile(p)) return true;
 	return false;
 }
@@ -785,7 +796,17 @@ function isOwnDescendant(pid: number): boolean {
 function killFixerSpawnedProcesses(before: Set<number>): void {
 	if (before.size === 0) return;
 	for (const pid of snapshotLivePids()) {
-		if (before.has(pid) || pid === process.pid || !isOwnDescendant(pid)) continue;
+		// F-49: a double-forked/setsided helper reparents to init and leaves the ppid chain -- kill by before-window membership + same uid (not ppid ancestry alone), so it cannot re-apply edits after restore.
+		if (before.has(pid) || pid === process.pid) continue;
+		void isOwnDescendant;
+		try {
+			const status = readFileSync(`/proc/${pid}/status`, "utf8");
+			const m = /^Uid:\s+(\d+)/m.exec(status);
+			const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+			if (euid !== undefined && m && Number(m[1]) !== euid) continue;
+		} catch {
+			continue;
+		}
 		try {
 			process.kill(-pid, "SIGKILL");
 		} catch {
@@ -1475,7 +1496,7 @@ async function restorePaths(
 			fingerprintCache.delete(seenAbs);
 			continue;
 		}
-		if (before.enumerationTruncated) { unrestored.push(path); fingerprintCache.delete(join(root, path)); continue; }
+		if (before.enumerationTruncated || (before.truncated && !before.seenPaths)) { unrestored.push(path); fingerprintCache.delete(join(root, path)); continue; }
 		// F-45: a path NOT seen in the baseline enumeration is a proven
 		// creation (snapshot enumeration uses expanded budgets, below) --
 		// delete it even when the fingerprint walk truncated. Pre-existing
@@ -1605,7 +1626,7 @@ async function restorePaths(
 				if (targetBytes === undefined) {
 					const mm = suffixMatch ? /:t:(\d+):/.exec(suffixMatch[0]) : null;
 					const tmode = mm ? Number(mm[1]) : 0;
-					const isDirTarget = (tmode & 61440) === 16384;
+					const isDirTarget = (tmode & 61440) === 16384 || suffixMatch?.[0].includes("outside-dir") === true;
 					// F-49: children of a dir link are fingerprinted under their
 					// canonical target path, never under the link path -- also
 					// check the canonical (realpath, post-recreate) prefix.
@@ -1826,7 +1847,8 @@ async function restorePaths(
 			.map((n) => (dirPath ? `${dirPath}/${n}` : n))
 			.filter((p) => !before.fingerprints.has(p) && !before.seenPaths?.has(p));
 		for (const p of [...extras].sort((a, b) => depth(b) - depth(a))) {
-			if (baselineUnreadable) {
+			if (baselineUnreadable || before.enumerationTruncated) {
+				// F-46: incomplete baseline -- p may be a pre-existing beyond-frontier file shifted into view; spare it (no bytes to restore after deletion) and report unrestored.
 				if (!unrestored.includes(p)) unrestored.push(p);
 				continue;
 			}
@@ -2003,7 +2025,9 @@ async function snapshotTree(
 						// F-46: an outside-root dir target churns ordinarily;
 						// fingerprint only the link text for it, never its stat.
 						suffix = !snapTargetInside(abs)
-								? ":t:outside"
+								? tStat.isDirectory()
+									? ":t:outside-dir"
+									: ":t:outside-file"
 								: `:t:${tStat.mode}:${tStat.size}:${tStat.mtimeMs}:${tStat.ctimeMs}:${tStat.ino}`;
 						if (
 							opts.captureContents === true &&
@@ -2322,7 +2346,8 @@ function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
 			const beforeSeen = b !== undefined || (before.seenPaths?.has(path) ?? false);
 			const afterSeen = a !== undefined || (after.seenPaths?.has(path) ?? false);
 			if (beforeSeen && afterSeen) {
-				if (b !== undefined && a !== undefined && b !== a) changed.push(path);
+				// F-45: seen-but-unfingerprinted in both (or only one) under truncation is unverifiable -- changed, never proven unchanged.
+				if (b !== a || b === undefined) changed.push(path);
 			} else if (beforeSeen !== afterSeen) changed.push(path);
 			continue;
 		}
@@ -2347,6 +2372,7 @@ function isAllowedRunWrite(
 	// F-48: an explicitly required artifact (or a path under/above it)
 	// is an allowed write even when its name contains a harness word.
 	const artifactAllowed = requiredArtifacts.some((artifact) => {
+		if (isForbiddenRequiredArtifact(artifact)) return false;
 		const base = artifact.replace(/\/$/, "");
 		if (path === base || base.startsWith(`${path}/`) || path.startsWith(`${base}/`)) return true;
 		return false;
@@ -2864,6 +2890,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		if (!truncated) return [...changed];
 		const restored = new Set(before.fingerprints.keys());
 		for (const path of changed) restored.add(path);
+		// F-45: merely-enumerated beyond-frontier paths are audited too -- restorePaths spares+reports them unrestored (no captured bytes), so finish() quarantines instead of re-baselining an unverifiable edit.
+		for (const path of before.seenPaths ?? []) restored.add(path);
 		// F-49: do NOT add every baseline-enumerated path here -- changedSince
 		// already includes seen-but-unfingerprinted paths under truncation,
 		// and restorePaths deletes/reports those it is actually given.
@@ -2966,7 +2994,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		transition("NOT_RUNNABLE", resolution.reason);
 		return finish("NOT_RUNNABLE", []);
 	}
-	const check = resolution.check;
+	// F-48: re-validate at loop entry -- a config reaching runTrexLoop directly (not via resolveTrexLoopConfig) must never make a forbidden CI/harness path a kept writable artifact.
+	const check = {
+		...resolution.check,
+		requiredArtifacts: resolution.check.requiredArtifacts.filter((a) => !isForbiddenRequiredArtifact(a)),
+	};
 	// F-46: a prior run left unrestored paths in this cwd; snapshotting now
 	// would fingerprint those edits as pristine baseline.
 	if (unrestoredTrexCwds.has(input.cwd) || trexQuarantineMarkerExists(input.cwd)) {
@@ -3676,6 +3708,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// F-49: final stability audit before RESOLVED -- a fixer helper
 			// re-applying an edit after the recheck audit is caught here,
 			// restored, and quarantined instead of pushed.
+			// F-49: kill any fixer-window helper (incl. reparented) before the stability audit, using the ORIGINAL fixer-start pid set -- never a fresh before-set that exempts it.
+			killFixerSpawnedProcesses(fixerPidsBefore);
 			const stableSnap = await snap();
 			const stableWrites = changedSince(afterFixerSnapshot, stableSnap).filter(
 				(p) => !isAllowedRunWrite(p, check.requiredArtifacts, afterFixerSnapshot),

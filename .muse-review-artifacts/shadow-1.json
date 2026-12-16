@@ -1,16 +1,16 @@
 {
-  "briefHash": "4361165847ebb4a5f1253b1cea4ff79bc804e02211eecbcdb0ffdb5baaf2fb92",
+  "briefHash": "1ef70223eab2df97daafa9ae869397f03433679cf3e93178cf4ddd3425b1780f",
   "verdict": {
-    "briefHash": "4361165847ebb4a5f1253b1cea4ff79bc804e02211eecbcdb0ffdb5baaf2fb92",
+    "briefHash": "1ef70223eab2df97daafa9ae869397f03433679cf3e93178cf4ddd3425b1780f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "8bf91a274efb6e81e2afa9bd8fb7d8814da650a1",
+    "headSha": "e13324d72579c812700d4eeed932730c06b2df0d",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
+      "openMajors": 6,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "8bf91a274efb6e81e2afa9bd8fb7d8814da650a1",
+        "headSha": "e13324d72579c812700d4eeed932730c06b2df0d",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts changedSince(): under truncation a path seen-but-unfingerprinted in both snapshots is never reported changed, and restorePaths()/restoreSet() only restore fingerprinted or v",
-        "body": "src/ship/trex/loop/loop.ts changedSince(): under truncation a path seen-but-unfingerprinted in both snapshots is never reported changed, and restorePaths()/restoreSet() only restore fingerprinted or visible-diff paths (the rescan also excludes before.seenPaths), so an edit to a beyond-frontier file during the initial/fixer run survives restore; because restorePaths() only reports '.' unrestored when enumerationTruncated, finish() writes no quarantine marker and sets hasUnrestoredPaths=false, so ci-suites.ts does not block the round and a later run re-baselines the edit as pristine.",
+        "title": "loop.ts changedSince()/restoreSet(): on a truncated snapshot a path seen-but-unfingerprinted in both snapshots is reported unchanged unless both fingerprints exist and differ, so an edit to a beyond-f",
+        "body": "loop.ts changedSince()/restoreSet(): on a truncated snapshot a path seen-but-unfingerprinted in both snapshots is reported unchanged unless both fingerprints exist and differ, so an edit to a beyond-frontier file (e.g. a forbidden zzzz/package.json inserted by a >200k-entry tree, or a slow walk past SNAPSHOT_DEADLINE_MS) is invisible to the initial/fixer/recheck audits; restorePaths() rescan also excludes before.seenPaths, and when the expanded enumeration completed enumerationTruncated is false so no '.' unrestored entry is produced, finish() sets hasUnrestoredPaths=false, ci-suites does not block the round, and a later run re-baselines the edit as pristine.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "8bf91a274efb6e81e2afa9bd8fb7d8814da650a1",
+        "headSha": "e13324d72579c812700d4eeed932730c06b2df0d",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts restorePaths(): even when before.enumerationTruncated is true (it merely adds '.' to unrestored), the creation and rescan branches still delete any path absent from before.f",
-        "body": "src/ship/trex/loop/loop.ts restorePaths(): even when before.enumerationTruncated is true (it merely adds '.' to unrestored), the creation and rescan branches still delete any path absent from before.fingerprints/before.seenPaths; with an incomplete baseline enumeration such a path may be a pre-existing beyond-frontier file shifted into view, and no captured bytes exist to restore it after deletion.",
+        "title": "loop.ts restorePaths() rescan: extras are computed only as not in before.fingerprints and not in before.seenPaths with no enumerationTruncated/truncated guard (unlike the creation branch, which spares",
+        "body": "loop.ts restorePaths() rescan: extras are computed only as not in before.fingerprints and not in before.seenPaths with no enumerationTruncated/truncated guard (unlike the creation branch, which spares such paths), so when the baseline enumeration itself truncated, a pre-existing path beyond the baseline frontier but inside the rescan frontier is deleted via removePathNoFollow() despite no captured bytes existing to restore it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "8bf91a274efb6e81e2afa9bd8fb7d8814da650a1",
+        "headSha": "e13324d72579c812700d4eeed932730c06b2df0d",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/config.ts resolveTrexLoopConfig() accepts any requiredArtifacts path, and src/ship/trex/loop/loop.ts isAllowedRunWrite() returns true for an exact artifact even if it is a forbidden",
-        "body": "src/ship/trex/loop/config.ts resolveTrexLoopConfig() accepts any requiredArtifacts path, and src/ship/trex/loop/loop.ts isAllowedRunWrite() returns true for an exact artifact even if it is a forbidden CI path; sandbox.ts createSandboxRunner() then pre-creates and writable-binds that exact path (e.g. .github/workflows/pwn.yml), isKeptArtifactPath() spares it on a clean run, and the loop finishes NO_ERRORS/RESOLVED with it persisted in the shared checkout instead of quarantining the write.",
+        "title": "loop.ts killFixerSpawnedProcesses()/isOwnDescendant(): only ppid-chain descendants of process.pid are killed, so a double-forked fixer helper reparented to init survives the post-fixer kill despite th",
+        "body": "loop.ts killFixerSpawnedProcesses()/isOwnDescendant(): only ppid-chain descendants of process.pid are killed, so a double-forked fixer helper reparented to init survives the post-fixer kill despite the comment claiming detached helpers are included; the clean-recheck path then takes one stability snapshot and finishes RESOLVED with no further kill, so the helper can re-apply a restored forbidden edit after that snapshot but before outer patch collection.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "8bf91a274efb6e81e2afa9bd8fb7d8814da650a1",
+        "headSha": "e13324d72579c812700d4eeed932730c06b2df0d",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts snapshotTree() emits the suffix ':t:outside-dir' for outside-root dir symlinks, but baselineLinksUnchanged() and restorePaths() only parse ':t:' suffixes matching numeric fi",
-        "body": "src/ship/trex/loop/loop.ts snapshotTree() emits the suffix ':t:outside-dir' for outside-root dir symlinks, but baselineLinksUnchanged() and restorePaths() only parse ':t:' suffixes matching numeric fields or 'unreadable'; the suffix is included in the extracted link target, so unchanged outside-dir links are never recognised as unchanged, link restoration uses corrupted target text, and dir-mode extraction from the suffix fails.",
+        "title": "loop.ts writeTrexQuarantineMarker()/trexQuarantineMarkerExists(): every anchor (state-dir marker+secret, tmpdir mirror+secret, cache copy, .git pointer/file, parent-of-state journal, .git/config secti",
+        "body": "loop.ts writeTrexQuarantineMarker()/trexQuarantineMarkerExists(): every anchor (state-dir marker+secret, tmpdir mirror+secret, cache copy, .git pointer/file, parent-of-state journal, .git/config section) is same-uid deletable by a host-side fixer helper and MarkerExists fails open to false when none survive, after which runTrexLoop re-baselines the polluted tree; additionally trexQuarantineDirSafe() returns null when the state dir mode is not 0700 (secret null, no anchor written at all) and a failure of the primary writeFileNoFollow() aborts all remaining anchor writes because only the later anchors are individually try/caught.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "8bf91a274efb6e81e2afa9bd8fb7d8814da650a1",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/loop/loop.ts"
-        },
-        "title": "PR/test-controlled requiredArtifacts can turn the sandbox writable-artifact allowance into a persisted, merged CI workflow write. Config validation accepts arbitrary artifact paths, the loop exempts e",
-        "body": "PR/test-controlled requiredArtifacts can turn the sandbox writable-artifact allowance into a persisted, merged CI workflow write. Config validation accepts arbitrary artifact paths, the loop exempts exact artifacts from tamper/restore handling, the sandbox pre-creates and writable-binds that exact host path, and a clean run keeps it for outer patch collection.\n\nChain: 1. Attacker gets a trex-loop config naming `.github/workflows/pwn.yml` as a requiredArtifact loaded for the checkout (repo-local config/fixture updated by the PR in an earlier collected round). 2. resolveTrexLoopConfig only requires non-empty strings for requiredArtifacts, with no rejection of .github/workflows or other forbidden CI paths. 3. writableSpecsFor passes that path as a writablePath; createSandboxRunner pre-creates its parents and empty file, containedWritableRealpath accepts it because it is inside cwd with no symlink component, and buildTrexSandboxArgs re-binds exactly /work/.github/workflows/pwn.yml writable over the read-only tree. 4. PR test code running in the sandbox writes a non-empty workflow payload to the bound host file and exits clean. 5. isAllowedRunWrite returns true for an exact required artifact even though the path is forbidden CI wiring, so the initial tamper audit does not quarantine it. 6. On clean classification isKeptArtifactPath exempts the exact artifact from allowed-write restore, classify accepts the non-empty file artifact, and finish returns NO_ERRORS with hasUnrestoredPaths false. 7. ci-suites therefore does not block the round and the outer driver collects the whole shared-cwd diff, merging the sandbox-written workflow, which later executes in CI with repository credentials.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: config.ts stringList accepts any requiredArtifacts strings with no forbidden-path check, while sandbox.ts containedWritableRealpath/pre-create and loop.ts artifactAllowed/isKeptArtifactPath each independently allow and retain the exact forbidden artifact path.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "e13324d72579c812700d4eeed932730c06b2df0d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "ci-suites.ts redactArtefact(): fragmentCoverLeak() and rotatedFragmentLeak() return true when scanTooLarge() (over 1MiB of strings) or the 10s deadline fires, so honest artefacts over 1MiB (readily re",
+        "body": "ci-suites.ts redactArtefact(): fragmentCoverLeak() and rotatedFragmentLeak() return true when scanTooLarge() (over 1MiB of strings) or the 10s deadline fires, so honest artefacts over 1MiB (readily reached with many traces) are withheld wholesale as REDACT_FAIL_CLOSED instead of the claimed skip of the expensive tilings.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -114,16 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "8bf91a274efb6e81e2afa9bd8fb7d8814da650a1",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/loop/loop.ts"
-        },
-        "title": "A daemonized fixer helper can survive the loop's process cleanup and re-apply a forbidden edit after diff-audit, restore, re-audit and the final stability audit, but before the outer driver collects t",
-        "body": "A daemonized fixer helper can survive the loop's process cleanup and re-apply a forbidden edit after diff-audit, restore, re-audit and the final stability audit, but before the outer driver collects the shared-cwd diff, so the restored-away edit is merged anyway.\n\nChain: 1. The in-process fixer seam runs host-side and reads/acts on PR-controlled repo content while reproducing failures; PR-planted instructions/code induce it to spawn a helper. 2. Helper double-forks/setsids, reparents away from the host process, and sleeps. 3. Fixer edits a forbidden path such as .github/workflows/pwn.yml; changedSince diff-audit detects it and restorePaths deletes it. 4. Re-audit is clean at that moment. 5. killFixerSpawnedProcesses cannot kill the helper: after-fixer cleanup only kills ppid-chain descendants of process.pid (isOwnDescendant), and the daemonized helper's chain goes to init; the re-audit cleanup snapshotLivePids() taken after the helper already exists also puts its pid in the exempt before-set. 6. Clean recheck final stability audit passes, finish RESOLVED/NO_ERRORS with hasUnrestoredPaths false, and ci-suites does not block. 7. Helper wakes/reapplies the forbidden edit after the loop returns but before driver patch collection, and the collected diff merges it unchecked.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: loop.ts killFixerSpawnedProcesses skips any pid that is not an isOwnDescendant ppid-chain descendant, and the post-restore re-audit calls it with a fresh snapshotLivePids() before-set that already includes a pre-existing daemonized helper.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "e13324d72579c812700d4eeed932730c06b2df0d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "config.ts isCredentialEnvName(): accepts credential-bearing env names such as DATABASE_URL, CONNECTION_STRING, AUTHORIZATION and DSN (none match the token/secret/password/credential/oauth or _key patt",
+        "body": "config.ts isCredentialEnvName(): accepts credential-bearing env names such as DATABASE_URL, CONNECTION_STRING, AUTHORIZATION and DSN (none match the token/secret/password/credential/oauth or _key patterns), so a checkout-supplied envAllowlist naming one passes resolveTrexLoopConfig() and sandbox.ts buildSandboxEnv() copies the host value into PR code running in the sandbox.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -135,16 +127,58 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "8bf91a274efb6e81e2afa9bd8fb7d8814da650a1",
+        "headSha": "e13324d72579c812700d4eeed932730c06b2df0d",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "An unrestored edit that should permanently block collection can be laundered into a pristine baseline if a same-uid fixer helper deletes every quarantine anchor after finish() reports unrestored paths",
-        "body": "An unrestored edit that should permanently block collection can be laundered into a pristine baseline if a same-uid fixer helper deletes every quarantine anchor after finish() reports unrestored paths; the next process then snapshots the polluted tree as clean and a later round collects it.\n\nChain: 1. A fixer/sandbox edit cannot be byte-restored (e.g. a beyond-frontier or symlink-target edit with no captured bytes, or a truncated-snapshot edit), so restorePaths reports unrestored and finish() writes quarantine markers/anchors and sets hasUnrestoredPaths, blocking that round. 2. The fixer seam and any helper it spawns execute host-side as the same uid outside the bubblewrap sandbox, unlike sandboxed PR test code which cannot see HOME/tmpdir state. 3. Helper deletes all deterministic anchor copies: per-user state-dir marker and secret, tmpdir mirror and mirrored secret, XDG cache copy, .git pointer/file copies, the state-parent journal entries for the cwd hash, and removes the trex-quarantine-<cwdHash> section from .git/config. 4. In-memory unrestored sets are lost when the process ends; in the next process trexQuarantineMarkerExists finds no valid MAC marker and no surviving fresh anchor, and trexQuarantineMarkerIsValid has no secret left to validate against. 5. runTrexLoop no longer refuses to re-baseline, snapshots the attacker-edited tree as the pristine before snapshot, and a later unblocked round collects/pushes the laundered edit as the patch.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: writeTrexQuarantineMarker places every anchor under HOME cache/state dirs, tmpdir, or the checkout .git directory and trexQuarantineMarkerExists fails open to false when no anchor copy survives, while the fixer seam itself is invoked in-process on the host in loop.ts.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Under a truncated fingerprint walk, an edit to a seen-but-unfingerprinted beyond-frontier file is invisible to changedSince(), excluded by restoreSet(), and never marks the run unrestored when enumera",
+        "body": "Under a truncated fingerprint walk, an edit to a seen-but-unfingerprinted beyond-frontier file is invisible to changedSince(), excluded by restoreSet(), and never marks the run unrestored when enumeration itself completed, so it survives audit/restore and is re-baselined as pristine.\n\nChain: 1. Attacker-controlled fixer (host-side, in-process seam) or writable-artifact sandbox writes flood the checkout past SNAPSHOT_MAX_ENTRIES (200k) but under the 1M enumeration cap, pushing a target such as .github/workflows/pwn.yml beyond the fingerprint frontier while remain­ing in both snapshots' seenPaths. 2. The fixer edits that target's bytes; snapshotTree() fingerprints only the frontier and fill-in enumeration records only its name. 3. changedSince() under truncation proves a change only on presence difference or differing fingerprints, so seen-in-both with no fingerprint on either side is not reported. 4. restoreSet() under truncation contains only before-fingerprinted paths plus visible changed paths, so the target is never restored. 5. enumerationTruncated is false (enumeration completed), so restorePaths() adds no '.' unrestored root; finish() sets hasUnrestoredPaths=false and writes no quarantine marker. 6. ci-suites.ts therefore does not block, the clean recheck finishes RESOLVED/NO_ERRORS, and the next run snapshots the edited workflow as its pristine baseline; the outer driver collects the shared-cwd diff and merges the planted CI workflow, which later runs with repository credentials.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: changedSince() seen-in-both/unfingerprinted exemption, restoreSet() fingerprinted-plus-visible-only restore set, and finish()/restorePaths() quarantine gating on enumerationTruncated rather than fingerprint truncation each independently drop the same edit.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "e13324d72579c812700d4eeed932730c06b2df0d",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/loop.ts"
+        },
+        "title": "A daemonized same-uid fixer helper both evades process cleanup and, after finish() writes quarantine anchors for unrestored paths, deletes every anchor copy, so the next process fails open, re-baselin",
+        "body": "A daemonized same-uid fixer helper both evades process cleanup and, after finish() writes quarantine anchors for unrestored paths, deletes every anchor copy, so the next process fails open, re-baselines the polluted tree as pristine, and a later round collects the forbidden edit.\n\nChain: 1. PR-induced fixer spawns a helper that double-forks/setsid, reparents to init, and sleeps; the fixer edits a forbidden path that cannot be byte-restored, so restorePaths() reports unrestored. 2. killFixerSpawnedProcesses() skips it: after-fixer cleanup only kills pids that are isOwnDescendant() ppid-chain descendants of process.pid, and the post-restore re-audit passes a fresh snapshotLivePids() before-set that already contains the pre-existing helper pid. 3. finish() returns hasUnrestoredPaths=true and writeTrexQuarantineMarker() writes anchors: state-dir marker+secret, tmpdir mirror+mirrored secret, XDG cache copy, .git pointer and .git file anchors, a state-parent journal line, and a trex-quarantine-<cwdHash> section in .git/config. 4. The surviving helper runs host-side as the same uid (unlike sandboxed PR test code, which sees a fresh tmpfs /tmp and synthetic HOME) and deletes/rewrites all of those anchors, including removing the journal line and the .git/config section. 5. In-memory unrestoredTrexCwds/unrestoredRestoreRoots are lost at process exit; in the next process trexQuarantineMarkerExists() finds no valid MAC marker and no surviving fresh anchor and returns false, trexQuarantineMarkerIsValid() has no secret left, and runTrexLoop()'s prior-unrestored gate passes. 6. The next run snapshots the attacker-edited tree as the clean before baseline, finishes unblocked, and ci-suites/outer collection merges the laundered forbidden edit (e.g. a CI workflow) as the patch.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: killFixerSpawnedProcesses()/isOwnDescendant() descendant-only killing plus fresh snapshotLivePids() exemption on re-audit, and writeTrexQuarantineMarker() placing every anchor under HOME state/cache dirs, tmpdir, journal, or checkout .git with trexQuarantineMarkerExists() failing open to false when none survive.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-9",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "e13324d72579c812700d4eeed932730c06b2df0d",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/loop.ts"
+        },
+        "title": "When baseline enumeration is truncated, the restore rescan still deletes enumerated paths absent from baseline fingerprints/seenPaths without the enumerationTruncated guard the creation branch has, so",
+        "body": "When baseline enumeration is truncated, the restore rescan still deletes enumerated paths absent from baseline fingerprints/seenPaths without the enumerationTruncated guard the creation branch has, so a frontier shift turns a pre-existing legitimate file into a proven creation and irreversibly deletes it with no captured bytes to restore from.\n\nChain: 1. Attacker-controlled fixer or writable-artifact writes flood the tree past the 1M enumeration budget (or delete early-frontier entries) so before.seenPaths is incomplete and enumerationTruncated=true. 2. changedSince() under truncation reports presence differences as changes, so a pre-existing file beyond the baseline frontier that shifts into the after/rescan frontier appears changed/created even though it pre-existed. 3. restorePaths() creation branch correctly spares enumerationTruncated paths as unrestored, but the rescan phase computes extras as enumerated paths with no baseline fingerprint and no seenPaths entry, with no enumerationTruncated guard (only baselineUnreadable is guarded). 4. Rescan deletes each extra via removePathNoFollow() (subject only to symlink/alias guards); no contents/spill were ever captured for a beyond-frontier pre-existing file, so deletion is irreversible and '.' unrestored quarantine afterwards cannot bring the bytes back. 5. The deletion now sits in the shared checkout; finish() quarantines that round but the file is already gone, and a later unblocked round/collection merges the deletion as part of the patch, e.g. removing a security-test, harness, or enforcement file the panel never reviewed as a PR deletion.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: restorePaths() creation branch spares paths when before.enumerationTruncated (unrestored, no delete) while its rescan extras filter and deletion loop lack that guard, and snapshotTree() fill-in enumeration is itself capped at 1M entries so seenPaths cannot prove pre-existence beyond it.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -162,7 +196,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.8"
+        "detail": "score 0 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -291,14 +325,14 @@
         }
       ]
     },
-    "synthesisAt": 1797393431394,
-    "signature": "167a13ca0e2ae9f7dc197319a83c8fcf79a6a4ace329184491385ea925c6958e"
+    "synthesisAt": 1797393903212,
+    "signature": "95d53b4443cc52b765aaa7e2e445139db11beb78afef402477c66ce225fd0326"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 6,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -312,7 +346,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
+    "openMajors": 6,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -338,31 +372,32 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/loop/loop.ts|security|A daemonized fixer helper can survive the loop's process cleanup and re-apply a forbidden edit after diff-audit, restore",
-      "src/ship/trex/loop/loop.ts|security|An unrestored edit that should permanently block collection can be laundered into a pristine baseline if a same-uid fixe",
-      "src/ship/trex/loop/loop.ts|security|PR/test-controlled requiredArtifacts can turn the sandbox writable-artifact allowance into a persisted, merged CI workfl",
-      "|correctness|src/ship/trex/loop/config.ts resolveTrexLoopConfig() accepts any requiredArtifacts path, and src/ship/trex/loop/loop.ts ",
-      "|correctness|src/ship/trex/loop/loop.ts changedSince(): under truncation a path seen-but-unfingerprinted in both snapshots is never r",
-      "|correctness|src/ship/trex/loop/loop.ts restorePaths(): even when before.enumerationTruncated is true (it merely adds '.' to unrestor",
-      "|correctness|src/ship/trex/loop/loop.ts snapshotTree() emits the suffix ':t:outside-dir' for outside-root dir symlinks, but baselineL"
+      "src/ship/trex/loop/loop.ts|security|A daemonized same-uid fixer helper both evades process cleanup and, after finish() writes quarantine anchors for unresto",
+      "src/ship/trex/loop/loop.ts|security|Under a truncated fingerprint walk, an edit to a seen-but-unfingerprinted beyond-frontier file is invisible to changedSi",
+      "src/ship/trex/loop/loop.ts|security|When baseline enumeration is truncated, the restore rescan still deletes enumerated paths absent from baseline fingerpri",
+      "|correctness|ci-suites.ts redactArtefact(): fragmentCoverLeak() and rotatedFragmentLeak() return true when scanTooLarge() (over 1MiB ",
+      "|correctness|config.ts isCredentialEnvName(): accepts credential-bearing env names such as DATABASE_URL, CONNECTION_STRING, AUTHORIZA",
+      "|correctness|loop.ts changedSince()/restoreSet(): on a truncated snapshot a path seen-but-unfingerprinted in both snapshots is report",
+      "|correctness|loop.ts killFixerSpawnedProcesses()/isOwnDescendant(): only ppid-chain descendants of process.pid are killed, so a doubl",
+      "|correctness|loop.ts restorePaths() rescan: extras are computed only as not in before.fingerprints and not in before.seenPaths with n",
+      "|correctness|loop.ts writeTrexQuarantineMarker()/trexQuarantineMarkerExists(): every anchor (state-dir marker+secret, tmpdir mirror+s"
     ],
     "incumbentOnly": [
-      "src/ship/ci-suites.ts|correctness|Abandoned-loop durable quarantine is still deferred until after the 30s grace race: at abort time only the in-process re",
-      "src/ship/ci-suites.ts|correctness|Fragment tiling false-positives on honest artefacts: for secrets of length >=16, fragmentCoverLeak counts 1-character fr",
-      "src/ship/trex/loop/config.ts|security|Sandbox writable-artifact allowance can persist a CI workflow write: requiredArtifacts is validated only as non-empty st",
-      "src/ship/trex/loop/config.ts|security|envAllowlist validation never rejects credential-shaped names. resolveTrexLoopConfig only requires non-empty strings inc",
-      "src/ship/trex/loop/loop.ts|correctness|Baseline symlinks to outside-root files still embed the followed target mode/size/mtime/ctime/ino in the fingerprint (on",
-      "src/ship/trex/loop/loop.ts|correctness|Frontier-shift deletion remains possible: changedSince treats seen/fingerprinted presence differences under truncation a",
-      "src/ship/trex/loop/loop.ts|correctness|Re-audit kill is a no-op and can lose quarantine: killFixerSpawnedProcesses(snapshotLivePids()) passes the currently-liv",
-      "src/ship/trex/loop/loop.ts|security|A detached fixer-spawned helper survives killFixerSpawnedProcesses and can write to the shared checkout after the loop's",
-      "src/ship/trex/loop/loop.ts|security|resolveTrexLoopConfig accepts any requiredArtifacts strings with no forbidden-path validation, isAllowedRunWrite returns",
-      "src/ship/trex/loop/loop.ts|security|trexQuarantineDirSafe returns null when the quarantine state directory already exists with a mode other than 0700, trexQ"
+      "src/ship/ci-suites.ts|correctness|In ci-suites.ts the abandoned-loop quarantine marker is written only after the 30s grace race at abort time; between tim",
+      "src/ship/trex/loop/loop.ts|correctness|changedSince() treats a path seen-but-unfingerprinted in both truncated snapshots as unchanged, and restoreSet() exclude",
+      "src/ship/trex/loop/loop.ts|correctness|restorePaths() deletes absent-from-baseline paths via the creation branch even when before.enumerationTruncated merely a",
+      "src/ship/trex/loop/loop.ts|correctness|snapshotTree() emits ':t:outside-dir' for outside-root directory symlinks, but baselineLinksUnchanged() and the link-res",
+      "src/ship/trex/loop/loop.ts|security|A surviving daemonized fixer helper can delete every quarantine anchor after finish() reports unrestored paths, launderi",
+      "src/ship/trex/loop/loop.ts|security|Truncated-snapshot blindness launders a beyond-frontier fixer edit into the collected patch: changedSince() treats a pat",
+      "src/ship/trex/loop/loop.ts|security|isAllowedRunWrite()/isKeptArtifactPath() exempt exact required artifacts, and although config now rejects forbidden arti",
+      "src/ship/trex/loop/loop.ts|security|killFixerSpawnedProcesses() only kills ppid-chain descendants of process.pid; a double-forked/setsided fixer helper repa",
+      "src/ship/trex/loop/loop.ts|security|trexQuarantineMarkerExists() fails open to false when all same-uid-accessible anchors (state/tmp/cache/.git/journal/conf"
     ]
   },
   "perLens": [
@@ -375,7 +410,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 6,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -403,7 +438,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-8bf91a274efb",
+    "runId": "ci-swcstudiospace/ultrathink-507-e13324d72579",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

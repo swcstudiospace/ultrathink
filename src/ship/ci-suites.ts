@@ -1408,6 +1408,9 @@ export async function createCiSuitesSession(
 						timer = setTimeout(
 							() => {
 								timedOut = true;
+								// F-51: durable quarantine synchronously at abort time -- a crash/exit during the 30s grace must not lose it.
+								quarantineCwdForUnrestored(cwd);
+								trexLoopQuarantined = true;
 								controller.abort();
 								resolve(undefined);
 							},
