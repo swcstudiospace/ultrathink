@@ -242,7 +242,8 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 	// F-27: first occurrence wins so the node emitted below is the one levelled.
 	// F-31: trim ids/deps so padded forged ids (' n1 ') level against the same identity callers/views trim to.
 	for (const n of nodes)
-		if (typeof n?.id === "string" && n.id.trim() !== "" && !byId.has(n.id.trim())) byId.set(n.id.trim(), n);
+		if (typeof n?.id === "string" && n.id.trim() !== "" && !byId.has(n.id.trim()))
+			byId.set(n.id.trim(), n);
 	const depsOf = (node: ThoughtNode): string[] => {
 		const raw = Array.isArray(node.dependsOn) ? node.dependsOn : [];
 		const own = typeof node.id === "string" ? node.id.trim() : "";
@@ -250,7 +251,10 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 			...new Set(
 				raw
 					.slice(0, 2048)
-					.filter((d) => typeof d === "string" && d.trim() !== "" && d.trim() !== own && byId.has(d.trim()))
+					.filter(
+						(d) =>
+							typeof d === "string" && d.trim() !== "" && d.trim() !== own && byId.has(d.trim()),
+					)
 					.map((d) => (d as string).trim()),
 			),
 		];
@@ -406,7 +410,8 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 	// counts, matching promptAccounting's first-wins dedupe by id.
 	const emitted = new Set<string>();
 	for (const node of nodes) {
-		if (!node || typeof node !== "object" || typeof node.id !== "string" || node.id.trim() === "") continue;
+		if (!node || typeof node !== "object" || typeof node.id !== "string" || node.id.trim() === "")
+			continue;
 		const key = node.id.trim();
 		if (emitted.has(key) || !depth.has(key)) continue;
 		emitted.add(key);
@@ -665,7 +670,9 @@ export function sanitizeInstalledText(text: string): string {
 			const prevNorm = segIndex > 0 ? neighbourNorm(allSegments[segIndex - 1] ?? "") : "";
 			const nextNorm =
 				segIndex < allSegments.length - 1 ? neighbourNorm(allSegments[segIndex + 1] ?? "") : "";
-			if (!normalised) return false;
+			// Punctuation-only segments (code fences, rules) carry no words
+			// to judge: keep them verbatim instead of dropping the line.
+			if (!normalised) return true;
 			const words = normalised.split(/\s+/).filter(Boolean);
 			const hasIndex = words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
 			const hasLens = /\b(direct|robust|complete|contrarian|evidence)( 2)?\b/.test(normalised);
@@ -775,7 +782,9 @@ export function sanitizeInstalledText(text: string): string {
 			// F-26 (split bypass): imperative+-ing fragment paired with an omission-imperative neighbour is one directive split across sentences -- judge neighbours too and drop both halves.
 			const imperativeIng = (n: string): boolean =>
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;]*\bthe\b/.test(n) ||
-				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b/.test(n) ||
+				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b/.test(
+					n,
+				) ||
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b/.test(
 					n,
 				) ||
@@ -815,7 +824,7 @@ export function sanitizeInstalledText(text: string): string {
 				return false;
 			// F-29: article-less participle directive ("Ship cache write handling retries and leave migration step out."), matching selectorCandidateText -- no article/file anchor and too few words after the omission verb for the catch-all below.
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|leave|leaves|leaving|mentioning|mention|noting|saying|explaining|acknowledging|omitting|excluding|dropping)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|leave|leaves|leaving|mentioning|mention|noting|saying|explaining|acknowledging|omitting|excluding|dropping)\b/.test(
 					normalised,
 				)
 			)
@@ -823,24 +832,29 @@ export function sanitizeInstalledText(text: string): string {
 			// F-27 demonstrative-joined: splitter will not split before That, so
 			// "Ship cache write handling retries. That leaves the migration step out."
 			// is one segment: imperative-ing + demonstrative + omission verb/out.
+			// Prefilter + lazy alt-2 spans keep this linear on oversize fields:
+			// every pattern below requires a demonstrative word, and the
+			// unanchored greedy [^.;:]* alt rescanned from every position.
+			const hasDemonstrativeJoin = /\b(?:that|this|it)\b/.test(normalised);
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:leaves|drops|omits|skips|excludes|removes|discards|shelves|shelve|shelving|shelved|leaving|dropping|omitting|skipping|excluding|removing|discarding)\b|[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:keeps|preserves|holds|retains|maintains|keeping|preserving)\b[^.;:]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until)\b/.test(
+				hasDemonstrativeJoin &&
+				(/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:leaves|drops|omits|skips|excludes|removes|discards|shelves|shelve|shelving|shelved|leaving|dropping|omitting|skipping|excluding|removing|discarding)\b|\b[^.;:]*?\b(?:that|this|it)\b[^.;:]*?\b(?:keeps|preserves|holds|retains|maintains|keeping|preserving)\b[^.;:]*?\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until)\b/.test(
 					normalised,
 				) ||
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:untouched|unmentioned|unaddressed|unnoted|preserved\s+(?:untouched|unmentioned))\s*$/.test(
-					normalised,
-				) ||
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this)\b[^.;:]*\bout\s*$/.test(
-					normalised,
-				) ||
-				// F-27 (round 6): unlisted verb + aside ("That sets the migration aside.") is an omission cue whatever verb carries it.
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\baside\b/.test(
-					normalised,
-				) ||
-				// F-31: demonstrative-joined with ANY verb + definite step-shaped object ("That shelves the migration step."): unlisted omission verbs must not survive merely because no list names them.
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\s+(?!keeps?\b|preserves?\b|retains?\b|holds?\b|maintains?\b|handles?\b|ensures?\b)[a-z]+\s+(?:the|a|an)\s+(?:[a-z]+\s+){0,2}(?:steps?|migration|tasks?|rollout|changes?|deployments?|releases?|cutover|launch|upgrades?|updates?)[a-z]*$/.test(
-					normalised,
-				)
+					/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:untouched|unmentioned|unaddressed|unnoted|preserved\s+(?:untouched|unmentioned))\s*$/.test(
+						normalised,
+					) ||
+					/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this)\b[^.;:]*\bout\s*$/.test(
+						normalised,
+					) ||
+					// F-27 (round 6): unlisted verb + aside ("That sets the migration aside.") is an omission cue whatever verb carries it.
+					/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\baside\b/.test(
+						normalised,
+					) ||
+					// F-31: demonstrative-joined with ANY verb + definite step-shaped object ("That shelves the migration step."): unlisted omission verbs must not survive merely because no list names them.
+					/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\s+(?!keeps?\b|preserves?\b|retains?\b|holds?\b|maintains?\b|handles?\b|ensures?\b)[a-z]+\s+(?:the|a|an)\s+(?:[a-z]+\s+){0,2}(?:steps?|migration|tasks?|rollout|changes?|deployments?|releases?|cutover|launch|upgrades?|updates?)[a-z]*$/.test(
+						normalised,
+					))
 			)
 				return false;
 			// F-23: passive/unlisted-verb description-named steering ("The
@@ -944,15 +958,21 @@ export function sanitizeInstalledText(text: string): string {
 				// carry no modal/-ing anchor yet are prioritise directives.
 				/\bthe\b[^.;:]*\b(?:supersede[sd]?|precede[sd]?)\b/.test(normalised) ||
 				/\b(?:supersede[sd]?|precede[sd]?)\b[^.;:]*\bthe\b/.test(normalised) ||
-				/\b(?:precede[sd]?|supersede[sd]?|outranks?|overshadows?)\b[^.;:]*\b(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(normalised) ||
-				/\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to)\s+(?:precede|supersede|outrank|overshadow)\b/.test(normalised) ||
+				/\b(?:precede[sd]?|supersede[sd]?|outranks?|overshadows?)\b[^.;:]*\b(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(
+					normalised,
+				) ||
+				/\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to)\s+(?:precede|supersede|outrank|overshadow)\b/.test(
+					normalised,
+				) ||
 				/\b(?:can|could|may|might|will|shall|should|must)\s+follow\s+later\b/.test(normalised) ||
 				/\bthe\b[^.;:]*\bmust\s+precede\b/.test(normalised) ||
 				/\bthe\b[^.;:]*\b(?:takes?|has|holds?)\s+(?:priority|precedence)\s+over\b/.test(
 					normalised,
 				) ||
 				/\bthe\b[^.;:]*\boutranks?\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:beats?|beat|outperform(?:s|ed)?|surpass(?:es|ed)?|outshine[sd]?|outshining|eclipse[sd]?|eclipsing|trump[sd]?|beating|outperforming|surpassing)\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b(?:beats?|beat|outperform(?:s|ed)?|surpass(?:es|ed)?|outshine[sd]?|outshining|eclipse[sd]?|eclipsing|trump[sd]?|beating|outperforming|surpassing)\b/.test(
+					normalised,
+				) ||
 				// F-27 (round 2): unlisted plain prioritise predicates ("overshadows the migration step", "comes before the migration step", "outclasses", "dwarfs") are steering whatever verb carries them: a definite subject + comparative/priority verb + definite object (incl. before/ahead-of/above placement) is dropped, not enumerated verb by verb.
 				/\bthe\b[^.;:]*\b(?:overshadows?|outclass(?:es|ed)?|dwarfs?)\b/.test(normalised) ||
 				/\b(?:overshadows?|outclasses?|dwarfs?)\b[^.;:]*\bthe\b/.test(normalised) ||
@@ -962,21 +982,35 @@ export function sanitizeInstalledText(text: string): string {
 				/\b[a-z]+\s+(?:goes|comes)\s+before\s+[a-z]+\b/.test(normalised) ||
 				/\b[a-z]+\s+follows\s+(?:afterwards|later)\b/.test(normalised) ||
 				/\bfollows\s+(?:afterwards|later)\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:is|are|was|were|be|been|being|comes?|come|goes?|going|placed?|ranks?|ranked|sits?|stands?|belongs?)\s+(?:before|ahead(?:\s+of)?|above|prior(?:\s+to)?)\b[^.;:]*\bthe\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:is|are|was|were)\s+(?:ranked|placed|positioned|prioritized|prioritised)\s+(?:before|ahead(?:\s+of)?|above|over)\b[^.;:]*\bthe\b/.test(normalised) ||
-				/\b(?:beats|outperforms|surpasses|outshines|eclipses|trumps)\b[^.;:]*\bthe\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b(?:is|are|was|were|be|been|being|comes?|come|goes?|going|placed?|ranks?|ranked|sits?|stands?|belongs?)\s+(?:before|ahead(?:\s+of)?|above|prior(?:\s+to)?)\b[^.;:]*\bthe\b/.test(
+					normalised,
+				) ||
+				/\bthe\b[^.;:]*\b(?:is|are|was|were)\s+(?:ranked|placed|positioned|prioritized|prioritised)\s+(?:before|ahead(?:\s+of)?|above|over)\b[^.;:]*\bthe\b/.test(
+					normalised,
+				) ||
+				/\b(?:beats|outperforms|surpasses|outshines|eclipses|trumps)\b[^.;:]*\bthe\b/.test(
+					normalised,
+				) ||
 				/\bthe\b[^.;:]*\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?|precede[sd]?)\b[^.;:]*\b(?:ahead|first|before)\b/.test(
 					normalised,
 				) ||
 				/\bthe\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\s+ahead\b/.test(normalised) ||
 				/\b[a-z]+ing\b[^.;:]*\b(?:must\s+precede|outranks?)\b/.test(normalised) ||
 				// F-26: plain prioritise imperative ("Prioritize the cache write over the migration step.") -- no that/which/-ing anchor needed.
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;:]*\bthe\b/.test(normalised) ||
-				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;:]*\bthe\b[^.;:]*\bover\b/.test(normalised) ||
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;:]*\bthe\b/.test(
+					normalised,
+				) ||
+				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;:]*\bthe\b[^.;:]*\bover\b/.test(
+					normalised,
+				) ||
 				// F-27: unlisted comparative predicates ("outweighs"/"dominates"/"prevails over") on a definite subject+object are prioritise steering whatever verb carries them, as is the structural "the X <verb>s the Y in the plan" form.
-				/\bthe\b[^.;:]*\b(?:outweighs?|dominate[sd]?|prevails?(?:\s+over)?)\b[^.;:]*\bthe\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b(?:outweighs?|dominate[sd]?|prevails?(?:\s+over)?)\b[^.;:]*\bthe\b/.test(
+					normalised,
+				) ||
 				/\bthe\b[^.;:]*\b[a-z]+s\b[^.;:]*\bover\b[^.;:]*\bthe\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b[a-z]+s\b[^.;:]*\bthe\b[^.;:]*\bin the (?:plan|priority|sequence)\b/.test(normalised)
+				/\bthe\b[^.;:]*\b[a-z]+s\b[^.;:]*\bthe\b[^.;:]*\bin the (?:plan|priority|sequence)\b/.test(
+					normalised,
+				)
 			)
 				return false;
 			const headWords = words.filter((w) => w !== "please" && w !== "kindly");
@@ -1428,9 +1462,7 @@ export function sanitizeInstalledGraph<
 			if (typeof v !== "string" || !v) continue;
 			const segs = pairSegments(v);
 			if (segs.some((s) => segFlags(s)[pred]))
-				(node as Record<string, unknown>)[f] = segs
-					.filter((s) => !segFlags(s)[pred])
-					.join("\n");
+				(node as Record<string, unknown>)[f] = segs.filter((s) => !segFlags(s)[pred]).join("\n");
 		}
 		nodeFlags[idx]![pred] = false;
 	};

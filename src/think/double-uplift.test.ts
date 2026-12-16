@@ -113,10 +113,11 @@ describe("promptAccounting", (): void => {
 			selectedBranch: null,
 		};
 		nodes[1]!.allocatedBranches = 5;
-		// F-32: degraded node with no branchAttempts counts actual branches
-		// attempted (1), not its allocation (6); node2 (5) = 6 branches.
+		// F-25/F-33: degraded node with no branchAttempts counts its allocation
+		// (6), not survivor branches.length (1, which undercounts failed
+		// branches) and not zero; node2 (5) = 11 branches.
 		expect(promptAccounting(nodes)).toBe(
-			"1 graph + 2 node trees (6 branches + 1 selections) + 2 uplifts = 10",
+			"1 graph + 2 node trees (11 branches + 1 selections) + 2 uplifts = 15",
 		);
 	});
 

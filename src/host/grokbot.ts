@@ -599,7 +599,8 @@ export function validateBranchSelection(
 								const indexed = section
 									? (section.match(/<candidate index="\d+"/g)?.length ?? 0)
 									: 0;
-								if (parsed.length > 0 && openings === indexed && indexed === parsed.length) return parsed;
+								if (parsed.length > 0 && openings === indexed && indexed === parsed.length)
+									return parsed;
 								// F-26/F-29: partially indexed payloads (injected/partial
 								// openings) have no recoverable allocated set -- fail closed
 								// instead of inventing contiguous 1..count, which the
@@ -626,11 +627,7 @@ export function validateBranchSelection(
 							// (e.g. [2,5,7]), so a positional reply would install the
 							// wrong branch under its reason. Fail closed; gapped
 							// parsed sets (starting above 1) remain governable.
-							if (
-								parsed.length > 0 &&
-								parsed.every((k, i) => k === i + 1)
-							)
-								return [];
+							if (parsed.length > 0 && parsed.every((k, i) => k === i + 1)) return [];
 							if (parsed.length > 0) return parsed;
 							// F-31: unstamped index-less payloads fail closed (see
 							// presentedCandidateIndices) -- never positional 1..n here.

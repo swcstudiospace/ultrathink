@@ -175,19 +175,6 @@ const decodeXmlEntities = (s: string): string =>
 		.replace(/&lt;/g, "<")
 		.replace(/&gt;/g, ">")
 		.replace(/&amp;/g, "&");
-// F-30: linear quote-aware tag-end scan (mirrors src/host/view.ts); a
-// missing '>' scans to end-of-input once instead of once per '<' start.
-function xmlTagEnd(xml: string, start: number): number {
-	let quote = "";
-	for (let i = start + 1; i < xml.length; i++) {
-		const ch = xml[i]!;
-		if (quote) {
-			if (ch === quote) quote = "";
-		} else if (ch === '"' || ch === "'") quote = ch;
-		else if (ch === ">") return i;
-	}
-	return -1;
-}
 function xmlDecodedText(xml: string): string {
 	const parts: string[] = [];
 	let last = 0;
@@ -220,12 +207,20 @@ function xmlDecodedText(xml: string): string {
 				if (quote) {
 					if (ch === quote) quote = "";
 				} else if (ch === '"' || ch === "'") quote = ch;
-				else if (ch === ">") { end = i; break; }
-				else if (ch === "<") { innerLt = i; break; }
+				else if (ch === ">") {
+					end = i;
+					break;
+				} else if (ch === "<") {
+					innerLt = i;
+					break;
+				}
 			}
 		}
 		if (end === -1 && innerLt === -1) break;
-		if (innerLt !== -1) { pos = innerLt; continue; }
+		if (innerLt !== -1) {
+			pos = innerLt;
+			continue;
+		}
 		parts.push(decodeXmlEntities(xml.slice(last, lt)));
 		for (const a of xml
 			.slice(lt, end + 1)
@@ -265,16 +260,10 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	const ctx: Ctx = { truncated: false };
 	const readAll = items.slice(0, NODES_READ_MAX);
 	if (readAll.length < items.length) ctx.truncated = true;
-	// F-26: drop duplicate/empty raw-id nodes first-wins, exactly as buildPlanView, so both views render the same node set (accounting below still reads readAll, whose stamp gate rejects duplicates).
-	const seenRawIdsRender = new Set<string>();
-	const read = readAll.filter((item) => {
-		// F-28 (round 2): dedupe by trimmed id (the rendered identity below), matching buildPlanView, so ' n1 ' and 'n1' are the same node in both views.
-		if (typeof item.id !== "string" || item.id.trim() === "" || seenRawIdsRender.has(item.id.trim()))
-			return false;
-		seenRawIdsRender.add(item.id.trim());
-		return true;
-	});
-	if (read.length < readAll.length) ctx.truncated = true;
+	// Duplicate/empty/non-string raw ids are repaired below with generated
+	// view ids (first occurrence owns the raw id for dependency resolution);
+	// accounting derivation further down dedupes by raw id on readAll.
+	const read = readAll;
 
 	// Unique, bounded ids. The first node with a given id owns it (dependencies resolve to it); later duplicates,
 	// empty ids and ids that collide once cut get a generated one.
@@ -371,7 +360,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		const JOINT_BUDGET = 1048576;
 		let jointRemaining = JOINT_BUDGET;
 		const pushJoint = (source: string): void => {
-			const cappedLen = source.length > 262144 ? 262144 : source.length;
+			const cappedLen = Math.min(source.length, 262144);
 			if (cappedLen === 0) {
 				jointTexts.push("");
 				return;
@@ -606,8 +595,10 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				(!Number.isInteger(item.selectionAttempts) || item.selectionAttempts < 0)
 			)
 				return undefined;
-			if (item.branchAttempts === undefined && item.selectionAttempts !== undefined) missingBranch++;
-			if (item.selectionAttempts === undefined && item.branchAttempts !== undefined) missingSelection++;
+			if (item.branchAttempts === undefined && item.selectionAttempts !== undefined)
+				missingBranch++;
+			if (item.selectionAttempts === undefined && item.branchAttempts !== undefined)
+				missingSelection++;
 			if (item.branchAttempts === undefined && item.selectionAttempts === undefined) continue;
 			stampedAny = true;
 			branches += item.branchAttempts ?? 0;
@@ -629,12 +620,6 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 					recorded,
 				);
 			// F-29: partial stamps (branch-phase degraded node: branchAttempts only) mismatch a recorded line counting its derived selection by exactly the partial nodes -- yield the stamp line instead of falling back to derived accounting, matching src/host/view.ts. Fully-stamped mismatches still reject.
-			const exactMatch =
-				m &&
-				Number(m[1]) === seenStampIds.size &&
-				Number(m[2]) === branches &&
-				Number(m[3]) === selections &&
-				Number(m[4]) === branches + selections + 3;
 			const adjustedMatch =
 				m &&
 				Number(m[1]) === seenStampIds.size &&

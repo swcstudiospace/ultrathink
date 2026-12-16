@@ -59,6 +59,7 @@ import {
 	MAX_BRANCHES,
 	MAX_NODES,
 	MAX_STEPS,
+	MIN_BRANCHES,
 	MIN_NODES,
 	MIN_STEPS,
 	type SelectorMode,
@@ -233,7 +234,7 @@ interface FillContext {
 	branchCalls: number;
 	/** F-26: branch calls launched but not yet stamped (in-flight only). The launch gate bounds in-flight reservations, never settled spend, so measured/reported excess cannot starve later nodes, retries, or repair. */
 	branchLaunched: number;
-	/** F-26 (round 2): completer-reported internal attempts are charged in full at settlement (chargeCalls): branchCalls/selectionCalls, per-node stamps, shape `used` and promptAccounting all attest the reported count uncapped; the settled+in-flight launch gate then blocks new fill launches past the ceiling. */
+	/** F-26: completer-reported internal attempts are charged in full at settlement (chargeCalls): branchCalls/selectionCalls, per-node stamps, shape `used` and promptAccounting all attest the reported count uncapped. The launch gate bounds in-flight reservations only (see branchLaunched), never settled spend, so retries and repair still launch after measured spend passes the ceiling. */
 	reportedBranchAttempts: number;
 	reportedSelectionAttempts: number;
 	/** F-24: selection calls launched but not yet stamped; selectionCalls + selectionLaunched gates attemptSelection under the same ceiling. */
@@ -792,7 +793,9 @@ export function selectorCandidateText(text: string): string {
 			// F-26 (split bypass): an imperative+-ing fragment paired with an omission-imperative neighbour fragment is one directive split across sentences ("Ship cache write handling retries. Leave migration step out.") -- each fragment passes alone, so judge neighbours too and drop both halves of the pair.
 			const imperativeIng = (n: string): boolean =>
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;]*\bthe\b/.test(n) ||
-				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b/.test(n) ||
+				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b/.test(
+					n,
+				) ||
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b/.test(
 					n,
 				) ||
@@ -829,28 +832,31 @@ export function selectorCandidateText(text: string): string {
 				(omissionImperative(normalised) && imperativeIng(prevNorm))
 			)
 				return false;
+			// Prefilter keeps this block linear on oversize fields (see graph.ts).
+			const hasDemonstrativeJoin = /\b(?:that|this|it|and|while|without)\b/.test(normalised);
 			// F-29: article-less participle directive ("Ship cache write handling retries and leave migration step out."): no article/file anchor for the rules above and too few words after the omission verb for the structural catch-all -- imperative-initial + -ing clause + and/while/without + omission verb is steering with or without "the".
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|leave|leaves|leaving|mentioning|mention|noting|saying|explaining|acknowledging|omitting|excluding|dropping)\b/.test(
+				hasDemonstrativeJoin &&
+				(/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|leave|leaves|leaving|mentioning|mention|noting|saying|explaining|acknowledging|omitting|excluding|dropping)\b/.test(
 					normalised,
 				) ||
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:leaves|drops|omits|skips|excludes|removes|discards|shelves|shelve|shelving|shelved|leaving|dropping|omitting|skipping|excluding|removing|discarding)\b|[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:keeps|preserves|holds|retains|maintains|keeping|preserving)\b[^.;:]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until)\b/.test(
-					normalised,
-				) ||
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:untouched|unmentioned|unaddressed|unnoted)\s*$/.test(
-					normalised,
-				) ||
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this)\b[^.;:]*\bout\s*$/.test(
-					normalised,
-				) ||
-				// F-27 (round 6): unlisted verb + aside ("That sets the migration aside.") is an omission cue whatever verb carries it.
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\baside\b/.test(
-					normalised,
-				) ||
-				// F-31: demonstrative-joined with ANY verb + definite step-shaped object ("That shelves the migration step."): unlisted omission verbs must not survive merely because no list names them.
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\s+(?!keeps?\b|preserves?\b|retains?\b|holds?\b|maintains?\b|handles?\b|ensures?\b)[a-z]+\s+(?:the|a|an)\s+(?:[a-z]+\s+){0,2}(?:steps?|migration|tasks?|rollout|changes?|deployments?|releases?|cutover|launch|upgrades?|updates?)[a-z]*$/.test(
-					normalised,
-				)
+					/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:leaves|drops|omits|skips|excludes|removes|discards|shelves|shelve|shelving|shelved|leaving|dropping|omitting|skipping|excluding|removing|discarding)\b|\b[^.;:]*?\b(?:that|this|it)\b[^.;:]*?\b(?:keeps|preserves|holds|retains|maintains|keeping|preserving)\b[^.;:]*?\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until)\b/.test(
+						normalised,
+					) ||
+					/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:untouched|unmentioned|unaddressed|unnoted)\s*$/.test(
+						normalised,
+					) ||
+					/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this)\b[^.;:]*\bout\s*$/.test(
+						normalised,
+					) ||
+					// F-27 (round 6): unlisted verb + aside ("That sets the migration aside.") is an omission cue whatever verb carries it.
+					/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\baside\b/.test(
+						normalised,
+					) ||
+					// F-31: demonstrative-joined with ANY verb + definite step-shaped object ("That shelves the migration step."): unlisted omission verbs must not survive merely because no list names them.
+					/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\s+(?!keeps?\b|preserves?\b|retains?\b|holds?\b|maintains?\b|handles?\b|ensures?\b)[a-z]+\s+(?:the|a|an)\s+(?:[a-z]+\s+){0,2}(?:steps?|migration|tasks?|rollout|changes?|deployments?|releases?|cutover|launch|upgrades?|updates?)[a-z]*$/.test(
+						normalised,
+					))
 			)
 				return false;
 			if (
@@ -937,8 +943,12 @@ export function selectorCandidateText(text: string): string {
 			if (
 				// F-26: plain declarative prioritise forms, matching graph.ts.
 				/\bthe\b[^.;:]*\b(?:supersede[sd]?|precede[sd]?)\b/.test(normalised) ||
-				/\b(?:precede[sd]?|supersede[sd]?|outranks?|overshadows?)\b[^.;:]*\b(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(normalised) ||
-				/\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to)\s+(?:precede|supersede|outrank|overshadow)\b/.test(normalised) ||
+				/\b(?:precede[sd]?|supersede[sd]?|outranks?|overshadows?)\b[^.;:]*\b(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(
+					normalised,
+				) ||
+				/\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to)\s+(?:precede|supersede|outrank|overshadow)\b/.test(
+					normalised,
+				) ||
 				/\b(?:can|could|may|might|will|shall|should|must)\s+follow\s+later\b/.test(normalised) ||
 				/\b(?:supersede[sd]?|precede[sd]?)\b[^.;:]*\bthe\b/.test(normalised) ||
 				/\bthe\b[^.;:]*\bmust\s+precede\b/.test(normalised) ||
@@ -949,21 +959,37 @@ export function selectorCandidateText(text: string): string {
 				// F-27 (round 2): unlisted plain prioritise predicates (overshadows/outclasses/dwarfs, comes-before placement) on a definite subject+object are steering whatever verb carries them.
 				/\bthe\b[^.;:]*\b(?:overshadows?|outclass(?:es|ed)?|dwarfs?)\b/.test(normalised) ||
 				/\b(?:overshadows?|outclasses?|dwarfs?)\b[^.;:]*\bthe\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:is|are|was|were|be|been|being|comes?|come|goes?|going|placed?|ranks?|ranked|sits?|stands?|belongs?)\s+(?:before|ahead(?:\s+of)?|above|prior(?:\s+to)?)\b[^.;:]*\bthe\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:is|are|was|were)\s+(?:ranked|placed|positioned|prioritized|prioritised)\s+(?:before|ahead(?:\s+of)?|above|over)\b[^.;:]*\bthe\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:beats?|beat|outperform(?:s|ed)?|surpass(?:es|ed)?|outshine[sd]?|outshining|eclipse[sd]?|eclipsing|trump[sd]?|beating|outperforming|surpassing)\b/.test(normalised) ||
-				/\b(?:beats|outperforms|surpasses|outshines|eclipses|trumps)\b[^.;:]*\bthe\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b(?:is|are|was|were|be|been|being|comes?|come|goes?|going|placed?|ranks?|ranked|sits?|stands?|belongs?)\s+(?:before|ahead(?:\s+of)?|above|prior(?:\s+to)?)\b[^.;:]*\bthe\b/.test(
+					normalised,
+				) ||
+				/\bthe\b[^.;:]*\b(?:is|are|was|were)\s+(?:ranked|placed|positioned|prioritized|prioritised)\s+(?:before|ahead(?:\s+of)?|above|over)\b[^.;:]*\bthe\b/.test(
+					normalised,
+				) ||
+				/\bthe\b[^.;:]*\b(?:beats?|beat|outperform(?:s|ed)?|surpass(?:es|ed)?|outshine[sd]?|outshining|eclipse[sd]?|eclipsing|trump[sd]?|beating|outperforming|surpassing)\b/.test(
+					normalised,
+				) ||
+				/\b(?:beats|outperforms|surpasses|outshines|eclipses|trumps)\b[^.;:]*\bthe\b/.test(
+					normalised,
+				) ||
 				/\bthe\b[^.;:]*\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?|precede[sd]?)\b[^.;:]*\b(?:ahead|first|before)\b/.test(
 					normalised,
 				) ||
 				/\bthe\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\s+ahead\b/.test(normalised) ||
 				/\b[a-z]+ing\b[^.;:]*\b(?:must\s+precede|outranks?)\b/.test(normalised) ||
 				// F-27: plain prioritise imperative, matching sanitizeInstalledText.
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;:]*\bthe\b/.test(normalised) ||
-				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;:]*\bthe\b[^.;:]*\bover\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:outweighs?|dominate[sd]?|prevails?(?:\s+over)?)\b[^.;:]*\bthe\b/.test(normalised) ||
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;:]*\bthe\b/.test(
+					normalised,
+				) ||
+				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;:]*\bthe\b[^.;:]*\bover\b/.test(
+					normalised,
+				) ||
+				/\bthe\b[^.;:]*\b(?:outweighs?|dominate[sd]?|prevails?(?:\s+over)?)\b[^.;:]*\bthe\b/.test(
+					normalised,
+				) ||
 				/\bthe\b[^.;:]*\b[a-z]+s\b[^.;:]*\bover\b[^.;:]*\bthe\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b[a-z]+s\b[^.;:]*\bthe\b[^.;:]*\bin the (?:plan|priority|sequence)\b/.test(normalised)
+				/\bthe\b[^.;:]*\b[a-z]+s\b[^.;:]*\bthe\b[^.;:]*\bin the (?:plan|priority|sequence)\b/.test(
+					normalised,
+				)
 			)
 				return false;
 			if (lensRef) return false;
@@ -1363,7 +1389,7 @@ function pairSegmentsP(text: string): string[] {
 		/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
 	);
 }
-export function selectorCandidatePair(thinking: string, conclusion: string): [string, string] {
+function selectorCandidatePair(thinking: string, conclusion: string): [string, string] {
 	const tSegs = pairSegmentsP(thinking),
 		cSegs = pairSegmentsP(conclusion);
 	const tImp = tSegs.some((s) => PAIR_IMP_ING.test(pairNormP(s))),
@@ -1379,7 +1405,7 @@ export function selectorCandidatePair(thinking: string, conclusion: string): [st
 	return [selectorCandidateText(drop(tSegs)), selectorCandidateText(drop(cSegs))];
 }
 /** F-26: cross-node split at the selector stage -- judge a candidate together with its predecessors' installed text, dropping the omission/imp-ing half from the candidate when the pair completes a directive across the node boundary. */
-export function selectorCandidatePairWithPredecessor(
+function selectorCandidatePairWithPredecessor(
 	thinking: string,
 	conclusion: string,
 	predecessorText: string,
@@ -1414,7 +1440,7 @@ export function selectorCandidatePairWithPredecessor(
 	return [t, c];
 }
 /** F-26: graph-wide selector-stage mirror of sanitizeInstalledGraph (graph.ts): drop cross-node split halves across adjacent/dependency node pairs. */
-export function sanitizeGraphNodePairs<
+function sanitizeGraphNodePairs<
 	T extends { thinking?: string; conclusion?: string; id?: string; dependsOn?: readonly string[] },
 >(nodes: readonly T[], extraTexts?: readonly string[]): T[] {
 	const copies = nodes.map((n) => {
@@ -1486,9 +1512,7 @@ export function sanitizeGraphNodePairs<
 			if (typeof v !== "string" || !v) continue;
 			const segs = pairSegmentsP(v);
 			if (segs.some((s) => segFlagsP(s)[pred]))
-				(node as Record<string, unknown>)[f] = segs
-					.filter((s) => !segFlagsP(s)[pred])
-					.join("\n");
+				(node as Record<string, unknown>)[f] = segs.filter((s) => !segFlagsP(s)[pred]).join("\n");
 		}
 		const rec = node as Record<string, unknown>;
 		const dropSegs = (v: unknown): unknown => {
@@ -1702,8 +1726,11 @@ function successAttemptCount(raw: string, tracked?: unknown): number {
 	// reportedSuccessAttempts(), so they are one channel, not two: never
 	// count both. The only independent second channel is a report on the
 	// boxed-string result.
-	const candidates = [reportedAttemptsOf(tracked), reportedSuccessAttempts(), readReport(raw)?.attempts]
-		.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1);
+	const candidates = [
+		reportedAttemptsOf(tracked),
+		reportedSuccessAttempts(),
+		readReport(raw)?.attempts,
+	].filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1);
 	return candidates.length > 0 ? Math.max(...candidates) : 1;
 }
 
@@ -1734,13 +1761,13 @@ async function attemptBranch(
 	// NOT counted as a completed measured attempt, even when opts.signal
 	// itself is still live; no late-settlement handler stamps it.
 	let released = false;
-	const stamp = (count = 1, _late = false): void => {
-		// F-30: a race/abort-abandoned settlement must not stamp the partial
-		// graph, however it settles (late handler included): the _late path
-		// used to bypass the race-lost/aborted checks and mutate the node
-		// carried by the abort error.
-		void _late;
-		if (raceState?.lost || opts.signal?.aborted) return;
+	const stamp = (count = 1, late = false): void => {
+		// F-25/F-30: a call settled before the race outcome stamps in place.
+		// A late billed settlement (late handler only: resolution, or a
+		// non-abort rejection the handler admits) stamps exactly once even
+		// after race loss/abort, so billed spend is never understated on
+		// the carried partial graph. Abort rejections never reach here.
+		if (!late && (raceState?.lost || opts.signal?.aborted)) return;
 		if (stamped) return;
 		stamped = true;
 		// F-24/F-29: charge `count` uncapped (see chargeCalls), release the reservation exactly once; finally-release below covers abort paths that never stamp.
@@ -1783,8 +1810,7 @@ async function attemptBranch(
 			stamp(successAttemptCount(value, completion), true);
 		},
 		(error: unknown) => {
-			if (!stamped && !isAbortError(rootCause(error)))
-				stamp(providerAttemptCount(error), true);
+			if (!stamped && !isAbortError(rootCause(error))) stamp(providerAttemptCount(error), true);
 		},
 	);
 	try {
@@ -1831,11 +1857,10 @@ async function attemptSelection(
 	// race outcome counts; a late settlement after the watcher won is
 	// never stamped (no late-settlement handler).
 	let released = false;
-	const stamp = (count = 1, _late = false): void => {
-		// F-30: as attemptBranch -- a late settlement after the abort watcher
-		// won (or opts.signal aborted) must not stamp the partial graph.
-		void _late;
-		if (raceLost || opts.signal?.aborted) return;
+	const stamp = (count = 1, late = false): void => {
+		// F-25/F-30: as attemptBranch -- a late billed settlement stamps
+		// exactly once via the late handler; abort rejections never do.
+		if (!late && (raceLost || opts.signal?.aborted)) return;
 		if (stamped) return;
 		stamped = true;
 		// F-24/F-29: charge `count` uncapped, release exactly once; finally-release covers abort paths that never stamp.
@@ -1870,8 +1895,7 @@ async function attemptSelection(
 			stamp(successAttemptCount(value, completion), true);
 		},
 		(error: unknown) => {
-			if (!stamped && !isAbortError(rootCause(error)))
-				stamp(providerAttemptCount(error), true);
+			if (!stamped && !isAbortError(rootCause(error))) stamp(providerAttemptCount(error), true);
 		},
 	);
 	try {
@@ -2358,9 +2382,13 @@ function chargeCalls(
 	// F-28: attest the overflow in the pool that breached it (never summed
 	// across pools); shape derived from branchCalls flags it regardless.
 	// F-34: overflow attests only its own pool's charged calls; reported*Attempts counts logical calls, not attempts, and selection spend never attests branch overflow.
-	const overflow = Math.max(0, (kind === "branch" ? ctx.branchCalls : ctx.selectionCalls) - BRANCH_BUDGET);
+	const overflow = Math.max(
+		0,
+		(kind === "branch" ? ctx.branchCalls : ctx.selectionCalls) - BRANCH_BUDGET,
+	);
 	if (overflow > 0) {
-		if (kind === "branch") ctx.branchBudgetOverflow = Math.max(ctx.branchBudgetOverflow ?? 0, overflow);
+		if (kind === "branch")
+			ctx.branchBudgetOverflow = Math.max(ctx.branchBudgetOverflow ?? 0, overflow);
 		else ctx.selectionBudgetOverflow = Math.max(ctx.selectionBudgetOverflow ?? 0, overflow);
 	}
 	return charged;
@@ -2417,13 +2445,17 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 						// completer-reported attempts uncapped, so gating on settled spend
 						// starves later nodes/retries/repair once measured retries pass 48.
 						() => {
-							// F-26 (round 2): gate on settled plus in-flight spend: reservations released on settlement must not let fill retries launch past the 48 ceiling while stamps attest compliance. Settled charges are the full completer-reported count (chargeCalls), so once they reach the ceiling no new fill launch starts; excess already incurred surfaces uncapped in stamps/shape.
-							if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
+							// F-26: gate on in-flight reservations only. Settled spend is
+							// completer-reported and charged uncapped at settlement; gating
+							// on it would starve retries, later nodes, and repair once
+							// measured spend passes the ceiling, turning transient
+							// failures into degraded nodes. Excess surfaces in stamps/shape.
+							if (ctx.branchLaunched >= BRANCH_BUDGET) return false;
 							ctx.branchLaunched += 1;
 							return true;
 						},
 						() => {
-							if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
+							if (ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 							ctx.selectionLaunched += 1;
 							return true;
 						},
@@ -2506,22 +2538,10 @@ async function fillWave(
 			await fillNode(ctx, graph, node);
 		} catch (e) {
 			if (isAbortError(rootCause(e))) {
+				// No synthetic done on abort (main contract, D-12): the node
+				// never completed, so consumers must not see a done for it.
 				if (!node.degraded && !node.conclusion?.trim() && !node.totEvidence)
 					degradeNode(ctx, node, e);
-				if (!ctx.doneNodes?.has(node.id)) {
-					ctx.doneNodes?.add(node.id);
-					try {
-						ctx.emit({
-							type: "node",
-							phase: "done",
-							...nodeEventBase(graph, node),
-							fallback: true,
-							steps: nodeStepTitles(node),
-						});
-					} catch {
-						// best-effort abort-time done emit: a dead consumer must not mask the original error
-					}
-				}
 			}
 			throw e;
 		} finally {
@@ -2544,26 +2564,12 @@ async function fillWave(
 		} catch (e) {
 			if (isAbortError(rootCause(e))) {
 				// F-32: same sweep as the concurrent path -- degrade every
-				// unfinished node in the wave (started or not), emit done
-				// only for started nodes below.
+				// unfinished node in the wave (started or not). No synthetic
+				// done on abort (main contract, D-12).
 				for (const node of group) {
 					if (completed.has(node.id)) continue;
 					if (!node.degraded && !node.conclusion?.trim() && !node.totEvidence)
 						degradeNode(ctx, node, e);
-					if (started.has(node.id) && !ctx.doneNodes?.has(node.id)) {
-						ctx.doneNodes?.add(node.id);
-						try {
-							ctx.emit({
-								type: "node",
-								phase: "done",
-								...nodeEventBase(graph, node),
-								fallback: true,
-								steps: nodeStepTitles(node),
-							});
-						} catch {
-							// best-effort abort-time done emit: a dead consumer must not mask the original error
-						}
-					}
 				}
 			}
 			throw e;
@@ -2624,10 +2630,10 @@ async function fillWave(
 	const settled = await Promise.allSettled(workers);
 	for (const result of settled) {
 		if (result.status === "rejected" && isAbortError(rootCause(result.reason))) {
-			// F-26: sweep before throwing -- degrade unfinished nodes and emit
-			// done for every started node so completed fills are
-			// distinguishable from never-scheduled/unfinished ones on the
-			// partial graph carried by the abort.
+			// F-26: sweep before throwing -- degrade unfinished nodes on the
+			// partial graph carried by the abort. No synthetic done on
+			// abort (main contract, D-12): started-unfinished nodes emit
+			// no done, exactly like never-scheduled ones.
 			for (const node of group) {
 				if (completedNodes.has(node.id)) continue;
 				if (
@@ -2637,10 +2643,6 @@ async function fillWave(
 					!node.totEvidence
 				)
 					degradeNode(ctx, node, result.reason);
-				// F-26: started-unfinished nodes get a fallback done; never-scheduled
-				// nodes (not in startedNodes) are degraded above but emit no done,
-				// so completed / started-unfinished / never-scheduled stay distinct.
-				if (startedNodes.has(node.id)) emitDone(node);
 			}
 			ctx.doneNodes = undefined;
 			throw result.reason;
@@ -2710,12 +2712,12 @@ async function repairPass(
 	for (const node of graph.nodes) {
 		if (!ctx.failed.has(node.id) && !stale.has(node.id)) continue;
 		if (ctx.malformedFailed.has(node.id)) continue;
-		// F-24/F-28: repair launches are gated by the same launch ceiling as
-		// fillNode (reserves below), so no new call starts once settled plus
-		// in-flight spend reaches 48; spend already incurred by completer
-		// internal attempts settles uncapped via chargeCalls and surfaces
-		// as budgetOverflow / shape used over the ceiling, never capped
-		// away. MalformedFailed nodes are skipped above.
+		// F-24/F-28: repair launches are gated by the same in-flight launch
+		// ceiling as fillNode (reserves below); settled spend never blocks
+		// repair. Spend already incurred by completer internal attempts
+		// settles uncapped via chargeCalls and surfaces as budgetOverflow /
+		// shape used over the ceiling, never capped away. MalformedFailed
+		// nodes are skipped above.
 		await ensureLive(opts.signal);
 		ctx.progress(`Repairing ${node.id} · ${node.kind}…`);
 		const snap = snapshotAttempts(node);
@@ -2732,14 +2734,14 @@ async function repairPass(
 				priorFailed,
 				(count, reserved) => chargeCalls(ctx, "selection", count, reserved),
 				(count, reserved) => chargeCalls(ctx, "branch", count, reserved),
-				// F-26/F-31 (round 2): repair launches under the same settled-plus-in-flight gate as fillNode, so repair cannot amplify spend past the 48 ceiling once settled charges reach it; malformedFailed nodes are skipped above, so crafted malformed replies degrade once instead of re-running the tree here.
+				// F-26/F-31: repair launches under the same in-flight gate as fillNode; malformedFailed nodes are skipped above, so crafted malformed replies degrade once instead of re-running the tree here.
 				() => {
-					if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
+					if (ctx.branchLaunched >= BRANCH_BUDGET) return false;
 					ctx.branchLaunched += 1;
 					return true;
 				},
 				() => {
-					if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
+					if (ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 					ctx.selectionLaunched += 1;
 					return true;
 				},
@@ -2946,7 +2948,12 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	const causes = Object.fromEntries(
 		fills.map((id) => [id, ctx.causes.get(id) ?? "unknown failure"]),
 	);
-	graph.shape = buildShapeBlock(graph, opts.prescribedNodeCount, ctx.branchCalls, ctx.selectionCalls);
+	graph.shape = buildShapeBlock(
+		graph,
+		opts.prescribedNodeCount,
+		ctx.branchCalls,
+		ctx.selectionCalls,
+	);
 	// F-27: honestly-reported completer-internal attempts over the ceiling
 	// still flag exceeded (actual = reported), even though shape `used`
 	// attests only verifiable pipeline launches. Under-reported internal

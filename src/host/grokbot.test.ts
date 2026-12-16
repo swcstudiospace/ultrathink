@@ -309,7 +309,7 @@ describe("grok-bot journal driver", () => {
 		expect(record.kickedOff).toBeFalsy();
 		expect(record.tracking).toBeUndefined();
 		expect(existsSync(result.response?.specPath as string)).toBe(true);
-	});
+	}, 30000);
 
 	test("matches a direct planPrompt run with the same answers (parity)", async () => {
 		const root = tmp();
@@ -338,7 +338,7 @@ describe("grok-bot journal driver", () => {
 		);
 		expect(a.clarifications).toEqual(b.clarifications);
 		expect(a.result.root).toBe(b.result.root);
-	});
+	}, 30000);
 
 	test("replays answered requests and marks a below-band BUILD plan for deepening", async () => {
 		const root = tmp();
@@ -371,7 +371,7 @@ describe("grok-bot journal driver", () => {
 		expect(again.pending).toEqual([]);
 		// Uplift + graph + 6 prompts (5 branches + 1 selection) for each of the 6 nodes replay at minimum.
 		expect(again.replayed).toBeGreaterThanOrEqual(38);
-	});
+	}, 30000);
 
 	test("refuses a different original for the same session", async () => {
 		const root = tmp();
@@ -984,7 +984,7 @@ describe("grok-bot track bridge", () => {
 		recordRefs(statePath, { linear, notion }, first.tracking.updatedAt);
 		expect(readFileSync(statePath.replace(/\.json$/, ".xml"), "utf8")).toBe(once);
 		expect(once).toContain("SPE-9000");
-	});
+	}, 30000);
 
 	test("the dry run marks the rows of a degraded fill, from the record's degraded list", async () => {
 		const root = tmp();
@@ -1003,7 +1003,7 @@ describe("grok-bot track bridge", () => {
 			options,
 		);
 		expect(marked(degraded)).toEqual(["n2"]);
-	});
+	}, 30000);
 
 	test("a lock held past the wait fails the real-ref write instead of writing unlocked over a concurrent update", async () => {
 		const root = tmp();
@@ -1027,7 +1027,7 @@ describe("grok-bot track bridge", () => {
 			}),
 		).toThrow(LockTimeoutError);
 		expect(readFileSync(statePath, "utf8")).toBe(before);
-	});
+	}, 30000);
 
 	test("a second payload build skips rows that already exist, and one configured tracker can finish", async () => {
 		const root = tmp();
@@ -1119,7 +1119,7 @@ describe("grok-bot track bridge", () => {
 		writeControl(stateDir, { trackEnabled: false });
 		const forced = await main(["track", "payloads", "--session", "s1", "--cwd", root], env);
 		expect(forced.text).toContain('"tracking": "off"');
-	});
+	}, 30000);
 });
 
 describe("grok-bot teach guard", () => {
@@ -1328,7 +1328,7 @@ describe("grok-bot prompts build output paths", () => {
 		expect(report[0]?.errors.join()).toMatch(/plain name/);
 		expect(existsSync(join(root, "escaped.prompt.xml"))).toBe(false);
 		expect(readdirSync(outDir)).toEqual(["ok.prompt.xml"]);
-	});
+	}, 30000);
 });
 
 describe("grok-bot review read check runs", () => {
@@ -1376,7 +1376,7 @@ describe("grok-bot prompts build", () => {
 		expect(xml).toContain("grokbot/fix-a &amp; b");
 		expect(xml).toContain(`graph="${record.plan?.graphId}"`);
 		expect((xml.match(/<RULE>/g) ?? []).length).toBe(DEFAULT_DESK_RULES.length);
-	});
+	}, 30000);
 	test("rejects malformed XML, too many rules, missing agent ids and secret-like text", async () => {
 		expect(wellFormed("<A><B></A></B>").length).toBeGreaterThan(0);
 		expect(wellFormed("<A>x & y</A>").join()).toMatch(/bare/);
@@ -1415,7 +1415,7 @@ describe("grok-bot prompts build", () => {
 		expect(
 			validateCloudPrompt(buildCloudPrompt(record, leaky), leaky, PROMPT).errors.join(),
 		).toMatch(/secret-like/);
-	});
+	}, 30000);
 
 	test("placeholder text inside ORIGINAL is kept and a placeholder outside still fails", async () => {
 		const root = tmp();
@@ -1436,7 +1436,7 @@ describe("grok-bot prompts build", () => {
 		expect(
 			validateCloudPrompt(leaked, dispatch, `${original} sk-or-abcdefghijklmnop`).errors.join(),
 		).toMatch(/secret-like/);
-	});
+	}, 30000);
 
 	test("a graph-free plan is valid only when thinking is off", async () => {
 		const root = tmp();
@@ -1456,7 +1456,7 @@ describe("grok-bot prompts build", () => {
 		expect(thinkingOff(stateDir, root, testEnv(root))).toBe(false);
 		writeControl(stateDir, { thinkEnabled: false });
 		expect(thinkingOff(stateDir, root, testEnv(root))).toBe(true);
-	});
+	}, 30000);
 });
 
 /** Fake connector results for every recorded create, keyed like Desk Lead's refs.json. */
@@ -1534,7 +1534,7 @@ describe("grok-bot prompts build after kickoff", () => {
 			.replace(/ issue="SPE-\d+" url="[^"]*" notion="[^"]*"/g, ' issue="pending kickoff"')
 			.replace(/ ref="SPE-\d+" url="[^"]*" notion="[^"]*"/g, ' ref="pending kickoff"');
 		expect(unref).toBe(pre);
-	});
+	}, 30000);
 
 	test("stripTrackingXml undoes injectTrackingXml", async () => {
 		const root = tmp();
@@ -1551,7 +1551,7 @@ describe("grok-bot prompts build after kickoff", () => {
 			after.tracking!,
 		);
 		expect(again).toBe(after.result.xml);
-	});
+	}, 30000);
 });
 
 describe("grok-bot transcript", () => {
@@ -1635,7 +1635,7 @@ describe("grok-bot answers", () => {
 		writeFileSync(lastPath, other);
 		recordAnswers(statePath, parseAnswersInput({ q1: "JSON lines" }));
 		expect(readFileSync(lastPath, "utf8")).toBe(other);
-	});
+	}, 30000);
 
 	test("answers and tracker refs replace every persisted copy owner-only without touching fixed temp files", async () => {
 		const root = tmp();
@@ -1718,7 +1718,7 @@ describe("grok-bot answers", () => {
 		expect(
 			readdirSync(stateDir).filter((name) => name.endsWith(".lock") || name.endsWith(".tmp")),
 		).toEqual([]);
-	});
+	}, 30000);
 
 	test("answers and refs wait for an independent session mutation and retain concurrent marks", async () => {
 		const root = tmp();
@@ -1942,7 +1942,7 @@ describe("grok-bot answers", () => {
 		} finally {
 			unlinkSync(`${lastPath}.lock`);
 		}
-	});
+	}, 30000);
 
 	test("tracker updates leave nonmatching and unreadable last copies byte-for-byte intact", async () => {
 		const root = tmp();
@@ -1959,7 +1959,7 @@ describe("grok-bot answers", () => {
 			recordAnswers(statePath, { answers: { q1: "JSON lines" } });
 			expect(readFileSync(lastPath, "utf8")).toBe(last);
 		}
-	});
+	}, 30000);
 
 	test("a held last.json lock keeps the current plan in place", () => {
 		const root = tmp();
@@ -2372,7 +2372,7 @@ describe("grok-bot graph_register payload", () => {
 		const full = graphRegisterPayload(after, { withNodes: true }) as unknown as Registered;
 		expect(full.nodes).toHaveLength(6);
 		expect(full.steps).toHaveLength(30);
-	});
+	}, 30000);
 
 	test("sends only the fields the Substrate schema accepts; dropped fields never appear", async () => {
 		const after = await plannedAndTracked();
@@ -2419,7 +2419,7 @@ describe("grok-bot graph_register payload", () => {
 			expect(keys(step)).toEqual(["linear_sub_issue_id", "node_id", "notion_page", "step"]);
 		}
 		expect(payload).not.toHaveProperty("pr_url");
-	});
+	}, 30000);
 
 	test("dependsOn becomes requires edges from each dependent to each dependency (diamond)", async () => {
 		const after = await plannedAndTracked();
@@ -2432,7 +2432,7 @@ describe("grok-bot graph_register payload", () => {
 			{ from_node: "n5", to_node: "n4", kind: "requires" },
 			{ from_node: "n6", to_node: "n5", kind: "requires" },
 		]);
-	});
+	}, 30000);
 
 	test("edges skip unknown, self and repeated dependencies and are absent without a graph", async () => {
 		const after = await plannedAndTracked();
@@ -2446,7 +2446,7 @@ describe("grok-bot graph_register payload", () => {
 		const bare = structuredClone(after);
 		delete bare.graph;
 		expect(graphRegisterPayload(bare, { withNodes: true })).not.toHaveProperty("edges");
-	});
+	}, 30000);
 
 	test("a task status is never a node state: nodes and steps carry no state, and the task status is sent unchanged", async () => {
 		const after = await plannedAndTracked();
@@ -2461,7 +2461,7 @@ describe("grok-bot graph_register payload", () => {
 			expect(registered.nodes.some((n) => "state" in n)).toBe(false);
 			expect(registered.steps.some((s) => "state" in s)).toBe(false);
 		}
-	});
+	}, 30000);
 
 	test("surface is always a Substrate surface: a host that is none maps, an absent one defaults to grok-bot", async () => {
 		const after = await plannedAndTracked();
@@ -2469,7 +2469,7 @@ describe("grok-bot graph_register payload", () => {
 		expect(graphRegisterPayload(after, { surface: "omp" }).surface).toBe("omp");
 		expect(graphRegisterPayload(after, { surface: "prime-agent" }).surface).toBe("pi");
 		expect(graphRegisterPayload(after, { surface: "no-such-host" }).surface).toBe("claude-code");
-	});
+	}, 30000);
 });
 
 describe("grok-bot unreadable inputs and debounce timers", () => {

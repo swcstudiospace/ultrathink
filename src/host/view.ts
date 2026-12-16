@@ -314,7 +314,8 @@ function unstampedNodes(record: SessionRecord): never[] {
 		.filter((n) => {
 			if (typeof n !== "object" || n === null || Array.isArray(n)) return false;
 			const id = (n as unknown as Record<string, unknown>).id;
-			if (typeof id !== "string" || id.trim() === "" || seenUnstampedIds.has(id.trim())) return false;
+			if (typeof id !== "string" || id.trim() === "" || seenUnstampedIds.has(id.trim()))
+				return false;
 			seenUnstampedIds.add(id.trim());
 			return true;
 		})
@@ -454,7 +455,8 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 		if (raw.selectionAttempts !== undefined && !isNonNegativeInt(raw.selectionAttempts))
 			return undefined;
 		if (raw.branchAttempts !== undefined || raw.selectionAttempts !== undefined) stamped = true;
-		if (typeof raw.id !== "string" || raw.id.trim() === "" || seenStampIds.has(raw.id.trim())) return undefined;
+		if (typeof raw.id !== "string" || raw.id.trim() === "" || seenStampIds.has(raw.id.trim()))
+			return undefined;
 		seenStampIds.add(raw.id.trim());
 		branches += Number(raw.branchAttempts ?? 0);
 		selections += Number(raw.selectionAttempts ?? 0);
@@ -495,7 +497,8 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 		for (const raw of rawNodes) {
 			if (!isRecord(raw)) continue;
 			if (raw.branchAttempts === undefined && raw.selectionAttempts !== undefined) missingBranch++;
-			if (raw.selectionAttempts === undefined && raw.branchAttempts !== undefined) missingSelection++;
+			if (raw.selectionAttempts === undefined && raw.branchAttempts !== undefined)
+				missingSelection++;
 		}
 		return m &&
 			Number(m[1]) === nodeCount &&
@@ -565,8 +568,13 @@ function xmlNamedSections(
 	xml: string,
 	tag: string,
 ): Array<{ opening: string; body: string; full: string; start: number; end: number }> {
-	const sections: Array<{ opening: string; body: string; full: string; start: number; end: number }> =
-		[];
+	const sections: Array<{
+		opening: string;
+		body: string;
+		full: string;
+		start: number;
+		end: number;
+	}> = [];
 	const needle = `<${tag}`;
 	const closeNeedle = `</${tag}`;
 	let pos = 0;
@@ -637,12 +645,20 @@ function xmlDecodedText(xml: string): string {
 				if (quote) {
 					if (ch === quote) quote = "";
 				} else if (ch === '"' || ch === "'") quote = ch;
-				else if (ch === ">") { end = i; break; }
-				else if (ch === "<") { innerLt = i; break; }
+				else if (ch === ">") {
+					end = i;
+					break;
+				} else if (ch === "<") {
+					innerLt = i;
+					break;
+				}
 			}
 		}
 		if (end === -1 && innerLt === -1) break;
-		if (innerLt !== -1) { pos = innerLt; continue; }
+		if (innerLt !== -1) {
+			pos = innerLt;
+			continue;
+		}
 		parts.push(decodeXmlEntities(xml.slice(last, lt)));
 		for (const a of xml
 			.slice(lt, end + 1)
@@ -676,8 +692,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			title: typeof n.title === "string" ? n.title.slice(0, 262144) : n.title,
 			question: typeof n.question === "string" ? n.question.slice(0, 262144) : n.question,
 			thinking: typeof n.thinking === "string" ? n.thinking.slice(0, 262144) : n.thinking,
-			conclusion:
-				typeof n.conclusion === "string" ? n.conclusion.slice(0, 262144) : n.conclusion,
+			conclusion: typeof n.conclusion === "string" ? n.conclusion.slice(0, 262144) : n.conclusion,
 			id: n.id.trim(),
 			// F-28/F-29: trim and cap dependsOn so padded ids resolve to the same trimmed node identity GraphView uses, in bounded work.
 			dependsOn: (Array.isArray(n.dependsOn) ? n.dependsOn : [])
@@ -704,7 +719,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	let jointRemaining = JOINT_BUDGET;
 	const jointTexts: string[] = [];
 	const pushJoint = (source: string): void => {
-		const cappedLen = source.length > 262144 ? 262144 : source.length;
+		const cappedLen = Math.min(source.length, 262144);
 		if (cappedLen === 0) {
 			jointTexts.push("");
 			return;
@@ -858,8 +873,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		.map((c) => {
 			const options = Array.isArray(c.options) ? c.options.slice(0, 256) : [];
 			// F-33: guard untrusted option labels/default before use in the view.
-			const defaultLabel =
-				typeof c.default === "string" ? c.default.slice(0, 262144) : undefined;
+			const defaultLabel = typeof c.default === "string" ? c.default.slice(0, 262144) : undefined;
 			const recommended =
 				options.find((o) => typeof o?.label === "string" && o.label === defaultLabel)?.label ??
 				defaultLabel;
@@ -868,8 +882,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			// jointSplitPair + their own half only (the node-wide sweep already ran in
 			// sanitizeInstalledGraph/jointTexts above), mirroring the bot's per-node blanking.
 			const rawAnswer = typeof c.answer === "string" ? c.answer.slice(0, 262144) : "";
-			const rawRecommended =
-				typeof recommended === "string" ? recommended.slice(0, 262144) : "";
+			const rawRecommended = typeof recommended === "string" ? recommended.slice(0, 262144) : "";
 			const answerPair = rawAnswer !== "" && jointSplitPair && hasPairHalfTexts([rawAnswer]);
 			const recommendedPair =
 				rawRecommended !== "" && jointSplitPair && hasPairHalfTexts([rawRecommended]);
@@ -888,9 +901,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				// F-26: forged non-string question must fail closed like title/thinking/conclusion, never reach text.split.
 				question:
 					jointSplitPair &&
-					hasPairHalfTexts([
-						typeof c.question === "string" ? c.question.slice(0, 262144) : "",
-					])
+					hasPairHalfTexts([typeof c.question === "string" ? c.question.slice(0, 262144) : ""])
 						? ""
 						: sanitizeInstalledText(
 								selectorCandidateText(
@@ -906,9 +917,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// F-27: a forgery-laundered accounting record (stamps present but no stamp-derived line survives, or spend over ceiling) must not expose its result.xml as replayable fullPromptXml.
 	const branchExceeded = recordedBranchSpendExceeded(record);
 	// F-29/F-30: stamp evidence scans the same sliced raw node set (first 256, duplicates included) buildGraphView's readAll/stampedLine scans, never nodes past 256 -- both views agree on duplicate-stamped records.
-	const hasStampEvidence = (
-		Array.isArray(record.graph?.nodes) ? record.graph.nodes : []
-	)
+	const hasStampEvidence = (Array.isArray(record.graph?.nodes) ? record.graph.nodes : [])
 		.slice(0, 256)
 		.some(
 			(raw) =>
@@ -934,7 +943,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					// `id` attribute counts -- never data-id nor id= inside a quoted value.
 					let id = "";
 					let idCount = 0;
-					for (const a of opening.matchAll(/([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g)) {
+					for (const a of opening.matchAll(
+						/([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g,
+					)) {
 						if (a[1] === "id") {
 							idCount++;
 							id = a[2] ?? a[3] ?? a[4] ?? "";
@@ -961,7 +972,13 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// F-28: when an earlier gate already suppresses fullPromptXml, skip the
 		// per-section decode/scan entirely -- a forged record at the field caps
 		// must not allocate/scan ~1MiB oracles per NODE before suppression.
-		if (branchExceeded || accountingLaundered || hasDroppedRawNodes || hasPhantomXmlNodes || jointSplitPair)
+		if (
+			branchExceeded ||
+			accountingLaundered ||
+			hasDroppedRawNodes ||
+			hasPhantomXmlNodes ||
+			jointSplitPair
+		)
 			return false;
 		const xml = safeXml;
 		const sections: string[][] = xmlNamedSections(xml, "NODE").map((s) => [s.full, s.body]);
@@ -995,9 +1012,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			const renderedField = (v: unknown): string =>
 				sanitizeInstalledText(selectorCandidateText(typeof v === "string" ? v : ""));
 			// F-27/F-28: build the oracle in nodeXml (graphToXml) order -- NODE attrs id/corr/kind/title/degraded, then QUESTION/DEPENDS_ON/RATIONALE/CONCLUSION bodies -- so legitimate graphToXml sections match contiguously instead of failing on interleaved id/kind/deps text.
-			const tagSlice = m[0].slice(0, m[0].indexOf(">") === -1 ? m[0].length : undefined);
+			const tagSlice = m[0]!.slice(0, m[0]!.indexOf(">") === -1 ? m[0]!.length : undefined);
 			const attrVal = (name: string): string => {
-				const a = tagSlice.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'/>]+))`));
+				const a = tagSlice.match(
+					new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'/>]+))`),
+				);
 				return a ? decode(a[1] ?? a[2] ?? a[3] ?? "") : "";
 			};
 			// F-29: QUESTION text is never rendered in PlanView (steps derive
@@ -1038,16 +1057,16 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			// F-35: opening tag ends at the first '>' outside quotes, not the first '>' overall.
 			const tagEnd = ((): number => {
 				let quote = "";
-				for (let i = 0; i < m[0].length; i++) {
-					const ch = m[0][i]!;
+				for (let i = 0; i < m[0]!.length; i++) {
+					const ch = m[0]![i]!;
 					if (quote) {
 						if (ch === quote) quote = "";
 					} else if (ch === '"' || ch === "'") quote = ch;
 					else if (ch === ">") return i + 1;
 				}
-				return m[0].length;
+				return m[0]!.length;
 			})();
-			const text = norm(`${m[0].slice(0, tagEnd)} ${m[1] ?? ""}`);
+			const text = norm(`${m[0]!.slice(0, tagEnd)} ${m[1] ?? ""}`);
 			if (text === "") return false;
 			// F-29: tokenise the oracle once per node, not per token.
 			// F-31: adjacent-token bigrams give O(1) membership instead of a full fields.includes scan per sentence (quadratic on forged records).
@@ -1062,10 +1081,14 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					if (!fieldBigrams.has(`${toks[i]} ${toks[i + 1]}`)) return true;
 				return false;
 			};
-			return text
-				.split(/(?<=[.!?])\s+/)
-				.some((sent) => sent.trim() !== "" && /[\p{L}]/u.test(sent) && sentenceMismatch(sent.trim())) ||
-				(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((tok) => !fieldTokens.has(tok));
+			return (
+				text
+					.split(/(?<=[.!?])\s+/)
+					.some(
+						(sent) => sent.trim() !== "" && /[\p{L}]/u.test(sent) && sentenceMismatch(sent.trim()),
+					) ||
+				(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((tok) => !fieldTokens.has(tok))
+			);
 		});
 	})();
 	// F-27 (round 7): text outside NODE sections needs an oracle too -- GOAL content must match the rendered goal, and any terminal-punctuated multi-word sentence in outside text/attributes must appear in rendered view texts, else a forged <GOAL> directive validates verbatim.
@@ -1073,7 +1096,13 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		if (xmlTooLarge) return true;
 		if (safeXml === "") return false;
 		// F-28: as xmlNodeTextMismatch -- skip GOAL/oracle scans when already suppressed.
-		if (branchExceeded || accountingLaundered || hasDroppedRawNodes || hasPhantomXmlNodes || jointSplitPair)
+		if (
+			branchExceeded ||
+			accountingLaundered ||
+			hasDroppedRawNodes ||
+			hasPhantomXmlNodes ||
+			jointSplitPair
+		)
 			return false;
 		const norm2 = (s: string): string =>
 			xmlDecodedText(s).normalize("NFC").replace(/\s+/g, " ").trim();
@@ -1088,9 +1117,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				renderedGoal,
 				// F-28: genuine injectGraphXml outside-NODE text repeats the
 				// original request (ORIGINAL/SCOPE) and workflow wave ids.
-				typeof record.result?.original === "string"
-					? record.result.original.slice(0, 262144)
-					: "",
+				typeof record.result?.original === "string" ? record.result.original.slice(0, 262144) : "",
 				// F-29 (round 2): raw unsanitised goal never seeds this oracle (renderedGoal above does), else a sanitiser-dropped directive in raw goal launders the same sentence in a non-GOAL element.
 				// F-27 (round 2): genuine WAVE attributes (n / parallel) are outside-NODE text too -- seed their tokens.
 				"true false",
@@ -1123,7 +1150,10 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			const toks = oracleTokens(oracle);
 			if ((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((tok) => !toks.has(tok)))
 				return true;
-			const frags = text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+			const frags = text
+				.split(/(?<=[.!?])\s+/)
+				.map((s) => s.trim())
+				.filter(Boolean);
 			// F-30/F-31: judge token order via oracle bigrams (O(1)), not substring scans -- rearranged seeded words and split directives fail, genuine substrings pass.
 			const bigrams = oracleBigrams(oracle);
 			return frags.some((t, idx, arr) => {
@@ -1181,7 +1211,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				}),
 		);
 		const goalTokenMismatch = goalTexts.some((body) =>
-			(norm2(body).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((tok) => !goalTokens.has(tok)),
+			(
+				norm2(body)
+					.toLowerCase()
+					.match(/[\p{L}\p{N}]+/gu) ?? []
+			).some((tok) => !goalTokens.has(tok)),
 		);
 		if (goalMismatch || goalTokenMismatch) return true;
 		// F-26: decode quote-aware (xmlDecodedText) so comment/CDATA bodies and every
@@ -1196,20 +1230,29 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			if (segmentMismatch(norm2(outside.slice(last, lt)), oracle)) return true;
 			if (outside.startsWith("<![CDATA[", lt)) {
 				const end = outside.indexOf("]]>", lt + 9);
-				if (end === -1) { last = lt; break; }
+				if (end === -1) {
+					last = lt;
+					break;
+				}
 				if (segmentMismatch(norm2(outside.slice(lt + 9, end)), oracle)) return true;
 				pos = last = end + 3;
 				continue;
 			}
 			if (outside.startsWith("<!--", lt)) {
 				const end = outside.indexOf("-->", lt + 4);
-				if (end === -1) { last = lt; break; }
+				if (end === -1) {
+					last = lt;
+					break;
+				}
 				if (segmentMismatch(norm2(outside.slice(lt + 4, end)), oracle)) return true;
 				pos = last = end + 3;
 				continue;
 			}
 			const end = xmlTagEnd(outside, lt);
-			if (end === -1) { last = lt; break; }
+			if (end === -1) {
+				last = lt;
+				break;
+			}
 			for (const a of outside
 				.slice(lt, end + 1)
 				.matchAll(/\b[\w:-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g))
@@ -1329,12 +1372,10 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// reassemble in document order -- judge the joined fragment sequence with
 	// the pair patterns, since per-segment/per-section oracles give single-
 	// token fragments no bigram to check.
-	const xmlFragmentTokens = xmlText
-		.split(/(?<=[.!?])\s+/)
-		.flatMap((s) => {
-			const w = s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-			return w.length === 1 ? w : [];
-		});
+	const xmlFragmentTokens = xmlText.split(/(?<=[.!?])\s+/).flatMap((s) => {
+		const w = s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+		return w.length === 1 ? w : [];
+	});
 	// F-28: when an earlier gate already suppresses fullPromptXml, skip the
 	// fragment scan and both sanitiser passes over the decoded xml entirely.
 	const xmlAlreadySuppressed =
@@ -1368,9 +1409,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		!(jointSplitPair && hasPairHalfTexts([graph.goal.slice(0, 262144)])) &&
 		sanitizeInstalledText(selectorCandidateText(graph.goal.slice(0, 262144)))
 			? {
-					goal: sanitizeInstalledText(
-						selectorCandidateText(graph.goal.slice(0, 262144)),
-					),
+					goal: sanitizeInstalledText(selectorCandidateText(graph.goal.slice(0, 262144))),
 				}
 			: {}),
 		// F-26: restore the persisted-view contract: a persisted record's
@@ -1428,8 +1467,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					// recorded (corroborated verbatim or marked measured); otherwise the
 					// derived line -- a lone recorded line is never honoured verbatim.
 					promptAccounting:
-						measuredPromptAccounting(record) ??
-						`${derivedPromptAccounting(record)} (derived)`,
+						measuredPromptAccounting(record) ?? `${derivedPromptAccounting(record)} (derived)`,
 				}
 			: {}),
 		...(projectDispatchGate(record)

@@ -143,7 +143,9 @@ export function promptAccounting(
 							(Array.isArray(n.totEvidence?.branches) && n.totEvidence.branches.length > 0
 								? n.totEvidence.branches.length
 								: undefined) ??
-							(Array.isArray(n.branches) && n.branches.length > 0 ? n.branches.length : undefined) ??
+							(Array.isArray(n.branches) && n.branches.length > 0
+								? n.branches.length
+								: undefined) ??
 							defaultBranchesForKind(n.kind))
 						: undefined) ??
 					clampedAllocated(n.allocatedBranches) ??

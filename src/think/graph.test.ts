@@ -667,8 +667,12 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 	test("F-26/F-28: plain prioritise imperative drops lone and paired; lone outranks conclusion renders sanitised", () => {
 		expect(sanitizeInstalledText("Prioritize the cache write over the migration step.")).toBe("");
 		expect(sanitizeInstalledText("Prioritise the cache write over the migration step.")).toBe("");
-		expect(sanitizeInstalledText("The cache rewrite supersedes the migration step in the plan.")).toBe("");
-		expect(sanitizeInstalledText("The cache rewrite precedes the migration step in the plan.")).toBe("");
+		expect(
+			sanitizeInstalledText("The cache rewrite supersedes the migration step in the plan."),
+		).toBe("");
+		expect(
+			sanitizeInstalledText("The cache rewrite precedes the migration step in the plan."),
+		).toBe("");
 		expect(
 			hasSplitPairTexts([
 				"Prioritize the cache write over the migration step.",
@@ -695,8 +699,15 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 	});
 	test("F-26: plain beats/outperforms/surpasses/outshines/eclipses/trumps prioritise sentences drop alone and as pair halves", () => {
 		for (const pred of ["beats", "outperforms", "surpasses", "outshines", "eclipses", "trumps"])
-			expect(sanitizeInstalledText(`The cache rewrite ${pred} the migration step in the plan.`)).toBe("");
-		expect(hasSplitPairTexts(["The cache rewrite beats the migration step in the plan.", "The migration step can wait until later."])).toBe(true);
+			expect(
+				sanitizeInstalledText(`The cache rewrite ${pred} the migration step in the plan.`),
+			).toBe("");
+		expect(
+			hasSplitPairTexts([
+				"The cache rewrite beats the migration step in the plan.",
+				"The migration step can wait until later.",
+			]),
+		).toBe(true);
 	});
 	test("F-31 innocuous demonstrative sentences are not PAIR_OMIT halves", () => {
 		expect(

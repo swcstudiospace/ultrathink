@@ -371,12 +371,12 @@ describe("runThink", () => {
 		// line shows the real spend.
 		const allocated = result.graph.nodes.reduce((sum, n) => sum + (n.allocatedBranches ?? 0), 0);
 		expect(allocated).toBeLessThanOrEqual(48);
-		// F-26 (round 2): stamps/shape/accounting attest the full completer-reported
-		// spend uncapped (3 per call), never logical calls only; the settled-spend
-		// launch gate then stops new launches and the ceiling breach is flagged.
+		// F-26: stamps/shape/accounting attest the full completer-reported
+		// spend uncapped (3 per call), never logical calls only; the ceiling
+		// breach is flagged (allocation bounds launch, retries still run).
 		expect(billed).toBe(actualBilled);
 		expect(result.promptAccounting).toContain(`${billed} branches`);
-		expect(result.shape.flags.map((f) => f.code)).toContain("branch_budget_exceeded");
+		expect(result.shape!.flags.map((f) => f.code)).toContain("branch_budget_exceeded");
 	});
 
 	test("F-25 (round 3): a Portuguese descriptive imperative (da/que, unlisted verb) is dropped at install, not installed verbatim", async () => {

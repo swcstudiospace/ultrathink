@@ -188,7 +188,9 @@ describe("buildPlanView", () => {
 		// Post-7c653095 contract: the verbatim-exposure fixture must carry text the
 		// selector sanitizer keeps -- bare number words ("One.", "Two three") read as
 		// presented-index tokens and trip xmlSanitizedDrops, suppressing fullPromptXml.
-		const xml = "<x>Understand</x>\n<y>Ship it</y>";
+		// The terminator after "Understand" keeps the outside oracle from joining
+		// two rendered texts into one forged bigram ("understand ship").
+		const xml = "<x>Understand.</x>\n<y>Ship it</y>";
 		r.result.xml = xml;
 		const view = buildPlanView(r, 0);
 		expect(view.nodes[0]?.steps.map((s) => s.title)).toEqual(["", ""]);
@@ -207,7 +209,10 @@ describe("buildPlanView", () => {
 			expect(buildPlanView(r, 0).fullPromptXml).toBeUndefined();
 		}
 		const ok = record();
-		ok.result.xml = `<NODE id="n1" kind="understand" title="Understand">c1</NODE>`;
+		// Positive control uses the genuine graphToXml NODE shape: the NODE
+		// oracle bigram-checks tag attributes plus bodies against rendered
+		// fields in graphToXml order, so an abbreviated section fails closed.
+		ok.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>q</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE>`;
 		expect(buildPlanView(ok, 0).fullPromptXml).toBe(ok.result.xml);
 	});
 	test("F-26/F-27 (round 7): degraded conclusion and outside-NODE GOAL text absent from rendered fields suppress fullPromptXml", () => {
@@ -243,11 +248,11 @@ describe("buildPlanView", () => {
 		// F-29: QUESTION no longer self-validates (never rendered in PlanView);
 		// the same text validates via the rendered thinking field instead.
 		n1.thinking = "How does caching work in store?";
-		genuine.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>How does caching work in store?</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE><NODE id="n4" kind="synthesize" title="Plan"><QUESTION>Plan</QUESTION><DEPENDS_ON>n2,n3</DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION></CONCLUSION></NODE>`;
+		genuine.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>How does caching work in store?</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE><NODE id="n4" kind="synthesize" title="Plan"><QUESTION>q</QUESTION><DEPENDS_ON>n2,n3</DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION></CONCLUSION></NODE>`;
 		expect(buildPlanView(genuine, 0).fullPromptXml).toBe(genuine.result.xml);
 		const big = record();
 		(big.graph!.nodes[1] as unknown as Record<string, unknown>).title = "x".repeat(300000);
-		expect((buildPlanView(big, 0).nodes[1]?.title.length ?? Infinity)).toBeLessThanOrEqual(262144);
+		expect(buildPlanView(big, 0).nodes[1]?.title.length ?? Infinity).toBeLessThanOrEqual(262144);
 	});
 	test("F-26: a persisted record exposes its result.xml as fullPromptXml; empty xml exposes none", () => {
 		expect(buildPlanView(record(), 0).fullPromptXml).toBe("<x/>");

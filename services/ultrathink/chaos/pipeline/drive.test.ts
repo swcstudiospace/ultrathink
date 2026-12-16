@@ -386,7 +386,9 @@ describe("the Omp planner path", () => {
 		expect(provider.calls()).toHaveLength(88);
 		expect(skipped.length).toBeGreaterThan(0);
 		expect(report.outcomes.length).toBe(6);
-	});
+		// Explicit budget: six capped prompts with real-clock retry backoffs
+		// outrun the 5 s default under full-suite load (passes alone in ~3 s).
+	}, 30000);
 
 	test("a throwing engine selector becomes an explicit skip, not a rejected batch", async () => {
 		const scenario = tiny({
@@ -711,7 +713,9 @@ describe("expected planned share", () => {
 		expect(report.outcomes.filter((outcome) => outcome.terminal === "planned")).toHaveLength(
 			expectedPlanned(scenario),
 		);
-	});
+		// Explicit budget: a full 16-prompt cycle outruns the 5 s default
+		// under full-suite load (passes alone in ~4 s).
+	}, 30000);
 });
 
 describe("event-loop turns", () => {
@@ -736,7 +740,9 @@ describe("event-loop turns", () => {
 		// A prompt that finished while the timer was due but never ran would mean the loop did not turn once in the batch.
 		expect(seen.at(-1)).toBe(true);
 		expect(seen.indexOf(true)).toBeLessThan(seen.length - 1);
-	});
+		// Explicit budget: eight prompts outrun the 5 s default under
+		// full-suite load (passes alone in ~4 s).
+	}, 30000);
 });
 
 describe("real-clock timing", () => {

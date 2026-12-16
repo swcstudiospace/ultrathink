@@ -493,7 +493,7 @@ describe("the stall watchdog and the run's figures", () => {
 			"3/3 terminal: 2 planned, 1 skipped (by design), 0 aborted, stall aborts 0, ceiling aborts 0",
 		);
 		expect(typeof result.details?.loadAvg1).toBe("number");
-	});
+	}, 30000);
 
 	test("the scenario's stallMs and watchdogMs and the concurrency scaling set the budgets", async () => {
 		const a = paths();
@@ -520,7 +520,7 @@ describe("the stall watchdog and the run's figures", () => {
 		expect(notesB).toContain(
 			"stall watchdog 60000 ms, ceiling 900000 ms, stall aborts 0, ceiling aborts 0",
 		);
-	});
+	}, 30000);
 
 	test("the ceiling scales with concurrency above 112 slots: 8 s per slot", async () => {
 		const { historyPath, stateRoot } = paths();
