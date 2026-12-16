@@ -364,6 +364,27 @@ describe("buildUnifiedIndex", () => {
 		expect((error as Error).message).toContain("docs/guide.md");
 	});
 
+	test("F-16: pinned path symlinked out-of-tree refuses instead of silently exempting", async () => {
+		const root = mkdtempSync(join(tmpdir(), "code-index-f16-"));
+		mkdirSync(join(root, "src"), { recursive: true });
+		writeFileSync(join(root, "src", "app.ts"), "export const x = 1;\n");
+		const outside = join(mkdtempSync(join(tmpdir(), "code-index-f16-out-")), "big.ts");
+		writeFileSync(outside, "export const big = 1;\n");
+		symlinkSync(outside, join(root, "src", "evil.ts"));
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		await expect(
+			buildUnifiedIndex({
+				repoRoot: root,
+				dbPath,
+				embed: fakeEmbed(),
+				gitHead: SHA,
+				now: () => NOW,
+				pinnedHeadPaths: new Set(["src/app.ts", "src/evil.ts"]),
+				pinnedHeadText: (p) => (p === "src/evil.ts" ? null : "export const x = 1;\n"),
+			}),
+		).rejects.toThrow(/was not walked\/read/);
+	});
+
 	test("embed failure propagates typed and leaves the prior index byte-identical", async () => {
 		const root = fixtureRoot();
 		const dir = mkdtempSync(join(tmpdir(), "code-index-db-"));

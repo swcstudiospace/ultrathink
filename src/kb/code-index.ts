@@ -1887,19 +1887,34 @@ export async function buildUnifiedIndex(
 					// OverBudget; a dangling symlink/gitlink stays exempt;
 					// a missing pinned file fails closed like the
 					// text-non-null case instead of being silently omitted.
-					try {
-						const st = lstatSync(join(repoRoot, ...path.split("/")));
-						if (!st.isFile()) continue;
-						if (st.size > budgets.maxFileBytes)
-							throw new OverBudgetError(
-								"file-too-large",
-								`${path} is ${st.size} bytes (maxFileBytes=${budgets.maxFileBytes})`,
-							);
-					} catch (probeErr) {
-						if (probeErr instanceof OverBudgetError) throw probeErr;
-						throw new Error(
-							`file ${path} is in the HEAD pin but was not walked/read for indexing; refusing to silently omit it under the build head`,
+					// F-16: size only via the contained stat, never an unchecked
+					// join lstat: a symlink swapped in (or pointing out-of-tree)
+					// made plain lstat report not-a-file and silently exempted
+					// the pinned path, or sized an out-of-tree target. Exempt
+					// only a dangling symlink or a gitlink directory; every
+					// other present-but-uncovered entry fails closed below.
+					const probeSize = statContainedRepoFileSize(repoRoot, path);
+					if (probeSize !== null && probeSize > budgets.maxFileBytes)
+						throw new OverBudgetError(
+							"file-too-large",
+							`${path} is ${probeSize} bytes (maxFileBytes=${budgets.maxFileBytes})`,
 						);
+					if (probeSize === null) {
+						let exempt = false;
+						try {
+							const st = lstatSync(rawRepoJoin(rootReal, repoRelSegs(path)));
+							if (st.isDirectory()) exempt = true;
+							else if (st.isSymbolicLink()) {
+								try {
+									repoRealpathSync(rawRepoJoin(rootReal, repoRelSegs(path)));
+								} catch {
+									exempt = true; // dangling symlink: no HEAD blob text
+								}
+							}
+						} catch {
+							exempt = false; // missing: fail closed below
+						}
+						if (exempt) continue;
 					}
 					throw new Error(
 						`file ${path} is in the HEAD pin but was not walked/read for indexing; refusing to silently omit it under the build head`,
