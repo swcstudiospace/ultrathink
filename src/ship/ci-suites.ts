@@ -390,10 +390,11 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// come from distinct parts in traversal order (each part used
 			// at most once), matching the split-across-strings semantics.
 			if (s.length < 2) return false;
-			// F-49: oversized artefacts skip the expensive tiling (exact and
-			// decoded checks still run) -- never withheld wholesale.
-			// F-46: oversized artefacts fail closed (presumed leak -> withhold).
-			if (scanTooLarge(parts)) return true;
+			// F-57: oversized artefacts skip the expensive tiling (exact and
+			// decoded checks still run) -- never withheld wholesale merely
+			// for exceeding 1 MiB; a legitimate large artefact is scanned
+			// with the cheaper exact checks like any other.
+			if (scanTooLarge(parts)) return false;
 			const dp = new Array<number>(s.length + 1).fill(Number.POSITIVE_INFINITY);
 			dp[0] = 0;
 			let partIdx = 0;
@@ -529,9 +530,9 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// F-46: scanTooLarge fail-closed BEFORE any length gate, and no
 			// upper length bound: a long credential (PEM/long token) rotated
 			// contiguously or in labelled fragments must still be detected.
-			// F-49: oversized artefacts skip rotation tilings (exact checks still run).
-			// F-46: oversized artefacts fail closed (presumed leak -> withhold).
-			if (scanTooLarge(parts)) return true;
+			// F-57: oversized artefacts skip rotation tilings (exact checks
+			// still run) -- never withheld wholesale for size alone.
+			if (scanTooLarge(parts)) return false;
 			if (s.length < 2) return false;
 			const joinedParts = parts.join("");
 			for (let k = 1; k < s.length; k += 1) {

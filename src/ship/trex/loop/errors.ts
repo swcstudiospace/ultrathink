@@ -79,7 +79,7 @@ const FILE_LINE =
 const ERROR_MARKER = /(?:\b(?:errors?|fail\w*|exception|panic|assert\w*)\b|\w+error\b)/i;
 
 function isZeroCountSummary(line: string): boolean {
-	if (/^not ok\b/i.test(line) || /[✗✕✘✖×]/.test(line)) return false;
+	if (/^not ok\b/i.test(line) || /[✗✕✘✖]/.test(line)) return false;
 	const stripped = line
 		.replace(/\b0\s+(?:fail\w*|error\w*)\b/gi, " ")
 		.replace(/\b(?:fail\w*|error\w*)\s*[:=]?\s*0\b/gi, " ");
@@ -95,11 +95,14 @@ function errorLines(output: string): string[] {
 		.filter(
 			(line) =>
 				line.length > 0 &&
-				// F-61: TAP `not ok` lines and ✗/✕/× harness glyphs are failures
-				// even on exit-0 runs; without them classify() mints a false
-				// NO_ERRORS clean (gate contribution 0) for glyph-only failures.
+				// F-61: TAP `not ok` lines and ✗/✕/✘/✖ harness glyphs are
+				// failures even on exit-0 runs; without them classify() mints
+				// a false NO_ERRORS clean (gate contribution 0) for glyph-only
+				// failures. F-60: × (U+00D7) is the multiplication sign, not
+				// a failure glyph -- "2 × 3" dimensions/counts must not mint
+				// an error, so it is deliberately excluded.
 				!isZeroCountSummary(line) &&
-				(ERROR_MARKER.test(line) || /^not ok\b/i.test(line) || /[✗✕✘✖×]/.test(line)),
+				(ERROR_MARKER.test(line) || /^not ok\b/i.test(line) || /[✗✕✘✖]/.test(line)),
 		);
 }
 

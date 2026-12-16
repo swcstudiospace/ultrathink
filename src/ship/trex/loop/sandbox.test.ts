@@ -240,6 +240,23 @@ describe("trex sandbox env scrub", () => {
 		expect(Object.keys(env).sort()).toEqual(["LANG", "PATH", "TERM"]);
 	});
 
+	test("F-59: short benign allowlisted tokens (TZ/HOSTNAME/3-char config) survive", () => {
+		const { env } = buildSandboxEnv(
+			{
+				TZ: "UTC",
+				HOSTNAME: "ci-runner-01.example",
+				APP_MODE: "abc",
+				APP_ZONE: "Europe/Berlin",
+			},
+			["TZ", "HOSTNAME", "APP_MODE", "APP_ZONE"],
+		);
+		// APP_ZONE is not TZ-named and carries '/', so it stays stripped;
+		// TZ slash forms survive only under TZ itself.
+		expect(Object.keys(env).sort()).toEqual(["APP_MODE", "HOSTNAME", "TZ"]);
+		const tz = buildSandboxEnv({ TZ: "Europe/Berlin" }, ["TZ"]);
+		expect(Object.keys(tz.env)).toEqual(["TZ"]);
+	});
+
 	test("F-45: symbol-bearing bare credentials under innocuous names are stripped at any length", () => {
 		const { env, stripped } = buildSandboxEnv(
 			{

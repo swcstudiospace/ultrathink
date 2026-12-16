@@ -1,19 +1,19 @@
 {
-  "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+  "briefHash": "cda0fd0b793b4ec269d106ab7c0df0c518d5e71df7630dc91cb44f4624ffd1c4",
   "verdict": {
-    "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+    "briefHash": "cda0fd0b793b4ec269d106ab7c0df0c518d5e71df7630dc91cb44f4624ffd1c4",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 526,
-    "headSha": "0f79e01d11f38997a2748ed19224dc1405181980",
+    "pr": 507,
+    "headSha": "465926fcb48f1da5393b1c921a66880b917fd639",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 0,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 0,
+      "minorDeduction": 0.5,
       "caps": [
         "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
       ],
@@ -22,17 +22,39 @@
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "465926fcb48f1da5393b1c921a66880b917fd639",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/fixer.ts"
+        },
+        "title": "Sandbox containment is undermined by the fixer path: buildFixerSessionInput instructs a patch-capable fixer to reproduce via the configured command, but the fixer runs in-process/on-host (TrexFixer se",
+        "body": "Sandbox containment is undermined by the fixer path: buildFixerSessionInput instructs a patch-capable fixer to reproduce via the configured command, but the fixer runs in-process/on-host (TrexFixer seam applied to the shared checkout, audited only after it returns), so PR-controlled code the fixer executes or imports on the host runs with host credentials and filesystem access outside bubblewrap — the sandbox never mediates that execution.\n\nChain: 1) PR introduces failing test whose code, when reproduced, reads host env/files or writes outside cwd. 2) Loop extracts stable error ID only and hands fixer prompt naming the runtime command (bun test). 3) Host fixer reproduces locally to fix error, executing PR code outside bwrap with scrubbed-env/network isolation absent. 4) PR code exfiltrates host secrets or plants files/processes; post-hoc diff audit limits in-tree edits but not read/exfiltration or out-of-tree writes, and kill sweep only covers noticed descendant/cohort pids.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading: fixer.ts prompt delegates reproduction to fixer, loop.ts invokes input.fixer in host process before diff audit; sandbox.ts protections apply only to TrexCommandRunner runs\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 5 files"
+        "detail": "2 parts across 18 files"
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 5 confidence 0.92"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -42,7 +64,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -52,17 +74,17 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,17 +183,17 @@
         }
       ]
     },
-    "synthesisAt": 1797405301664,
-    "signature": "837e77c328c7f2b0fe2a07dccbfb6d4824fa80ac86899587567994a38bb1a373"
+    "synthesisAt": 1797437855236,
+    "signature": "5965f59cb843b769cec855efd41e4c0f47d5847334241c333e82ad4be7fa9da7"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 0,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 0.5,
     "caps": [
       "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
     ],
@@ -181,10 +203,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 5,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -205,18 +227,28 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
-    "incumbentOnly": []
+    "panelOnly": [
+      "src/ship/trex/loop/fixer.ts|security|Sandbox containment is undermined by the fixer path: buildFixerSessionInput instructs a patch-capable fixer to reproduce"
+    ],
+    "incumbentOnly": [
+      "src/ship/ci-suites.ts|correctness|redactArtefact fails closed (withholds the artefact and, via ci-suites, blocks the round) whenever the concatenated arte",
+      "src/ship/muse-ci.ts|security|trexSafeToCollectPatch('post') adopts the first post-fix tree digest as its own baseline and returns true, so writes by ",
+      "src/ship/muse-ci.ts|security|trexSafeToCollectPatch('post') adopts the first post-fix tree digest as the trusted baseline instead of comparing to the",
+      "src/ship/trex/loop/errors.ts|correctness|extractErrors treats any line containing '×' (U+00D7) as a failure, so ordinary output such as dimensions, counts ('2 × ",
+      "src/ship/trex/loop/loop.ts|correctness|Persistent finish-digest state is never reconciled: persistTrexDigestUnavailable does not delete the old finish-digest f",
+      "src/ship/trex/loop/loop.ts|security|Fragmented-secret fixer audit fails open on its 10s deadline: fragLoop breaks with fragmentedSecret=false and tilesAcros",
+      "src/ship/trex/loop/sandbox.ts|correctness|isCredentialEnvValue ends with 'trimmed.length >= 4 || /^[A-Za-z0-9+/=_-]+$/.test(trimmed)', so every remaining allowlis"
+    ]
   },
   "perLens": [
     {
@@ -242,9 +274,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 1,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -256,7 +288,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-526-0f79e01d11f3",
+    "runId": "ci-swcstudiospace/ultrathink-507-465926fcb48f",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

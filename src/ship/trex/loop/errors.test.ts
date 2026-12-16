@@ -51,6 +51,12 @@ describe("trex stable error IDs", () => {
 		expect(extractErrors("error: expected 0 fail to be 1", command)).toHaveLength(1);
 	});
 
+	test("F-60: multiplication sign × in dimensions/counts is not a failure glyph", () => {
+		const command = ["bun", "test"] as const;
+		expect(extractErrors("2 × 3 = 6\n10 × 20 pixels\nsize: 4 × 4", command)).toHaveLength(0);
+		expect(extractErrors("✗ failing test", command)).toHaveLength(1);
+	});
+
 	test("identical lines dedup into one grouped error with an occurrence count", () => {
 		const grouped = extractErrors(
 			"error: same failure (src/a.ts:1)\nerror: same failure (src/a.ts:1)\nnoise line\nerror: other failure (src/b.ts:2)",

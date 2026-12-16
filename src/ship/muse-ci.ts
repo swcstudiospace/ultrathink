@@ -1049,7 +1049,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// from the finish-time baseline and refuse collection, not be committed
 	// as a legitimate change. Unavailable baseline + blocked flag fail closed.
 	let trexPostFixDigest: string | undefined;
-	const trexSafeToCollectPatch = async (phase: "pre" | "post" = "pre"): Promise<boolean> => {
+	const trexSafeToCollectPatch = async (
+		phase: "pre" | "post" = "pre",
+		expectedHeadSha?: string,
+	): Promise<boolean> => {
 		if (ciSuitesBlocked || lastCiSuitesInfo?.blocked === true) return false;
 		try {
 			if (killSurvivingTrexFixerProcesses()) return false;
@@ -1057,17 +1060,21 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			return false;
 		}
 		if (phase === "post") {
-			// F-45: never compare against the stale pre-fix TREX finish baseline (legitimate fixer edits+commit changed content and .git). First post-fix observation becomes the baseline; the pre-push re-check compares against it.
-			if (trexPostFixDigest !== undefined) {
-				try {
-					return (await trexTreeDigest(input.cwd)) === trexPostFixDigest;
-				} catch {
-					return false;
-				}
-			}
+			// F-56: never adopt the first post-fix observation as a trusted
+			// baseline -- a helper writing (or committing) during the long
+			// fixMuseFindings await would become the baseline. The trusted
+			// reference is the fix commit itself: HEAD must still be exactly
+			// the commit fixMuseFindings produced and the tree must be clean
+			// against it before any digest is taken as the pre-push baseline.
 			try {
+				if (!expectedHeadSha) return false;
+				const headNow = run(["git", "rev-parse", "HEAD"], { cwd: input.cwd, timeoutMs });
+				if (headNow.exitCode !== 0 || headNow.stdout.trim() !== expectedHeadSha) return false;
+				const status = run(["git", "status", "--porcelain"], { cwd: input.cwd, timeoutMs });
+				if (status.exitCode !== 0 || status.stdout.trim()) return false;
 				const d = await trexTreeDigest(input.cwd);
 				if (!d) return false;
+				if (trexPostFixDigest !== undefined) return d === trexPostFixDigest;
 				trexPostFixDigest = d;
 				return true;
 			} catch {
@@ -1139,7 +1146,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// F-49: re-check after the long fix await -- a helper spawned
 			// during the fix window may have written after the pre-fix
 			// digest/survivor check; refuse to collect/push its writes.
-			if (!(await trexSafeToCollectPatch("post"))) {
+			if (!(await trexSafeToCollectPatch("post", fixed.headSha))) {
 				ciSuitesBlocked = true;
 				return {
 					ok: false,
@@ -1164,7 +1171,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (
 					headNow.exitCode !== 0 ||
 					headNow.stdout.trim() !== fixed.headSha ||
-					!(await trexSafeToCollectPatch("post"))
+					!(await trexSafeToCollectPatch("post", fixed.headSha))
 				) {
 					ciSuitesBlocked = true;
 					return {

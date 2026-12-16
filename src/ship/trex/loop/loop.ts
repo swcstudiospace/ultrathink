@@ -974,6 +974,11 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 		trexQuarantineGitInfoPath(cwd),
 		trexQuarantineParentPath(cwd),
 		join(trexQuarantineBaseDir(), `.host-secret-${hash}`),
+		// F-58: clear persistent finish-digest state with the quarantine --
+		// a stale digest/unavailable/window record must not outlive a clean settle.
+		trexPersistentPath(cwd, "finish-digest"),
+		trexPersistentPath(cwd, "digest-unavailable"),
+		trexPersistentPath(cwd, "fixer-window"),
 	]) {
 		try {
 			rmSync(p, { force: true });
@@ -1419,7 +1424,16 @@ function readTrexPersistentJson(path: string): Record<string, unknown> | null {
 		return null;
 	}
 }
+/** F-58: deleting the superseded persistent record keeps a later process from reading a stale digest/unavailable/window state as current. */
+function deleteTrexPersistent(cwd: string, kind: string): void {
+	try {
+		rmSync(trexPersistentPath(cwd, kind), { force: true });
+	} catch {
+		/* absent */
+	}
+}
 function persistTrexFinishDigest(cwd: string, digest: string): void {
+	deleteTrexPersistent(cwd, "digest-unavailable");
 	writeTrexPersistentJson(trexPersistentPath(cwd, "finish-digest"), { digest });
 }
 function trexPersistentFinishDigestFor(cwd: string): string | undefined {
@@ -1427,6 +1441,7 @@ function trexPersistentFinishDigestFor(cwd: string): string | undefined {
 	return typeof d === "string" && /^[0-9a-f]{64}$/.test(d) ? d : undefined;
 }
 function persistTrexDigestUnavailable(cwd: string): void {
+	deleteTrexPersistent(cwd, "finish-digest");
 	writeTrexPersistentJson(trexPersistentPath(cwd, "digest-unavailable"), { unavailable: true });
 }
 function trexPersistentDigestUnavailableFor(cwd: string): boolean {

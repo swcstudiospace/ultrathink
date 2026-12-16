@@ -198,12 +198,21 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 		)
 	)
 		return false;
-	// Any remaining non-benign shape is treated as a credential: bare
-	// alphabetic/dashed/dotted words of any length >=4 (benign short
-	// words and numbers already returned above), symbol-bearing tokens
-	// of any length, and base64/hex-like blobs.
+	// F-59: well-known benign config names survive their natural shapes
+	// (TZ zone names carry '/'; HOSTNAME values are host/dotted names).
+	if (name === "TZ" && /^[A-Za-z0-9_+\-/:.]+$/.test(trimmed)) return false;
+	if (
+		(name === "HOSTNAME" || name === "HOST") &&
+		/^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(trimmed)
+	)
+		return false;
+	// Any remaining symbol-bearing token is treated as a credential.
+	// F-59: short/medium plain tokens (TZ=UTC, any <=11-char alnum config)
+	// are benign config under an allowlisted name, not credentials -- only
+	// long bare words/blobs (>=12 chars, e.g. a 12-char pure-alphabetic or
+	// long dashed token) fail closed here.
 	if (/[^A-Za-z0-9_.-]/.test(trimmed)) return true;
-	return trimmed.length >= 4 || /^[A-Za-z0-9+/=_-]+$/.test(trimmed);
+	return trimmed.length >= 12;
 }
 
 export function buildSandboxEnv(
