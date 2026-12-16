@@ -422,26 +422,18 @@ function graphemeSafeSlice(text: string, limit: number): string {
 	// full-text scan terminates past `end`, truncate at its introducer (full-text coords)
 	// instead of slicing a fragment whose partial sequence normalizes differently.
 	let escEnd = end;
-	for (let j = 0; j < escEnd; ) {
-		const c = text.charCodeAt(j);
-		const isIntro =
-			c === 0x1b ||
-			c === 0x9b ||
-			c === 0x9d ||
-			c === 0x90 ||
-			c === 0x98 ||
-			c === 0x9e ||
-			c === 0x9f;
-		if (isIntro) {
-			const seqEnd = escapeSequenceEndAt(text, j, escEnd + 1);
+	ESCAPE_INTRO_RE.lastIndex = 0;
+	{
+		let m: RegExpExecArray | null;
+		while ((m = ESCAPE_INTRO_RE.exec(text)) !== null && m.index < escEnd) {
+			const seqEnd = escapeSequenceEndAt(text, m.index, escEnd + 1);
 			if (seqEnd > escEnd) {
-				escEnd = j;
+				escEnd = m.index;
 				break;
 			}
-			j = Math.max(seqEnd, j + 1);
-			continue;
+			ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
 		}
-		j += 1;
+		ESCAPE_INTRO_RE.lastIndex = 0;
 	}
 	return balanceDirectionalIsolates(text.slice(0, escEnd), limit);
 }
@@ -775,26 +767,19 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// the fragment end and headLen. trimUnterminatedEscape finally guarantees no
 		// partial sequence survives in the retained fragment itself.
 		let headBound = headLen;
-		for (let j = 0; j < headBound; ) {
-			const c = text.charCodeAt(j);
-			const isIntro =
-				c === 0x1b ||
-				c === 0x9b ||
-				c === 0x9d ||
-				c === 0x90 ||
-				c === 0x98 ||
-				c === 0x9e ||
-				c === 0x9f;
-			if (isIntro) {
-				const seqEnd = escapeSequenceEndAt(text, j);
+		// Native search jumps between introducers (F-5) instead of a code-unit scan to headBound.
+		ESCAPE_INTRO_RE.lastIndex = 0;
+		{
+			let m: RegExpExecArray | null;
+			while ((m = ESCAPE_INTRO_RE.exec(text)) !== null && m.index < headBound) {
+				const seqEnd = escapeSequenceEndAt(text, m.index);
 				if (seqEnd > headBound) {
-					headBound = j;
+					headBound = m.index;
 					break;
 				}
-				j = Math.max(seqEnd, j + 1);
-				continue;
+				ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
 			}
-			j += 1;
+			ESCAPE_INTRO_RE.lastIndex = 0;
 		}
 		const head = trimUnterminatedEscape(graphemeSafeSlice(text, headBound));
 		let tailStart = text.length - tailLen;
@@ -819,7 +804,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// window unless its payload runs past it without BEL/ST/abort, in which case
 			// the retained tail fragment is payload-free text the normalize scan re-checks.
 			// Native search jumps between introducers inside the window.
-			const scanWindowStart = Math.max(0, tailStart - 65_536);
+			const scanWindowStart = Math.max(0, tailStart - Math.min(65_536, Math.max(4096, cap * 8)));
 			ESCAPE_INTRO_RE.lastIndex = scanWindowStart;
 			let m: RegExpExecArray | null;
 			while ((m = ESCAPE_INTRO_RE.exec(text)) !== null && m.index < tailStart) {
@@ -893,6 +878,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 		let tail = dropTail ? "" : text.slice(tailStart);
 		if (!dropTail) {
+			// A ZWJ-joined RI is not a pair component (F-3): drop it before counting leading pairs.
+			while (tailStart < text.length && tailStart > 0 && text.charCodeAt(tailStart - 1) === 0x200d) {
+				const cp0 = text.codePointAt(tailStart) ?? 0;
+				if (cp0 < 0x1f1e6 || cp0 > 0x1f1ff) break;
+				tailStart += 2;
+			}
 			let lead = 0;
 			while (tailStart + lead * 2 < text.length) {
 				const cp = text.codePointAt(tailStart + lead * 2) ?? 0;
@@ -974,7 +965,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 		}
 		const finished = normalizeCheckedOutput(cur).text;
-		return finished.length <= cap ? finished : "";
+		if (finished.length <= cap) return finished;
+		// Guaranteed checked closure (F-4): re-scan the grapheme-safe cut; only a fresh
+		// normalize pass that fits cap (or the checked empty string) may be returned.
+		const cut = normalizeCheckedOutput(graphemeSafeSlice(finished, cap)).text;
+		return cut.length <= cap ? cut : "";
 	}
 
 	function finalizeNormalized(text: string, cap: number): string {
@@ -1012,7 +1007,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// normalize/hard-cap loop, which returns only text that just passed a fresh scan.
 		let cur = text;
 		for (let i = 0; i < 3; i += 1) {
-			if (cur.length <= cap) return finalizeChecked(balanceDirectionalIsolates(cur, cap), cap);
+			if (cur.length <= cap) return finalizeChecked(cur, cap);
 			cur = shrinkToolText(cur, cap, flags.normalizeOutput).text;
 		}
 		return finalizeChecked(hardCapFinal(cur, cap), cap);
@@ -1421,7 +1416,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						return emitted;
 					}
 				}
-				spendBudget(joined);
+				if (joinedLength > capNow()) {
+					const emitted = rewrite(joined, true);
+					bookTelescoped(baselineTokens, baselineTokens, emitted.text);
+					return emitted;
+				}
+				spendBudget(bounded ? bounded.text : joined);
 				return undefined;
 			}
 			// Skim applies only to read results. Its slices are file content, so the central gate (not
@@ -1433,9 +1433,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// per-code-point work, so it stays bounded, whereas normalizing first would
 				// preCapRaw-truncate the middle and lose kept lines there. Normalize only the
 				// skimmed result, then shrink to cap so estimates match the emitted text.
-				const skimmedRaw = skimSource(skimSubject, event.input.path);
+				const skimmedRaw = skimSource(skimSubject, event.input.path, headBound);
 				if (skimmedRaw.length < skimSubject.length) {
-					rememberSkim(event.input.path, skimSubject);
+					rememberSkim(event.input.path, skimSubject, headBound);
 					const skimChecked = flags.normalizeOutput
 						? normalizeCheckedBounded(skimmedRaw, capNow())
 						: null;
@@ -1471,9 +1471,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				!sanitized &&
 				!preCapped &&
 				shrunk.saved === 0 &&
-				(!flags.normalizeOutput || text.length <= capNow())
+				text.length <= capNow() &&
+				joinedLength <= capNow()
 			) {
-				spendBudget(joined);
+				spendBudget(text);
 				return undefined;
 			}
 			// Telescoping split (joined -> normalized -> emitted); the compress baseline is the

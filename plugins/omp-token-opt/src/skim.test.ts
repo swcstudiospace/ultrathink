@@ -46,6 +46,13 @@ describe("skimSource", () => {
 		expect(readSkimSpan("src/f8.ts", 1, 400)?.split("\n").length).toBeLessThanOrEqual(200);
 		clearSkimArchive();
 	});
+
+	test("rememberSkim retention collapses to the caller bound (F-7)", () => {
+		clearSkimArchive();
+		rememberSkim("src/cap.ts", "x".repeat(1000), 10);
+		expect((readSkimSpan("src/cap.ts", 1, 1) ?? "").length).toBe(10);
+		clearSkimArchive();
+	});
 });
 
 describe("readSkimSpan matches the split-based reference", () => {

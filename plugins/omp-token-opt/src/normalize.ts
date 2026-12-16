@@ -778,10 +778,10 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			// nextSignificantCp(false) skips only dropped points, so a ZWJ flanked
 			// by an emitted mark (or a dropped escape's neighbours in the output)
 			// is judged by the neighbours the terminal actually renders.
-			const next = nextSignificantCp(text, i + 1);
+			const next = nextSignificantCp(text, i + 1, false);
 			const preserved =
 				!afterZwj &&
-				isEmojiCodePoint(prevSignificantCp) &&
+				isEmojiCodePoint(prevCp) &&
 				next !== null &&
 				isEmojiCodePoint(next.cp);
 			if (!preserved) {
@@ -883,9 +883,9 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 				isSupplementaryVariationSelector(cp) ||
 				hasProperty(MARK_RE, cp) ||
 				hasProperty(SPACE_MARK_RE, cp);
-			// A preserved ZWJ join survives an intervening emitted mark: the following
-			// emoji is still the same grapheme cluster and must count zero cells (F-5).
-			afterZwj = cp === 0x200d || (isMarkOrSelector && afterZwj);
+			// Only a preserved ZWJ itself joins the next point (F-6): an intervening emitted
+			// mark breaks emitted adjacency, so it must not carry the join width forward.
+			afterZwj = cp === 0x200d;
 			if (isVirama(cp)) afterVirama = true;
 			else if (!isMarkOrSelector) afterVirama = false;
 			if (!isMarkOrSelector) {

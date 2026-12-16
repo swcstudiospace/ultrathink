@@ -21,12 +21,16 @@ export function skimArchiveSize(): number {
 }
 
 /** Keep the original body for a path that was actually shortened. Oldest path drops at 8. */
-export function rememberSkim(path: string, original: string): void {
+export function rememberSkim(path: string, original: string, maxBody: number = SKIM_ARCHIVE_MAX_BODY): void {
 	if (typeof path !== "string" || path.length === 0 || typeof original !== "string") return;
-	// Never archive a truncated oversize body (F-7): read_span would re-scan it per call.
-	if (original.length > SKIM_ARCHIVE_MAX_BODY) return;
+	// Retention collapses with the caller's cap-scaled bound (F-7), never above SKIM_ARCHIVE_MAX_BODY.
+	const bound =
+		Number.isSafeInteger(maxBody) && maxBody > 0
+			? Math.min(maxBody, SKIM_ARCHIVE_MAX_BODY)
+			: SKIM_ARCHIVE_MAX_BODY;
+	const body = original.length > bound ? original.slice(0, bound) : original;
 	if (skimArchive.has(path)) skimArchive.delete(path);
-	skimArchive.set(path, original);
+	skimArchive.set(path, body);
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
 		const oldest = skimArchive.keys().next().value;
 		if (oldest === undefined) break;
@@ -71,14 +75,16 @@ function skipBody(text: string): boolean {
 }
 
 /** Return a declaration skim, or the original text. Never throws. */
-export function skimSource(text: string, path: string): string {
+export function skimSource(text: string, path: string, maxScan: number = SKIM_SCAN_MAX): string {
 	try {
 		const body = typeof text === "string" ? text : "";
 		if (typeof path !== "string" || path.length === 0) return body;
 		if (!SOURCE_EXT.test(path) || path.includes(":")) return body;
-		if (body.length <= SKIM_MIN_CHARS || skipBody(body)) return body;
+		const scanCap =
+			Number.isSafeInteger(maxScan) && maxScan > 0 ? Math.min(maxScan, SKIM_SCAN_MAX) : SKIM_SCAN_MAX;
+		if (body.length <= SKIM_MIN_CHARS || skipBody(body.slice(0, scanCap))) return body;
 		const kept: string[] = [];
-		const scanLimit = Math.min(body.length, SKIM_SCAN_MAX);
+		const scanLimit = Math.min(body.length, scanCap);
 		for (let pos = 0; pos <= scanLimit && kept.length < SKIM_MAX_LINES; ) {
 			const nl = body.indexOf("\n", pos);
 			// Bound the slice to the scan prefix (F-3): a line running past scanLimit

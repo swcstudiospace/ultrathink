@@ -30,6 +30,14 @@ describe("shrinkToolText", () => {
 		expect(out.saved).toBe(0);
 	});
 
+	test("repeated identical tail RI orphan cut is judged per call (F-2)", () => {
+		const make = (): string => `${"a".repeat(405)}${"\u{1f1e6}\u{1f1e7}"}${"x".repeat(189)}`;
+		const first = shrinkToolText(make(), 500, true).text;
+		const second = shrinkToolText(make(), 500, true).text;
+		expect(second).toBe(first);
+		expect(second.slice(second.lastIndexOf("\n") + 1).startsWith("x")).toBe(true);
+	});
+
 	describe("cap parameter", () => {
 		const varied = (lines: number): string =>
 			Array.from({ length: lines }, (_, i) => `row ${i} value ${(i * 7919) % 10007}`).join("\n");
