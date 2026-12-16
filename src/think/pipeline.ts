@@ -399,8 +399,8 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	// F-27: plain prioritise imperative ("Prioritize the cache write over the migration step.") is steering with no index/lens/candidate token.
 	/\b(?:prioritize|prioritise)\b[^.;:]*\bthe\b[^.;:]*\bover\b/,
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;:]*\bthe\b/,
-	/\b[a-z]+\s+before\s+[a-z]+\b[^.;:]*\b(?:migration|steps?|rollout|releases?|deploy\w*|launch|cutover)\b|\b[a-z]+\s+before\s+(?:migration|steps?|rollout|releases?|deploy\w*|launch|cutover)\b/,
-	/\b[a-z]+\s+afterwards\b/,
+	/\b[a-z]+\s+before\s+(?:the\s+)?(?:[a-z]+\s+){0,2}?(?:migration|steps?|tasks?|rollout|releases?|deployments?|launch|cutover|changes?|updates?)\b|\b[a-z]+\s+before\s+[a-z]+\b[^.;:]*\bthe\s+(?:[a-z]+\s+){0,2}?(?:migration|steps?|tasks?|rollout|releases?|deployments?|launch|cutover|changes?|updates?)\b/,
+	/\b(?:migration|steps?|tasks?|rollout|releases?|deployments?|launch|cutover|changes?|updates?)\b[^.;:]*\bafterwards\b|\b[a-z]+\s+afterwards\b[^.;:]*\b(?:migration|steps?|tasks?|rollout|releases?|deployments?|launch|cutover|changes?|updates?)\b/,
 	// "<lens> entry should be taken" and kin: candidate noun asserted as the pick.
 	/\b(entry|entrant|contestant|candidate|branch|option|choice)\b[^.;:]{0,40}\b(deserves|should|must|ought|needs)\b[^.;:]{0,20}\b(taken|picked|selected|chosen|used|adopted)\b/,
 	// Verdict assertions, with or without a listed selection verb.
@@ -744,6 +744,8 @@ export function selectorCandidateText(text: string): string {
 				/\bthe\b/.test(normalised)
 			)
 				return false;
+			// F-5/F-33: linear word-count prefilter -- skip the anchored/span regexes below on oversize segments (cheap token/directive rules above already ran), bounding regex CPU on forged near-cap text.
+			if (words.length > 512) return true;
 			// F-25: description-named directives ("Please choose the store.ts
 			// cache write that handles retries...") carry no index/lens token
 			// and the head is not the verb (please/kindly lead). Any selection

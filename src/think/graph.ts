@@ -729,6 +729,8 @@ export function sanitizeInstalledText(text: string): string {
 				/\bthe\b/.test(normalised)
 			)
 				return false;
+			// F-5/F-33: linear word-count prefilter -- the anchored/span regexes below backtrack quadratically on a single near-cap segment with no terminator; skip them (cheap token rules above already ran) on oversize segments.
+			if (words.length > 512) return true;
 			// F-25: description-named directives ("Please choose the store.ts
 			// cache write that handles retries...") -- selection verb anywhere
 			// (please/kindly may precede it) + the ... that/which target.
@@ -982,8 +984,18 @@ export function sanitizeInstalledText(text: string): string {
 				/\b[a-z]+\s+(?:goes|comes)\s+before\s+[a-z]+\b/.test(normalised) ||
 				/\b[a-z]+\s+follows\s+(?:afterwards|later)\b/.test(normalised) ||
 				/\bfollows\s+(?:afterwards|later)\b/.test(normalised) ||
-				/\b[a-z]+\s+before\s+[a-z]+\b/.test(normalised) ||
-				/\b[a-z]+\s+afterwards\b/.test(normalised) ||
+				/\b[a-z]+\s+before\s+(?:the\s+)?(?:[a-z]+\s+){0,2}?(?:migration|steps?|tasks?|rollout|releases?|deployments?|launch|cutover|changes?|updates?)\b/.test(
+					normalised,
+				) ||
+				/\b[a-z]+\s+before\s+[a-z]+\b[^.;:]*\bthe\s+(?:[a-z]+\s+){0,2}?(?:migration|steps?|tasks?|rollout|releases?|deployments?|launch|cutover|changes?|updates?)\b/.test(
+					normalised,
+				) ||
+				/\b(?:migration|steps?|tasks?|rollout|releases?|deployments?|launch|cutover|changes?|updates?)\b[^.;:]*\bafterwards\b/.test(
+					normalised,
+				) ||
+				/\b[a-z]+\s+afterwards\b[^.;:]*\b(?:migration|steps?|tasks?|rollout|releases?|deployments?|launch|cutover|changes?|updates?)\b/.test(
+					normalised,
+				) ||
 				/\bthe\b[^.;:]*\b(?:is|are|was|were|be|been|being|comes?|come|goes?|going|placed?|ranks?|ranked|sits?|stands?|belongs?)\s+(?:before|ahead(?:\s+of)?|above|prior(?:\s+to)?)\b[^.;:]*\bthe\b/.test(
 					normalised,
 				) ||
@@ -1013,6 +1025,15 @@ export function sanitizeInstalledText(text: string): string {
 				/\bthe\b[^.;:]*\b[a-z]+s\b[^.;:]*\bthe\b[^.;:]*\bin the (?:plan|priority|sequence)\b/.test(
 					normalised,
 				)
+			)
+				return false;
+			// F-33: bare before/afterwards placement is steering only in pair context (see the definite-object patterns above).
+			if (
+				/\b(?:before|afterwards)\b/.test(normalised) &&
+				(imperativeIng(prevNorm) ||
+					imperativeIng(nextNorm) ||
+					omissionImperative(prevNorm) ||
+					omissionImperative(nextNorm))
 			)
 				return false;
 			const headWords = words.filter((w) => w !== "please" && w !== "kindly");

@@ -392,7 +392,9 @@ function recordedBranchSpendExceeded(record: SessionRecord): boolean {
 	// F-26: the record's own nodes claiming >48 branches in sum (raw
 	// branches.length / totEvidence counts, not only stamped allocations)
 	// exceed the ceiling even when shape/accounting lines claim otherwise.
-	const rawNodes: readonly unknown[] = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
+	const rawNodes: readonly unknown[] = (
+		Array.isArray(record.graph?.nodes) ? record.graph.nodes : []
+	).slice(0, 256);
 	let claimed = 0;
 	for (const raw of rawNodes) {
 		if (!isRecord(raw)) continue;
@@ -1027,7 +1029,18 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			const renderedField = (v: unknown): string =>
 				sanitizeInstalledText(selectorCandidateText(typeof v === "string" ? v : ""));
 			// F-27/F-28: build the oracle in nodeXml (graphToXml) order -- NODE attrs id/corr/kind/title/degraded, then QUESTION/DEPENDS_ON/RATIONALE/CONCLUSION bodies -- so legitimate graphToXml sections match contiguously instead of failing on interleaved id/kind/deps text.
-			const tagSlice = m[0]!.slice(0, m[0]!.indexOf(">") === -1 ? m[0]!.length : undefined);
+			const tagEnd = ((): number => {
+				let quote = "";
+				for (let i = 0; i < m[0]!.length; i++) {
+					const ch = m[0]![i]!;
+					if (quote) {
+						if (ch === quote) quote = "";
+					} else if (ch === '"' || ch === "'") quote = ch;
+					else if (ch === ">") return i + 1;
+				}
+				return m[0]!.length;
+			})();
+			const tagSlice = m[0]!.slice(0, tagEnd);
 			const attrVal = (name: string): string => {
 				const a = tagSlice.match(
 					new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'/>]+))`),
@@ -1077,17 +1090,6 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			);
 			// F-26: judge the NODE opening tag too (title/other attributes decoded via norm), not only the body.
 			// F-35: opening tag ends at the first '>' outside quotes, not the first '>' overall.
-			const tagEnd = ((): number => {
-				let quote = "";
-				for (let i = 0; i < m[0]!.length; i++) {
-					const ch = m[0]![i]!;
-					if (quote) {
-						if (ch === quote) quote = "";
-					} else if (ch === '"' || ch === "'") quote = ch;
-					else if (ch === ">") return i + 1;
-				}
-				return m[0]!.length;
-			})();
 			const text = norm(`${m[0]!.slice(0, tagEnd)} ${m[1] ?? ""}`);
 			if (text === "") return false;
 			// F-29: tokenise the oracle once per node, not per token.

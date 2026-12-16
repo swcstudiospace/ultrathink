@@ -697,6 +697,16 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 	test("F-29: unlisted over-predicate prioritise sentence drops without an in-the-plan tail", () => {
 		expect(sanitizeInstalledText("The cache rewrite triumphs over the migration step.")).toBe("");
 	});
+	test("F-33: legitimate before/afterwards sentences survive; definite step-object placement still drops; oversize segment is kept without the span gauntlet", () => {
+		expect(sanitizeInstalledText("Run the migration before the cache rewrite.")).toContain(
+			"Run the migration before the cache rewrite",
+		);
+		expect(sanitizeInstalledText("Flush the cache afterwards.")).toContain("Flush the cache afterwards");
+		expect(sanitizeInstalledText("Cache before migration.")).toBe("");
+		expect(sanitizeInstalledText("Migration afterwards.")).toBe("");
+		const long = "word ".repeat(5000).trim();
+		expect(sanitizeInstalledText(long)).toBe(long);
+	});
 	test("F-26: plain beats/outperforms/surpasses/outshines/eclipses/trumps prioritise sentences drop alone and as pair halves", () => {
 		for (const pred of ["beats", "outperforms", "surpasses", "outshines", "eclipses", "trumps"])
 			expect(

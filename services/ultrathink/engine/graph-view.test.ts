@@ -108,6 +108,11 @@ describe("buildGraphView", () => {
 		expect(built.nodes[0]?.steps.join("\n")).not.toContain("third candidate");
 	});
 
+	test("F-33: duplicate unstamped ids flag accountingLaundered", () => {
+		const g: ThoughtGraph = { ...SMALL, nodes: [...SMALL.nodes, SMALL.nodes[0]!] };
+		expect(view(g).accountingLaundered).toBe(true);
+	});
+
 	test("F-28: stamp sums under a mismatching recorded line fall back to the derived line, matching buildPlanView", () => {
 		const g: ThoughtGraph = {
 			...SMALL,

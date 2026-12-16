@@ -1,38 +1,143 @@
 {
-  "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+  "briefHash": "33b15ad54d4b0f13f532dd6391fbbca812822295cb205b9baefc87e7be937c84",
   "verdict": {
-    "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+    "briefHash": "33b15ad54d4b0f13f532dd6391fbbca812822295cb205b9baefc87e7be937c84",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 526,
-    "headSha": "0f79e01d11f38997a2748ed19224dc1405181980",
+    "pr": 534,
+    "headSha": "34780cb29aac88c22a4112478d4a951331471192",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 0,
+      "openMajors": 5,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 0,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 0.5,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 534,
+        "headSha": "34780cb29aac88c22a4112478d4a951331471192",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/think/graph.ts sanitizeInstalledText and src/think/pipeline.ts selectorCandidateText drop sentences matching bare '<word> before <word>', '<word> afterwards', or 'before deployment': legitimate in",
+        "body": "src/think/graph.ts sanitizeInstalledText and src/think/pipeline.ts selectorCandidateText drop sentences matching bare '<word> before <word>', '<word> afterwards', or 'before deployment': legitimate instructions such as 'Run the cache write before deployment.' and 'Retry afterwards if the write fails.' are stripped, and a sole-sentence conclusion emptied this way degrades the node in applyFill/the runThink sweep.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 534,
+        "headSha": "34780cb29aac88c22a4112478d4a951331471192",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "The same sanitisers miss terse noun-phrase prioritisation: 'Cache-first rollout, migration later.' matches no verb/article/-ing/before/afterwards rule in selectorCandidateText, sanitizeInstalledText, ",
+        "body": "The same sanitisers miss terse noun-phrase prioritisation: 'Cache-first rollout, migration later.' matches no verb/article/-ing/before/afterwards rule in selectorCandidateText, sanitizeInstalledText, or PAIR_IMP_ING/PAIR_OMIT, so it installs verbatim into the graphToXml final prompt despite F-27 coverage for 'Cache goes before migration.'",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 534,
+        "headSha": "34780cb29aac88c22a4112478d4a951331471192",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "services/ultrathink/engine/graph-view.ts: 'const read = readAll' makes the later 'if (read.length < readAll.length) view.accountingLaundered = true' dead (always false); duplicate/empty-id records wit",
+        "body": "services/ultrathink/engine/graph-view.ts: 'const read = readAll' makes the later 'if (read.length < readAll.length) view.accountingLaundered = true' dead (always false); duplicate/empty-id records without stamps therefore render duplicate nodes under generated ids with no accountingLaundered flag, unlike PlanView's hasDroppedRawNodes suppression.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 534,
+        "headSha": "34780cb29aac88c22a4112478d4a951331471192",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/host/view.ts xmlNodeTextMismatch: attrVal reads tagSlice cut at indexOf('>') rather than the quote-aware tagEnd used below it, so a genuine NODE title containing '>' (title=\"a > b\") truncates the ",
+        "body": "src/host/view.ts xmlNodeTextMismatch: attrVal reads tagSlice cut at indexOf('>') rather than the quote-aware tagEnd used below it, so a genuine NODE title containing '>' (title=\"a > b\") truncates the attribute, misses the oracle, and falsely suppresses fullPromptXml.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 534,
+        "headSha": "34780cb29aac88c22a4112478d4a951331471192",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "sanitizeInstalledText/selectorCandidateText run dozens of unanchored '\\\\bthe\\\\b[^.;:]*...' regexes per segment; a forged 262144-char segment repeating 'the ' with no terminator rescans to segment end ",
+        "body": "sanitizeInstalledText/selectorCandidateText run dozens of unanchored '\\\\bthe\\\\b[^.;:]*...' regexes per segment; a forged 262144-char segment repeating 'the ' with no terminator rescans to segment end per 'the' occurrence, so the F-28/F-30 length caps do not bound viewer work on persisted records.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 534,
+        "headSha": "34780cb29aac88c22a4112478d4a951331471192",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/host/view.ts"
+        },
+        "title": "The F-31 bigram oracle in buildPlanView does not prove a forged XML sentence came from rendered fields: it only checks that every token and adjacent token-pair occurs somewhere in the joined oracle. A",
+        "body": "The F-31 bigram oracle in buildPlanView does not prove a forged XML sentence came from rendered fields: it only checks that every token and adjacent token-pair occurs somewhere in the joined oracle. An attacker-controlled persisted record can seed each needed bigram in separate benign fields (e.g. 'ship the' in one title/conclusion, 'the cache' in another, 'cache rewrite' and 'rewrite first' in step titles/clarifications/original). A lone imperative such as 'Ship the cache rewrite first.' placed in <SCOPE> or a NODE section is kept by selectorCandidateText/sanitizeInstalledText, is not a PAIR_IMP_ING/PAIR_OMIT match, and therefore passes jointSplitPair and xmlSanitizedDrops, while its bigrams all pass segmentMismatch/the NODE oracle even though no rendered field contains the sentence.\n\nChain: 1) Attacker forges a persisted SessionRecord whose benign rendered fields collectively seed the directive's tokens/bigrams across different titles, conclusions, steps, clarifications or original text. 2) Attacker inserts the directive sentence, split across oracle fields but never present as a sentence in any rendered field, into result.xml outside NODE or in a NODE CONCLUSION. 3) The sentence survives both sanitisers because it is a lone imperative with no omission partner or index/lens reference, so jointSplitPair and xmlSanitizedDrops stay false. 4) xmlOutsideNodeTextMismatch/xmlNodeTextMismatch accept it because their F-31 checks are token-set and bigram-set membership over the concatenated oracle, not contiguous sentence presence. 5) buildPlanView then exposes record.result.xml verbatim as fullPromptXml, presenting the forged steering text as the attested final prompt to downstream readers/agents.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: F-31 replaced substring oracle checks with token/bigram sets in src/host/view.ts (segmentMismatch and NODE sentenceMismatch), while xmlSanitizedDrops only suppresses sentences the sanitisers would drop, leaving lone imperatives dependent solely on that weakened oracle.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 5 files"
+        "detail": "5 parts across 19 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.92"
+        "detail": "score 2 confidence 0.78"
       },
       {
         "stage": "claude",
@@ -42,7 +147,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -52,17 +157,17 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,33 +266,31 @@
         }
       ]
     },
-    "synthesisAt": 1797405301664,
-    "signature": "837e77c328c7f2b0fe2a07dccbfb6d4824fa80ac86899587567994a38bb1a373"
+    "synthesisAt": 1797437389750,
+    "signature": "a4980505d4ac56ba6366c94dc1696edfa7977a11845e949b1271eed4b0cc7d46"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 0,
+    "openMajors": 5,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 0.5,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 2,
+    "openMajors": 1,
+    "openMinors": 5,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -205,18 +308,32 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
-    "incumbentOnly": []
+    "panelOnly": [
+      "src/host/view.ts|security|The F-31 bigram oracle in buildPlanView does not prove a forged XML sentence came from rendered fields: it only checks t",
+      "|correctness|The same sanitisers miss terse noun-phrase prioritisation: 'Cache-first rollout, migration later.' matches no verb/artic",
+      "|correctness|sanitizeInstalledText/selectorCandidateText run dozens of unanchored '\\\\bthe\\\\b[^.;:]*...' regexes per segment; a forged",
+      "|correctness|services/ultrathink/engine/graph-view.ts: 'const read = readAll' makes the later 'if (read.length < readAll.length) view",
+      "|correctness|src/host/view.ts xmlNodeTextMismatch: attrVal reads tagSlice cut at indexOf('>') rather than the quote-aware tagEnd used",
+      "|correctness|src/think/graph.ts sanitizeInstalledText and src/think/pipeline.ts selectorCandidateText drop sentences matching bare '<"
+    ],
+    "incumbentOnly": [
+      "services/ultrathink/engine/graph-view.ts|correctness|const read = readAll makes the later if (read.length < readAll.length) view.accountingLaundered = true unreachable. Unst",
+      "src/host/view.ts|correctness|tagSlice = m[0].slice(0, indexOf('>') === -1 ? length : undefined) returns the whole NODE section when '>' is present (s",
+      "src/host/view.ts|runtime|recordedBranchSpendExceeded iterates record.graph.nodes without the 256-node cap applied in unstampedNodes, measuredProm",
+      "src/host/view.ts|security|Forged persisted record defeats PlanView's fullPromptXml gates by combining three mechanisms: (1) the xmlSanitizedDrops ",
+      "src/think/graph.ts|correctness|sanitizeInstalledText drops any sentence matching the bare placement patterns /\\b[a-z]+\\s+before\\s+[a-z]+\\b/ or /\\b[a-z]",
+      "src/think/graph.ts|runtime|Several anchored sanitiser patterns combine (?:\\s+[a-z]+)* with later article/relative searches and [^.;:]* spans, dupli"
+    ]
   },
   "perLens": [
     {
@@ -228,9 +345,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 5,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -242,9 +359,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 1,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -256,7 +373,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-526-0f79e01d11f3",
+    "runId": "ci-swcstudiospace/ultrathink-534-34780cb29aac",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

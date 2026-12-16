@@ -713,7 +713,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	)
 		view.accountingLaundered = true;
 	// F-28: duplicate/empty raw ids dropped from the rendered set (first-wins, matching PlanView) flag the record laundered even without stamps, so GraphView never attests a clean node set PlanView suppresses.
-	if (read.length < readAll.length) view.accountingLaundered = true;
+	if (unstamped.length < readAll.length) view.accountingLaundered = true;
 	return view;
 }
 
