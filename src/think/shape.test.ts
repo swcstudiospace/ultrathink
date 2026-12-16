@@ -107,11 +107,11 @@ describe("SHAPE §4 branch allocation", () => {
 		}
 		expect(nodes[1]?.allocatedBranches).toBe(7); // the first generate is never trimmed first
 	});
-	test("F-27: kind floors win over the ceiling; an over-ceiling floor sum flags exceeded", () => {
+	test("F-29: the 48 ceiling is hard; kind floors are trimmed below floor to fit", () => {
 		const nodes = Array.from({ length: 10 }, (_, i) => node(`n${i + 1}`, "critique"));
-		expect(allocateBranches(nodes)).toBe(60);
-		for (const n of nodes) expect(n.allocatedBranches).toBeGreaterThanOrEqual(6);
-		expect(buildShapeBlock(graphOf(nodes)).flags.map((f) => f.code)).toContain(
+		expect(allocateBranches(nodes)).toBe(48);
+		for (const n of nodes) expect(n.allocatedBranches).toBeGreaterThanOrEqual(1);
+		expect(buildShapeBlock(graphOf(nodes)).flags.map((f) => f.code)).not.toContain(
 			"branch_budget_exceeded",
 		);
 	});

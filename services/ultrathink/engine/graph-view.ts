@@ -188,7 +188,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// F-26: drop duplicate/empty raw-id nodes first-wins, exactly as buildPlanView, so both views render the same node set (accounting below still reads readAll, whose stamp gate rejects duplicates).
 	const seenRawIdsRender = new Set<string>();
 	const read = readAll.filter((item) => {
-		if (typeof item.id !== "string" || item.id.trim() === "" || seenRawIdsRender.has(item.id))
+		if (typeof item.id !== "string" || item.id === "" || seenRawIdsRender.has(item.id))
 			return false;
 		seenRawIdsRender.add(item.id);
 		return true;
@@ -520,6 +520,8 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				Number(stampedMatch[1]) < Number(derivedMatch[1])))
 	)
 		view.accountingLaundered = true;
+	// F-28: duplicate/empty raw ids dropped from the rendered set (first-wins, matching PlanView) flag the record laundered even without stamps, so GraphView never attests a clean node set PlanView suppresses.
+	if (read.length < readAll.length) view.accountingLaundered = true;
 	return view;
 }
 

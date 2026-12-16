@@ -78,12 +78,11 @@ export function reportedSuccessAttempts(): number | undefined {
 	return successAttemptsStore.getStore()?.attempts;
 }
 /** F-28: report billed attempted calls for a success-path completer that retried internally; inside `runWithAttemptReporting` this is what the settlement snapshot (`reportedAttemptsOf`) and the rejection-handler attach copy. Outside that ALS context (or for a non-positive/non-integer count) it is a no-op. */
-/** F-28: per-call reported attempts are capped at the 48 plan ceiling (BRANCH_BUDGET in think/shape.ts), so one completer report cannot by itself spend past the total bound. */
-const MAX_REPORTED_ATTEMPTS = 48;
+/** F-26: per-call reported attempts are stored uncapped: the billed attempts already happened inside the completer, so capping the report at 48 would attest less spend than was incurred and hide the ceiling breach. Settlement (chargeCalls) likewise charges the full count; the 48 ceiling then blocks every new launch. */
 export function reportSuccessAttempts(attempts: number): void {
 	const store = successAttemptsStore.getStore();
 	if (store !== undefined && Number.isInteger(attempts) && attempts >= 1)
-		store.attempts = Math.min(attempts, MAX_REPORTED_ATTEMPTS);
+		store.attempts = attempts;
 }
 
 /**
