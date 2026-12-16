@@ -455,10 +455,16 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 			let r = view(
 				"state,headRefOid,baseRefName,mergeable,statusCheckRollup,url,author,isCrossRepository,headRepository,mergedAt,mergeCommit",
 			);
-			// Older gh rejects unknown fields: retry with the legacy field set so existing
-			// merge-gate/review callers keep working (fork fields simply stay unproven).
-			if (r.exitCode !== 0)
+			// Older gh rejects unknown fields: retry with the legacy field set only
+			// for that error, so existing merge-gate/review callers keep working
+			// (fork fields simply stay unproven). Any other failure (auth, network,
+			// not-found, rate-limit) returns undefined instead of doubling the call
+			// and masking the real error behind legacy-field results (F-9).
+			if (r.exitCode !== 0) {
+				const unknownField = /unknown.*field|invalid.*field/i.test(`${r.stderr}\n${r.stdout}`);
+				if (!unknownField) return undefined;
 				r = view("state,headRefOid,mergeable,statusCheckRollup,url");
+			}
 			if (r.exitCode !== 0) return undefined;
 			const o = asObj(parseJson(r.stdout));
 			const state = str(o?.state);

@@ -1,7 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /** Read-modify-write of the `ship` section inside a session state file. One locked cycle per call. Never throws. */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+	closeSync,
+	constants,
+	fchmodSync,
+	fstatSync,
+	fsyncSync,
+	lstatSync,
+	openSync,
+	readFileSync,
+	readSync,
+	renameSync,
+	unlinkSync,
+	writeSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { type LockOptions, withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import { HOOK_LOCK } from "../claude/state.ts";
 import { MAX_ATTEMPTS, MAX_SHIP_HISTORY } from "./types.ts";
@@ -11,7 +26,9 @@ function readRecord(statePath: string): Record<string, unknown> | undefined {
 	try {
 		let text: string;
 		if (constants.O_NOFOLLOW === undefined) {
-			text = readFileSync(statePath, "utf8");
+			// Fail closed: without O_NOFOLLOW a plain read follows a swapped-in
+			// symlink and cannot be bound to the opened file (F-5).
+			return undefined;
 		} else {
 			// O_NOFOLLOW so a symlink swapped in after the caller's confinement
 			// check fails the open instead of being followed on read paths.
@@ -71,6 +88,9 @@ interface BoundRecord {
 	record: Record<string, unknown>;
 	dev: number;
 	ino: number;
+	/** Parent dir dev/ino captured with the read; a parent swap after the read no longer passes write confinement (F-6). */
+	dirDev?: number;
+	dirIno?: number;
 }
 
 /** Reads a record bound to its opened fd's dev/ino, so a parent swap between confinement and read cannot substitute a different file. */
@@ -482,17 +502,14 @@ export function bindShip(
 								// drop them so find/history cannot attribute the old head's reviewed
 								// record to the session now bound to the unreviewed new head.
 								history: prior.history.filter((entry) => {
-									if (!(entry?.pr && typeof entry.pr === "object" && entry.pr.number === pr.number))
+									const entryPr = entry?.pr;
+									if (!entryPr || typeof entryPr !== "object" || entryPr.number !== pr.number)
 										return true;
-									// Same number with unproven repo (either side) is dropped, never kept.
-									const entryRepo = prRepo(entry.pr);
-									return !(
-										entryRepo !== undefined &&
-										incomingRepo !== undefined &&
-										entryRepo === incomingRepo
-									) && entryRepo !== undefined && incomingRepo !== undefined
-										? true
-										: false;
+									// Same PR number: drop only when it is this PR in this repo, or
+									// when either repo is unproven (cannot prove it is another repo's PR).
+									const entryRepo = prRepo(entryPr);
+									if (entryRepo === undefined || incomingRepo === undefined) return false;
+									return entryRepo !== incomingRepo;
 								}),
 							}
 						: {}),

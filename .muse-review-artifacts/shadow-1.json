@@ -1,16 +1,16 @@
 {
-  "briefHash": "f4eb8e0d21f78f11bc728276c537738662a959bb3a1556fb944e4e51771aaedb",
+  "briefHash": "ac4a6c4de2441a5a1132a2557503429c80a18ce4fe4f7a074fa13d8b50f026ab",
   "verdict": {
-    "briefHash": "f4eb8e0d21f78f11bc728276c537738662a959bb3a1556fb944e4e51771aaedb",
+    "briefHash": "ac4a6c4de2441a5a1132a2557503429c80a18ce4fe4f7a074fa13d8b50f026ab",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "82c8976591827415c082f09febac1617fc05c2ed",
+    "headSha": "e5e3a92053b7fdcca484afc7a601dff290906b6c",
     "round": 1,
     "score": {
-      "score": 2.5,
+      "score": 0.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 2,
+      "openMajors": 4,
       "openMinors": 1,
       "openNits": 0,
       "minorDeduction": 0.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "82c8976591827415c082f09febac1617fc05c2ed",
+        "headSha": "e5e3a92053b7fdcca484afc7a601dff290906b6c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts trustedSessionsReal derives the trusted sessions root by realpath-ing the candidate pathname on every call, and inSessionsDir/realSessionsDir compare the candidate against that same de",
-        "body": "src/ship/cli.ts trustedSessionsReal derives the trusted sessions root by realpath-ing the candidate pathname on every call, and inSessionsDir/realSessionsDir compare the candidate against that same derivation; stepFind captures its pre-read lstat inode after any pre-call swap and stepBound never binds its read fd to a previously trusted inode. A sessions-dir parent swap spanning a bound/find invocation therefore passes all confinement checks and returns an attacker-chosen PrRef or find matches while the real sessions directory is untouched.",
+        "title": "src/ship/cli.ts sessionsPin/trustedSessionsReal: the trusted-inode pin is an in-memory per-process Map populated on first use from the current pathname, with no persistent anchor. The real CLI invocat",
+        "body": "src/ship/cli.ts sessionsPin/trustedSessionsReal: the trusted-inode pin is an in-memory per-process Map populated on first use from the current pathname, with no persistent anchor. The real CLI invocations are single-shot processes (one bound/find/bind/mark-merged per process), so a whole-call rename swap of the sessions directory to an attacker mirror completed before the process starts is simply pinned as trusted and passes trustedSessionsReal/isPinnedSessionsDir/inSessionsDir/realSessionsDir; only a mid-process swap after a prior command in the same process is caught. The F-5 test masks this by calling bound in the same test process to pin before swapping.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "82c8976591827415c082f09febac1617fc05c2ed",
+        "headSha": "e5e3a92053b7fdcca484afc7a601dff290906b6c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/state.ts bindShip/markShipMerged via writeRecordConfined: the bound inode is captured by readRecordBound after the entry confine check and the CLI snapshot inode is never pinned or passed in,",
-        "body": "src/ship/state.ts bindShip/markShipMerged via writeRecordConfined: the bound inode is captured by readRecordBound after the entry confine check and the CLI snapshot inode is never pinned or passed in, so a parent swap before the locked read to a mirrored record (which satisfies the expectedPriorPr/expectedPr/expectedOrigins snapshot rechecks) binds to the fake inode and writes the fake file while the CLI reports bound/merged; the final confine/lstat revalidation is also pathname check-then-write, leaving a swap window before writeRecord.",
+        "title": "src/ship/cli.ts stepBound and the snapshot reads in stepBind/stepMarkMerged: readRecordNoFollow discards the dev/ino returned by readRecordNoFollowBound, and stepBound lstats only to check existence w",
+        "body": "src/ship/cli.ts stepBound and the snapshot reads in stepBind/stepMarkMerged: readRecordNoFollow discards the dev/ino returned by readRecordNoFollowBound, and stepBound lstats only to check existence without comparing inode before/after the read (unlike stepFind, which does compare). Replacing s.json inside the pinned sessions directory between the confinement check and the read therefore returns an attacker-chosen PrRef from stepBound, and CLI snapshots are never tied to the inode that was verified.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,16 +59,50 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "82c8976591827415c082f09febac1617fc05c2ed",
+        "headSha": "e5e3a92053b7fdcca484afc7a601dff290906b6c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/state.ts bindShip/markShipMerged via readRecordBound/writeRecordConfined: the CLI snapshot inode is never passed in, so the locked writer binds to whatever inode is at the pathname at lock ti",
+        "body": "src/ship/state.ts bindShip/markShipMerged via readRecordBound/writeRecordConfined: the CLI snapshot inode is never passed in, so the locked writer binds to whatever inode is at the pathname at lock time; a file-level swap inside the sessions dir to a copy satisfying expectedPriorPr/expectedPr/expectedOrigins passes all locked rechecks and is written as bound/merged, after which the attacker can restore the original inode leaving the real record unchanged. writeRecordConfined also does confine+lstat and then a separate pathname writeRecord with no revalidation after, leaving a swap window immediately before the write.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "e5e3a92053b7fdcca484afc7a601dff290906b6c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts sessionsPin deleted-dir detection relies on readlinkSync(/proc/self/fd/<fd>) ending in (deleted), which does not exist on macOS (the platform the OS_LINKS exemptions target): after a l",
+        "body": "src/ship/cli.ts sessionsPin deleted-dir detection relies on readlinkSync(/proc/self/fd/<fd>) ending in (deleted), which does not exist on macOS (the platform the OS_LINKS exemptions target): after a legitimate delete/recreate of the sessions dir in the same process, deleted stays false and sessionsPin returns undefined forever, failing every subsequent bind/bound/find/mark-merged in that process.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "e5e3a92053b7fdcca484afc7a601dff290906b6c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/state.ts"
+          "path": "src/ship/cli.ts"
         },
-        "title": "Parent-swap forgery becomes a permanent, GitHub-attested merged binding: the locked writers revalidate confinement via trustedSessionsReal(), which realpaths join(defaultStateDir(),'sessions') at call",
-        "body": "Parent-swap forgery becomes a permanent, GitHub-attested merged binding: the locked writers revalidate confinement via trustedSessionsReal(), which realpaths join(defaultStateDir(),'sessions') at call time, so a whole-call rename swap of the sessions directory makes the attacker mirror its own trusted root and every inSessionsDir/confine/inode check pass against itself; O_NOFOLLOW and writeRecordConfined only bind the final component to the swapped file's inode, never to a trusted sessions-dir inode captured before the swap. Combined with stepMarkMerged's GitHub verification (state/author/head/url all satisfiable by a genuinely merged victim-authored PR named in the mirror) and markShipMerged's already-merged idempotence plus bindShip's unchanged archival of a finished ship into history, a forged mergedAt/merge attempt written into the mirror is later reported as the session's merged provenance and, on the next verified bind, archived into history where find reports it as the PR's history match — restoring the real sessions dir afterwards leaves no trace in the trusted file that the acted-upon provenance was forged, while the bind/merge decisions taken in step 4 (e.g. treating the forged-PR session as the origin for the next bind's expectedOrigins/expectedPriorPr snapshots) stand.\n\nChain: 1) Attacker with write access to the state-dir parent (rename rights, the same prerequisite as the read-side swap) prepares a mirror sessions dir containing s.json copied from the victim record but with ship.pr naming a genuinely MERGED, victim-authored PR in the victim origin repo and phase=pr-open, workRepos intact. 2) Attacker swaps the mirror in for the whole mark-merged invocation: trustedSessionsReal() realpaths into the mirror, so inSessionsDir, hasSymlinkComponent (rename is not a symlink), the rawAbs realpath containment check, and writeRecordConfined's pre-write confine+lstat all pass against the mirror; its inode matches the mirror file readRecordBound opened. 3) stepMarkMerged's GitHub checks pass for the mirror's PR (MERGED, author == authenticated user and == recorded author, head/url/repo match, originRepo from the copied workRepos proves the repo), and caller-omitted --merged-at/--merge-sha are filled from GitHub, so the stamp looks verified. 4) markShipMerged under the mirror's lock writes phase=merged with the mergedAt/attempt (or returns already-merged with a forged recorded mergedAt if the mirror pre-seeds a passed merge attempt, no write needed). 5) Victim continues the pipeline on the strength of the ok/mergedAt JSON (cleanup, next bind), and the next verified bind archives the finished mirror ship unchanged into history. 6) Attacker restores the real sessions dir: stepBound/stepFind on the real file show no tampering, yet decisions and the archived history entry derived during the swap persist as permanent forged provenance for that PR/session attribution.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection contrasting writeRecordConfined/readRecordBound in src/ship/state.ts (confine re-run at write time but implemented as inSessionsDir in src/ship/cli.ts, which derives trust from trustedSessionsReal() realpathing the candidate pathname itself) with stepFind's per-file dev/ino revalidation, which likewise re-derives the trusted root from the same swapped pathname; no deterministic finding this round, capped at minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "sessionsPin() in src/ship/cli.ts only pins the sessions directory on first successful resolution in the process and re-pins after the pinned inode is deleted, so a mirror sessions directory swapped in",
+        "body": "sessionsPin() in src/ship/cli.ts only pins the sessions directory on first successful resolution in the process and re-pins after the pinned inode is deleted, so a mirror sessions directory swapped in before victim's first ship CLI invocation (a fresh process per command) becomes the trusted root. trustedSessionsReal/isPinnedSessionsDir/inSessionsDir then validate against the mirror itself, and stepMarkMerged's GitHub verification plus markShipMerged/writeRecordConfined operate entirely on the mirror file, laundering a forged merged binding into a GitHub-attested result that bindShip archives into history and find/bound later report as provenance.\n\nChain: 1) Attacker with rename/write access to the state-dir parent, before the victim's first ship invocation in a fresh CLI process (pin cache empty; or after deleting the pinned dir, which sessionsPin treats as legitimately recreatable and re-pins), renames the real sessions dir aside and installs a mirror sessions dir containing s.json copied from the victim record but with ship.pr naming a genuinely MERGED, victim-authored PR in the copied workRepos origin and phase=pr-open (or pre-seeded phase=merged with a passed merge attempt). 2) Victim runs mark-merged: sessionsPin() lstats the lexical sessions path and pins the mirror's dev/ino as trusted; hasSymlinkComponent passes (rename is not a symlink), inSessionsDir/isPinnedSessionsDir pass against the mirror, and readRecordBound binds to the mirror file's inode. 3) stepMarkMerged's GitHub checks pass for the mirror's PR (MERGED, author == authenticated user == recorded author, head/url/repo/fork match, originRepo proved by copied workRepos) and omitted --merged-at/--merge-sha are filled from GitHub; markShipMerged under the mirror's lock stamps phase=merged with GitHub-derived mergedAt/attempt, or corrective-repairs a forged mergedAt/merge detail on the already-merged mirror, returning ok/mergedAt. 4) The swap persists across the next bind invocation (again pinning the mirror in its fresh process): bindShip archives the finished forged ship unchanged into the mirror's history, and the orchestrator acts on the ok output (cleanup, treating the forged-PR session as origin for the next bind's expectedOrigins/expectedPriorPr snapshots). 5) Attacker leaves the mirror in place as the sessions dir (or restores the original after the external decisions are taken): subsequent bound/find operations pin whichever directory is present and report the forged current/history provenance permanently, while the restored real file shows no trace that the acted-upon provenance came from the mirror.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of sessionsPin() first-resolution pinning and deleted-dir re-pin in src/ship/cli.ts contrasting with stepMarkMerged/markShipMerged/writeRecordConfined in src/ship/state.ts; no deterministic finding this round, capped at minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -86,7 +120,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.72"
+        "detail": "score 2 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -215,14 +249,14 @@
         }
       ]
     },
-    "synthesisAt": 1797439667892,
-    "signature": "90708a9df9d2dc4a350d0c978d998232523e752605faa2cda142f3b186b184ed"
+    "synthesisAt": 1797440048589,
+    "signature": "25023b83ffe07cbbb26ab25fffdc0deaf70d743e1f3ad64e4275963b845d9324"
   },
   "panelScore": {
-    "score": 2.5,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 4,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -233,13 +267,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 2,
+    "openMajors": 5,
+    "openMinors": 6,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -268,16 +302,24 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/state.ts|security|Parent-swap forgery becomes a permanent, GitHub-attested merged binding: the locked writers revalidate confinement via t",
-      "|correctness|src/ship/cli.ts trustedSessionsReal derives the trusted sessions root by realpath-ing the candidate pathname on every ca",
-      "|correctness|src/ship/state.ts bindShip/markShipMerged via writeRecordConfined: the bound inode is captured by readRecordBound after "
+      "src/ship/cli.ts|security|sessionsPin() in src/ship/cli.ts only pins the sessions directory on first successful resolution in the process and re-p",
+      "|correctness|src/ship/cli.ts sessionsPin deleted-dir detection relies on readlinkSync(/proc/self/fd/<fd>) ending in (deleted), which ",
+      "|correctness|src/ship/cli.ts sessionsPin/trustedSessionsReal: the trusted-inode pin is an in-memory per-process Map populated on firs",
+      "|correctness|src/ship/cli.ts stepBound and the snapshot reads in stepBind/stepMarkMerged: readRecordNoFollow discards the dev/ino ret",
+      "|correctness|src/ship/state.ts bindShip/markShipMerged via readRecordBound/writeRecordConfined: the CLI snapshot inode is never passe"
     ],
     "incumbentOnly": [
-      "src/ship/cli.ts|correctness|stepMarkMerged and stepBind call bindShip/markShipMerged without passing ctx.deps.now(), so the locked writers fall back",
-      "src/ship/cli.ts|security|Whole-call sessions-directory swap defeats both read and write confinement because trust is re-derived from the candidat",
-      "src/ship/cli.ts|security|trustedSessionsReal() derives the trusted root by realpath-ing <stateDir>/sessions itself at call time, and inSessionsDi",
-      "src/ship/state.ts|security|GitHub re-verification in stepMarkMerged never revalidates the already-recorded merge provenance: it compares only calle",
-      "src/ship/state.ts|security|stepMarkMerged now verifies caller --merged-at/--merge-sha against GitHub and always requires authenticated author, but "
+      "src/ship/cli.ts|correctness|hasSymlinkComponent() exempts only /var,/tmp,/etc -> /private/* but walks every component from root; on systems where HO",
+      "src/ship/cli.ts|correctness|readRecordNoFollowBound() fallback when O_NOFOLLOW is undefined does readFileSync(path) before lstatSync(path) and retur",
+      "src/ship/cli.ts|security|The new sessionsPin mitigation in src/ship/cli.ts is bypassable in two ways that restore the parent-swap forgery it was ",
+      "src/ship/cli.ts|security|The read-side commands chain the same swap into orchestration poisoning without needing any write at all. stepBound vali",
+      "src/ship/cli.ts|security|sessionsPin() pins whatever inode is at <stateDir>/sessions on first use in a process (sessionsPins map is in-memory onl",
+      "src/ship/cli.ts|security|stepMarkMerged calls authenticatedGhUser(github) then github.prStatus() - two separate gh invocations with no snapshot c",
+      "src/ship/cli.ts|test-quality|readRecordNoFollowBound double-reads the file (buf + verify) and checks mtime/ctime unchanged, but a same-size in-place ",
+      "src/ship/github.ts|correctness|prStatus fallback in github.ts: if the extended-fields gh call fails for any reason other than unknown fields (auth, net",
+      "src/ship/state.ts|correctness|bindShip head-change history filter is convoluted and incorrect: `return !(entryRepo!==undefined && incomingRepo!==undef",
+      "src/ship/state.ts|correctness|isValidRepo() rejects repo names containing '..' anywhere and owner==single char etc., but allows name='.'+'...' variant",
+      "src/ship/state.ts|security|writeRecordConfined() revalidates confine+lstat then calls writeRecord() which writes via writeFileAtomic (tmp+rename by"
     ]
   },
   "perLens": [
@@ -290,7 +332,7 @@
     },
     {
       "lens": "ember",
-      "raised": 2,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -318,7 +360,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-82c897659182",
+    "runId": "ci-swcstudiospace/ultrathink-515-e5e3a92053b7",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
