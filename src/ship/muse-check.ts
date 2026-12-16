@@ -85,9 +85,10 @@ export function isCheckAuthFailure(text: string): boolean {
 	// F-12 (round 2): only gh's FIRST output unit counts. A structured
 	// shape on line 2+ may be an echoed/PR-controlled body (e.g. a file
 	// listing or validation error quoting `{"message":"Bad credentials"}`)
-	// and must never force a token remint/replay. The first unit is the
-	// first non-empty line, or the whole text when it is one JSON object
-	// (pretty-printed multi-line body starting on that line).
+	// and must never force a token remint/replay. F-13: the first unit is
+	// ONLY the first non-empty line; a whole-text multi-line JSON parse
+	// would let an echoed multi-line object drive a remint, so a
+	// pretty-printed body whose `{` sits alone on line 1 never counts.
 	const lines = text.split("\n");
 	const firstIdx = lines.findIndex((l) => l.trim().length > 0);
 	if (firstIdx < 0) return false;
@@ -95,7 +96,7 @@ export function isCheckAuthFailure(text: string): boolean {
 	if (/^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i.test(first)) return true;
 	if (/^"message"\s*:\s*"Bad credentials"\s*,?$/.test(first)) return true;
 	if (first.startsWith("{")) {
-		for (const candidate of [text.trim(), first]) {
+		for (const candidate of [first]) {
 			try {
 				const parsed: unknown = JSON.parse(candidate);
 				if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {

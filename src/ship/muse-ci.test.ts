@@ -33,7 +33,11 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 			"@@ -1,2 +1,7 @@\n+pad1\n+pad2\n+pad3\n+pad4\n+pad5\n ctx\n" +
 			"@@ -10,3 +15,4 @@\n ctx10\n ctx11\n+if (!inBounds(i)) return;\n const x = arr[i];\n";
 		const ranges = touchedRangesFromPatch(patch);
-		expect(ranges).toContainEqual({ lineStart: 11, lineEnd: 12, side: "LEFT" });
+		// F-9/F-10: 1-wide insertion anchor at the old line the insertion
+		// precedes (12); it must never span/clear the preceding line (11).
+		expect(ranges).toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT" });
+		expect(ranges).not.toContainEqual({ lineStart: 11, lineEnd: 11, side: "LEFT" });
+		expect(ranges).not.toContainEqual({ lineStart: 11, lineEnd: 12, side: "LEFT" });
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(
 			ledger,

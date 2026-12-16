@@ -235,7 +235,10 @@ describe("isCheckAuthFailure", () => {
 		["gh: Validation Failed\nBad credentials (HTTP 401)", false],
 		["a\nb\nc\nd\ne\nBad credentials (HTTP 401)", false],
 		['gh: Validation Failed\n{"message":"Bad credentials","status":"401"}', false],
-		['{\n  "message": "Bad credentials",\n  "status": "401"\n}', true],
+		// F-13: first-line-only - a pretty multi-line object whose `{` is
+		// alone on line 1 never counts, even when the whole text parses.
+		['{\n  "message": "Bad credentials",\n  "status": "401"\n}', false],
+		['{\n"message":"Bad credentials"\n} extra-log-line', false],
 		["generic prefix\ngh: Bad credentials (HTTP 401)", false],
 		[`${"x".repeat(250)} Bad credentials (HTTP 401)`, false],
 		["Bad credentials (HTTP 401)", false],

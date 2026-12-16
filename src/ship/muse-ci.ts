@@ -23,6 +23,7 @@ import { postFindingLineComments } from "./finding-comments.ts";
 import {
 	computeDriverScore,
 	createLedger,
+	findingEvidenceEligible,
 	findingMatchKey,
 	INCUMBENT_PROVENANCE,
 	normaliseKind,
@@ -256,8 +257,16 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 		}
 		if (ch === '"') inString = true;
 		else if (ch === "{") {
-			if (depth === 0) start = i;
-			depth++;
+			// F-11/F-12: only a brace at the start of a line (modulo
+			// whitespace) can begin a top-level `gh --jq` object; a
+			// mid-line brace inside echoed/forged text never opens one.
+			if (depth === 0) {
+				const lineStartIdx = stdout.lastIndexOf("\n", i - 1) + 1;
+				if (stdout.slice(lineStartIdx, i).trim().length === 0) {
+					start = i;
+					depth++;
+				}
+			} else depth++;
 		} else if (ch === "}" && depth > 0) {
 			depth--;
 			if (depth === 0 && start >= 0) {
@@ -295,8 +304,10 @@ function parseLocalDiffNames(stdout: string): string[] {
  * bounds check before the flagged line) emits no '-' range, so it could
  * never overlap a raised-head finding. Each '+' line therefore ALSO
  * emits a LEFT range anchored in raised-head (old-side) coordinates at
- * its insertion point: old lines [oldLine-1, oldLine] clamped to >= 1,
- * where oldLine is the old line the insertion precedes. That anchor is
+ * its insertion point: the single old line [oldLine, oldLine] the
+ * insertion precedes (1-wide, never the preceding line oldLine-1, so a
+ * pure insertion cannot clear a finding on the unrelated line above it).
+ * That anchor is
  * comparable to the finding's stale line however far insertions or
  * deletions above it shifted current-head coordinates. Insertions in
  * an added-file hunk (oldLine 0, no old side) emit no anchor.
@@ -323,7 +334,7 @@ export function touchedRangesFromPatch(patch: string): {
 			if (newLine >= 1) out.push({ lineStart: newLine, lineEnd: newLine, side: "RIGHT" });
 			// F-9: raised-head anchor for this insertion (see doc above).
 			if (oldLine >= 1)
-				out.push({ lineStart: Math.max(1, oldLine - 1), lineEnd: oldLine, side: "LEFT" });
+				out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT" });
 			newLine++;
 		} else if (line.startsWith("-")) {
 			if (oldLine >= 1) out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT" });
@@ -580,10 +591,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// BEFORE any plausible real lapse. A bot with no remint seam keeps
 	// unknown expiry (nothing could heal it anyway).
 	const ESTIMATED_TOKEN_TTL_MS = 3_300_000;
-	if (botExpiresAt === undefined && input.bot?.remint) {
-		botExpiresAt = now() + ESTIMATED_TOKEN_TTL_MS;
-		botExpiryEstimated = true;
-	}
+	// F-14: no synthetic expiry for a pre-existing token of unknown mint
+	// time - guessing now+55min could treat an already-lapsed legacy
+	// token as valid for another 55 minutes and delay fail-closed.
+	// ensureFreshBotToken instead refreshes an unknown-expiry mintable
+	// token on first use, after which the estimate dates from that
+	// actual mint.
+	let unknownExpiryRefreshTried = false;
 	// Re-mints the Bot's installation token after a credential rejection (or
 	// just before its known expiry) and points every later gh/git child of
 	// this run at the fresh one. No Bot identity, or no mint seam -> no-op.
@@ -624,10 +638,19 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const ensureFreshBotToken = async (): Promise<boolean> => {
 		if (!input.bot) return true;
 		if (botExpiresAt === undefined) {
-			// Only a non-mintable legacy token reaches here (mintable
-			// bots got a synthetic ~1h expiry above, F-14): no seam
-			// could refresh it, so proceed and let the auth-failure
+			// F-14: unknown mint time (no synthetic expiry invented at
+			// run start). Refresh a mintable token once on first use so
+			// publications never ride a possibly-lapsed legacy token;
+			// if that remint fails, proceed best-effort (expiry is
+			// unproven, not known-lapsed) and let the auth-failure
 			// retry paths surface a genuine rejection.
+			if (input.bot.remint && !unknownExpiryRefreshTried) {
+				unknownExpiryRefreshTried = true;
+				if (await refreshBotToken()) return true;
+				console.error(
+					"muse-ci: credential of unknown expiry could not be refreshed on first use; attempting publication with the current credential (auth-failure retries still apply)",
+				);
+			}
 			return true;
 		}
 		if (now() >= botExpiresAt - 60_000) {
@@ -930,7 +953,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// actually landed. A known-fresh non-auth failure is not
 				// retried unchanged (it would mask a persistent error);
 				// its original stderr classification above stands.
-				const nearExpiry = botExpiresAt !== undefined && now() >= botExpiresAt - 60_000;
+				const nearExpiry =
+					botExpiresAt === undefined
+						? input.bot?.remint !== undefined
+						: now() >= botExpiresAt - 60_000;
 				// F-13: only on positive auth evidence or a known near-expiry,
 				// and never when run() threw (listing undefined) - a
 				// deterministic local throw would just throw again.
@@ -1028,9 +1054,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 								if (typeof o !== "object" || o === null) continue;
 								const rec = o as { filename?: unknown; patch?: unknown };
 								if (typeof rec.filename !== "string" || typeof rec.patch !== "string") continue;
+								// F-11: patch objects never extend the touched-path
+								// set (that comes only from the filename listing);
+								// a forged patch-scan object cannot forge a path.
+								if (!touched.has(rec.filename)) continue;
 								const r = touchedRangesFromPatch(rec.patch);
 								if (r.length > 0) (ranges[rec.filename] ??= []).push(...r);
-								touched.add(rec.filename);
 							}
 							touchedRangesByHead[oldHead] = ranges;
 						} else {
@@ -1158,11 +1187,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const candidates = ledger.findings.filter((f) => {
 			if (f.disposition.status !== "open" || f.roundRaised !== 1) return false;
 			if (f.headSha === fold.headSha) return false;
-			// Unlocated findings have no file evidence and fail closed under
-			// the gate (the driver always supplies an evidence channel).
-			const path = f.location?.path;
-			if (path === undefined || path.trim().length === 0) return false;
-			return (fold.touchedPathsByHead[f.headSha] ?? []).includes(path);
+			// F-8: reuse reconcileRound's ranges-aware eligibility, not a
+			// path-only subset: a present-but-empty/negatively-overlapping
+			// per-head ranges entry fails closed here too (no useless
+			// re-fold), and trimmed ledger paths match exact filenames.
+			return findingEvidenceEligible(f, fold.touchedPathsByHead, fold.touchedRangesByHead);
 		});
 		if (candidates.length === 0) return false;
 		// A raw matching a waived/false-positive record would re-create it
@@ -1367,8 +1396,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// the await must not arm auto-merge on an unreviewed head when the
 			// verdict/gate describe finalHead.
 			const headUnchanged = () => {
-				const cur = github.prStatus(input.prNumber);
-				return cur !== undefined && cur.headSha === finalHead;
+				// F-16: prStatus may transiently return undefined during
+				// propagation; retry briefly before treating it as moved
+				// (still fail-closed if it never resolves).
+				for (let attempt = 0; attempt < 3; attempt++) {
+					const cur = github.prStatus(input.prNumber);
+					if (cur !== undefined) return cur.headSha === finalHead;
+				}
+				return false;
 			};
 			if (!headUnchanged())
 				return {
@@ -1402,8 +1437,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// the auto-merge request's commit and it is not the reviewed
 			// head, a seam ignored the pin: disable and hold. An
 			// unparseable/absent report falls through to the re-read below.
+			let view: ReturnType<Run> | undefined;
 			try {
-				const view = run(
+				view = run(
 					[
 						"gh",
 						"pr",
@@ -1414,7 +1450,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					],
 					{ cwd: input.cwd, timeoutMs },
 				);
-				if (view.exitCode === 0) {
+				if (view.exitCode !== 0) throw new Error("gh pr view failed after arm");
+				{
 					const parsed = JSON.parse(view.stdout) as {
 						autoMergeRequest?: { commitOid?: unknown; commit?: { oid?: unknown } } | null;
 						headRefOid?: unknown;
@@ -1448,7 +1485,23 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					}
 				}
 			} catch {
-				// Fall through to the head re-read check.
+				// F-16: an unverifiable post-arm view (failed view call or
+				// unparseable non-empty output) fails closed - disable and
+				// hold - instead of falling through to a racy head re-read
+				// that could still report armed. Empty stdout with a zero
+				// exit is a stub-only shape (real gh always emits JSON):
+				// fall through to the head re-read for those fixtures.
+				if (view && (view.exitCode !== 0 || view.stdout.trim().length > 0)) {
+					const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
+					return {
+						status: disabled ? "blocked" : "failed",
+						headSha: finalHead,
+						rounds,
+						reason: disabled
+							? "review passed; merge held: auto-merge arm could not be verified after arming; auto-merge disable attempted, not armed on the unreviewed head"
+							: "review passed; merge held: auto-merge arm could not be verified after arming; UNSAFE: auto-merge disable FAILED after retries - auto-merge may still be armed on the unreviewed head, manual intervention required",
+					};
+				}
 			}
 			// F-10: the pre-arm check above and the arm call are not atomic -
 			// a push between them is pinned server-side only when the arm
@@ -1555,6 +1608,23 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 
 	const finish = async (latest: ReviewResult): Promise<MuseCiOutcome> => {
 		const outcome = await finishOutcome(latest);
+		// F-15: never return "armed" when the verdict comment could not be
+		// posted for a lost credential - disable the arm and downgrade to a
+		// safe hold (failed if the disable itself fails), so the next run
+		// does not seed its ledger latch from a stale prior verdict while
+		// auto-merge sits armed with no living comment.
+		const holdArmedOutcome = async (o: MuseCiOutcome, note: string): Promise<MuseCiOutcome> => {
+			if (o.status !== "armed") return o;
+			const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
+			return {
+				status: disabled ? "blocked" : "failed",
+				headSha: o.headSha,
+				rounds,
+				reason: disabled
+					? `review passed; merge held: ${note}; auto-merge disabled before verdict publication`
+					: `review passed; merge held: ${note}; UNSAFE: auto-merge disable FAILED after retries - auto-merge may still be armed on the unreviewed head, manual intervention required`,
+			};
+		};
 		// The one living verdict comment (owner request, 2026-12-08): posted on
 		// every completed review, updated in place on later rounds. Best effort
 		// only - the check run inside finishOutcome is the gating artifact, so
@@ -1571,7 +1641,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					"muse-ci: posting credential rejected or expired and could not be refreshed [verdict-post-auth-lost]; skipping line comments and verdict comment",
 				);
 				await ciSuites.close();
-				return outcome;
+				return holdArmedOutcome(
+					outcome,
+					"verdict comment could not be posted (credential lost) after arming",
+				);
 			}
 			const lineResult = postLines({
 				run,
@@ -1597,7 +1670,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					"muse-ci: posting credential rejected or expired and could not be refreshed [verdict-post-auth-lost]; skipping verdict comment",
 				);
 				await ciSuites.close();
-				return outcome;
+				return holdArmedOutcome(
+					outcome,
+					"verdict comment could not be posted (credential lost) after arming",
+				);
 			}
 			const verdict = postVerdict({
 				run,
@@ -1783,7 +1859,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			if (push.exitCode !== 0) {
 				return {
 					ok: false,
-					error: short(`git push of fix round ${round} failed: ${push.stderr || push.stdout}`),
+					// F-17: a retry push that still auth-fails keeps the
+					// auth-lost signal instead of a generic push failure.
+					error:
+						short(`git push of fix round ${round} failed: ${push.stderr || push.stdout}`) +
+						(isGitAuthFailure(push.stderr)
+							? " [git-push-auth-lost: credential rejected on retry after refresh]"
+							: ""),
 				};
 			}
 			head = fixed.headSha;

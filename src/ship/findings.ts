@@ -356,6 +356,46 @@ export interface ReconcileResult {
  * findings are exempt from the auto-transition either way: a dispute is a
  * human stance, and disappearance alone does not settle it.
  */
+/**
+ * Ranges-aware eligibility shared by reconcileRound's later-round rule and
+ * the driver's verification-fold candidate filter (F-8): when a per-head
+ * ranges entry is present (even empty) the flagged lines must overlap a
+ * LEFT/untagged range; when absent, touched-path evidence alone decides.
+ * Ledger paths are matched trimmed as well as exactly, so surrounding
+ * whitespace in a seeded ledger path cannot silently miss exact
+ * JSON-parsed filenames.
+ */
+export function findingEvidenceEligible(
+	finding: Finding,
+	touchedPathsByHead: Readonly<Record<string, readonly string[]>>,
+	touchedRangesByHead: Readonly<Record<string, Readonly<Record<string, readonly TouchedRange[]>>>>,
+): boolean {
+	const rawPath = finding.location?.path;
+	if (typeof rawPath !== "string" || !finding.headSha) return false;
+	const path = rawPath.trim();
+	if (path.length === 0) return false;
+	const rangesForHead = touchedRangesByHead[finding.headSha];
+	if (rangesForHead !== undefined) {
+		if (finding.location?.side === "LEFT") return false;
+		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
+		const fEnd = finding.location?.lineEnd ?? finding.location?.lineStart;
+		if (fStart === undefined || fEnd === undefined) return false;
+		const ranges = rangesForHead[rawPath] ?? rangesForHead[path] ?? [];
+		return ranges
+			.filter(
+				(r) =>
+					Number.isFinite(r.lineStart) &&
+					Number.isFinite(r.lineEnd) &&
+					r.lineStart >= 1 &&
+					r.lineEnd >= r.lineStart &&
+					(r.side === undefined || r.side === "LEFT"),
+			)
+			.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
+	}
+	const touched = touchedPathsByHead[finding.headSha] ?? [];
+	return touched.includes(rawPath) || touched.includes(path);
+}
+
 export function reconcileRound(
 	ledger: FindingLedger,
 	raws: readonly RawFinding[],
@@ -475,8 +515,9 @@ export function reconcileRound(
 	const rangesOverlapFinding = (finding: Finding, path: string): boolean => {
 		const perHead =
 			input.touchedRangesByHead !== undefined
-				? input.touchedRangesByHead[finding.headSha]?.[path]
-				: input.touchedRanges?.[path];
+				? (input.touchedRangesByHead[finding.headSha]?.[path] ??
+					input.touchedRangesByHead[finding.headSha]?.[path.trim()])
+				: (input.touchedRanges?.[path] ?? input.touchedRanges?.[path.trim()]);
 		const valid = (perHead ?? []).filter(
 			(r) =>
 				Number.isFinite(r.lineStart) &&
@@ -509,8 +550,10 @@ export function reconcileRound(
 		const located = typeof locatedPath === "string" && locatedPath.trim().length > 0;
 		const touchedForFinding = located
 			? input.touchedPathsByHead !== undefined
-				? (touchedPathsByHead.get(finding.headSha)?.has(locatedPath) ?? false)
-				: touchedPaths.has(locatedPath)
+				? ((touchedPathsByHead.get(finding.headSha)?.has(locatedPath) ??
+						touchedPathsByHead.get(finding.headSha)?.has(locatedPath.trim())) ??
+					false)
+				: touchedPaths.has(locatedPath) || touchedPaths.has(locatedPath.trim())
 			: false;
 		const headMoved =
 			Boolean(finding.headSha) && Boolean(input.headSha) && finding.headSha !== input.headSha;
