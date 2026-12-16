@@ -1548,10 +1548,25 @@ function gitStatusPorcelain(repoRoot: string): string {
 					maxBuffer: GIT_MAX_BUFFER,
 				});
 				const keep = new Set<string>();
+				// F-20 r2: keep every normally-cached entry, not only 'H':
+				// 'S' skip-worktree and 'V' assume-unchanged (incl. lowercase
+				// assume-unchanged variants of H/S) must also be re-hashed;
+				// excluding them left their stale stat cache trusted. Flags
+				// are re-applied after the rewrite below. Unmerged/other
+				// states (M/R/C/K/?) are not cacheinfo-rewritable, excluded.
+				const skipWorktree = new Set<string>();
+				const assumeUnchanged = new Set<string>();
 				for (const rec of flagsRaw.split("\0")) {
 					if (rec === "") continue;
 					const sp = rec.indexOf(" ");
-					if (sp > 0 && rec.slice(0, sp) === "H") keep.add(rec.slice(sp + 1));
+					if (sp <= 0) continue;
+					const flag = rec.slice(0, sp);
+					const state = flag.toUpperCase();
+					const path = rec.slice(sp + 1);
+					if (state !== "H" && state !== "S" && state !== "V") continue;
+					keep.add(path);
+					if (state === "S") skipWorktree.add(path);
+					if (state === "V" || flag === flag.toLowerCase()) assumeUnchanged.add(path);
 				}
 				if (keep.size > 0) {
 					const staged = execFileSync("git", ["--git-dir", statusGitDir, "ls-files", "-s", "-z"], {
@@ -1571,6 +1586,22 @@ function gitStatusPorcelain(repoRoot: string): string {
 							input: Buffer.from(`${records.join("\0")}\0`, "utf8"),
 							maxBuffer: GIT_MAX_BUFFER,
 						});
+						// F-20 r2: the cacheinfo rewrite drops skip-worktree /
+						// assume-unchanged bits; re-apply them (chunked argv)
+						// so S/V entries keep their flags AND the nulled stat
+						// cache from the rewrite above.
+						for (const [paths, flag] of [
+							[skipWorktree, "--skip-worktree"],
+							[assumeUnchanged, "--assume-unchanged"],
+						] as Array<[Set<string>, string]>) {
+							const list = [...paths];
+							for (let i = 0; i < list.length; i += 200)
+								execFileSync(
+									"git",
+									["--git-dir", statusGitDir, "update-index", flag, "--", ...list.slice(i, i + 200)],
+									{ env: statusEnv, maxBuffer: GIT_MAX_BUFFER },
+								);
+						}
 				}
 			} catch (error) {
 				throw new GenerationError(
@@ -2428,11 +2459,10 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				throw new GenerationLockError(lockPath, holderPidOf());
 		},
 		release: () => {
-			// F-18: delete our marker only if it is still OURS (token match):
-			// if this lock was stolen and a successor in this process
-			// re-acquired lockPath, its marker must survive our release.
-			if (generationLocksHeldHere.get(lockPath) === token)
-				generationLocksHeldHere.delete(lockPath);
+			// F-17 r2: do NOT delete our held-marker before verifying
+			// filesystem ownership below; only the verified-ours branch
+			// deletes it (token-checked), so an early return on a
+			// stolen/successor lock leaves the successor's marker intact.
 			// Claim the dir by atomic rename first, so only a dir verified
 			// (inode + token) as ours is ever deleted, never a successor's.
 			// F-18: verify inode + token at lockPath BEFORE moving anything;
@@ -2455,12 +2485,9 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 			try {
 				renameSync(lockPath, releasePath);
 			} catch {
-				try {
-					if (sameLockDir() && holderPidOf() === null)
-						rmSync(lockPath, { recursive: true, force: true });
-				} catch {
-					// Best-effort; age-based reclaim covers a stuck lock.
-				}
+				// F-17 r2: never rmSync(lockPath) here: a pid-less successor
+				// recreated between the inode check and the rm would be
+				// deleted, freeing its live lock. Leave it; age reclaim covers.
 				return;
 			}
 			let ours = false;
@@ -2480,6 +2507,10 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				pidLessOurs = sameLockDir(releasePath) && holderPidOfAt(releasePath) === null;
 			}
 			if (ours || pidLessOurs) {
+				// F-17 r2: delete held-marker only now, token-checked, after
+				// inode+token/pid ownership of the renamed dir is verified.
+				if (generationLocksHeldHere.get(lockPath) === token)
+					generationLocksHeldHere.delete(lockPath);
 				rmSync(releasePath, { recursive: true, force: true });
 				return;
 			}

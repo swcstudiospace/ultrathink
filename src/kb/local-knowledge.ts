@@ -474,14 +474,14 @@ export function buildDigest(input: {
 	/** Provenance/staleness line appended to the header (built-for repo@sha, stale note), already one line. */
 	note?: string;
 	docs: Array<{ path: string; content: string }>;
-	maxChars: number;
+	maxChars?: number;
 }): string {
-	// Budget contract (F-16): maxChars is required. A missing/non-finite
-	// budget is a caller bug and must fail loudly instead of silently
-	// falling back to the default digest or clamping to empty.
-	if (!Number.isFinite(input.maxChars))
-		throw new RangeError(`buildDigest requires a finite maxChars budget, got ${input.maxChars}`);
-	const maxChars = Math.max(0, Math.floor(input.maxChars));
+	// Safe default (F-16 round 2): a missing/non-finite budget must not
+	// crash existing callers that omitted it; fall back to the module
+	// default digest budget instead of throwing.
+	const maxChars = Number.isFinite(input.maxChars)
+		? Math.max(0, Math.floor(input.maxChars as number))
+		: KNOWLEDGE_MAX_CHARS;
 	const version = input.version
 		? ` (version ${capLine(collapseWhitespace(input.version), MAX_ID)})`
 		: "";

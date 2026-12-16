@@ -711,10 +711,13 @@ export function readContainedRepoFile(
 		if (validated.dev !== opened.dev || validated.ino !== opened.ino) return null;
 		const again = repoRealpathSync(target);
 		if (!isContainedPath(rootReal, again)) return null;
-		let walkedReal: string | undefined;
-		if (nofollow === undefined) {
-			walkedReal = repoRealpathSync(walkedPath);
-			if (!isContainedPath(rootReal, walkedReal)) return null;
+		// F-18 r2: always resolve the walked path (not only in nofollow
+		// fallback) so the walkedReal==again binding below guards every
+		// platform, including /proc-less macOS/Windows where no fd-path
+		// binding exists and case-fold equality was previously fallback-only.
+		const walkedReal = repoRealpathSync(walkedPath);
+		if (!isContainedPath(rootReal, walkedReal)) return null;
+		{
 			const walkedStat = statSync(walkedReal);
 			if (walkedStat.dev !== opened.dev || walkedStat.ino !== opened.ino) return null;
 		}
@@ -757,7 +760,6 @@ export function readContainedRepoFile(
 		// lacks O_NOFOLLOW) there is no fd-path binding to run; fall back to
 		// the dev/ino + containment revalidation above so allowNoFollowFallback
 		// builds can still read contained files there.
-		let fdCandidateRejected = false;
 		if (procPresent)
 			try {
 				const fdPath = readlinkSync(`/proc/self/fd/${fd}`);
@@ -785,7 +787,9 @@ export function readContainedRepoFile(
 				// must still stat to the opened inode, realpath-contained
 				// and non-excluded, so a stripped spelling through a symlink
 				// to the same inode outside the root cannot bind the fd.
-				const acceptable = new Set<string>([again]);
+				// F-18 r2: bind to BOTH the re-resolved target and the walked
+				// path spellings (case-folded via acceptableFolded below).
+				const acceptable = new Set<string>([again, walkedReal]);
 				// F-16: case-insensitive filesystems may spell the fd path
 				// with different component casing than `again`/`walkedReal`;
 				// match case-folded (dev/ino below still proves same inode).
@@ -836,7 +840,6 @@ export function readContainedRepoFile(
 							)) ||
 						(!acceptable.has(cand) && !acceptableFolded.has(cand.toLowerCase()))
 					) {
-						if (cand !== "") fdCandidateRejected = true;
 						continue;
 					}
 					try {
@@ -847,20 +850,17 @@ export function readContainedRepoFile(
 								!isContainedPath(rootReal, candReal) &&
 								!acceptableFolded.has(candReal.toLowerCase())
 							) {
-								fdCandidateRejected = true;
 								continue;
 							}
 							const candSegs = relative(rootReal, candReal)
 								.split(sep)
 								.filter((s) => s !== "");
 							if (isExcludedPath(candSegs)) {
-								fdCandidateRejected = true;
 								continue;
 							}
 							bound = true;
 							break;
 						}
-						fdCandidateRejected = true;
 					} catch {
 						// Try the next spelling.
 					}
@@ -872,7 +872,7 @@ export function readContainedRepoFile(
 				// callers. An unbindable spelling (readlink failure, a
 				// " (deleted)" marker on a non-final component the candidate set
 				// deliberately does not strip, ...) therefore fails closed.
-				void fdCandidateRejected;
+				// F-18 r2: no dead rejected-flag; an unbound fd fails closed.
 				if (!bound) return null;
 			} catch {
 				// /proc is present but the fd could not be bound to a contained
@@ -895,7 +895,31 @@ export function readContainedRepoFile(
 			if (total > maxBytes) return null;
 			chunks.push(Buffer.from(buf.subarray(0, n)));
 		}
-		return Buffer.concat(chunks).toString("utf8");
+		const text = Buffer.concat(chunks).toString("utf8");
+		// F-18 r2: post-read revalidation (the /proc-less TOCTOU guard):
+		// bytes came from the fd, but re-resolve target+walked paths now and
+		// require containment, case-fold walked==target equality, exclusion
+		// pass, and dev/ino == opened fd; a component swapped during the
+		// read (or to a same-inode hardlink under another name) fails closed
+		// here instead of trusting pre-open checks alone.
+		try {
+			const finalAgain = repoRealpathSync(target);
+			const finalWalked = repoRealpathSync(walkedPath);
+			if (!isContainedPath(rootReal, finalAgain) || !isContainedPath(rootReal, finalWalked))
+				return null;
+			if (finalWalked.toLowerCase() !== finalAgain.toLowerCase()) return null;
+			for (const p of [finalAgain, finalWalked]) {
+				const st = statSync(p);
+				if (st.dev !== opened.dev || st.ino !== opened.ino) return null;
+				const segs = relative(rootReal, p)
+					.split(sep)
+					.filter((s) => s !== "");
+				if (isExcludedPath(segs)) return null;
+			}
+		} catch {
+			return null;
+		}
+		return text;
 	} catch {
 		return null;
 	} finally {
@@ -1258,16 +1282,32 @@ CREATE TABLE IF NOT EXISTS kb_files (
  */
 function isDbWritable(db: Database, version: number): boolean {
 	const v = Number.isSafeInteger(version) && version >= 0 ? version : 0;
+	// F-19 r2: stepwise execs so RELEASE is attempted (in its own try) even
+	// when ROLLBACK TO or the PRAGMA fails mid-probe; a failed multi-statement
+	// exec previously stopped before RELEASE and could leak the savepoint
+	// into the caller's transaction. Callers now probe lazily, only when a
+	// write is actually needed, so healthy/read-intended opens never probe.
+	let savepoint = false;
 	try {
-		db.exec(
-			`SAVEPOINT kb_write_probe; PRAGMA user_version = ${v}; ROLLBACK TO kb_write_probe; RELEASE kb_write_probe;`,
-		);
+		db.exec("SAVEPOINT kb_write_probe");
+		savepoint = true;
+		db.exec(`PRAGMA user_version = ${v}`);
+		db.exec("ROLLBACK TO kb_write_probe");
+		db.exec("RELEASE kb_write_probe");
+		savepoint = false;
 		return true;
 	} catch {
-		try {
-			db.exec("ROLLBACK TO kb_write_probe; RELEASE kb_write_probe;");
-		} catch {
-			// No savepoint was left behind (failure before SAVEPOINT took effect).
+		if (savepoint) {
+			try {
+				db.exec("ROLLBACK TO kb_write_probe");
+			} catch {
+				// Best effort; RELEASE attempted separately below.
+			}
+			try {
+				db.exec("RELEASE kb_write_probe");
+			} catch {
+				// No savepoint remained (failure before SAVEPOINT took effect).
+			}
 		}
 		return false;
 	}
@@ -1276,10 +1316,11 @@ function isDbWritable(db: Database, version: number): boolean {
 export function migrateIndexDb(db: Database): void {
 	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 	const version = row?.user_version ?? 0;
-	// F-16: a read-only connection is migration-inert: no DDL, no backfill,
-	// no version bump, and no throw. Repair only ever runs on writable opens
-	// (openIndexDb's default, or an explicit writable Database).
-	if (!isDbWritable(db, version)) return;
+	// F-16/F-19 r2: a read-only connection is migration-inert: no DDL, no
+	// backfill, no version bump, and no throw. The write-probe is lazy now:
+	// it runs only at the sites below that actually need to write, so a
+	// healthy version>=1 open (the common/read-intended case) performs no
+	// SAVEPOINT/PRAGMA write and creates no WAL sidecars from a probe.
 	const kbFilesExisted =
 		db
 			.query<{ n: number }, []>(
@@ -1348,11 +1389,13 @@ export function migrateIndexDb(db: Database): void {
 				needsBackfill = kbSum !== expectedChunks;
 			}
 		}
-		if (needsBackfill)
+		if (needsBackfill) {
+			if (!isDbWritable(db, version)) return;
 			db.transaction(() => {
 				db.exec(KB_FILES_DDL);
 				backfillKbFiles(db);
 			})();
+		}
 		return;
 	}
 	// Backfill kb_files only on the one-way migration from a legacy DB, never
@@ -1364,6 +1407,8 @@ export function migrateIndexDb(db: Database): void {
 	// Failures propagate: the transaction has rolled back (no partial
 	// DDL/backfill, version not bumped), and callers (openIndexDb) must
 	// surface the original error instead of proceeding without kb_files.
+	// F-19 r2: legacy migration always writes, so probe here (lazily).
+	if (!isDbWritable(db, version)) return;
 	db.transaction(() => {
 		db.exec(KB_FILES_DDL);
 		backfillKbFiles(db);
