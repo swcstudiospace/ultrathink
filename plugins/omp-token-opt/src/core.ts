@@ -1234,19 +1234,64 @@ export function targetsPluginSource(
 		const segments = substituted.split(/&&|\|\||\||[;\n\r]+|(?<!&)&(?!&)/);
 		if (segments.length > 1) {
 			// Pipe-to-interpreter (`cat /tmp/payload.py | python3`, `curl URL | python3 -`, `curl URL | sh`): the downstream interpreter segment carries no positional/code operand of its own -- it executes its stdin -- so per-segment evaluation alone misses it. A downstream segment whose wrapper-stripped command is an interpreter (other than a bare --version/--help probe) is script execution.
-			const pipeParts = substituted.split(/(?<!\|)\|(?!\|)/);
-			if (pipeParts.length > 1) {
-				for (const part of pipeParts.slice(1)) {
-					const ptoks = shellTokens(part);
-					let pidx = 0;
-					while (
-						pidx < ptoks.length &&
-						["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until"].includes(
-							(ptoks[pidx] ?? "").toLowerCase(),
-						)
+			const pipeParts = substituted.split(/(?<!\|)\|&?(?!\|)/);
+			const pipeTargets =
+				pipeParts.length > 1
+					? pipeParts.slice(1)
+					: substituted.includes("$SUBST")
+						? [substituted]
+						: [];
+			for (const part of pipeTargets) {
+				// Expand quoted/joined command strings (`env -S 'python3 -'`, `env -S=python3 -`, `flock -c 'python3 -'`) so an interpreter inside the value is a token the probe can see; stripWrappers alone stops at or past such a value.
+				const ptoks = shellTokens(part).flatMap((t) =>
+					t
+						.split(/\s+/)
+						.filter(Boolean)
+						.flatMap((piece) => {
+							const sm = /^(--split-string|-S)=(.*)$/i.exec(piece);
+							if (sm)
+								return [sm[1] ?? "", ...(sm[2] ?? "").split(/\s+/).filter(Boolean)];
+							if (/^(--command|-c)=/i.test(piece)) {
+								const eq = piece.indexOf("=");
+								return [
+									piece.slice(0, eq),
+									...piece.slice(eq + 1).split(/\s+/).filter(Boolean),
+								];
+							}
+							return [piece];
+						}),
+				);
+				let pstart = 0;
+				while (
+					pstart < ptoks.length &&
+					["!", "{", "(", "&", "do", "then", "else", "elif", "if", "while", "until"].includes(
+						(ptoks[pstart] ?? "").toLowerCase(),
 					)
-						pidx++;
-					pidx += stripWrappers(ptoks.slice(pidx));
+				)
+					pstart++;
+				const candidates = new Set<number>([pstart + stripWrappers(ptoks.slice(pstart))]);
+				for (let q = pstart; q < ptoks.length; q++) {
+					if (!isInterpreterBase(tokenBase((ptoks[q] ?? "").toLowerCase()))) continue;
+					// Wrapper-only prefix (keyword/assignment/flag/wrapper words only): the interpreter is in command position, as in flock -c / env -S values where stripWrappers stops past it. An ordinary command word before it (`grep python3`) disqualifies it.
+					let wrapperOnly = true;
+					for (let r = pstart; r < q; r++) {
+						const rt = ptoks[r] ?? "";
+						if (
+							!isAssignment(rt) &&
+							!rt.startsWith("-") &&
+							!WRAPPERS.has(tokenBase(rt.toLowerCase())) &&
+							!["!", "{", "(", "&", "do", "then", "else", "elif", "if", "while", "until"].includes(
+								rt.toLowerCase(),
+							)
+						) {
+							wrapperOnly = false;
+							break;
+						}
+					}
+					if (wrapperOnly) candidates.add(q);
+				}
+				for (const pidx of candidates) {
+					if (pidx >= ptoks.length) continue;
 					const pbase = tokenBase((ptoks[pidx] ?? "").toLowerCase());
 					if (!isInterpreterBase(pbase)) continue;
 					const ptail = ptoks.slice(pidx + 1);
@@ -1259,7 +1304,9 @@ export function targetsPluginSource(
 						})
 					)
 						continue;
-					return true;
+					// A downstream interpreter executes its stdin even with no positional or only `-`/flag operands (`env python3 -u -`, `python3 <(curl)` via $SUBST); per-segment checks skip `-`, so the pipe/$SUBST context must flag it here.
+					if (pipeParts.length > 1) return true;
+					if (ptail.some((t) => t.includes("$SUBST") || t.includes("$"))) return true;
 				}
 			}
 			return segments.some((s) => isScriptExecution(s, depth + 1, budget));

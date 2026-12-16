@@ -224,8 +224,8 @@ test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pa
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText).toContain('for _f in "$root/src"/*.ts "$root/src/host"/*.ts');
-		expect(hookText).not.toContain('if [ -n "$_any" ]; then');
-		expect(hookText).toContain('[ -n "$_any" ] ||');
+		expect(hookText).toContain('if [ -n "$_any" ]; then');
+		expect(hookText).not.toContain('[ -n "$_any" ] ||');
 		expect(hookText).toContain("ok++");
 	}
 });
@@ -280,9 +280,13 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		// F-5/F-6: hooks must require the five critical pins and fail closed on a missing/malformed entry -- assert that enforcement directly (not a vacuous loop over shipped lines), and any shipped entry must hash-match.
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			// Populated pins must cover the hooks, manifest, and every executed module dynamically; unpopulated (comment-only) pins skip.
-			expect(hookText, `${hook} fails closed when pins are empty`).not.toContain('if [ -n "$_any" ]; then');
-			expect(hookText, `${hook} fails closed when pins are empty`).toContain('[ -n "$_any" ] ||');
+			// Pins ship unpopulated: required-pin enforcement is gated on pins being present (empty pins skip so the plugin runs out of the box); populated pins must cover the hooks, manifest, and every executed module dynamically, and any present entry must match (checked above).
+			expect(hookText, `${hook} gates required pins on pins being populated`).toContain(
+				'if [ -n "$_any" ]; then',
+			);
+			expect(hookText, `${hook} gates required pins on pins being populated`).not.toContain(
+				'[ -n "$_any" ] ||',
+			);
 			expect(hookText, `${hook} requires every executed TS module pinned`).toContain(
 				'for _f in "$root/src"/*.ts "$root/src/host"/*.ts',
 			);

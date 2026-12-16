@@ -3,10 +3,13 @@
 # files -- ownership/mode, the manifest-launcher parse, and
 # targetsPluginSource remain the anchors.
 # Format per entry: "<64-hex-sha256> <relative-path>".
-# The hooks fail closed while this file carries no entries: a
-# comment-only or emptied file must never disable pinning, so deleting
-# or commenting out every entry asks (muse-pre-tool) / injects nothing
-# (muse-prompt) instead of skipping the hash check.
+# This file ships unpopulated (comment-only, zero entries), so the
+# hooks skip required-pin enforcement while it is empty: failing
+# closed on empty made the shipped plugin ask on every PreToolUse /
+# inject nothing on UserPromptSubmit, i.e. never run out of the box.
+# Any entry that is present must still hash-match (malformed or
+# mismatched entries fail closed); populate every entry below in the
+# same commit as any source change to enable required-pin enforcement.
 # Every shipped entry must hash-match its file
 # (any malformed/short/non-hex/traversal/extra-field entry or mismatch
 # fails closed), and the populated set MUST pin every TypeScript module
