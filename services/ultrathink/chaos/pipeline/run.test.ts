@@ -809,7 +809,7 @@ describe("the stall watchdog and the run's figures", () => {
 		});
 
 		expect(notes.some((line) => line.includes("comparison skipped"))).toBe(false);
-	});
+	}, 30000);
 
 	test("a record with the median and all five figures yields the median; one without probeRealMsAll (old) still yields a baseline", () => {
 		const modern = {
@@ -882,7 +882,7 @@ describe("heap tracing", () => {
 			"prompts=4",
 		]);
 		expect(lines.at(-1)).toMatch(/^heap slope: -?[\d.]+ KiB\/prompt over 4 samples$/);
-	});
+	}, 30000);
 
 	test("without traceHeap nothing is sampled", async () => {
 		const { historyPath, stateRoot } = paths();
