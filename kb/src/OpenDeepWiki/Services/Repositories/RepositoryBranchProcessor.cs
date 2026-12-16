@@ -384,10 +384,13 @@ public sealed class RepositoryBranchProcessor(
         // pages already Written for this baseline/tip. Unioning every
         // Written row's paths re-mapped already-written pages on a
         // revert-to-baseline merge whose exact-tip exclusion cannot match.
+        // Exact-tip only (like SelectWrittenPathsForTip): a page Written at
+        // an older chain tip may have its source changed again at the
+        // current tip; chain-wide exclusion would drop its pending paths.
         var writtenPaths = new HashSet<string>(
             await context.WikiPageGenerationRecords.AsNoTracking()
                 .Where(r => !r.IsDeleted && r.Status == WikiPageGenerationRecordStatus.Written
-                            && (r.MergeCommitSha == currentCommitId || (previousCommitId != null && r.PreviousCommitSha == previousCommitId))
+                            && r.MergeCommitSha == currentCommitId
                             && languageIds.Contains(r.BranchLanguageId))
                 .Select(r => r.CatalogPath).ToListAsync(cancellationToken),
             StringComparer.OrdinalIgnoreCase);

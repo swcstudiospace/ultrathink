@@ -224,7 +224,12 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                                     || (task.PreviousCommitId != null && r.PreviousCommitSha == task.PreviousCommitId))
                                 && r.ChangedPathsJson != null)
                     .Select(r => r.ChangedPathsJson!).Distinct().ToListAsync(cancellationToken);
-                payloadAlreadyApplied = ledgerJsons.Any(j => ChangedPathSetsEqual(WikiImpactMapper.DeserializeChangedPaths(j), pingPathsForReplay));
+                // No ledger rows (e.g. a zero-impact run that advanced the
+                // baseline wrote none): the baseline already equals this
+                // merge SHA, so the payload is already applied. Only a
+                // non-empty ledger with no matching payload is enriched.
+                payloadAlreadyApplied = ledgerJsons.Count == 0
+                    || ledgerJsons.Any(j => ChangedPathSetsEqual(WikiImpactMapper.DeserializeChangedPaths(j), pingPathsForReplay));
             }
             var enrichedReplay = !payloadAlreadyApplied;
 
@@ -931,7 +936,12 @@ public class IncrementalUpdateService : IIncrementalUpdateService
 
     internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten, bool hasUnhandledOrphans)
     {
-        return needsFollowUp && pagesWritten == 0 && !hasUnhandledOrphans;
+        // Unhandled orphans count too: exempting them livelocked forever
+        // (baseline withheld, follow-up re-enqueued, never escalated).
+        // Zero-write follow-ups now escalate to drift/full regen in 2 runs,
+        // which is the terminal path for an orphan the scout cannot represent.
+        _ = hasUnhandledOrphans;
+        return needsFollowUp && pagesWritten == 0;
     }
 
     /// <summary>F-5: drift escalation once consecutive failures reach the configured threshold.</summary>
@@ -1219,14 +1229,15 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             return result;
         }
 
-        // Exclude pages already Written for this merge in a follow-up run.
+        // Exclude pages already Written for this exact tip (like
+        // SelectWrittenPathsForTip): chain-wide exclusion dropped a page
+        // written at an older tip whose source changed again at this tip.
         var writtenPaths = new HashSet<string>(
             await _context.WikiPageGenerationRecords
                 .AsNoTracking()
                 .Where(r => !r.IsDeleted
                             && r.Status == WikiPageGenerationRecordStatus.Written
-                            && (r.MergeCommitSha == currentCommitId
-                                || (previousCommitId != null && r.PreviousCommitSha == previousCommitId))
+                            && r.MergeCommitSha == currentCommitId
                             && branchLanguageIds.Contains(r.BranchLanguageId))
                 .Select(r => r.CatalogPath)
                 .ToListAsync(cancellationToken),

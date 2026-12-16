@@ -27,7 +27,8 @@ public class WikiGeneratorIncrementalScopedTests
 
         var ordered = WikiGenerator.OrderImpactsForRun(impacts);
 
-        Assert.Equal(["2-source", "4-source", "1-deleted", "3-renamed"], ordered.Select(i => i.CatalogPath).ToArray());
+        // Round-robin across reason groups: every group gets cap slots.
+        Assert.Equal(["2-source", "1-deleted", "4-source", "3-renamed"], ordered.Select(i => i.CatalogPath).ToArray());
     }
 
     [Fact]
@@ -330,11 +331,11 @@ public class WikiGeneratorIncrementalScopedTests
         Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 5));
-        // Unhandled orphans never count toward drift escalation, with or
-        // without writes elsewhere: the orphan is attacker-controlled input,
-        // and counting it would downgrade confined scoped generation to
-        // unrestricted full regeneration.
-        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 0, hasUnhandledOrphans: true));
+        // Unhandled orphans count when the run wrote nothing: exempting
+        // them livelocked (baseline withheld, follow-up forever, scout
+        // re-run each time). Two zero-write stalls escalate to drift/full
+        // regen, the terminal path for an unrepresentable orphan.
+        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0, hasUnhandledOrphans: true));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 5, hasUnhandledOrphans: true));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 5, hasUnhandledOrphans: false));
     }
@@ -480,8 +481,11 @@ public class WikiGeneratorIncrementalScopedTests
             new PageImpact("1-orphan", "d1", ImpactReason.OrphanAddition),
             new PageImpact("3-source", "d3", ImpactReason.SourceMatch)
         };
-        // SourceMatch first, orphan (scout) pages last.
-        Assert.Equal(["2-source", "3-source", "1-orphan"], WikiGenerator.OrderImpactsForRun(impacts).Select(i => i.CatalogPath).ToArray());
+        // Interleaved: orphan pages get cap slots instead of always last.
+        Assert.Equal(["2-source", "1-orphan", "3-source"], WikiGenerator.OrderImpactsForRun(impacts).Select(i => i.CatalogPath).ToArray());
+        // Previously deferred pages drain before fresh impacts.
+        Assert.Equal(["1-orphan", "2-source", "3-source"],
+            WikiGenerator.OrderImpactsForRun(impacts, ["1-orphan"]).Select(i => i.CatalogPath).ToArray());
     }
 
     [Fact]

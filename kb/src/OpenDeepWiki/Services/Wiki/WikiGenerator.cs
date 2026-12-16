@@ -1035,17 +1035,19 @@ Execute the workflow now. The runtime context already contains the directory tre
                 // orphan remains unhandled. A dropped/non-corresponding
                 // scout leaf must allow a re-scout on the follow-up instead
                 // of suppressing it forever for this baseline->tip pair.
+                // Always persist the marker for this baseline->tip pair, even
+                // when orphans remain unhandled: withholding it re-ran the
+                // scout model call on every follow-up forever. Unhandled
+                // orphans instead terminate via NeedsFollowUp stall counting
+                // (zero-write follow-ups escalate to drift/full regen).
                 if (HasUnhandledOrphans(leavesAfterScout, orphanAdditions))
                 {
                     _logger.LogWarning(
-                        "Structural scout left orphan additions unhandled; withholding scout-attempted marker so the follow-up re-scouts. Repository: {Org}/{Repo}, Language: {Language}",
+                        "Structural scout left orphan additions unhandled; recording scout-attempted marker so follow-ups do not re-scout this baseline->tip pair. Repository: {Org}/{Repo}, Language: {Language}",
                         workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode);
                 }
-                else
-                {
-                    recordService.Append(runId, branchLanguage.RepositoryBranchId, branchLanguage.Id, workspace.CommitId, workspace.PreviousCommitId, changedPathsJson, "__structural-scout__", null, WikiPageGenerationRecordStatus.Pending, error: "scout-attempted");
-                    await _context.SaveChangesAsync(cancellationToken);
-                }
+                recordService.Append(runId, branchLanguage.RepositoryBranchId, branchLanguage.Id, workspace.CommitId, workspace.PreviousCommitId, changedPathsJson, "__structural-scout__", null, WikiPageGenerationRecordStatus.Pending, error: "scout-attempted");
+                await _context.SaveChangesAsync(cancellationToken);
             }
         }
         catch
@@ -1116,6 +1118,12 @@ Execute the workflow now. The runtime context already contains the directory tre
                            // (non-Deleted) path is always required, and the
                            // exact-path match is Ordinal like GitTool/DocTool.
                            && ScoutLeafCorresponds(leaf, orphanAdditions, changedPaths)
+                           // An established sourced leaf whose sources do not
+                           // intersect the changes attributes no paths: an
+                           // attacker file Added at its exact catalog path
+                           // must not re-add it as an orphan (provenance gate
+                           // would then fail deterministically forever).
+                           && AttributePagePaths(leaf, changedPaths, ImpactReason.OrphanAddition).Count > 0
                            && (skippedPathSet.Contains(leaf.Path) || deferredLedgerPathSet.Contains(leaf.Path)
                                || orphanAdditions.Any(o => string.Equals(WikiCatalogLeaf.NormalizePath(o), WikiCatalogLeaf.NormalizePath(leaf.Path), StringComparison.Ordinal))))
             .Select(leaf => new PageImpact(leaf.Path, leaf.DocFileId, ImpactReason.OrphanAddition))
@@ -1217,6 +1225,10 @@ Execute the workflow now. The runtime context already contains the directory tre
             return new IncrementalPageUpdateResult { ScoutRan = scoutRan, HasUnhandledOrphans = unhandledAtZero, NeedsFollowUp = unhandledAtZero };
         }
 
+        // Deferred-first + interleaved ordering so fresh impacts cannot
+        // starve skipped/scout pages at the cap tail across follow-ups.
+        pageImpacts = OrderImpactsForRun(pageImpacts,
+            skippedPathSet.Union(deferredLedgerPathSet));
         var cap = Math.Max(1, _incrementalUpdateOptions.MaxPagesPerIncremental);
         var toProcess = pageImpacts.Take(cap).ToList();
         var beyondCap = pageImpacts.Skip(cap).ToList();
@@ -1292,6 +1304,14 @@ Execute the workflow now. The runtime context already contains the directory tre
                 ? DeriveCatalogTitleFromPath(impact.CatalogPath)
                 : SanitizeUntrustedPath(leaf?.Title ?? impact.CatalogPath, 4096);
             var pagePaths = AttributePagePaths(leaf, changedPaths, impact.Reason);
+            // Orphan impact with no attributed paths (e.g. attacker file at
+            // an established page's exact catalog path, not in its sources):
+            // skip instead of a doomed model call + provenance-gate throw.
+            if (impact.Reason == ImpactReason.OrphanAddition && pagePaths.Count == 0)
+            {
+                _logger.LogWarning("Skipping orphan impact with no attributed source paths for '{CatalogPath}'.", impact.CatalogPath);
+                continue;
+            }
             var isDeletionImpact = impact.Reason is ImpactReason.DeletedSourceMatch or ImpactReason.DirectoryRemoval;
             var remainingSources = leaf is null ? (IReadOnlyList<string>)Array.Empty<string>() : RemainingSourceFiles(leaf, changedPaths);
             var allowedReadPaths = pagePaths
@@ -1636,15 +1656,36 @@ Execute the workflow now. The runtime context already contains the directory tre
     /// each group by catalog Order (DESIGN §2 step 3).
     /// </summary>
     internal static IReadOnlyList<PageImpact> OrderImpactsForRun(IReadOnlyList<PageImpact> impacts)
+        => OrderImpactsForRun(impacts, Array.Empty<string>());
+
+    /// <summary>Previously deferred (Skipped/Failed/scout-pending) pages drain
+    /// first so fresh impacts cannot starve the cap tail across follow-ups;
+    /// within each part, reason groups round-robin (SourceMatch, other,
+    /// OrphanAddition) instead of orphan-last, so every group gets cap slots.</summary>
+    internal static IReadOnlyList<PageImpact> OrderImpactsForRun(
+        IReadOnlyList<PageImpact> impacts, IEnumerable<string> prioritizedCatalogPaths)
     {
-        // SourceMatch pages drain first; orphan/scout pages last.
         static int Rank(ImpactReason reason) => reason switch
         {
             ImpactReason.SourceMatch => 0,
             ImpactReason.OrphanAddition => 2,
             _ => 1
         };
-        return impacts.OrderBy(impact => Rank(impact.Reason)).ToList();
+        static List<PageImpact> Interleaved(IEnumerable<PageImpact> items)
+        {
+            var queues = items.GroupBy(i => Rank(i.Reason)).OrderBy(g => g.Key)
+                .Select(g => new Queue<PageImpact>(g)).ToList();
+            var result = new List<PageImpact>();
+            while (queues.Any(q => q.Count > 0))
+            {
+                foreach (var q in queues) if (q.Count > 0) result.Add(q.Dequeue());
+            }
+            return result;
+        }
+        var prioritized = new HashSet<string>(prioritizedCatalogPaths, StringComparer.OrdinalIgnoreCase);
+        var ordered = Interleaved(impacts);
+        return ordered.Where(i => prioritized.Contains(i.CatalogPath))
+            .Concat(ordered.Where(i => !prioritized.Contains(i.CatalogPath))).ToList();
     }
 
     /// <summary>Excludes pages already Written for this merge so a capped follow-up
