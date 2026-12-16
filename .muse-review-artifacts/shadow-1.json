@@ -1,10 +1,10 @@
 {
-  "briefHash": "0c1b24f340e29a6b524428e75ba215fc4c938919f8dfb8c97699afd573d7ec90",
+  "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
   "verdict": {
-    "briefHash": "0c1b24f340e29a6b524428e75ba215fc4c938919f8dfb8c97699afd573d7ec90",
+    "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 510,
-    "headSha": "aa9a2b21e05a74766a102f42ff9e7a2f9e4be476",
+    "pr": 526,
+    "headSha": "0f79e01d11f38997a2748ed19224dc1405181980",
     "round": 1,
     "score": {
       "score": 4,
@@ -27,12 +27,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "4 parts across 14 files"
+        "detail": "2 parts across 5 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.9"
+        "detail": "score 5 confidence 0.92"
       },
       {
         "stage": "claude",
@@ -52,7 +52,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -161,8 +161,8 @@
         }
       ]
     },
-    "synthesisAt": 1797220397873,
-    "signature": "964b5ddfabac1eaf920b3e44e64553cf1863b40a148a085c5ef93063da8677a3"
+    "synthesisAt": 1797405301664,
+    "signature": "837e77c328c7f2b0fe2a07dccbfb6d4824fa80ac86899587567994a38bb1a373"
   },
   "panelScore": {
     "score": 4,
@@ -181,13 +181,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4.5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -205,7 +205,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -216,9 +216,7 @@
   "diff": {
     "agreed": [],
     "panelOnly": [],
-    "incumbentOnly": [
-      "src/kb/cli.ts|correctness|When the manifest contains only null-branch (skipped) repos, runSyncAll takes the repos.length===0 shortcut and reports "
-    ]
+    "incumbentOnly": []
   },
   "perLens": [
     {
@@ -258,7 +256,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-510-aa9a2b21e05a",
+    "runId": "ci-swcstudiospace/ultrathink-526-0f79e01d11f3",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

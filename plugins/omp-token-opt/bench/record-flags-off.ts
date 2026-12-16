@@ -16,7 +16,15 @@
  * (`at`, `updatedAt`) are removed from emitted events because they come from Date.now(). Everything else is kept.
  * Goldens are serialized with sorted keys and a trailing newline.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -69,21 +77,29 @@ const TIME_KEYS: Record<string, true> = { at: true, updatedAt: true };
 
 /** Tool-result fixture file names, sorted as bench/run.ts loads them. */
 export function listFixtureFiles(): string[] {
-	if (!existsSync(TOOL_RESULT_DIR)) throw new Error(`missing ${TOOL_RESULT_DIR}; run: bun bench/record.ts`);
+	if (!existsSync(TOOL_RESULT_DIR))
+		throw new Error(`missing ${TOOL_RESULT_DIR}; run: bun bench/record.ts`);
 	const files = readdirSync(TOOL_RESULT_DIR)
 		.filter((file) => file.endsWith(".json"))
 		.sort();
-	if (files.length === 0) throw new Error(`no tool-result fixtures in ${TOOL_RESULT_DIR}; run: bun bench/record.ts`);
+	if (files.length === 0)
+		throw new Error(`no tool-result fixtures in ${TOOL_RESULT_DIR}; run: bun bench/record.ts`);
 	return files;
 }
 
 function loadFixture(file: string): FixtureFile {
 	const raw = JSON.parse(readFileSync(join(TOOL_RESULT_DIR, file), "utf8")) as FixtureFile;
-	if (typeof raw.toolName !== "string" || typeof raw.input !== "object" || raw.input === null || !Array.isArray(raw.content)) {
+	if (
+		typeof raw.toolName !== "string" ||
+		typeof raw.input !== "object" ||
+		raw.input === null ||
+		!Array.isArray(raw.content)
+	) {
 		throw new Error(`invalid tool-result fixture: ${file}`);
 	}
 	for (const block of raw.content) {
-		if (block.type !== "text" || typeof block.text !== "string") throw new Error(`invalid content block in ${file}`);
+		if (block.type !== "text" || typeof block.text !== "string")
+			throw new Error(`invalid content block in ${file}`);
 	}
 	return raw;
 }
@@ -97,7 +113,8 @@ function textOf(blocks: readonly TextBlock[]): string {
 
 /** Text of a hook's returned content, or the fallback when the hook left the result unchanged. Same as run.ts. */
 function outputText(out: unknown, fallback: string): string {
-	if (typeof out !== "object" || out === null || !("content" in out) || !Array.isArray(out.content)) return fallback;
+	if (typeof out !== "object" || out === null || !("content" in out) || !Array.isArray(out.content))
+		return fallback;
 	return textOf(out.content as TextBlock[]);
 }
 
@@ -155,7 +172,11 @@ const REPLAY_CHILD_ARG = "--replay-child";
  * Environment for the replay child: a temp HOME, an empty PATH, every TOKEN_OPT_* and flag variable unset, then overrides.
  * Bun.which reads PATH once at process start, so the empty PATH only hides rtk from a process started with it.
  */
-function hermeticEnv(home: string, emptyPath: string, overrides: Readonly<Record<string, string>>): Record<string, string> {
+function hermeticEnv(
+	home: string,
+	emptyPath: string,
+	overrides: Readonly<Record<string, string>>,
+): Record<string, string> {
 	const flagVars = new Set<string>(FLAG_NAMES.map((name) => FLAG_ENV[name]));
 	const env: Record<string, string> = {};
 	for (const [key, value] of Object.entries(process.env)) {
@@ -170,7 +191,9 @@ function hermeticEnv(home: string, emptyPath: string, overrides: Readonly<Record
  * rtk on the parent's PATH is never found. overrides sets extra env on top of the flags-off base, which is how the
  * sensitivity of a golden to a flag is checked. Callers that record or test goldens pass none.
  */
-export async function replayFixtures(overrides: Readonly<Record<string, string>> = {}): Promise<FixtureReplay[]> {
+export async function replayFixtures(
+	overrides: Readonly<Record<string, string>> = {},
+): Promise<FixtureReplay[]> {
 	const home = mkdtempSync(join(tmpdir(), "flags-off-home-"));
 	const emptyPath = mkdtempSync(join(tmpdir(), "flags-off-path-"));
 	try {
@@ -227,7 +250,10 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 		await Bun.sleep(0);
 		replays.push({
 			fixture: file,
-			tokens: { baseline: estimateTokens(before), current: estimateTokens(outputText(toolResult, before)) },
+			tokens: {
+				baseline: estimateTokens(before),
+				current: estimateTokens(outputText(toolResult, before)),
+			},
 			toolCall: toolCall ?? null,
 			toolResult: toolResult ?? null,
 			events: [...emitted],
@@ -252,7 +278,11 @@ function sortKeys(value: unknown): unknown {
 	return value;
 }
 
-function writeGoldens(replays: readonly FixtureReplay[]): { written: number; unchanged: number; removed: number } {
+function writeGoldens(replays: readonly FixtureReplay[]): {
+	written: number;
+	unchanged: number;
+	removed: number;
+} {
 	mkdirSync(GOLDEN_DIR, { recursive: true });
 	const expected = new Set(replays.map((replay) => replay.fixture));
 	let written = 0;
