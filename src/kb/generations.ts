@@ -3640,7 +3640,13 @@ export async function applyGeneration(
 					if (targetSize !== null) throw new GenerationError(refused);
 					continue;
 				}
-				if (!probe.isFile()) continue;
+				// F-16: only a gitlink directory stays exempt; FIFOs/devices/socket,
+				// a plain directory swapped in at a pinned regular-file path, and
+				// every other non-regular entry fail closed like the full builder.
+				if (!probe.isFile()) {
+					if (probe.isDirectory() && gitlinkPaths.has(item.entry.path)) continue;
+					throw new GenerationError(refused);
+				}
 				if (probe.size > DEFAULT_MAX_FILE_BYTES)
 					throw new OverBudgetError(
 						"file-too-large",

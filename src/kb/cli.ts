@@ -832,10 +832,28 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 							!s.startsWith("AUTHORIZATION") &&
 							!s.startsWith("AUTHORISATION")),
 				);
+				// F-17: segment-aware like the env path: whole camel/_/- segments
+				// only (compass/passportNumber/tokenizerModel stay out), and a
+				// trailing metadata segment (tokenCount, secretLength, ...) is
+				// never credential context.
+				const lastPart = keyParts[keyParts.length - 1];
+				const isMetadataPart =
+					lastPart !== undefined &&
+					["COUNT", "LENGTH", "SIZE", "BYTES", "VERSION"].includes(lastPart);
+				const segCred =
+					keyParts.some((s) =>
+						["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS", "BEARER"].includes(s),
+					) ||
+					lastPart === "KEY" ||
+					lastPart === "APIKEY";
 				const isCred =
 					cred ||
-					/token|secret|pass|credential|bearer|api[_-]?key|_key$/i.test(k) ||
-					(/auth/i.test(k) && !hasAuthorPart);
+					(!isMetadataPart &&
+						(segCred ||
+							(!hasAuthorPart &&
+								keyParts.some((s) =>
+									["AUTH", "AUTHORIZATION", "AUTHORISATION", "OAUTH"].includes(s),
+								))));
 				// F-16: data-only harvesting: never invoke getters (desc.get) on
 				// the injected client/config - a getter can hang or run side
 				// effects/mutate on this read-only error path with no timeout.

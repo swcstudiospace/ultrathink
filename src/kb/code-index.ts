@@ -114,7 +114,8 @@ export const DEFAULT_MAX_FILE_BYTES = DEFAULT_BUDGETS.maxFileBytes;
  */
 export function isWalkIndexablePath(relPath: string): boolean {
 	const segs = relPath.split("/");
-	if (segs.length === 0 || segs.some((s) => s === "")) return false;
+	// F-18: "."/".." segments are traversal escapes, not indexable paths.
+	if (segs.length === 0 || segs.some((s) => s === "" || s === "." || s === "..")) return false;
 	if (segs.slice(0, -1).some((s) => EXCLUDED_DIRS.has(s))) return false;
 	if (segs[0] === "kb" && segs.length > 1) return false;
 	const base = segs[segs.length - 1] as string;
@@ -1402,21 +1403,9 @@ export function migrateIndexDb(db: Database): void {
 				// with no chunks stay healthy.
 				let perPathMismatch = false;
 				try {
+					// F-19: run the probe once; the identical second execution
+					// doubled the scan on every version>=1 open.
 					perPathMismatch =
-						db
-							.query<{ n: number }, []>(
-								`SELECT 1 AS n FROM (
-									SELECT path FROM chunks GROUP BY path
-									UNION ALL SELECT path FROM kb_files WHERE chunk_count > 0
-								) p
-								WHERE NOT EXISTS (
-									SELECT 1 FROM kb_files k
-									JOIN (SELECT path, COUNT(*) AS n FROM chunks GROUP BY path) c
-										ON c.path = k.path
-									WHERE k.path = p.path AND k.chunk_count = c.n
-								) LIMIT 1`,
-							)
-							.get() !== null &&
 						db
 							.query<{ n: number }, []>(
 								`SELECT 1 AS n FROM (
