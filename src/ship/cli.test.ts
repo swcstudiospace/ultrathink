@@ -3333,8 +3333,8 @@ describe("session↔PR binding commands", () => {
 		expect(refused.code).toBe(0);
 		expect(refused.output).toMatchObject({ ok: false, done: false });
 		const merged = await runShip(
-			["mark-merged", "--state", bindPath(), "--merge-sha", "m1"],
-			deps({ status: { state: "MERGED", headSha: "abc1234" } }),
+			["mark-merged", "--state", bindPath(), "--merge-sha", "d".repeat(40)],
+			deps({ status: { state: "MERGED", headSha: "abc1234", mergeSha: "d".repeat(40) } }),
 		);
 		expect(merged.output).toMatchObject({ ok: true, done: true });
 		const again = await runShip(
@@ -3660,6 +3660,64 @@ describe("session↔PR binding commands", () => {
 		expect(ok.output).toMatchObject({ ok: true, done: true });
 	});
 
+	test("F-4: mark-merged rejects forged --merged-at/--merge-sha provenance", async () => {
+		seedSession();
+		await runShip(bindArgv(), deps());
+		const mergedIso = new Date(1_700_000_000_000).toISOString();
+		const forgedAt = await runShip(
+			["mark-merged", "--state", bindPath(), "--merged-at", "123"],
+			deps({
+				now: 1_800_000_000_000,
+				status: { state: "MERGED", headSha: "abc1234", mergedAt: mergedIso },
+			}),
+		);
+		expect(forgedAt.output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.phase).not.toBe("merged");
+		const forgedSha = await runShip(
+			[
+				"mark-merged",
+				"--state",
+				bindPath(),
+				"--merged-at",
+				"1700000000000",
+				"--merge-sha",
+				"e".repeat(40),
+			],
+			deps({
+				now: 1_800_000_000_000,
+				status: {
+					state: "MERGED",
+					headSha: "abc1234",
+					mergedAt: mergedIso,
+					mergeSha: "d".repeat(40),
+				},
+			}),
+		);
+		expect(forgedSha.output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.phase).not.toBe("merged");
+		const ok = await runShip(
+			[
+				"mark-merged",
+				"--state",
+				bindPath(),
+				"--merged-at",
+				"1700000000000",
+				"--merge-sha",
+				"d".repeat(40),
+			],
+			deps({
+				now: 1_800_000_000_000,
+				status: {
+					state: "MERGED",
+					headSha: "abc1234",
+					mergedAt: mergedIso,
+					mergeSha: "d".repeat(40),
+				},
+			}),
+		);
+		expect(ok.output).toMatchObject({ ok: true, done: true, mergedAt: 1_700_000_000_000 });
+	});
+
 	test("F-1/F-2: mark-merged requires the status author to be the authenticated user, recorded or legacy", async () => {
 		seedSession();
 		await runShip(bindArgv(), deps());
@@ -3673,13 +3731,13 @@ describe("session↔PR binding commands", () => {
 			deps({ status: { state: "MERGED", headSha: "abc1234", author: "mallory" }, authUser: "mallory" }),
 		);
 		expect(transferred.output).toMatchObject({ ok: false });
-		// Recorded-author continuity suffices (bot-token merge): no `gh api user` needed.
+		// Recorded-author continuity alone is insufficient: the authenticated user is always required.
 		const noAuth = await runShip(
 			["mark-merged", "--state", bindPath()],
 			deps({ status: { state: "MERGED", headSha: "abc1234" }, authUser: null }),
 		);
-		expect(noAuth.output).toMatchObject({ ok: true, done: true });
-		expect(readShip(bindPath())?.phase).toBe("merged");
+		expect(noAuth.output).toMatchObject({ ok: false, reason: "PR merge not verified on GitHub" });
+		expect(readShip(bindPath())?.phase).not.toBe("merged");
 		seedSession({
 			phase: "pr-open",
 			rounds: [],

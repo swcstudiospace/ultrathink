@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /** Read-modify-write of the `ship` section inside a session state file. One locked cycle per call. Never throws. */
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { type LockOptions, withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import { HOOK_LOCK } from "../claude/state.ts";
 import { MAX_ATTEMPTS, MAX_SHIP_HISTORY } from "./types.ts";
@@ -65,6 +65,67 @@ function writeRecord(statePath: string, record: Record<string, unknown>): boolea
 	} catch {
 		return false;
 	}
+}
+
+interface BoundRecord {
+	record: Record<string, unknown>;
+	dev: number;
+	ino: number;
+}
+
+/** Reads a record bound to its opened fd's dev/ino, so a parent swap between confinement and read cannot substitute a different file. */
+function readRecordBound(statePath: string): BoundRecord | undefined {
+	try {
+		if (constants.O_NOFOLLOW === undefined) {
+			const lst = lstatSync(statePath);
+			if (lst.isSymbolicLink() || !lst.isFile()) return undefined;
+			const parsed: unknown = JSON.parse(readFileSync(statePath, "utf8"));
+			return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+				? { record: parsed as Record<string, unknown>, dev: lst.dev, ino: lst.ino }
+				: undefined;
+		}
+		let fd: number | undefined;
+		try {
+			fd = openSync(statePath, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
+			const st = fstatSync(fd);
+			if (!st.isFile()) return undefined;
+			const buf = Buffer.alloc(st.size);
+			let off = 0;
+			while (off < st.size) {
+				const n = readSync(fd, buf, off, st.size - off, off);
+				if (n <= 0) return undefined;
+				off += n;
+			}
+			const parsed: unknown = JSON.parse(buf.toString("utf8", 0, off));
+			return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+				? { record: parsed as Record<string, unknown>, dev: st.dev, ino: st.ino }
+				: undefined;
+		} finally {
+			if (fd !== undefined) closeSync(fd);
+		}
+	} catch {
+		return undefined;
+	}
+}
+
+/** Revalidates confinement and the bound inode immediately before writing, so a parent swap after the entry check cannot redirect the write outside the trusted dir or onto a substituted file. */
+function writeRecordConfined(
+	statePath: string,
+	record: Record<string, unknown>,
+	confine: ((statePath: string) => boolean) | undefined,
+	bound: BoundRecord | undefined,
+): boolean {
+	try {
+		if (confine && !confine(statePath)) return false;
+		if (bound) {
+			const st = lstatSync(statePath);
+			if (st.isSymbolicLink() || !st.isFile() || st.dev !== bound.dev || st.ino !== bound.ino)
+				return false;
+		}
+	} catch {
+		return false;
+	}
+	return writeRecord(statePath, record);
 }
 
 function priorShip(record: Record<string, unknown>): Partial<ShipState> {
@@ -343,7 +404,8 @@ export function bindShip(
 		statePath,
 		(): BindShipResult => {
 			if (opts.confine && !opts.confine(statePath)) return { outcome: "unavailable" };
-			const record = readRecord(statePath);
+			const bound = readRecordBound(statePath);
+			const record = bound?.record;
 			if (!record) return { outcome: "missing" };
 			const prior = priorShip(record);
 			// A corrupt stored `pr: null` (or any non-object) is no prior PR, not a dereference:
@@ -390,7 +452,7 @@ export function bindShip(
 			if (priorPr && samePr && !isFinished(prior)) {
 				if (sameHead(priorPr.head, pr.head)) {
 					const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
-					return writeRecord(statePath, { ...record, ship })
+					return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 						? { outcome: "updated", ship }
 						: { outcome: "unavailable" };
 				}
@@ -436,7 +498,7 @@ export function bindShip(
 						: {}),
 					updatedAt: now,
 				};
-				return writeRecord(statePath, { ...record, ship })
+				return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 					? { outcome: "updated", ship }
 					: { outcome: "unavailable" };
 			}
@@ -462,7 +524,7 @@ export function bindShip(
 				...(history.length > 0 ? { history } : {}),
 				updatedAt: now,
 			};
-			return writeRecord(statePath, { ...record, ship })
+			return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 				? {
 						outcome: "bound",
 						ship,
@@ -512,7 +574,15 @@ export function markShipMerged(
 		statePath,
 		(): MarkShipMergedResult => {
 			if (opts.confine && !opts.confine(statePath)) return { outcome: "unavailable" };
-			const record = readRecord(statePath);
+			if (
+				opts.mergedAt !== undefined &&
+				(!Number.isSafeInteger(opts.mergedAt) || opts.mergedAt <= 0 || opts.mergedAt > now)
+			)
+				return { outcome: "mismatch" };
+			if (opts.mergeSha !== undefined && !isValidHead(opts.mergeSha))
+				return { outcome: "mismatch" };
+			const bound = readRecordBound(statePath);
+			const record = bound?.record;
 			if (!record) return { outcome: "unavailable" };
 			const prior = priorShip(record);
 			const pr = prior.pr;
@@ -581,7 +651,7 @@ export function markShipMerged(
 			delete ship.blockedReason;
 			delete ship.pending;
 			delete ship.waiting;
-			return writeRecord(statePath, { ...record, ship })
+			return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 				? { outcome: "merged", mergedAt, ship }
 				: { outcome: "unavailable" };
 		},

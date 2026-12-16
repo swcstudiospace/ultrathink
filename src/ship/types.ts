@@ -330,6 +330,10 @@ export interface PrStatus {
 	isCrossRepository?: boolean;
 	/** ISO merge timestamp, when merged and GitHub reported one. */
 	mergedAt?: string;
+	/** Merge commit SHA GitHub reported for the merged PR, when known. */
+	mergeSha?: string;
+	/** Alias of `mergeSha` for callers naming the `mergeCommit` field. */
+	mergeCommitSha?: string;
 }
 
 type ShipPhase = "not-done" | "pr-open" | "needs-fixes" | "ready" | "merged" | "blocked";

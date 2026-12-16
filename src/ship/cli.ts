@@ -2241,16 +2241,18 @@ function validatedPrRef(value: unknown): PrRef | null {
 	};
 }
 
-/** Reads a record via an O_NOFOLLOW fd with explicit-position reads (a symlink swapped in after lstat checks fails the open, never followed); undefined on any doubt. */
-function readRecordNoFollow(path: string): ShipRecord | undefined {
+/** Reads a record via an O_NOFOLLOW fd with explicit-position reads (a symlink swapped in after lstat checks fails the open, never followed), bound to that fd's dev/ino; undefined on any doubt. */
+function readRecordNoFollowBound(
+	path: string,
+): { record: ShipRecord; dev: number; ino: number } | undefined {
 	if (constants.O_NOFOLLOW === undefined) {
 		// Degraded fallback (as in state.ts readRecord): plain read where
 		// O_NOFOLLOW is unavailable, instead of failing every command.
 		try {
 			const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-			return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-				? (parsed as ShipRecord)
-				: undefined;
+			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+			const lst = lstatSync(path);
+			return { record: parsed as ShipRecord, dev: lst.dev, ino: lst.ino };
 		} catch {
 			return undefined;
 		}
@@ -2304,14 +2306,17 @@ function readRecordNoFollow(path: string): ShipRecord | undefined {
 		)
 			return undefined;
 		const parsed: unknown = JSON.parse(buf.toString("utf8", 0, off));
-		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-			? (parsed as ShipRecord)
-			: undefined;
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+		return { record: parsed as ShipRecord, dev: st.dev, ino: st.ino };
 	} catch {
 		return undefined;
 	} finally {
 		if (fd !== undefined) closeSync(fd);
 	}
+}
+
+function readRecordNoFollow(path: string): ShipRecord | undefined {
+	return readRecordNoFollowBound(path)?.record;
 }
 
 /** The session → PR direction of the binding: the PR recorded in the session's ship section, or null. */
@@ -2353,13 +2358,10 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 	let skipped = 0;
 	for (const name of names) {
 		if (!name.endsWith(".json")) continue;
+		let preSt: ReturnType<typeof lstatSync>;
 		try {
-			const st = lstatSync(join(sessionsDir, name));
-			if (st.isSymbolicLink()) {
-				skipped++;
-				continue;
-			}
-			if (!st.isFile()) {
+			preSt = lstatSync(join(sessionsDir, name));
+			if (preSt.isSymbolicLink() || !preSt.isFile()) {
 				skipped++;
 				continue;
 			}
@@ -2367,8 +2369,9 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 			skipped++;
 			continue;
 		}
-		const record = readRecordNoFollow(join(sessionsDir, name));
-		if (!record) {
+		const bound = readRecordNoFollowBound(join(sessionsDir, name));
+		const record = bound?.record;
+		if (!record || !bound || bound.dev !== preSt.dev || bound.ino !== preSt.ino) {
 			skipped++;
 			continue;
 		}
@@ -2382,8 +2385,10 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 			if (
 				again.isSymbolicLink() ||
 				!again.isFile() ||
-				again.dev !== st.dev ||
-				again.ino !== st.ino
+				again.dev !== bound.dev ||
+				again.ino !== bound.ino ||
+				again.dev !== preSt.dev ||
+				again.ino !== preSt.ino
 			) {
 				skipped++;
 				continue;
@@ -2447,6 +2452,8 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 	// No bound PR in the snapshot: never call markShipMerged without expectedPr,
 	// or a concurrent bind could race the unverified locked write.
 	if (!pr) return { ok: false, done: false, reason: "no PR is bound to this session" };
+	let effectiveMergedAt: number | undefined;
+	let effectiveMergeSha: string | undefined;
 	// Always re-verify on GitHub, merged phase or not: phase alone (a partial/corrupt
 	// write with no recorded merge) is never authoritative here.
 	if (pr) {
@@ -2458,7 +2465,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		// Bot-token merges: a recorded author matching GitHub's author is continuity proof;
 		// only legacy author-less refs need the extra `gh api user` call (avoids forcing it
 		// where the token identity has no user endpoint).
-		const authUser = pr.author === undefined ? authenticatedGhUser(github) : undefined;
+		const authUser = authenticatedGhUser(github);
 		const boundRepo = prRepo(pr);
 		const status = github.prStatus(pr.number, boundRepo);
 		const headMatches = headVerified(status, pr.head);
@@ -2474,19 +2481,48 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			originMismatch(boundRecord, boundRepo) ||
 			forkUnproven(status, boundRepo) ||
 			!status.author ||
-			(pr.author === undefined &&
-				(authUser === undefined || status.author.toLowerCase() !== authUser.toLowerCase())) ||
+			(authUser === undefined || status.author.toLowerCase() !== authUser.toLowerCase()) ||
 			(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase()) ||
 			urlRepo === undefined ||
 			urlRepo.toLowerCase() !== boundRepo.toLowerCase() ||
 			!headMatches
 		)
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
+		const ghMergedMs = status.mergedAt ? Date.parse(status.mergedAt) : undefined;
+		const ghMergeSha = status.mergeSha ?? status.mergeCommitSha;
+		const nowMs = ctx.deps.now();
+		if (
+			opts.mergedAt !== undefined &&
+			(ghMergedMs === undefined ||
+				!Number.isFinite(ghMergedMs) ||
+				opts.mergedAt !== ghMergedMs ||
+				opts.mergedAt > nowMs)
+		)
+			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
+		if (
+			opts.mergeSha !== undefined &&
+			(!/^[0-9a-f]{7,64}$/i.test(opts.mergeSha) ||
+				ghMergeSha === undefined ||
+				!headsCompatible(ghMergeSha, opts.mergeSha))
+		)
+			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
+		effectiveMergedAt =
+			opts.mergedAt ??
+			(ghMergedMs !== undefined && Number.isFinite(ghMergedMs) && ghMergedMs <= nowMs
+				? ghMergedMs
+				: undefined);
+		effectiveMergeSha =
+			opts.mergeSha ??
+			(ghMergeSha !== undefined && /^[0-9a-f]{7,64}$/i.test(ghMergeSha)
+				? ghMergeSha
+				: undefined);
 	}
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
 	const result = markShipMerged(resolve(ctx.statePath), {
 		...opts,
+		...(effectiveMergedAt !== undefined ? { mergedAt: effectiveMergedAt } : {}),
+		...(effectiveMergeSha !== undefined ? { mergeSha: effectiveMergeSha } : {}),
 		...(pr ? { expectedPr: pr } : {}),
 		expectedOrigins: sessionOriginRepos(boundRecord),
 		confine: (p) => inSessionsDir(p),
@@ -2679,6 +2715,8 @@ export async function runShip(
 				return usageError("--merged-at must be epoch milliseconds");
 			mergedAtMs = parsed;
 		}
+		if (mergeSha !== undefined && !/^[0-9a-f]{7,64}$/i.test(mergeSha))
+			return usageError("--merge-sha must be a sha");
 	} else if (bindFlagsUsed) {
 		return usageError(
 			"--repo, --pr, --head, --base, --url, --replace, --sessions-dir, --merged-at and --merge-sha apply to bind, find and mark-merged",

@@ -453,7 +453,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					fields,
 				]);
 			let r = view(
-				"state,headRefOid,baseRefName,mergeable,statusCheckRollup,url,author,isCrossRepository,headRepository,mergedAt",
+				"state,headRefOid,baseRefName,mergeable,statusCheckRollup,url,author,isCrossRepository,headRepository,mergedAt,mergeCommit",
 			);
 			// Older gh rejects unknown fields: retry with the legacy field set so existing
 			// merge-gate/review callers keep working (fork fields simply stay unproven).
@@ -481,6 +481,10 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				...(headRepo ? { headRepo } : {}),
 				...(typeof o.isCrossRepository === "boolean" ? { isCrossRepository: o.isCrossRepository } : {}),
 				...(str(o.mergedAt) ? { mergedAt: str(o.mergedAt) } : {}),
+				...(() => {
+					const oid = str(asObj(o.mergeCommit)?.oid) ?? str(o.mergeCommit);
+					return oid ? { mergeSha: oid, mergeCommitSha: oid } : {};
+				})(),
 			};
 		},
 		merge({ number, method, headSha }) {
