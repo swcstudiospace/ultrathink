@@ -1905,12 +1905,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * already-shrunk text (cap + omitted marker) from being re-shrunk on every pass.
 	 */
 	/** Hard cap guarantee (F-1/F-4): never emit more than cap, whatever shrink/balance/re-wrap did. */
-	function hardCapFinal(text: string, cap: number): string {
+	function hardCapFinal(text: string, cap: number, priorOmitted?: number): string {
 		const limit = cap;
 		if (text.length <= limit) return balanceDirectionalIsolates(text, limit);
 		// headTail emits budget + omitted marker (F-5): shrink its budget by the marker
 		// length (re-measured as the omitted count shifts) so the total never exceeds cap.
-		let cut = /\n… omitted \d+ chars …\n/.test(text) ? recutMarkedOmitted(text, cap) : headTailWithin(text, cap);
+		// F-6: thread the known prior so a forged in-text marker cannot replace genuine omission.
+		let cut = /\n… omitted \d+ chars …\n/.test(text) ? recutMarkedOmitted(text, cap, priorOmitted) : headTailWithin(text, cap);
 		for (let i = 0; i < 3 && cut.length > limit; i += 1) {
 			const markers = cut.match(/\n… omitted \d+ chars …\n/g);
 			const marker = markers?.[markers.length - 1] ?? "";
@@ -1930,7 +1931,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * recombined escape/Cf sequence that only a fresh scan can strip. The budget
 	 * reaches 0 (empty, checked) in the pathological oscillation case.
 	 */
-	function finalizeChecked(text: string, cap: number): string {
+	function finalizeChecked(text: string, cap: number, priorOmitted?: number): string {
 		let cur = text;
 		let budget = cap;
 		for (let i = 0; i < 8; i += 1) {
@@ -1938,7 +1939,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (normalized.length <= cap) return normalized;
 			const excess = normalized.length - budget;
 			budget = Math.max(0, budget - excess - 8);
-			cur = hardCapFinal(normalized, budget);
+			cur = hardCapFinal(normalized, budget, priorOmitted);
 			if (budget === 0) {
 				const checked = normalizeCheckedOutput(cur).text;
 				return checked.length <= cap ? checked : "";
@@ -1984,7 +1985,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 */
 	function finalizeAlreadyNormalized(text: string, cap: number, priorOmitted?: number): string {
 		// F-4/F-9: balance-only closure is sound only for genuinely escape-free text. Any live introducer (recombined by a shrink/emission cut of raw archived text, e.g. read_span flag-off) closes through the checked normalize loop instead of shipping a payload suffix as trusted plain text.
-		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap);
+		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap, priorOmitted);
+		// F-5: marked text is evidence of a prior fragment-local cut whose introducer may live in a discarded fragment (payload suffix now looks plain); without a known prior proving full-context escape adjustment, close through a fresh checked scan instead of balance-only trust.
+		if (priorOmitted === undefined && /\n… omitted \d+ chars …\n/.test(text)) return finalizeChecked(text, cap, priorOmitted);
 		// Flag-off: the full control set (bare CR, VT/FF, NEL, U+2028/U+2029, bidi/format)
 		// must also escalate - balance-only closure would ship it raw (F-1/F-6). Flag-on
 		// already-normalized text legitimately carries balanced isolates, so it keeps
@@ -2065,12 +2068,53 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const postM = genuine(normalized);
 			if (preM !== null && postM !== null) {
 				const known = priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted : 0;
+				// F-1: never trust the in-text claim when prior is undefined (raw/non-truncated text): a forged marker must not supply the omission base. Only a preCapRaw-generated marker (boundedInfo.omitted>0) or an explicit prior>0 is trusted.
 				const base =
 					boundedInfo.omitted > 0 ? known + boundedInfo.omitted
-					: priorOmitted === undefined ? Number(preM[1])
-					: priorOmitted > 0 ? priorOmitted
+					: priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted
 					: -1;
-				const stripped = Math.max(0, (preNorm.length - preM[0].length) - (normalized.length - postM[0].length));
+				// F-1: count units normalize actually drops in retained segments, not net length diff (which counts balance-appended PDIs/synthetic re-openers in preNorm and lets TAB expansion/isolate wraps cancel real stripping). Balance-appended PDIs are excluded via retainedOut; tail synthetic leading openers are excluded; expansions in normalized never subtract.
+				const droppedIn = (seg: string, isTail: boolean): number => {
+					const copied = balanceInfo(seg).retainedOut;
+					const body = isTail ? copied.replace(/^[\u2066-\u2068]+/, "") : copied;
+					let drops = 0;
+					for (let i = 0; i < body.length; ) {
+						const cu = body.charCodeAt(i);
+						if (cu === 0x1b || cu === 0x9b || cu === 0x9d || cu === 0x90 || cu === 0x98 || cu === 0x9e || cu === 0x9f) {
+							const e = Math.max(escapeSequenceEndAt(body, i), i + 1);
+							drops += e - i;
+							i = e;
+							continue;
+						}
+						const cp = body.codePointAt(i) ?? 0;
+						const l = cp > 0xffff ? 2 : 1;
+						const ch = body.slice(i, i + l);
+						// CRLF folds 2->1 (drop CR); bare CR/VT/FF/NEL/2028/2029 fold 1->1.
+						if (cp === 0x0d) { if (body.charCodeAt(i + l) !== 0x0a) drops += 0; else drops += 1; }
+						else if (cp === 0x09 || cp === 0x0a || cp === 0x0b || cp === 0x0c || cp === 0x85 || cp === 0x2028 || cp === 0x2029) { /* folded/expanded, not dropped */ }
+						else if (FLAG_OFF_CONTROL_RE.test(ch) || (cp >= 0xfe00 && cp <= 0xfe0f && cp !== 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef) || (cp >= 0xd800 && cp <= 0xdfff)) drops += l;
+						else if (cp === 0x200d || cp === 0xfe0f) {
+							const prev = i > 0 ? (body.codePointAt(i - 1) ?? 0) : 0;
+							const next = i + l < body.length ? (body.codePointAt(i + l) ?? 0) : 0;
+							const keep = cp === 0x200d ? (isEmojiCodePoint(prev) && isEmojiCodePoint(next)) : isEmojiCodePoint(prev);
+							if (!keep) drops += l;
+						}
+						i += l;
+					}
+					// Stray PDIs balance dropped from retainedOut were dropped by normalize too.
+					let depth = 0;
+					for (let i = 0; i < seg.length; ) {
+						const cp = seg.codePointAt(i) ?? 0;
+						const l = cp > 0xffff ? 2 : 1;
+						if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
+						else if (cp === 0x2069) { if (depth === 0) drops += 1; else depth -= 1; }
+						i += l;
+					}
+					return drops;
+				};
+				const stripped =
+					droppedIn(preNorm.slice(0, preM.index), false) +
+					droppedIn(preNorm.slice(preM.index + preM[0].length), true);
 				if (base >= 0 && Number.isSafeInteger(base)) {
 					adjustedOmitted = base + stripped;
 					normalized = normalized.slice(0, postM.index) + `\n… omitted ${adjustedOmitted} chars …\n` + normalized.slice(postM.index + postM[0].length);
@@ -2240,9 +2284,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const cappedLines = ((): string => {
 					const lines = normalized.split("\n");
 					if (lines.length <= 200) return normalized;
+					// F-2: flag-off sanitizeFlagOff may itself have pre-capped (inserting/adjusting a genuine marker) even though checkedSpan is null; only then is its marker genuine (preCapRaw on the raw span proves truncation). Otherwise any marker is content.
+					const flagOffPreCapped = !checkedSpan && !flags.normalizeOutput && preCapRaw(text, spanCap).omitted > 0;
 					const markerIdx = checkedSpan?.preCapped
 						? lines.findLastIndex((l) => l === `… omitted ${checkedSpan.priorOmitted} chars …`)
-						: -1;
+						: flagOffPreCapped
+							? lines.findLastIndex((l) => /^… omitted \d+ chars …$/.test(l))
+							: -1;
 					const markerLine = markerIdx >= 0 ? (lines[markerIdx] ?? "") : null;
 					const headAvail = markerIdx >= 0 ? lines.slice(0, markerIdx) : lines;
 					const tailAvail = markerIdx >= 0 ? lines.slice(markerIdx + 1) : [];

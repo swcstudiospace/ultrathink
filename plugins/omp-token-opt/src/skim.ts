@@ -265,13 +265,8 @@ export function readSkimSpan(
 		// (its stat cannot be pinned against the archive-time stat, which
 		// never existed). Fail closed for this call without destroying the
 		// entry (F-5).
-		if (expectedHash === undefined) return null;
-		try {
-			statSync(key);
-			return null;
-		} catch {
-			// Still unresolved: the archived body is the only copy of the pinned version.
-		}
+		// F-4: caller-supplied expectedHash (copied from the skim marker) is no proof against a mutated on-disk file that evaded mention eviction; stat-less entries never serve a span.
+		return null;
 	}
 	const body = entry.body;
 	// Truncated archive (F-7): spans reaching past the retained prefix fail closed

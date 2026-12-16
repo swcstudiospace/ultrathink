@@ -48,10 +48,21 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 	const stack: number[] = [];
 	// boundInput[k] = input code units covered by the first k code points of `out`.
 	const boundInput: number[] = [0];
+	// F-3: isolates inside an escape payload are opaque bytes, not real depth.
+	let escapeEnd = -1;
+	const isIntro = (c: number): boolean =>
+		c === 0x1b || c === 0x9b || c === 0x9d || c === 0x90 || c === 0x98 || c === 0x9e || c === 0x9f;
 	for (let i = 0; i < text.length; ) {
 		const cp = text.codePointAt(i) ?? 0;
 		const len = cp > 0xffff ? 2 : 1;
 		const s = text.slice(i, i + len);
+		if (i < escapeEnd) {
+			out += s;
+			boundInput.push(i + len);
+			i += len;
+			continue;
+		}
+		if (isIntro(cp)) escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len);
 		if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) {
 			stack.push(cp);
 			out += s;
@@ -131,6 +142,21 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 		const escTrimmed = trimUnterminatedEscape(kept);
 		if (escTrimmed.length < kept.length) {
 			kept = escTrimmed;
+			// F-3: recompute depth on the trimmed prefix (escape-aware) before appending PDIs.
+			bestDepth = 0;
+			{
+				let escEnd = -1;
+				for (let i = 0; i < kept.length; ) {
+					const cp = kept.codePointAt(i) ?? 0;
+					const l = cp > 0xffff ? 2 : 1;
+					if (i < escEnd) { i += l; continue; }
+					if (cp === 0x1b || cp === 0x9b || cp === 0x9d || cp === 0x90 || cp === 0x98 || cp === 0x9e || cp === 0x9f)
+						escEnd = Math.max(escapeSequenceEndAt(kept, i), i + l);
+					else if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) bestDepth += 1;
+					else if (cp === 0x2069 && bestDepth > 0) bestDepth -= 1;
+					i += l;
+				}
+			}
 			let cps = 0;
 			for (let i = 0; i < kept.length; ) {
 				i += (kept.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
