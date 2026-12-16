@@ -102,6 +102,17 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		expect(multi.filter((r) => r.anchor)).toEqual([]);
 		const bare = touchedRangesFromPatch("@@ -12,1 +12,3 @@\n+if (false)\n+return;\n ctx\n");
 		expect(bare.filter((r) => r.anchor)).toEqual([]);
+		// F-25: braced-next-line, empty-body, and split-condition forms.
+		const bracedNext = touchedRangesFromPatch(
+			"@@ -12,1 +12,4 @@\n+if (false)\n+{\n+return;\n+}\n ctx\n",
+		);
+		expect(bracedNext.filter((r) => r.anchor)).toEqual([]);
+		const emptyWhile = touchedRangesFromPatch("@@ -12,1 +12,2 @@\n+while(false){}\n ctx\n");
+		expect(emptyWhile.filter((r) => r.anchor)).toEqual([]);
+		const split = touchedRangesFromPatch(
+			"@@ -12,1 +12,4 @@\n+if (\n+false\n+) return;\n ctx\n",
+		);
+		expect(split.filter((r) => r.anchor)).toEqual([]);
 		const live = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+if (!ok) return;\n ctx\n`);
 		expect(live.filter((r) => r.anchor)).toEqual([
 			{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true },
@@ -118,13 +129,10 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		expect(parseGhJsonObjects('echoed {"filename":"src/a.ts"} tail')).toEqual([]);
 	});
 
-	test("parseGhJsonObjects recovers a line-start object after a leading log line (F-24)", () => {
-		expect(parseGhJsonObjects('log line\n{"filename":"src/a.ts","patch":"x"}')).toEqual([
-			{ filename: "src/a.ts", patch: "x" },
-		]);
-		expect(parseGhJsonObjects('warning: hi\n{"filename":"src/a.ts","patch":"x"}\n')).toEqual([
-			{ filename: "src/a.ts", patch: "x" },
-		]);
+	test("parseGhJsonObjects rejects a line-start object after a leading log line (F-23)", () => {
+		// F-23: unauthenticated log-prefixed objects are forged evidence.
+		expect(parseGhJsonObjects('log line\n{"filename":"src/a.ts","patch":"x"}')).toEqual([]);
+		expect(parseGhJsonObjects('warning: hi\n{"filename":"src/a.ts","patch":"x"}\n')).toEqual([]);
 		// First-unit and NDJSON shapes (no preceding log text) still parse.
 		expect(
 			parseGhJsonObjects('{"filename":"src/a.ts","patch":"x"}\n{"filename":"src/b.ts"}'),
@@ -1034,7 +1042,7 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 	// (head moved + touched path + overlapping '-' hunk). Without that
 	// evidence the fold clears nothing (see the untouched-file, same-head
 	// and unlocated tests); barring severity would latch majors forever.
-	test("a seeded stale major clears via the one-shot verification fold, with no extra review", async () => {
+	test("a seeded stale minor clears via the one-shot verification fold, with no extra review (F-19: majors never clear synthetically)", async () => {
 		const priorLedger = createLedger("acme/app", 7);
 		reconcileRound(
 			priorLedger,
@@ -1043,7 +1051,7 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 					body: "cache write races on concurrent put",
 					path: "src/c.ts",
 					line: 9,
-					severity: "major",
+					severity: "minor",
 					kind: "correctness",
 					provenance: "incumbent",
 				},
@@ -1745,7 +1753,7 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
 	});
 
-	test("F-24: an arm whose autoMergeRequest reports no commit verifies via matching headRefOid on older gh", async () => {
+	test("F-27: an arm whose autoMergeRequest reports no commit is unverifiable - headRefOid never substitutes", async () => {
 		const h = harness({ reviews: [pass] });
 		const fr = fixRun();
 		const run: Run = (argv) => {
@@ -1762,8 +1770,8 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 			return fr.run(argv);
 		};
 		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
-		expect(out.status).toBe("armed");
-		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(false);
+		expect(out.status === "blocked" || out.status === "failed").toBe(true);
+		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
 	});
 
 	// F-11: a throwing post-arm gh pr view (view stays undefined) must
@@ -1796,7 +1804,7 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 					body: "cache write races on concurrent put",
 					path: "src/c.ts",
 					line: 9,
-					severity: "major",
+					severity: "minor",
 					kind: "correctness",
 					provenance: "incumbent",
 				},

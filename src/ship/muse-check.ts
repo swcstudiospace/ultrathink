@@ -85,22 +85,25 @@ export function isCheckAuthFailure(text: string): boolean {
 	// later (echoed/PR-controlled bodies quote one on line 2+) never counts.
 	const nonEmpty = text.split("\n").filter((l) => l.trim().length > 0);
 	if (nonEmpty.length === 0) return false;
-	// F-23: gh may emit several warning/context/diagnostic lines before
-	// its anchored error, and may pretty-print the JSON body over many
-	// lines - a fixed first-3-lines window missed genuine credential
-	// rejections (verdict lost, no remint). The STRUCTURE still gates:
-	// only an anchored gh:/GraphQL: line or a line-start balanced JSON
-	// object whose parsed message is exactly Bad credentials counts, at
-	// any position; a bare phrase anywhere never counts.
+	// F-20/F-21: only gh's FIRST output unit counts - the first 3
+	// non-empty lines (gh may prefix a few warning/context lines, the
+	// same window postMuseCheck's display extraction uses). Anchored
+	// shapes or line-start JSON objects appearing later are echoed /
+	// PR-controlled content and must never drive a credential remint.
+	// A bare phrase anywhere never counts.
 	const anchoredGh = /^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i;
-	if (nonEmpty.some((l) => anchoredGh.test(l.trim()))) return true;
-	// JSON shape: the first balanced object beginning at a line start,
-	// wherever it starts; trailing gh lines after the object ignored.
+	if (nonEmpty.slice(0, 3).some((l) => anchoredGh.test(l.trim()))) return true;
+	// JSON shape: the first balanced object beginning at a line start
+	// within the first 3 non-empty lines; trailing gh lines ignored.
 	let trimmed = "";
 	{
 		const lines = text.split("\n");
+		let seen = 0;
 		for (let li = 0; li < lines.length; li++) {
 			const raw = lines[li] as string;
+			if (raw.trim().length === 0) continue;
+			seen++;
+			if (seen > 3) break;
 			if (raw.trimStart().startsWith("{")) {
 				trimmed = lines.slice(li).join("\n").trim();
 				break;
@@ -300,7 +303,10 @@ export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCh
 						break;
 					}
 				}
-				break;
+				// F-21: a garbled/no-message first object does not stop the
+				// scan - a later valid object within the same first-3-
+				// non-empty-line window (matching isCheckAuthFailure) wins.
+				if (jsonMessage !== null) break;
 			}
 		}
 		const firstLine = displaySource.split("\n").find((l) => l.trim().length > 0) ?? "";

@@ -642,9 +642,11 @@ describe("reconcileRound", () => {
 		expect(
 			findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "a".repeat(40)),
 		).toBe(false);
-		// Arbitration: a located MAJOR is a candidate exactly when the
-		// evidence is there - own-head touched path + overlapping '-' hunk.
-		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges)).toBe(true);
+		// F-19: a located MAJOR is NEVER a synthetic-refold candidate -
+		// content-blind '-' overlap without a new review must not clear
+		// high-stakes findings; it needs a real later round.
+		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges)).toBe(false);
+		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "b".repeat(40), 2)).toBe(false);
 		// A cosmetic head move (own-head ranges present, no overlapping
 		// hunk) makes nothing a candidate, at any severity.
 		expect(

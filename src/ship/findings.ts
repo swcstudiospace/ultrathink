@@ -359,9 +359,10 @@ export interface ReconcileResult {
  * callers supplying NO evidence (neither field) fail closed unless they
  * explicitly opt into the legacy later-round rule
  * (`allowLegacyLaterRoundWithoutEvidence`).
- * Unlocated blocker/major/security
- * findings never auto-address by disappearance; unlocated minor/nit
- * non-security findings require a later round on a moved head.
+ * Unlocated findings never auto-address by disappearance when any
+ * evidence channel is supplied, at every severity (later round + moved
+ * head alone is never evidence); the legacy disappearance rule applies
+ * only on explicit opt-in with no evidence supplied.
  * Disputed
  * findings are exempt from the auto-transition either way: a dispute is a
  * human stance, and disappearance alone does not settle it.
@@ -391,21 +392,15 @@ export interface ReconcileResult {
  * comparable filter), matching the high-stakes '-' requirement in
  * reconcileRound.
  *
- * Severity (SPE-47514 arbitration): the synthetic refold gate is the main
- * fold's evidence gate, severity-blind for located findings. A
- * blocker/major/security finding raised on an earlier round clears as a
- * refold candidate exactly when the fold's head has moved and its own-head
- * evidence shows the flagged lines touched - barring high stakes outright
- * re-arms the cross-run latch through the back door: the refold round is
- * by design strictly later than every open seeded finding's roundRaised,
- * so the evidence gate is the ONLY path those findings get in a fresh
- * run, and a blanket ban latches seeded majors forever. A cosmetic edit
- * can still yield an overlapping '-' hunk; the arbitration accepts that
- * residual risk because the identical evidence already clears majors in
- * real later rounds. Unlocated findings have no file evidence to fold
- * on: only minor/nit non-security ones qualify (mirroring
- * reconcileRound's unlocated rule), strictly later on a verifiably moved
- * head; the main fold remains the authority that actually clears them.
+ * Severity: the synthetic refold carries NO new review, so content-blind
+ * '-' overlap alone (a cosmetic edit can yield one) must never clear a
+ * blocker/major/security finding - those require a real later round that
+ * re-reviews the moved head. Only minor/nit non-security located
+ * findings qualify here, on moved head + own-head touched path +
+ * overlapping '-' hunk. Unlocated findings have no file evidence to fold
+ * on and fail closed at every severity; only an explicit human
+ * disposition (or the legacy no-evidence opt-in in reconcileRound)
+ * resolves them.
  */
 export function findingEvidenceEligible(
 	finding: Finding,
@@ -423,6 +418,15 @@ export function findingEvidenceEligible(
 	// what distinguishes a patched defect from a merely-missed one.
 	if (finding.disposition.status !== "open") return false;
 	if (round !== undefined && round <= finding.roundRaised) return false;
+	// F-19: the synthetic refold has no new review, so a content-blind
+	// '-' overlap must never clear high-stakes findings; they require a
+	// real later round on the moved head.
+	if (
+		finding.severity === "blocker" ||
+		finding.severity === "major" ||
+		finding.kind === "security"
+	)
+		return false;
 	if (!finding.headSha) return false;
 	const rawPath = finding.location?.path;
 	const path = typeof rawPath === "string" ? rawPath.trim() : "";
@@ -441,7 +445,8 @@ export function findingEvidenceEligible(
 	// paths (exact or trimmed) and, when a current head is supplied, it must
 	// differ from the raised head. Ranges presence alone is not enough.
 	if (currentHeadSha !== undefined && finding.headSha === currentHeadSha) return false;
-	const own = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+	const own = (o: unknown, k: string): boolean =>
+		typeof o === "object" && o !== null && Object.prototype.hasOwnProperty.call(o, k);
 	// F-18: own-property + Array guard - a plain-object record keyed by an
 	// attacker-controlled headSha ("toString", "__proto__", ...) must never
 	// surface an inherited Object.prototype member here.
@@ -456,7 +461,7 @@ export function findingEvidenceEligible(
 	const rangesForHead = own(touchedRangesByHead, finding.headSha)
 		? touchedRangesByHead[finding.headSha]
 		: undefined;
-	if (rangesForHead !== undefined) {
+	if (typeof rangesForHead === "object" && rangesForHead !== null) {
 		const ownRanges = own(rangesForHead, rawPath)
 			? rangesForHead[rawPath]
 			: own(rangesForHead, path)
@@ -733,15 +738,18 @@ export function reconcileRound(
 		const rangesChannelSupplied =
 			input.touchedRanges !== undefined || input.touchedRangesByHead !== undefined;
 		const rangesOverlap = located && rangesOverlapFinding(finding, locatedPath);
-		const touchedPathOk = touchedForFinding || (!pathChannelSupplied && rangesOverlap);
+		// F-17/F-12: touched-path evidence is mandatory from the path
+		// channel itself; ranges overlap NEVER substitutes for a missing
+		// per-head path entry (ranges-only callers clear nothing).
+		const touchedPathOk = touchedForFinding;
 		// F-8: ranges are mandatory whenever a ranges channel is supplied.
 		// With a per-head map, a missing entry for this head (ranges fetch
 		// skipped/unavailable, or recorded only paths) fails closed exactly
 		// like a present-but-empty entry: path evidence alone must never
 		// bypass the hunk-overlap gate. This matches findingEvidenceEligible.
-		// F-15/F-14: rangesOverlap below is mandatory for every located
-		// finding whenever evidence is supplied, even when no ranges
-		// channel was supplied at all (rangesOverlap is then false).
+		// F-17: rangesOverlap is mandatory only when a ranges channel was
+		// supplied; with NO ranges channel at all, touched-path evidence
+		// suffices (rangesChannelSupplied gates it, not evidenceSupplied).
 		// F-10: a LEFT-side finding with a line never auto-addresses in any
 		// channel (ranges, touched-path-only, or legacy opt-in): its line
 		// is in base coordinates, incomparable to raised-head evidence.
@@ -752,12 +760,18 @@ export function reconcileRound(
 		const leftLined = located && finding.location?.side === "LEFT" && hasLine;
 		const pathOnlyLocated = located && !hasLine;
 		const eligible =
-			located && !leftLined && !pathOnlyLocated
+			located &&
+			!leftLined &&
+			!pathOnlyLocated &&
+			// F-19: the synthetic refold (excludeInsertionAnchors) has no
+			// new review, so it never clears high-stakes findings on
+			// content-blind '-' overlap alone.
+			!(input.excludeInsertionAnchors === true && highStakes)
 				? evidenceSupplied
 					? headMoved &&
 					  touchedPathOk &&
 					  laterRound &&
-					  rangesOverlap
+					  (!rangesChannelSupplied || rangesOverlap)
 					: input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
 				: !located &&
 				  !highStakes &&

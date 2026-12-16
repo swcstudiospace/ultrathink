@@ -248,8 +248,10 @@ describe("isCheckAuthFailure", () => {
 		["generic prefix\ngh: Bad credentials (HTTP 401)", true],
 		["warning: hook output\ngh: Bad credentials (HTTP 401)", true],
 		["warning: one\nwarning: two\nGraphQL: Bad credentials (HTTP 401)", true],
-		["a\nb\nc\nd\ngh: Bad credentials (HTTP 401)", true],
-		['x\nx\nx\nx\n{\n"message":"Bad credentials"\n}', true],
+		// F-20: beyond the first 3 non-empty lines, anchored/JSON shapes
+		// are echoed/PR-controlled content - never auth evidence.
+		["a\nb\nc\nd\ngh: Bad credentials (HTTP 401)", false],
+		['x\nx\nx\nx\n{\n"message":"Bad credentials"\n}', false],
 		[`${"x".repeat(250)} Bad credentials (HTTP 401)`, false],
 		["Bad credentials (HTTP 401)", false],
 		["gh: Validation Failed", false],

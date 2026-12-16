@@ -277,16 +277,11 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 			continue;
 		}
 		if (c !== "{" && c !== "[") {
-			// F-24: a leading log/diagnostic line before the genuine
-			// listing must not drop it - skip to the next line-start and
-			// keep scanning for the first unit. Once a unit has been
-			// collected, any other top-level char still stops the scan
-			// (nothing after junk is ever accepted).
-			if (out.length > 0) break;
-			const nl = stdout.indexOf("\n", idx);
-			if (nl < 0) break;
-			idx = nl + 1;
-			continue;
+			// F-23: strict scanner - ANY non-JSON top-level char stops the
+			// scan, including a leading log line. A forged/PR-controlled
+			// line-start object after a log line must never be accepted
+			// as a genuine gh listing; genuine listings are pure JSON.
+			break;
 		}
 		const end = scanSpan(idx);
 		if (end < 0) break;
@@ -406,6 +401,7 @@ export function touchedRangesFromPatch(patch: string): {
 	// code and must not set blockHasCode.
 	let deadDepth = 0;
 	let pendingDeadBody = false;
+	let deadCondBuf: string[] | null = null;
 	// F-18: whitespace-only edits must not emit LEFT evidence. Deletions
 	// are placeholders suppressed when an added line in the same change
 	// block has identical trimmed content.
@@ -413,6 +409,18 @@ export function touchedRangesFromPatch(patch: string): {
 		[];
 	let pendingAdds: string[] = [];
 	const flushChangeBlock = (): void => {
+		// F-19: a semantically neutral block edit (internal reformat,
+		// trailing-comment change, or lines split/joined) whose TOKEN
+		// stream is unchanged emits no LEFT evidence at all.
+		const blockKey = (texts: readonly string[]): string =>
+			texts.map((t) => t.replace(/\/\/.*$/, "").replace(/\s+/g, "")).join("\n");
+		const delKey = blockKey(pendingDeletes.map((d) => d.text));
+		if (delKey.length > 0 && delKey === blockKey(pendingAdds)) {
+			for (const d of pendingDeletes) d.ref.lineStart = 0;
+			pendingDeletes = [];
+			pendingAdds = [];
+			return;
+		}
 		const counts = new Map<string, number>();
 		for (const t of pendingAdds) counts.set(t, (counts.get(t) ?? 0) + 1);
 		for (const d of pendingDeletes) {
@@ -441,6 +449,7 @@ export function touchedRangesFromPatch(patch: string): {
 		inInsertBlock = false;
 		deadDepth = 0;
 		pendingDeadBody = false;
+		deadCondBuf = null;
 	};
 	for (const line of patch.split("\n")) {
 		const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
@@ -476,9 +485,31 @@ export function touchedRangesFromPatch(patch: string): {
 			// F-10: obvious no-op insertions never anchor.
 			// F-22: any statically-false guard is dead whatever follows.
 			const deadRest = deadGuardRest(inserted);
+			// F-25: a guard condition split across inserted lines
+			// (`if (\nfalse\n)`) buffers until its closing paren.
+			let splitDeadGuard = false;
+			if (deadCondBuf !== null) {
+				deadCondBuf.push(inserted);
+				const joined = deadCondBuf.join(" ");
+				const close = joined.indexOf(")", joined.indexOf("("));
+				if (close >= 0) {
+					splitDeadGuard = staticallyFalseCondition(
+						joined.slice(joined.indexOf("(") + 1, close),
+					);
+					deadCondBuf = null;
+				} else splitDeadGuard = true;
+			} else if (
+				deadRest === null &&
+				/^(?:if|while)\s*\(/.test(inserted) &&
+				(inserted.match(/\(/g)?.length ?? 0) > (inserted.match(/\)/g)?.length ?? 0)
+			) {
+				deadCondBuf = [inserted];
+				splitDeadGuard = true;
+			}
 			const isNoOp =
 				/^void\s+[\w$.]+\s*;?$/.test(inserted) ||
 				deadRest !== null ||
+				splitDeadGuard ||
 				/^(0|true|false|null|undefined)\s*;$/.test(inserted) ||
 				inserted === ";";
 			// F-11: dead bodies of a multi-line statically-false guard
@@ -486,7 +517,7 @@ export function touchedRangesFromPatch(patch: string): {
 			// statement) never count as code either.
 			const braceNet = (s: string): number =>
 				(s.match(/\{/g)?.length ?? 0) - (s.match(/\}/g)?.length ?? 0);
-			const deadGuard = deadRest !== null;
+			const deadGuard = deadRest !== null || splitDeadGuard;
 			let inDeadBody = false;
 			if (deadDepth > 0) {
 				inDeadBody = true;
@@ -497,7 +528,7 @@ export function touchedRangesFromPatch(patch: string): {
 				if (braceNet(inserted) > 0) deadDepth = braceNet(inserted);
 			} else if (deadGuard) {
 				inDeadBody = true;
-				const rest = (deadRest ?? "").trim();
+				const rest = (deadRest ?? "").replace(/\/\/.*$/, "").trim();
 				if (rest.length === 0) pendingDeadBody = true;
 				else if (braceNet(inserted) > 0) deadDepth = braceNet(inserted);
 			}
@@ -665,9 +696,8 @@ function armAutoMergeWithGh(input: {
 				error: "auto-merge armed on a different commit than reviewed",
 				mayHaveArmed: true,
 			};
-		const headOid = typeof parsed.headRefOid === "string" ? parsed.headRefOid : undefined;
-		if (headOid && headOid.toLowerCase() === input.headSha.toLowerCase())
-			return { ok: true, merged: false };
+		// F-27: headRefOid is the CURRENT head, never proof the ARMED
+		// commit equals the reviewed head - no fallback substitution.
 		return {
 			ok: false,
 			error: "auto-merge arm could not be verified against the reviewed head",
@@ -1252,7 +1282,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							{ cwd: input.cwd, timeoutMs },
 						);
 						if (commits.exitCode === 0) {
-							for (const sha of parseGhFilenameListing(commits.stdout).slice(0, 100)) {
+							// F-26: >100 commits would silently miss changes in
+							// later commits - skip the sweep entirely (fail
+							// closed) instead of supplying incomplete evidence.
+							const sweepShas = parseGhFilenameListing(commits.stdout);
+							if (sweepShas.length > 100)
+								console.error(
+									`muse-ci: per-commit sweep skipped: ${sweepShas.length} commits exceeds the 100-commit bound; swept-path evidence incomplete, failing closed`,
+								);
+							for (const sha of sweepShas.length > 100 ? [] : sweepShas) {
 								if (!/^[0-9a-f]{40,64}$/i.test(sha)) continue;
 								try {
 									const detail = run(
@@ -1354,7 +1392,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 										p.includes(":(") ||
 										/[*?[\]\\^]/.test(p) ||
 										/^[a-zA-Z]:/.test(p) ||
-										p.split("/").includes("..")
+										p.split("/").includes("..") ||
+										// F-24: '.' / trailing-slash / empty-segment
+										// and colon-magic segments ('::', ':^', ':!')
+										// could widen the diff beyond one file.
+										p.split("/").some(
+											(seg) => seg === "" || seg === "." || seg.startsWith(":"),
+										)
 									)
 										continue;
 									try {
@@ -1883,10 +1927,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					// F-13: headRefOid proves only the current head, not the
 					// armed commit; absent armedOid is unverifiable - fail
 					// closed, never substitute the current head.
-					const headOid =
-						typeof parsed.headRefOid === "string" ? parsed.headRefOid : undefined;
-					const unverifiable =
-						!req || (!armedOid && headOid?.toLowerCase() !== finalHead.toLowerCase());
+					// F-27: absent armedOid is unverifiable - never treat
+					// headRefOid (current head) as the armed commit.
+					const unverifiable = !req || !armedOid;
 					if (unverifiable || (armedOid && armedOid.toLowerCase() !== finalHead.toLowerCase())) {
 						const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 						return {

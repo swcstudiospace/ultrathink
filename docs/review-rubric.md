@@ -51,17 +51,16 @@ waived/false-positive disposition. Minor and nit non-security
 findings likewise require a later round: a same-round fold never
 clears any located finding on touched-file evidence alone. The
 cross-run latch (SPE-47514) resolves through the driver's bounded
-in-run verification fold. The synthetic refold gate is the evidence
-gate, not a severity ban: a blocker/major/security finding clears
-through it exactly when the fold's head moved AND its own-head
-evidence shows the flagged lines touched (touched path + actual
-overlapping '-' hunk - anchors never count) - that evidence is what
-proves the defect was patched, not merely missed twice; without it
-the refold clears nothing. Whitespace-only edits produce no '-'
-evidence: deletions whose whitespace-normalized text matches an added
-line in the same change block, and blank/whitespace-only deletions,
-are suppressed in `touchedRangesFromPatch`, so a cosmetic whitespace
-edit cannot launder a finding through the refold or a real round.
+in-run verification fold for minor/nit non-security findings only.
+The synthetic refold carries no new review, so blocker, major and
+security-kind findings NEVER clear through it (content-blind '-'
+overlap alone is not proof of a patch); they clear only in a real
+later round that re-reviews the moved head, on the same evidence
+gate. Semantically neutral edits produce no '-' evidence: a change
+block whose token stream (whitespace and trailing comments removed)
+is unchanged, and blank/whitespace-only deletions, are suppressed in
+`touchedRangesFromPatch`, so a cosmetic edit cannot launder a
+finding through the refold or a real round.
 Unlocated findings have no file evidence to fold on and fail closed
 at every severity in any evidence-supplied fold; path-only findings
 likewise fail closed. A finding the
