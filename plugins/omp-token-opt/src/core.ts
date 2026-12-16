@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -519,6 +519,8 @@ function isWriteLikeTool(name: string): boolean {
 		tokens.some((t) => t === "write" || t === "edit" || t === "multiedit" || t === "notebookedit")
 	)
 		return true;
+	// Create/update/put-style writers (`create`, `create_file`, `update_file`, `put`, `file_put`): the destination semantics are the same however the host spells the verb, so a bare `create`/`put` tool aimed at this tree is write-like too.
+	if (tokens.some((t) => t === "create" || t === "update" || t === "put" || t === "replace")) return true;
 	// Single-token compounds with no separator to tokenise.
 	return (
 		joined.startsWith("write") ||
@@ -541,14 +543,57 @@ function dequotedValue(raw: string): string {
 	return value.replace(/\\(.)/g, "$1").replace(/['"]/g, "");
 }
 
-/** True when the whole path `raw` resolves (against `base`, `~`-expanded, canonicalised where the target exists) to PLUGIN_ROOT or a path under it. */
-function resolvesUnderPluginRoot(raw: string, base: string): boolean {
+/** Expanded spellings of one path value: `file://` stripped, leading `~`/`~user` expanded (current user via the passwd/home dir, other users under both Linux and macOS home roots), and `$VAR`/`${VAR}` expanded from the environment (`$HOME` falls back to the home dir, `$PWD` to `base`, `$PLUGIN_ROOT` to this tree). An unset variable stays literal in its candidate, so it cannot silently match, but the stripped-variable candidate still catches a suffix planted after it. */
+function expandedPathValues(raw: string, base: string): string[] {
 	let value = dequotedValue(raw);
-	if (value.length === 0) return false;
+	if (value.startsWith("file://")) {
+		value = value.slice("file://".length);
+		if (value.startsWith("localhost/")) value = value.slice("localhost".length);
+	}
 	const home = homedir();
-	// Expand a leading `~`/`~/` (shell/home-relative spelling) so it cannot evade the prefix check.
-	if (value === "~") value = home;
-	else if (value.startsWith("~/") || value.startsWith("~\\")) value = join(home, value.slice(2));
+	let values = [value];
+	const tilde = /^~([^/\\]*)(.*)$/.exec(value);
+	if (tilde) {
+		const user = tilde[1] ?? "";
+		const rest = tilde[2] ?? "";
+		let currentUser = "";
+		try {
+			currentUser = userInfo().username;
+		} catch {
+			currentUser = process.env.USER ?? "";
+		}
+		values =
+			user === "" || user === currentUser
+				? [join(home, rest.replace(/^[/\\]+/, ""))]
+				: [`/home/${user}${rest}`, `/Users/${user}${rest}`];
+	}
+	return values.flatMap((candidate) => {
+		const expand = (input: string, replaceUnknown: boolean): string =>
+			input.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_m, braced: string | undefined, plain: string | undefined) => {
+				const name = (braced ?? plain ?? "") as string;
+				if (name === "PLUGIN_ROOT") return PLUGIN_ROOT;
+				if (name === "PWD") return base;
+				const envValue = process.env[name];
+				if (typeof envValue === "string" && envValue.length > 0) return envValue;
+				if (name === "HOME") return home;
+				return replaceUnknown ? "" : `$${name}`;
+			});
+		const expanded = expand(candidate, false);
+		const stripped = expand(candidate, true);
+		return stripped === expanded ? [expanded] : [expanded, stripped];
+	});
+}
+
+/** True when the whole path `raw` resolves (against `base`, `~user`/`$VAR`-expanded, canonicalised where the target exists) to PLUGIN_ROOT or a path under it. */
+function resolvesUnderPluginRoot(raw: string, base: string): boolean {
+	for (const value of expandedPathValues(raw, base)) {
+		if (value.length === 0) continue;
+		if (resolvesExpandedUnderPluginRoot(value, base)) return true;
+	}
+	return false;
+}
+
+function resolvesExpandedUnderPluginRoot(value: string, base: string): boolean {
 	const lexical = resolve(base, value);
 	const manual = isAbsolute(value) ? value : `${base.replace(/\/+$/, "")}/${value}`;
 	let canon = lexical;
@@ -639,9 +684,21 @@ export function targetsPluginSource(
 		"infile",
 		"sourcepath",
 		"newpath",
+		"url",
+		"location",
+		"href",
+		"pathname",
+		"targeturi",
+		"destinationuri",
+		"desturi",
+		"outputuri",
+		"filepathuri",
 	]);
 	const isPathField = (field: string): boolean =>
-		PATH_FIELDS_NORMALIZED.has(normalizedFieldName(field)) || nameTokens(field).includes("path");
+		PATH_FIELDS_NORMALIZED.has(normalizedFieldName(field)) ||
+		nameTokens(field).some((t) =>
+			["path", "uri", "url", "location", "href", "dest", "destination", "target", "file", "filename", "pathname"].includes(t),
+		);
 	// Interpreter/direct execution of a script file: the script's contents were written earlier (free text in a Write) and are not in this command, so executing it can target the plugin tree at runtime even when no command token mentions it.
 	const SCRIPT_EXT = /\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua)$/i;
 	const INTERPRETERS: ReadonlySet<string> = new Set([
@@ -674,10 +731,18 @@ export function targetsPluginSource(
 		const firstBase = first.split("/").pop() ?? "";
 		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return true;
 		if (first === "." || INTERPRETERS.has(firstBase)) {
+			// Process substitution (`bash <(cat /tmp/x)`) and any later variable/path argument (`python3 $script`, `python3 -c "$code"`, `python3 - < /tmp/x`, `bash -s /tmp/x`) can execute a script written earlier: scan every remaining token, not only the first non-flag one.
+			if (/<\s*\(/.test(text)) return true;
 			for (let j = i + 1; j < toks.length; j++) {
 				const t = toks[j] ?? "";
+				if (t === "-c" || t === "-e") {
+					const code = toks[j + 1] ?? "";
+					if (code.includes("$") || code.includes("`")) return true;
+					continue;
+				}
 				if (t.startsWith("-")) continue;
-				return SCRIPT_EXT.test(t) || isPathLikeToken(t);
+				if (t.includes("$") || t.includes("`")) return true;
+				if (SCRIPT_EXT.test(t) || isPathLikeToken(t)) return true;
 			}
 		}
 		return false;
@@ -712,8 +777,9 @@ export function targetsPluginSource(
 		}
 	}
 	// Command carriers count only where the host may execute them: a shell-like or unknown tool, or a delegation primitive. A known non-shell tool's command/prose fields are not executed by this plugin and pass through untouched.
-	if (isShellLikeTool(name) || isDelegationTool(name) || !isKnownNonShellTool(name)) {
-		for (const field of commandFieldsOf(input)) {
+	if (isShellLikeTool(name) || isDelegationTool(name) || !isKnownNonShellTool(name) || isWriteLikeTool(name)) {
+		// Bare payload carriers count here too: a sole payload/code field on an unknown tool may be exactly what the host executes.
+		for (const field of commandFieldsOf(input, true)) {
 			for (const text of stringValues(input[field])) {
 				if (text.trim().length === 0) continue;
 				const whole = dequotedValue(text);
@@ -816,8 +882,14 @@ function sanitizedEnv(): Record<string, string> {
 /** The canonical target must not be group/world-writable, must be owned by root or the current user, and no ancestor up to the trusted/Cellar root may be group/world-writable or owned by anyone else. Root-or-current-user (never a third party) is what makes a standard Homebrew install reachable: `/opt/homebrew`, its `bin`, and Cellar bun/rtk files are owned by the installing user by design, so root-only ownership would reject every normal macOS Homebrew install and silently disable the rewrite. A prompt-injected same-user overwrite is instead closed by targetsPluginSource (write-like tools aimed at this plugin's own source ask) plus the hooks' source-tree ownership/mode check. */
 function hasTrustedOwnershipAndMode(real: string): boolean {
 	try {
-		// Root-owned only for pre-approval spawn binaries: a user-owned Homebrew prefix is writable by the current user by design, so location+current-user ownership would let a planted rtk/bun run before approval. No hash is pinned for user-owned binaries; they are simply not trusted for the pre-approval spawn (fail closed: no rewrite).
-		const owns = (owner: number): boolean => owner === 0;
+		// Root-or-current-user (never a third party): a standard Homebrew prefix is current-user-owned by design, so root-only would reject every normal macOS install. A hash pin (TOKEN_OPT_RTK_SHA256/TOKEN_OPT_BUN_SHA256) narrows this further when configured (see canonicalInTrustedDir).
+		let currentUid = -1;
+		try {
+			currentUid = userInfo().uid;
+		} catch {
+			currentUid = typeof process.getuid === "function" ? process.getuid() : -1;
+		}
+		const owns = (owner: number): boolean => owner === 0 || (currentUid >= 0 && owner === currentUid);
 		const file = statSync(real);
 		if ((file.mode & 0o022) !== 0 || !owns(file.uid)) return false;
 		let dir = dirname(real);
@@ -849,6 +921,15 @@ function canonicalInTrustedDir(path: string): string | null {
 	}
 	if (!isExecutableFile(real)) return null;
 	if (!hasTrustedOwnershipAndMode(real)) return null;
+	// Optional hash pin narrows user-owned trusted binaries: when TOKEN_OPT_RTK_SHA256/TOKEN_OPT_BUN_SHA256 is set, only a binary hashing to it may spawn pre-approval.
+	const pin = process.env[basename(path) === "bun" ? "TOKEN_OPT_BUN_SHA256" : "TOKEN_OPT_RTK_SHA256"];
+	if (pin) {
+		try {
+			if (createHash("sha256").update(readFileSync(real)).digest("hex") !== pin.toLowerCase()) return null;
+		} catch {
+			return null;
+		}
+	}
 	const dirs = TRUSTED_BIN_DIRS.map((dir) => canonicalPath(dir));
 	// A trusted-dir entry under a different name (e.g. TOKEN_OPT_RTK=/usr/local/bin/git) is that other program, not rtk: the canonical basename must match the requested name here too, not only on the Cellar branch below.
 	if (dirs.includes(dirname(real))) return basename(real) === basename(path) ? real : null;
@@ -994,6 +1075,40 @@ function hasSmuggledAssignment(line: string): boolean {
 	return /^[A-Za-z0-9_]+$/.test(name);
 }
 
+/** Hard subset of hasShellBreakout: unquoted command separators/substitutions and unbalanced quotes. Soft expansions (globs, braces, $VAR, tilde, comments, a leading assignment) also make hasShellBreakout true but are distinguished so a legitimate rtk rewrite containing them is asked/passed through, never hard-blocked as dangerous. */
+export function hasHardShellBreakout(line: string): boolean {
+	if (!hasShellBreakout(line)) return false;
+	let single = false;
+	let double = false;
+	for (let i = 0; i < line.length; i++) {
+		const ch = line[i] ?? "";
+		if (!single && !double && ch !== "\t" && ch.charCodeAt(0) < 0x20) return true;
+		if (single) {
+			if (ch === "'") single = false;
+			continue;
+		}
+		if (double) {
+			if (ch === "\\" && ["$", "`", '"', "\\", "\n"].includes(line[i + 1] ?? "")) {
+				i++;
+				continue;
+			}
+			if (ch === '"') double = false;
+			else if (ch === "`" || (ch === "$" && line[i + 1] === "(")) return true;
+			continue;
+		}
+		if (ch === "\\") {
+			if (i + 1 >= line.length) return true;
+			i++;
+			continue;
+		}
+		if (ch === "'") single = true;
+		else if (ch === '"') double = true;
+		else if (ch === "`" || ch === "(" || ch === ")" || ch === ";" || ch === "|" || ch === "&" || ch === "<" || ch === ">") return true;
+		else if (ch === "$" && line[i + 1] === "(") return true;
+	}
+	return single || double;
+}
+
 export function hasShellBreakout(line: string): boolean {
 	// `rtk FOO=bar ...` (including quoted/escaped spellings the shell dequotes to that argv): an env assignment smuggled as rtk's first argument can alter the proxied command's environment.
 	if (hasSmuggledAssignment(line)) return true;
@@ -1136,10 +1251,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			line.length === 0 ||
 			line.includes("\n") ||
 			line.includes("\r") ||
-			!line.startsWith("rtk ") ||
-			hasShellBreakout(line)
+			!line.startsWith("rtk ")
 		)
 			return { failed: true, dangerous: true };
+		if (hasHardShellBreakout(line)) return { failed: true, dangerous: true };
+		// Soft-only expansions (globs/braces/$VAR/tilde) in a legitimate rtk rewrite: ask on the original (can-ask) or pass the original through (cannot-ask), never hard-block a benign call.
+		if (hasShellBreakout(line)) return { failed: true };
 		// Exit 0 is rtk's allow-path rewrite. A host that can ask gets it with approval required; one that cannot ask takes it without approval (exit 3 already failed above).
 		return { command: line, requiresApproval: caps.askOnToolInputRewrite };
 	}
@@ -1535,10 +1652,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return { input: { ...input }, requiresApproval: true, dangerous: true };
 				field = shellCommandField(event.toolName, input, event.cwd);
 				// No command field and not shell-like: an unenumerated extension tool passes through on a cannot-ask host (never hard-blocked there); a can-ask host still asks on the original.
-				if (!field)
-					return caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName)
-						? { input: { ...input }, requiresApproval: true }
-						: undefined;
+				if (!field) {
+					if (caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName))
+						return { input: { ...input }, requiresApproval: true };
+					// Unknown tool with no identifiable field on a cannot-ask host: dangerous, so the binding blocks instead of executing the unverifiable original.
+					return isKnownNonShellTool(event.toolName)
+						? undefined
+						: { input: { ...input }, requiresApproval: true, dangerous: true };
+				}
 				const command = input[field];
 				// Fail closed for every host: a shell-like call with no usable command string asks on the original input. Dangerous: a cannot-ask host must block it rather than execute the unchecked non-string command (e.g. an argv array) directly.
 				if (typeof command !== "string")
@@ -1554,9 +1675,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (!rewritten.requiresApproval) {
 					const listed = (COMMAND_FIELDS as readonly string[]).includes(field);
 					if (!(listed && SHELL_LIKE_TOOLS.has((event.toolName ?? "").toLowerCase())))
-						return listed
-							? { input: { ...input }, requiresApproval: true, dangerous: true }
-							: undefined;
+						return { input: { ...input }, requiresApproval: true, dangerous: true };
 				}
 				return {
 					input: { ...input, [field]: rewritten.command },
@@ -1573,9 +1692,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					}
 				}
 				if (dangerousField) return { input: { ...input }, requiresApproval: true, dangerous: true };
-				return caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName)
-					? { input: { ...input }, requiresApproval: true }
-					: undefined;
+				if (caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName))
+					return { input: { ...input }, requiresApproval: true };
+				return isKnownNonShellTool(event.toolName)
+					? undefined
+					: { input: { ...input }, requiresApproval: true, dangerous: true };
 			}
 		});
 	}

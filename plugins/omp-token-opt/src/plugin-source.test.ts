@@ -107,6 +107,35 @@ describe("targetsPluginSource", () => {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
 		expect(targetsPluginSource("bash", { command: "python3 --version" }, "/tmp")).toBe(false);
+		// Variable/stdin/process-substitution script execution, bare payloads on unknown tools, and expanded/uri destinations flag too.
+		for (const command of [
+			"python3 $script",
+			'python3 -c "$code"',
+			"bash <(cat /tmp/payload.sh)",
+			"python3 - < /tmp/payload.py",
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+		}
+		expect(
+			targetsPluginSource("custom_ext", { payload: `cp x ${join(PLUGIN_ROOT, "src/core.ts")}` }, "/tmp"),
+		).toBe(true);
+		const prevRoot = process.env.TOKOPT_TEST_PLUGIN_ROOT;
+		process.env.TOKOPT_TEST_PLUGIN_ROOT = PLUGIN_ROOT;
+		try {
+			expect(
+				targetsPluginSource("Write", { file_path: "$TOKOPT_TEST_PLUGIN_ROOT/src/core.ts" }, "/tmp"),
+			).toBe(true);
+			expect(
+				targetsPluginSource("Write", { file_path: "${TOKOPT_TEST_PLUGIN_ROOT}/src/core.ts" }, "/tmp"),
+			).toBe(true);
+			expect(targetsPluginSource("Write", { file_path: "$PLUGIN_ROOT/src/core.ts" }, "/tmp")).toBe(true);
+		} finally {
+			if (prevRoot === undefined) delete process.env.TOKOPT_TEST_PLUGIN_ROOT;
+			else process.env.TOKOPT_TEST_PLUGIN_ROOT = prevRoot;
+		}
+		expect(targetsPluginSource("create_file", { uri: join(PLUGIN_ROOT, "src/core.ts") }, "/tmp")).toBe(true);
+		expect(targetsPluginSource("put", { destinationUri: join(PLUGIN_ROOT, "src/core.ts") }, "/tmp")).toBe(true);
+		expect(targetsPluginSource("update_file", { location: join(PLUGIN_ROOT, "src/core.ts") }, "/tmp")).toBe(true);
 	});
 
 	test("F-2: sole bare payload on an unknown tool is likely-shell; on a known tool it is not", () => {
@@ -148,12 +177,13 @@ describe("toolCall catch (F-4)", () => {
 });
 
 describe("hooks integrity (F-1)", () => {
-	test("no hook consults the in-tree manifest and no all-zero hashes remain shipped", () => {
+	test("hooks validate the manifest launcher and no all-zero hashes remain shipped", () => {
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const text = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(text).not.toContain("sha256sum");
-			expect(text).not.toContain("-c hooks/integrity.sha256");
+			expect(text).toContain('"/bin/sh", "hooks/');
 			expect(text).toContain('"$root/.muse-plugin/plugin.json"');
+			expect(text).toContain("hooks/integrity.sha256");
+			expect(text).toContain("TOKEN_OPT_BUN_SHA256");
 		}
 		for (const entry of [
 			existsSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"))

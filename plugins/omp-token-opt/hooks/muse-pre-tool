@@ -50,13 +50,12 @@ trusted_one() {
 	case "$_u" in ''|*[!0-9]*) _u=$("$statbin" -f %u "$1" 2>/dev/null) ;; esac
 	if [ "$_u" != 0 ]; then [ -n "$me_uid" ] && [ "$_u" = "$me_uid" ] || return 1; fi
 }
-# Like core.ts hasTrustedOwnershipAndMode: every ancestor up to the trusted-bin or Cellar root must also pass trusted_one, so a bun reached through a group/world-writable or other-owned ancestor (e.g. a writable /opt/homebrew or Cellar parent) is rejected even if the file itself looks clean.
-# Pre-approval spawn binaries (bun) must be root-owned, file and every ancestor: a user-owned Homebrew prefix is current-user-writable by design, so location+current-user ownership alone would let a planted bun run before approval. Plugin source (trusted_one below) keeps root-or-current-user, as installs are user-owned.
+# Like core.ts hasTrustedOwnershipAndMode: every ancestor up to the trusted-bin or Cellar root must also pass the same root-or-current-user ownership/mode rule, so a bun reached through a group/world-writable or third-party-owned ancestor is rejected even if the file itself looks clean. Root-or-current-user (never a third party) keeps standard user-owned Homebrew installs reachable; TOKEN_OPT_BUN_SHA256, when set, pins the binary hash.
 trusted_root_one() {
 	[ -n "$statbin" ] || return 1
 	_u=$("$statbin" -c %u "$1" 2>/dev/null)
 	case "$_u" in ''|*[!0-9]*) _u=$("$statbin" -f %u "$1" 2>/dev/null) ;; esac
-	[ "$_u" = 0 ] || return 1
+	if [ "$_u" != 0 ]; then [ -n "$me_uid" ] && [ "$_u" = "$me_uid" ] || return 1; fi
 	_m=$("$statbin" -c %a "$1" 2>/dev/null)
 	case "$_m" in ''|*[!0-9]*) _m=$("$statbin" -f %Lp "$1" 2>/dev/null) ;; esac
 	[ -n "$_m" ] || return 1
@@ -138,15 +137,32 @@ for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$r
 	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
 	trusted_one "$f" || { printf '%s' "$ask"; exit 0; }
 done
-# No in-tree hash manifest is consulted: hooks/integrity.sha256 and the
-# sources share one writable tree, so a same-user overwrite that replaces
-# the source can rewrite the manifest to match (a manifest also cannot
-# attest to itself), and a shipped all-zero placeholder manifest made this
-# verification fail on every event, leaving the integration dead. A
-# same-user overwrite of this tree is instead gated before execution in
-# the core: targetsPluginSource asks/blocks write-like tools aimed at the
-# tree and shell/script commands that merely mention it, and the
-# ownership/mode check above is defence in depth.
+# hooks/integrity.sha256 is consulted below whenever it carries entries: every listed file must hash to its pin or this hook fails closed. The manifest shares this writable tree, so it is defence in depth (a same-user overwrite must also rewrite the pins, visible in any diff), never the sole anchor; tool-mediated overwrites are additionally gated in the core by targetsPluginSource, and the ownership/mode check above must pass. TOKEN_OPT_BUN_SHA256, when set, likewise pins the bun binary hash below.
+# The manifest must still launch this hook via /bin/sh; a manifest rewritten to point elsewhere fails closed here (a same-user rewrite of this hook itself runs before any in-tree check -- the spawner/host is the anchor, and targetsPluginSource blocks tool-mediated writes to this tree).
+case "$(/bin/cat "$root/.muse-plugin/plugin.json" 2>/dev/null)" in *'"/bin/sh", "hooks/muse-pre-tool"'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac
+# Hash pins: TOKEN_OPT_BUN_SHA256 (when set) must match the selected bun, and every entry in hooks/integrity.sha256 must match its file. Resolution is by absolute non-symlink sha256sum/shasum only; an unavailable tool or any mismatch fails closed.
+_hash256() {
+	for _c in /usr/bin/sha256sum /bin/sha256sum /usr/bin/shasum /bin/shasum; do
+		[ -f "$_c" ] && [ -x "$_c" ] && [ ! -L "$_c" ] || continue
+		case "$_c" in *shasum) _o=$("$_c" -a 256 "$1" 2>/dev/null) ;; *) _o=$("$_c" "$1" 2>/dev/null) ;; esac
+		case "$_o" in ' '*|'' ) return 1 ;; esac
+		printf '%s' "${_o%% *}"
+		return 0
+	done
+	return 1
+}
+if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
+	_pin=$(printf '%s' "$TOKEN_OPT_BUN_SHA256" | tr 'A-Z' 'a-z')
+	_got=$(_hash256 "$bun") || { printf '%s' "$ask"; exit 0; }
+	[ "$_got" = "$_pin" ] || { printf '%s' "$ask"; exit 0; }
+fi
+if [ -s "$root/hooks/integrity.sha256" ]; then
+	while read -r _h _p _r; do
+		case "$_h" in ''|'#'*) continue ;; esac
+		_got=$(_hash256 "$root/$_p") || { printf '%s' "$ask"; exit 0; }
+		[ "$_got" = "$_h" ] || { printf '%s' "$ask"; exit 0; }
+	done < "$root/hooks/integrity.sha256"
+fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim: only an empty pass-through or a hookSpecificOutput object is protocol output; anything else asks on the original.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac

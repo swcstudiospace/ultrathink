@@ -259,10 +259,9 @@ describe("muse binding", () => {
 			fileURLToPath(new URL("../../.muse-plugin/plugin.json", import.meta.url)),
 		).json()) as { capabilities: { hooks: { command: string[] }[] } };
 		for (const hook of manifest.capabilities.hooks) {
-			// Preload-resistant launcher: env -i scrubs inherited loader vars before /bin/sh starts (hooks still fail closed if any survive).
-			expect(hook.command[0]).toBe("/usr/bin/env");
-			expect(hook.command).toContain("-i");
-			expect(hook.command).toContain("/bin/sh");
+			// Direct /bin/sh launcher: an env wrapper would itself consume LD_PRELOAD/DYLD_* before scrubbing; the hook unsets loader vars before spawning children and fails closed if any survived.
+			expect(hook.command[0]).toBe("/bin/sh");
+			expect(hook.command).not.toContain("/usr/bin/env");
 			expect(hook.command.at(-1)?.startsWith("hooks/muse-")).toBe(true);
 		}
 		// Both hooks walk ancestors to the trusted-bin/Cellar root, accept root-or-current-user ownership (standard user-owned Homebrew installs), scrub DYLD_FALLBACK_FRAMEWORK_PATH and TOKEN_OPT_RTK, and validate the plugin source they spawn.
