@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
-import { userInfo } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BoundedSet } from "./bounded-set.ts";
@@ -493,9 +493,19 @@ export function targetsPluginSource(
 	if (name === undefined || name.trim() === "") return false;
 	void name; // any tool/writer spelling is checked below, not only listed write-like names
 	const base = cwd && cwd.length > 0 ? cwd : process.cwd();
-	for (const field of ["file_path", "filepath", "filePath", "path", "notebook_path", "filename", "target", "pathToFile", "contentPath", "file", "uri", "destination", "dest", "command", "cmd", "script", "content", "text", "payload", "input", "body", "code"]) {
-		const value = input[field];
-		if (typeof value !== "string" || value.length === 0) continue;
+	// Only path-valued fields (and a command field whose whole value is a path) are checked, as whole paths: free-text fields (content/text/payload/...) mentioning the plugin root in prose, and shell commands merely mentioning it, are not plugin-source writes. No substring match: the resolved whole value must be the plugin root or under it.
+	const pathFields = ["file_path", "filepath", "filePath", "path", "notebook_path", "filename", "target", "pathToFile", "contentPath", "file", "uri", "destination", "dest"];
+	const cmdField = commandFieldOf(input);
+	const fields = cmdField && !pathFields.includes(cmdField) ? [...pathFields, cmdField] : pathFields;
+	const home = homedir();
+	for (const field of fields) {
+		const raw = input[field];
+		if (typeof raw !== "string" || raw.length === 0) continue;
+		let value = raw.trim();
+		if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) value = value.slice(1, -1);
+		// Expand a leading `~`/`~/` (shell/home-relative spelling) so it cannot evade the prefix check.
+		if (value === "~") value = home;
+		else if (value.startsWith("~/") || value.startsWith("~\\")) value = join(home, value.slice(2));
 		const lexical = resolve(base, value);
 		const manual = isAbsolute(value) ? value : `${base.replace(/\/+$/, "")}/${value}`;
 		let canon = lexical;
@@ -508,11 +518,10 @@ export function targetsPluginSource(
 				// keep the lexical form
 			}
 		}
+		const rootFold = PLUGIN_ROOT.toLowerCase();
 		for (const candidate of [canon, lexical, manual]) {
 			const folded = candidate.toLowerCase();
-			const rootFold = PLUGIN_ROOT.toLowerCase();
 			if (folded === rootFold || folded.startsWith(rootFold + sep)) return true;
-			if (folded.includes(rootFold + sep)) return true;
 		}
 	}
 	return false;
@@ -1310,9 +1319,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						? { input: { ...input }, requiresApproval: true }
 						: undefined;
 				const command = input[field];
-				// Fail closed for every host: a shell-like call with no usable command string asks on the original input.
+				// Fail closed for every host: a shell-like call with no usable command string asks on the original input. Dangerous: a cannot-ask host must block it rather than execute the unchecked non-string command (e.g. an argv array) directly.
 				if (typeof command !== "string")
-					return { input: { ...input }, requiresApproval: true };
+					return { input: { ...input }, requiresApproval: true, dangerous: true };
 				const rewritten = await rewriteWithRtk(command, callCwd(event));
 				if (!rewritten) return undefined;
 				// Dangerous failures (breakout/already-rtk) and every failure on a host that can ask: asks on the original. Suppressed/missing-rtk failures on a cannot-ask host: no reply, so the host's own approval flow sees the original instead of blocking every shell call.

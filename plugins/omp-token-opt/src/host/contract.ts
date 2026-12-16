@@ -377,6 +377,15 @@ export function runHostContract(name: string, make: MakeHarness): void {
 					input: { argv: ["git", "status"] },
 				}),
 			).toEqual({ input: { argv: ["git", "status"] }, requiresApproval: true });
+			// A non-string (argv) command on a cannot-ask host is dangerous: it must ask/block on the original, never fall through to execute the unchecked argv.
+			const cannotAsk = mount({ askOnToolInputRewrite: false }, { rtkBinary: () => bin });
+			expect(
+				await cannotAsk.emit("toolCall", {
+					toolName: "custom_runner",
+					cwd,
+					input: { argv: ["git", "status"] },
+				}),
+			).toEqual({ input: { argv: ["git", "status"] }, requiresApproval: true });
 
 			const limited = mount({ rewriteToolInput: false }, { rtkBinary: () => bin });
 			expect(limited.isRegistered("toolCall")).toBe(false);
