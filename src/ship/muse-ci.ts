@@ -470,6 +470,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// evidence: findings raised on that head stay open rather than clear.
 	const changedCache = new Map<string, ChangedRanges | undefined>();
 	const changedSince = (raisedHead: string, reviewedHead: string): ChangedRanges | undefined => {
+		// Both heads may originate in ledger data seeded from a prior verdict
+		// comment: never hand an unvalidated value to git as an option.
+		const HEX_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+		if (!HEX_SHA.test(raisedHead) || !HEX_SHA.test(reviewedHead)) {
+			console.error("muse-ci: refusing git diff with a non-SHA head; findings stay open");
+			return undefined;
+		}
 		if (raisedHead === reviewedHead) return new Map();
 		// Failures are cached per pair only: a later reviewed head from the
 		// same raised head gets its own diff attempt, so one failed pair
@@ -487,8 +494,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				"-w",
 				"--ignore-blank-lines",
 				"--no-renames",
+				"--no-ext-diff",
 				raisedHead,
 				reviewedHead,
+				"--",
 			],
 			{ cwd: input.cwd, timeoutMs },
 		);

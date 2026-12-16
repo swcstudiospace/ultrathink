@@ -281,6 +281,30 @@ describe("reconcileRound", () => {
 		expect(addressed).toEqual([]);
 	});
 
+	test("a change credited to one clean head is not re-spent on the next: per-head windows, not cumulative", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({ severity: "blocker" })], { round: 1, headSha: "a".repeat(40) });
+		// Window-sensitive evidence: the flagged line changed only in a..b (and
+		// again in b..d); b..c touched nothing. Under the old cumulative
+		// raisedHead..reviewedHead diff, a..c still contains the a..b edit and
+		// would wrongly supply the second clean head.
+		const evidence = {
+			changedSince: (fromHead: string, toHead: string) =>
+				toHead === "d".repeat(40) || (fromHead === "a".repeat(40) && toHead === "b".repeat(40))
+					? changed("src/a.ts", 12, 12)
+					: new Map<string, ReadonlyArray<readonly [number, number]>>(),
+		};
+		const first = reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40), ...evidence });
+		expect(first.addressed).toEqual([]);
+		expect(ledger.findings[0]?.cleanHeads).toEqual(["b".repeat(40)]);
+		const trivial = reconcileRound(ledger, [], { round: 1, headSha: "c".repeat(40), ...evidence });
+		expect(trivial.addressed).toEqual([]);
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+		expect(ledger.findings[0]?.cleanHeads).toEqual(["b".repeat(40)]);
+		const done = reconcileRound(ledger, [], { round: 1, headSha: "d".repeat(40), ...evidence });
+		expect(done.addressed.map((f) => f.id)).toEqual(["F-1"]);
+	});
+
 	test("blockers and security findings need two distinct clean heads; a re-raise resets the count", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({ severity: "blocker" })], { round: 1, headSha: "a".repeat(40) });

@@ -339,8 +339,14 @@ export function reconcileRound(
 	input: {
 		round: number;
 		headSha: string;
-		/** Raised-head line ranges changed between `raisedHead` and this round's head, when a diff is available. */
-		changedSince?: (raisedHead: string) => ChangedRanges | undefined;
+		/**
+		 * Raised-head line ranges changed between `fromHead` and `toHead`, when a
+		 * diff is available. The window is per clean head: for the first clean
+		 * head it starts at the raised head, for each later one at the previous
+		 * clean head, so a cumulative raised-head diff cannot be re-spent on
+		 * later trivial heads.
+		 */
+		changedSince?: (fromHead: string, toHead: string) => ChangedRanges | undefined;
 	},
 ): ReconcileResult {
 	const openByKey = new Map<string, Finding>();
@@ -406,11 +412,12 @@ export function reconcileRound(
 	const addressed: Finding[] = [];
 	// One diff lookup per distinct raised head per round, however many open
 	// findings share it; unlocated and path-only findings never look one up.
-	const rangesByHead = new Map<string, ChangedRanges | undefined>();
-	const rangesFor = (raisedHead: string): ChangedRanges | undefined => {
-		if (!rangesByHead.has(raisedHead))
-			rangesByHead.set(raisedHead, input.changedSince?.(raisedHead));
-		return rangesByHead.get(raisedHead);
+	const rangesByWindow = new Map<string, ChangedRanges | undefined>();
+	const rangesFor = (fromHead: string, toHead: string): ChangedRanges | undefined => {
+		const key = `${fromHead}..${toHead}`;
+		if (!rangesByWindow.has(key))
+			rangesByWindow.set(key, input.changedSince?.(fromHead, toHead));
+		return rangesByWindow.get(key);
 	};
 	for (const finding of ledger.findings) {
 		if (
@@ -422,7 +429,12 @@ export function reconcileRound(
 		}
 		const location = finding.location;
 		if (!location) continue;
-		const ranges = rangesFor(finding.headSha);
+		if (finding.cleanHeads?.includes(input.headSha)) continue;
+		// Per-head evidence window: from the raised head for the first clean
+		// head, from the previous clean head after that. A change credited to
+		// an earlier head cannot be re-spent on later trivial heads.
+		const windowStart = finding.cleanHeads?.at(-1) ?? finding.headSha;
+		const ranges = rangesFor(windowStart, input.headSha);
 		// A cited line must itself have changed. A finding that cites only a file
 		// is weaker evidence (any change in the file) and so needs a second clean head.
 		const lineCited = location.lineStart !== undefined;

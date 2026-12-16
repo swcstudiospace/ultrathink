@@ -13,6 +13,8 @@ const DIFF = [
 	"--- a/src/ins.ts",
 	"+++ b/src/ins.ts",
 	"@@ -7,0 +8,2 @@",
+	"+inserted",
+	"+lines",
 	"diff --git a/src/new.ts b/src/new.ts",
 	"--- /dev/null",
 	"+++ b/src/new.ts",
@@ -33,8 +35,23 @@ describe("changedRangesFromDiff", () => {
 		]);
 	});
 
-	test("a pure insertion marks the two lines it lands between", () => {
-		expect(ranges.get("src/ins.ts")).toEqual([[7, 8]]);
+	test("a pure insertion changes no raised-head line and marks neither flank", () => {
+		expect(ranges.has("src/ins.ts")).toBe(false);
+		expect(locationChanged(ranges, "src/ins.ts", 7)).toBe(false);
+		expect(locationChanged(ranges, "src/ins.ts", 8)).toBe(false);
+	});
+
+	test("an insertion immediately after the flagged line does not clear it", () => {
+		const diff = [
+			"diff --git a/src/ins.ts b/src/ins.ts",
+			"--- a/src/ins.ts",
+			"+++ b/src/ins.ts",
+			"@@ -40,0 +41 @@",
+			"+after flagged line 40",
+		].join("\n");
+		const r = changedRangesFromDiff(diff);
+		expect(locationChanged(r, "src/ins.ts", 40)).toBe(false);
+		expect(locationChanged(r, "src/ins.ts", 41)).toBe(false);
 	});
 
 	test("a deleted file changes every old line; an added file has no raised-head lines", () => {
@@ -63,7 +80,7 @@ describe("changedRangesFromDiff edge cases", () => {
 		]);
 	});
 
-	test("an insertion at the top of a file never marks line 0", () => {
+	test("an insertion at the top of a file marks no raised-head line", () => {
 		const diff = [
 			"diff --git a/t.ts b/t.ts",
 			"--- a/t.ts",
@@ -71,7 +88,78 @@ describe("changedRangesFromDiff edge cases", () => {
 			"@@ -0,0 +1 @@",
 			"+first",
 		].join("\n");
-		expect(changedRangesFromDiff(diff).get("t.ts")).toEqual([[1, 1]]);
+		const r = changedRangesFromDiff(diff);
+		expect(r.has("t.ts")).toBe(false);
+		expect(locationChanged(r, "t.ts", 1)).toBe(false);
+	});
+
+	test("a comment-only edit on the flagged line is not a substantive change", () => {
+		const diff = [
+			"diff --git a/src/v.ts b/src/v.ts",
+			"--- a/src/v.ts",
+			"+++ b/src/v.ts",
+			"@@ -9 +9 @@",
+			"-eval(x); // unsafe",
+			"+eval(x); // safe now",
+		].join("\n");
+		const r = changedRangesFromDiff(diff);
+		expect(locationChanged(r, "src/v.ts", 9)).toBe(false);
+	});
+
+	test("a whitespace-only rewrite is not a substantive change", () => {
+		const diff = [
+			"diff --git a/src/v.ts b/src/v.ts",
+			"--- a/src/v.ts",
+			"+++ b/src/v.ts",
+			"@@ -9 +9 @@",
+			"-  foo( 1 )",
+			"+foo(1)",
+		].join("\n");
+		expect(locationChanged(changedRangesFromDiff(diff), "src/v.ts", 9)).toBe(false);
+	});
+
+	test("a C-quoted path is decoded and matches the finding path", () => {
+		const diff = [
+			'diff --git "a/src/weird\\"name.ts" "b/src/weird\\"name.ts"',
+			'--- "a/src/weird\\"name.ts"',
+			'+++ "b/src/weird\\"name.ts"',
+			"@@ -2 +2 @@",
+			"-old",
+			"+new",
+		].join("\n");
+		const r = changedRangesFromDiff(diff);
+		expect(r.get('src/weird"name.ts')).toEqual([[2, 2]]);
+		expect(locationChanged(r, 'src/weird"name.ts', 2)).toBe(true);
+	});
+
+	test("a file section without diff --git fails closed instead of bleeding paths", () => {
+		const diff = [
+			"diff --git a/src/a.ts b/src/a.ts",
+			"--- a/src/a.ts",
+			"+++ b/src/a.ts",
+			"@@ -1 +1 @@",
+			"-old",
+			"+new",
+			"--- a/src/evil.ts",
+			"+++ b/src/evil.ts",
+			"@@ -5 +5 @@",
+			"-x",
+			"+y",
+		].join("\n");
+		const r = changedRangesFromDiff(diff);
+		expect(r.get("src/a.ts")).toEqual([[1, 1]]);
+		expect(r.has("src/evil.ts")).toBe(false);
+	});
+
+	test("a truncated hunk body is discarded", () => {
+		const diff = [
+			"diff --git a/src/a.ts b/src/a.ts",
+			"--- a/src/a.ts",
+			"+++ b/src/a.ts",
+			"@@ -3,2 +3 @@",
+			"-only one of two removed lines",
+		].join("\n");
+		expect(changedRangesFromDiff(diff).has("src/a.ts")).toBe(false);
 	});
 });
 
