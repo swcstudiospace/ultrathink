@@ -283,4 +283,23 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			}, "/tmp"),
 		).toBe(true);
 	});
+
+	test("round2 F-1..F-7: bad \\u escape, do-chain timing, git alias, interpreter mention, to_bytes, prose docs, unpopulated integrity", () => {
+		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "open('hooks/muse-pre-tool','w'); s='\\u{110000}'" }, "/tmp")).toBe(true);
+		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "s='\\u{110000}'" }, "/tmp")).toBe(false);
+		const manyDo = `${Array.from({ length: 30 }, () => "do").join(" ")} python3 setup`;
+		expect(targetsPluginSource("bash", { command: manyDo }, "/tmp")).toBe(true);
+		expect(targetsPluginSource("bash", { command: `${Array.from({ length: 30 }, () => "do").join(" ")} echo hi` }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "git -c alias.pwn='!python3 setup' pwn" }, "/tmp")).toBe(true);
+		expect(targetsPluginSource("bash", { command: "git -c alias.x='!echo hi' x" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "echo python3 setup" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "grep python3 setup.py" }, "/tmp")).toBe(false);
+		const enc = BigInt(`0x${Buffer.from("hooks/muse-pre-tool").toString("hex")}`).toString();
+		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: `open((${enc}).to_bytes(20,'big').decode(),'w')` }, "/tmp")).toBe(true);
+		expect(targetsPluginSource("Write", { file_path: "/tmp/doc.md", content: "The logic lives in src/core.ts; see hooks/muse-pre-tool for the hook." }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "p=Path(__file__).parent; open(p/chr(97),'w')" }, "/tmp")).toBe(false);
+		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+			expect(readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8")).toContain('[ -n "$_any" ]');
+		}
+	});
 });

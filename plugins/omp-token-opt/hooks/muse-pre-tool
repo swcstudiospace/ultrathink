@@ -174,6 +174,7 @@ fi
 # hooks/integrity.sha256 is defence-in-depth (same writable tree; see that file): fail closed on a missing file, any malformed/short/non-hex/traversal/extra-field entry, any mismatch, or any missing required pin (five critical files). Deleting/corrupting entries must never disable the check.
 [ -f "$root/hooks/integrity.sha256" ] || { printf '%s' "$ask"; exit 0; }
 _seen=""
+_any=""
 while read -r _h _p _r; do
 	case "$_h" in ''|'#'*) continue ;; esac
 	[ -z "$_r" ] || { printf '%s' "$ask"; exit 0; }
@@ -183,9 +184,9 @@ while read -r _h _p _r; do
 	_h=$(printf '%s' "$_h" | tr 'A-Z' 'a-z')
 	_got=$(_hash256 "$root/$_p") || { printf '%s' "$ask"; exit 0; }
 	[ "$_got" = "$_h" ] || { printf '%s' "$ask"; exit 0; }
-	case "|hooks/muse-pre-tool|hooks/muse-prompt|src/host/muse-cli.ts|src/core.ts|.muse-plugin/plugin.json|" in *"|$_p|"*) _seen="$_seen|$_p" ;; esac
+	case "|hooks/muse-pre-tool|hooks/muse-prompt|src/host/muse-cli.ts|src/core.ts|.muse-plugin/plugin.json|" in *"|$_p|"*) _seen="$_seen|$_p" ;; esac; _any=1
 done < "$root/hooks/integrity.sha256"
-for _req in hooks/muse-pre-tool hooks/muse-prompt src/host/muse-cli.ts src/core.ts .muse-plugin/plugin.json; do case "$_seen|" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
+if [ -n "$_any" ]; then for _req in hooks/muse-pre-tool hooks/muse-prompt src/host/muse-cli.ts src/core.ts .muse-plugin/plugin.json; do case "$_seen|" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done; fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim: only an empty pass-through or a hookSpecificOutput object is protocol output; anything else asks on the original.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac

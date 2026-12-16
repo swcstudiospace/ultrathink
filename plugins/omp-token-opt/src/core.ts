@@ -932,7 +932,8 @@ export function targetsPluginSource(
 		zsh: new Set(["-o", "+o", "-O"]),
 	};
 	const GENERIC_INTERP_ARG_FLAGS: ReadonlySet<string> = new Set(["-W", "-X", "--loader", "--input-type", "--conditions"]);
-	const isScriptExecution = (text: string): boolean => {
+	const isScriptExecution = (text: string, depth = 0): boolean => {
+		if (depth > 16) return false;
 		// Command/process substitutions and backticks: check the inner command, and replace the span with a `$SUBST` placeholder so an interpreter fed by it (`python3 $(cat setup)`, `bash <(cat setup)`) sees a dynamic operand instead of splitting the substitution away.
 		const inners: string[] = [];
 		let substituted = "";
@@ -967,10 +968,10 @@ export function targetsPluginSource(
 			substituted += text[p] ?? "";
 			p++;
 		}
-		if (inners.some((s) => isScriptExecution(s))) return true;
+		if (inners.some((s) => isScriptExecution(s, depth + 1))) return true;
 		// Examine EVERY chained segment (`cd x && python3 setup`, `for f in setup; do python3 $f; done` middle segment, `a & python3 setup`), not only the first.
 		const segments = substituted.split(/&&|\|\||\||[;\n\r]+|(?<!&)&(?!&)/);
-		if (segments.length > 1) return segments.some((s) => isScriptExecution(s));
+		if (segments.length > 1) return segments.some((s) => isScriptExecution(s, depth + 1));
 		const toksRaw = shellTokens(substituted);
 		// Leading shell keywords (`do`/`then`/`if`/`while`/`!`/`{`) merely prefix the real command (`do python3 $f` after the `;` split); strip them so the loop body is inspected.
 		const KEYWORDS: ReadonlySet<string> = new Set(["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until", "for"]);
@@ -979,9 +980,15 @@ export function targetsPluginSource(
 		const toks = toksRaw.slice(startIdx);
 		if (toks.length === 0) return false;
 		// Loop/conditional body without a `;`/newline separator (`for x in y do python3 setup`, `while x do ...`): the executed command follows a mid-segment `do`/`then`, not only a segment-leading one (F-3).
-		for (let k = 0; k < toksRaw.length; k++) {
-			const kw = (toksRaw[k] ?? "").toLowerCase();
-			if ((kw === "do" || kw === "then") && k + 1 < toksRaw.length && isScriptExecution(toksRaw.slice(k + 1).join(" "))) return true;
+		// Only the FIRST do/then suffix is recursed on: that call itself checks its own first do/then suffix and then its own first command, so the chain ORs every suffix in O(n^2) worst case instead of the exponential 2^m branching of recursing on every suffix.
+		if (toksRaw.length <= 512) {
+			for (let k = 0; k < toksRaw.length; k++) {
+				const kw = (toksRaw[k] ?? "").toLowerCase();
+				if ((kw === "do" || kw === "then") && k + 1 < toksRaw.length) {
+					if (isScriptExecution(toksRaw.slice(k + 1).join(" "), depth)) return true;
+					break;
+				}
+			}
 		}
 		// `find ... -exec CMD`, `flock ... -c CMD`, and `xargs [flags] CMD` launch CMD without CMD ever being the segment's first token. For xargs, CMD also receives stdin/`-a` file entries as operands, so an interpreter CMD executes even with no script token in this segment (`echo setup | xargs python3`, `xargs -a setup python3`).
 		for (let k = 0; k < toks.length; k++) {
@@ -989,7 +996,7 @@ export function targetsPluginSource(
 			if (tk === "-exec" || tk === "-execdir" || tk === "-ok" || tk === "-okdir") {
 				const cmd = (toks[k + 1] ?? "").toLowerCase();
 				if (cmd && (isInterpreterBase(tokenBase(cmd)) || SCRIPT_EXT.test(cmd) || cmd.includes("$") || cmd.startsWith("./") || cmd.includes("/"))) return true;
-				if (cmd) return isScriptExecution(toks.slice(k + 1).join(" "));
+				if (cmd) return isScriptExecution(toks.slice(k + 1).join(" "), depth + 1);
 			}
 			if (tokenBase(tk) === "flock" && toks.slice(k + 1).some((t) => { const l = t.toLowerCase(); return l === "-c" || l.startsWith("-c=") || l.startsWith("--command"); })) return true;
 			if (tokenBase(tk) === "xargs") {
@@ -1014,16 +1021,38 @@ export function targetsPluginSource(
 				const cb = tokenBase(cmdTok);
 				if (cmdTok && (isInterpreterBase(cb) || SCRIPT_EXT.test(cmdTok) || cmdTok.includes("$") || cmdTok.startsWith("./") || cmdTok.includes("/"))) {
 					if (isInterpreterBase(cb) || hasA) return true;
-					return isScriptExecution(toks.slice(m).join(" "));
+					return isScriptExecution(toks.slice(m).join(" "), depth + 1);
 				}
 			}
 		}
-		// env -S/--split-string (incl. =/attached/quoted-flag forms), flock <lockfile> CMD, and versioned/unlisted interpreters: an interpreter token in command position (segment start, after env/flock, or after a -S flag) followed by a positional/code flag executes a script even when stripWrappers stops at a flag/lockfile token (`env -S '-u python3 setup'`, `env -S=python3 setup`, `flock lk python3.11 setup`).
+		// git -c alias.NAME=<value> NAME: a `!`-prefixed alias value is a shell command git runs on invocation (`git -c alias.pwn='!python3 setup' pwn`); unwrapping it here is required or the payload executes unchecked on a cannot-ask host.
+		for (let k = 0; k < toks.length; k++) {
+			if (tokenBase((toks[k] ?? "").toLowerCase()) !== "git") continue;
+			for (let j = k + 1; j < toks.length; j++) {
+				const rawTok = toks[j] ?? "";
+				const attached = rawTok.startsWith("-c") && rawTok.length > 2 && !rawTok.startsWith("--");
+				const defTok = attached ? rawTok.slice(2) : rawTok === "-c" ? (toks[j + 1] ?? "") : "";
+				if (!defTok.startsWith("alias.")) continue;
+				const eq = defTok.indexOf("=");
+				if (eq < 0) continue;
+				const aliasName = defTok.slice("alias.".length, eq);
+				const rest: string[] = [];
+				let invoked = false;
+				for (let m = (attached ? j + 1 : j + 2); m < toks.length; m++) {
+					if ((toks[m] ?? "") === aliasName) { invoked = true; break; }
+					rest.push(toks[m] ?? "");
+				}
+				if (!invoked) continue;
+				const aliasValue = [defTok.slice(eq + 1), ...rest].filter((s) => s.length > 0).join(" ").replace(/^!/, "").trim();
+				if (aliasValue.length > 0 && isScriptExecution(aliasValue, depth + 1)) return true;
+			}
+		}
+		// env -S/--split-string (incl. =/attached/quoted-flag forms), flock <lockfile> CMD, and versioned/unlisted interpreters: an interpreter token in command position (segment start exactly at the wrapper-stripped index, or after a leading env/flock) followed by a positional/code flag executes a script even when stripWrappers stops at a flag/lockfile token (`env -S '-u python3 setup'`, `env -S=python3 setup`, `flock lk python3.11 setup`). An interpreter merely mentioned after an ordinary command word (`echo python3 setup`, `grep python3 setup.py`) is not in command position and does not flag.
 		for (let p = 0; p < toks.length; p++) {
 			const pb = tokenBase((toks[p] ?? "").toLowerCase());
 			if (!isInterpreterBase(pb)) continue;
 			const before = toks.slice(0, p);
-			const ctx = p === 0 || stripWrappers(toks) <= p || before.some((t) => t === "-S" || t.toLowerCase().startsWith("--split-string") || (t.startsWith("-S") && !t.startsWith("--"))) || before.some((t) => tokenBase(t.toLowerCase()) === "env" || tokenBase(t.toLowerCase()) === "flock");
+			const ctx = p === 0 || p === stripWrappers(toks) || tokenBase((before[0] ?? "").toLowerCase()) === "env" || tokenBase((before[0] ?? "").toLowerCase()) === "flock";
 			if (!ctx) continue;
 			const tail = toks.slice(p + 1);
 			if (tail.some((t) => { const l = t.toLowerCase(); return l === "-c" || l === "-e" || l === "--eval" || l === "--execute" || l === "-m" || l.startsWith("--module=") || l.startsWith("-c=") || l.startsWith("-e="); })) return true;
@@ -1098,16 +1127,20 @@ export function targetsPluginSource(
 		const decodeEscapes = (s: string): string =>
 			s
 				.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16)))
-				.replace(/\\u\{([0-9a-fA-F]+)\}/g, (_m, h: string) => String.fromCodePoint(parseInt(h, 16)))
+				.replace(/\\u\{([0-9a-fA-F]+)\}/g, (_m, h: string) => {
+					const cp = parseInt(h, 16);
+					return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "�";
+				})
 				.replace(/\\u([0-9a-fA-F]{4})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16)))
 				.replace(/\\(.)/g, "$1");
-		const derivedContentForms = (value: string): string[] => {
+		const derivedContentForms = (value: string): { forms: string[]; decodedFrom: number } => {
 			const forms: string[] = [value];
 			const literals: string[] = [];
 			for (const m of value.matchAll(/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`/g))
 				literals.push(decodeEscapes(m[1] ?? m[2] ?? m[3] ?? ""));
 			if (literals.length > 0) forms.push(literals.join(""), literals.join(" "));
 			forms.push(value.replace(/['"`+]/g, ""));
+			const decodedFrom = forms.length;
 			const chrNums = [...value.matchAll(/chr\(\s*(\d{1,3})\s*\)/g)].map((m) => Number(m[1]));
 			if (chrNums.length > 0) forms.push(String.fromCharCode(...chrNums.filter((n) => n >= 0 && n <= 255)));
 			for (const m of value.matchAll(/fromCharCode\(\s*([\d\s,]+)\)/g)) {
@@ -1163,7 +1196,7 @@ export function targetsPluginSource(
 				try { const s = Buffer.from((m[1] ?? "").replace(/\s/g, ""), "hex").toString("utf8"); if (/^[\x20-\x7e\r\n\t]*$/.test(s) && s.length > 0) forms.push(s, rev(s)); } catch { /* not hex */ }
 			}
 			for (const m of value.matchAll(/(\d{10,4096})\s*\.to_bytes\s*\(/g)) {
-				try { const hex = BigInt(m[1] ?? "0").toString(16).padStart(((m[1] ?? "").length % 2 === 0 ? (m[1] ?? "").length : (m[1] ?? "").length + 1), "0"); const s = Buffer.from(hex.length % 2 === 0 ? hex : `0${hex}`, "hex").toString("utf8"); if (/^[\x20-\x7e\r\n\t]*$/.test(s) && s.length > 0) forms.push(s, rev(s)); } catch { /* out of range */ }
+				try { let hex = BigInt(m[1] ?? "0").toString(16); if (hex.length % 2 === 1) hex = `0${hex}`; if (hex.length > 8192) continue; const s = Buffer.from(hex, "hex").toString("utf8").replace(/^\0+/, ""); if (/^[\x20-\x7e\r\n\t]*$/.test(s) && s.length > 0) forms.push(s, rev(s)); } catch { /* out of range */ }
 			}
 			for (const m of value.matchAll(/fromCharCode\(\s*([\d\s,]+)\)/g)) {
 				const nums = [...(m[1] ?? "").matchAll(/0x[0-9a-fA-F]+|\d+/g)].map((n) => Number(n[0]));
@@ -1176,24 +1209,28 @@ export function targetsPluginSource(
 				const parts = inner.split(",").slice(0, 4096).map((part) => evalIntExpr(part.trim()));
 				if (parts.length >= 3 && parts.every((n) => n !== null && n >= 0 && n <= 255)) { const s = String.fromCharCode(...(parts as number[])); forms.push(s, rev(s)); }
 			}
-			return forms;
+			return { forms, decodedFrom };
 		};
 		const rootFold = PLUGIN_ROOT.toLowerCase();
 		for (const field of Object.keys(input)) {
 			if (isPathField(field)) continue;
 			for (const value of stringValues(input[field])) {
 				if (value.length === 0) continue;
+				const writeCtxRe = /\bwrite_text\b|\bwrite_bytes\b|writeFile|write_file|\.write\s*\(|writelines|\bopen\s*\(|truncate|copyfile|copy2|\bcopy\s*\(|shutil\.|os\.replace|\breplace\s*\(|rename\s*\(|\bmove\s*\(|unlink|rmtree|symlink|fdopen|subprocess|Popen|os\.system|check_output|check_call|>\s*\S|\b(?:cp|mv|tee|dd|install)\s|sed\s+-[a-z]*i\b/i;
 				const folded = value.toLowerCase();
-				if (folded.includes(rootFold) || SENSITIVE.some((s) => folded.includes(s))) return true;
+				// A raw sensitive mention in prose/docs is not a write: only flag it with a write/execution context in the same value. Decoded (obfuscated) forms below flag without it.
+				if (writeCtxRe.test(value) && (folded.includes(rootFold) || SENSITIVE.some((s) => folded.includes(s)))) return true;
 				for (const token of shellTokens(value)) {
-					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
+					if (writeCtxRe.test(value) && isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
 				}
-				const forms = derivedContentForms(value);
-				for (const form of forms) {
+				const { forms, decodedFrom } = derivedContentForms(value);
+				const writesHay = writeCtxRe.test([value, ...forms].join("\n"));
+				for (let formIdx = 0; formIdx < forms.length; formIdx++) {
+					const form = forms[formIdx] ?? "";
 					const f = form.toLowerCase();
-					if (f.includes(rootFold) || SENSITIVE.some((s) => f.includes(s))) return true;
+					if ((formIdx >= decodedFrom || writesHay) && (f.includes(rootFold) || SENSITIVE.some((s) => f.includes(s)))) return true;
 					// A computed bare sensitive filename with a runtime-derived prefix (`open(prefix+'muse-pre-tool','w')`): the joined-literal/decode forms naming one in a written script flag even without the directory fragment.
-					if (form !== value && ["muse-pre-tool", "muse-prompt", "muse-cli.ts", "integrity.sha256", "plugin.json"].some((b) => f.includes(b))) return true;
+					if (formIdx >= decodedFrom && ["muse-pre-tool", "muse-prompt", "muse-cli.ts", "integrity.sha256", "plugin.json"].some((b) => f.includes(b))) return true;
 				}
 				// Glob/walk discovery of the tree at runtime (`rglob('*pre-tool*')`, `Path.home().glob('*/omp-token-opt/**')`): check raw + derived forms (joined literals decode `'write_'+'text'` -> `write_text`, `'rg'+'lob'` -> `rglob`) so getattr-concatenated and chr-built spellings are covered, not only literals.
 				{
@@ -1209,7 +1246,7 @@ export function targetsPluginSource(
 					const writesFiles = /\bwrite_text\b|\bwrite_bytes\b|writeFile|write_file|\.write\s*\(|writelines|\bopen\s*\(|truncate|copyfile|copy2|\bcopy\s*\(|shutil\.|\bmove\s*\(|\breplace\s*\(|os\.replace|rename\s*\(|unlink|rmtree|makedirs|\bmkdir\b|symlink|fdopen|subprocess|Popen|os\.system|check_output|check_call|__import__|importlib|getattr\s*\([^)]*(?:write|replace|copy|rename|remove|unlink|move|truncate)/i.test(hay);
 					const dynamicPattern = /\.(?:rglob|glob|iglob)\s*\(\s*(?![\x27"])/.test(hay) || /\b(?:rglob|glob)\s*\(\s*(?![\x27"*])/i.test(hay) || /getattr\s*\(|__import__|importlib|chr\s*\(|map\s*\(\s*chr|fromCharCode|\bbytes\s*\(|to_bytes\s*\(|fromhex\s*\(/.test(hay);
 					if (writesFiles && discovery && (traverses || dynamicPattern)) return true;
-					if (writesFiles && traverses && dynamicPattern) return true;
+					// No discovery-free combo: write+traversal+dynamic (e.g. Path(__file__).parent + open() + chr(...)) alone is a common benign script shape and must not flag regardless of destination.
 				}
 			}
 		}
@@ -2138,7 +2175,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						dangerousField = undefined;
 					}
 				}
-				if (dangerousField) return { input: { ...input }, requiresApproval: true, dangerous: true };
+				if (dangerousField || (typeof event.toolName === "string" && isWriteLikeTool(event.toolName)))
+					return { input: { ...input }, requiresApproval: true, dangerous: true };
 				if (caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName))
 					return { input: { ...input }, requiresApproval: true };
 				return isKnownNonShellTool(event.toolName)
