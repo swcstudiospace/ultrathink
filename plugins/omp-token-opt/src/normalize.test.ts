@@ -78,12 +78,11 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("\u2605\ufe0f\tb")).toBe("★       b");
 		expect(normalizeOutput("1\ufe0f\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
 	});
-	test("width lookahead skips dropped code points like FE0F preservation does (F-3)", () => {
-		// U+00A9+U+200B+U+FE0F preserves FE0F, so the base is 2 cells and TAB gets 6 spaces.
-		expect(normalizeOutput("\u00a9\u200b\ufe0f\tb")).toBe("\u00a9\ufe0f      b");
+	test("width lookahead uses raw neighbours: a dropped point breaks the FE0F/keycap adjacency (F-5)", () => {
+		// Base separated from FE0F by a dropped point counts one cell, so TAB gets 7 spaces.
+		expect(normalizeOutput("\u00a9\u200b\ufe0f\tb")).toBe("\u00a9\ufe0f       b");
 		expect(normalizeOutput("\u00a9\ufe0f\tb")).toBe("\u00a9\ufe0f      b");
-		// Keycap: dropped point between FE0F and U+20E3 does not break detection/width.
-		expect(normalizeOutput("1\ufe0f\u200b\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
+		expect(normalizeOutput("1\ufe0f\u200b\u20e3\tb")).toBe("1\ufe0f\u20e3       b");
 	});
 	test("width lookahead and virama join skip intervening marks and dropped points generally (F-4)", () => {
 		// General emoji base (not only U+00A9/keycap): an emitted combining mark between
@@ -92,9 +91,9 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("\u00a9\u0301\u200b\ufe0f\tb")).toBe("\u00a9\u0301\ufe0f       b");
 		// Keycap with an emitted mark between base and FE0F likewise breaks the keycap.
 		expect(normalizeOutput("1\u0301\ufe0f\u20e3\tb")).toBe("1\u0301\ufe0f\u20e3       b");
-		expect(normalizeOutput("\u2764\u200b\ufe0f\tb")).toBe("\u2764\ufe0f      b");
-		// Keycap with a dropped point between base and FE0F.
-		expect(normalizeOutput("1\u200b\ufe0f\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
+		expect(normalizeOutput("\u2764\u200b\ufe0f\tb")).toBe("\u2764\ufe0f       b");
+		// Keycap with a dropped point between base and FE0F likewise counts one cell (F-5).
+		expect(normalizeOutput("1\u200b\ufe0f\u20e3\tb")).toBe("1\ufe0f\u20e3       b");
 		// Virama conjunct across an intervening mark and a dropped ZWSP counts zero cells.
 		expect(normalizeOutput("\u0915\u094d\u0301\u0915\tb")).toBe("\u0915\u094d\u0301\u0915       b");
 		expect(normalizeOutput("\u0915\u094d\u200b\u0915\tb")).toBe("\u0915\u094d\u0915       b");
@@ -582,6 +581,11 @@ describe("normalizeOutput through the core", () => {
 		expect(normalizeOutput("\u{1f600}")).toBe("\u{1f600}");
 		expect(normalizeCheckedOutput("\u{1f600}").sanitized).toBe(false);
 	});
+	test("Hanifi Rohingya, Yezidi and Chorasmian runs are isolate-wrapped (F-6)", () => {
+		for (const rtl of ["\u{10d00}", "\u{10e80}", "\u{10fb0}"]) {
+			expect(normalizeOutput(`PASS ${rtl} file`)).toContain(`\u2067${rtl}\u2069`);
+		}
+	});
 	test("digits continue an RTL isolate run (F-5)", () => {
 		const he = "\u05e9\u05dc\u05d5\u05dd";
 		expect(normalizeOutput(`PASS ${he}123 file`)).toContain(`\u2067${he}123\u2069`);
@@ -697,7 +701,7 @@ describe("normalizeOutput through the core", () => {
 		const joined = `\x1b[31m${`PASS ${he} file\n`.repeat(500)}`;
 		const reply = await host.emit("toolResult", { toolName: "bash", texts: [joined] });
 		const text = reply?.text ?? "";
-		expect(text.length).toBeLessThanOrEqual(6000 + 64);
+		expect(text.length).toBeLessThanOrEqual(6000);
 		let depth = 0;
 		for (const ch of text) {
 			if (ch === "\u2066" || ch === "\u2067" || ch === "\u2068") depth += 1;
@@ -743,7 +747,7 @@ describe("normalizeOutput through the core", () => {
 			],
 		});
 		const text = reply?.text ?? "";
-		expect(text.length).toBeLessThanOrEqual(6000 + 64);
+		expect(text.length).toBeLessThanOrEqual(6000);
 		expect(text).toContain("… omitted");
 		let depth = 0;
 		for (const ch of text) {

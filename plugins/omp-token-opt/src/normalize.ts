@@ -118,7 +118,7 @@ function codePointAt(text: string, index: number): { cp: number; len: number } |
 const LETTER_RE = unicodeRegExp("\\p{L}");
 const DIGIT_RE = unicodeRegExp("\\p{Nd}");
 
-/** Strong RTL letters (Hebrew/Arabic/Syriac/Thaana/Nko/Samaritan/Mandaic/Adlam and presentation forms). */
+/** Strong RTL letters (Hebrew/Arabic/Syriac/Thaana/Nko/Samaritan/Mandaic/Adlam, Hanifi Rohingya, Yezidi, Chorasmian and other RTL blocks, plus presentation forms). */
 function isStrongRtl(cp: number): boolean {
 	const inRange =
 		(cp >= 0x0590 && cp <= 0x05ff) ||
@@ -128,11 +128,26 @@ function isStrongRtl(cp: number): boolean {
 		(cp >= 0x0780 && cp <= 0x07bf) ||
 		(cp >= 0x07c0 && cp <= 0x07ff) ||
 		(cp >= 0x0800 && cp <= 0x085f) ||
+		(cp >= 0x0870 && cp <= 0x089f) ||
 		(cp >= 0x08a0 && cp <= 0x08ff) ||
+		(cp >= 0x10840 && cp <= 0x1085f) ||
+		(cp >= 0x10860 && cp <= 0x1087f) ||
+		(cp >= 0x108e0 && cp <= 0x108ff) ||
+		(cp >= 0x10a60 && cp <= 0x10a7f) ||
+		(cp >= 0x10a80 && cp <= 0x10a9f) ||
+		(cp >= 0x10ac0 && cp <= 0x10aff) ||
+		(cp >= 0x10b00 && cp <= 0x10b3f) ||
+		(cp >= 0x10b40 && cp <= 0x10b5f) ||
+		(cp >= 0x10b60 && cp <= 0x10b7f) ||
+		(cp >= 0x10c80 && cp <= 0x10cff) ||
+		(cp >= 0x10d00 && cp <= 0x10d8f) ||
+		(cp >= 0x10e80 && cp <= 0x10ebf) ||
+		(cp >= 0x10fb0 && cp <= 0x10fdf) ||
+		(cp >= 0x1e800 && cp <= 0x1e8df) ||
+		(cp >= 0x1e900 && cp <= 0x1e95f) ||
 		(cp >= 0xfb1d && cp <= 0xfb4f) ||
 		(cp >= 0xfb50 && cp <= 0xfdff) ||
-		(cp >= 0xfe70 && cp <= 0xfeff) ||
-		(cp >= 0x1e900 && cp <= 0x1e95f);
+		(cp >= 0xfe70 && cp <= 0xfeff);
 	return inRange && (LETTER_RE === null || hasProperty(LETTER_RE, cp));
 }
 
@@ -816,17 +831,20 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 					len = 2;
 				}
 			}
-			const nextSig = nextSignificantCp(text, i + len, false);
-			const nextNextSig =
-				nextSig === null ? null : nextSignificantCp(text, nextSig.end, false);
+			// Raw immediate neighbours (F-5): a base separated from FE0F/U+20E3 by a dropped
+			// point, mark or escape is not rendered as the two-cell emoji/keycap sequence, so
+			// significant-skipping lookahead over-counted it and displaced a following TAB.
+			// O(1) per code point also removes the repeated escape-scan lookahead (F-7).
+			const nextRaw = codePointAt(text, i + len);
+			const nextNextRaw = nextRaw === null ? null : codePointAt(text, i + len + nextRaw.len);
 			col += charWidth(
 				cp,
 				prevCp,
 				prevSignificantCp,
 				afterZwj,
 				afterVirama,
-				nextSig?.cp ?? null,
-				nextNextSig?.cp ?? null,
+				nextRaw?.cp ?? null,
+				nextNextRaw?.cp ?? null,
 				unpairedRegionalIndicator,
 			);
 			if (isRegionalIndicator(cp)) {

@@ -31,19 +31,21 @@ interface BalanceInfo {
 }
 
 /**
- * Balances isolates, recording the depth at every copied-prefix boundary during the scan (F-3).
- * The `maxLen` trim picks the longest copied prefix whose own depth fits (`pos + depth <= maxLen`),
- * with depth recomputed per prefix from the scan - never mutated live while trimming from the end,
- * where dropping a trailing PDI would push a closer and dropping an opener would pop one. Empty is
- * returned only when no non-empty prefix fits (e.g. `maxLen < 2` starting with an opener).
+ * Balances isolates, recording the input coverage at every copied-prefix boundary of the
+ * balanced output (`out`, stray PDIs dropped). The `maxLen` trim scans `out` itself and
+ * picks the longest prefix of `out` whose own recomputed depth fits
+ * (`pos + depth <= maxLen`); boundaries are prefixes of `out` only, so a dropped stray PDI
+ * (same output pos, wider input coverage) can never alias a different depth, unlike scan-time
+ * boundaries recorded on the input. `retainedInput` is the input end of the last copied
+ * code point in the chosen prefix. Empty is returned only when no non-empty prefix fits
+ * (e.g. `maxLen < 2` starting with an opener), which the empty prefix always satisfies.
  */
 function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 	if (typeof text !== "string")
 		return { text: "", retainedOut: "", trimmed: false, retainedInput: 0 };
 	let out = "";
 	const stack: number[] = [];
-	const boundPos: number[] = [0];
-	const boundDepth: number[] = [0];
+	// boundInput[k] = input code units covered by the first k code points of `out`.
 	const boundInput: number[] = [0];
 	for (let i = 0; i < text.length; ) {
 		const cp = text.codePointAt(i) ?? 0;
@@ -52,72 +54,46 @@ function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 		if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) {
 			stack.push(cp);
 			out += s;
-			boundPos.push(out.length);
-			boundDepth.push(stack.length);
 			boundInput.push(i + len);
 		} else if (cp === 0x2069) {
 			if (stack.length > 0) {
 				stack.pop();
 				out += s;
-				boundPos.push(out.length);
-				boundDepth.push(stack.length);
-			} else {
-				// Stray PDI dropped, but record the boundary anyway (F-5): the trim search must
-				// see input coverage past this point, not only copied prefixes. Its input coverage
-				// counts as retained (boundInput), not as omitted, in headTail (F-3).
-				boundPos.push(out.length);
-				boundDepth.push(stack.length);
+				boundInput.push(i + len);
 			}
-			boundInput.push(i + len);
+			// Stray PDI: dropped from `out` and recorded nowhere; it is not a copied
+			// boundary, so it cannot share a pos with a different depth/coverage.
 		} else {
 			out += s;
-			boundPos.push(out.length);
-			boundDepth.push(stack.length);
 			boundInput.push(i + len);
 		}
 		i += len;
 	}
 	const bounded = maxLen !== undefined && Number.isSafeInteger(maxLen) && maxLen >= 0;
 	if (bounded && maxLen !== undefined && out.length + stack.length > maxLen) {
-		let best = 0;
-		for (let b = 0; b < boundPos.length; b += 1) {
-			if ((boundPos[b] ?? 0) + (boundDepth[b] ?? 0) <= maxLen) best = b;
-		}
-		const pos = boundPos[best] ?? 0;
-		const retained = out.slice(0, pos);
-		// F-3: verify the recorded depth against the retained prefix itself instead of
-		// trusting scan-time stack lengths at same-pos stray-PDI boundaries. Closers are
-		// recomputed from `kept`; while kept + its own closers exceed maxLen, drop the
-		// last code point of kept (never a trailing PDI from the end of `out`, which
-		// would raise the closer count) and recompute. This guarantees the returned
-		// length even where recorded depths and the retained prefix disagree.
-		let kept = retained;
-		let keptDepth = 0;
-		for (;;) {
-			let d = 0;
-			for (let i = 0; i < kept.length; ) {
-				const cp = kept.codePointAt(i) ?? 0;
-				const len = cp > 0xffff ? 2 : 1;
-				if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) d += 1;
-				else if (cp === 0x2069 && d > 0) d -= 1;
-				i += len;
+		let bestPos = 0;
+		let bestDepth = 0;
+		let bestInput = 0;
+		let depth = 0;
+		let boundary = 0;
+		for (let i = 0; i < out.length; ) {
+			const cp = out.codePointAt(i) ?? 0;
+			const len = cp > 0xffff ? 2 : 1;
+			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
+			else if (cp === 0x2069 && depth > 0) depth -= 1;
+			i += len;
+			boundary += 1;
+			if (i + depth <= maxLen) {
+				bestPos = i;
+				bestDepth = depth;
+				bestInput = boundInput[boundary] ?? i;
 			}
-			keptDepth = d;
-			if (kept.length + d <= maxLen || kept.length === 0) break;
-			let end = kept.length - 1;
-			if (end > 0) {
-				const lo = kept.charCodeAt(kept.length - 1);
-				const hi = kept.charCodeAt(end - 1);
-				if (lo >= 0xdc00 && lo <= 0xdfff && hi >= 0xd800 && hi <= 0xdbff) end -= 1;
-			}
-			kept = kept.slice(0, end);
 		}
-		// Trimmed iff a copied suffix was cut (F-3): `pos < out.length`. Stray-PDI boundaries
-		// past `best` (same pos, larger input coverage) are balance drops, not a trim.
+		const kept = out.slice(0, bestPos);
 		return {
-			text: kept + "\u2069".repeat(keptDepth),
+			text: kept + "\u2069".repeat(bestDepth),
 			retainedOut: kept,
-			retainedInput: Math.max(0, (boundInput[best] ?? 0) - (retained.length - kept.length)),
+			retainedInput: bestInput,
 			trimmed: kept.length < out.length,
 		};
 	}

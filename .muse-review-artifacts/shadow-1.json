@@ -1,22 +1,20 @@
 {
-  "briefHash": "c9268f5ac2436c34e458c2cab583cbb888777d86ef0c9bcde50b3e5c08f6734d",
+  "briefHash": "310b580c55052a5125d81db68e994e0ccedce3d164e470e3cf0ccbcdc293bf16",
   "verdict": {
-    "briefHash": "c9268f5ac2436c34e458c2cab583cbb888777d86ef0c9bcde50b3e5c08f6734d",
+    "briefHash": "310b580c55052a5125d81db68e994e0ccedce3d164e470e3cf0ccbcdc293bf16",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "78ac9cd89bc7983e08a5936761361654e5b3fc1d",
+    "headSha": "951138c48886db51d3a2a00c258b2c64140304b9",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 1,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1.5,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,16 +25,58 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "78ac9cd89bc7983e08a5936761361654e5b3fc1d",
+        "headSha": "951138c48886db51d3a2a00c258b2c64140304b9",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/normalize.ts"
+        },
+        "title": "Bidi spoofing passes the new normalization gate verbatim: isStrongRtl omits several strong RTL ranges, so mixed-direction neutralization never wraps those runs and the core treats the result as unsani",
+        "body": "Bidi spoofing passes the new normalization gate verbatim: isStrongRtl omits several strong RTL ranges, so mixed-direction neutralization never wraps those runs and the core treats the result as unsanitized plain text eligible for verbatim emission.\n\nChain: 1) Attacker controls a read/grep/bash result line mixing Latin PASS/FAIL or path text with strong RTL letters from omitted ranges such as Hanifi Rohingya U+10D00-U+10D3F or Yezidi U+10E80-U+10EBF. 2) neutralizeMixedDirection classifies those code points as neither rtl nor ltr strong tokens, sees no detected rtl run, and returns the line unchanged with runs=0. 3) With no ESC/C1/TAB/CR/format change, sanitized stays false and preCapped stays false for a sub-cap line. 4) The main gate returns undefined verbatim (or the rtk gate spends on joined and returns undefined), so the host emits the raw joined text. 5) headTail/balanceDirectionalIsolates only balance U+2066-U+2069 isolates, none of which were inserted, so the terminal/log renderer applies the Unicode bidi algorithm and visually reorders segments, letting crafted filenames or status lines display swapped PASS/FAIL or path components despite normalizeOutput being on.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: isStrongRtl range list in normalize.ts ends at older RTL blocks and omits those ranges, combined with the sanitized=false verbatim-return gate in core.ts main/rtk paths\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "951138c48886db51d3a2a00c258b2c64140304b9",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Expansion-to-budget feedback loop in core.ts: attacker-controlled tool text expands under normalizeCheckedOutput (TABs to up to 8 spaces, neutralizeMixedDirection wrapping each alternating LTR/RTL run",
-        "body": "Expansion-to-budget feedback loop in core.ts: attacker-controlled tool text expands under normalizeCheckedOutput (TABs to up to 8 spaces, neutralizeMixedDirection wrapping each alternating LTR/RTL run in LRI/RLI+PDI), is emitted at/above cap via finalize/rewrite paths, and bookTelescoped charges spendBudget on the expanded emitted text. capNow() then lowers the cap for all subsequent results via capFor(budget.handle.tier(), DEFAULT_CAP), while each new attacker result re-expands proportionally, so context flood and accelerated tier drain persist at every tier and legitimate results are progressively truncated.\n\nChain: 1) Attacker controls a tool result/file above cap containing many TABs and short alternating LTR/RTL runs. 2) preCapRaw bounds raw input to 8*max(cap,DEFAULT_CAP), then normalizeCheckedOutput/neutralizeMixedDirection expands TABs and isolate-wraps runs so normalized text exceeds cap. 3) shrinkToolText/headTail cuts to cap but balanceDirectionalIsolates re-opens/fabricates isolates and finalizeNormalized/finalizeAlreadyNormalized re-balances with +64 slack, emitting oversize text. 4) bookTelescoped/compressRecord/normalizeRecord call trySpendBudget/spendBudget(emittedText), charging the expanded size. 5) capNow()=capFor(budget.handle.tier(),DEFAULT_CAP) drops the base cap for all later traffic, but expansion is proportional to the new cap, so oversize emission and faster drain repeat indefinitely.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.ts preCapRaw/normalize expansion before shrink combined with bookTelescoped spendBudget(emittedText) and capNow() deriving cap from budget.handle.tier() in the same diff - emitted-size charging closes the loop back into the cap\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Sub-cap attacker text is amplified by normalization expansion to the cap, charged to the session budget on the emitted size, and then lowers the cap for all later results, creating a proportional expa",
+        "body": "Sub-cap attacker text is amplified by normalization expansion to the cap, charged to the session budget on the emitted size, and then lowers the cap for all later results, creating a proportional expansion-to-budget feedback loop at every tier.\n\nChain: 1) Attacker controls tool/file text well below cap in raw bytes but dense in TABs (each expands to up to 8 spaces) and one-char alternating LTR/RTL runs (each wrapped in LRI/RLI plus PDI by neutralizeMixedDirection). 2) preCapRaw permits up to 8*max(cap,DEFAULT_CAP) raw chars before normalizeCheckedOutput, so the expanded form exceeds cap and is emitted at cap+64 via shrink/finalize paths. 3) bookTelescoped/compressRecord call spendBudget on the expanded emitted text, draining budget roughly 8x faster per raw byte than plain text. 4) capNow() derives the next cap from budget.handle.tier(), so the drained tier lowers caps for all subsequent legitimate results. 5) Expansion is proportional to the new lower cap, so each new crafted result again emits at/above the lowered cap and accelerates drain, progressively truncating legitimate context.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: preCapRaw 8*max(cap,DEFAULT_CAP) bound in core.ts combined with normalizeCheckedOutput TAB/isolate expansion before shrink and bookTelescoped spendBudget(emittedText) feeding capNow()/capFor(tier)\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "951138c48886db51d3a2a00c258b2c64140304b9",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Plain oversize rtk output between cap and the 8x pre-cap bound bypasses capping entirely: the rtk branch only rewrites when normalization changed something, otherwise it spends on the full joined text",
+        "body": "Plain oversize rtk output between cap and the 8x pre-cap bound bypasses capping entirely: the rtk branch only rewrites when normalization changed something, otherwise it spends on the full joined text and returns undefined for verbatim host emission.\n\nChain: 1) Attacker controls rtk output, e.g. a directory listing with many/long crafted filenames producing plain text longer than capNow() but at or under 8*max(cap,DEFAULT_CAP), with no ESC, TAB, CR, or format code points. 2) normalizeCheckedBounded reports sanitized=false and preCapped=false, so the new rtk gate condition (sanitized || preCapped) is false and no shrink/finalize cap is applied on this branch, which by design does not shrink rtk output. 3) The branch calls spendBudget(joined) on the uncapped text, charging up to roughly 8x cap tokens and dropping the budget tier. 4) It returns undefined, so the host emits the full oversize joined text into context flood, and the lowered tier then truncates subsequent legitimate results via capNow().",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: rtk no-shrink exemption comment combined with the new sanitized||preCapped rewrite condition and spendBudget(joined)/return undefined fallback in the same rtk branch of core.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -64,7 +104,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -79,7 +119,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -183,30 +223,28 @@
         }
       ]
     },
-    "synthesisAt": 1797436006159,
-    "signature": "daa3190ea9e7011c32578776c3e0098d534ef0de3a3b1f729f745cc37cc19a15"
+    "synthesisAt": 1797436532280,
+    "signature": "ebc6b538048a303002b572efdce7a1693a8d6c174fee32a6703536c489d32689"
   },
   "panelScore": {
-    "score": 4,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 1,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1.5,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 6,
     "openMinors": 6,
     "openNits": 0,
     "minorDeduction": 2,
@@ -232,23 +270,29 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Expansion-to-budget feedback loop in core.ts: attacker-controlled tool text expands under normalizeCheckedOutput (TABs t"
+      "plugins/omp-token-opt/src/core.ts|security|Plain oversize rtk output between cap and the 8x pre-cap bound bypasses capping entirely: the rtk branch only rewrites w",
+      "plugins/omp-token-opt/src/core.ts|security|Sub-cap attacker text is amplified by normalization expansion to the cap, charged to the session budget on the emitted s",
+      "plugins/omp-token-opt/src/normalize.ts|security|Bidi spoofing passes the new normalization gate verbatim: isStrongRtl omits several strong RTL ranges, so mixed-directio"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/compress.ts|correctness|balanceInfo maxLen trim is incorrect: it picks the longest prefix with boundPos+boundDepth<=maxLen, but boundPos/boundDe",
-      "plugins/omp-token-opt/src/core.ts|correctness|bookTelescoped double-books on retry in the normalize+compress path: it records the normalize point directly, then compr",
-      "plugins/omp-token-opt/src/core.ts|correctness|preCapRaw head path: graphemeSafeSlice(text, headLen) may end inside an escape sequence because grapheme-safe is not esc",
-      "plugins/omp-token-opt/src/core.ts|security|Expansion-then-charge loop: TAB expansion (up to 8x) and mixed-direction isolate wrapping happen before shrink, emitted ",
-      "plugins/omp-token-opt/src/core.ts|security|finalizeNormalized/finalizeAlreadyNormalized and the rewrite gate can emit oversize text and trigger a budget-tier feedb",
-      "plugins/omp-token-opt/src/normalize.ts|correctness|charWidth keycap/FE0F handling uses nextCp/nextNextCp from nextSignificantCp, but nextSignificantCp skips marks and drop",
-      "plugins/omp-token-opt/src/normalize.ts|security|neutralizeMixedDirection's isStrongRtl range list omits several strong RTL scripts (Hanifi Rohingya U+10D00-U+10D3F, Yez",
-      "plugins/omp-token-opt/src/normalize.ts|security|preCapRaw bounds raw input to 8*max(cap,DEFAULT_CAP) claiming to keep normalize work constant-size, but normalizeChecked"
+      "plugins/omp-token-opt/src/compress.ts|correctness|balanceInfo maxLen trim is incorrect: it picks longest prefix with boundPos+boundDepth<=maxLen, but boundPos/boundDepth ",
+      "plugins/omp-token-opt/src/core.ts|correctness|bookTelescoped records normalize point directly then compress point via recordMany, but on retry/fail-closed paths in to",
+      "plugins/omp-token-opt/src/core.ts|correctness|preCapRaw head path: graphemeSafeSlice(text, headBound) is not escape-aware; its grapheme back-off (dropping bases, RI, ",
+      "plugins/omp-token-opt/src/core.ts|security|Constant-size pre-cap claim defeated by stacked unbounded pre-scans: before any bounded normalize on the large-input pat",
+      "plugins/omp-token-opt/src/core.ts|security|Expansion-to-budget feedback loop remains: preCapRaw bounds raw input to 8*max(cap,DEFAULT_CAP), then normalizeCheckedOu",
+      "plugins/omp-token-opt/src/core.ts|security|Expansion-to-budget feedback loop: normalizeCheckedOutput expands attacker TABs (up to 8 spaces each) and neutralizeMixe",
+      "plugins/omp-token-opt/src/core.ts|security|finalizeNormalized/finalizeAlreadyNormalized and rewrite gate can emit oversize text: hardCapFinal/headTail allow cap+64",
+      "plugins/omp-token-opt/src/core.ts|security|preCapRaw bounds raw input to 8*max(cap,DEFAULT_CAP) claiming constant-size normalize work, but normalizeCheckedOutput's",
+      "plugins/omp-token-opt/src/core.ts|security|rtk-path cap bypass with budget feedback that never enforces: when normalization finds nothing to strip and preCap did n",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|charWidth keycap/FE0F handling uses nextCp/nextNextCp from nextSignificantCp, but nextSignificantCp skips dropped code p",
+      "plugins/omp-token-opt/src/normalize.ts|security|Bidi-spoof bypass via omitted strong-RTL ranges combined with the sanitized=false verbatim pass-through: isStrongRtl omi",
+      "plugins/omp-token-opt/src/normalize.ts|security|neutralizeMixedDirection's isStrongRtl range list omits several strong RTL scripts (e.g. Hanifi Rohingya U+10D00-U+10D3F"
     ]
   },
   "perLens": [
@@ -275,7 +319,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -289,7 +333,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-78ac9cd89bc7",
+    "runId": "ci-swcstudiospace/ultrathink-530-951138c48886",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

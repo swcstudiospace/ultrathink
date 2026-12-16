@@ -109,6 +109,10 @@ describe("shrinkToolText", () => {
 		expect(out.length).toBeLessThanOrEqual(3);
 	});
 
+	test("balanceDirectionalIsolates trim is exact at stray-PDI boundaries (F-2)", () => {
+		expect(balanceDirectionalIsolates("\u2069\u2066\u2066a\u2069\u2069b", 3)).toBe("\u2066\u2069");
+		expect(balanceDirectionalIsolates("\u2066a\u2069\u2069\u2066b", 3)).toBe("\u2066a\u2069");
+	});
 	test("balanceDirectionalIsolates recomputes closers from the retained prefix (F-3)", () => {
 		for (const [text, maxLen] of [
 			["\u2066\u2066a\u2069\u2069", 4],

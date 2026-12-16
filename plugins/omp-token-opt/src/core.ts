@@ -403,7 +403,26 @@ function graphemeSafeSlice(text: string, limit: number): string {
 		}
 		break;
 	}
-	return balanceDirectionalIsolates(text.slice(0, end), limit);
+	// Escape-aware cut (F-3): if the grapheme back-off landed inside a sequence that the
+	// full-text scan terminates past `end`, truncate at its introducer (full-text coords)
+	// instead of slicing a fragment whose partial sequence normalizes differently.
+	let escEnd = end;
+	for (let j = 0; j < escEnd; ) {
+		const c = text.charCodeAt(j);
+		const isIntro =
+			c === 0x1b || c === 0x9b || c === 0x9d || c === 0x90 || c === 0x98 || c === 0x9e || c === 0x9f;
+		if (isIntro) {
+			const seqEnd = escapeSequenceEndAt(text, j);
+			if (seqEnd > escEnd) {
+				escEnd = j;
+				break;
+			}
+			j = Math.max(seqEnd, j + 1);
+			continue;
+		}
+		j += 1;
+	}
+	return balanceDirectionalIsolates(text.slice(0, escEnd), limit);
 }
 
 function l2Key(tenant: string, key: string): string {
@@ -477,6 +496,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	/** One `rtk gain` at a time; hook-driven calls are rate limited and a skipped one schedules a trailing read, /token-status forces a fresh read. */
 	const refreshRtkDelta = createTrailingRefresh(readRtkDelta, RTK_REFRESH_MIN_MS);
 	const seenResults = new Map<string, BoundedSet>();
+	/** Telescoping bookings already committed this session, keyed by baseline/normalized/emitted (F-8). */
+	let bookedTelescopedKeys = new BoundedSet(SEEN_MAX_ENTRIES);
 	let turnStartedAt: number | null = null;
 	let lastMessageEndAt: number | null = null;
 	let budget: BudgetState | null = null;
@@ -494,6 +515,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		prefixHash = null;
 		toolsHash = null;
 		seenResults.clear();
+		bookedTelescopedKeys = new BoundedSet(SEEN_MAX_ENTRIES);
 		clearSkimArchive();
 		budget = openBudget();
 		try {
@@ -579,6 +601,23 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * sanitized-but-unshrunk result can never skip spendBudget and exceed the session budget.
 	 */
 	function bookTelescoped(baseline: number, normalizedTokens: number, emittedText: string): void {
+		// F-8: dedupe across separate invocations (handler retry / fail-closed re-entry with the
+		// same baseline+emitted text re-books nothing and spends nothing a second time).
+		try {
+			const key = createHash("sha256")
+				.update(activeSession())
+				.update("\0")
+				.update(String(baseline))
+				.update("\0")
+				.update(String(normalizedTokens))
+				.update("\0")
+				.update(emittedText)
+				.digest("hex");
+			if (bookedTelescopedKeys.has(key)) return;
+			bookedTelescopedKeys.add(key);
+		} catch {
+			// Hash/set fault: fall through and book once for this invocation.
+		}
 		// F-1: never throw, and book the normalize+compress pair in ONE ledger commit
 		// (recordMany) instead of two sequential records. A fault between two records
 		// previously left the normalize point persisted, so a caller-level retry
@@ -658,12 +697,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 
 	/**
 	 * Head/tail pre-cap applied BEFORE normalization on flag-on paths: normalize expands TABs up to 8x and
-	 * neutralizeMixedDirection builds a token per code point, so bounding the raw input first keeps that
-	 * work constant-size for multi-megabyte hostile output. The omitted marker keeps the cut honest, and
-	 * the post-normalize shrink still applies the real cap. Inputs at or under the raw limit are untouched.
+	 * neutralizeMixedDirection builds a token per code point, so bounding the raw input to the cap itself
+	 * (not 8x it, F-7) keeps that token work bounded by roughly the cap for multi-megabyte hostile output;
+	 * expansion past the cap is then shrunk/hard-capped, never emitted or spent (F-1). The omitted marker
+	 * keeps the cut honest. Inputs at or under the raw limit are untouched.
 	 */
 	function preCapRaw(text: string, cap: number): string {
-		const rawLimit = Math.max(cap, DEFAULT_CAP) * 8;
+		const rawLimit = Math.max(cap, DEFAULT_CAP);
 		if (text.length <= rawLimit) return text;
 		const headLen = Math.floor(rawLimit * 0.6);
 		const tailLen = rawLimit - headLen;
@@ -828,9 +868,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * then re-inserts only balanced wraps), iterating to a fixed point. The +64 slack keeps an
 	 * already-shrunk text (cap + omitted marker) from being re-shrunk on every pass.
 	 */
-	/** Hard cap guarantee (F-2): never emit more than cap+64, whatever shrink/balance did. */
+	/** Hard cap guarantee (F-1/F-4): never emit more than cap, whatever shrink/balance/re-wrap did. */
 	function hardCapFinal(text: string, cap: number): string {
-		const limit = cap + 64;
+		const limit = cap;
 		if (text.length <= limit) return balanceDirectionalIsolates(text, limit);
 		let cut = headTail(text, cap);
 		if (cut.length > limit) cut = graphemeSafeSlice(cut, limit);
@@ -846,8 +886,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// omitted marker is counted, or editable-source no-op): force a headTail cut
 			// then (F-2), so TAB/isolate expansion is bounded at every budget tier.
 			let sized =
-				normalized.length > cap + 64 ? shrinkToolText(normalized, cap).text : normalized;
-			if (sized.length > cap + 64) sized = headTail(sized, cap);
+				normalized.length > cap ? shrinkToolText(normalized, cap).text : normalized;
+			if (sized.length > cap) sized = headTail(sized, cap);
 			if (sized === cur) return hardCapFinal(sized, cap);
 			cur = sized;
 		}
@@ -855,7 +895,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// neutralizeMixedDirection re-expands and can exceed cap, and shrink cuts since the
 		// last scan can leave isolates unbalanced. Close bounded and balanced instead.
 		const normalized = normalizeCheckedOutput(cur).text;
-		if (normalized.length <= cap + 64) return normalized;
+		if (normalized.length <= cap) return normalized;
 		return hardCapFinal(normalized, cap);
 	}
 
@@ -870,7 +910,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (!flags.normalizeOutput) return text;
 		let cur = text;
 		for (let i = 0; i < 3; i += 1) {
-			if (cur.length <= cap + 64) return balanceDirectionalIsolates(cur, cap + 64);
+			if (cur.length <= cap) return balanceDirectionalIsolates(cur, cap);
 			cur = shrinkToolText(cur, cap).text;
 		}
 		return hardCapFinal(cur, cap);
