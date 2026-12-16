@@ -7,7 +7,7 @@ import type { Github } from "./github.ts";
 import { parseKbRequestMarker, type KbPackHeader } from "./kb-context.ts";
 import { main, runMuseCiReview } from "./muse-ci.ts";
 import { museBotAuthor } from "./muse-bot.ts";
-import type { postMuseCheck } from "./muse-check.ts";
+import type { postMuseCheck, postMuseSkippedCheck } from "./muse-check.ts";
 import {
 	buildVerdictComment,
 	MUSE_VERDICT_MARKER,
@@ -967,6 +967,39 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 		expect(posted[0]?.signalSource).toBeUndefined();
 	});
 
+	/** One degraded-verdict post captured by the test seams. */
+	interface SkippedPost {
+		cwd: string;
+		repo: string;
+		headSha: string;
+		reason: string;
+	}
+	const DEGRADED_HEAD = "0123456789abcdef0123456789abcdef01234567";
+
+	/** `gh pr view --json headRefOid` resolves; every other child no-ops. */
+	function degradedSeams(): { run: Run } {
+		const run: Run = (argv) => {
+			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") {
+				return {
+					exitCode: 0,
+					stdout: JSON.stringify({ headRefOid: DEGRADED_HEAD }),
+					stderr: "",
+				};
+			}
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		return { run };
+	}
+
+	/** Captures every degraded-verdict post and reports success. */
+	function captureSkipped(posts: SkippedPost[]): typeof postMuseSkippedCheck {
+		const postSkipped = ((input: SkippedPost) => {
+			posts.push(input);
+			return { ok: true as const };
+		}) as unknown as typeof postMuseSkippedCheck;
+		return postSkipped;
+	}
+
 	test("main exits 2 when no hierarchy leg has credentials (and when hierarchy is off)", async () => {
 		const env: Record<string, string | undefined> = {
 			REPO: "acme/app",
@@ -974,8 +1007,117 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 			HEAD_REF: "feat/x",
 			HOME: "/nonexistent-ci-home",
 		};
-		expect(await main(env)).toBe(2);
-		expect(await main({ ...env, ULTRATHINK_REVIEW_HIERARCHY: "off" })).toBe(2);
+		const { run } = degradedSeams();
+		const posts: SkippedPost[] = [];
+		const postSkipped = captureSkipped(posts);
+		expect(await main(env, { run, postSkipped })).toBe(2);
+		expect(await main({ ...env, ULTRATHINK_REVIEW_HIERARCHY: "off" }, { run, postSkipped })).toBe(
+			2,
+		);
+		// Both gate shapes post exactly one degraded verdict each, never a score.
+		expect(posts.length).toBe(2);
+		for (const post of posts) {
+			expect(post.reason).toMatch(/no (review credentials|Muse OAuth token)/);
+			expect(post.headSha).toBe(DEGRADED_HEAD);
+			expect(post.repo).toBe("acme/app");
+		}
+	});
+
+	test("dependabot PRs get an origin-named degraded verdict and still exit 2", async () => {
+		const env: Record<string, string | undefined> = {
+			REPO: "acme/app",
+			PR_NUMBER: "512",
+			HEAD_REF: "dependabot/bun/bun-a2e5fc365e",
+			PR_AUTHOR_LOGIN: "dependabot[bot]",
+			HOME: "/nonexistent-ci-home",
+		};
+		const { run } = degradedSeams();
+		const posts: SkippedPost[] = [];
+		expect(await main(env, { run, postSkipped: captureSkipped(posts) })).toBe(2);
+		expect(posts.length).toBe(1);
+		// The reason names the Dependabot origin and demands manual review -
+		// it is never readable as a passing review.
+		expect(posts[0]?.reason).toContain("dependabot[bot]");
+		expect(posts[0]?.reason).toContain("manual review required");
+		expect(posts[0]?.reason).toContain("no review credentials available for any hierarchy leg");
+	});
+
+	test("a named non-dependabot author is recorded in the degraded reason", async () => {
+		const env: Record<string, string | undefined> = {
+			REPO: "acme/app",
+			PR_NUMBER: "8",
+			HEAD_REF: "feat/x",
+			PR_AUTHOR_LOGIN: "octocat",
+			HOME: "/nonexistent-ci-home",
+		};
+		const { run } = degradedSeams();
+		const posts: SkippedPost[] = [];
+		expect(await main(env, { run, postSkipped: captureSkipped(posts) })).toBe(2);
+		expect(posts[0]?.reason).toContain("PR author: octocat");
+		expect(posts[0]?.reason).not.toContain("Dependabot");
+	});
+
+	test("a hostile PR author login cannot inject a workflow command or newline into the degraded surfaces", async () => {
+		const env: Record<string, string | undefined> = {
+			REPO: "acme/app",
+			PR_NUMBER: "9",
+			HEAD_REF: "feat/x",
+			PR_AUTHOR_LOGIN: "evil\n::warning::pwned%0A",
+			HOME: "/nonexistent-ci-home",
+		};
+		const { run } = degradedSeams();
+		const posts: SkippedPost[] = [];
+		const logged: string[] = [];
+		const realLog = console.log;
+		console.log = (...args: unknown[]) => {
+			logged.push(args.join(" "));
+		};
+		try {
+			expect(await main(env, { run, postSkipped: captureSkipped(posts) })).toBe(2);
+		} finally {
+			console.log = realLog;
+		}
+		expect(posts[0]?.reason).not.toContain("::warning");
+		expect(posts[0]?.reason).toContain("PR author: evilwarningpwned0A");
+		const annotation = logged.find((line) =>
+			line.startsWith("::error title=Ultrathink Muse Review"),
+		);
+		expect(annotation).toBeDefined();
+		expect(annotation).not.toContain("\n");
+		expect(logged.some((line) => line.startsWith("::warning"))).toBe(false);
+	});
+
+	test("degraded path without a resolvable head SHA still exits 2 and posts nothing", async () => {
+		const env: Record<string, string | undefined> = {
+			REPO: "acme/app",
+			PR_NUMBER: "7",
+			HEAD_REF: "feat/x",
+			HOME: "/nonexistent-ci-home",
+		};
+		// gh pr view fails (read-only Dependabot token / no gh): the run must
+		// stay fail-closed and never fabricate a verdict.
+		const run: Run = () => ({ exitCode: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" });
+		const posts: SkippedPost[] = [];
+		expect(await main(env, { run, postSkipped: captureSkipped(posts) })).toBe(2);
+		expect(posts.length).toBe(0);
+	});
+
+	test("a failed degraded check post keeps exit 2 (read-only token case)", async () => {
+		const env: Record<string, string | undefined> = {
+			REPO: "acme/app",
+			PR_NUMBER: "512",
+			HEAD_REF: "dependabot/bun/bun-a2e5fc365e",
+			PR_AUTHOR_LOGIN: "dependabot[bot]",
+			HOME: "/nonexistent-ci-home",
+		};
+		const { run } = degradedSeams();
+		const posts: SkippedPost[] = [];
+		const postSkipped = ((input: SkippedPost) => {
+			posts.push(input);
+			return { ok: false as const, error: "HTTP 403: Resource not accessible by integration" };
+		}) as unknown as typeof postMuseSkippedCheck;
+		expect(await main(env, { run, postSkipped })).toBe(2);
+		expect(posts.length).toBe(1);
 	});
 });
 /** Fake panel adapters: every lens ran, the security lens with its trio stages. */
