@@ -1,16 +1,16 @@
 {
-  "briefHash": "e6da7bfa51a83ee27e874484bed70068ac2247fbda802a34a2a7f8875dc53527",
+  "briefHash": "a60764aca6491b657fd8aecb21e947567fbaff90ee6d6fee0c5f4155cde79f64",
   "verdict": {
-    "briefHash": "e6da7bfa51a83ee27e874484bed70068ac2247fbda802a34a2a7f8875dc53527",
+    "briefHash": "a60764aca6491b657fd8aecb21e947567fbaff90ee6d6fee0c5f4155cde79f64",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "3fed07b442807cc34eac89dc7a9182bf3d99c560",
+    "headSha": "dbd02b20d2d619cf829270f205adc433394d1612",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
+      "openMajors": 0,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "3fed07b442807cc34eac89dc7a9182bf3d99c560",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Security in plugins/omp-token-opt/src/core.ts: boundedJoined() splices prefix+LF+true-tail before normalizeCheckedBounded()/preCapRaw(), discarding any escape-string introducer in the omitted middle; ",
-        "body": "Security in plugins/omp-token-opt/src/core.ts: boundedJoined() splices prefix+LF+true-tail before normalizeCheckedBounded()/preCapRaw(), discarding any escape-string introducer in the omitted middle; preCapRaw() tail scan likewise only searches introducers from tailStart-65536. A long OSC/string payload spanning the cut with its BEL in the retained tail is therefore normalized as plain visible text (payload before BEL emitted after the omitted marker) instead of being stripped, defeating normalizeOutput sanitization.",
+        "headSha": "dbd02b20d2d619cf829270f205adc433394d1612",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Stale skim archive resurrects superseded file content as if current: the archive is keyed only by path and is refreshed only on the skim-shortened read path, so a later version of the file that skim d",
+        "body": "Stale skim archive resurrects superseded file content as if current: the archive is keyed only by path and is refreshed only on the skim-shortened read path, so a later version of the file that skim does not shorten (or a change observed through a non-read tool) never invalidates it, and read_span then returns the old lines.\n\nChain: 1) Attacker-controlled file v1 is read and skimSource shortens it, so rememberSkim(path, skimSubject) archives v1. 2) The file changes to v2 whose skim does not shorten (no kept declarations, skipBody, or short body), or changes via a non-read tool; the second read emits v2 through the fallthrough main path but the skimmedRaw.length<skimSubject.length guard skips rememberSkim, leaving v1 archived under the same path. 3) Later (especially after v2 leaves context) read_span(path) looks up the archive by path alone, with no hash/version/timestamp check, and returns v1 lines booked and spent as the current span. 4) The agent/human acts on removed or superseded code and never sees that v2 deleted or replaced those lines.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.ts calls rememberSkim only inside the skim-shortened branch, while skim.ts rememberSkim/readSkimSpan key solely by path with no version or hash validation\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "3fed07b442807cc34eac89dc7a9182bf3d99c560",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness/security in plugins/omp-token-opt/src/core.ts dedupe: for truncated oversize results hashSubject is only bounded.text (head+tail) plus joinedLength, so two distinct results with identical ",
-        "body": "Correctness/security in plugins/omp-token-opt/src/core.ts dedupe: for truncated oversize results hashSubject is only bounded.text (head+tail) plus joinedLength, so two distinct results with identical head, tail and length but different omitted middles hash alike and the second is wrongly suppressed as a repeated-result pointer, hiding its changed middle content.",
+        "headSha": "dbd02b20d2d619cf829270f205adc433394d1612",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/compress.ts"
+        },
+        "title": "On the default flag-off path, the 1024-opener cap in isolateOpenersBefore breaks the scan before later PDIs are seen, so spurious still-open isolates are prepended to the true tail and the balance tri",
+        "body": "On the default flag-off path, the 1024-opener cap in isolateOpenersBefore breaks the scan before later PDIs are seen, so spurious still-open isolates are prepended to the true tail and the balance trim consumes the whole tail budget with isolate padding, dropping the actual end-of-output text (typically the FAIL/summary lines headTail exists to preserve).\n\nChain: 1) Attacker tool output begins with at least 1024 simultaneously open directional isolates that are closed by PDIs before the tail cut, followed by filler and a FAIL summary at the true end. 2) isolateOpenersBefore stops as soon as the stack reaches 1024, ignoring the later PDIs, and returns 1024 spurious openers. 3) headTail/headTailWithin prepends those openers to the tail text and balanceInfo(tailText, tailLen) keeps the longest prefix fitting pos+depth<=tailLen, i.e. roughly tailLen/2 openers plus their appended PDIs, filling the tail slice entirely. 4) The real tail text is trimmed away, so the emitted result shows the retained PASS-like head, an omitted marker, and isolate padding with no FAIL tail; with normalizeOutput off (default) nothing strips the raw isolates before shrink, making this reachable by default.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: balanceInfo maxLen trim and the tailOpeners prepend in the same headTail/headTailWithin composition, reachable flag-off because normalizeOutput defaults off and shrink runs on raw isolates\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,92 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "3fed07b442807cc34eac89dc7a9182bf3d99c560",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Regression in plugins/omp-token-opt/src/core.ts skim path and plugins/omp-token-opt/src/skim.ts: skimSource()/rememberSkim() receive skimSubject=bounded.prefix only (headBound, collapsing with capNow(",
-        "body": "Regression in plugins/omp-token-opt/src/core.ts skim path and plugins/omp-token-opt/src/skim.ts: skimSource()/rememberSkim() receive skimSubject=bounded.prefix only (headBound, collapsing with capNow()), so declarations after the prefix are missed and the read_span archive retains only the truncated prefix and cannot return later lines of the original file.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "3fed07b442807cc34eac89dc7a9182bf3d99c560",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness in plugins/omp-token-opt/src/compress.ts isolateOpenersBefore(): scanning breaks as soon as the stack reaches 1024 openers, ignoring later PDIs before `end`, so it can return 1024 spurious",
-        "body": "Correctness in plugins/omp-token-opt/src/compress.ts isolateOpenersBefore(): scanning breaks as soon as the stack reaches 1024 openers, ignoring later PDIs before `end`, so it can return 1024 spurious still-open isolates for text whose isolates were closed before the tail cut; headTail/headTailWithin then prepend them to the tail and balanceInfo trims away the actual tail text within tailLen.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "3fed07b442807cc34eac89dc7a9182bf3d99c560",
+        "headSha": "dbd02b20d2d619cf829270f205adc433394d1612",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Flag-off (default) main path emits oversize unshrinkable tool results verbatim while charging budget only for the bounded head+tail view, and varied repeats evade dedupe, defeating the session cap on ",
-        "body": "Flag-off (default) main path emits oversize unshrinkable tool results verbatim while charging budget only for the bounded head+tail view, and varied repeats evade dedupe, defeating the session cap on every repetition.\n\nChain: 1) Attacker controls repeated oversize diff-like/editable-source tool output, so shrinkToolText returns unchanged with saved=0. 2) With normalizeOutput off (default), the guard (!sanitized && !preCapped && shrunk.saved===0 && (!flags.normalizeOutput || text.length<=capNow())) is true regardless of length, so the handler returns undefined and the host emits the FULL original instead of the capped text rewrite() built. 3) spendBudget(text) in that branch charges only estimateTokens of joined, which boundedJoined already truncated to head+tail, so capNow() tiers and the session budget understate true emission and never tighten. 4) Varying the bounded head/tail/middle changes the dedupe hash (computed over bounded.text plus joinedLength), so repeats keep re-emitting multi-megabyte originals at bounded accounted cost.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: spendBudget(bounded joined) and hashSubject over bounded.text both consume the truncated view in the same flag-off return-undefined path in core.ts\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "3fed07b442807cc34eac89dc7a9182bf3d99c560",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "On the flag-on path, bounded truncation discards an escape-string introducer while retaining its payload tail, so normalizeCheckedOutput treats the hidden payload fragment as plain legitimate text and",
-        "body": "On the flag-on path, bounded truncation discards an escape-string introducer while retaining its payload tail, so normalizeCheckedOutput treats the hidden payload fragment as plain legitimate text and emits it, undoing sanitization.\n\nChain: 1) Attacker crafts tool output beginning a long OSC/string escape whose payload spans the bounded-join omitted middle and/or starts more than the 65536-char preCapRaw tail scan window before the tail cut, with no BEL/ST/abort before the cut. 2) boundedJoined keeps only head prefix + LF + true tail, discarding the introducer in the omitted middle; independently preCapRaw searches introducers only from scanWindowStart=tailStart-65536, so an earlier spanning sequence is missed and tailStart is not advanced past its end. 3) normalizeCheckedBounded/normalizeCheckedOutput then scans the retained fragment in isolation: with the introducer gone, payload characters before the terminator are ordinary text and are emitted verbatim; finalize re-scans the same fragment and cannot recover the lost introducer. 4) Text hidden inside a control sequence (fake PASS lines, instructions, deceptive status) reaches the transcript/agent as visible plain tool output despite normalizeOutput being on.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: two separate truncations lose introducers the same way - boundedJoined head+tail slicing in core.ts and the bounded scanWindowStart in preCapRaw before normalizeCheckedBounded\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "3fed07b442807cc34eac89dc7a9182bf3d99c560",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Dedupe for oversize results hashes only the truncated bounded head+tail view plus total length, so two different results with identical head, tail and length but different middles collide; the second ",
-        "body": "Dedupe for oversize results hashes only the truncated bounded head+tail view plus total length, so two different results with identical head, tail and length but different middles collide; the second is suppressed as a repeated-result pointer, hiding its distinct middle content.\n\nChain: 1) Attacker first causes tool result R1 (same toolName/session) to be seen and hashed. 2) Attacker then causes R2 with the same bounded prefix, same bounded tail and same joinedLength as R1, but different middle content (e.g. a FAIL line or warning replacing a PASS). 3) Because bounded.truncated is true, hashSubject is bounded.text plus joinedLength - the middle is never hashed - so seen.has(hash) hits for R2. 4) The handler returns the 'repeated result omitted' pointer via rewrite() and books it against the true baseline length, so the agent/human is told R2 is merely a repeat of R1 and the distinct middle never reaches the transcript; re-running similarly collides. Truncation alone would only shorten output and dedupe alone would only pointer exact repeats; together they convert a truncation artifact into content suppression with a misleading repeat label.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: hashSubject construction `${bounded.text}\\0${joinedLength}` for truncated joins plus the pointer/compressRecord booking in the same dedupe branch in core.ts\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The bounded-join work bound is defeated by composition: escapeAdjustedTailStart scans introducers over every segment and the dedupe check hashes every segment in full, both before the repeated-result ",
+        "body": "The bounded-join work bound is defeated by composition: escapeAdjustedTailStart scans introducers over every segment and the dedupe check hashes every segment in full, both before the repeated-result pointer can suppress anything, so repeated oversize results cost O(full length) CPU per turn regardless of the bounded head+tail emission.\n\nChain: 1) Attacker causes a multi-megabyte tool result (e.g. repeated cat/test output in an agent loop). 2) boundedJoined materializes only head+tail slices, but escapeAdjustedTailStart walks ESCAPE_INTRO_RE over all segments from the start to find a sequence spanning the tail cut. 3) The handler then builds skimSubject and, for any result over 200 chars, sha256-hashes every full segment before it can test seen.has(digest). 4) An exact repeat therefore pays the full escape scan plus full hash on every turn and only then returns the small repeated-result pointer, stall­ing the harness CPU while session-budget spend (charged on the emitted pointer) never reflects or throttles this repeated work; a flag-on fault additionally re-runs the bounded scan in the fail-closed retry.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: the per-segment ESCAPE_INTRO_RE scan in escapeAdjustedTailStart and the full-segment hash.update loop in the dedupe branch both iterate all segments before the seen.has(digest) return in the same handler\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -161,8 +93,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 1 confidence 0.8"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -291,14 +223,14 @@
         }
       ]
     },
-    "synthesisAt": 1797440067634,
-    "signature": "5db92769d09cbf72df3a1e05f82602ba15936d1c423f218b681bde20a2cfbf08"
+    "synthesisAt": 1797440550753,
+    "signature": "4f884f8b1ed71b56606d6a06847321ceb7c34b7261ea44752bdc7bb5f0483765"
   },
   "panelScore": {
-    "score": 0,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 0,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -312,7 +244,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
+    "openMajors": 4,
     "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
@@ -344,26 +276,19 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Dedupe for oversize results hashes only the truncated bounded head+tail view plus total length, so two different results",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off (default) main path emits oversize unshrinkable tool results verbatim while charging budget only for the bounde",
-      "plugins/omp-token-opt/src/core.ts|security|On the flag-on path, bounded truncation discards an escape-string introducer while retaining its payload tail, so normal",
-      "|correctness|Correctness in plugins/omp-token-opt/src/compress.ts isolateOpenersBefore(): scanning breaks as soon as the stack reache",
-      "|correctness|Correctness/security in plugins/omp-token-opt/src/core.ts dedupe: for truncated oversize results hashSubject is only bou",
-      "|correctness|Regression in plugins/omp-token-opt/src/core.ts skim path and plugins/omp-token-opt/src/skim.ts: skimSource()/rememberSk",
-      "|correctness|Security in plugins/omp-token-opt/src/core.ts: boundedJoined() splices prefix+LF+true-tail before normalizeCheckedBounde"
+      "plugins/omp-token-opt/src/compress.ts|security|On the default flag-off path, the 1024-opener cap in isolateOpenersBefore breaks the scan before later PDIs are seen, so",
+      "plugins/omp-token-opt/src/core.ts|security|Stale skim archive resurrects superseded file content as if current: the archive is keyed only by path and is refreshed ",
+      "plugins/omp-token-opt/src/core.ts|security|The bounded-join work bound is defeated by composition: escapeAdjustedTailStart scans introducers over every segment and"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|Flag-off (default) main path returns undefined when shrinkToolText saved=0 (e.g. editable-source) even for joinedLength>",
-      "plugins/omp-token-opt/src/core.ts|correctness|Oversize dedupe hashSubject is bounded.text+joinedLength only; distinct results with same bounded head/tail and length b",
-      "plugins/omp-token-opt/src/core.ts|correctness|Skim path passes skimSubject=bounded.prefix (48000 at default, far less when tier collapses) to skimSource and rememberS",
-      "plugins/omp-token-opt/src/core.ts|correctness|preCapRaw tail RI splice is wrong for odd leading runs >1: after parity-advance, lead counts RIs from tailStart, and spl",
-      "plugins/omp-token-opt/src/core.ts|runtime|Cap-independent O(full-output) work remains before preCapRaw on flag-on path: boundedJoined is bounded but escape scans,",
-      "plugins/omp-token-opt/src/core.ts|security|Bounded-view dedupe collision combined with skim archiving produces persistent stale-content deception: a genuinely chan",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-on sanitization can be bypassed when an escape-string payload crosses a truncation cut: the introducer is discarded",
-      "plugins/omp-token-opt/src/core.ts|security|Skim blind spot amplified by budget-tier collapse and dedupe persistence: skim only ever sees the bounded prefix, the ar",
-      "plugins/omp-token-opt/src/core.ts|security|boundedJoined truncates to prefix+tail before normalizeCheckedBounded/preCapRaw, discarding escape introducer in omitted",
-      "plugins/omp-token-opt/src/core.ts|security|finalizeAlreadyNormalized/finalizeChecked path can emit balance-only hardCapFinal output; comments claim checked closure",
-      "plugins/omp-token-opt/src/normalize.ts|correctness|normalizeCheckedOutput ZWJ branch / width lookahead: nextSignificantCp default used in some neighbours vs emitted-neighb"
+      "plugins/omp-token-opt/src/compress.ts|correctness|isolateOpenersBefore breaks as soon as stack.length reaches 1024, ignoring later PDIs before `end`; it can return 1024 s",
+      "plugins/omp-token-opt/src/compress.ts|security|An isolate-opener flood can make headTail/headTailWithin prepend up to 1024 spurious reopeners to the tail, causing bala",
+      "plugins/omp-token-opt/src/core.ts|correctness|Flag-off oversize still leaks verbatim in the rtk, dedupe-pointer, and main paths: spendBudget/return-undefined and othe",
+      "plugins/omp-token-opt/src/core.ts|correctness|finalizeAlreadyNormalized claims balance-only closure in its doc comment but unconditionally routes through finalizeChec",
+      "plugins/omp-token-opt/src/core.ts|runtime|Dedupe hashing now updates the hash with every segment of the true joined content unconditionally when bounded is non-nu",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-on and flag-off paths perform unbounded full-output work before any budget is charged, while dedupe and budget acco",
+      "plugins/omp-token-opt/src/core.ts|security|escapeAdjustedTailStart and the preCapRaw tail scan only advance tailStart past a spanning sequence when segment-local e",
+      "plugins/omp-token-opt/src/skim.ts|security|Skim scanning and skim archiving both stop at the same 262144-character prefix, so read_span cannot recover declarations"
     ]
   },
   "perLens": [
@@ -376,9 +301,9 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -404,7 +329,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-3fed07b44280",
+    "runId": "ci-swcstudiospace/ultrathink-530-dbd02b20d2d6",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -89,6 +89,12 @@ describe("shrinkToolText", () => {
 		expect(bal(tail)).toBe(true);
 	});
 
+	test("isolates closed before the tail cut leave no spurious tail re-openers (F-2)", () => {
+		const text = "\u2066".repeat(1500) + "\u2069".repeat(1500) + "a".repeat(1000) + "b".repeat(200);
+		const out = shrinkToolText(text, 500).text;
+		expect(out.endsWith("b".repeat(200))).toBe(true);
+	});
+
 	test("balanceDirectionalIsolates records stray-PDI boundaries under maxLen (F-5)", () => {
 		expect(balanceDirectionalIsolates("\u2066a\u2069\u2069\u2066b", 4)).toBe("\u2066a\u2069");
 		const text = "\u2069" + "\u2066x\u2069".repeat(200) + "\n" + "filler line\n".repeat(100);

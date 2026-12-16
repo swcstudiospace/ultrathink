@@ -497,6 +497,28 @@ function joinedTailSlice(texts: string[], tailLen: number): string {
  * it starts; segment-local ends are exact because the "\n" separator aborts a sequence at a
  * segment boundary just as it does in the joined text.
  */
+const STRING_END_RE = /[\x07\x9c\x1b\x00-\x1f\x7f\x80-\x9f]/g;
+
+/** Virtual end of a string sequence continued into later segments (F-3): the "\n" separator is not treated as an abort, so a BEL/ST terminator in a later segment is the end - segment-local scans misjudge this as ending at the boundary and leak the payload in the next segment as plain text. */
+function stringContinuationVirtualEnd(texts: string[], fromSeg: number): number {
+	let off = 0;
+	for (let s = 0; s < fromSeg; s += 1) off += (texts[s]?.length ?? 0) + 1;
+	for (let s = fromSeg; s < texts.length; s += 1) {
+		const seg = texts[s] ?? "";
+		STRING_END_RE.lastIndex = 0;
+		const m = STRING_END_RE.exec(seg);
+		STRING_END_RE.lastIndex = 0;
+		if (m) {
+			const code = m[0].charCodeAt(0);
+			if (code === 0x1b)
+				return seg.charCodeAt(m.index + 1) === 0x5c ? off + m.index + 2 : off + m.index;
+			return off + m.index + 1;
+		}
+		off += seg.length + 1;
+	}
+	return off - 1;
+}
+
 function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 	let segOff = 0;
 	for (let s = 0; s < texts.length; s += 1) {
@@ -508,6 +530,28 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 			const introV = segOff + m.index;
 			if (introV >= tailStart) return tailStart;
 			const seqEnd = escapeSequenceEndAt(seg, m.index);
+			const introCode = seg.charCodeAt(m.index);
+			const nextCode = seg.charCodeAt(m.index + 1);
+			const isString =
+				introCode === 0x9d ||
+				introCode === 0x90 ||
+				introCode === 0x98 ||
+				introCode === 0x9e ||
+				introCode === 0x9f ||
+				(introCode === 0x1b &&
+					(nextCode === 0x5d || nextCode === 0x50 || nextCode === 0x58 || nextCode === 0x5e || nextCode === 0x5f));
+			if (isString && seqEnd >= seg.length && s + 1 < texts.length) {
+				const lastCode = seg.charCodeAt(seg.length - 1);
+				const terminatedAtEnd =
+					lastCode === 0x07 ||
+					lastCode === 0x9c ||
+					(lastCode === 0x5c && seg.charCodeAt(seg.length - 2) === 0x1b);
+				if (!terminatedAtEnd) {
+					const contEnd = stringContinuationVirtualEnd(texts, s + 1);
+					if (contEnd > tailStart) return contEnd;
+					break;
+				}
+			}
 			if (segOff + seqEnd > tailStart) return segOff + seqEnd;
 			ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
 		}
@@ -521,11 +565,11 @@ function boundedJoined(
 	texts: string[],
 	headLen: number,
 	tailLen: number,
-): { text: string; length: number; truncated: boolean; prefix: string } {
+): { text: string; length: number; truncated: boolean; prefix: string; tail: string } {
 	const length = joinedTextLength(texts);
 	if (length <= headLen + tailLen) {
 		const text = texts.join("\n");
-		return { text, length, truncated: false, prefix: text };
+		return { text, length, truncated: false, prefix: text, tail: "" };
 	}
 	const prefix = joinedSlice(texts, 0, headLen);
 	const rawTailStart = Math.max(0, length - tailLen);
@@ -533,7 +577,52 @@ function boundedJoined(
 	// omitted (F-2): advance past the spanning sequence so its payload cannot reappear as text.
 	const tailStart = tailLen > 0 ? escapeAdjustedTailStart(texts, rawTailStart) : length;
 	const tail = tailStart < length ? joinedTailSlice(texts, length - tailStart) : "";
-	return { text: `${prefix}\n${tail}`, length, truncated: true, prefix };
+	return { text: `${prefix}\n${tail}`, length, truncated: true, prefix, tail };
+}
+
+/** Cap-sized emission from a truncated bounded view (F-1): head/tail slices of the true prefix/tail with the TRUE omitted count, never a re-cut of the spliced view (whose marker would understate omission and whose spend would not match a returning caller). */
+function emissionFromBounded(
+	bounded: { length: number; prefix: string; tail: string },
+	cap: number,
+): string {
+	const limit = Number.isSafeInteger(cap) && cap > 0 ? cap : DEFAULT_CAP;
+	let effective = limit;
+	for (let i = 0; i < 4; i += 1) {
+		const markerLen = `\n… omitted ${bounded.length} chars …\n`.length;
+		const budget = Math.max(0, effective - markerLen);
+		const headLen = Math.floor(budget * 0.6);
+		const tailLen = budget - headLen;
+		const head = trimUnterminatedEscape(graphemeSafeSlice(bounded.prefix, headLen));
+		let rawTail =
+			bounded.tail.length > tailLen
+				? bounded.tail.slice(bounded.tail.length - tailLen)
+				: bounded.tail;
+		let drop = 0;
+		if (rawTail.charCodeAt(0) >= 0xdc00 && rawTail.charCodeAt(0) <= 0xdfff) drop = 1;
+		while (drop < rawTail.length) {
+			const cp = rawTail.codePointAt(drop) ?? 0;
+			const extend =
+				cp === 0x200d ||
+				cp === 0x20e3 ||
+				(cp >= 0xfe00 && cp <= 0xfe0f) ||
+				(cp >= 0xe0100 && cp <= 0xe01ef) ||
+				(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+				(MARK_CF_RE !== null && MARK_CF_RE.test(String.fromCodePoint(cp)));
+			if (!extend || (cp >= 0x1f1e6 && cp <= 0x1f1ff)) break;
+			drop += cp > 0xffff ? 2 : 1;
+		}
+		rawTail = rawTail.slice(drop);
+		const tail = balanceDirectionalIsolates(rawTail, tailLen);
+		const omitted = Math.max(0, bounded.length - head.length - rawTail.length);
+		const out = `${head}\n… omitted ${omitted} chars …\n${tail}`;
+		if (out.length <= limit) return out;
+		effective -= out.length - limit;
+		if (effective <= 0) break;
+	}
+	return balanceDirectionalIsolates(
+		trimUnterminatedEscape(graphemeSafeSlice(bounded.prefix, limit)),
+		limit,
+	);
 }
 
 function l2Key(tenant: string, key: string): string {
@@ -1066,16 +1155,16 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * recombine an escape, so balancing is the only closure these paths need.
 	 */
 	function finalizeAlreadyNormalized(text: string, cap: number): string {
-		if (!flags.normalizeOutput) return text;
-		// Balance-only output is never returned directly (F-2): shrink joins can recombine
-		// an escape/Cf sequence and balance inserts fresh PDIs, so close through the checked
-		// normalize/hard-cap loop, which returns only text that just passed a fresh scan.
-		let cur = text;
-		for (let i = 0; i < 3; i += 1) {
-			if (cur.length <= cap) return finalizeChecked(cur, cap);
-			cur = shrinkToolText(cur, cap, flags.normalizeOutput).text;
+		// Balance-only closure (F-4): never re-run normalizeCheckedOutput here - it strips
+		// shrink-inserted balanced PDIs/re-openers, re-wraps runs fresh, and can expand past
+		// cap or lose isolate pairing. Shrink/balance cuts of already-checked text cannot
+		// recombine an escape, so balancing plus a cap-inclusive shrink is the only closure.
+		let cur = balanceDirectionalIsolates(text, cap);
+		for (let i = 0; i < 3 && cur.length > cap; i += 1) {
+			const shrunk = shrinkToolText(cur, cap, true).text;
+			cur = balanceDirectionalIsolates(shrunk.length < cur.length ? shrunk : headTailWithin(cur, cap), cap);
 		}
-		return finalizeChecked(hardCapFinal(cur, cap), cap);
+		return cur.length <= cap ? cur : balanceDirectionalIsolates(headTailWithin(cur, cap), cap);
 	}
 
 	function activeSession(): string {
@@ -1422,8 +1511,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				else spendBudget(gated.text);
 				return gated;
 			}
-			// Oversize repeats hash only the bounded head+tail view (F-1), never full text.
-			if (joinedLength > DEDUPE_MIN_CHARS) {
+			// Oversize repeats skip raw-hash dedupe (F-1/F-5): hashing every segment of a
+			// multi-megabyte result is unbounded work before any pre-cap.
+			if (joinedLength > DEDUPE_MIN_CHARS && joinedLength <= DEDUPE_HASH_MAX_CHARS) {
 				const sessionId = activeSession();
 				let seen = seenResults.get(sessionId);
 				if (!seen) {
@@ -1484,12 +1574,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						return emitted;
 					}
 				}
-				if (joinedLength > capNow()) {
-					const emitted = rewrite(joined, true);
+				if (joinedLength > capNow() || bounded?.truncated) {
+					const src = bounded?.truncated ? emissionFromBounded(bounded, capNow()) : joined;
+					const emitted = rewrite(src, true);
 					bookTelescoped(baselineTokens, baselineTokens, emitted.text);
 					return emitted;
 				}
-				spendBudget(bounded ? bounded.text : joined);
+				// Not truncated: bounded.text is the full joined text the host will emit.
+				spendBudget(joined);
 				return undefined;
 			}
 			// Skim applies only to read results. Its slices are file content, so the central gate (not
@@ -1521,8 +1613,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 			// normalizeOutput applies to every tool result (F-1): read/grep file content can carry the same
 			// attacker-controlled ESC/C1/bare-CR as bash output and reaches the same transcript.
-			const checked = flags.normalizeOutput ? normalizeCheckedBounded(joined, capNow()) : null;
-			const normalizedText = checked ? checked.text : joined;
+			// Truncated bounded view (F-1): emit the true-omitted-count capped view, never
+			// re-cut the spliced prefix+tail text (understated omission, mismatched spend).
+			const boundedSource = bounded?.truncated ? emissionFromBounded(bounded, capNow()) : joined;
+			const checked = flags.normalizeOutput ? normalizeCheckedBounded(boundedSource, capNow()) : null;
+			const normalizedText = checked ? checked.text : boundedSource;
 			// Normalize FIRST (TAB expansion/CRLF folding/Cf stripping all count as changed), then
 			// shrink the normalized text and book only against the final emitted text. A sanitized
 			// result rewrites even when it grows tokens; it just books no saving.

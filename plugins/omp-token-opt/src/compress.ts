@@ -134,17 +134,30 @@ export function balanceDirectionalIsolates(text: string, maxLen?: number): strin
 
 const ISOLATE_RE = /[\u2066-\u2069]/g;
 /* Tail RI parity is recounted in original coordinates on every iteration and every top-level call (F-2): after dropping an orphan the recount from the new tailStart is even, so no cross-call cache is needed and no input string is retained. */
-/** Openers of isolates still open at `end`, outermost first (F-5 tail re-openers), capped at `maxOpeners` (F-8): the tail balance budget can never emit more, so stop scanning once saturated instead of materializing every opener in attacker text. Native search jumps between isolates. */
+/**
+ * Openers of isolates still open at `end`, outermost first (F-5 tail re-openers), materializing
+ * at most `maxOpeners` (F-8) but scanning every isolate before `end`: stopping at the cap (F-2)
+ * returned spurious still-open isolates for text whose isolates closed before the cut, and
+ * balance then trimmed real tail text. Depth beyond the cap is counted, not stored; its opener
+ * types are innermost and are popped away before any stored opener is touched, so the stored
+ * prefix is exact whenever the true depth at `end` is at most the cap.
+ */
 function isolateOpenersBefore(text: string, end: number, maxOpeners = 1024): string {
 	const stack: string[] = [];
 	const capOpen = Math.max(0, maxOpeners);
 	if (capOpen === 0) return "";
+	let overflow = 0;
 	ISOLATE_RE.lastIndex = 0;
 	let m: RegExpExecArray | null;
 	while ((m = ISOLATE_RE.exec(text)) !== null && m.index < end) {
-		if (m[0] === "\u2069") stack.pop();
-		else stack.push(m[0]);
-		if (stack.length >= capOpen) break;
+		if (m[0] === "\u2069") {
+			if (overflow > 0) overflow -= 1;
+			else stack.pop();
+		} else if (overflow === 0 && stack.length < capOpen) {
+			stack.push(m[0]);
+		} else {
+			overflow += 1;
+		}
 	}
 	ISOLATE_RE.lastIndex = 0;
 	return stack.join("");
