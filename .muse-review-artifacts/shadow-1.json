@@ -1,19 +1,19 @@
 {
-  "briefHash": "fbf98b653a6181d320b8d4c3dab8ad236a9809b8123099445205e8a0178cd538",
+  "briefHash": "a3ba478ab30312b9e00f18d0bc4062e261dd082648dd3e924495536509d504e1",
   "verdict": {
-    "briefHash": "fbf98b653a6181d320b8d4c3dab8ad236a9809b8123099445205e8a0178cd538",
+    "briefHash": "a3ba478ab30312b9e00f18d0bc4062e261dd082648dd3e924495536509d504e1",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "b1c37f12ab1d3ed6a053750a09d95f6344b4ff19",
+    "headSha": "be0309fe57cc2c8604b72ca8d710c85c0f0a90b3",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
-      "openMinors": 2,
+      "openMajors": 7,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 0.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "b1c37f12ab1d3ed6a053750a09d95f6344b4ff19",
+        "headSha": "be0309fe57cc2c8604b72ca8d710c85c0f0a90b3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts missingAnchorRecoverable/sessionsPin: fresh-install bootstrap deadlocks - absent key (readAnchorKeyFileBound===null) falls through to writeAnchor, which requires an existing key via re",
-        "body": "src/ship/cli.ts missingAnchorRecoverable/sessionsPin: fresh-install bootstrap deadlocks - absent key (readAnchorKeyFileBound===null) falls through to writeAnchor, which requires an existing key via readTrustedAnchorKey and returns false, so ULTRATHINK_SESSIONS_ANCHOR_RESET=1 can never create the first key+anchor; bind/bound/find/mark-merged fail closed forever on a new state dir (the fresh-anchor test in cli.test.ts expects reset recovery to succeed).",
+        "title": "src/ship/cli.ts missingAnchorRecoverable/sessionsPin: on a fresh install readAnchorKeyFileBound returns null (absent), not undefined, so ensureAnchorKey is never called; writeAnchor then fails because",
+        "body": "src/ship/cli.ts missingAnchorRecoverable/sessionsPin: on a fresh install readAnchorKeyFileBound returns null (absent), not undefined, so ensureAnchorKey is never called; writeAnchor then fails because readTrustedAnchorKey returns null, so ULTRATHINK_SESSIONS_ANCHOR_RESET=1 can never create the first key/anchor and bind/bound/find/mark-merged fail closed forever, contradicting the fresh-install test expecting reset recovery to succeed.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "b1c37f12ab1d3ed6a053750a09d95f6344b4ff19",
+        "headSha": "be0309fe57cc2c8604b72ca8d710c85c0f0a90b3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts stepBound/stepFind verifyEntry/stepMarkMerged: exact sameHead(status.headSha, pr.head) plus required pr.author rejects abbreviated (7-char) and author-less legacy refs, contradicting h",
-        "body": "src/ship/cli.ts stepBound/stepFind verifyEntry/stepMarkMerged: exact sameHead(status.headSha, pr.head) plus required pr.author rejects abbreviated (7-char) and author-less legacy refs, contradicting headsCompatible legacy migration and the diff's own tests/comments expecting abbreviated history heads and author-less entries to verify via GitHub author==authenticatedUser; those entries/tests now fail (find abbreviated-head and author-less cases, mark-merged legacy path).",
+        "title": "src/ship/cli.ts stepBind bindAuthorOk: when authenticatedGhUser is undefined and there is no matching prior author, bindAuthorOk is true for any status.author, including a mismatched recorded author; ",
+        "body": "src/ship/cli.ts stepBind bindAuthorOk: when authenticatedGhUser is undefined and there is no matching prior author, bindAuthorOk is true for any status.author, including a mismatched recorded author; a first bind therefore accepts a third-party PR whenever gh api user is unavailable, contradicting the no-auth test expecting refusal and the fail-closed authorOk used by bound/find/mark-merged.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "b1c37f12ab1d3ed6a053750a09d95f6344b4ff19",
+        "headSha": "be0309fe57cc2c8604b72ca8d710c85c0f0a90b3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/state.ts cleanPriorShip/stripProvenance vs state.test.ts: every bind path now strips rounds/attempts/reviewWaiver/pending/waiting via priorForHead including same-head rebind, but tests expect",
-        "body": "src/ship/state.ts cleanPriorShip/stripProvenance vs state.test.ts: every bind path now strips rounds/attempts/reviewWaiver/pending/waiting via priorForHead including same-head rebind, but tests expect same-head/same-commit rebind to keep rounds, attempts, waiver and phase; cleanPriorEntry also preserves mergedAt/attempts on carried history while the archives-finished test expects them stripped (exact toEqual) - contradictory tests fail.",
+        "title": "src/ship/cli.ts bindingMacHex/verifyHistory with src/ship/state.ts cleanPriorEntry: the binding proof covers only session stem and PR tuple/origins, not phase or live-vs-history slot, cleanPriorEntry ",
+        "body": "src/ship/cli.ts bindingMacHex/verifyHistory with src/ship/state.ts cleanPriorEntry: the binding proof covers only session stem and PR tuple/origins, not phase or live-vs-history slot, cleanPriorEntry archives the preserved phase and pr.bindingProof verbatim, and verifyHistory checks GitHub state/mergedAt/attempts only for merged claims (mergedAt/attempt checks only when present), so editing a genuine live-bound session file's phase to blocked and rebinding another PR archives a proof-valid blocked history entry for a still-OPEN PR that find reports as verified history.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "b1c37f12ab1d3ed6a053750a09d95f6344b4ff19",
+        "headSha": "be0309fe57cc2c8604b72ca8d710c85c0f0a90b3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts missingAnchorRecoverable + sessionsPin corrupt-anchor branch: when the key file is corrupt (bound===undefined) the code rotates the key and writeAnchor(candidate,true/false) for whatev",
-        "body": "src/ship/cli.ts missingAnchorRecoverable + sessionsPin corrupt-anchor branch: when the key file is corrupt (bound===undefined) the code rotates the key and writeAnchor(candidate,true/false) for whatever directory occupies the pathname, bypassing the non-empty-mirror guard applied to the valid-key case; a swapped mirror becomes anchored after an operator reset.",
+        "title": "src/ship/cli.ts stepFind verifyHistory legacyHead exemption: when the entry head is shorter than 40 chars all merged GitHub checks (MERGED state, mergedAt equality, mergeProof, passed merge attempt) a",
+        "body": "src/ship/cli.ts stepFind verifyHistory legacyHead exemption: when the entry head is shorter than 40 chars all merged GitHub checks (MERGED state, mergedAt equality, mergeProof, passed merge attempt) are skipped; an abbreviated-head author-less merged entry passes proofOk unconditionally and authorOk on status.author==authenticatedUser, so find reports verified history for a PR GitHub still shows OPEN, as codified by the F-6 test using the default OPEN status.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "b1c37f12ab1d3ed6a053750a09d95f6344b4ff19",
+        "headSha": "be0309fe57cc2c8604b72ca8d710c85c0f0a90b3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts stepFind: when github is undefined effectiveLive/effectiveHistory fall back to unverified snapshot liveMatches/historyMatches, bypassing bindingProof/mergeProof/GitHub verification; an",
-        "body": "src/ship/cli.ts stepFind: when github is undefined effectiveLive/effectiveHistory fall back to unverified snapshot liveMatches/historyMatches, bypassing bindingProof/mergeProof/GitHub verification; and when GitHub status is missing find returns ok:true with matches:[] (skipped only), indistinguishable from a genuine no-match.",
+        "title": "src/ship/state.ts cleanPriorEntry vs src/ship/state.test.ts archives-finished test: cleanPriorEntry now preserves mergedAt/attempts (and mergeProof via cleanPriorShip) on archived/carried entries, but",
+        "body": "src/ship/state.ts cleanPriorEntry vs src/ship/state.test.ts archives-finished test: cleanPriorEntry now preserves mergedAt/attempts (and mergeProof via cleanPriorShip) on archived/carried entries, but the archives-finished test expects exact history entries with mergedAt/attempts stripped via toEqual; both cannot pass, so the shipped test suite is red on that bind path, while the later F-4/F-5 test expects the opposite preservation.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,16 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "b1c37f12ab1d3ed6a053750a09d95f6344b4ff19",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "Binding and merge proofs do not bind slot or phase: bindingMacHex covers only session stem, PR number/repo/url/head/base/author and origins, and cleanPriorEntry/priorForHead preserve phase and pr (inc",
-        "body": "Binding and merge proofs do not bind slot or phase: bindingMacHex covers only session stem, PR number/repo/url/head/base/author and origins, and cleanPriorEntry/priorForHead preserve phase and pr (including bindingProof) across a legitimate rebind. verifyHistory checks a blocked or non-merged claim only by excluding the opposite GitHub state and applies mergedAt/attempt checks only when those fields are present. A writer of one genuine session file can therefore turn that session's genuine live binding proof into verified finished history for a PR that was never finished, and the claim survives archival on the victim's next legitimate bind.\n\nChain: 1) Victim session s is legitimately bound to open PR7 authored by the authenticated user; stepBind stamps a valid bindingProof on the live pr. 2) Attacker with read/write access to that single session file changes only ship.phase from pr-open to blocked, leaving pr, workRepos and bindingProof untouched (or clones the live pr into a history entry with phase=blocked). No proof needs forging because phase/slot are not proof inputs. 3) Victim binds the session to PR8; bindShip treats blocked as finished and archives the prior ship via priorForHead/cleanPriorEntry, preserving phase=blocked and the PR7 pr with its valid bindingProof, while GitHub verification at bind time covers only PR8. 4) find for PR7: verifyEntry passes (exact head, author equals authenticated user and recorded author, verifyPrProof valid for same stem/tuple/origins), verifyHistory's blocked branch only rejects a MERGED GitHub state, PR7 is still OPEN, and mergedAt/attempt checks are skipped because the fields are absent. 5) find reports {session:s, where:history} as GitHub-verified history although PR7 is open and never blocked/finished in that session, falsifying session-to-PR provenance for consumers trusting find (e.g. to skip re-shipping PR7).",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection contrasting bindingMacHex/verifyPrProof inputs in cli.ts (no phase, slot, rounds or attempts) with verifyHistory's blocked/non-merged present-only checks in stepFind and cleanPriorEntry/priorForHead preserving phase+pr across binds in state.ts; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "be0309fe57cc2c8604b72ca8d710c85c0f0a90b3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts sessionsPin corrupt-anchor branch: when readAnchorKeyFileBound is undefined, keyCorrupt plus reset rotates the key via ensureAnchorKey(lexical,true) and writeAnchor(candidate,true) pin",
+        "body": "src/ship/cli.ts sessionsPin corrupt-anchor branch: when readAnchorKeyFileBound is undefined, keyCorrupt plus reset rotates the key via ensureAnchorKey(lexical,true) and writeAnchor(candidate,true) pins whatever directory currently occupies the sessions pathname with no emptiness or legitimacy check; a mirror swapped in before the operator's documented reset becomes the pinned trust root under the freshly rotated key.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -131,16 +127,33 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "b1c37f12ab1d3ed6a053750a09d95f6344b4ff19",
+        "headSha": "be0309fe57cc2c8604b72ca8d710c85c0f0a90b3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts stepFind: if github.prStatus returns undefined, verifyEntry is false for every match, entries are counted skipped and find returns ok:true with matches:[], indistinguishable in ok/matc",
+        "body": "src/ship/cli.ts stepFind: if github.prStatus returns undefined, verifyEntry is false for every match, entries are counted skipped and find returns ok:true with matches:[], indistinguishable in ok/matches from a genuine no-match; if github is undefined, effectiveLive/effectiveHistory fall back to unverified snapshot liveMatches/historyMatches.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "be0309fe57cc2c8604b72ca8d710c85c0f0a90b3",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/cli.ts"
         },
-        "title": "The corrupt-anchor recovery branch in sessionsPin re-anchors whatever directory occupies the trusted pathname with no emptiness or legitimacy check, unlike missingAnchorRecoverable's valid-key branch ",
-        "body": "The corrupt-anchor recovery branch in sessionsPin re-anchors whatever directory occupies the trusted pathname with no emptiness or legitimacy check, unlike missingAnchorRecoverable's valid-key branch which refuses a non-empty directory. The branch triggers when readAnchorKeyFileBound reports the key corrupt (undefined): with the one-shot reset armed it rotates the key via ensureAnchorKey(lexical,true) and writeAnchor(...,replace=true) pins the current pathname directory. Combined with proofKey deriving all binding/merge HMAC trust from that same anchor key, a pre-swapped mirror directory becomes the persistent trust root once the operator runs the documented recovery.\n\nChain: 1) Attacker who can write the sessions/state directory and corrupt the predictable anchor-key file in its parent (bad hex/size/mode, so readAnchorKeyFileBound returns undefined) renames the genuine sessions directory aside and installs a mirror sessions directory at the trusted pathname containing forged session files naming the victim repo in workRepos and copying a genuine victim PR's public tuple. 2) Operator, following the printed recovery guidance for a corrupt/missing anchor, arms ULTRATHINK_SESSIONS_ANCHOR_RESET=1 and runs any bind/bound/find. 3) sessionsPin sees a corrupt anchor, keyCorrupt is true, and the reset-armed branch rotates the key and writeAnchor(replace=true) durably pins the mirror's dev/ino/real/parent identity before consuming the reset; no branch checks that the directory is empty or genuine, unlike the valid-key missing-anchor path. 4) The attacker, as the same local writer able to corrupt the key file, reads the freshly rotated 0600 key and stamps forged files with valid bindingProof/mergeProof HMACs for the mirror session stems, or clones genuine proofs; subsequent bind/bound/find processes verify mirrored entries under the new key while the genuine directory fails the overwritten anchor. 5) Result is persistent provenance substitution plus denial of the genuine sessions, surviving process restarts until another operator reset cycle.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection contrasting missingAnchorRecoverable's non-empty-directory refusal for a valid genuine key with the corrupt-anchor branch in sessionsPin (keyCorrupt && sessionsAnchorReset -> ensureAnchorKey(true) -> writeAnchor(candidate,true) with no contents check), plus proofKey/verifPrProof trusting the same anchor key for all session proofs in cli.ts; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Valid-key anchor recovery + proof cloning chain re-anchors a swapped mirror under the genuine key without the attacker ever learning the key: missingAnchorRecoverable() in src/ship/cli.ts, when readAn",
+        "body": "Valid-key anchor recovery + proof cloning chain re-anchors a swapped mirror under the genuine key without the attacker ever learning the key: missingAnchorRecoverable() in src/ship/cli.ts, when readAnchorKeyFileBound() returns a valid key (bound !== undefined), falls through to writeAnchor(lexical, candidate, false) for whatever non-empty directory occupies the sessions pathname - the non-empty/legitimacy refusal described for the valid-key case is absent in the landed code (comment explicitly allows non-empty re-anchor to preserve proofs). bindingMacHex/verifyPrProof in src/ship/cli.ts bind only session stem + PR tuple + origins, not file inode/content, phase/slot, or sessions-dir identity, so genuine bindingProof/mergeProof values copied from the victim's live session files verify verbatim inside the mirror. Combined: mirror substitution becomes durable trusted provenance, not merely a corrupt-key operator-reset risk (the already-reported corrupt-branch issue) and not merely unverified phase tampering in one file.\n\nChain: 1) Attacker with write access to the state/sessions directory (but not read access to the 0600 anchor key in its parent) reads the genuine sessions directory, renames it aside, and installs a mirror sessions directory at the trusted pathname containing s.json files that clone genuine victim PR tuples (number/repo/url/full head/base/author), workRepos/origins, and the victim's genuine bindingProof (and mergeProof/mergedAt/attempts for merged entries) verbatim, plus altered phase/history slots. 2) Attacker deletes only .sessions-anchor.json in the state dirname (writable state dir); the valid anchor key file in the parent is untouched. 3) Victim's next bind/bound/find fails closed and prints ANCHOR_RECOVERY guidance telling the operator to verify legitimacy and re-run with ULTRATHINK_SESSIONS_ANCHOR_RESET=1; operator resets (or attacker socially prompts the documented recovery). 4) sessionsPin() sees anchor===null, calls missingAnchorRecoverable(): sessionsAnchorReset() true, bound is the genuine valid key (not undefined, so no rotation), and it returns writeAnchor(lexical, candidate, false), durably pinning the mirror's dev/ino/real/pdev/pino under a MAC computed with the genuine key - no emptiness or content check. In-process poisonedPins/lastPin checks do not help a fresh process started by the operator. 5) Subsequent bind/bound/find in fresh processes pin the mirror (anchor matches, isPinnedSessionsDir passes), verifyPrProof/verifyMergeProof confirm the cloned HMACs (same stem/tuple/origins/key), and GitHub corroboration passes for the copied genuine PRs, so find reports the mirror's altered history/current claims as verified while the genuine directory now fails the overwritten anchor. Result: persistent session-to-PR provenance substitution and denial of genuine sessions surviving restarts, achieved without key disclosure - a chain neither proof-not-binding-phase alone (needs anchor trust) nor valid-key re-anchor alone (needs proofs that verify in mirror) reaches.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection contrasting missingAnchorRecoverable's valid-key fall-through to writeAnchor(false) with no directory-emptiness check against bindingMacHex inputs (session stem/PR tuple/origins only, no dir/file identity or phase) and verifyPrProof trusting cloned proofs under the retained genuine key; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -158,7 +171,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.78"
+        "detail": "score 0 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -168,7 +181,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -183,7 +196,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -287,17 +300,17 @@
         }
       ]
     },
-    "synthesisAt": 1797459295872,
-    "signature": "c75b1c234bbf12c0dfa322c3cdf6bb10b0d76ca6715b9ea89baee3df8158d22d"
+    "synthesisAt": 1797459592064,
+    "signature": "53829c1c152582a11669a76c36bc4c684878beb7c5a5579fdb06866ba5941add"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 2,
+    "openMajors": 7,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -307,8 +320,8 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 6,
+    "openBlockers": 0,
+    "openMajors": 7,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -334,31 +347,32 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|Binding and merge proofs do not bind slot or phase: bindingMacHex covers only session stem, PR number/repo/url/head/base",
-      "src/ship/cli.ts|security|The corrupt-anchor recovery branch in sessionsPin re-anchors whatever directory occupies the trusted pathname with no em",
-      "|correctness|src/ship/cli.ts missingAnchorRecoverable + sessionsPin corrupt-anchor branch: when the key file is corrupt (bound===unde",
-      "|correctness|src/ship/cli.ts missingAnchorRecoverable/sessionsPin: fresh-install bootstrap deadlocks - absent key (readAnchorKeyFileB",
-      "|correctness|src/ship/cli.ts stepBound/stepFind verifyEntry/stepMarkMerged: exact sameHead(status.headSha, pr.head) plus required pr.",
-      "|correctness|src/ship/cli.ts stepFind: when github is undefined effectiveLive/effectiveHistory fall back to unverified snapshot liveM",
-      "|correctness|src/ship/state.ts cleanPriorShip/stripProvenance vs state.test.ts: every bind path now strips rounds/attempts/reviewWaiv"
+      "src/ship/cli.ts|security|Valid-key anchor recovery + proof cloning chain re-anchors a swapped mirror under the genuine key without the attacker e",
+      "|correctness|src/ship/cli.ts bindingMacHex/verifyHistory with src/ship/state.ts cleanPriorEntry: the binding proof covers only sessio",
+      "|correctness|src/ship/cli.ts missingAnchorRecoverable/sessionsPin: on a fresh install readAnchorKeyFileBound returns null (absent), n",
+      "|correctness|src/ship/cli.ts sessionsPin corrupt-anchor branch: when readAnchorKeyFileBound is undefined, keyCorrupt plus reset rotat",
+      "|correctness|src/ship/cli.ts stepBind bindAuthorOk: when authenticatedGhUser is undefined and there is no matching prior author, bind",
+      "|correctness|src/ship/cli.ts stepFind verifyHistory legacyHead exemption: when the entry head is shorter than 40 chars all merged Git",
+      "|correctness|src/ship/cli.ts stepFind: if github.prStatus returns undefined, verifyEntry is false for every match, entries are counte",
+      "|correctness|src/ship/state.ts cleanPriorEntry vs src/ship/state.test.ts archives-finished test: cleanPriorEntry now preserves merged"
     ],
     "incumbentOnly": [
-      "src/ship/cli.ts|correctness|Bind/bound/find/mark-merged unconditionally require authenticatedGhUser (gh api user) to succeed, contradicting the step",
-      "src/ship/cli.ts|correctness|Documented anchor recovery deadlocks for genuine sessions: missingAnchorRecoverable rejects any non-empty sessions direc",
-      "src/ship/cli.ts|correctness|Legacy migration is dead code: stepBound and stepMarkMerged AND headVerified (headsCompatible prefix) with sameHead exac",
-      "src/ship/cli.ts|correctness|verifyHistory treats an archived entry's phase as a current-state claim: non-merged phases require GitHub state OPEN and",
-      "src/ship/cli.ts|runtime|verifyPrProof crashes on type-corrupt bindingProof values: isValidPrRef/validatedPrRef pass bindingProof through without",
-      "src/ship/cli.ts|security|Binding and merge proofs bind session stem, PR tuple, origins, mergedAt and merge SHA, but not the identity (dev/ino/rea",
-      "src/ship/cli.ts|security|bindingProof covers only the PR tuple, session stem and origins; it does not bind the entry phase or whether the ref sit",
-      "src/ship/state.ts|correctness|Archiving a finished ship strips the merge provenance stepFind now requires: bindShip builds the archived entry via prio",
-      "src/ship/state.ts|correctness|Same-head rebind now destroys review state: the sameHead path spreads priorForHead/cleanPriorShip, which strips rounds, ",
-      "src/ship/state.ts|runtime|writeRecordConfined post-rename rollback deletes the wrong file: after renameSync(tmp, statePath) lands, a parent/inode "
+      "src/ship/cli.ts|correctness|Fresh-install bootstrap deadlocks: when the anchor key is absent (readAnchorKeyFileBound===null), missingAnchorRecoverab",
+      "src/ship/cli.ts|correctness|find returns ok:true with matches:[] when GitHub status is missing/unverified (skipped count only), indistinguishable fr",
+      "src/ship/cli.ts|correctness|stepBound rejects legacy author-less refs outright (pr.author===undefined causes failure) while stepFind/mark-merged leg",
+      "src/ship/cli.ts|correctness|stepFind with no GitHub client falls back to unverified snapshot matches: effectiveLive/effectiveHistory = liveMatches/h",
+      "src/ship/cli.ts|security|Author-less legacy refs bypass bindingProof (proofOk returns true when pr.author is undefined), verifyHistory skips all ",
+      "src/ship/cli.ts|security|Binding/merge proofs do not bind phase or slot: bindingMacHex covers only session stem, PR tuple and origins, and cleanP",
+      "src/ship/cli.ts|security|Corrupt-key recovery bypasses non-empty-dir guard: when the key is corrupt (bound===undefined), sessionsPin rotates the ",
+      "src/ship/cli.ts|security|The fresh-install/missing-anchor safe path deadlocks (missingAnchorRecoverable requires an existing key via writeAnchor/",
+      "src/ship/state.ts|correctness|Same-head rebind preservation is inconsistent with cleanPriorShip stripping used on other bind paths, and cleanPriorEntr",
+      "src/ship/state.ts|security|bindingMacHex/mergeMacHex cover only the PR tuple, session stem and origins - not rounds, attempts, reviewWaiver, pendin"
     ]
   },
   "perLens": [
@@ -371,7 +385,7 @@
     },
     {
       "lens": "ember",
-      "raised": 5,
+      "raised": 7,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -385,7 +399,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -399,7 +413,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-b1c37f12ab1d",
+    "runId": "ci-swcstudiospace/ultrathink-515-be0309fe57cc",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

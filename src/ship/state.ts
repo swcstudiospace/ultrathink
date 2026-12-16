@@ -671,7 +671,10 @@ function cleanPriorEntry(entry: ShipHistoryEntry): ShipHistoryEntry {
 		rounds: [],
 	};
 	if (entry.mergedAt !== undefined) cleaned.mergedAt = entry.mergedAt;
-	if (entry.attempts !== undefined) cleaned.attempts = entry.attempts;
+	// Only merge attempts carry into history: forged review attempts/rounds never survive as verified history provenance.
+	if (Array.isArray(entry.attempts))
+		cleaned.attempts = entry.attempts.filter((a) => a?.step === "merge");
+	else if (entry.attempts !== undefined) cleaned.attempts = entry.attempts;
 	return cleaned;
 }
 

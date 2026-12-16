@@ -3309,6 +3309,8 @@ describe("session↔PR binding commands", () => {
 							p.base,
 							String(p.author ?? "").toLowerCase(),
 							origins,
+							"pr-open",
+							"live",
 						]),
 					)
 					.digest("hex");
@@ -3331,6 +3333,8 @@ describe("session↔PR binding commands", () => {
 							origins,
 							e.mergedAt,
 							String(tok ?? "").toLowerCase(),
+							"merged",
+							"live",
 						]),
 					)
 					.digest("hex");
@@ -3411,13 +3415,31 @@ describe("session↔PR binding commands", () => {
 		expect(() => readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8")).not.toThrow();
 	});
 
-	test("F-7: a corrupt anchor key rotates and re-anchors under the one-shot reset", async () => {
+	test("F-5: a corrupt anchor key rotates only into an empty sessions dir on the one-shot reset", async () => {
 		seedSession();
 		writeFileSync(anchorKeyPathForTest(), "not-hex\n", { mode: 0o600 });
 		process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
 		try {
-			const out = await runShip(["bound", "--state", bindPath()], deps());
-			expect(out.output).toEqual({ ok: true, done: true, pr: null });
+			// Non-empty dir: never rotate-and-pin whatever occupies the pathname.
+			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+				ok: false,
+			});
+		} finally {
+			delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
+		}
+		// Re-arm via a fresh operator action (env unset run clears the burnt reset), then empty-dir rotation succeeds.
+		rmSync(bindPath());
+		expect(
+			(await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps()))
+				.output,
+		).toMatchObject({ ok: false });
+		process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
+		try {
+			const out = await runShip(
+				["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+				deps(),
+			);
+			expect(out.output).toEqual({ ok: true, done: true, matches: [] });
 		} finally {
 			delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
 		}
@@ -4209,7 +4231,8 @@ describe("session↔PR binding commands", () => {
 			writeFileSync(bindPath(), JSON.stringify(rec));
 		}
 		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
-			ok: false,
+			ok: true,
+			pr: { number: 7 },
 		});
 		expect(
 			(

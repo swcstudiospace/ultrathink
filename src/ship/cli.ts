@@ -402,7 +402,14 @@ function proofOrigins(record: ShipRecord | undefined): string[] {
 		.sort();
 }
 /** Canonical binding-proof inputs: session stem + PR tuple (incl. full head/author) + origins. */
-function bindingMacHex(key: Buffer, session: string, pr: PrRef, origins: string[]): string {
+function bindingMacHex(
+	key: Buffer,
+	session: string,
+	pr: PrRef,
+	origins: string[],
+	phase: string,
+	slot: string,
+): string {
 	return createHmac("sha256", key)
 		.update(
 			JSON.stringify([
@@ -414,6 +421,8 @@ function bindingMacHex(key: Buffer, session: string, pr: PrRef, origins: string[
 				pr.base,
 				(pr.author ?? "").toLowerCase(),
 				origins,
+				phase,
+				slot,
 			]),
 		)
 		.digest("hex");
@@ -426,6 +435,8 @@ function mergeMacHex(
 	origins: string[],
 	mergedAt: number,
 	mergeSha: string | undefined,
+	phase: string,
+	slot: string,
 ): string {
 	return createHmac("sha256", key)
 		.update(
@@ -440,6 +451,8 @@ function mergeMacHex(
 				origins,
 				mergedAt,
 				(mergeSha ?? "").toLowerCase(),
+				phase,
+				slot,
 			]),
 		)
 		.digest("hex");
@@ -452,10 +465,19 @@ function macEqual(given: string | undefined, expected: string): boolean {
 	return g.length === e.length && timingSafeEqual(g, e);
 }
 /** True only when `pr.bindingProof` is a valid HMAC under the anchor key for this session/record (F-4). */
-function verifyPrProof(record: ShipRecord | undefined, session: string, pr: PrRef): boolean {
+function verifyPrProof(
+	record: ShipRecord | undefined,
+	session: string,
+	pr: PrRef,
+	phase: string = "pr-open",
+	slot: string = "live",
+): boolean {
 	const key = proofKey();
 	if (!key) return false;
-	return macEqual(pr.bindingProof, bindingMacHex(key, session, pr, proofOrigins(record)));
+	return macEqual(
+		pr.bindingProof,
+		bindingMacHex(key, session, pr, proofOrigins(record), phase, slot),
+	);
 }
 /**
  * Author continuity (F-6/F-11): a recorded author matching GitHub's status author
@@ -473,10 +495,16 @@ function authorOk(pr: PrRef, status: PrStatus | undefined, authUser: string | un
  * and verify via authorOk (GitHub author == authenticated user) instead. A
  * present-but-corrupt/non-string proof never verifies (F-8).
  */
-function proofOk(record: ShipRecord | undefined, session: string, pr: PrRef): boolean {
+function proofOk(
+	record: ShipRecord | undefined,
+	session: string,
+	pr: PrRef,
+	phase: string = "pr-open",
+	slot: string = "live",
+): boolean {
 	if (pr.author === undefined) return true;
 	if (typeof pr.bindingProof !== "string") return false;
-	return verifyPrProof(record, session, pr);
+	return verifyPrProof(record, session, pr, phase, slot);
 }
 /** True only when the entry's `mergeProof` binds its exact mergedAt (and GitHub merge SHA when known) under the anchor key (F-5). */
 function verifyMergeProof(
@@ -491,7 +519,7 @@ function verifyMergeProof(
 	if (typeof entry.mergedAt !== "number" || !Number.isFinite(entry.mergedAt)) return false;
 	return macEqual(
 		entry.mergeProof,
-		mergeMacHex(key, session, pr, proofOrigins(record), entry.mergedAt, mergeSha),
+		mergeMacHex(key, session, pr, proofOrigins(record), entry.mergedAt, mergeSha, "merged", "live"),
 	);
 }
 /**
@@ -511,11 +539,23 @@ function ensureAnchorKeyForRecovery(lexical: string): Buffer | undefined {
  * dir with an existing genuine key means the anchor was deleted around planted content.
  * A corrupt key is rotated first (F-7), after which the old anchor MAC is void anyway.
  */
+/** True when the sessions dir holds no session files (corrupt-key recovery may only re-anchor an empty dir, never a planted mirror). */
+function sessionsDirEmpty(lexical: string): boolean {
+	try {
+		return readdirSync(lexical).length === 0;
+	} catch {
+		return false;
+	}
+}
 function missingAnchorRecoverable(lexical: string, candidate: SessionsAnchor): boolean {
 	if (!sessionsAnchorReset()) return false;
 	const bound = readAnchorKeyFileBound(lexical);
-	if (bound === undefined) {
-		if (!ensureAnchorKey(lexical, true)) return false;
+	if (bound === null) {
+		// Fresh install: no key yet, so the reset creates the first key (writeAnchor needs an existing genuine key).
+		if (!ensureAnchorKey(lexical, false)) return false;
+	} else if (bound === undefined) {
+		// Corrupt key: rotate only into an empty sessions dir, never pin a non-empty planted mirror as the trust root.
+		if (!sessionsDirEmpty(lexical) || !ensureAnchorKey(lexical, true)) return false;
 	}
 	// F-7: with a VALID genuine key (bound !== undefined) the operator-armed reset
 	// re-anchors even a non-empty sessions dir - that is the genuine recovery:
@@ -2627,6 +2667,7 @@ function sessionsPin(): SessionsPin | undefined {
 				!(
 					keyCorrupt &&
 					sessionsAnchorReset() &&
+					sessionsDirEmpty(lexical) &&
 					ensureAnchorKey(lexical, true) !== undefined &&
 					writeAnchor(lexical, candidate, true)
 				)
@@ -2942,6 +2983,8 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		sessionStem(ctx.statePath),
 		{ ...pr, head: status?.headSha ?? pr.head, base: provenBase, author: status?.author },
 		proofOrigins(record),
+		"pr-open",
+		"live",
 	);
 	const boundPr: PrRef = {
 		...pr,
@@ -3152,7 +3195,6 @@ function stepBound(ctx: Ctx): Output {
 		statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase() ||
 		// F-6/F-11: recorded-author continuity suffices; author-less legacy refs
 		// require status author == authenticated user (see authorOk/proofOk).
-		pr.author === undefined ||
 		!authorOk(pr, status, authUser)
 	)
 		return { ok: false, done: false, reason: "PR not verified on GitHub" };
@@ -3185,6 +3227,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 	}
 	const matches: { session: string; where: "current" | "history" }[] = [];
 	let skipped = 0;
+	let unverified = false;
 	// F-8: verify GitHub once per find (status + authenticated user are pure
 	// functions of repo/prNumber for this run), not once per matching file.
 	let verifyCache: { status: PrStatus | undefined; authUser: string | undefined } | undefined;
@@ -3337,6 +3380,8 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				// Legacy abbreviated-head entries (F-6) predate merge provenance and
 				// verify on the (already proof-checked) ref alone.
 				const legacyHead = h.pr.head.length < 40;
+				// A blocked (finished) claim never verifies on a MERGED PR; a flipped phase on a never-finished PR fails closed here and via the phase-bound proof checks above.
+				if (e.phase === "blocked" && status?.state === "MERGED") return false;
 				if (
 					e.phase !== "merged" &&
 					e.phase !== "blocked" &&
@@ -3417,18 +3462,31 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				originMismatch(record, repo) ||
 				statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase()
 			) {
+				if (!status) unverified = true;
 				skipped++;
 				continue;
 			}
 		}
-		// F-6: with no GitHub client, report snapshot matches symmetrically:
-		// a live match is "current" (not silently dropped), a history match "history".
-		const effectiveLive = github ? liveOk : liveMatches;
-		const effectiveHistory = github ? historyOk : historyMatches;
+		// No GitHub client: snapshot bytes alone never verify, so a matching file is unverified, not a match.
+		if (!github && (liveMatches || historyMatches)) {
+			unverified = true;
+			skipped++;
+			continue;
+		}
+		const effectiveLive = liveOk;
+		const effectiveHistory = historyOk;
 		// A finished live PR (merged/blocked, not yet archived by a rebind) is history, not the active binding.
 		if (effectiveLive && ship && !isFinished(ship)) matches.push({ session, where: "current" });
 		else if (effectiveLive || effectiveHistory) matches.push({ session, where: "history" });
 	}
+	if (unverified)
+		return {
+			ok: false,
+			done: false,
+			reason: "PR not verified on GitHub",
+			matches,
+			...(skipped > 0 ? { skipped } : {}),
+		};
 	return { ok: true, done: true, matches, ...(skipped > 0 ? { skipped } : {}) };
 }
 
@@ -3531,6 +3589,8 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 						proofOrigins(boundRecord),
 						effectiveMergedAt,
 						effectiveMergeSha,
+						"merged",
+						"live",
 					)
 				: undefined;
 	}
