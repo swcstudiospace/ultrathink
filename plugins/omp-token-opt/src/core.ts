@@ -316,6 +316,14 @@ function closestMarkerIndex(s: string): number {
 	}
 	return best;
 }
+/** Omitted claim of the marker closest to the 60/40 split in text a caller just generated (shrink/headTail), or -1 (F-5). */
+function genuineMarkedOmitted(s: string): number {
+	const idx = closestMarkerIndex(s);
+	if (idx < 0) return -1;
+	const m = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)][idx];
+	const n = m ? Number(m[1]) : NaN;
+	return Number.isSafeInteger(n) && n >= 0 ? n : -1;
+}
 /** Repairs grapheme-split boundaries (F-2): unsafe head/tail ends at the last omitted marker and at the text end, adjusting the omitted count by dropped chars. Returns `text` unchanged when no boundary is unsafe. `drops[i]` is the chars dropped adjacent to marker i, so callers can advance a known prior by exactly the genuine marker's drop. */
 function repairGraphemeBoundaries(text: string): { text: string; drops: number[] } {
 	// Only a single marker is trusted (F-2): multiple marker-like lines mean
@@ -746,10 +754,19 @@ function graphemeSafeSliceInfo(text: string, limit: number): {
 	// of a pair (or re-append PDIs past the parity boundary) after parity was settled here.
 	const depthAt: number[] = new Array<number>(limit + 3).fill(0);
 	{
+		// F-1: isolates inside an escape/C1 payload are opaque, not real depth (as in balanceInfo/headTail).
 		let depth = 0;
+		let escapeEnd = -1;
 		for (let i = 0; i < limit && i < text.length; ) {
 			const cp = text.codePointAt(i) ?? 0;
 			const len = cp > 0xffff ? 2 : 1;
+			if (i < escapeEnd) {
+				i += len;
+				if (i < depthAt.length) depthAt[i] = depth;
+				continue;
+			}
+			if (cp === 0x1b || cp === 0x9b || cp === 0x9d || cp === 0x90 || cp === 0x98 || cp === 0x9e || cp === 0x9f)
+				escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len);
 			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
 			else if (cp === 0x2069 && depth > 0) depth -= 1;
 			i += len;
@@ -2039,7 +2056,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// F-4/F-9: balance-only closure is sound only for genuinely escape-free text. Any live introducer (recombined by a shrink/emission cut of raw archived text, e.g. read_span flag-off) closes through the checked normalize loop instead of shipping a payload suffix as trusted plain text.
 		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap, priorOmitted);
 		// F-5: marked text is evidence of a prior fragment-local cut whose introducer may live in a discarded fragment (payload suffix now looks plain); without a known prior proving full-context escape adjustment, close through a fresh checked scan instead of balance-only trust.
-		if (priorOmitted === undefined || priorOmitted < 0) return finalizeChecked(text, cap, priorOmitted);
+		// F-3: flag-off clean text must not escalate to finalizeChecked (which folds CRLF to LF; the flag-off main path leaves CRLF verbatim). Dirty flag-off text is sanitized just below; flag-on keeps the escalation.
+	if ((priorOmitted === undefined || priorOmitted < 0) && flags.normalizeOutput)
+		return finalizeChecked(text, cap, priorOmitted);
 		// Flag-off: the full control set (bare CR, VT/FF, NEL, U+2028/U+2029, bidi/format)
 		// must also escalate - balance-only closure would ship it raw (F-1/F-6). Flag-on
 		// already-normalized text legitimately carries balanced isolates, so it keeps
@@ -2382,7 +2401,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// inserted/adjusted a genuine marker even when the per-line regex or a
 				// re-run check below misses it (CR-folding/adjustment), so this true
 				// pre-cap amount must anchor spanPrior instead of the truncated length.
-				const flagOffPreInfo = !checkedSpan && !flags.normalizeOutput ? preCapRaw(text, spanCap) : null;
+				// F-2: only a span sanitizeFlagOff actually changed (hasFlagOffControl) may anchor spanPrior to a hypothetical pre-cap; a clean span returned unchanged carries only content markers.
+	const flagOffPreInfo =
+		!checkedSpan && !flags.normalizeOutput && normalized !== text ? preCapRaw(text, spanCap) : null;
 				const flagOffPreOmitted = flagOffPreInfo?.omitted ?? 0;
 				const cappedLines = ((): string => {
 					const lines = normalized.split("\n");
@@ -3034,7 +3055,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = baselineTokens;
 			// F-3: thread the known prior omission (checked.priorOmitted already includes boundedEmission.omitted) so a balance-expansion recut in finalizeAlreadyNormalized ignores any forged in-text marker claim instead of trusting the marker closest to the 60/40 split.
-			const emitted = rewrite(out, true, checked ? checked.priorOmitted : boundedEmission ? boundedEmission.omitted : flags.normalizeOutput ? 0 : -1);
+			// F-5: shrinkToolText already marked `out` when it saved, so its genuine omission is the known prior; -1 (recompute, never trust a claim) only when shrink returned the raw text unchanged.
+			const emitted = rewrite(out, true, checked ? checked.priorOmitted : boundedEmission ? boundedEmission.omitted : flags.normalizeOutput ? 0 : shrunk.saved > 0 ? genuineMarkedOmitted(out) : -1);
 			// Returning undefined makes the host emit the FULL original, so this is allowed only when
 			// the true joined length fits the cap and the bounded view is the whole text (F-1);
 			// spendBudget(text) then charges exactly the emitted original.

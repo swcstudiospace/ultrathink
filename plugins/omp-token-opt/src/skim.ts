@@ -59,7 +59,9 @@ function skimStat(path: string): { mtimeMs: number; size: number; dev: number; i
 
 /** Hash stored for an archived path, or null when unarchived (F-2): callers pass it back as `expectedHash` to pin a span to that exact version. */
 export function skimHashOf(path: string): string | null {
-	return skimArchive.get(canonicalSkimPath(path))?.hash ?? null;
+	// F-6: never publish a hash for a stat-less entry - it can never be served, and a caller-supplied pin must not become proof of freshness.
+	const e = skimArchive.get(canonicalSkimPath(path));
+	return e !== undefined && e.stat !== null ? e.hash : null;
 }
 
 /** Evict stat-less entries (F-4): they carry no on-disk pin, so a script that ran (even one constructing the target path dynamically, evading mention scans) may have superseded them; stat-pinned entries re-validate at span time and survive. */
@@ -97,6 +99,9 @@ export function rememberSkim(
 			? Math.min(maxBody, SKIM_ARCHIVE_MAX_BODY)
 			: SKIM_ARCHIVE_MAX_BODY;
 	const body = original.length > bound ? original.slice(0, bound) : original;
+	// F-6: stat-less bodies are never archived. With no on-disk pin a fragmented-path mutation evading mention eviction could stale the archive undetectably, and readSkimSpan serves no stat-less entry.
+	const stat = skimStat(path);
+	if (stat === null) return;
 	const key = canonicalSkimPath(path);
 	if (skimArchive.has(key)) skimArchive.delete(key);
 	// Reuse the caller's already-computed skim hash (F-5) instead of re-hashing the same subject.
@@ -132,7 +137,7 @@ export function rememberSkim(
 		hash,
 		prefixHash,
 		contentHash: skimHash(body),
-		stat: skimStat(path),
+		stat,
 	});
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
 		const oldest = skimArchive.keys().next().value;
@@ -162,10 +167,13 @@ export function forgetSkimMentioned(text: string): void {
 	// Full-text substring check for canonical keys first (F-4): a mention past the
 	// bounded token scan still evicts. The token scan below handles relative spellings.
 	const scanText = text.slice(0, 262_144);
+	// F-6: any scan bound exceeded fails closed for stat-less entries (below) - a mention past the bound/token cap cannot be ruled out.
+	let scanOverflow = text.length > 262_144;
 	const seenTokens = new Set<string>();
 	const canonical = new Set<string>();
 	for (const t of scanText.split(/[\s"'`;<>()[\]{}|&]+/)) {
-		if (t.length === 0 || t.length > 1024 || seenTokens.size >= 1024) continue;
+		if (t.length > 1024) scanOverflow = true;
+		if (t.length === 0 || t.length > 1024 || seenTokens.size >= 1024) { if (seenTokens.size >= 1024) scanOverflow = true; continue; }
 		if (!t.includes("/") && !t.includes("\\") && !t.includes(".")) continue;
 		if (seenTokens.has(t)) continue;
 		seenTokens.add(t);
@@ -189,6 +197,7 @@ export function forgetSkimMentioned(text: string): void {
 	for (const p of [...skimMemo.keys()]) {
 		if (text.includes(p) || scanText.includes(p) || canonical.has(p)) skimMemo.delete(p);
 	}
+	if (scanOverflow) forgetStatLessSkim();
 }
 
 /** Inclusive 1-based lines from the archive, or null if this session never skimmed the path (or the archived version no longer matches `expectedHash`). */

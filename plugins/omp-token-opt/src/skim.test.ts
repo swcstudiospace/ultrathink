@@ -1,20 +1,46 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
 	clearSkimArchive,
 	forgetSkimMentioned,
 	readSkimSpan as rawReadSkimSpan,
-	rememberSkim,
+	rememberSkim as rawRememberSkim,
 	skimArchiveSize,
 	skimHashOf,
 	skimSource,
 } from "./skim.ts";
 
-/** Stat-less (virtual/resolver-blind path) entries serve from the archive while
- * the path remains unresolved, and stale once the path appears on disk (F-1/F-4).
- * Real-file entries additionally go through the stat + content-pin path. */
+/** F-6: stat-less entries are never archived or served; span tests therefore archive bodies backed by real files under src/ (created here, removed in afterAll), which go through the stat + content-pin path. */
+const createdSkimFiles = new Set<string>();
+function rememberSkim(
+	path: string,
+	original: string,
+	maxBody?: number,
+	precomputedHash?: string,
+	fullLength?: number,
+): void {
+	if (
+		typeof original === "string" &&
+		(path.startsWith("src/") || path.startsWith("./src/"))
+	) {
+		const file = path.replace(/^\.\//, "");
+		try {
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, original);
+			createdSkimFiles.add(file);
+		} catch {}
+	}
+	rawRememberSkim(path, original, maxBody, precomputedHash, fullLength);
+}
+afterAll(() => {
+	for (const f of createdSkimFiles) {
+		try {
+			rmSync(f, { force: true });
+		} catch {}
+	}
+});
 const readSkimSpan = (
 	path: string,
 	start: number,
@@ -62,13 +88,14 @@ describe("skimSource", () => {
 		clearSkimArchive();
 	});
 
-	test("a stat-less entry stales when the path appears on disk (F-4)", () => {
+	test("a stat-less entry is never archived or served (F-6)", () => {
 		clearSkimArchive();
 		const dir = mkdtempSync(join(tmpdir(), "token-opt-skim-"));
 		try {
 			const p = join(dir, "later.ts");
 			rememberSkim(p, "export const a = 1;\nbody\n");
-			expect(readSkimSpan(p, 1, 1)).toBe("export const a = 1;");
+			expect(skimHashOf(p)).toBeNull();
+			expect(readSkimSpan(p, 1, 1)).toBeNull();
 			writeFileSync(p, "export const changed = 2;\n");
 			expect(readSkimSpan(p, 1, 1)).toBeNull();
 		} finally {
@@ -85,14 +112,13 @@ describe("skimSource", () => {
 		clearSkimArchive();
 	});
 
-	test("a stat-less span serves while the path is unresolved and rejects a mismatched pin (F-1)", () => {
+	test("a stat-less span never serves, pinned or not (F-6)", () => {
 		clearSkimArchive();
-		rememberSkim("src/virtual-only.ts", "export const a = 1;\nbody\n");
-		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1)).toBeNull();
-		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1, skimHashOf("src/virtual-only.ts") ?? "")).toBe(
-			"export const a = 1;",
-		);
-		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1, "35:other")).toBeNull();
+		rememberSkim("virtual-only.ts", "export const a = 1;\nbody\n");
+		expect(skimHashOf("virtual-only.ts")).toBeNull();
+		expect(rawReadSkimSpan("virtual-only.ts", 1, 1)).toBeNull();
+		expect(rawReadSkimSpan("virtual-only.ts", 1, 1, "35:other")).toBeNull();
+		expect(skimArchiveSize()).toBe(0);
 		clearSkimArchive();
 	});
 
@@ -162,15 +188,12 @@ describe("readSkimSpan bounds", () => {
 		clearSkimArchive();
 	});
 
-	test("a stat-less span does not destroy the entry (F-7)", () => {
+	test("a stat-less span is never archived (F-6)", () => {
 		clearSkimArchive();
-		rememberSkim("src/virtual-kept.ts", "export const a = 1;\nbody\n");
-		expect(rawReadSkimSpan("src/virtual-kept.ts", 1, 1)).toBeNull();
-		// Still stat-less and unresolved: a pinned call serves without evicting.
-		expect(rawReadSkimSpan("src/virtual-kept.ts", 1, 1, skimHashOf("src/virtual-kept.ts") ?? "")).toBe(
-			"export const a = 1;",
-		);
-		expect(skimArchiveSize()).toBe(1);
+		rememberSkim("virtual-kept.ts", "export const a = 1;\nbody\n");
+		expect(rawReadSkimSpan("virtual-kept.ts", 1, 1)).toBeNull();
+		expect(rawReadSkimSpan("virtual-kept.ts", 1, 1, skimHashOf("virtual-kept.ts") ?? "")).toBeNull();
+		expect(skimArchiveSize()).toBe(0);
 		clearSkimArchive();
 	});
 

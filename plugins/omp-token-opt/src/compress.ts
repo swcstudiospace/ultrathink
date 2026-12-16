@@ -1,5 +1,5 @@
 import { estimateTokens } from "./estimate.ts";
-import { escapeSequenceEndAt, trimUnterminatedEscape } from "./normalize.ts";
+import { escapeSequenceEndAt } from "./normalize.ts";
 
 const NOOP_UNDER = 4000;
 export const DEFAULT_CAP = 6000;
@@ -159,32 +159,7 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 			}
 			bestInput = boundInput[cps] ?? kept.length;
 		}
-		// F-7: a balance trim landing inside an escape sequence must not ship its introducer-free or partial payload as plain text; cut the retained prefix at the introducer (still a prefix of `out`, so coverage remaps by code-point count).
-		const escTrimmed = trimUnterminatedEscape(kept);
-		if (escTrimmed.length < kept.length) {
-			kept = escTrimmed;
-			// F-3: recompute depth on the trimmed prefix (escape-aware) before appending PDIs.
-			bestDepth = 0;
-			{
-				let escEnd = -1;
-				for (let i = 0; i < kept.length; ) {
-					const cp = kept.codePointAt(i) ?? 0;
-					const l = cp > 0xffff ? 2 : 1;
-					if (i < escEnd) { i += l; continue; }
-					if (cp === 0x1b || cp === 0x9b || cp === 0x9d || cp === 0x90 || cp === 0x98 || cp === 0x9e || cp === 0x9f)
-						escEnd = Math.max(escapeSequenceEndAt(kept, i), i + l);
-					else if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) bestDepth += 1;
-					else if (cp === 0x2069 && bestDepth > 0) bestDepth -= 1;
-					i += l;
-				}
-			}
-			let cps = 0;
-			for (let i = 0; i < kept.length; ) {
-				i += (kept.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
-				cps += 1;
-			}
-			bestInput = boundInput[cps] ?? kept.length;
-		}
+		// F-4: no escape trim by rescanning kept/out - dropped stray PDIs can recombine an introducer with following text there and alias payload boundaries/depth. The meta-based trim below cuts in original coordinates.
 		// Depth unconditionally from the original-context metadata at the final kept
 		// boundary (clamp and/or escape trim may have shortened it): never rescanned
 		// from `kept`, whose dropped stray PDIs could alias payload boundaries (F-1).
