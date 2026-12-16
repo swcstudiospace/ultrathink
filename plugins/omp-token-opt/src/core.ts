@@ -462,13 +462,13 @@ function graphemeSafeSlice(text: string, limit: number): string {
 	return graphemeSafeSliceInfo(text, limit).text;
 }
 
-/** Retained input coverage of a head after trimUnterminatedEscape (F-2): balanced lengths count appended PDIs and drop stray PDIs, so coverage comes from balanceInfo/copiedPrefixCoverage, never head.length. */
+/** Retained input coverage of a head after trimUnterminatedEscape (F-2/F-3): balanced lengths count appended PDIs and drop stray PDIs, so coverage comes from balanceInfo/copiedPrefixCoverage, never head.length. The retained-out length excludes appended PDIs (head is a prefix of retainedOut plus its closers), so coverage is measured on exactly the copied prefix that survived the trim — the same accounting the tail side applies via balanceInfo.retainedInput. */
 function headRetainedInput(
 	info: ReturnType<typeof graphemeSafeSliceInfo>,
 	head: string,
 ): number {
-	if (head.length >= info.retainedOutLength) return info.retainedInput;
-	return copiedPrefixCoverage(info.fragment, head.length);
+	const retainedOutLen = Math.min(head.length, info.retainedOutLength);
+	return copiedPrefixCoverage(info.fragment, retainedOutLen);
 }
 
 /** Length of `texts.join("\n")` without building it (F-3). */
@@ -632,7 +632,19 @@ function emissionFromBounded(
 		rawTail = rawTail.slice(drop);
 		const tailInfo = balanceInfo(rawTail, tailLen);
 		const tail = tailInfo.text;
-		const omitted = Math.max(0, bounded.length - headRetained - tailInfo.retainedInput);
+		// Omitted in original coordinates (F-3): the gap between head and tail start, plus
+		// the dropped bounded.tail prefix (tailOff escape advance + extend drop), plus any
+		// rawTail suffix balance trimmed. tailInfo.retainedInput is measured on rawTail, so
+		// the dropped prefix must be added back here, not treated as retained.
+		const tailStartOrig = bounded.length - bounded.tail.length;
+		const omitted = Math.max(
+			0,
+			tailStartOrig -
+				headRetained +
+				tailOff +
+				drop +
+				(rawTail.length - tailInfo.retainedInput),
+		);
 		const out = `${head}\n… omitted ${omitted} chars …\n${tail}`;
 		if (out.length <= limit) return out;
 		effective -= out.length - limit;
@@ -1309,7 +1321,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
 				const shrunkSpan =
 					cappedLines.length > spanCap
-						? shrinkToolText(cappedLines, spanCap, flags.normalizeOutput).text
+						? shrinkToolText(cappedLines, spanCap, true).text
 						: cappedLines;
 				const capped = finalizeAlreadyNormalized(shrunkSpan, spanCap);
 				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
@@ -1499,6 +1511,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				clearSkimArchive();
 			}
 			if (event.isError) {
+				// No replacement may be returned (or booked) when the host cannot apply one (F-6).
+				if (!caps.rewriteToolResult) return undefined;
 				// Flag-on errors go through the same normalize/cap closure as successes (F-1): never
 				// return emissionFromBounded/headTailWithin output raw, and never return undefined
 				// (the host would emit the raw original with its ESC/C1/CR payloads intact).
@@ -1524,7 +1538,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const shrunkErr =
 							checked.text.length > cap ? shrinkToolText(checked.text, cap, true) : null;
 						const outErr = shrunkErr && shrunkErr.saved > 0 ? shrunkErr.text : checked.text;
-						const emitted = finalizeAlreadyNormalized(outErr, cap);
+						// Central gate (F-1): close through the checked normalize loop, never the
+						// balance-only pass — preCapRaw/emission re-cuts inside
+						// normalizeCheckedBounded can leave an introducer-free payload suffix
+						// that balance-only closure would ship as trusted plain text.
+						const emitted = finalizeChecked(outErr, cap);
 						const errBaseline = Math.ceil(b.length / 4);
 						bookTelescoped(
 							errBaseline,
@@ -1533,10 +1551,16 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						);
 						return { text: emitted };
 					}
-					if (b.length > cap)
-						return {
-							text: b.truncated ? emissionFromBounded(b, cap) : headTailWithin(b.text, cap),
-						};
+					if (b.length > cap) {
+						// Flag-off oversize errors book like every other emission (F-6): repeated
+						// oversize errors spend emitted tokens instead of bypassing the budget.
+						const emitted = b.truncated
+							? emissionFromBounded(b, cap)
+							: headTailWithin(b.text, cap);
+						const errBaseline = Math.ceil(b.length / 4);
+						bookTelescoped(errBaseline, errBaseline, emitted);
+						return { text: emitted };
+					}
 				} catch (err) {
 					if (flags.normalizeOutput) {
 						reportFailure(FAIL_CLOSED_WARNING_CODE, "toolResult normalization", err);
@@ -1697,8 +1721,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// per-code-point work, so it stays bounded, whereas normalizing first would
 				// preCapRaw-truncate the middle and lose kept lines there. Normalize only the
 				// skimmed result, then shrink to cap so estimates match the emitted text.
-				const skimSubject = bounded ? joinedSlice(texts as string[], 0, SKIM_SCAN_MAX) : joined;
-				const skimmedRaw = skimSource(skimSubject, event.input.path);
+				// Cap-scaled skim scan (F-5): per-call hash/scan work shrinks with the tier
+				// instead of staying at SKIM_SCAN_MAX however tight capNow() gets.
+				const skimScanBound = Math.min(SKIM_SCAN_MAX, Math.max(capNow(), capNow() * 8));
+				const skimSubject = bounded
+					? joinedSlice(texts as string[], 0, skimScanBound)
+					: joined.slice(0, skimScanBound);
+				const skimmedRaw = skimSource(skimSubject, event.input.path, skimScanBound);
 				// F-2: a read that skim no longer shortens is a superseding version; evict the stale archive (rememberSkim below re-adds when skimmed).
 				forgetSkim(event.input.path);
 				if (skimmedRaw.length < skimSubject.length) {
@@ -1709,7 +1738,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						? normalizeCheckedBounded(skimmedRaw, capNow())
 						: null;
 					const skimBase = skimChecked ? skimChecked.text : skimmedRaw;
-					const shrunkSkim = shrinkToolText(skimBase, capNow(), flags.normalizeOutput);
+					const shrunkSkim = shrinkToolText(skimBase, capNow(), true);
 					const baseline = baselineTokens;
 					const emitted = rewrite(shrunkSkim.text, true);
 					bookTelescoped(
@@ -1733,9 +1762,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const sanitized = checked?.sanitized ?? false;
 			const preCapped = checked?.preCapped ?? false;
 			const text = normalizedText;
+			// Cap-inclusive shrink on every path (F-4): a flag-off headTail result
+			// (cap+marker) re-cut by rewrite() would recompute omission from the
+			// already-truncated length and understate it; inclusive output fits
+			// cap so rewrite()'s flag-off pass is a no-op and omission is counted once.
 			const shrunk = budget
-				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP), flags.normalizeOutput)
-				: shrinkToolText(text, DEFAULT_CAP, flags.normalizeOutput);
+				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP), true)
+				: shrinkToolText(text, DEFAULT_CAP, true);
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = baselineTokens;
 			const emitted = rewrite(out, true);
@@ -1810,10 +1843,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					rawTexts.length > 0 && rawTexts.every((t) => typeof t === "string")
 						? boundedJoined(rawTexts as string[], cap, cap)
 						: null;
-				if (rb)
-					return {
-						text: rb.truncated ? emissionFromBounded(rb, cap) : headTailWithin(rb.text, cap),
-					};
+				if (rb) {
+					// Flag-off fail-closed retry books its emission too (F-6), like the error branch.
+					const emitted = rb.truncated
+						? emissionFromBounded(rb, cap)
+						: headTailWithin(rb.text, cap);
+					const rbBaseline = Math.ceil(rb.length / 4);
+					bookTelescoped(rbBaseline, rbBaseline, emitted);
+					return { text: emitted };
+				}
 			} catch {
 				// fall through to fail-closed text
 			}

@@ -282,14 +282,17 @@ describe("tokenOpt", () => {
 		const { handlers, tools } = mount();
 		handlers.get("session_start")?.({ sessionId: "sess-span" }, {});
 		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
+		// Real file on disk so the archived entry carries a stat (F-2): stat-less unpinned spans fail closed.
+		const keptPath = join(tempDir("token-opt-span-src-"), "kept.ts");
+		writeFileSync(keptPath, body);
 		handlers.get("tool_result")?.({
 			toolName: "read",
-			input: { path: "src/kept.ts" },
+			input: { path: keptPath },
 			content: [{ type: "text", text: body }],
 		});
 		const span = await tools
 			.get("read_span")
-			?.execute("1", { path: "src/kept.ts", start: 1, end: 1 });
+			?.execute("1", { path: keptPath, start: 1, end: 1 });
 		expect(span?.content[0]?.text).toContain("export function kept()");
 		expect(span?.content[0]?.text).not.toContain("x".repeat(100));
 		const root = tempDir("token-opt-span-");

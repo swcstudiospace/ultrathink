@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 
 const SOURCE_EXT = /\.(ts|tsx|js|jsx|py|go|rs)$/;
@@ -29,9 +29,19 @@ function skimHash(body: string): string {
 	return `${body.length}:${h.toString(16)}`;
 }
 
+/** Canonical archive key (F-7): realpath when the path resolves (symlinks collapsed), else the resolved absolute path, so `./src/x.ts`, `src/x.ts` and absolute spellings share one entry. */
+export function canonicalSkimPath(path: string): string {
+	const resolved = resolve(path);
+	try {
+		return realpathSync(resolved);
+	} catch {
+		return resolved;
+	}
+}
+
 function skimStat(path: string): { mtimeMs: number; size: number } | null {
 	try {
-		const st = statSync(resolve(path));
+		const st = statSync(canonicalSkimPath(path));
 		return st.isFile() ? { mtimeMs: st.mtimeMs, size: st.size } : null;
 	} catch {
 		return null;
@@ -40,7 +50,7 @@ function skimStat(path: string): { mtimeMs: number; size: number } | null {
 
 /** Hash stored for an archived path, or null when unarchived (F-2): callers pass it back as `expectedHash` to pin a span to that exact version. */
 export function skimHashOf(path: string): string | null {
-	return skimArchive.get(path)?.hash ?? null;
+	return skimArchive.get(canonicalSkimPath(path))?.hash ?? null;
 }
 
 /** Drop in-memory skim bodies. Does not touch the ledger or disk. */
@@ -67,13 +77,14 @@ export function rememberSkim(
 			? Math.min(maxBody, SKIM_ARCHIVE_MAX_BODY)
 			: SKIM_ARCHIVE_MAX_BODY;
 	const body = original.length > bound ? original.slice(0, bound) : original;
-	if (skimArchive.has(path)) skimArchive.delete(path);
+	const key = canonicalSkimPath(path);
+	if (skimArchive.has(key)) skimArchive.delete(key);
 	// Reuse the caller's already-computed skim hash (F-5) instead of re-hashing the same subject.
 	const hash =
 		typeof precomputedHash === "string" && precomputedHash.length > 0
 			? precomputedHash
 			: skimHash(original);
-	skimArchive.set(path, { body, hash, stat: skimStat(path) });
+	skimArchive.set(key, { body, hash, stat: skimStat(path) });
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
 		const oldest = skimArchive.keys().next().value;
 		if (oldest === undefined) break;
@@ -81,15 +92,18 @@ export function rememberSkim(
 	}
 }
 
-/** Evict one archived path (F-2): a later non-skimmed read or a mutating tool superseded it. */
+/** Evict one archived path (F-2/F-7): a later non-skimmed read or a mutating tool superseded it. Lookup is by canonical path, so alias spellings evict the one shared entry. */
 export function forgetSkim(path: string): void {
-	skimArchive.delete(path);
+	skimArchive.delete(canonicalSkimPath(path));
 }
 
-/** Evict archived paths mentioned in `text` (F-2, e.g. a bash command that may have rewritten them). */
+/** Evict archived paths mentioned in `text` (F-2/F-7, e.g. a bash command that may have rewritten them): matches the canonical key as a substring and any whitespace/quote-delimited token that canonicalizes to it, so `./src/x.ts`, absolute and symlink spellings all hit. */
 export function forgetSkimMentioned(text: string): void {
 	if (typeof text !== "string" || skimArchive.size === 0) return;
-	for (const p of [...skimArchive.keys()]) if (text.includes(p)) skimArchive.delete(p);
+	const tokens = text.split(/[\s"'`;<>()[\]{}|&]+/).filter((t) => t.length > 0);
+	for (const p of [...skimArchive.keys()]) {
+		if (text.includes(p) || tokens.some((t) => canonicalSkimPath(t) === p)) skimArchive.delete(p);
+	}
 }
 
 /** Inclusive 1-based lines from the archive, or null if this session never skimmed the path (or the archived version no longer matches `expectedHash`). */
@@ -99,21 +113,28 @@ export function readSkimSpan(
 	end: number,
 	expectedHash?: string,
 ): string | null {
-	const entry = skimArchive.get(path);
+	const key = canonicalSkimPath(path);
+	const entry = skimArchive.get(key);
 	if (entry === undefined) return null;
 	if (expectedHash !== undefined && entry.hash !== expectedHash) return null;
 	// External edits between archive and span (F-2): a real file whose stat moved (or vanished) stales the entry.
 	if (entry.stat !== null) {
 		const now = skimStat(path);
 		if (now === null || now.mtimeMs !== entry.stat.mtimeMs || now.size !== entry.stat.size) {
-			skimArchive.delete(path);
+			skimArchive.delete(key);
 			return null;
 		}
 	} else if (skimStat(path) !== null) {
 		// Stat-less at archive time (F-4): the path now resolves to a real file, so the archived
-		// body can no longer be proven current (no stat, and the stored hash is unchecked unless
-		// the caller pinned it). Stale the entry instead of serving it as current content.
-		skimArchive.delete(path);
+		// body can no longer be proven current. Stale the entry instead of serving it.
+		skimArchive.delete(key);
+		return null;
+	} else if (expectedHash === undefined) {
+		// Stat-less and still unresolvable (F-2): nothing can prove the archived body current,
+		// and the common unpinned read_span call supplied no hash to pin it. Fail closed
+		// instead of serving a potentially superseded body indefinitely; a caller that
+		// pins the skim marker hash (expectedHash) may still fetch that exact version.
+		skimArchive.delete(key);
 		return null;
 	}
 	const body = entry.body;
@@ -160,7 +181,8 @@ export function skimSource(text: string, path: string, maxScan: number = SKIM_SC
 		if (body.length <= SKIM_MIN_CHARS || skipBody(body.slice(0, scanCap))) return body;
 		// One hash pass serves the memo check and the marker (F-5); a re-read of the same body reuses the memoized skim instead of rescanning.
 		const bodyHash = skimHash(body);
-		const memoHit = skimMemo.get(path);
+		const memoKey = canonicalSkimPath(path);
+		const memoHit = skimMemo.get(memoKey);
 		if (memoHit && memoHit.hash === bodyHash) return memoHit.result;
 		const kept: string[] = [];
 		const scanLimit = Math.min(body.length, scanCap);
@@ -180,8 +202,8 @@ export function skimSource(text: string, path: string, maxScan: number = SKIM_SC
 		if (!Number.isSafeInteger(omitted) || omitted < 0) return body;
 		const skimmed = `${selected}\ntoken-opt: skimmed ${omitted} chars hash ${bodyHash}`;
 		if (skimmed.length >= body.length) return body;
-		if (skimMemo.has(path)) skimMemo.delete(path);
-		skimMemo.set(path, { hash: bodyHash, result: skimmed });
+		if (skimMemo.has(memoKey)) skimMemo.delete(memoKey);
+		skimMemo.set(memoKey, { hash: bodyHash, result: skimmed });
 		while (skimMemo.size > SKIM_ARCHIVE_CAP) {
 			const oldest = skimMemo.keys().next().value;
 			if (oldest === undefined) break;

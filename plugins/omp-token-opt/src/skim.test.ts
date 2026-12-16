@@ -4,11 +4,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	clearSkimArchive,
-	readSkimSpan,
+	forgetSkimMentioned,
+	readSkimSpan as rawReadSkimSpan,
 	rememberSkim,
 	skimArchiveSize,
+	skimHashOf,
 	skimSource,
 } from "./skim.ts";
+
+/** Virtual-path entries are stat-less, so spans pin the archived hash (F-2); real-file entries serve unpinned after the stat check. */
+const readSkimSpan = (
+	path: string,
+	start: number,
+	end: number,
+	expectedHash?: string,
+): string | null =>
+	rawReadSkimSpan(path, start, end, expectedHash ?? skimHashOf(path) ?? undefined);
 
 describe("skimSource", () => {
 	test("keeps an export line and drops a long body", () => {
@@ -70,6 +81,27 @@ describe("skimSource", () => {
 		rememberSkim("src/prehash.ts", "export const a = 1;\nbody\n", undefined, "35:abc123");
 		expect(readSkimSpan("src/prehash.ts", 1, 1, "35:abc123")).toBe("export const a = 1;");
 		expect(readSkimSpan("src/prehash.ts", 1, 1, "35:other")).toBeNull();
+		clearSkimArchive();
+	});
+
+	test("a stat-less unpinned span fails closed; a pinned span serves that version (F-2)", () => {
+		clearSkimArchive();
+		rememberSkim("src/virtual-only.ts", "export const a = 1;\nbody\n");
+		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1)).toBeNull();
+		clearSkimArchive();
+		rememberSkim("src/virtual-only.ts", "export const a = 1;\nbody\n");
+		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1, skimHashOf("src/virtual-only.ts") ?? "")).toBe(
+			"export const a = 1;",
+		);
+		clearSkimArchive();
+	});
+
+	test("alias spellings share one entry and alias mentions evict it (F-7)", () => {
+		clearSkimArchive();
+		rememberSkim("./src/alias.ts", "export const a = 1;\nbody\n");
+		expect(readSkimSpan("src/alias.ts", 1, 1)).toBe("export const a = 1;");
+		forgetSkimMentioned("cat ./src/alias.ts");
+		expect(readSkimSpan("src/alias.ts", 1, 1)).toBeNull();
 		clearSkimArchive();
 	});
 
