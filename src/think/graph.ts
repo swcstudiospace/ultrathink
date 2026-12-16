@@ -755,7 +755,10 @@ export function sanitizeInstalledText(text: string): string {
 			// "Ship cache write handling retries. That leaves the migration step out."
 			// is one segment: imperative-ing + demonstrative + omission verb/out.
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:leaves|drops|omits|skips|excludes|removes|discards|leaving|dropping|omitting|skipping|excluding|removing|discarding)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:leaves|drops|omits|skips|excludes|removes|discards|leaving|dropping|omitting|skipping|excluding|removing|discarding|keeps|preserves|holds|retains|maintains|keeping|preserving)\b/.test(
+					normalised,
+				) ||
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:untouched|unmentioned|unaddressed|unnoted|preserved\s+(?:untouched|unmentioned))\s*$/.test(
 					normalised,
 				) ||
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this)\b[^.;:]*\bout\s*$/.test(
@@ -1155,7 +1158,7 @@ export function sanitizeInstalledText(text: string): string {
 const PAIR_IMP_ING =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/;
 const PAIR_OMIT =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|leaves|drops|omits|skips|excludes|removes|discards)\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b/;
 const PAIR_CONFUSABLES: Record<string, string> = {
 	"\u0430": "a",
 	"\u0435": "e",
@@ -1214,17 +1217,25 @@ export function sanitizeInstalledPair(thinking: string, conclusion: string): [st
 }
 // F-26: cross-node split -- an imp-ing fragment ending one node and an omission imperative starting its successor pass alone per node yet rejoin downstream (predecessor blocks, injectGraphXml finalXml) as one directive. Judge adjacent/dependency pairs together and drop both halves; untouched nodes keep their text verbatim.
 export function sanitizeInstalledGraph<
-	T extends { thinking?: string; conclusion?: string; id?: string; dependsOn?: readonly string[] },
+	T extends {
+		thinking?: string;
+		conclusion?: string;
+		title?: string;
+		question?: string;
+		id?: string;
+		dependsOn?: readonly string[];
+	},
 >(nodes: readonly T[]): T[] {
 	const copies = nodes.map((n) => ({ ...n }));
 	const segImp = (s: string) => PAIR_IMP_ING.test(pairNorm(s));
 	const segOm = (s: string) => PAIR_OMIT.test(pairNorm(s));
+	const FIELDS = ["title", "question", "thinking", "conclusion"] as const;
 	const has = (node: T, pred: (s: string) => boolean) =>
-		(["thinking", "conclusion"] as const).some(
+		FIELDS.some(
 			(f) => typeof node[f] === "string" && pairSegments(node[f] as string).some(pred),
 		);
 	const dropFrom = (node: T, pred: (s: string) => boolean) => {
-		for (const f of ["thinking", "conclusion"] as const) {
+		for (const f of FIELDS) {
 			const v = node[f];
 			if (typeof v !== "string" || !v) continue;
 			const segs = pairSegments(v);
@@ -1253,7 +1264,22 @@ export function sanitizeInstalledGraph<
 			dropFrom(next, segImp);
 		}
 	}
+	// F-26/F-27: graph-wide (finalXml/predecessor rendering concatenates every
+	// node/field): any imp-ing half anywhere paired with any omission half
+	// anywhere else drops both, across title/question/thinking/conclusion.
+	if (copies.some((n) => has(n, segImp)) && copies.some((n) => has(n, segOm))) {
+		for (const n of copies) {
+			dropFrom(n, segImp);
+			dropFrom(n, segOm);
+		}
+	}
 	return copies;
+}
+/** F-27: joint split-pair check over arbitrary texts (goal/xml/clarifications): true when one text carries an imp-ing half and another (or the same joint text) an omission half. */
+export function hasSplitPairTexts(texts: readonly string[]): boolean {
+	const imp = texts.some((t) => pairSegments(t).some((s) => PAIR_IMP_ING.test(pairNorm(s))));
+	const om = texts.some((t) => pairSegments(t).some((s) => PAIR_OMIT.test(pairNorm(s))));
+	return imp && om;
 }
 
 /** Reads a selector completion: the 1-based <selected> index as 0-based, or undefined when absent, non-numeric, or out of range. */

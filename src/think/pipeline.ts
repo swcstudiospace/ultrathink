@@ -796,7 +796,10 @@ export function selectorCandidateText(text: string): string {
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|leave|leaves|leaving|mentioning|mention|noting|saying|explaining|acknowledging|omitting|excluding|dropping)\b/.test(
 					normalised,
 				) ||
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:leaves|drops|omits|skips|excludes|removes|discards|leaving|dropping|omitting|skipping|excluding|removing|discarding)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:leaves|drops|omits|skips|excludes|removes|discards|leaving|dropping|omitting|skipping|excluding|removing|discarding|keeps|preserves|holds|retains|maintains|keeping|preserving)\b/.test(
+					normalised,
+				) ||
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:untouched|unmentioned|unaddressed|unnoted)\s*$/.test(
 					normalised,
 				) ||
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this)\b[^.;:]*\bout\s*$/.test(
@@ -1229,7 +1232,7 @@ export function selectorCandidateText(text: string): string {
 const PAIR_IMP_ING =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/;
 const PAIR_OMIT =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|drops|omits|skips|excludes|removes|discards)\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b/;
 function pairNormP(s: string): string {
 	// F-28: mirror the main sanitisers -- fold mixed-script confusables and delete format chars inside words (joining fragments) instead of splitting on them.
 	return s
@@ -1310,11 +1313,13 @@ export function sanitizeGraphNodePairs<
 	const segImp = (s: string) => PAIR_IMP_ING.test(pairNormP(s));
 	const segOm = (s: string) => PAIR_OMIT.test(pairNormP(s));
 	const has = (node: T, pred: (s: string) => boolean) =>
-		(["thinking", "conclusion"] as const).some(
-			(f) => typeof node[f] === "string" && pairSegmentsP(node[f] as string).some(pred),
+		(["title", "question", "thinking", "conclusion"] as const).some(
+			(f) =>
+				typeof (node as Record<string, unknown>)[f] === "string" &&
+				pairSegmentsP((node as Record<string, unknown>)[f] as string).some(pred),
 		);
 	const dropFrom = (node: T, pred: (s: string) => boolean) => {
-		for (const f of ["thinking", "conclusion"] as const) {
+		for (const f of ["title", "question", "thinking", "conclusion"] as const) {
 			const v = node[f];
 			if (typeof v !== "string" || !v) continue;
 			const segs = pairSegmentsP(v);
@@ -1341,6 +1346,12 @@ export function sanitizeGraphNodePairs<
 		} else if (has(prev, segOm) && has(next, segImp)) {
 			dropFrom(prev, segOm);
 			dropFrom(next, segImp);
+		}
+	}
+	if (copies.some((n) => has(n, segImp)) && copies.some((n) => has(n, segOm))) {
+		for (const n of copies) {
+			dropFrom(n, segImp);
+			dropFrom(n, segOm);
 		}
 	}
 	return copies;

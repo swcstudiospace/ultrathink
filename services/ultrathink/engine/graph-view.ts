@@ -8,6 +8,7 @@
  */
 import type { SessionRecord } from "../../../src/claude/state.ts";
 import {
+	hasSplitPairTexts,
 	isFallbackGraph,
 	sanitizeInstalledGraph,
 	sanitizeInstalledText,
@@ -295,7 +296,16 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 
 	const view: GraphView = {
 		version: 1,
-		goal: bound(flat(graph.goal), GOAL_MAX, ctx),
+		goal: bound(
+			hasSplitPairTexts([
+				flat(graph.goal),
+				...cleanRead.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
+			])
+				? ""
+				: flat(graph.goal),
+			GOAL_MAX,
+			ctx,
+		),
 		nodes,
 		waves: waves.map((wave) => ({ wave: wave.wave, parallel: wave.parallel, ids: [...wave.ids] })),
 		counts: {
@@ -366,9 +376,13 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				return undefined;
 			// F-27: zero branch stamps in a persisted record are never measured spend (genuine attempts stamp >=1; skips carry no stamp) -- self-consistent zero stamps + matching forged line must not present as zero-spend.
 			if (item.branchAttempts === 0) return undefined;
+			if (item.selectionAttempts === 0) return undefined;
 			branches += item.branchAttempts!;
 			selections += item.selectionAttempts!;
 		}
+		// F-28: stamp sums below the kind-default floor (5/node, mirroring
+		// view.ts's trim-aware derived floor) are laundered low spend.
+		if (branches < read.length * 5) return undefined;
 		// F-28: a recorded line mismatching the stamp sums is unauthenticated,
 		// exactly as host/view measuredPromptAccounting treats it: fall back
 		// to the unstamped derivation below instead of showing stamp sums.

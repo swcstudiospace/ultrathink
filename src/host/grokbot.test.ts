@@ -671,14 +671,19 @@ describe("grok-bot validators", () => {
 		expect(
 			validateBranchSelection("<selection><selected>6</selected></selection>", outsideOnly).ok,
 		).toBe(false);
-		// F-30: an unstamped request uses the legacy contract -- the candidate
-		// count (3) bounds contiguously 1..3, not the gapped parsed indices.
+		// F-30: parsed presented indices govern -- reply 7 is presented, 1/3 are not.
 		const gapped = {
 			user: `<candidates>${[2, 5, 7].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
 		};
 		expect(
 			validateBranchSelection(
 				"<selection><selected>7</selected><reason>ok</reason></selection>",
+				gapped,
+			).ok,
+		).toBe(true);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>1</selected><reason>ok</reason></selection>",
 				gapped,
 			).ok,
 		).toBe(false);
@@ -696,19 +701,19 @@ describe("grok-bot validators", () => {
 				"<selection><selected>7</selected><reason>ok</reason></selection>",
 				gappedCountOnly,
 			).ok,
-		).toBe(false);
+		).toBe(true);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>3</selected><reason>ok</reason></selection>",
 				gappedCountOnly,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>1</selected><reason>ok</reason></selection>",
 				gappedCountOnly,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		// F-30: a count stamp mismatching the parsed indices still bounds
 		// 1..count rather than failing closed to empty.
 		const gappedMismatched = { ...gapped, candidateCount: 5 };

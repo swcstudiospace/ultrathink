@@ -13,7 +13,12 @@ import {
 	OPAQUE_MODEL,
 	OPAQUE_PROVIDER,
 } from "../claude/output.ts";
-import { dependencyLevels, sanitizeInstalledGraph, sanitizeInstalledText } from "../think/graph.ts";
+import {
+	dependencyLevels,
+	hasSplitPairTexts,
+	sanitizeInstalledGraph,
+	sanitizeInstalledText,
+} from "../think/graph.ts";
 import { sanitizeNodePair, selectorCandidateText } from "../think/pipeline.ts";
 import { promptAccounting } from "../think/double-uplift.ts";
 import { allocateBranches } from "../think/shape.ts";
@@ -433,11 +438,17 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 			return undefined;
 		// F-27: a zero branch stamp in a persisted record is never measured spend (a genuine attempt stamps >=1 before the call; graph-failure skips carry no stamp) -- self-consistent zero stamps + a matching forged line must not present as a (derived) zero-spend line. Fall back to the derived line.
 		if (raw.branchAttempts === 0) return undefined;
+		// F-28: a forged fully-stamped 1-branch/0-selection record must not
+		// present as measured spend below the derived floor.
+		if (raw.selectionAttempts === 0) return undefined;
 		stamped = true;
 		branches += raw.branchAttempts;
 		selections += raw.selectionAttempts;
 	}
 	if (!stamped) return undefined;
+	// F-28: stamp sums below the trim-aware derived floor are laundered low spend.
+	const floorM = ACCOUNTING_RE.exec(derivedPromptAccounting(record));
+	if (floorM && branches < Number(floorM[2])) return undefined;
 	const line = `1 graph + ${rawNodes.length} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	const recorded = record.promptAccounting;
 	if (typeof recorded === "string") {
@@ -509,7 +520,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					thinking: sanitizedThinking,
 					conclusion: sanitizedConclusion,
 					question: sanitizeInstalledText(
-						selectorCandidateText(typeof node.question === "string" ? node.question : ""),
+						selectorCandidateText(typeof cleanNode.question === "string" ? cleanNode.question : ""),
 					),
 				}).map((title, i) => ({
 					step: i + 1,
@@ -522,7 +533,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			id: node.id,
 			// F-29: persisted titles carry the same steering risk as conclusions: sanitise through the selector+installed pair, never verbatim.
 			title: sanitizeInstalledText(
-				selectorCandidateText(typeof node.title === "string" ? node.title : ""),
+				selectorCandidateText(typeof cleanNode.title === "string" ? cleanNode.title : ""),
 			),
 			kind: node.kind,
 			wave: waveOf.get(node.id) ?? 0,
@@ -553,9 +564,14 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			return {
 				id: c.id,
 				// F-26: forged non-string question must fail closed like title/thinking/conclusion, never reach text.split.
-				question: sanitizeInstalledText(
-					selectorCandidateText(typeof c.question === "string" ? c.question : ""),
-				),
+				question: hasSplitPairTexts([
+					typeof c.question === "string" ? c.question : "",
+					...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
+				])
+					? ""
+					: sanitizeInstalledText(
+							selectorCandidateText(typeof c.question === "string" ? c.question : ""),
+						),
 				blocking: c.blocking,
 				...(answer ? { answer } : {}),
 				...(sanitizedRecommended ? { recommended: sanitizedRecommended } : {}),
@@ -580,7 +596,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				: {}),
 		...(record.skill ? { skill: record.skill.name } : {}),
 		...(plan?.graphId ? { graphId: plan.graphId } : {}),
-		...(typeof graph?.goal === "string" && sanitizeInstalledText(selectorCandidateText(graph.goal))
+		...(typeof graph?.goal === "string" &&
+		!hasSplitPairTexts([
+			graph.goal,
+			...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
+		]) &&
+		sanitizeInstalledText(selectorCandidateText(graph.goal))
 			? { goal: sanitizeInstalledText(selectorCandidateText(graph.goal)) }
 			: {}),
 		// F-26: restore the persisted-view contract: a persisted record's
@@ -593,7 +614,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(typeof record.result?.xml === "string" &&
 		record.result.xml !== "" &&
 		!branchExceeded &&
-		!accountingLaundered
+		!accountingLaundered &&
+		!hasSplitPairTexts([
+			record.result.xml.replace(/<[^>]*>/g, " "),
+			...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
+		])
 			? { fullPromptXml: sanitizeInstalledText(selectorCandidateText(record.result.xml)) }
 			: {}),
 		elapsedMs,

@@ -565,12 +565,16 @@ export function validateBranchSelection(
 					? Number.isInteger(request.candidateCount) &&
 						request.candidateCount >= 0 &&
 						request.candidateCount <= MAX_BRANCHES
-						? // F-30: restore the legacy count contract -- a count stamp
-							// alone bounds contiguously 1..count (TOT_BRANCHES-style),
-							// parsed-length mismatch or not, so legacy/unstamped-shaped
-							// payloads validate-or-reprompt consistently instead of
-							// always failing closed and degrading the node.
-							Array.from({ length: request.candidateCount }, (_, i) => i + 1)
+						? // F-30: parsed presented indices govern when their count corroborates
+							// the count stamp (gapped survivors 2,5,7: reply 1 was never
+							// presented and must reprompt here, not degrade downstream);
+							// otherwise (index-less/mismatched/injected) fall back 1..count.
+							(() => {
+								const parsed = presentedCandidateIndices(request.user ?? "");
+								return parsed.length === request.candidateCount && parsed.length > 0
+									? parsed
+									: Array.from({ length: request.candidateCount }, (_, i) => i + 1);
+							})()
 						: []
 					: (() => {
 							// F-30: legacy unstamped payloads (no stamps at all) count
@@ -579,6 +583,10 @@ export function validateBranchSelection(
 							// contiguously 1..count, rather than adopting gapped parsed
 							// indices or failing closed on index-less payloads.
 							const user = request.user ?? "";
+							// F-30: structured parsed indices govern when present (gapped
+							// survivors); count fallback only for index-less payloads.
+							const parsed = presentedCandidateIndices(user);
+							if (parsed.length > 0) return parsed;
 							const open = user.indexOf("<candidates>");
 							const close = open === -1 ? -1 : user.indexOf("</candidates>", open);
 							if (open === -1 || close === -1) return [];
