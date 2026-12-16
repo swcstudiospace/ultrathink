@@ -413,7 +413,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// (labelled (derived): stamps+line from one persisted record are not
 	// authentication). Partial/invalid stamps fall back to the unstamped
 	// derivation below, so the two views never disagree on a stamped record.
-	const stampedLine = ((): string | undefined => {
+	let stampedLine = ((): string | undefined => {
 		let branches = 0;
 		let selections = 0;
 		let missingBranch = 0;
@@ -518,6 +518,11 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	const derivedLine = promptAccounting(unstamped);
 	const derivedMatch = /^\d+ graph \+ \d+ node trees \((\d+) branches/.exec(derivedLine);
 	if (derivedMatch && Number(derivedMatch[1]) > 48) view.branchBudgetExceeded = true;
+	// F-30: below-floor stamp sums are laundered (mirroring measuredPromptAccounting in host/view.ts) even when no recorded line corroborates them.
+	if (stampedLine !== undefined && derivedMatch) {
+		const sm = /^\d+ graph \+ \d+ node trees \((\d+) branches/.exec(stampedLine);
+		if (sm && Number(sm[1]) < Number(derivedMatch[1])) stampedLine = undefined;
+	}
 	const stampedMatch =
 		stampedLine !== undefined
 			? /^\d+ graph \+ \d+ node trees \((\d+) branches/.exec(stampedLine)

@@ -516,7 +516,8 @@ const decodeXmlEntities = (s: string): string =>
 		.replace(/&amp;/g, "&");
 function xmlDecodedText(xml: string): string {
 	const parts: string[] = [];
-	const token = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--([\s\S]*?)-->|<[^>]*>/g;
+	// F-35: a '>' inside a quoted attribute value does not end the tag.
+	const token = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--([\s\S]*?)-->|<(?:[^>"']|"[^"]*"|'[^']*')*>/g;
 	let last = 0;
 	let m: RegExpExecArray | null;
 	while ((m = token.exec(xml)) !== null) {
@@ -736,7 +737,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// pair pattern yet rejoin the kept node's half downstream.
 	const xmlNodeIds =
 		typeof record.result?.xml === "string"
-			? [...record.result.xml.matchAll(/<NODE\b[^>]*>/g)].map((m) => {
+			? [...record.result.xml.matchAll(/<NODE\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map((m) => {
 					// Tokenise attributes (quoted values consumed whole) so only a real
 					// `id` attribute counts -- never data-id nor id= inside a quoted value.
 					let id = "";
@@ -766,7 +767,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		if (typeof record.result?.xml !== "string") return false;
 		const xml = record.result.xml;
 		const sections = [
-			...xml.matchAll(/<NODE\b[^>]*>([\s\S]*?)<\/NODE\s*>/g),
+			...xml.matchAll(/<NODE\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/NODE\s*>/g),
 		];
 		if (sections.length !== xmlNodeIds.length) return true;
 		const decode = (s: string): string =>
@@ -803,15 +804,24 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					renderedField(cleanNode.question),
 					renderedField(cleanNode.thinking),
 					renderedField(cleanNode.conclusion),
-					(Array.isArray(node.dependsOn) ? node.dependsOn : [])
-						.map((d) => renderedField(typeof d === "string" ? d : ""))
-						.filter(Boolean)
-						.join(" "),
+					// F-26: dependsOn is NOT oracle text (views render only sanitised/derived edges).
 					renderedField(isNodeKind(node.kind) ? node.kind : "critique"),
 				].join(" "),
 			);
 			// F-26: judge the NODE opening tag too (title/other attributes decoded via norm), not only the body.
-			const text = norm(`${m[0].slice(0, Math.max(0, m[0].indexOf(">") + 1))} ${m[1] ?? ""}`);
+			// F-35: opening tag ends at the first '>' outside quotes, not the first '>' overall.
+			const tagEnd = ((): number => {
+				let quote = "";
+				for (let i = 0; i < m[0].length; i++) {
+					const ch = m[0][i]!;
+					if (quote) {
+						if (ch === quote) quote = "";
+					} else if (ch === '"' || ch === "'") quote = ch;
+					else if (ch === ">") return i + 1;
+				}
+				return m[0].length;
+			})();
+			const text = norm(`${m[0].slice(0, tagEnd)} ${m[1] ?? ""}`);
 			if (text === "") return false;
 			return text
 				.split(/(?<=[.!?])\s+/)

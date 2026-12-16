@@ -116,8 +116,8 @@ export function promptAccounting(
 		const seenIds = new Set<string>();
 		const safeNodes = filtered.filter((n) => {
 			if (typeof n.id !== "string" || n.id.trim() === "") return false;
-			if (seenIds.has(n.id)) return false;
-			seenIds.add(n.id);
+			if (seenIds.has(n.id.trim())) return false;
+			seenIds.add(n.id.trim());
 			return true;
 		});
 		const branches = safeNodes.reduce(
@@ -136,21 +136,22 @@ export function promptAccounting(
 					// F-32: a degraded node with a present fill but no measured
 					// branchAttempts attempted only its actual branches, not its
 					// clamped allocation.
-					(n.degraded
-						? ((Array.isArray(n.branches) && n.branches.length > 0
-								? n.branches.length
-								: undefined) ??
+					// F-33: degraded with present fill attempted its allocation (survivor branches.length undercounts failed branches; terminal 0 understates totEvidence-only records).
+					(n.degraded && hasPresentFill(n)
+						? (clampedAllocated(n.allocatedBranches) ??
+							clampedAllocated(n.totEvidence?.allocatedBranches) ??
 							(Array.isArray(n.totEvidence?.branches) && n.totEvidence.branches.length > 0
 								? n.totEvidence.branches.length
 								: undefined) ??
-							// F-29: terminal 0 for a degraded node with a present
-							// fill but no branch array -- remembered here so the
-							// clamped-allocation fallback below cannot resurrect it.
-							0)
+							(Array.isArray(n.branches) && n.branches.length > 0 ? n.branches.length : undefined) ??
+							defaultBranchesForKind(n.kind))
 						: undefined) ??
 					clampedAllocated(n.allocatedBranches) ??
 					clampedAllocated(n.totEvidence?.allocatedBranches) ??
-					// F-29: an empty branches array (legacy pre-shape init []) is absent, not a measured 0 -- fall through to the kind default as the selections derivation does.
+					// F-33: failed branches recorded only in totEvidence count before survivor-only node.branches.
+					(Array.isArray(n.totEvidence?.branches) && n.totEvidence.branches.length > 0
+						? n.totEvidence.branches.length
+						: undefined) ??
 					(Array.isArray(n.branches) && n.branches.length > 0 ? n.branches.length : undefined) ??
 					defaultBranchesForKind(n.kind)),
 			0,

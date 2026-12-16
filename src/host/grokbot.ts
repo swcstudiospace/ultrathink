@@ -543,14 +543,9 @@ function presentedCandidateIndices(user: string): number[] {
 		new Set(indices).size === indices.length
 	)
 		return indices;
-	// Indexed payloads present their own indices (deduped): only-9 presents [9]
-	// and duplicates [1,1] present [1], matching parseSelectionReply membership
-	// over presented indices. Only genuinely index-less payloads fall back to
-	// the contiguous 1..openings bound.
-	const valid = [...new Set(indices)].filter(
-		(k) => Number.isInteger(k) && k >= 1 && k <= MAX_BRANCHES,
-	);
-	if (valid.length > 0) return valid;
+	// F-29: any duplicate or out-of-range index fails closed (empty set) --
+	// sanitising [2,2,5] into [2,5] would validate a selection the strict
+	// allocated-index parse rejects. Never dedupe/filter into validity.
 	// F-32: indexed-but-all-invalid (e.g. only index 9 over MAX_BRANCHES) fails
 	// closed with no presented candidates -- never invent a contiguous 1..n
 	// candidate that was never presented.

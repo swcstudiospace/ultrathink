@@ -292,6 +292,7 @@ function computeShapeFlags(
 	graph: ThoughtGraph,
 	prescribed?: number,
 	actualBranchCalls?: number,
+	actualSelectionCalls?: number,
 ): ShapeFlag[] {
 	const flags: ShapeFlag[] = [];
 	const rawNodes: readonly unknown[] = Array.isArray(graph?.nodes) ? graph.nodes : [];
@@ -375,11 +376,16 @@ function computeShapeFlags(
 	// or measured spend (retries/repair included, reported as
 	// branchBudget.used) over it -- so record-only consumers attesting budget
 	// compliance from flags cannot miss an amplified actual spend.
-	if (used > BRANCH_BUDGET || (actualBranchCalls !== undefined && actualBranchCalls > BRANCH_BUDGET))
+	// F-27: a selection-pool breach flags too (per-pool, never summed into branch used).
+	if (
+		used > BRANCH_BUDGET ||
+		(actualBranchCalls !== undefined && actualBranchCalls > BRANCH_BUDGET) ||
+		(actualSelectionCalls !== undefined && actualSelectionCalls > BRANCH_BUDGET)
+	)
 		flags.push({
 			code: "branch_budget_exceeded",
 			budget: BRANCH_BUDGET,
-			actual: Math.max(used, actualBranchCalls ?? used),
+			actual: Math.max(used, actualBranchCalls ?? used, actualSelectionCalls ?? used),
 			allocated: used,
 		});
 	const levels = dependencyLevels(nodes).length;
@@ -399,6 +405,7 @@ export function buildShapeBlock(
 	graph: ThoughtGraph,
 	prescribed?: number,
 	actualBranchCalls?: number,
+	actualSelectionCalls?: number,
 ): ShapeBlock {
 	const rawNodes: readonly unknown[] = Array.isArray(graph?.nodes) ? graph.nodes : [];
 	const safeNodes = rawNodes.filter(isUsableNode);
@@ -411,7 +418,7 @@ export function buildShapeBlock(
 		branchBudget: { ceiling: BRANCH_BUDGET, used },
 		topLevelCalls: null,
 		dependencyLevels: dependencyLevels(safeNodes).length,
-		flags: computeShapeFlags(graph, prescribed, actualBranchCalls),
+		flags: computeShapeFlags(graph, prescribed, actualBranchCalls, actualSelectionCalls),
 	};
 }
 

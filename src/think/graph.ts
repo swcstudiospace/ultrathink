@@ -240,10 +240,20 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 	// Iterative Kahn: a deep acyclic forged chain must not overflow the stack.
 	const byId = new Map<string, ThoughtNode>();
 	// F-27: first occurrence wins so the node emitted below is the one levelled.
-	for (const n of nodes) if (typeof n?.id === "string" && !byId.has(n.id)) byId.set(n.id, n);
+	// F-31: trim ids/deps so padded forged ids (' n1 ') level against the same identity callers/views trim to.
+	for (const n of nodes)
+		if (typeof n?.id === "string" && n.id.trim() !== "" && !byId.has(n.id.trim())) byId.set(n.id.trim(), n);
 	const depsOf = (node: ThoughtNode): string[] => {
 		const raw = Array.isArray(node.dependsOn) ? node.dependsOn : [];
-		return [...new Set(raw.slice(0, 2048).filter((d) => typeof d === "string" && d !== node.id && byId.has(d)))];
+		const own = typeof node.id === "string" ? node.id.trim() : "";
+		return [
+			...new Set(
+				raw
+					.slice(0, 2048)
+					.filter((d) => typeof d === "string" && d.trim() !== "" && d.trim() !== own && byId.has(d.trim()))
+					.map((d) => (d as string).trim()),
+			),
+		];
 	};
 	const indegree = new Map<string, number>();
 	const children = new Map<string, string[]>();
@@ -251,10 +261,10 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 		indegree.set(id, 0);
 		children.set(id, []);
 	}
-	for (const node of byId.values()) {
+	for (const [key, node] of byId.entries()) {
 		const deps = depsOf(node);
-		indegree.set(node.id, deps.length);
-		for (const d of deps) children.get(d)?.push(node.id);
+		indegree.set(key, deps.length);
+		for (const d of deps) children.get(d)?.push(key);
 	}
 	const depth = new Map<string, number>([...byId.keys()].map((id) => [id, 0] as const));
 	const queue = [...byId.values()].filter((n) => indegree.get(n.id) === 0).map((n) => n.id);
@@ -396,10 +406,11 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 	// counts, matching promptAccounting's first-wins dedupe by id.
 	const emitted = new Set<string>();
 	for (const node of nodes) {
-		if (!node || typeof node !== "object" || typeof node.id !== "string") continue;
-		if (emitted.has(node.id) || !depth.has(node.id)) continue;
-		emitted.add(node.id);
-		const d = depth.get(node.id) ?? 0;
+		if (!node || typeof node !== "object" || typeof node.id !== "string" || node.id.trim() === "") continue;
+		const key = node.id.trim();
+		if (emitted.has(key) || !depth.has(key)) continue;
+		emitted.add(key);
+		const d = depth.get(key) ?? 0;
 		(levels[d] ??= []).push(node);
 	}
 	return levels.filter((group) => group.length > 0);
@@ -1327,7 +1338,12 @@ function pairSegments(text: string): string[] {
 	// F-29: forged persisted records may carry non-string fields; fail closed to no segments instead of throwing on .split.
 	if (typeof text !== "string") return [];
 	// F-29: cap scanned text so a huge forged field/xml fails closed in bounded work.
-	return text.slice(0, 262144).split(/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+/);
+	// F-32: keep demonstrative continuations joined, mirroring sanitizeInstalledText/selectorCandidateText, so pair judging sees the same segments the sanitisers judge.
+	return text
+		.slice(0, 262144)
+		.split(
+			/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
+		);
 }
 /** F-26: drop PAIR_IMP_ING/PAIR_OMIT segments from one text (e.g. graph.goal, which the node sweeps never see); verbatim when no segment matches. */
 export function dropSplitPairSegments(text: string): string {

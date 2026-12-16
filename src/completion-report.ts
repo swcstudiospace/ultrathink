@@ -24,22 +24,25 @@ const REPORT_KEY = Symbol.for("ultrathink.completionReport");
 
 /** F-23: success-side attempt channel. A completer that retried internally before succeeding reports its billed attempts here (per-call AsyncLocalStorage context installed by the pipeline); `successAttemptCount` reads it back, falling back to a report attached to a boxed-string result, else 1. */
 import { AsyncLocalStorage } from "node:async_hooks";
-const successAttemptsStore = new AsyncLocalStorage<{ attempts?: number }>();
+const successAttemptsStore = new AsyncLocalStorage<{ attempts?: number; settled?: boolean }>();
 /** F-24: a tracked completion carries the attempts its completer reported, snapshotted inside the ALS run (registered there, so it sees the store) onto the promise itself -- continuations the caller registers after `await` run outside the store and cannot read it back themselves. */
 export interface AttemptTrackedPromise<T> extends Promise<T> {
 	reportedAttempts?: number;
 }
 const ATTEMPT_STORE_KEY = Symbol.for("ultrathink.attemptStore");
 export function runWithAttemptReporting<T>(fn: () => Promise<T>): AttemptTrackedPromise<T> {
-	const store: { attempts?: number } = {};
+	const store: { attempts?: number; settled?: boolean } = {};
 	let tracked: AttemptTrackedPromise<T>;
 	tracked = successAttemptsStore.run(store, () =>
 		fn().then(
 			(value) => {
+				// F-28: freeze at settlement; late reports after settlement never mutate the tracked promise.
+				store.settled = true;
 				if (store.attempts !== undefined) tracked.reportedAttempts = store.attempts;
 				return value;
 			},
 			(error: unknown) => {
+				store.settled = true;
 				// F-28: snapshot attempts on the tracked promise only. Attaching a bare
 				// {attempts} report here would make classifyFill treat an unclassified
 				// (e.g. transient) rejection as completer-classified and non-retryable.
@@ -64,16 +67,9 @@ export function reportedAttemptsOf(promise: unknown): number | undefined {
 	const value = (promise as { reportedAttempts?: unknown }).reportedAttempts;
 	const snapshot =
 		typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : undefined;
-	// F-31: re-read the live ALS store even when a settlement snapshot exists, so a late report after settlement is not under-counted; take the maximum of both channels.
-	const store = (promise as Record<symbol, unknown>)[ATTEMPT_STORE_KEY] as
-		| { attempts?: unknown }
-		| undefined;
-	const attempts = store?.attempts;
-	const live =
-		typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1
-			? attempts
-			: undefined;
-	return snapshot === undefined ? live : live === undefined ? snapshot : Math.max(snapshot, live);
+	// F-28: settlement snapshot only (no live-store re-read, so late cumulative reports cannot permanently inflate a settled tracked promise); sanity-capped at the 48 ceiling.
+	void ATTEMPT_STORE_KEY;
+	return snapshot === undefined ? undefined : Math.min(48, snapshot);
 }
 export function reportedSuccessAttempts(): number | undefined {
 	return successAttemptsStore.getStore()?.attempts;
@@ -86,8 +82,9 @@ export function reportSuccessAttempts(attempts: number): void {
 	// CompletionReport.attempts), not a per-attempt delta: a completer
 	// reporting cumulative totals (1, 2, 3) must settle at 3, not sum to 6.
 	// Repeated reports keep the largest total, never clobbered by a smaller.
-	if (store !== undefined && Number.isInteger(attempts) && attempts >= 1)
-		store.attempts = Math.max(store.attempts ?? 0, attempts);
+	// F-28: ignore post-settlement reports and cap a single logical call at the ceiling, so a forged MAX_VALUE report cannot corrupt accounting.
+	if (store !== undefined && !store.settled && Number.isInteger(attempts) && attempts >= 1)
+		store.attempts = Math.min(48, Math.max(store.attempts ?? 0, attempts));
 }
 
 /**

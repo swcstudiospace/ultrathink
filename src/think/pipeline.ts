@@ -227,8 +227,9 @@ interface FillContext {
 	/** Ids of nodes whose fill is currently failed. */
 	failed: Set<string>;
 	selectionCalls: number;
-	/** F-28: completer-reported attempts settled over the 48 ceiling (per pool, max); node stamps and ctx counters carry the full uncapped spend, and shape `used`/the exceeded flag derive from it. */
-	budgetOverflow?: number;
+	/** F-27: overflow recorded per pool, never mixed into one shared value. */
+	branchBudgetOverflow?: number;
+	selectionBudgetOverflow?: number;
 	branchCalls: number;
 	/** F-26: branch calls launched but not yet stamped (in-flight only). The launch gate bounds in-flight reservations, never settled spend, so measured/reported excess cannot starve later nodes, retries, or repair. */
 	branchLaunched: number;
@@ -1353,7 +1354,10 @@ function pairNormP(s: string): string {
 		.trim();
 }
 function pairSegmentsP(text: string): string[] {
-	return text.split(/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+/);
+	// F-32: mirror the sanitisers' demonstrative-continuation protection.
+	return text.split(
+		/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
+	);
 }
 export function selectorCandidatePair(thinking: string, conclusion: string): [string, string] {
 	const tSegs = pairSegmentsP(thinking),
@@ -1648,7 +1652,7 @@ async function rawCompletion(
 /** F-26 (round 2): provider attempts a completer reports for one logical call (its internal retries/failover), folded into measured spend uncapped; unreported calls count once. */
 function providerAttemptCount(error: unknown): number {
 	const attempts = readReport(rootCause(error))?.attempts;
-	return typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1 ? attempts : 1;
+	return typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1 ? Math.min(48, attempts) : 1;
 }
 /** F-23: success-side billed attempts: completer-reported (ALS channel or a report on a boxed-string result), uncapped; unreported successes count once. */
 function successAttemptCount(raw: string, tracked?: unknown): number {
@@ -1662,7 +1666,7 @@ function successAttemptCount(raw: string, tracked?: unknown): number {
 	// boxed-string result.
 	const candidates = [reportedAttemptsOf(tracked), reportedSuccessAttempts(), readReport(raw)?.attempts]
 		.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1);
-	return candidates.length > 0 ? Math.max(...candidates) : 1;
+	return candidates.length > 0 ? Math.min(48, Math.max(...candidates)) : 1;
 }
 
 async function attemptBranch(
@@ -1732,10 +1736,13 @@ async function attemptBranch(
 		),
 	);
 	// F-25: a branch abandoned by the abort race that later settles billed is stamped exactly once via the late handler.
+	// F-34: a race/abort-abandoned call settling late must not stamp the partial graph (no stamp on abort).
 	void completion.then(
-		(value) => stamp(successAttemptCount(value, completion), true),
+		(value) => {
+			if (!raceState?.lost && !opts.signal?.aborted) stamp(successAttemptCount(value, completion), true);
+		},
 		(error: unknown) => {
-			if (!stamped && raceState?.lost && !isAbortError(rootCause(error)))
+			if (!stamped && !raceState?.lost && !opts.signal?.aborted && !isAbortError(rootCause(error)))
 				stamp(providerAttemptCount(error), true);
 		},
 	);
@@ -1814,10 +1821,13 @@ async function attemptSelection(
 		),
 	);
 	// F-25: a selector call abandoned by the abort watcher that later settles billed is stamped exactly once via the late handler.
+	// F-34: late success after race loss/abort must not stamp.
 	void completion.then(
-		(value) => stamp(successAttemptCount(value, completion), true),
+		(value) => {
+			if (!raceLost && !opts.signal?.aborted) stamp(successAttemptCount(value, completion), true);
+		},
 		(error: unknown) => {
-			if (!stamped && raceLost && !isAbortError(rootCause(error)))
+			if (!stamped && raceLost && !opts.signal?.aborted && !isAbortError(rootCause(error)))
 				stamp(providerAttemptCount(error), true);
 		},
 	);
@@ -2280,7 +2290,8 @@ function chargeCalls(
 	// silently under-reported real billed spend (10 internal attempts per
 	// call settling to at most 48 total) and kept the exceeded flag from
 	// ever firing on actual spend over the ceiling.
-	const rawCharged = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+	// F-28: sanity-cap a single logical call's reported attempts at the ceiling, so a forged Integer.MAX_VALUE report cannot corrupt stamps/totals astronomically.
+	const rawCharged = Number.isFinite(count) ? Math.min(BRANCH_BUDGET, Math.max(0, Math.floor(count))) : 0;
 	// F-26: charge the completer-reported attempt count in full, uncapped.
 	// providerAttemptCount/successAttemptCount report billed internal
 	// attempts (retries included); collapsing them to 1 per logical call
@@ -2308,7 +2319,10 @@ function chargeCalls(
 		(kind === "branch" ? ctx.reportedBranchAttempts : ctx.reportedSelectionAttempts) -
 			BRANCH_BUDGET,
 	);
-	if (overflow > 0) ctx.budgetOverflow = Math.max(ctx.budgetOverflow ?? 0, overflow);
+	if (overflow > 0) {
+		if (kind === "branch") ctx.branchBudgetOverflow = Math.max(ctx.branchBudgetOverflow ?? 0, overflow);
+		else ctx.selectionBudgetOverflow = Math.max(ctx.selectionBudgetOverflow ?? 0, overflow);
+	}
 	return charged;
 }
 
@@ -2892,7 +2906,7 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	const causes = Object.fromEntries(
 		fills.map((id) => [id, ctx.causes.get(id) ?? "unknown failure"]),
 	);
-	graph.shape = buildShapeBlock(graph, opts.prescribedNodeCount, ctx.branchCalls);
+	graph.shape = buildShapeBlock(graph, opts.prescribedNodeCount, ctx.branchCalls, ctx.selectionCalls);
 	// F-27: honestly-reported completer-internal attempts over the ceiling
 	// still flag exceeded (actual = reported), even though shape `used`
 	// attests only verifiable pipeline launches. Under-reported internal
