@@ -1372,7 +1372,7 @@ export function sanitizeGraphNodePairs<
 		) || nestedTexts(node).some((t) => pairSegmentsP(t).some(pred));
 	const dropFrom = (node: T, pred: (s: string) => boolean) => {
 		for (const f of ["title", "question", "thinking", "conclusion"] as const) {
-			const v = node[f];
+			const v = (node as Record<string, unknown>)[f];
 			if (typeof v !== "string" || !v) continue;
 			const segs = pairSegmentsP(v);
 			if (segs.some(pred))
