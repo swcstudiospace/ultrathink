@@ -2653,6 +2653,69 @@ export function targetsPluginSource(
 							text: decodeEscapes(m[1] ?? m[2] ?? m[3] ?? ""),
 						});
 				}
+				// Deterministic linear scan for the chain-gap language (the source text between two fragments). A single regular expression for it backtracks exponentially on bracket-heavy gaps (CodeQL js/redos: the bracket-span alternative overlaps the single-bracket character class), and gap text is attacker-controlled payload content, so tokenise left to right instead: whitespace and `+` `,` `(` `)` `]` singles, `[...]` spans, a str/bytes/bytearray/chr callee opener, and `.name(...)` calls (`.decode`/`.toString` allow one nested paren level, the rest none).
+				const isChainGap = (gap: string): boolean => {
+					let i = 0;
+					const skipWs = (): void => {
+						while (i < gap.length && /\s/.test(gap[i] ?? "")) i++;
+					};
+					while (i < gap.length) {
+						const c = gap[i] ?? "";
+						if (/\s/.test(c) || c === "+" || c === "," || c === "(" || c === ")" || c === "]") {
+							i++;
+							continue;
+						}
+						if (c === "[") {
+							const close = gap.indexOf("]", i + 1);
+							i = close >= 0 ? close + 1 : i + 1;
+							continue;
+						}
+						if (c === ".") {
+							i++;
+							skipWs();
+							const id = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(gap.slice(i))?.[0] ?? "";
+							if (id.length === 0) return false;
+							i += id.length;
+							skipWs();
+							if ((gap[i] ?? "") !== "(") return false;
+							i++;
+							if (id === "decode" || id === "toString") {
+								let closed = false;
+								while (i < gap.length) {
+									const ch = gap[i] ?? "";
+									if (ch === ")") {
+										i++;
+										closed = true;
+										break;
+									}
+									if (ch === "(") {
+										const close = gap.indexOf(")", i + 1);
+										if (close < 0 || gap.slice(i + 1, close).includes("(")) return false;
+										i = close + 1;
+										continue;
+									}
+									i++;
+								}
+								if (!closed) return false;
+							} else {
+								const close = gap.indexOf(")", i);
+								if (close < 0 || gap.slice(i, close).includes("(")) return false;
+								i = close + 1;
+							}
+							continue;
+						}
+						const kw = /^(?:str|bytes|bytearray|chr)/.exec(gap.slice(i))?.[0] ?? "";
+						if (kw.length > 0) {
+							i += kw.length;
+							skipWs();
+							if ((gap[i] ?? "") !== "(") return false;
+							i++;
+							continue;
+						}
+						return false;
+					}
+					return true;
+				};
 				let chain: string[] = [];
 				let prevEnd = -1;
 				const flushChain = (): void => {
@@ -2666,9 +2729,7 @@ export function targetsPluginSource(
 					if (
 						chain.length > 0 &&
 						prevEnd >= 0 &&
-						/^(?:[\s+,()\[\]]|\[[^\]]*\]|(?:str|bytes|bytearray|chr)\s*\(|\.\s*(?:decode|toString)\s*\((?:[^()]|\([^()]*\))*\)|\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\([^()]*\))*$/.test(
-							value.slice(prevEnd, f.at),
-						)
+						isChainGap(value.slice(prevEnd, f.at))
 					)
 						chain.push(f.text);
 					else {
