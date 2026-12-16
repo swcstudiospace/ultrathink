@@ -312,6 +312,15 @@ export function isCredentialEnvName(name: string): boolean {
 	if (!n) return true;
 	return /(^|[_-])(token|tokens|secret|secrets|password|passwd|credentials?|oauth|auth[_-]?token|access[_-]?key|private[_-]?key|api[_-]?key|session[_-]?key|client[_-]?secret)([_-]|$)/i.test(n)
 		|| /(token|secret|passwd|password|credential|oauth)/i.test(n)
+		// F-45: fail-closed segment/substring coverage for novel credential
+		// names a denylist of exact suffixes missed (SERVICE_ACCOUNT_KEY_FILE
+		// has KEY as a mid-name segment, DB_CONN/APP_CONN_STR carry CONN,
+		// DBPASS/PGPASS/PASSWD_FILE carry PASS without a delimiter).
+		|| /(^|[_-])key([_-]|$)/i.test(n)
+		|| /(connstr|connection[_-]?str|conn[_-]?str)/i.test(n)
+		|| /(^|[_-])conn([_-]|$)/i.test(n)
+		|| /(^|[_-])(dsn|bearer|cookie|session|auth|private)([_-]|$)/i.test(n)
+		|| /pass/i.test(n)
 		|| /_key$/i.test(n) && !/^(MONKEY|TURKEY|KEYSTONE)$/i.test(n)
 		// F-50: URL-shaped/connection credential names and auth headers
 		// carry secrets without any token/secret/password substring.

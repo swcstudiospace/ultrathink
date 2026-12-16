@@ -589,10 +589,14 @@ function trexQuarantineMac(secret: Buffer, cwdHash: string, at: string): string 
 export function writeTrexQuarantineMarker(cwd: string): void {
 	try {
 		// F-48: no secret (unsafe state dir) must still write bare anchors.
-		const secret = trexQuarantineSecret(true);
+		// F-51: one secret for every anchor even when the primary state
+		// dir is unusable (foreign uid/chmod failure): fall back to a
+		// single generated buffer persisted via the per-cwd + mirror
+		// secret anchors below, never mac="" with unrelated per-cwd bytes.
+		const secret = trexQuarantineSecret(true) ?? randomBytes(32);
 		const abs = trexQuarantineMarkerPath(cwd);
 		try {
-			if (!lstatSync(abs).isFile()) rmSync(abs, { force: true });
+			if (!lstatSync(abs).isFile()) rmSync(abs, { force: true, recursive: true });
 		} catch {
 			/* absent */
 		}
@@ -609,7 +613,7 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 			// a quarantine was issued for this cwd (MarkerExists fail-closed).
 			const csp = join(trexQuarantineBaseDir(), `.host-secret-${cwdHash}`);
 			mkdirSync(dirname(csp), { recursive: true, mode: 0o700 });
-			writeFileNoFollow(csp, Buffer.from(`${(secret ?? randomBytes(32)).toString("hex")}\n`));
+			writeFileNoFollow(csp, Buffer.from(`${secret.toString("hex")}\n`));
 		} catch { /* best-effort per-cwd secret anchor */ }
 		try {
 			const mirrorDir = dirname(trexQuarantineMirrorPath(cwd));
@@ -698,7 +702,18 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 /** F-46: only an authenticated, cwd-bound, unexpired marker quarantines -- a planted file at the predictable path (empty, forged, stale, or for another cwd) is ignored. */
 export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 	try {
-		const secretsList = [trexQuarantineSecret(false), readTrexQuarantineMirrorSecret()].filter(
+		// F-51: per-cwd secret anchor is also a validation secret source,
+		// so a marker written with the fallback secret (primary state dir
+		// unusable) still authenticates from its surviving mirror/per-cwd
+		// anchors after the primary secret is gone.
+		const perCwdSecret = ((): Buffer | null => {
+			try {
+				const p = join(trexQuarantineBaseDir(), `.host-secret-${trexQuarantineCwdHash(cwd)}`);
+				const buf = Buffer.from(readFileSync(p, "utf8").trim(), "hex");
+				return buf.length >= 32 ? buf : null;
+			} catch { return null; }
+		})();
+		const secretsList = [trexQuarantineSecret(false), readTrexQuarantineMirrorSecret(), perCwdSecret].filter(
 			(s): s is Buffer => s !== null,
 		);
 		if (secretsList.length === 0) return false;
@@ -829,7 +844,13 @@ function killFixerSpawnedProcesses(before: Set<number>): void {
 		let victims = 0;
 		for (const pid of snapshotLivePids()) {
 			if (pid === process.pid) continue;
-			if (before.has(pid) && !isOwnDescendant(pid)) continue;
+			// F-47: only proven descendants of this process are fixer-owned.
+			// A same-uid pid merely absent from the before-set may be an
+			// unrelated session started during the window -- never kill it.
+			// Own descendants are killed even when pre-existing (in
+			// `before`), so a daemon cannot earn a forever exemption.
+			if (!isOwnDescendant(pid)) continue;
+			void before;
 			try {
 				const status = readFileSync(`/proc/${pid}/status`, "utf8");
 				const m = /^Uid:\s+(\d+)/m.exec(status);
@@ -838,14 +859,12 @@ function killFixerSpawnedProcesses(before: Set<number>): void {
 				continue;
 			}
 			victims += 1;
+			// F-47: kill only the proven descendant pid, never its process
+			// group (a group could contain unrelated same-uid members).
 			try {
-				process.kill(-pid, "SIGKILL");
+				process.kill(pid, "SIGKILL");
 			} catch {
-				try {
-					process.kill(pid, "SIGKILL");
-				} catch {
-					/* already gone */
-				}
+				/* already gone */
 			}
 		}
 		if (victims === 0) break;
@@ -2293,6 +2312,7 @@ async function snapshotTree(
 	// no hashing) so restore can delete beyond-frontier creations while
 	// sparing pre-existing paths it merely never fingerprinted.
 	let enumerationTruncated = false;
+	let fillInComplete = false;
 	// F-45: abort during the fingerprint walk skips the fill-in below, so
 	// seenPaths stays frontier-only -- that IS an incomplete enumeration.
 	if (truncated && opts.signal?.aborted) enumerationTruncated = true;
@@ -2319,10 +2339,18 @@ async function snapshotTree(
 				truncated = true;
 				enumerationTruncated = true;
 			}
+			if (!enumerated.truncated && enumerated.unreadableDirs.length === 0) fillInComplete = true;
 		} catch {
 			enumerationTruncated = true;
 		}
 	}
+	// F-49: ANY truncated walk whose enumeration fill-in did not
+	// complete cleanly (caller abort in walk or fill-in, deadline in
+	// both, early return) is an incomplete enumeration. Marking it
+	// here -- not only on signal abort -- stops restorePaths treating
+	// rescan extras from a truncated after-snapshot as proven
+	// creations and deleting pre-existing beyond-frontier paths.
+	if (truncated && !fillInComplete) enumerationTruncated = true;
 	return {
 		fingerprints,
 		contents,
@@ -2747,8 +2775,13 @@ function classify(
 		// (d: = directory, any other fingerprint = file), like
 		// writableSpecsFor; name/slash inference is only the fallback for
 		// fingerprint-less (injected-checker) runs.
-		const expectedDir = fp
-			? fp.startsWith("d:")
+		// F-48: expected kind comes from baseline/config, never the
+		// attacker-controlled after fingerprint (which would bless a
+		// wrong-kind plant); name/slash inference is only the fallback
+		// when the baseline has no fingerprint for the artifact.
+		const baselineFp = baseline?.fingerprints.get(key);
+		const expectedDir = baselineFp
+			? baselineFp.startsWith("d:")
 			: artifact.endsWith("/") || knownDir.has(base.toLowerCase());
 		try {
 			const st = lstatSync(join(input.cwd, key));
