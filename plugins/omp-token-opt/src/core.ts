@@ -66,7 +66,8 @@ const MARK_CF_RE = (() => {
 })();
 const ESCAPE_INTRO_RE = /[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/g;
 /** Payloads that must never ship raw even with normalizeOutput off (F-4): ESC, C1 controls, Unicode line separators, and a bare CR (CRLF is benign line folding). */
-const FLAG_OFF_CONTROL_RE = /[\x1b\u0080-\u009f\u2028\u2029]|\r(?!\n)/;
+const FLAG_OFF_CONTROL_RE =
+	/[\x1b\u000b\u000c\u0080-\u009f\u00ad\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2\u180e\u200b\u200c\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{110bd}\u{110cd}\u{13430}-\u{13438}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0001}\u{e0020}-\u{e007f}]|\r(?!\n)/u;
 
 /** Advance `pos` in `text` past leading extend orphans, ZWJ-joined RIs, and a lone second RI of a split flag pair, loop-until-stable with a full RI-parity recount in original coordinates on every iteration (F-7). */
 function advanceTailPastOrphans(text: string, pos: number): number {
@@ -939,7 +940,7 @@ function recutMarkedOmitted(text: string, cap: number): string {
 		0,
 		copiedPrefixCoverage(tail, tailRetOut.length) - (tailRetOut.match(/^[\u2066-\u2068]*/)?.[0].length ?? 0),
 	);
-	let omitted = trueLen;
+	let omitted = oldOmitted + headOrigCopied + tailOrigCopied;
 	for (let i = 0; i < 4; i += 1) {
 		const markerLen = `\n… omitted ${omitted} chars …\n`.length;
 		const budget = Math.max(0, cap - markerLen);
@@ -1662,7 +1663,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// normalization, so capping raw \n lines first could emit far more than 200 lines.
 				const spanCap = capNow();
 				const checkedSpan = flags.normalizeOutput ? normalizeCheckedBounded(text, spanCap) : null;
-				const normalized = checkedSpan ? checkedSpan.text : text;
+				const normalized = checkedSpan
+					? checkedSpan.text
+					: FLAG_OFF_CONTROL_RE.test(text)
+						? sanitizeFlagOff(text, spanCap)
+						: text;
 				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
 				const shrunkSpan =
 					cappedLines.length > spanCap
@@ -1954,7 +1959,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Under-cap flag-off error (F-8): charge the original the host emits;
 				// when it carries ESC/C1/CR payloads, return a booked rewrite of the
 				// bounded text instead of leaving it raw and unspent indefinitely.
-				if (/[\x1b\u0090-\u009f\r]/.test(b.text)) {
+				if (FLAG_OFF_CONTROL_RE.test(b.text)) {
 					// F-4: never return the raw controlled text; emit the sanitized rewrite.
 					const emitted = sanitizeFlagOff(b.text, capNow());
 					const errBaseline = Math.ceil(b.length / 4);

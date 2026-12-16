@@ -190,7 +190,10 @@ export function readSkimSpan(
 		// non-regular/oversize, and read/hash from that fd. Truncated entries pin
 		// their retained prefix (bounded read), non-truncated the whole body.
 		try {
-			const fd = openSync(canonicalSkimPath(path), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+			const fd = openSync(
+				key,
+				constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+			);
 			try {
 				const st = fstatSync(fd);
 				const bodyBytes = Buffer.byteLength(entry.body);
@@ -243,11 +246,7 @@ export function readSkimSpan(
 		let nlCount = 0;
 		for (let i = 0; i < body.length; i += 1) if (body.charCodeAt(i) === 10) nlCount += 1;
 		const avail = body.length === 0 ? 0 : nlCount + (body.endsWith("\n") ? 0 : 1);
-		if (end > avail) {
-			skimArchive.delete(key);
-			skimMemo.delete(key);
-			return null;
-		}
+		if (end > avail) return null;
 	}
 	const from = start - 1;
 	const to = Math.min(end, start + SPAN_MAX_LINES - 1);

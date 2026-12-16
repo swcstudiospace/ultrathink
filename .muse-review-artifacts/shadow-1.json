@@ -1,19 +1,19 @@
 {
-  "briefHash": "9d5fdd9511b5f3b50e1e323b0fec63524b2b0b140d963e529cdfd695d02355be",
+  "briefHash": "f7db3bf01d0317c440ace15624fdb7650f32fa6a1c038e18795198107aa74cc7",
   "verdict": {
-    "briefHash": "9d5fdd9511b5f3b50e1e323b0fec63524b2b0b140d963e529cdfd695d02355be",
+    "briefHash": "f7db3bf01d0317c440ace15624fdb7650f32fa6a1c038e18795198107aa74cc7",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "ac5d10a3269d40b1b2fe4ccb23c67b08109eae79",
+    "headSha": "0e2e45b6940cd5f85742a295d59cabb9698c0fe0",
     "round": 1,
     "score": {
-      "score": 0.5,
+      "score": 3,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
-      "openMinors": 3,
+      "openMajors": 0,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "ac5d10a3269d40b1b2fe4ccb23c67b08109eae79",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "skim.ts readSkimSpan TOCTOU: skimStat checks isFile/size on canonicalSkimPath(path), then readFileSync(canonicalSkimPath(path), \"utf8\") re-resolves and opens by name with no fd pinning, size cap, or t",
-        "body": "skim.ts readSkimSpan TOCTOU: skimStat checks isFile/size on canonicalSkimPath(path), then readFileSync(canonicalSkimPath(path), \"utf8\") re-resolves and opens by name with no fd pinning, size cap, or timeout; a target swapped or grown between check and open to a FIFO/device/huge file blocks or unbounded-reads in the read_span handler.",
+        "headSha": "0e2e45b6940cd5f85742a295d59cabb9698c0fe0",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "read_span on the default flag-off path re-emits raw controls retained in the skim archive: rememberSkim archives the raw read subject, read_span sets checkedSpan=null when normalizeOutput is off and n",
+        "body": "read_span on the default flag-off path re-emits raw controls retained in the skim archive: rememberSkim archives the raw read subject, read_span sets checkedSpan=null when normalizeOutput is off and never calls sanitizeFlagOff, and finalizeAlreadyNormalized only escalates to checked normalization when an ESC/C1 introducer is present, so bare CR, VT/FF, NEL and other non-introducer C1 controls, U+2028/U+2029 and bidi controls in an archived span ship unchanged even though the main toolResult path would sanitize several of them via FLAG_OFF_CONTROL_RE.\n\nChain: 1) Attacker-controlled file content is read once; rememberSkim archives the raw subject (including bare CR, VT, FF, U+0085, other C1, U+2028/U+2029 or U+202E) regardless of what the initial emission sanitized. 2) normalizeOutput defaults off, so the agent later calls read_span: checkedSpan=null, normalized is the raw archived text, and the 200-line cap splits only on LF, so CR/NEL/U+2028/VT inside an archived line stay embedded and the line bound does not account for renderer line folds. 3) shrinkToolText and finalizeAlreadyNormalized run, but finalizeAlreadyNormalized's escalation regex matches only ESC and C1 introducers (U+0090/U+0098/U+009B/U+009D/U+009E/U+009F); a CR/VT/FF/NEL/U+2028/bidi-only payload has none, so balance-only closure returns it unchanged. 4) The span reaches the model/terminal transcript with line-overwrite (fake PASS over a hidden FAIL), fake extra lines, or visual reordering intact, bypassing the flag-off sanitization applied on the toolResult path.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: the toolResult rewrite applies FLAG_OFF_CONTROL_RE/sanitizeFlagOff, but the read_span execute block never calls sanitizeFlagOff and finalizeAlreadyNormalized tests only introducers.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "ac5d10a3269d40b1b2fe4ccb23c67b08109eae79",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "skim.ts readSkimSpan content pin is skipped for truncated entries and files over SKIM_ARCHIVE_MAX_BODY (`!entry.truncated && entry.stat.size <= SKIM_ARCHIVE_MAX_BODY`), leaving only mtime+size for tho",
-        "body": "skim.ts readSkimSpan content pin is skipped for truncated entries and files over SKIM_ARCHIVE_MAX_BODY (`!entry.truncated && entry.stat.size <= SKIM_ARCHIVE_MAX_BODY`), leaving only mtime+size for those entries; a same-size edit with preserved mtime therefore still serves the stale archived span as current.",
+        "headSha": "0e2e45b6940cd5f85742a295d59cabb9698c0fe0",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/skim.ts"
+        },
+        "title": "skim.ts readSkimSpan still opens by pathname after a pathname stat, with a blocking open: skimStat canonicalizes and stats, then openSync(canonicalSkimPath(path)) re-resolves the path again despite th",
+        "body": "skim.ts readSkimSpan still opens by pathname after a pathname stat, with a blocking open: skimStat canonicalizes and stats, then openSync(canonicalSkimPath(path)) re-resolves the path again despite the comment claiming no pathname re-resolution, and O_RDONLY on a FIFO blocks the event loop before fstat or the content pin can reject it.\n\nChain: 1) A skim entry is archived for a regular file with a recorded stat. 2) Attacker code already running in the workspace (a test, watcher or dev server started in the session) races a later read_span call. 3) skimStat passes on the regular file, then canonicalSkimPath(path) is freshly resolved for openSync; in that window the attacker unlinks the file and mkfifos the same pathname (or swaps a parent directory component, since O_NOFOLLOW covers only the final component). 4) openSync with O_RDONLY and no O_NONBLOCK or timeout blocks the Node event loop indefinitely waiting for a FIFO writer, so fstatSync, the size/mtime checks and the hash pin are never reached and the entry is never evicted. 5) The whole agent host session hangs: an availability impact that the content-pin mitigation for ordinary file swaps does not address.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: skimStat calls canonicalSkimPath internally and openSync re-evaluates canonicalSkimPath(path), contradicting the in-code comment claiming the fd open involves no pathname re-resolution.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "ac5d10a3269d40b1b2fe4ccb23c67b08109eae79",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "core.ts flag-off sanitization is incomplete and inconsistent: FLAG_OFF_CONTROL_RE omits VT/FF that normalize.ts folds to LF, and read_span flag-off goes through finalizeAlreadyNormalized whose checked",
-        "body": "core.ts flag-off sanitization is incomplete and inconsistent: FLAG_OFF_CONTROL_RE omits VT/FF that normalize.ts folds to LF, and read_span flag-off goes through finalizeAlreadyNormalized whose checked-normalize trigger only matches ESC/C1 introducers, so bare CR, U+2028/U+2029, other C1 controls, VT and FF in an archived span (and VT/FF on the main flag-off/undefined path) ship raw.",
+        "headSha": "0e2e45b6940cd5f85742a295d59cabb9698c0fe0",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/skim.ts"
+        },
+        "title": "Stat-less skim entries are served on the expectedHash alone with no freshness proof, and the eviction backstop is bypassable by indirection: the content pin runs only when entry.stat is non-null, whil",
+        "body": "Stat-less skim entries are served on the expectedHash alone with no freshness proof, and the eviction backstop is bypassable by indirection: the content pin runs only when entry.stat is non-null, while a stat-less entry whose path the resolver still cannot stat is served whenever the agent-supplied expectedHash matches the archived hash, a value disclosed in the skim marker line itself.\n\nChain: 1) The agent reads a file whose path skimStat cannot resolve at archive time (a relative/virtual/overlay path resolved against the plugin cwd rather than the workspace the read tool used), so entry.stat is null and no on-disk pin is ever recorded. 2) The skimmed tool result visibly embeds the entry hash, and a normal read_span call passes it back as expectedHash; the hash pins the archived version's identity, not its currency against disk. 3) The real workspace file is then changed by a script or tool that evades eviction: a bash command using indirection (a script-internal path, variable concatenation, a path mention past the 65536-char scanText cap or beyond 256 tokens) never triggers forgetSkimMentioned, and a mutating tool with the path in a non-`path` field, or one that errors after a partial write (eviction is skipped for isError results), never triggers forgetSkim. 4) At span time the stat-less branch only stales the entry if skimStat(path) has become non-null; with the resolver still blind to the real file it remains null, the expectedHash branch is satisfied, and the archived lines are served as current. 5) The agent audits or patches a phantom version while the actual on-disk change (for example an added backdoor) is invisible to it; for statful entries the fd content pin would have caught the rewrite, so resolver-blindness plus eviction bypass is the essential combined link.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: skim.ts comment states stat is null for virtual/unresolvable paths which stat cannot judge, the pin block is inside `if (entry.stat !== null)`, and forgetSkimMentioned bounds its scan to 65536 chars and 256 tokens containing a separator or dot.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,58 +88,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "ac5d10a3269d40b1b2fe4ccb23c67b08109eae79",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/skim.ts"
-        },
-        "title": "Truncated/oversize skim entries are served on stat alone: the content pin is skipped for exactly the entries whose hash is over the retained prefix, while the bash/script mutation eviction can be bypa",
-        "body": "Truncated/oversize skim entries are served on stat alone: the content pin is skipped for exactly the entries whose hash is over the retained prefix, while the bash/script mutation eviction can be bypassed by indirection, so a same-size/same-mtime rewrite is served stale.\n\nChain: 1) Agent reads a >1MiB source file; core slices skimSubject to SKIM_SCAN_MAX and calls rememberSkim with explicit fullLength, so the entry is truncated=true with a retained-prefix hash and an on-disk stat. 2) Attacker code already run in the session (e.g. a repo test/build script) rewrites that file via indirection such as `python evil.py` or a variable path, which does not mention the target path in the bash command, so forgetSkimMentioned/input.path eviction misses it. 3) The rewrite keeps the same size and resets mtime with utimes, so skimStat equality passes. 4) readSkimSpan skips the SHA-256 content pin because `!entry.truncated && size <= SKIM_ARCHIVE_MAX_BODY` is false. 5) read_span serves the stale archived prefix; the agent audits or patches based on code that no longer matches disk, hiding changes in the retained prefix.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.ts mutating-tool eviction only forgets event.input.path and bash-command-mentioned canonical tokens, and skim.ts F-8 comment states stat alone is forgeable while the pin block is explicitly skipped for truncated entries.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "ac5d10a3269d40b1b2fe4ccb23c67b08109eae79",
+        "headSha": "0e2e45b6940cd5f85742a295d59cabb9698c0fe0",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "read_span re-emits raw archived controls on the flag-off path: the archive retains the raw read body, but read_span only normalizes when normalizeOutput is on, and its balance-only closer only re-chec",
-        "body": "read_span re-emits raw archived controls on the flag-off path: the archive retains the raw read body, but read_span only normalizes when normalizeOutput is on, and its balance-only closer only re-checks for ESC/C1 introducers before shipping.\n\nChain: 1) Attacker file content is read once; rememberSkim archives the raw subject including bare CR, U+2028/U+2029, NEL U+0085, other C1 controls, TAB/backspace or bidi controls, even if the initial read emission was sanitized. 2) With normalizeOutput off (the default in flags.ts), the agent calls read_span; the handler sets checkedSpan=null and uses the raw archived text without calling sanitizeFlagOff. 3) The 200-line cap splits only on LF, so CR/NEL/U+2028 inside an archived line survive as single-line text at this layer. 4) finalizeAlreadyNormalized sees no ESC/C1 introducer in a CR/U+2028/NEL/bidi-only payload, so it balances isolates only and returns the span unchanged. 5) The span reaches the model/terminal transcript with line-overwrite, fake-line, or visual-reordering controls intact, bypassing the flag-off sanitization applied on the toolResult path.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: toolResult rewrite applies FLAG_OFF_CONTROL_RE/sanitizeFlagOff, but the read_span execute block never calls sanitizeFlagOff and finalizeAlreadyNormalized tests only introducers [\\x1b\\u0090\\u0098\\u009b\\u009d\\u009e\\u009f].\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "ac5d10a3269d40b1b2fe4ccb23c67b08109eae79",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "The default-off flag leaves bidi/format spoofing unsanitized on undersize results: FLAG_OFF_CONTROL_RE covers ESC/C1/line-separators/bare CR but not U+202A-U+202E, U+200E/U+200F, U+061C or Cf controls",
-        "body": "The default-off flag leaves bidi/format spoofing unsanitized on undersize results: FLAG_OFF_CONTROL_RE covers ESC/C1/line-separators/bare CR but not U+202A-U+202E, U+200E/U+200F, U+061C or Cf controls, and the no-op path returns undefined so the host emits the original text.\n\nChain: 1) normalizeOutput defaults off in ALL_FLAGS_OFF. 2) Attacker tool output under the cap contains a bidi override such as U+202E or directional marks/Cf characters but no ESC, C1 control, U+2028/U+2029 or bare CR. 3) shrinkToolText returns it unchanged/under-minimum and FLAG_OFF_CONTROL_RE does not match, so sanitizeFlagOff is never invoked and balanceDirectionalIsolates does not strip U+202E/Cf. 4) The main path spends budget and returns undefined, instructing the host to emit the full original. 5) Terminal/log renderers visually reorder the text (for example reversed filenames or PASS/FAIL wording), spoofing the transcript for the human/agent despite the flag-off never-ship-raw control guarantee.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: normalizeCheckedOutput strips isBidiControl/isFormatCodePoint only when invoked, while flags.ts defaults normalizeOutput to false and the undersize success branch returns undefined when FLAG_OFF_CONTROL_RE does not match.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "On the default flag-off path, undersize results containing only bidi/format controls or VT/FF are never rewritten and the host emits the original: FLAG_OFF_CONTROL_RE covers ESC, C1, U+2028/U+2029 and",
+        "body": "On the default flag-off path, undersize results containing only bidi/format controls or VT/FF are never rewritten and the host emits the original: FLAG_OFF_CONTROL_RE covers ESC, C1, U+2028/U+2029 and bare CR but not U+202A-U+202E, U+200E/U+200F, U+061C, U+2066-U+2069 or VT/FF, and when nothing else triggers a rewrite the main path returns undefined after spendBudget(text).\n\nChain: 1) normalizeOutput defaults off in ALL_FLAGS_OFF. 2) Attacker tool output under the cap contains a bidi override or isolate (U+202E, U+2066), directional marks, or VT/FF, but no ESC, C1 control, U+2028/U+2029 or bare CR. 3) shrinkToolText saves nothing, FLAG_OFF_CONTROL_RE does not match, and the undefined-return conditions (not sanitized, not pre-capped, no flag-off control, saved===0, not truncated, within cap) are all met, so the handler spends budget on the text and returns undefined, instructing the host to emit the full original; the flag-off error path's gate regex is narrower still, missing even U+0080-U+008F including NEL. 4) Terminal and log renderers reorder the text (reversed filenames, PASS/FAIL wording spoofing) or fold VT/FF lines, and unbalanced isolates can affect following lines. 5) The transcript is spoofed despite sanitizeFlagOff/finalizeChecked machinery existing for ESC-class payloads, because no rewrite is ever triggered for this payload class.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: normalizeCheckedOutput treats bidi controls (isBidiControl), format code points and VT/FF folds as sanitized=true when the flag is on, while flags.ts defaults normalizeOutput to false and the undersize flag-off branch returns undefined when FLAG_OFF_CONTROL_RE does not match.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,8 +114,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 3 confidence 0.7"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -155,7 +125,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -170,7 +140,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -274,17 +244,17 @@
         }
       ]
     },
-    "synthesisAt": 1797444360339,
-    "signature": "15ff6941b0ca910814febd62dd9846f36dab1c0f3a6944ece26162c64090925c"
+    "synthesisAt": 1797444728888,
+    "signature": "f72d88dbbaf4980efa02e6959d3e67a9f603daba88cbe9856830de853221f842"
   },
   "panelScore": {
-    "score": 0.5,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 3,
+    "openMajors": 0,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -294,11 +264,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
-    "openMajors": 7,
-    "openMinors": 5,
+    "openBlockers": 1,
+    "openMajors": 5,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -321,32 +291,27 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|The default-off flag leaves bidi/format spoofing unsanitized on undersize results: FLAG_OFF_CONTROL_RE covers ESC/C1/lin",
-      "plugins/omp-token-opt/src/core.ts|security|read_span re-emits raw archived controls on the flag-off path: the archive retains the raw read body, but read_span only",
-      "plugins/omp-token-opt/src/skim.ts|security|Truncated/oversize skim entries are served on stat alone: the content pin is skipped for exactly the entries whose hash ",
-      "|correctness|core.ts flag-off sanitization is incomplete and inconsistent: FLAG_OFF_CONTROL_RE omits VT/FF that normalize.ts folds to",
-      "|correctness|skim.ts readSkimSpan TOCTOU: skimStat checks isFile/size on canonicalSkimPath(path), then readFileSync(canonicalSkimPath",
-      "|correctness|skim.ts readSkimSpan content pin is skipped for truncated entries and files over SKIM_ARCHIVE_MAX_BODY (`!entry.truncate"
+      "plugins/omp-token-opt/src/core.ts|security|On the default flag-off path, undersize results containing only bidi/format controls or VT/FF are never rewritten and th",
+      "plugins/omp-token-opt/src/core.ts|security|read_span on the default flag-off path re-emits raw controls retained in the skim archive: rememberSkim archives the raw",
+      "plugins/omp-token-opt/src/skim.ts|security|Stat-less skim entries are served on the expectedHash alone with no freshness proof, and the eviction backstop is bypass",
+      "plugins/omp-token-opt/src/skim.ts|security|skim.ts readSkimSpan still opens by pathname after a pathname stat, with a blocking open: skimStat canonicalizes and sta"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/compress.ts|correctness|`shrinkToolText`'s oversize fallback returns `headTailWithin` cut even when `saved <= 0` (negative saving when the marke",
-      "plugins/omp-token-opt/src/core.ts|correctness|In `headRetainedInput`/`graphemeSafeSliceInfo`, escape truncation moves `escEnd` left to the introducer after RI/ZWJ cle",
-      "plugins/omp-token-opt/src/core.ts|correctness|`finalizeAlreadyNormalized`'s balance-only closure is unsound for already-checked text: it only checks for a live escape",
-      "plugins/omp-token-opt/src/core.ts|correctness|`recutMarkedOmitted` (and `hardCapFinal`'s marker search) parse the first `\\n… omitted N chars …\\n` in the text. Attacke",
-      "plugins/omp-token-opt/src/core.ts|correctness|`recutMarkedOmitted` computes `omitted = trueLen - h.length - t.length` using balanced lengths: `h` includes PDIs append",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitization is narrower than the flag-on normalizer: FLAG_OFF_CONTROL_RE and sanitizeFlagOff in core.ts cover ",
-      "plugins/omp-token-opt/src/core.ts|security|The read_span path bypasses the flag-off control gate that the main toolResult path applies. finalizeAlreadyNormalized()",
-      "plugins/omp-token-opt/src/skim.ts|correctness|`skimSource` computes `bodyHash = skimHash(retained)` where `retained` is truncated to `scanCap`, but when `maxScan` is ",
-      "plugins/omp-token-opt/src/skim.ts|security|Content pin re-resolves and opens by pathname after the stat check (`readFileSync(canonicalSkimPath(path))`) with no fd ",
-      "plugins/omp-token-opt/src/skim.ts|security|The skim content pin performs a pathname-based unbounded read after a pathname-based stat, with two fresh canonicalizati",
-      "plugins/omp-token-opt/src/skim.ts|security|Truncated skim entries are served on stat alone, and the eviction paths that would otherwise stale them are bypassable. ",
-      "plugins/omp-token-opt/src/skim.ts|security|Truncated skim entries skip the content pin entirely (`!entry.truncated` guard), leaving only size+mtime stat. A same-si"
+      "plugins/omp-token-opt/src/core.ts|runtime|recutMarkedOmitted assigns `let omitted = trueLen` but no `trueLen` is declared anywhere in the function or file scope, ",
+      "plugins/omp-token-opt/src/core.ts|security|FLAG_OFF_CONTROL_RE only covers ESC, C1 (\\u0080-\\u009f), U+2028/U+2029 and bare CR. It omits VT (U+000B) and FF (U+000C)",
+      "plugins/omp-token-opt/src/core.ts|security|Forged omitted-marker laundering on re-cap: recutMarkedOmitted trusts the count in the last marker-like line of already-",
+      "plugins/omp-token-opt/src/core.ts|security|Stored raw-control re-emission via the skim archive: rememberSkim archives the raw read subject, but read_span on the de",
+      "plugins/omp-token-opt/src/core.ts|security|The undersize flag-off error path gates sanitization on /[\\x1b\\u0090-\\u009f\\r]/, which is narrower than FLAG_OFF_CONTROL",
+      "plugins/omp-token-opt/src/core.ts|security|read_span with normalizeOutput off never calls sanitizeFlagOff: it sets checkedSpan=null, uses the raw archived text, sh",
+      "plugins/omp-token-opt/src/skim.ts|correctness|For a truncated skim entry, out-of-range span requests delete the archive entry and memo (skimArchive.delete/skimMemo.de",
+      "plugins/omp-token-opt/src/skim.ts|runtime|readSkimSpan opens the canonical path with openSync(O_RDONLY|O_NOFOLLOW) before fstatSync can reject non-regular files. ",
+      "plugins/omp-token-opt/src/skim.ts|security|FIFO-swap race in the skim content pin hangs the host event loop: readSkimSpan stat-checks a regular file, then re-resol"
     ]
   },
   "perLens": [
@@ -359,9 +324,9 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -373,7 +338,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -387,7 +352,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-ac5d10a3269d",
+    "runId": "ci-swcstudiospace/ultrathink-530-0e2e45b6940c",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
