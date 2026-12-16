@@ -238,14 +238,27 @@ describe("muse binding", () => {
 				hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: tool_input, permissionDecision: "ask" },
 			});
 		}
-		// The manifest launches /bin/sh directly, with no /usr/bin/env intermediary: env cannot scrub loader vars loader-safely (its own dynamic loader consumes LD_PRELOAD/DYLD_* before exec, then `env -u` hides the taint from the hook script). Direct /bin/sh leaves the vars visible to the hooks' taint check, which fails closed and unsets them before spawning bun (see the taint test below).
+		// The manifest launches via `env -u <loader vars> /bin/sh` so the hook script and bun start clean; the hooks' own taint check covers direct spawns and fails closed (see the taint test below). This cannot undo preload execution in the launcher processes themselves -- only host-side env scrubbing can.
 		const manifest = (await Bun.file(
 			fileURLToPath(new URL("../../.muse-plugin/plugin.json", import.meta.url)),
 		).json()) as { capabilities: { hooks: { command: string[] }[] } };
 		for (const hook of manifest.capabilities.hooks) {
-			expect(hook.command[0]).toBe("/bin/sh");
-			expect(hook.command).not.toContain("/usr/bin/env");
+			expect(hook.command[0]).toBe("/usr/bin/env");
+			expect(hook.command).toContain("-u");
+			expect(hook.command).toContain("LD_PRELOAD");
+			expect(hook.command).toContain("DYLD_INSERT_LIBRARIES");
+			expect(hook.command).toContain("/bin/sh");
 			expect(hook.command.at(-1)?.startsWith("hooks/muse-")).toBe(true);
+		}
+		// Both hooks walk ancestors to the trusted-bin/Cellar root and require root ownership (never current-user), matching core.ts.
+		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+			const text = await Bun.file(
+				fileURLToPath(new URL(`../../hooks/${hook}`, import.meta.url)),
+			).text();
+			expect(text).toContain("trusted_one");
+			expect(text).toContain("Cellar");
+			expect(text).toContain('[ "$_u" = 0 ]');
+			expect(text).not.toContain("me_uid");
 		}
 		// Unquoted brace expansion changes argv before rtk runs; quoted/escaped braces do not.
 		expect(hasShellBreakout("rtk echo {a,b}")).toBe(true);

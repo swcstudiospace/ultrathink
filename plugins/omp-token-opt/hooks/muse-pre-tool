@@ -4,12 +4,18 @@
 # are stripped and bun spawns from a neutral cwd. On any failure this
 # fails closed: ask on the original call, never silent allow.
 ask='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"}}'
-# Loader vars in the inherited env were already consumed by /bin/sh's dynamic
-# loader before this script runs, so this process is tainted: fail closed
-# (ask) rather than emit a clean empty exit-0 pass-through. The manifest
-# launches /bin/sh directly (no /usr/bin/env intermediary, whose loader would
-# consume the vars and then scrub them past this check); this covers direct
-# spawns too. Vars are unset below before any child (bun) is spawned.
+# Loader vars in the inherited env were already consumed by the launching
+# process's dynamic loader before this script runs, so if present this
+# process is tainted: fail closed (ask) rather than emit a clean empty
+# exit-0 pass-through. NOTE: this check cannot protect the hook shell
+# itself -- any dynamically-linked launcher (env, then /bin/sh) consumes
+# LD_PRELOAD/DYLD_* and runs preload constructors before this script can
+# act. The manifest therefore launches via `env -u <loader vars> /bin/sh`
+# so this script and bun start clean, and the check below covers direct
+# spawns (no bun spawn, no trusted output) -- it does not retroactively
+# undo preload execution in the launcher processes; only host-side env
+# scrubbing by the spawner can do that. Vars are also unset below before
+# any child (bun) is spawned.
 if [ -n "${LD_PRELOAD:-}" ] || [ -n "${LD_LIBRARY_PATH:-}" ] || [ -n "${LD_AUDIT:-}" ] || [ -n "${DYLD_INSERT_LIBRARIES:-}" ] || [ -n "${DYLD_LIBRARY_PATH:-}" ] || [ -n "${DYLD_FALLBACK_LIBRARY_PATH:-}" ] || [ -n "${DYLD_FRAMEWORK_PATH:-}" ] || [ -n "${DYLD_IMAGE_SUFFIX:-}" ]; then printf '%s' "$ask"; exit 0; fi
 unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_IMAGE_SUFFIX BUN_OPTIONS BUN_INSTALL NODE_OPTIONS NODE_PATH ENV HOME XDG_CONFIG_HOME
 PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin
@@ -21,20 +27,13 @@ realpath=""
 for c in /usr/bin/realpath /bin/realpath /usr/local/bin/realpath /opt/homebrew/bin/realpath; do
 	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then realpath="$c"; break; fi
 done
-# stat/id are resolved by absolute non-symlink path only (like realpath above): a bare PATH lookup would find a planted stat in a user-writable prefix earlier on PATH, which could always print root ownership / mode 755 and spoof trusted_meta for a planted bun.
+# stat is resolved by absolute non-symlink path only (like realpath above): a bare PATH lookup would find a planted stat in a user-writable prefix earlier on PATH, which could always print root ownership / mode 755 and spoof trusted_meta for a planted bun.
 statbin=""
 for c in /usr/bin/stat /bin/stat /usr/local/bin/stat /opt/homebrew/bin/stat; do
 	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then statbin="$c"; break; fi
 done
-idbin=""
-for c in /usr/bin/id /bin/id /usr/local/bin/id /opt/homebrew/bin/id; do
-	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then idbin="$c"; break; fi
-done
-me_uid=""
-if [ -n "$idbin" ]; then me_uid=$("$idbin" -u 2>/dev/null); fi
-case "$me_uid" in ''|*[!0-9]*) me_uid="" ;; esac
-# Reject group/world-writable targets and targets owned by neither root nor the current user (stops a user-writable Cellar package becoming the trusted entry). Standard Homebrew installs are owned by the installing user, not root, so current-user ownership is trusted too; any other owner is rejected.
-trusted_meta() {
+# Reject group/world-writable paths and any path not owned by root. Current-user ownership is deliberately NOT trusted (file or ancestors): Write/Edit are known-non-shell pass-throughs with no ask, so a prompt-injected Write could replace a user-owned Homebrew bun in place preserving mode and the next hook would spawn the planted bun. User-owned installs fail closed (ask, never silent allow) until root-owned.
+trusted_one() {
 	[ -n "$statbin" ] || return 1
 	_m=$("$statbin" -c %a "$1" 2>/dev/null)
 	case "$_m" in ''|*[!0-9]*) _m=$("$statbin" -f %Lp "$1" 2>/dev/null) ;; esac
@@ -46,10 +45,19 @@ trusted_meta() {
 	case "$_w" in [2367]) return 1 ;; esac
 	_u=$("$statbin" -c %u "$1" 2>/dev/null)
 	case "$_u" in ''|*[!0-9]*) _u=$("$statbin" -f %u "$1" 2>/dev/null) ;; esac
-	case "$_u" in
-	0) ;;
-	*) [ -n "$me_uid" ] && [ "$_u" = "$me_uid" ] || return 1 ;;
-	esac
+	[ "$_u" = 0 ] || return 1
+}
+# Like core.ts hasTrustedOwnershipAndMode: every ancestor up to the trusted-bin or Cellar root must also pass trusted_one, so a bun reached through a group/world-writable or other-owned ancestor (e.g. a writable /opt/homebrew or Cellar parent) is rejected even if the file itself looks clean.
+trusted_meta() {
+	trusted_one "$1" || return 1
+	_d=${1%/*}; case "$_d" in '') _d=/ ;; esac; [ "$_d" = "$1" ] && _d=/
+	while :; do
+		trusted_one "$_d" || return 1
+		case "$_d" in /usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin) return 0 ;; esac
+		[ "${_d##*/}" = Cellar ] && return 0
+		[ "$_d" = / ] && return 1
+		_p=${_d%/*}; case "$_p" in '') _p=/ ;; esac; _d=$_p
+	done
 }
 checked=""
 check_bun() {

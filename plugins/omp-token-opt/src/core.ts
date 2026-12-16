@@ -379,11 +379,21 @@ const NORMALIZED_COMMAND_FIELDS: ReadonlySet<string> = new Set(
 	COMMAND_FIELDS.map(normalizedFieldName),
 );
 
-/** Delegation primitives: a command-carrying field on one is a prompt-injection-to-shell vector, never a pass-through. */
-const DELEGATION_TOOLS: ReadonlySet<string> = new Set(["skill", "task", "agent", "subagent"]);
+/** Delegation primitives: a command-carrying field on one is a prompt-injection-to-shell vector, never a pass-through. Entries are normalised through the same tokenisation as candidates, so a future multi-separator/camelCase entry cannot dead-match. */
+const DELEGATION_TOOLS: ReadonlySet<string> = new Set(
+	["skill", "task", "agent", "subagent", "delegate", "delegation"].map((tool) =>
+		nameTokens(tool).join(""),
+	),
+);
 
 export function isDelegationTool(name: string | undefined): boolean {
-	return name !== undefined && DELEGATION_TOOLS.has(name.toLowerCase().replace(/[_-]/g, ""));
+	if (name === undefined || name.trim() === "") return false;
+	const tokens = nameTokens(name);
+	if (tokens.length === 0) return false;
+	// Exact normalised match, any delegation token component (`spawn_subagent`, `invoke_skill`, `delegate_task`), or a split `sub`+`agent` pair in any spelling (`sub_agent`, `subAgent`, `sub.agent`).
+	if (DELEGATION_TOOLS.has(tokens.join(""))) return true;
+	if (tokens.some((token) => DELEGATION_TOOLS.has(token))) return true;
+	return tokens.some((token, i) => token === "sub" && tokens[i + 1] === "agent");
 }
 
 /** True for listed fields, separator/case variants, and unlisted synonyms: tokenised (camelCase split first, so `shellScript`/`run_shell`/`commandToRun` tokenise) so innocent names (`description`, `transcript`, `runId`, `scriptPath`, `shellPath`) are not mistaken for command carriers, while single-token compounds (`shellscript`, `runshell`, `runscript`) still match. Unlisted aliases must be visible to the multi-field guard or the host may execute the unchecked one. */
@@ -420,6 +430,8 @@ function isCommandFieldName(field: string): boolean {
 	)
 		return true;
 	if (tokens.length === 1 && tokens[0] === "arguments") return true;
+	// Bare single-token payload carriers: no carrier prefix to match (`payload`, `text`, `code`, `input`, `body`, `content`). Alone on a delegation tool or beside a listed field they are the unchecked command the host may execute, so they must count as command fields; known non-shell tools keep their pass-through in the callers below.
+	if (tokens.length === 1 && ["payload", "text", "code", "input", "body", "content"].includes(tokens[0] ?? "")) return true;
 	const carriers = new Set(["shell", "script", "scripts", "exec", "execute", "run"]);
 	// Carrier+payload pairs: the sole carrier is non-trailing (`scriptBody`/`scriptContent` -> [script, body/content], `shellPayload`/`shellInput` -> [shell, payload/input], `execPayload` -> [exec, payload], `scriptText` -> [script, text]); the adjacent pair carries the command, unlike scriptPath/scriptId/runId/shellPath, whose following token is path/id and not payload-bearing.
 	const payloadTokens = new Set(["body", "content", "payload", "input", "text"]);
@@ -514,11 +526,10 @@ function sanitizedEnv(): Record<string, string> {
 }
 
 /** Canonical (realpath) form of `path` when it resolves into a trusted location; a lexical dirname check accepts traversal/symlink escapes to workspace binaries. Homebrew `bin` entries are symlinks into `<prefix>/Cellar/<pkg>/<version>/bin/`, so a Cellar bin reached from a trusted-dir entry is trusted too — never on the Cellar-shaped canonical path alone, whose prefixes (`/Cellar`, a user-writable Homebrew prefix) are attacker-creatable. */
-/** The canonical target must not be group/world-writable, must be owned by root or by the current user, and no ancestor up to the trusted/Cellar root may be group/world-writable or owned by anyone else. Standard Homebrew installs are owned by the installing user, not root, so root-only ownership would make the Homebrew trusted dirs/Cellar dead on macOS; an owner that is neither root nor the current user is still rejected. */
+/** The canonical target must not be group/world-writable, must be owned by root, and no ancestor up to the trusted/Cellar root may be group/world-writable or owned by anyone else. Current-user ownership is deliberately NOT trusted (file or ancestors): Write/Edit are known-non-shell pass-throughs with no ask, so a prompt-injected Write could replace a user-owned Homebrew bun/rtk in place preserving mode and the next pre-approval spawn would run the planted binary. A user-owned install therefore fails closed (no rewrite / ask on the original) until it is root-owned. */
 function hasTrustedOwnershipAndMode(real: string): boolean {
 	try {
-		const currentUid = typeof process.getuid === "function" ? process.getuid() : null;
-		const owns = (owner: number): boolean => owner === 0 || (currentUid !== null && owner === currentUid);
+		const owns = (owner: number): boolean => owner === 0;
 		const file = statSync(real);
 		if ((file.mode & 0o022) !== 0 || !owns(file.uid)) return false;
 		let dir = dirname(real);
