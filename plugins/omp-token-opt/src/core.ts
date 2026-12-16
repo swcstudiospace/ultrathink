@@ -1156,14 +1156,20 @@ export function targetsPluginSource(
 					return true;
 				if (cmd) return isScriptExecution(toks.slice(k + 1).join(" "), depth + 1, budget);
 			}
-			if (
-				tokenBase(tk) === "flock" &&
-				toks.slice(k + 1).some((t) => {
-					const l = t.toLowerCase();
-					return l === "-c" || l.startsWith("-c=") || l.startsWith("--command");
-				})
-			)
-				return true;
+			if (tokenBase(tk) === "flock") {
+				for (let j = k + 1; j < toks.length; j++) {
+					const ft = (toks[j] ?? "").toLowerCase();
+					let cmd = "";
+					if (ft === "-c" || ft === "--command") cmd = toks.slice(j + 1).join(" ");
+					else if (ft.startsWith("-c="))
+						cmd = [(toks[j] ?? "").slice(3), ...toks.slice(j + 1)].join(" ");
+					else if (ft.startsWith("--command="))
+						cmd = [(toks[j] ?? "").slice("--command=".length), ...toks.slice(j + 1)].join(" ");
+					else continue;
+					if (cmd && isScriptExecution(cmd, depth + 1, budget)) return true;
+					break;
+				}
+			}
 			if (tokenBase(tk) === "xargs") {
 				const xaFlags = WRAPPER_ARG_FLAGS["xargs"] ?? new Set<string>();
 				let m = k + 1;
@@ -1268,16 +1274,57 @@ export function targetsPluginSource(
 			const dispIdx = stripWrappers(toks);
 			const dispBase = tokenBase((toks[dispIdx] ?? "").toLowerCase());
 			if (dispBase === "make" || dispBase === "gmake") {
+				const rest = toks.slice(dispIdx + 1);
+				const restLow = rest.map((t) => (t ?? "").toLowerCase());
 				if (
-					toks.slice(dispIdx + 1).some((t) => {
-						const l = (t ?? "").toLowerCase();
-						return (
+					restLow.some(
+						(l) =>
 							l === "-f" ||
 							(l.startsWith("-f") && l.length > 2 && !l.startsWith("--")) ||
 							l.startsWith("--file") ||
-							l.startsWith("--makefile")
-						);
-					})
+							l.startsWith("--makefile"),
+					)
+				)
+					return true;
+				// Bare make (no target operand) runs the default target from the cwd makefile, and -C/--directory chdirs first: both execute makefile recipes exactly like -f does (a /tmp cwd or -C /tmp has no -f token and no token under PLUGIN_ROOT), so flag them. A named target with no -C/-f (`make test`) stays benign.
+				let hasDir = false;
+				let hasTarget = false;
+				const makeArgFlags = new Set(["-i", "--include", "-o", "--old-file", "--eval"]);
+				for (let j = 0; j < rest.length; j++) {
+					const t = rest[j] ?? "";
+					const l = t.toLowerCase();
+					if (l === "--") {
+						if (j + 1 < rest.length) hasTarget = true;
+						break;
+					}
+					if (l === "-c" || l === "--directory") {
+						hasDir = true;
+						j++;
+						continue;
+					}
+					if (
+						l.startsWith("--directory=") ||
+						(l.startsWith("-c") && l.length > 2 && !l.startsWith("--"))
+					) {
+						hasDir = true;
+						continue;
+					}
+					if (l === "-f" || l === "--file" || l === "--makefile" || makeArgFlags.has(l)) {
+						j++;
+						continue;
+					}
+					if (l === "-j" || l === "--jobs") {
+						if (/^\d+$/.test(rest[j + 1] ?? "")) j++;
+						continue;
+					}
+					if (t.length > 1 && t.startsWith("-")) continue;
+					if (isAssignment(t)) continue;
+					hasTarget = true;
+				}
+				if (hasDir) return true;
+				if (
+					!hasTarget &&
+					!restLow.some((l) => l === "--version" || l === "--help" || l === "-v")
 				)
 					return true;
 			} else if (
@@ -1286,10 +1333,38 @@ export function targetsPluginSource(
 				dispBase === "mawk" ||
 				dispBase === "nawk"
 			) {
-				for (const qm of text.matchAll(/system\s*\(\s*"([^"]+)"/g)) {
-					if (qm[1] && isScriptExecution(qm[1], depth + 1, budget)) return true;
+				for (const sm of text.matchAll(/system\s*\(/g)) {
+					let arg = "";
+					let d = 1;
+					let inStr = false;
+					for (let q = (sm.index ?? 0) + sm[0].length; q < text.length && d > 0; q++) {
+						const ch = text[q] ?? "";
+						if (inStr) {
+							arg += ch;
+							if (ch === "\\" && q + 1 < text.length) arg += text[++q] ?? "";
+							else if (ch === '"') inStr = false;
+							continue;
+						}
+						if (ch === '"') {
+							inStr = true;
+							arg += ch;
+							continue;
+						}
+						if (ch === "(") d++;
+						else if (ch === ")") {
+							d--;
+							if (d === 0) break;
+						}
+						arg += ch;
+					}
+					const literals = [...arg.matchAll(/"((?:\\.|[^"\\])*)"/g)].map((m) =>
+						(m[1] ?? "").replace(/\\(.)/g, "$1"),
+					);
+					const residual = arg.replace(/"(?:\\.|[^"\\])*"/g, "");
+					if (literals.length === 0 || /[A-Za-z_$]/.test(residual)) return true;
+					if (isScriptExecution(literals.join(""), depth + 1, budget)) return true;
+					if (literals.some((lit) => isScriptExecution(lit, depth + 1, budget))) return true;
 				}
-				if (/system\s*\(\s*[^"'\s)]/.test(text)) return true;
 			} else if (dispBase === "sed") {
 				for (const qm of text.matchAll(/["']([^"']+)["']/g)) {
 					const s = qm[1] ?? "";
@@ -1301,15 +1376,62 @@ export function targetsPluginSource(
 			}
 		}
 		const strippedIdx = stripWrappers(toks);
+		// True when every token before p is wrapper syntax only (leading assignments, an env/flock/other wrapper with its flags/flag-values, one flock lockfile, or an env -S split-string's env syntax): no ordinary command word precedes the interpreter, so it is in command position. `env FOO=bar grep python3 setup` and `flock lk echo python3 setup` fail (grep/echo is an ordinary command word); `env FOO=bar python3 setup` and `flock lk python3 setup` pass.
+		const hasWrapperOnlyPrefix = (p: number): boolean => {
+			let idx = 0;
+			const skipAssign = (): void => {
+				const t0 = toks[idx] ?? "";
+				idx++;
+				const rhs = t0.slice(t0.indexOf("=") + 1);
+				if (rhs.length > 0 && (toks[idx] ?? "") === rhs) idx++;
+			};
+			while (idx < p && isAssignment(toks[idx] ?? "")) skipAssign();
+			while (idx < p) {
+				const wbase = tokenBase((toks[idx] ?? "").toLowerCase());
+				if (!WRAPPERS.has(wbase)) return false;
+				idx++;
+				const argFlags = WRAPPER_ARG_FLAGS[wbase] ?? new Set<string>();
+				let afterSplit = false;
+				let lockfilePending = wbase === "flock";
+				while (idx < p) {
+					const t = toks[idx] ?? "";
+					const low = t.toLowerCase();
+					if (t === "--") {
+						idx++;
+						if (lockfilePending && idx < p) {
+							idx++;
+							lockfilePending = false;
+						}
+						break;
+					}
+					if ((wbase === "env" || wbase === "sudo") && isAssignment(t)) {
+						skipAssign();
+						continue;
+					}
+					if (t.length > 1 && t.startsWith("-")) {
+						const eq = low.indexOf("=");
+						const flag = eq >= 0 ? low.slice(0, eq) : low;
+						if (wbase === "env" && (flag === "-s" || flag === "--split-string"))
+							afterSplit = true;
+						if (!afterSplit && eq < 0 && argFlags.has(flag) && low === flag) idx += 2;
+						else idx++;
+						continue;
+					}
+					if (lockfilePending) {
+						idx++;
+						lockfilePending = false;
+						break;
+					}
+					return false;
+				}
+				if (lockfilePending) break;
+			}
+			return idx >= p;
+		};
 		for (let p = 0; p < toks.length; p++) {
 			const pb = tokenBase((toks[p] ?? "").toLowerCase());
 			if (!isInterpreterBase(pb)) continue;
-			const before = toks.slice(0, p);
-			const ctx =
-				p === 0 ||
-				p === strippedIdx ||
-				tokenBase((before[0] ?? "").toLowerCase()) === "env" ||
-				tokenBase((before[0] ?? "").toLowerCase()) === "flock";
+			const ctx = p === 0 || p === strippedIdx || hasWrapperOnlyPrefix(p);
 			if (!ctx) continue;
 			const tail = toks.slice(p + 1);
 			if (
@@ -1839,9 +1961,26 @@ export function targetsPluginSource(
 							SENSITIVE.some((s) => squash(f).includes(squash(s))))
 					)
 						return true;
-					// A computed bare sensitive filename with a runtime-derived prefix (`open(prefix+'muse-pre-tool','w')`): the joined-literal/decode forms naming one in a written script flag even without the directory fragment.
-					if (formIdx >= decodedFrom && [...PLUGIN_SENSITIVE_BASENAMES].some((b) => f.includes(b)))
-						return true;
+					// A computed bare sensitive filename with a runtime-derived prefix (`open(prefix+'muse-pre-tool','w')`): decoded forms naming a uniquely-plugin filename flag without the directory fragment. Generic basenames (`index.ts`, `types.ts`, `muse.ts`, ...) occur in any project, so a decoded form naming only one flags only with a write context in the same value or when a path-like token in it resolves under this tree -- a benign decoded `index.ts` for a /tmp destination (whose literal form passes) must not flag on decode alone.
+					if (formIdx >= decodedFrom) {
+						const UNIQUE_BASENAMES = [
+							"muse-pre-tool",
+							"muse-prompt",
+							"plugin.json",
+							"integrity.sha256",
+							"core.ts",
+							"muse-cli.ts",
+						];
+						if (UNIQUE_BASENAMES.some((b) => f.includes(b))) return true;
+						if (
+							[...PLUGIN_SENSITIVE_BASENAMES].some((b) => f.includes(b)) &&
+							(writesHay ||
+								shellTokens(form).some(
+									(tok) => isPathLikeToken(tok) && resolvesUnderPluginRoot(tok, base),
+								))
+						)
+							return true;
+					}
 				}
 				// to_bytes with a large integer payload feeding a write/open whose exact decoded target could not be proven above (expression arithmetic on the integer, variable rebinding): fail closed rather than trust the fragile single-literal decode.
 				if (

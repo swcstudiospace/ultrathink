@@ -445,8 +445,10 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		).toBe(false);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} must not gate pins on _any`).not.toContain('[ -n "$_any" ]');
-			expect(hookText, `${hook} requires five pins unconditionally`).toContain(
+			expect(hookText, `${hook} gates required pins on pins being present`).toContain(
+				'[ -n "$_any" ]',
+			);
+			expect(hookText, `${hook} requires five pins when entries are present`).toContain(
 				"for _req in hooks/muse-pre-tool",
 			);
 		}
@@ -549,5 +551,40 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		);
 		expect(targetsPluginSource("bash", { command: "make test" }, "/tmp")).toBe(false);
 		expect(targetsPluginSource("bash", { command: "sed -n 's/x/y/p' /tmp/x" }, "/tmp")).toBe(false);
+	});
+
+	test("round5 F-1..F-5: comment-only integrity does not break hooks; env/flock command position; awk concatenation; bare make/-C; decoded generic basename", () => {
+		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
+			expect(hookText, `${hook} must not require pins when integrity has no entries`).toContain(
+				'if [ -n "$_any" ]; then for _req in hooks/muse-pre-tool',
+			);
+		}
+		for (const command of ["env FOO=bar grep python3 setup.py", "flock lk echo python3 setup", "flock lk -c 'echo hi'"]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+		}
+		for (const command of [
+			"env FOO=bar python3 setup",
+			"flock lk python3 setup",
+			"flock lk -c 'python3 /tmp/setup'",
+			`awk 'BEGIN{system("python3 " "/tmp/setup")}'`,
+			"make",
+			"make -C /tmp",
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+		}
+		expect(targetsPluginSource("bash", { command: `awk 'BEGIN{system("echo " "hi")}'` }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "make --version" }, "/tmp")).toBe(false);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/x.ts",
+					content:
+						"const f=String.fromCharCode(105,110,100,101,120,46,116,115); import(f)",
+				},
+				"/tmp",
+			),
+		).toBe(false);
 	});
 });
