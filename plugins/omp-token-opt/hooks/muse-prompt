@@ -1,0 +1,6 @@
+#!/bin/sh
+# Muse UserPromptSubmit hook: runs the token-opt core for one event. Always exits 0 so a missing bun never blocks a prompt.
+trap 'exit 0' EXIT
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+command -v bun >/dev/null 2>&1 || exit 0
+exec bun "$root/src/host/muse-cli.ts"

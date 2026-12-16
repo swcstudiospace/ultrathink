@@ -172,6 +172,27 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			expect(lastSnapshot(h)?.points).toEqual([]);
 		});
 
+		test("rtk exit 3 (rewrite, approval deferred) is applied; exit 1 and 2 leave the command alone", async () => {
+			const cwd = tempDir("token-opt-contract-cwd-");
+			const script = (code: number, prints: boolean) => {
+				const bin = join(tempDir("token-opt-contract-bin-"), "rtk");
+				const body = prints ? `echo "rtk fake $2"; exit ${code}` : `exit ${code}`;
+				writeFileSync(bin, `#!/bin/sh\nif [ "$1" = rewrite ]; then ${body}; fi\n`, { mode: 0o755 });
+				return bin;
+			};
+			const event = { toolName: "bash", cwd, input: { command: "git status" } };
+			for (const code of [0, 3]) {
+				const h = mount({}, { rtkBinary: () => script(code, true) });
+				expect(await h.emit("toolCall", event)).toEqual({
+					input: { command: "rtk fake git status" },
+				});
+			}
+			for (const code of [1, 2]) {
+				const h = mount({}, { rtkBinary: () => script(code, code === 2) });
+				expect(await h.emit("toolCall", event)).toBeUndefined();
+			}
+		});
+
 		test("a bash command is rewritten through rtk unless the host cannot take a new input", async () => {
 			const bin = join(tempDir("token-opt-contract-bin-"), "rtk");
 			writeFileSync(

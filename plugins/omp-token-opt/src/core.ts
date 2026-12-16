@@ -262,7 +262,11 @@ async function readStream(
 	return { text: new TextDecoder().decode(Buffer.concat(chunks)), truncated };
 }
 
-async function runRtk(argv: string[], cwd?: string): Promise<string | null> {
+async function runRtk(
+	argv: string[],
+	cwd?: string,
+	okExitCodes: readonly number[] = [0],
+): Promise<string | null> {
 	const killer = new AbortController();
 	const timer = setTimeout(() => killer.abort(), RTK_TIMEOUT_MS);
 	try {
@@ -276,7 +280,7 @@ async function runRtk(argv: string[], cwd?: string): Promise<string | null> {
 		const { text: stdout, truncated } = await readStream(proc.stdout, 65_536);
 		const exitCode = await proc.exited;
 		// A clipped output is incomplete: a clipped rewrite is a different command, and clipped JSON cannot parse.
-		if (truncated || exitCode !== 0) return null;
+		if (truncated || !okExitCodes.includes(exitCode)) return null;
 		return stdout;
 	} catch {
 		return null;
@@ -325,7 +329,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (rtkExtensionPresent(cwd)) return null;
 		const bin = rtkBinary();
 		if (!bin) return null;
-		const stdout = await runRtk([bin, "rewrite", command], cwd);
+		// rtk exits 0 (rewrite, allow rules cover it) or 3 (rewrite, defer approval to the host). Both are rewrites; 1 and 2 are not.
+		const stdout = await runRtk([bin, "rewrite", command], cwd, [0, 3]);
 		if (stdout === null) return null;
 		const line = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
 		if (line.length === 0 || line.includes("\n") || !line.startsWith("rtk ")) return null;

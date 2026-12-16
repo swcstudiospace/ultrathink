@@ -1,0 +1,30 @@
+{
+	"schemaVersion": 1,
+	"name": "token-opt",
+	"displayName": "Token opt",
+	"version": "0.4.0",
+	"description": "Token savings for Muse: shell-command rewriting before a tool runs and a graph pointer at prompt time. Every feature is off unless its TOKEN_OPT_FF_* flag is set.",
+	"compat": { "source": "native", "manifestDir": ".muse-plugin" },
+	"capabilities": {
+		"skills": [],
+		"commands": [],
+		"hooks": [
+			{
+				"id": "pre-tool-use",
+				"event": "PreToolUse",
+				"command": ["sh", "hooks/muse-pre-tool"],
+				"timeoutMs": 10000,
+				"statusMessage": "Token opt · command rewrite"
+			},
+			{
+				"id": "user-prompt-submit",
+				"event": "UserPromptSubmit",
+				"command": ["sh", "hooks/muse-prompt"],
+				"timeoutMs": 10000,
+				"statusMessage": "Token opt · graph pointer"
+			}
+		],
+		"mcpServers": [],
+		"reminders": []
+	}
+}

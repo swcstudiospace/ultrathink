@@ -1,0 +1,110 @@
+/**
+ * Muse Code binding. Muse runs a plugin's hooks as one short-lived process per event, so the core is mounted for a single
+ * event, driven once, and torn down. State that must outlive the process lives in the core's file ledger and shared cache.
+ *
+ * What Muse can apply (probed on Muse Code 1.5.0, see docs/MUSE-MAPPING.md):
+ *  - PreToolUse `updatedInput`: the shell-command rewrite.
+ *  - UserPromptSubmit `additionalContext`: the graph pointer.
+ * Muse rejects any PostToolUse replacement of a tool result, so `rewriteToolResult` is false and the result shrinkers do not run.
+ */
+import { createTokenOpt, type CoreDeps } from "../core.ts";
+import type {
+	Host,
+	HostCapabilities,
+	HostCommand,
+	HostEventMap,
+	HostTool,
+	SessionStartEvent,
+	SystemPromptRewrite,
+	ToolInputRewrite,
+} from "./types.ts";
+
+export const MUSE_CAPABILITIES: Readonly<HostCapabilities> = Object.freeze({
+	rewriteToolResult: false,
+	rewriteToolInput: true,
+	rewriteSystemPrompt: true,
+	providerRequestHook: false,
+	inProcess: true,
+});
+
+/** The fields of Muse's Claude-shaped hook payload that the binding reads. */
+export interface MuseHookPayload {
+	hook_event_name?: unknown;
+	session_id?: unknown;
+	cwd?: unknown;
+	tool_name?: unknown;
+	tool_input?: unknown;
+}
+
+/** What a hook prints. `null` means print nothing: no change. */
+export type MuseHookOutput =
+	| { hookSpecificOutput: { hookEventName: "PreToolUse"; updatedInput: Record<string, unknown> } }
+	| { hookSpecificOutput: { hookEventName: "UserPromptSubmit"; additionalContext: string } };
+
+type Handlers = { [K in keyof HostEventMap]?: HostEventMap[K] };
+
+class CaptureHost implements Host {
+	readonly capabilities = MUSE_CAPABILITIES;
+	readonly handlers: Handlers = {};
+	registerTool(_tool: HostTool): void {
+		// Muse hooks cannot register tools.
+	}
+	registerCommand(_command: HostCommand): void {
+		// Muse commands are markdown files in the manifest.
+	}
+	on<K extends keyof HostEventMap>(event: K, handler: HostEventMap[K]): void {
+		this.handlers[event] = handler as Handlers[K];
+	}
+}
+
+const str = (value: unknown): string => (typeof value === "string" ? value : "");
+
+/** Muse names tools in title case; the core uses lower-case names. */
+function coreToolName(name: string): string {
+	return name.toLowerCase();
+}
+
+/** Runs one Muse hook event through the core. Never throws: any failure is `null`, so the turn proceeds unchanged. */
+export async function runMuseHook(
+	payload: MuseHookPayload,
+	deps: CoreDeps = {},
+): Promise<MuseHookOutput | null> {
+	try {
+		const event = str(payload.hook_event_name);
+		const host = new CaptureHost();
+		createTokenOpt(host, deps);
+		const start: SessionStartEvent = { sessionId: str(payload.session_id) || undefined };
+		host.handlers.sessionStart?.(start);
+		const cwd = str(payload.cwd) || undefined;
+
+		if (event === "PreToolUse") {
+			const input = payload.tool_input;
+			if (typeof input !== "object" || input === null) return null;
+			const reply: ToolInputRewrite | undefined = await host.handlers.toolCall?.({
+				toolName: coreToolName(str(payload.tool_name)),
+				cwd,
+				input: input as Record<string, unknown>,
+			});
+			// No permissionDecision: the user's own approval policy still decides whether the rewritten call runs.
+			return reply
+				? { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: reply.input } }
+				: null;
+		}
+
+		if (event === "UserPromptSubmit") {
+			const reply: SystemPromptRewrite | undefined = host.handlers.agentStart?.({
+				systemPrompt: [],
+				cwd,
+			});
+			const text = reply?.systemPrompt
+				.filter((part): part is string => typeof part === "string")
+				.join("\n");
+			return text
+				? { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } }
+				: null;
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
