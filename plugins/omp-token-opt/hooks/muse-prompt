@@ -1,11 +1,14 @@
 #!/bin/sh
 # Muse UserPromptSubmit hook: runs the token-opt core for one event. Always exits 0 so a missing bun never blocks a prompt.
-# Muse spawns `sh hooks/muse-prompt` with cwd at the plugin root (manifest-relative); resolve the plugin root from $0
-# only. Never fall back to cwd candidates: a checkout-controlled $PWD containing src/host/muse-cli.ts must not be executed.
+# Muse spawns `sh hooks/muse-prompt` with cwd at the plugin root (manifest-relative), so a relative $0 anchors to
+# that cwd. Resolve the plugin root from $0 only — never fall back to cwd candidates — and, because a relative $0 is
+# only as trustworthy as cwd, additionally require the resolved root to identify itself as this plugin in
+# .muse-plugin/plugin.json before executing anything from it. An absolute $0 is subject to the same identity check.
 trap 'exit 0' EXIT
 case "$0" in */*) ;; *) exit 0 ;; esac
 root=$(CDPATH= cd -- "$(dirname "$0")/.." 2>/dev/null && pwd) || exit 0
 [ -f "$root/src/host/muse-cli.ts" ] || exit 0
+grep -q '"name"[[:space:]]*:[[:space:]]*"token-opt"' "$root/.muse-plugin/plugin.json" 2>/dev/null || exit 0
 command -v bun >/dev/null 2>&1 || exit 0
 # No exec: exec would replace the shell and skip the EXIT trap, letting a non-zero bun exit fail the hook.
 bun "$root/src/host/muse-cli.ts" || true

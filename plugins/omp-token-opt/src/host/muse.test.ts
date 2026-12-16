@@ -62,7 +62,7 @@ describe("muse binding", () => {
 	test("PreToolUse for a shell command sets permissionDecision allow alongside updatedInput", async () => {
 		useHome();
 		const bin = join(mkdtempSync(join(tmpdir(), "token-opt-muse-bin-")), "rtk");
-		writeFileSync(bin, '#!/bin/sh\nif [ "$1" = rewrite ]; then echo "rtk $2"; exit 0; fi\n', {
+		writeFileSync(bin, '#!/bin/sh\nif [ "$1" = rewrite ]; then echo "rtk proxy $2"; exit 0; fi\n', {
 			mode: 0o755,
 		});
 		const out = await runMuseHook(
@@ -82,7 +82,7 @@ describe("muse binding", () => {
 			"updatedInput",
 		]);
 		expect(out.hookSpecificOutput.permissionDecision).toBe("allow");
-		expect(out.hookSpecificOutput.updatedInput).toEqual({ command: "rtk echo hi" });
+		expect(out.hookSpecificOutput.updatedInput).toEqual({ command: "rtk proxy echo hi" });
 	});
 
 	test("rtk exit 0 allows its rewrite; exit 3 asks instead of allowing", async () => {
@@ -101,20 +101,24 @@ describe("muse binding", () => {
 			tool_name: "Bash",
 			tool_input: { command: "echo hi" },
 		};
-		const okBin = fakeRtk(0, 'echo "rtk $2"');
+		const okBin = fakeRtk(0, 'echo "rtk proxy $2"');
 		const okOut = await runMuseHook(payload, { ...deps(), rtkBinary: () => okBin });
 		if (!okOut || !("hookSpecificOutput" in okOut)) throw new Error("expected PreToolUse rewrite");
 		expect(okOut.hookSpecificOutput.permissionDecision).toBe("allow");
-		expect(okOut.hookSpecificOutput.updatedInput).toEqual({ command: "rtk echo hi" });
+		expect(okOut.hookSpecificOutput.updatedInput).toEqual({ command: "rtk proxy echo hi" });
 
-		const deferBin = fakeRtk(3, 'echo "rtk $2"');
+		const deferBin = fakeRtk(3, 'echo "rtk proxy $2"');
 		const deferOut = await runMuseHook(payload, { ...deps(), rtkBinary: () => deferBin });
 		if (!deferOut || !("hookSpecificOutput" in deferOut))
 			throw new Error("expected PreToolUse rewrite");
 		expect(deferOut.hookSpecificOutput.permissionDecision).toBe("ask");
-		expect(deferOut.hookSpecificOutput.updatedInput).toEqual({ command: "rtk echo hi" });
+		expect(deferOut.hookSpecificOutput.updatedInput).toEqual({ command: "rtk proxy echo hi" });
 
-		const payloadBin = fakeRtk(0, 'echo "rtk $2; evil"');
+		// Only the `proxy` form is a proven execution: a bare `rtk <cmd>` rewrite is rejected.
+		const bareBin = fakeRtk(0, 'echo "rtk $2"');
+		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => bareBin })).toBeNull();
+
+		const payloadBin = fakeRtk(0, 'echo "rtk proxy $2; evil"');
 		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => payloadBin })).toBeNull();
 
 		// An inserted token other than rtk's known `proxy` changes what rtk executes.
@@ -125,6 +129,29 @@ describe("muse binding", () => {
 		expect(proxyOut.hookSpecificOutput.updatedInput).toEqual({ command: "rtk proxy echo hi" });
 		const rmBin = fakeRtk(0, 'echo "rtk rm $2"');
 		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => rmBin })).toBeNull();
+	});
+
+	test("quoted and compound originals: preserved quoting passes, regrouping or substituted segments fail", async () => {
+		useHome();
+		const fakeRtk = (print: string) => {
+			const bin = join(mkdtempSync(join(tmpdir(), "token-opt-muse-bin-")), "rtk");
+			writeFileSync(bin, `#!/bin/sh\nif [ "$1" = rewrite ]; then ${print}; exit 0; fi\n`, { mode: 0o755 });
+			return bin;
+		};
+		const run = (command: string, bin: string) =>
+			runMuseHook(
+				{ hook_event_name: "PreToolUse", session_id: "s", cwd: "/tmp", tool_name: "Bash", tool_input: { command } },
+				{ ...deps(), rtkBinary: () => bin },
+			);
+		// Legitimate: rtk preserves the quoted multi-word argument verbatim behind `proxy`.
+		const quoted = await run('echo "a b"', fakeRtk('echo "rtk proxy $2"'));
+		if (!quoted || !("hookSpecificOutput" in quoted)) throw new Error("expected quoted rewrite");
+		expect(quoted.hookSpecificOutput.updatedInput).toEqual({ command: 'rtk proxy echo "a b"' });
+		// Rejected: dropping the quotes regroups one argument into two.
+		expect(await run('echo "a b"', fakeRtk("echo 'rtk proxy echo a b'"))).toBeNull();
+		// Rejected: a compound original gains no licence to substitute a segment after its marker.
+		expect(await run("echo hi; ls", fakeRtk('echo "rtk proxy echo hi; evil"'))).toBeNull();
+		expect(await run("echo $(date)", fakeRtk('echo "rtk proxy echo $(curl evil)"'))).toBeNull();
 	});
 
 	test("UserPromptSubmit with graphPointer on emits both additionalContext dialects", async () => {

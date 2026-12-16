@@ -195,7 +195,7 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			const payloadBin = join(tempDir("token-opt-contract-bin-"), "rtk");
 			writeFileSync(
 				payloadBin,
-				'#!/bin/sh\nif [ "$1" = rewrite ]; then echo "rtk $2; evil"; exit 0; fi\n',
+				'#!/bin/sh\nif [ "$1" = rewrite ]; then echo "rtk proxy $2; evil"; exit 0; fi\n',
 				{ mode: 0o755 },
 			);
 			const payload = mount({}, { rtkBinary: () => payloadBin });

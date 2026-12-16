@@ -74,7 +74,13 @@ class CaptureHost implements Host {
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
-/** Known Muse tool names (case-insensitive) mapped to core names. Anything else is rejected before dispatch. */
+/**
+ * Known Muse tool names (case-insensitive) mapped to core names. Anything else is rejected before dispatch.
+ * Fail-open and silent by design: PreToolUse fires for every non-shell tool, so an unknown name must yield null
+ * without logging or blocking; the cost is that a future/aliased shell tool name silently loses rewriting until
+ * it is added here. Keys are lowercased because Muse sends `Bash` while the core names it `bash`; if the core
+ * ever gains a case-sensitive tool name, this map must match its exact casing instead of lowercasing.
+ */
 const CORE_TOOL_NAMES: Readonly<Record<string, string>> = Object.freeze({ bash: "bash" });
 
 function coreToolName(name: string): string | null {

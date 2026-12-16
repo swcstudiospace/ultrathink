@@ -300,34 +300,96 @@ async function runRtk(
 
 const SHELL_PAYLOAD_MARKERS = [";", "|", "&", "<", ">", "`", "$(", "${"] as const;
 
-/** The only tokens rtk may insert between `rtk ` and the original command (its proxy subcommand). */
-const RTK_INSERTED_PREFIX_TOKENS: readonly string[] = ["proxy"];
+/** Shell-tokenises into decoded argv (unquoted operators as their own tokens); null on an unterminated quote/escape. */
+function shellTokens(input: string): string[] | null {
+	const tokens: string[] = [];
+	let cur = "";
+	let inTok = false;
+	const push = (): void => {
+		if (inTok) {
+			tokens.push(cur);
+			cur = "";
+			inTok = false;
+		}
+	};
+	let i = 0;
+	while (i < input.length) {
+		const c = input[i] as string;
+		if (/\s/.test(c)) {
+			push();
+			i++;
+		} else if (";|&<>".includes(c)) {
+			push();
+			tokens.push(c);
+			i++;
+		} else if (c === "'") {
+			inTok = true;
+			const end = input.indexOf("'", i + 1);
+			if (end === -1) return null;
+			cur += input.slice(i + 1, end);
+			i = end + 1;
+		} else if (c === '"') {
+			inTok = true;
+			i++;
+			let closed = false;
+			while (i < input.length) {
+				const d = input[i] as string;
+				if (d === '"') {
+					closed = true;
+					i++;
+					break;
+				}
+				if (d === "\\" && i + 1 < input.length && '$`"\\'.includes(input[i + 1] as string)) {
+					cur += input[i + 1];
+					i += 2;
+				} else {
+					cur += d;
+					i++;
+				}
+			}
+			if (!closed) return null;
+		} else if (c === "\\") {
+			if (i + 1 >= input.length) return null;
+			inTok = true;
+			cur += input[i + 1];
+			i += 2;
+		} else {
+			inTok = true;
+			cur += c;
+			i++;
+		}
+	}
+	push();
+	return tokens;
+}
 
 /**
- * True when the text after `rtk ` is the original command, optionally preceded only by
- * the known rtk-inserted token(s) above. Any other inserted word would change the
- * program rtk runs, so it does not correspond. A rewrite that appends a shell payload
- * (`; <payload>`, pipes, substitutions) or trailing arguments, or that drops part of
- * the original, likewise must not be substituted.
+ * True only when the text after `rtk ` is `proxy ` plus the original command itself.
+ * The `proxy` token is required (a bare `rtk <cmd>` is not a proven proxy execution),
+ * and the suffix must match the original both as whitespace-normalised text — so
+ * re-quoting/regrouping (`echo "a b"` vs `echo a b`, `"*"` vs `*`) is rejected — and
+ * as shell-tokenised argv — so whitespace runs inside quotes cannot hide a change.
+ * Marker counts must match the original unconditionally: a compound original
+ * (`a; b`, `echo $(date)`) gains no licence to substitute or append a payload segment.
  */
 function rtkRewriteCorresponds(remainder: string, command: string): boolean {
 	const original = command.trim();
 	if (remainder.length === 0 || original.length === 0) return false;
+	if (!/^proxy\s+/.test(remainder)) return false;
+	const rest = remainder.replace(/^proxy\s+/, "");
 	for (const marker of SHELL_PAYLOAD_MARKERS) {
-		if (remainder.includes(marker) && !original.includes(marker)) return false;
+		const count = (s: string): number => s.split(marker).length - 1;
+		if (count(rest) !== count(original)) return false;
 	}
-	const originalTokens = original.split(/\s+/).filter((token) => token.length > 0);
-	const remainderTokens = remainder.split(/\s+/).filter((token) => token.length > 0);
-	if (remainderTokens.length < originalTokens.length) return false;
-	const prefix = remainderTokens.slice(0, remainderTokens.length - originalTokens.length);
-	if (
-		prefix.length !== 0 &&
-		(prefix.length !== RTK_INSERTED_PREFIX_TOKENS.length ||
-			!prefix.every((token, i) => token === RTK_INSERTED_PREFIX_TOKENS[i]))
-	)
-		return false;
-	const suffix = remainderTokens.slice(remainderTokens.length - originalTokens.length);
-	return suffix.join(" ") === originalTokens.join(" ");
+	const norm = (s: string): string => s.split(/\s+/).filter((t) => t.length > 0).join(" ");
+	if (norm(rest) !== norm(original)) return false;
+	const restTokens = shellTokens(rest);
+	const originalTokens = shellTokens(original);
+	if (restTokens === null || originalTokens === null) return false;
+	return (
+		restTokens.length === originalTokens.length &&
+		restTokens.every((token, i) => token === originalTokens[i])
+	);
 }
 
 function parseRtkTotalSaved(text: string): number | null {
