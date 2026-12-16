@@ -198,8 +198,8 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 					cwd: typeof event.cwd === "string" ? event.cwd : undefined,
 					input: event.input,
 				});
-				// omp cannot ask before applying a rewritten input: never apply an approval-deferred rewrite silently.
-				return reply?.requiresApproval ? undefined : reply;
+				// omp cannot ask before applying a rewritten input. The core never hands a host that cannot ask a rewritten command — its requiresApproval replies carry the original input — so applying the reply cannot silently apply a rewrite; omp's own approval flow decides on that original input.
+				return reply;
 			});
 		},
 		toolResult(handler) {

@@ -182,4 +182,42 @@ describe("muse binding", () => {
 		);
 		expect(out).toBeNull();
 	});
+
+	test("a shell-like alias is rewritten, and the pre-approval spawn runs from a neutral cwd with no relative HOME", async () => {
+		useHome();
+		const marker = join(tempDir("token-opt-muse-spawn-"), "seen");
+		const bin = join(tempDir("token-opt-muse-rtk-"), "rtk");
+		writeFileSync(
+			bin,
+			`#!/bin/sh\nprintf "%s\\n%s\\n" "$PWD" "\${HOME:-unset}" > "${marker}"\necho "rtk fake $2"\n`,
+			{ mode: 0o755 },
+		);
+		const prevHome = process.env.HOME;
+		process.env.HOME = "relative-home";
+		try {
+			const out = await runMuseHook(
+				{
+					hook_event_name: "PreToolUse",
+					session_id: "s",
+					cwd: "/tmp",
+					tool_name: "Shell",
+					tool_input: { command: "git status" },
+				},
+				{ ...deps(), rtkBinary: () => bin },
+			);
+			expect(out).toEqual({
+				hookSpecificOutput: {
+					hookEventName: "PreToolUse",
+					updatedInput: { command: "rtk fake git status" },
+					permissionDecision: "ask",
+				},
+			});
+		} finally {
+			if (prevHome === undefined) delete process.env.HOME;
+			else process.env.HOME = prevHome;
+		}
+		const seen = (await Bun.file(marker).text()).trim().split("\n");
+		expect(seen[0]).toBe("/");
+		expect(seen[1]).toBe("unset");
+	});
 });

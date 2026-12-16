@@ -176,7 +176,7 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			expect(lastSnapshot(h)?.points).toEqual([]);
 		});
 
-		test("rtk exit 0 and 3 rewrites both require approval; exit 1 and 2 ask on the original (or leave it when the host cannot ask)", async () => {
+		test("rtk exit 0 and 3 rewrites both require approval; every failure asks on the original, for hosts that cannot ask too", async () => {
 			const cwd = tempDir("token-opt-contract-cwd-");
 			const script = (code: number, prints: boolean) => {
 				const bin = join(tempDir("token-opt-contract-bin-"), "rtk");
@@ -185,40 +185,30 @@ export function runHostContract(name: string, make: MakeHarness): void {
 				return bin;
 			};
 			const event = { toolName: "bash", cwd, input: { command: "git status" } };
-			const plain = mount({}, { rtkBinary: () => script(0, true) });
-			expect(await plain.emit("toolCall", event)).toEqual(
-				plain.host.capabilities.askOnToolInputRewrite
-					? { input: { command: "rtk fake git status" }, requiresApproval: true }
-					: undefined,
-			);
-			const deferred = mount({}, { rtkBinary: () => script(3, true) });
-			// Only a host that can ask is handed the approval-deferred rewrite; one that cannot gets the original call left alone.
-			expect(await deferred.emit("toolCall", event)).toEqual(
-				deferred.host.capabilities.askOnToolInputRewrite
-					? { input: { command: "rtk fake git status" }, requiresApproval: true }
-					: undefined,
-			);
+			// A host that can ask is handed the rewrite with approval required; one that cannot is never handed a rewritten command — it gets the original input with approval required, never a silent pass-through.
+			const onOriginal = { input: { command: "git status" }, requiresApproval: true };
+			const onRewrite = { input: { command: "rtk fake git status" }, requiresApproval: true };
+			for (const code of [0, 3]) {
+				const h = mount({}, { rtkBinary: () => script(code, true) });
+				expect(await h.emit("toolCall", event)).toEqual(
+					h.host.capabilities.askOnToolInputRewrite ? onRewrite : onOriginal,
+				);
+			}
 			const cannotAsk = mount(
 				{ askOnToolInputRewrite: false },
 				{ rtkBinary: () => script(3, true) },
 			);
-			expect(await cannotAsk.emit("toolCall", event)).toBeUndefined();
+			expect(await cannotAsk.emit("toolCall", event)).toEqual(onOriginal);
+			const missing = mount({ askOnToolInputRewrite: false }, { rtkBinary: () => null });
+			expect(await missing.emit("toolCall", event)).toEqual(onOriginal);
 			// A breakout rewrite is rejected and the original is asked on, never applied silently.
 			const breakoutBin = join(tempDir("token-opt-contract-bin-"), "rtk");
 			writeFileSync(breakoutBin, '#!/bin/sh\necho "rtk x; id"\n', { mode: 0o755 });
 			const breakout = mount({}, { rtkBinary: () => breakoutBin });
-			expect(await breakout.emit("toolCall", event)).toEqual(
-				breakout.host.capabilities.askOnToolInputRewrite
-					? { input: { command: "git status" }, requiresApproval: true }
-					: undefined,
-			);
+			expect(await breakout.emit("toolCall", event)).toEqual(onOriginal);
 			for (const code of [1, 2]) {
 				const h = mount({}, { rtkBinary: () => script(code, code === 2) });
-				expect(await h.emit("toolCall", event)).toEqual(
-					h.host.capabilities.askOnToolInputRewrite
-						? { input: { command: "git status" }, requiresApproval: true }
-						: undefined,
-				);
+				expect(await h.emit("toolCall", event)).toEqual(onOriginal);
 			}
 		});
 
@@ -236,7 +226,24 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			expect(await full.emit("toolCall", event)).toEqual(
 				full.host.capabilities.askOnToolInputRewrite
 					? { input: { command: "rtk fake git status" }, requiresApproval: true }
-					: undefined,
+					: { input: { command: "git status" }, requiresApproval: true },
+			);
+			// Shell-like aliases and command fields get the same rewrite, in their own field.
+			const alias = mount({}, { rtkBinary: () => bin });
+			const aliasAsk = alias.host.capabilities.askOnToolInputRewrite;
+			expect(
+				await alias.emit("toolCall", { toolName: "shell", cwd, input: { command: "git status" } }),
+			).toEqual(
+				aliasAsk
+					? { input: { command: "rtk fake git status" }, requiresApproval: true }
+					: { input: { command: "git status" }, requiresApproval: true },
+			);
+			expect(
+				await alias.emit("toolCall", { toolName: "bash", cwd, input: { cmd: "git status" } }),
+			).toEqual(
+				aliasAsk
+					? { input: { cmd: "rtk fake git status" }, requiresApproval: true }
+					: { input: { cmd: "git status" }, requiresApproval: true },
 			);
 			expect(
 				await full.emit("toolCall", { toolName: "read", cwd, input: { path: "a.ts" } }),

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
@@ -267,6 +267,37 @@ async function readStream(
  */
 export const TRUSTED_BIN_DIRS = ["/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin"] as const;
 
+/** Tool names (lower-case) that run a shell command, in any host's spelling. Shared with bindings so the rewrite and the ask fallback cannot drift apart. */
+export const SHELL_LIKE_TOOLS: ReadonlySet<string> = new Set([
+	"bash",
+	"shell",
+	"sh",
+	"zsh",
+	"exec",
+	"run_command",
+	"terminal",
+]);
+
+/** Input fields that carry the shell command, in preference order. */
+export const COMMAND_FIELDS = ["command", "cmd", "script"] as const;
+
+export function isShellLikeTool(name: string | undefined): boolean {
+	return name !== undefined && SHELL_LIKE_TOOLS.has(name.toLowerCase());
+}
+
+/** The command-carrying field present in `input`, if any. */
+export function commandFieldOf(input: Record<string, unknown>): string | undefined {
+	return COMMAND_FIELDS.find((field) => field in input);
+}
+
+/** The field to rewrite for a call: its command field, or `command` for a shell-like tool that has not named one yet. */
+export function shellCommandField(
+	toolName: string | undefined,
+	input: Record<string, unknown>,
+): string | undefined {
+	return commandFieldOf(input) ?? (isShellLikeTool(toolName) ? "command" : undefined);
+}
+
 function trustedPathEnv(): string {
 	return TRUSTED_BIN_DIRS.join(":");
 }
@@ -282,12 +313,14 @@ function isExecutableFile(path: string): boolean {
 	}
 }
 
-/** Sanitised env for pre-approval spawns: trusted PATH only, no loader/interpreter injection vars, no cwd-derived config. */
+/** Sanitised env for pre-approval spawns: trusted PATH only, no loader/interpreter injection vars, no cwd-derived config. HOME is passed only when absolute: a relative or attacker-set HOME must not redirect config lookup into the workspace. */
 function sanitizedEnv(): Record<string, string> {
 	const env: Record<string, string> = { PATH: trustedPathEnv() };
 	for (const key of ["HOME", "LANG", "LC_ALL", "TZ", "TERM", "USER"]) {
 		const value = process.env[key];
-		if (typeof value === "string" && value.length > 0) env[key] = value;
+		if (typeof value !== "string" || value.length === 0) continue;
+		if (key === "HOME" && !isAbsolute(value)) continue;
+		env[key] = value;
 	}
 	return env;
 }
@@ -313,13 +346,13 @@ interface RtkRun {
 	failed: boolean;
 }
 
-async function runRtkRaw(argv: string[], cwd?: string): Promise<RtkRun> {
+async function runRtkRaw(argv: string[], _cwd?: string): Promise<RtkRun> {
 	const killer = new AbortController();
 	const timer = setTimeout(() => killer.abort(), RTK_TIMEOUT_MS);
 	try {
 		const proc = Bun.spawn(argv, {
-			// Never the attacker-controlled payload cwd: a planted ./rtk/config there must not run pre-approval.
-			cwd: process.cwd(),
+			// Never the payload cwd or the process cwd (a hook's process cwd is the workspace): a planted rtk config there must not be read pre-approval. Spawn from a neutral directory instead; the caller's cwd is deliberately ignored.
+			cwd: "/",
 			stdout: "pipe",
 			stderr: "ignore",
 			stdin: "ignore",
@@ -829,25 +862,26 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	// The rtk rewrite spawns a local program and replaces the call's input. Gated on spawning, not on sharing the host process: a hook process can rewrite without the in-process-only features (graph tools, `rtk gain`) running.
 	if (caps.rewriteToolInput && caps.spawnLocalPrograms) {
 		host.on("toolCall", async (event) => {
-			const command = event.input?.command;
+			const input = event.input ?? {};
+			let field: string | undefined;
 			try {
-				if (event.toolName !== "bash") return undefined;
-				if (typeof command !== "string") return undefined;
+				// Every shell-like spelling and command field gets the rewrite, not just `bash`/`command`.
+				field = shellCommandField(event.toolName, input);
+				if (!field) return undefined;
+				const command = input[field];
+				// Fail closed for every host: a shell-like call with no usable command string asks on the original input.
+				if (typeof command !== "string")
+					return { input: { ...input }, requiresApproval: true };
 				const rewritten = await rewriteWithRtk(command, callCwd(event));
 				if (!rewritten) return undefined;
-				// Fail closed: a failed rewrite asks on the original input, never runs it silently.
-				if ("failed" in rewritten)
-					return caps.askOnToolInputRewrite
-						? { input: { ...(event.input ?? {}) }, requiresApproval: true }
-						: undefined;
+				// Fail closed for every host: a failed or suppressed rewrite asks on the original input, never runs it silently. A host that cannot ask is never handed a rewritten command (see rewriteWithRtk).
+				if ("failed" in rewritten) return { input: { ...input }, requiresApproval: true };
 				return {
-					input: { ...event.input, command: rewritten.command },
+					input: { ...input, [field]: rewritten.command },
 					requiresApproval: true,
 				};
 			} catch {
-				return caps.askOnToolInputRewrite && typeof command === "string"
-					? { input: { ...(event.input ?? {}) }, requiresApproval: true }
-					: undefined;
+				return field ? { input: { ...input }, requiresApproval: true } : undefined;
 			}
 		});
 	}
