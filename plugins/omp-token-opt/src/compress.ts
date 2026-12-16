@@ -52,6 +52,20 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 	let escapeEnd = -1;
 	const isIntro = (c: number): boolean =>
 		c === 0x1b || c === 0x9b || c === 0x9d || c === 0x90 || c === 0x98 || c === 0x9e || c === 0x9f;
+	// Per-copied-code-point metadata recorded in original-text coordinates (F-1): the
+	// maxLen trim must reuse this, never re-derive escape payload boundaries, depth or
+	// grapheme state by rescanning `out` (dropped stray PDIs can recombine an introducer
+	// with following text there and alias payload boundaries).
+	const metaCp: number[] = [];
+	const metaInEsc: boolean[] = [];
+	const metaIntro: boolean[] = [];
+	const metaDepth: number[] = [];
+	const metaRiRun: number[] = [];
+	const metaEscStart: number[] = [];
+	const metaOutEnd: number[] = [];
+	let metaRiRunVal = 0;
+	let metaPrevVisible = -1;
+	let curEscStart = -1;
 	for (let i = 0; i < text.length; ) {
 		const cp = text.codePointAt(i) ?? 0;
 		const len = cp > 0xffff ? 2 : 1;
@@ -59,68 +73,71 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 		if (i < escapeEnd) {
 			out += s;
 			boundInput.push(i + len);
+			metaCp.push(cp); metaInEsc.push(true); metaIntro.push(false);
+			metaDepth.push(stack.length); metaRiRunVal = 0; metaRiRun.push(metaRiRunVal);
+			metaEscStart.push(curEscStart); metaOutEnd.push(out.length);
+			metaPrevVisible = -1;
 			i += len;
 			continue;
 		}
-		if (isIntro(cp)) escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len);
+		const intro = isIntro(cp);
+		if (intro) { escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len); curEscStart = metaCp.length; }
+		let copied = true;
 		if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) {
 			stack.push(cp);
-			out += s;
-			boundInput.push(i + len);
 		} else if (cp === 0x2069) {
-			if (stack.length > 0) {
-				stack.pop();
-				out += s;
-				boundInput.push(i + len);
-			}
+			if (stack.length > 0) stack.pop();
+			else copied = false;
 			// Stray PDI: dropped from `out` and recorded nowhere; it is not a copied
 			// boundary, so it cannot share a pos with a different depth/coverage.
-		} else {
+		}
+		if (copied) {
 			out += s;
 			boundInput.push(i + len);
+			const visible = !intro;
+			if (!visible) metaRiRunVal = 0;
+			else if (cp >= 0x1f1e6 && cp <= 0x1f1ff) metaRiRunVal = metaPrevVisible === 0x200d ? 0 : metaRiRunVal + 1;
+			else metaRiRunVal = 0;
+			metaCp.push(cp); metaInEsc.push(false); metaIntro.push(intro);
+			metaDepth.push(stack.length); metaRiRun.push(metaRiRunVal);
+			metaEscStart.push(intro ? curEscStart : -1); metaOutEnd.push(out.length);
+			metaPrevVisible = visible ? cp : -1;
 		}
 		i += len;
 	}
+
 	const bounded = maxLen !== undefined && Number.isSafeInteger(maxLen) && maxLen >= 0;
 	if (bounded && maxLen !== undefined && out.length + stack.length > maxLen) {
 		let bestPos = 0;
 		let bestDepth = 0;
 		let bestBoundary = 0;
-		let depth = 0;
-		let boundary = 0;
-		let riRun = 0;
-		let prevCp = -1;
-		let escapeEnd = -1;
-		for (let i = 0; i < out.length; ) {
-			const cp = out.codePointAt(i) ?? 0;
-			const len = cp > 0xffff ? 2 : 1;
-			const inEsc = i < escapeEnd;
-			if (!inEsc && isIntro(cp)) escapeEnd = Math.max(escapeSequenceEndAt(out, i), i + len);
-			if (!inEsc && (cp === 0x2066 || cp === 0x2067 || cp === 0x2068)) depth += 1;
-			else if (!inEsc && cp === 0x2069 && depth > 0) depth -= 1;
-			if (!inEsc && cp >= 0x1f1e6 && cp <= 0x1f1ff) riRun = prevCp === 0x200d ? 0 : riRun + 1;
-			else riRun = 0;
-			i += len;
-			boundary += 1;
-			// Grapheme-safe trim end (F-3): never end at a dangling ZWJ, after an odd
-			// RI run (half a flag pair), or on a base whose extend continuation in
-			// `out` (mark, selector, skin tone, keycap mark) the trim would cut off.
-			const nextCp = i < out.length ? (out.codePointAt(i) ?? -1) : -1;
+		// Trim scan over the original-context metadata (F-1): depth, RI/ZWJ state and
+		// the next-code-point extend test all use the next copied point's own recorded
+		// escape status, so payload boundaries never alias real grapheme boundaries.
+		for (let k = 0; k < metaCp.length; k += 1) {
+			const cp = metaCp[k] as number;
+			const i = metaOutEnd[k] as number;
+			const depth = metaDepth[k] as number;
+			const inEsc = metaInEsc[k] as boolean;
+			const intro = metaIntro[k] as boolean;
+			const nextCp = k + 1 < metaCp.length ? (metaCp[k + 1] as number) : -1;
 			const nextExtend =
 				!inEsc &&
+				!intro &&
 				nextCp >= 0 &&
 				nextCp !== 0x200d &&
+				metaInEsc[k + 1] !== true &&
+				metaIntro[k + 1] !== true &&
 				(nextCp === 0x20e3 ||
 					(nextCp >= 0xfe00 && nextCp <= 0xfe0f) ||
 					(nextCp >= 0xe0100 && nextCp <= 0xe01ef) ||
 					(nextCp >= 0x1f3fb && nextCp <= 0x1f3ff) ||
-					/\p{M}/u.test(String.fromCodePoint(nextCp)));
-			if (i + depth <= maxLen && (inEsc || cp !== 0x200d) && riRun % 2 === 0 && !nextExtend) {
+					(nextCp <= 0x10ffff && /\p{M}/u.test(String.fromCodePoint(nextCp))));
+			if (i + depth <= maxLen && (inEsc || intro || cp !== 0x200d) && ((metaRiRun[k] as number) % 2 === 0) && !nextExtend) {
 				bestPos = i;
 				bestDepth = depth;
-				bestBoundary = boundary;
+				bestBoundary = k + 1;
 			}
-			prevCp = inEsc ? -1 : cp;
 		}
 		let kept = out.slice(0, bestPos);
 		let bestInput = boundInput[bestBoundary] ?? bestPos;
@@ -168,21 +185,30 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 			}
 			bestInput = boundInput[cps] ?? kept.length;
 		}
-		// Escape-aware depth recomputed unconditionally on the final kept prefix (clamp and/or escape trim may have shortened it): isolates inside terminated escape payloads are opaque, never counted.
+		// Depth unconditionally from the original-context metadata at the final kept
+		// boundary (clamp and/or escape trim may have shortened it): never rescanned
+		// from `kept`, whose dropped stray PDIs could alias payload boundaries (F-1).
 		{
-			let d = 0;
-			let escEnd = -1;
+			// Meta-based escape trim: a kept prefix ending inside (or at the introducer
+			// of) an escape sequence in original coordinates cuts to its introducer,
+			// regardless of what a rescan of `out`/`kept` would recombine.
+			let keptCps = 0;
 			for (let i = 0; i < kept.length; ) {
-				const cp = kept.codePointAt(i) ?? 0;
-				const l = cp > 0xffff ? 2 : 1;
-				if (i < escEnd) { i += l; continue; }
-				if (cp === 0x1b || cp === 0x9b || cp === 0x9d || cp === 0x90 || cp === 0x98 || cp === 0x9e || cp === 0x9f)
-					escEnd = Math.max(escapeSequenceEndAt(kept, i), i + l);
-				else if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) d += 1;
-				else if (cp === 0x2069 && d > 0) d -= 1;
-				i += l;
+				i += (kept.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
+				keptCps += 1;
 			}
-			bestDepth = d;
+			if (keptCps > 0 && keptCps <= metaCp.length) {
+				const lastK = keptCps - 1;
+				if (metaInEsc[lastK] === true || metaIntro[lastK] === true) {
+					const escStart = metaEscStart[lastK] as number;
+					if (escStart >= 0 && escStart < keptCps) {
+						kept = out.slice(0, escStart > 0 ? (metaOutEnd[escStart - 1] as number) : 0);
+						keptCps = escStart;
+						bestInput = boundInput[escStart] ?? kept.length;
+					}
+				}
+			}
+			bestDepth = keptCps > 0 && keptCps <= metaDepth.length ? (metaDepth[keptCps - 1] as number) : 0;
 		}
 		return {
 			text: kept + "\u2069".repeat(bestDepth),

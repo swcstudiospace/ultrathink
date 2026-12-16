@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
+import { escapeSequenceEndAt } from "./normalize.ts";
 
 const SOURCE_EXT = /\.(ts|tsx|js|jsx|py|go|rs)$/;
 const SKIM_LINE =
@@ -268,8 +269,11 @@ export function readSkimSpan(
 		// Stat-less entries serve only under an exact expectedHash pin (checked
 		// above) and only while the path stays unresolved on disk: a path that
 		// has since appeared stales the entry. Fail closed without destroying it.
-		if (expectedHash === undefined) return null;
-		if (skimStat(key) !== null) return null;
+		// F-4: a caller-supplied expectedHash plus a failing statSync proves nothing
+		// about freshness (the hash is published in the skim marker, and a file
+		// mutated via a dynamically constructed path evading mention eviction may
+		// still not stat from here). Stat-less entries are never served.
+		return null;
 	}
 	const body = entry.body;
 	// Truncated archive (F-7): spans reaching past the retained prefix fail closed
@@ -293,13 +297,32 @@ export function readSkimSpan(
 		pos = nl + 1;
 	}
 	let stop = pos;
+	let endPos = body.length;
 	for (let taken = from; taken < to; taken += 1) {
 		const nl = body.indexOf("\n", stop);
-		if (nl === -1) return body.slice(pos);
-		if (taken === to - 1) return body.slice(pos, nl);
+		if (nl === -1) { endPos = body.length; break; }
+		if (taken === to - 1) { endPos = nl; break; }
 		stop = nl + 1;
 	}
-	return "";
+	// F-6: a fragment cut (post-skim span) must be judged in full-body coordinates:
+	// an escape whose introducer precedes the span may own the span head as payload,
+	// and one crossing the span end must not ship its partial payload at the tail.
+	{
+		let i = 0;
+		while (i < endPos) {
+			const c = body.charCodeAt(i);
+			if (c === 0x1b || c === 0x9b || c === 0x9d || c === 0x90 || c === 0x98 || c === 0x9e || c === 0x9f) {
+				const seqEnd = Math.max(escapeSequenceEndAt(body, i), i + 1);
+				if (i < pos && seqEnd > pos) pos = seqEnd;
+				else if (i >= pos && seqEnd > endPos) endPos = i;
+				i = Math.max(seqEnd, i + 1);
+				continue;
+			}
+			i += 1;
+		}
+	}
+	if (pos >= endPos) return "";
+	return body.slice(pos, endPos);
 }
 
 function skipBody(text: string): boolean {
@@ -342,6 +365,9 @@ export function skimSource(
 		// One hash pass serves the memo check and the marker (F-5); a re-read of the same body reuses the memoized skim instead of rescanning.
 		const bodyHash = skimHash(retained);
 		const memoKey = canonicalSkimPath(path);
+		// F-6: bail on the retained subject (what is actually skimmed) before any
+		// memo reuse, in truncated and untruncated cases alike.
+		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(retained)) return body;
 		const memoHit = subjectTruncated ? undefined : skimMemo.get(memoKey);
 		if (memoHit && memoHit.hash === bodyHash) return memoHit.result;
 		// F-3: a kept declaration line cannot be trusted when any escape
@@ -350,7 +376,6 @@ export function skimSource(
 		// fragment-local scan of the joined lines would ship it as plain text.
 		// Bail to the full body so the caller's full-text normalize scan judges
 		// every sequence in context.
-		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(body)) return body;
 		const kept: string[] = [];
 		const scanLimit = retained.length;
 		for (let pos = 0; pos <= scanLimit && kept.length < SKIM_MAX_LINES; ) {

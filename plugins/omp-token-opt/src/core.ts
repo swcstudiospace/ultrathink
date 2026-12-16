@@ -300,8 +300,24 @@ function hasLoneSurrogateIn(s: string): boolean {
 	}
 	return false;
 }
-/** Repairs grapheme-split boundaries (F-2): unsafe head/tail ends at the last omitted marker and at the text end, adjusting the omitted count by dropped chars. Returns `text` unchanged when no boundary is unsafe. */
-function repairGraphemeBoundaries(text: string): string {
+/** Index of the marker in `s` closest to the genuine 60/40 split, or -1 (F-2/F-3). */
+function closestMarkerIndex(s: string): number {
+	const re = /\n… omitted (\d+) chars …\n/g;
+	let best = -1;
+	let idx = -1;
+	let bestDev = Infinity;
+	let m: RegExpExecArray | null;
+	while ((m = re.exec(s)) !== null) {
+		idx += 1;
+		const h = m.index;
+		const t = s.length - m.index - m[0].length;
+		const dev = Math.abs(h - (h + t) * 0.6) + Math.abs(t - (h + t) * 0.4);
+		if (dev < bestDev) { bestDev = dev; best = idx; }
+	}
+	return best;
+}
+/** Repairs grapheme-split boundaries (F-2): unsafe head/tail ends at the last omitted marker and at the text end, adjusting the omitted count by dropped chars. Returns `text` unchanged when no boundary is unsafe. `drops[i]` is the chars dropped adjacent to marker i, so callers can advance a known prior by exactly the genuine marker's drop. */
+function repairGraphemeBoundaries(text: string): { text: string; drops: number[] } {
 	// Only a single marker is trusted (F-2): multiple marker-like lines mean
 	// attacker content forged one, so no boundary is repaired from any of them.
 	// Only the cut-adjacent ends are unsafe (F-4): the head end and tail start at
@@ -309,7 +325,7 @@ function repairGraphemeBoundaries(text: string): string {
 	// or a trailing lone RI/ZWJ there is complete legitimate content.
 	const re = /\n… omitted (\d+) chars …\n/g;
 	const markers = [...text.matchAll(re)];
-	if (markers.length === 0) return text;
+	if (markers.length === 0) return { text, drops: [] };
 	// A second marker-like line in retained content must not disable repair of
 	// the genuine marker-adjacent boundary (F-2): repair the cut-adjacent ends
 	// at every marker, adjusting each marker's count by its adjacent drops.
@@ -338,7 +354,7 @@ function repairGraphemeBoundaries(text: string): string {
 	});
 	const droppedTotal =
 		headDropped.reduce((a, b) => a + b, 0) + tailDropped.reduce((a, b) => a + b, 0);
-	if (droppedTotal === 0) return text;
+	if (droppedTotal === 0) return { text, drops: markers.map(() => 0) };
 	let rebuilt = newSegs[0] as string;
 	for (let i = 0; i < markers.length; i += 1) {
 		const mk = markers[i] as RegExpExecArray;
@@ -348,7 +364,10 @@ function repairGraphemeBoundaries(text: string): string {
 		const dropped = (tailDropped[i] as number) + (headDropped[i + 1] as number);
 		rebuilt += `\n… omitted ${Number(mk[1]) + dropped} chars …\n${newSegs[i + 1] as string}`;
 	}
-	return rebuilt;
+	return {
+		text: rebuilt,
+		drops: markers.map((_, i) => (tailDropped[i] as number) + (headDropped[i + 1] as number)),
+	};
 }
 /** Evict skim entries for every string value nested anywhere in a mutating tool's input (F-4: alternate/nested path fields), plus mentioned paths, plus targets named inside a script a bash command runs. Fails closed: a mention or unreadable script evicts by basename/content mention. */
 function evictSkimForInput(input: unknown, toolName?: string): void {
@@ -2025,10 +2044,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// must also escalate - balance-only closure would ship it raw (F-1/F-6). Flag-on
 		// already-normalized text legitimately carries balanced isolates, so it keeps
 		// the introducer-only gate above.
-		if (!flags.normalizeOutput && hasFlagOffControl(text)) return finalizeChecked(text, cap, priorOmitted);
+		if (!flags.normalizeOutput && hasFlagOffControl(text)) return sanitizeFlagOff(text, cap, priorOmitted);
 		// F-2: balance does not repair RI parity/ZWJ/lone surrogates from shrink cuts.
 		const repaired0 = repairGraphemeBoundaries(text);
-		if (repaired0 !== text || hasLoneSurrogateIn(text)) return finalizeChecked(repaired0, cap, priorOmitted);
+		if (repaired0.text !== text || hasLoneSurrogateIn(text)) {
+			const gi = closestMarkerIndex(repaired0.text);
+			const adj = (priorOmitted ?? 0) + (gi >= 0 ? (repaired0.drops[gi] ?? 0) : 0);
+			return finalizeChecked(repaired0.text, cap, adj);
+		}
 		// Balance-only closure (F-4): never re-run normalizeCheckedOutput here - it strips
 		// shrink-inserted balanced PDIs/re-openers, re-wraps runs fresh, and can expand past
 		// cap or lose isolate pairing. Shrink/balance cuts of already-checked text cannot
@@ -2045,7 +2068,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 		const done = cur.length <= cap ? cur : balanceDirectionalIsolates(recutMarkedOmitted(cur, cap, priorOmitted), cap);
 		const repairedDone = repairGraphemeBoundaries(done);
-		if (repairedDone !== done || hasLoneSurrogateIn(done)) return finalizeChecked(repairedDone, cap, priorOmitted);
+		if (repairedDone.text !== done || hasLoneSurrogateIn(done)) {
+			const gi = closestMarkerIndex(repairedDone.text);
+			const adj = (priorOmitted ?? 0) + (gi >= 0 ? (repairedDone.drops[gi] ?? 0) : 0);
+			return finalizeChecked(repairedDone.text, cap, adj);
+		}
 		// F-3: a balance trim to cap cuts the text end (not a marker-adjacent end,
 		// so repairGraphemeBoundaries never sees it): a dangling ZWJ or lone RI
 		// just before the appended PDIs must close through the checked loop.
@@ -2067,7 +2094,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						adjusted.slice(0, last.index) +
 						`\n… omitted ${Number(last[1]) + dropped} chars …\n` +
 						adjusted.slice(last.index + last[0].length);
-				return finalizeChecked(adjusted, cap, priorOmitted);
+				return finalizeChecked(adjusted, cap, (priorOmitted ?? 0) + dropped);
 			}
 		}
 		return done;
@@ -2197,10 +2224,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 		if (normalized.length > cap && /\n… omitted \d+ chars …\n/.test(normalized)) {
 			// Raw-derived text (F-5): any marker here is attacker content, never a trusted add-back; recompute from the true normalized length. An adjusted genuine marker instead supplies its true omission.
-			const recut = recutMarkedOmitted(normalized, cap, adjustedOmitted ?? priorOmitted);
+			const recut = recutMarkedOmitted(normalized, cap, adjustedOmitted ?? priorOmitted ?? -1);
 			if (!/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(recut)) return recut;
 		}
-		const finalized = finalizeChecked(normalized, cap, adjustedOmitted ?? priorOmitted);
+		const finalized = finalizeChecked(normalized, cap, adjustedOmitted ?? priorOmitted ?? -1);
 		// F-2: finalizeChecked re-normalizes/recuts from the stripped text, so chars it strips (or drops before any marker existed) must still be counted in the claim: bump the final marker by the uncounted retained delta (finalize's own recut drops are already in its claim, hence the subtraction), or by the pre-sanitize stripped+prior+pre-cap total when no adjusted marker was carried in.
 		{
 			const findM = (s: string): RegExpExecArray | null => {
@@ -2366,20 +2393,28 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						? lines.findLastIndex((l) => l === `… omitted ${checkedSpan.priorOmitted} chars …`)
 						: flagOffPreCapped
 							? ((): number => {
+									// Closest-to-60/40 selection (F-3), preferring markers whose
+									// claim can cover the true pre-cap omission: a small forged
+									// claim at a coincidentally exact split must not win over
+									// the genuine pre-cap marker.
 									let best = -1;
 									let bestDev = Infinity;
+									let bestQ = -1;
+									let bestQDev = Infinity;
 									let headChars = 0;
 									const totalChars = lines.reduce((n, l) => n + l.length + 1, 0);
 									for (let li = 0; li < lines.length; li += 1) {
 										const line = lines[li] ?? "";
-										if (/^… omitted \d+ chars …$/.test(line.trim())) {
+										const mm = /^… omitted (\d+) chars …$/.exec(line.trim());
+										if (mm) {
 											const tailChars = Math.max(0, totalChars - headChars - line.length - 1);
 											const dev = Math.abs(headChars - totalChars * 0.6) + Math.abs(tailChars - totalChars * 0.4);
 											if (dev < bestDev) { bestDev = dev; best = li; }
+											if (Number(mm[1]) >= flagOffPreOmitted && dev < bestQDev) { bestQDev = dev; bestQ = li; }
 										}
 										headChars += line.length + 1;
 									}
-									return best;
+									return bestQ >= 0 ? bestQ : best;
 								})()
 							: -1;
 					const markerLine = markerIdx >= 0 ? (lines[markerIdx] ?? "") : null;
@@ -2903,7 +2938,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (joinedLength > capNow() || bounded?.truncated || hasFlagOffControl(joined)) {
 					const rtkEmissionOff = bounded?.truncated ? emissionInfoFromBounded(bounded, capNow()) : null;
 					const src = rtkEmissionOff ? rtkEmissionOff.text : joined;
-					const emitted = rewrite(src, true, rtkEmissionOff?.omitted);
+					const emitted = rewrite(src, true, rtkEmissionOff ? rtkEmissionOff.omitted : -1);
 					bookTelescoped(baselineTokens, baselineTokens, emitted.text);
 					return emitted;
 				}
@@ -2999,7 +3034,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = baselineTokens;
 			// F-3: thread the known prior omission (checked.priorOmitted already includes boundedEmission.omitted) so a balance-expansion recut in finalizeAlreadyNormalized ignores any forged in-text marker claim instead of trusting the marker closest to the 60/40 split.
-			const emitted = rewrite(out, true, checked ? checked.priorOmitted : boundedEmission ? boundedEmission.omitted : flags.normalizeOutput ? undefined : -1);
+			const emitted = rewrite(out, true, checked ? checked.priorOmitted : boundedEmission ? boundedEmission.omitted : flags.normalizeOutput ? 0 : -1);
 			// Returning undefined makes the host emit the FULL original, so this is allowed only when
 			// the true joined length fits the cap and the bounded view is the whole text (F-1);
 			// spendBudget(text) then charges exactly the emitted original.
@@ -3087,7 +3122,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const emitted = sanitizeFlagOff(
 						rb.truncated ? emissionInfoFromBounded(rb, cap).text : headTailWithin(rb.text, cap),
 						cap,
-						rb.truncated ? emissionInfoFromBounded(rb, cap).omitted : undefined,
+						rb.truncated ? emissionInfoFromBounded(rb, cap).omitted : -1,
 					);
 					const rbBaseline = Math.ceil(rb.length / 4);
 					bookTelescoped(rbBaseline, rbBaseline, emitted);
