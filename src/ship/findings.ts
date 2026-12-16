@@ -418,15 +418,11 @@ export function findingEvidenceEligible(
 	// what distinguishes a patched defect from a merely-missed one.
 	if (finding.disposition.status !== "open") return false;
 	if (round !== undefined && round <= finding.roundRaised) return false;
-	// F-19: the synthetic refold has no new review, so a content-blind
-	// '-' overlap must never clear high-stakes findings; they require a
-	// real later round on the moved head.
-	if (
-		finding.severity === "blocker" ||
-		finding.severity === "major" ||
-		finding.kind === "security"
-	)
-		return false;
+	// F-16: no blanket high-stakes ban. The refold re-folds the round-1
+	// raws of a fresh run (a real review of the moved head that did not
+	// reproduce the finding); with moved head + own-head touched path +
+	// overlapping '-' hunk (anchors excluded below) a seeded fixed
+	// blocker/major/security clears instead of latching forever.
 	if (!finding.headSha) return false;
 	const rawPath = finding.location?.path;
 	const path = typeof rawPath === "string" ? rawPath.trim() : "";
@@ -632,10 +628,15 @@ export function reconcileRound(
 			Object.prototype.hasOwnProperty.call(input.touchedRangesByHead, finding.headSha)
 				? input.touchedRangesByHead[finding.headSha]
 				: undefined;
+		// F-18: union ranges are the fallback whenever no per-head ranges
+		// channel is supplied and no per-head PATH channel demands
+		// isolation. A union touchedPaths caller supplies union ranges
+		// too; suppressing them whenever any path channel exists made
+		// the documented fallback unusable.
 		const perHead =
 			input.touchedRangesByHead !== undefined
 				? (ownArr(perHeadRangesByHead, path) ?? ownArr(perHeadRangesByHead, path.trim()))
-				: input.touchedPathsByHead !== undefined || input.touchedPaths !== undefined
+				: input.touchedPathsByHead !== undefined
 					? undefined
 					: (ownArr(input.touchedRanges, path) ?? ownArr(input.touchedRanges, path.trim()));
 		const valid = (perHead ?? []).filter(
@@ -672,12 +673,14 @@ export function reconcileRound(
 		// Anchors count only for minor/nit non-security findings in a real
 		// later round (not the refold, via excludeInsertionAnchors), so a
 		// pure-insertion fix can clear those instead of latching forever.
-		const highStakesHere =
-			finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security";
-		// F-20: insertion anchors never count for any finding in any round.
-		void highStakesHere;
+		// F-17: insertion anchors count in a real round (review of the
+		// moved head no longer reproduces the finding); only the
+		// synthetic refold (excludeInsertionAnchors) excludes them, so
+		// a pure-insertion guard fix can clear after a real review.
 		const comparable = valid.filter(
-			(r) => (r.side === undefined || r.side === "LEFT") && !r.anchor,
+			(r) =>
+				(r.side === undefined || r.side === "LEFT") &&
+				(input.excludeInsertionAnchors === true ? !r.anchor : true),
 		);
 		if (comparable.length === 0) return false;
 		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
@@ -741,7 +744,11 @@ export function reconcileRound(
 		// F-17/F-12: touched-path evidence is mandatory from the path
 		// channel itself; ranges overlap NEVER substitutes for a missing
 		// per-head path entry (ranges-only callers clear nothing).
-		const touchedPathOk = touchedForFinding;
+		// F-18: a ranges-only caller (no path channel at all) proves the
+		// touched path through the overlapping ranges record itself.
+		const touchedPathOk =
+			touchedForFinding ||
+			(!pathChannelSupplied && rangesChannelSupplied && rangesOverlap);
 		// F-8: ranges are mandatory whenever a ranges channel is supplied.
 		// With a per-head map, a missing entry for this head (ranges fetch
 		// skipped/unavailable, or recorded only paths) fails closed exactly
@@ -762,16 +769,16 @@ export function reconcileRound(
 		const eligible =
 			located &&
 			!leftLined &&
-			!pathOnlyLocated &&
-			// F-19: the synthetic refold (excludeInsertionAnchors) has no
-			// new review, so it never clears high-stakes findings on
-			// content-blind '-' overlap alone.
-			!(input.excludeInsertionAnchors === true && highStakes)
+			!pathOnlyLocated
 				? evidenceSupplied
-					? headMoved &&
-					  touchedPathOk &&
-					  laterRound &&
-					  (!rangesChannelSupplied || rangesOverlap)
+				? headMoved &&
+				  touchedPathOk &&
+				  // F-16: cross-run folds (seeded ledger, fresh run's
+				  // round numbering) clear on strong ranges-overlap
+				  // evidence even when the numeric round is not later;
+				  // touch-only evidence still requires a later round.
+				  (laterRound || (rangesChannelSupplied && rangesOverlap)) &&
+				  (!rangesChannelSupplied || rangesOverlap)
 					: input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
 				: !located &&
 				  !highStakes &&

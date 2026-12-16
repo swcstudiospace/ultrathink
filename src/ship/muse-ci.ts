@@ -480,8 +480,11 @@ export function touchedRangesFromPatch(patch: string): {
 		// F-19: a semantically neutral block edit (internal reformat,
 		// trailing-comment change, or lines split/joined) whose TOKEN
 		// stream is unchanged emits no LEFT evidence at all.
+		// F-19: join with "" so splitting one line into two (or joining
+		// two into one) yields the same token-stream key and is still
+		// suppressed as semantically neutral.
 		const blockKey = (texts: readonly string[]): string =>
-			texts.map((t) => neutralBlockKeyText(t)).join("\n");
+			texts.map((t) => neutralBlockKeyText(t)).join("");
 		const delKey = blockKey(pendingDeletes.map((d) => d.text));
 		if (delKey.length > 0 && delKey === blockKey(pendingAdds)) {
 			for (const d of pendingDeletes) d.ref.lineStart = 0;
@@ -979,6 +982,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// ~60-minute token may still be valid, and the callers'
 				// auth-failure retry paths surface a genuine rejection.
 				if (!botExpiryEstimated && now() >= botExpiresAt) return false;
+				// F-20: an estimated lapse never fails closed (real token
+				// lasts ~60min vs the 55min estimate); drop the estimate
+				// to unknown so later publications stay best-effort
+				// instead of re-latching on the guessed boundary.
+				if (botExpiryEstimated) botExpiresAt = undefined;
 				console.error(
 					botExpiryEstimated
 						? "muse-ci: credential refresh past estimated expiry failed; attempting publication with the current credential (estimated expiry is not an authoritative lapse)"

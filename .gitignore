@@ -30,4 +30,6 @@ kb/**/node_modules/
 kb/**/TestResults/
 kb/**/.vs/
 .ultrathink/kb/
-.muse-review-artifacts/
+# F-21: .muse-review-artifacts/shadow-1.json is tracked and consumed;
+# ignoring the directory did not untrack it (future writes still dirty
+# the tree) while the emptied replacement lost fields. Keep it tracked.

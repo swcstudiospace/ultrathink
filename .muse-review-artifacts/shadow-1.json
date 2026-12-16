@@ -1,19 +1,19 @@
 {
-  "briefHash": "ed6b43477afdc819880e633e5e14196f05b24ed880a6a7d706142ce8d4a053b5",
+  "briefHash": "ee1f43ac7f1618e4e31888daa5abe1ac3532c58f752e57f5049728101b0c8ba8",
   "verdict": {
-    "briefHash": "ed6b43477afdc819880e633e5e14196f05b24ed880a6a7d706142ce8d4a053b5",
+    "briefHash": "ee1f43ac7f1618e4e31888daa5abe1ac3532c58f752e57f5049728101b0c8ba8",
     "repo": "swcstudiospace/ultrathink",
     "pr": 521,
-    "headSha": "97e5052d06b0eb1feecb308538cca4a3f64da30b",
+    "headSha": "c60345488818be9767e38a9d8b11d819af5c38a6",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 6,
-      "openMinors": 0,
+      "openMajors": 5,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "97e5052d06b0eb1feecb308538cca4a3f64da30b",
+        "headSha": "c60345488818be9767e38a9d8b11d819af5c38a6",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Cross-run latch for high-severity findings: reconcileRound requires a later round, so a fresh run at round 1 never clears, and findingEvidenceEligible unconditionally rejects blocker, major and securi",
-        "body": "Cross-run latch for high-severity findings: reconcileRound requires a later round, so a fresh run at round 1 never clears, and findingEvidenceEligible unconditionally rejects blocker, major and security findings, so verificationRefold can never clear them either; in the empty-comments converge-stop path no real later round is run, leaving a fixed seeded major/blocker/security finding open on every rerun where the fresh review reproduces nothing, contrary to the muse-ci.ts comment that the fold clears any severity on evidence.",
+        "title": "src/ship/findings.ts findingEvidenceEligible unconditionally returns false for blocker/major/security, and reconcileRound requires laterRound; the muse-ci verificationRefold is the only path tried in ",
+        "body": "src/ship/findings.ts findingEvidenceEligible unconditionally returns false for blocker/major/security, and reconcileRound requires laterRound; the muse-ci verificationRefold is the only path tried in the empty-comments converge-stop branch, so a seeded major/blocker/security fixed between runs (moved head, overlapping '-' hunk, fresh review reproducing nothing) can never clear in a fresh round-1 run, contradicting the muse-ci comment claiming the fold clears any severity on evidence and re-latching the score.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "97e5052d06b0eb1feecb308538cca4a3f64da30b",
+        "headSha": "c60345488818be9767e38a9d8b11d819af5c38a6",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Pure-insertion fixes can never clear: touchedRangesFromPatch emits LEFT anchors for added guard lines, but rangesOverlapFinding and findingEvidenceEligible both filter out every anchor, and the driver",
-        "body": "Pure-insertion fixes can never clear: touchedRangesFromPatch emits LEFT anchors for added guard lines, but rangesOverlapFinding and findingEvidenceEligible both filter out every anchor, and the driver always supplies a ranges channel, so a fix that only inserts a check before the flagged line yields no usable overlap even after a real later-round review stops reproducing the finding.",
+        "title": "Pure-insertion fixes can never clear: touchedRangesFromPatch emits LEFT anchor ranges for '+' guard insertions, but rangesOverlapFinding and findingEvidenceEligible both filter out every anchor (!r.an",
+        "body": "Pure-insertion fixes can never clear: touchedRangesFromPatch emits LEFT anchor ranges for '+' guard insertions, but rangesOverlapFinding and findingEvidenceEligible both filter out every anchor (!r.anchor), and the driver always supplies a ranges channel, so an insertion-only fix yields no usable overlap even after a real later-round review stops reproducing the finding.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "97e5052d06b0eb1feecb308538cca4a3f64da30b",
+        "headSha": "c60345488818be9767e38a9d8b11d819af5c38a6",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Documented union evidence fallback is broken: rangesOverlapFinding ignores touchedRanges whenever any touched-path channel is supplied, and the ranges-only case that would use union ranges fails the m",
-        "body": "Documented union evidence fallback is broken: rangesOverlapFinding ignores touchedRanges whenever any touched-path channel is supplied, and the ranges-only case that would use union ranges fails the mandatory touchedPathOk check, so a caller supplying union touchedPaths plus union touchedRanges, per the interface docs, can never clear a located finding.",
+        "title": "Documented union evidence fallback is broken: rangesOverlapFinding ignores touchedRanges whenever any touchedPaths/touchedPathsByHead channel is supplied, and the ranges-only case that would use union",
+        "body": "Documented union evidence fallback is broken: rangesOverlapFinding ignores touchedRanges whenever any touchedPaths/touchedPathsByHead channel is supplied, and the ranges-only case that would use union ranges fails the mandatory touchedPathOk check, so a caller supplying union touchedPaths plus union touchedRanges per the interface docs can never clear a located finding.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "97e5052d06b0eb1feecb308538cca4a3f64da30b",
+        "headSha": "c60345488818be9767e38a9d8b11d819af5c38a6",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Cosmetic split/join edits bypass the neutral-edit suppression in touchedRangesFromPatch flushChangeBlock: blockKey joins per-line token streams with a newline, so splitting one flagged line into two o",
-        "body": "Cosmetic split/join edits bypass the neutral-edit suppression in touchedRangesFromPatch flushChangeBlock: blockKey joins per-line token streams with a newline, so splitting one flagged line into two or joining two into one produces unequal keys and still emits LEFT overlap evidence for a semantically unchanged flagged line.",
+        "title": "Cosmetic split/join edits bypass neutral-edit suppression in touchedRangesFromPatch flushChangeBlock: blockKey joins per-line token streams with a newline, so splitting one flagged line into two or jo",
+        "body": "Cosmetic split/join edits bypass neutral-edit suppression in touchedRangesFromPatch flushChangeBlock: blockKey joins per-line token streams with a newline, so splitting one flagged line into two or joining two into one produces unequal keys and still emits LEFT overlap evidence for a semantically unchanged flagged line, contrary to the docs claiming split/joined blocks are suppressed.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "97e5052d06b0eb1feecb308538cca4a3f64da30b",
+        "headSha": "c60345488818be9767e38a9d8b11d819af5c38a6",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Token expiry estimate is dead code with the wrong effect: refreshBotToken sets botExpiryEstimated but ensureFreshBotToken never reads it, so once the estimated 55-minute expiry passes and a remint tra",
-        "body": "Token expiry estimate is dead code with the wrong effect: refreshBotToken sets botExpiryEstimated but ensureFreshBotToken never reads it, so once the estimated 55-minute expiry passes and a remint transiently fails, publication fails closed as auth-lost even though the comment says estimated lapses should stay best-effort and the real GitHub token lasts about 60 minutes.",
+        "title": ".gitignore adds .muse-review-artifacts/ while .muse-review-artifacts/shadow-1.json remains tracked and modified in this diff; gitignore does not untrack it, so future shadow writes will still dirty th",
+        "body": ".gitignore adds .muse-review-artifacts/ while .muse-review-artifacts/shadow-1.json remains tracked and modified in this diff; gitignore does not untrack it, so future shadow writes will still dirty the tree and risk committing the runtime artifact.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,37 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "97e5052d06b0eb1feecb308538cca4a3f64da30b",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Shadow artifact regression: .muse-review-artifacts/shadow-1.json is truncated to an empty object and remains tracked after adding its directory to .gitignore, so the prior verdict fields are lost for ",
-        "body": "Shadow artifact regression: .muse-review-artifacts/shadow-1.json is truncated to an empty object and remains tracked after adding its directory to .gitignore, so the prior verdict fields are lost for consumers and future shadow writes will still dirty the tree because gitignore does not untrack it.",
+        "headSha": "c60345488818be9767e38a9d8b11d819af5c38a6",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "Synthetic verification refold can launder a misclassified security defect to a passing score and auto-merge with no second review. The refold trusts the finding's label (minor/nit, non-security kind) ",
+        "body": "Synthetic verification refold can launder a misclassified security defect to a passing score and auto-merge with no second review. The refold trusts the finding's label (minor/nit, non-security kind) and a content-blind '-' hunk overlap, while the neutral-edit suppression that is supposed to withhold '-' evidence for cosmetic edits is bypassed by splitting or joining the flagged line: blockKey in flushChangeBlock newline-joins per-line token streams, so a semantically unchanged split/joined line produces unequal keys and still emits LEFT overlap evidence.\n\nChain: 1. Attacker-authored PR contains an exploitable defect that the first review records as minor/nit correctness (reviewer variance or PR-content influence on labeling; the refold gate in findingEvidenceEligible only rejects blocker/major/security-kind). 2. Between runs the attacker pushes a cosmetic commit that splits the flagged line into two (or joins two lines) with identical semantics; touchedRangesFromPatch emits a LEFT '-' range overlapping the flagged line because the newline-joined blockKey differs. 3. In a fresh run the round-1 review at the moved head stochastically fails to reproduce the finding (single miss; the attacker can rerun/re-push variants for repeated chances), and firstFold captures moved-head touched-path plus overlapping-range evidence. 4. verificationRefold() re-folds the same round-1 raws at roundRaised+1 with excludeInsertionAnchors but no new review; findingEvidenceEligible passes for the minor/non-security label, reconcileRound marks it addressed, and computeDriverScore is recomputed to 5/5. 5. finish/armAndReport posts the success check and arms auto-merge pinned to the cosmetically-edited head, merging the still-vulnerable code.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff itself: docs/review-rubric.md promises semantically neutral edits produce no '-' evidence and a cosmetic edit cannot launder a finding, and .muse-review-artifacts/shadow-1.json independently flags both the split/join neutral-suppression bypass and the refold clearing minor/nit findings on content-blind '-' overlap with no new review.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "c60345488818be9767e38a9d8b11d819af5c38a6",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "The neutral-edit suppression in touchedRangesFromPatch is bypassable in several semantically-neutral ways, giving a real later round spurious LEFT '-' overlap evidence for an unchanged flagged line at",
+        "body": "The neutral-edit suppression in touchedRangesFromPatch is bypassable in several semantically-neutral ways, giving a real later round spurious LEFT '-' overlap evidence for an unchanged flagged line at any severity including blocker/major/security. blockKey newline-joins per-line token streams (split/join changes the key), neutralBlockKeyText strips trailing // comments but not /* */ block comments (comment-only rewrite changes the key), and suppression is per contiguous change block (moving the flagged line across a context line puts '-' and '+' in separate blocks that are never compared).\n\nChain: 1. A blocker/major/security finding is open on a reachable vulnerable line. 2. The PR author (or a fix-loop commit they shape) makes a semantically neutral edit to that line: split/join it, rewrite only its /* */ comment, or move it across an adjacent context line so the deletion and re-addition land in different change blocks separated by context. 3. touchedRangesFromPatch flushChangeBlock fails to suppress the block (unequal newline-joined keys, unstripped block comment, or per-block flush on context), emitting a LEFT range overlapping the flagged line in raised-head coordinates. 4. A later real round reviews the moved head and misses the unchanged vulnerability once (stochastic LLM miss, aided by the line's shifted location; repeated pushes/reruns give repeated chances); non-reproduction plus laterRound, moved head, touched path, and the spurious rangesOverlap satisfies reconcileRound for any severity. 5. The finding is marked addressed, the driver score reaches 5/5, and auto-merge is armed on head_sha whose flagged code never semantically changed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff itself: docs/review-rubric.md states semantically neutral edits produce no '-' evidence so a cosmetic edit cannot launder a finding through a real round, contradicting the blockKey/block-comment/per-block logic; shadow-1.json F-4 independently describes the split/join bypass of flushChangeBlock.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -133,7 +158,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.72"
+        "detail": "score 1 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -143,7 +168,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -158,7 +183,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -262,17 +287,17 @@
         }
       ]
     },
-    "synthesisAt": 1797396537085,
-    "signature": "8fd3c3b66bed4d10985512e1d6b0e49a51898cfd0f36423fef938a0eb6bca35d"
+    "synthesisAt": 1797397414166,
+    "signature": "82c5a6e57e07206d190367379e8dec0672ebe13cc7e76b37e6170790edee4275"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 0,
+    "openMajors": 5,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -280,13 +305,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 5,
+    "openMajors": 6,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -309,26 +334,29 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "|correctness|Cosmetic split/join edits bypass the neutral-edit suppression in touchedRangesFromPatch flushChangeBlock: blockKey joins",
-      "|correctness|Cross-run latch for high-severity findings: reconcileRound requires a later round, so a fresh run at round 1 never clear",
-      "|correctness|Documented union evidence fallback is broken: rangesOverlapFinding ignores touchedRanges whenever any touched-path chann",
-      "|correctness|Pure-insertion fixes can never clear: touchedRangesFromPatch emits LEFT anchors for added guard lines, but rangesOverlap",
-      "|correctness|Shadow artifact regression: .muse-review-artifacts/shadow-1.json is truncated to an empty object and remains tracked aft",
-      "|correctness|Token expiry estimate is dead code with the wrong effect: refreshBotToken sets botExpiryEstimated but ensureFreshBotToke"
+      "src/ship/muse-ci.ts|security|Synthetic verification refold can launder a misclassified security defect to a passing score and auto-merge with no seco",
+      "src/ship/muse-ci.ts|security|The neutral-edit suppression in touchedRangesFromPatch is bypassable in several semantically-neutral ways, giving a real",
+      "|correctness|.gitignore adds .muse-review-artifacts/ while .muse-review-artifacts/shadow-1.json remains tracked and modified in this ",
+      "|correctness|Cosmetic split/join edits bypass neutral-edit suppression in touchedRangesFromPatch flushChangeBlock: blockKey joins per",
+      "|correctness|Documented union evidence fallback is broken: rangesOverlapFinding ignores touchedRanges whenever any touchedPaths/touch",
+      "|correctness|Pure-insertion fixes can never clear: touchedRangesFromPatch emits LEFT anchor ranges for '+' guard insertions, but rang",
+      "|correctness|src/ship/findings.ts findingEvidenceEligible unconditionally returns false for blocker/major/security, and reconcileRoun"
     ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-1.json|correctness|This change empties the tracked .muse-review-artifacts/shadow-1.json to {} while adding that directory to .gitignore; .g",
-      "src/ship/muse-ci.ts|correctness|In armAndReport's !armed.ok path the boolean returned by disableAutoMergeHold() when mayHaveArmed is discarded and the o",
-      "src/ship/muse-ci.ts|correctness|botExpiryEstimated is assigned in refreshBotToken but never read; ensureFreshBotToken therefore does not implement the d",
-      "src/ship/muse-ci.ts|correctness|flushChangeBlock's blockKey strips everything after '//' and removes all whitespace without string awareness, so changin",
-      "src/ship/muse-ci.ts|security|Bounded verification refold clears minor/nit non-security findings on content-blind '-' hunk overlap with no new review;",
-      "src/ship/muse-ci.ts|security|touchedRangesFromPatch calls flushChangeBlock() unconditionally on every '-' line, clearing pendingDeletes before the fo"
+      ".muse-review-artifacts/shadow-1.json|correctness|Tracked shadow artifact regression: .muse-review-artifacts/shadow-1.json is emptied/replaced in the diff while its direc",
+      "src/ship/findings.ts|correctness|Cross-run latch for high-severity findings remains: reconcileRound requires laterRound and findingEvidenceEligible uncon",
+      "src/ship/findings.ts|correctness|Pure-insertion fixes can never clear: touchedRangesFromPatch emits LEFT anchors for added guard lines, but both rangesOv",
+      "src/ship/findings.ts|correctness|Union evidence fallback is broken: rangesOverlapFinding ignores touchedRanges whenever any touched-path channel (includi",
+      "src/ship/findings.ts|security|The bounded synthetic verification refold compounds the same retained '-' evidence with no new review: findingEvidenceEl",
+      "src/ship/muse-ci.ts|correctness|Token expiry estimate is dead code with wrong effect: refreshBotToken sets botExpiryEstimated but a legacy estimated lap",
+      "src/ship/muse-ci.ts|security|Cosmetic split/join edits bypass neutral-edit suppression in flushChangeBlock: blockKey joins per-line token streams wit",
+      "src/ship/muse-ci.ts|security|Split/join (or block-comment-only) cosmetic edits defeat the neutral-edit suppression in touchedRangesFromPatch/flushCha"
     ]
   },
   "perLens": [
@@ -341,7 +369,7 @@
     },
     {
       "lens": "ember",
-      "raised": 6,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -355,9 +383,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -369,7 +397,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-521-97e5052d06b0",
+    "runId": "ci-swcstudiospace/ultrathink-521-c60345488818",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

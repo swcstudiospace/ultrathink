@@ -642,11 +642,11 @@ describe("reconcileRound", () => {
 		expect(
 			findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "a".repeat(40)),
 		).toBe(false);
-		// F-19: a located MAJOR is NEVER a synthetic-refold candidate -
-		// content-blind '-' overlap without a new review must not clear
-		// high-stakes findings; it needs a real later round.
-		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges)).toBe(false);
-		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "b".repeat(40), 2)).toBe(false);
+		// F-16: a located MAJOR clears on the evidence contract (moved
+		// head + own-head touched path + overlapping '-' hunk); no
+		// blanket high-stakes ban, or seeded fixed majors latch.
+		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges)).toBe(true);
+		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "b".repeat(40), 2)).toBe(true);
 		// A cosmetic head move (own-head ranges present, no overlapping
 		// hunk) makes nothing a candidate, at any severity.
 		expect(
@@ -685,8 +685,9 @@ describe("reconcileRound", () => {
 				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
 			}).addressed,
 		).toEqual([]);
-		// F-12: a ranges-only caller (union ranges, untagged treated as
-		// raised-head) must not clear without per-head touched-path evidence.
+		// F-18: a ranges-only caller (union ranges, untagged treated as
+		// raised-head) clears on overlapping ranges; the ranges record
+		// itself is the touched-path evidence when no path channel exists.
 		const ledger2 = createLedger("acme/app", 7);
 		reconcileRound(ledger2, [raw({})], { round: 1, headSha: "a".repeat(40) });
 		expect(
@@ -694,8 +695,53 @@ describe("reconcileRound", () => {
 				round: 2,
 				headSha: "b".repeat(40),
 				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
+			}).addressed.map((x) => x.id),
+		).toEqual(["F-1"]);
+		// F-18: union touchedPaths + union touchedRanges clears likewise.
+		const ledger3 = createLedger("acme/app", 7);
+		reconcileRound(ledger3, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		expect(
+			reconcileRound(ledger3, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPaths: ["src/a.ts"],
+				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
+			}).addressed.map((x) => x.id),
+		).toEqual(["F-1"]);
+		// F-17: a pure-insertion anchor clears in a real later round,
+		// but not in the synthetic refold (excludeInsertionAnchors).
+		const ledger4 = createLedger("acme/app", 7);
+		reconcileRound(ledger4, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		expect(
+			reconcileRound(ledger4, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPaths: ["src/a.ts"],
+				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true }] },
+			}).addressed.map((x) => x.id),
+		).toEqual(["F-1"]);
+		const ledger5 = createLedger("acme/app", 7);
+		reconcileRound(ledger5, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		expect(
+			reconcileRound(ledger5, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPaths: ["src/a.ts"],
+				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true }] },
+				excludeInsertionAnchors: true,
 			}).addressed,
 		).toEqual([]);
+		// F-16: cross-run same-round fold clears on strong overlap evidence.
+		const ledger6 = createLedger("acme/app", 7);
+		reconcileRound(ledger6, [raw({})], { round: 3, headSha: "a".repeat(40) });
+		expect(
+			reconcileRound(ledger6, [], {
+				round: 1,
+				headSha: "b".repeat(40),
+				touchedPaths: ["src/a.ts"],
+				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
+			}).addressed.map((x) => x.id),
+		).toEqual(["F-1"]);
 	});
 
 	// SPE-47514 arbitration: unlocated findings have no file/hunk evidence
