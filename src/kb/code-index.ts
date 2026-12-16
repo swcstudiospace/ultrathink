@@ -794,12 +794,13 @@ export function readContainedRepoFile(
 				// and non-excluded, so a stripped spelling through a symlink
 				// to the same inode outside the root cannot bind the fd.
 				// F-18 r2: bind to BOTH the re-resolved target and the walked
-				// path spellings (case-folded via acceptableFolded below).
+				// path spellings, exactly (no case-fold matching below).
 				const acceptable = new Set<string>([again, walkedReal]);
-				// F-16: case-insensitive filesystems may spell the fd path
-				// with different component casing than `again`/`walkedReal`;
-				// match case-folded (dev/ino below still proves same inode).
-				const acceptableFolded = new Set([...acceptable].map((s) => s.toLowerCase()));
+				// Exact spelling only: JS toLowerCase is not the filesystem
+				// fold, and on case-sensitive filesystems a case-variant
+				// sibling is a distinct path, so fold-matching here would
+				// bind the fd to a swapped case-variant hardlink on dev/ino
+				// alone, defeating the name-binding guard.
 				const candidates = new Set<string>([fdPath]);
 				{
 					const fdSegs = fdPath.split(sep);
@@ -838,24 +839,14 @@ export function readContainedRepoFile(
 					// intermediate component) does NOT bind the fd: the
 					// pre-open exclusion/canonical checks ran on the
 					// validated/walked spellings only.
-					if (
-						cand === "" ||
-						(!isContainedPath(rootReal, cand) &&
-							![...acceptable].some(
-								(a) => a.toLowerCase() === cand.toLowerCase() && isContainedPath(rootReal, a),
-							)) ||
-						(!acceptable.has(cand) && !acceptableFolded.has(cand.toLowerCase()))
-					) {
+					if (cand === "" || !acceptable.has(cand)) {
 						continue;
 					}
 					try {
 						const linked = statSync(cand);
 						if (linked.dev === opened.dev && linked.ino === opened.ino) {
 							const candReal = repoRealpathSync(cand);
-							if (
-								!isContainedPath(rootReal, candReal) &&
-								!acceptableFolded.has(candReal.toLowerCase())
-							) {
+							if (!isContainedPath(rootReal, candReal) && !acceptable.has(candReal)) {
 								continue;
 							}
 							const candSegs = relative(rootReal, candReal)
@@ -916,7 +907,7 @@ export function readContainedRepoFile(
 		const text = Buffer.concat(chunks).toString("utf8");
 		// F-18 r2: post-read revalidation (the /proc-less TOCTOU guard):
 		// bytes came from the fd, but re-resolve target+walked paths now and
-		// require containment, case-fold walked==target equality, exclusion
+		// require containment, exact walked==target name binding, exclusion
 		// pass, and dev/ino == opened fd; a component swapped during the
 		// read (or to a same-inode hardlink under another name) fails closed
 		// here instead of trusting pre-open checks alone.
@@ -928,11 +919,12 @@ export function readContainedRepoFile(
 			// F-16: name binding, not dev/ino alone: a same-inode hardlink
 			// swapped in under finalWalked/finalAgain during the read passes
 			// the dev/ino checks below, so also require the post-read names
-			// to be the pre-read names (case-folded for case-insensitive FS).
-			if (finalAgain !== again && finalAgain.toLowerCase() !== again.toLowerCase())
-				return null;
-			if (finalWalked !== walkedReal && finalWalked.toLowerCase() !== walkedReal.toLowerCase())
-				return null;
+			// to be the pre-read names. Exact spelling only: JS toLowerCase
+			// is not the filesystem fold, and on case-sensitive filesystems
+			// a case-variant sibling is a distinct path, so fold-equality
+			// would let a case-variant hardlink swap pass on dev/ino alone.
+			if (finalAgain !== again) return null;
+			if (finalWalked !== walkedReal) return null;
 			// F-20: dev/ino equality below binds finalWalked/finalAgain; no case-fold string equality (locale-sensitive folds differ).
 			for (const p of [finalAgain, finalWalked]) {
 				const st = statSync(p);
@@ -2425,10 +2417,14 @@ export async function buildUnifiedIndex(
 					// readable-but-different re-read is a genuine change
 					// during the build and still refuses.
 					if (reread === null) {
-						// F-21: never commit a partial index stamped as complete with a file silently missing; fail the build like a pinned mismatch.
-						throw new Error(
-							`file ${path} could not be re-read after embeds; refusing to stamp a partial index under the build head`,
-						);
+						// Unpinned only (pinned returns/continues above): mirror
+						// the first-read path, which degrades a transient
+						// unreadable file (momentary lock/permission blip after
+						// a successful read) to skip-and-record instead of
+						// aborting the whole build. A readable-but-different
+						// re-read below still refuses as a genuine change.
+						skipped.push(path);
+						continue;
 					}
 					if (contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(

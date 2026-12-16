@@ -1037,7 +1037,15 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 						/(token|secret|password|passwd|credential|bearer|api[_-]?key|apikey|auth)/.test(
 							normalized,
 						);
-					if (!authorKey && !metaKey && credKey && harvestable(value)) pushHarvested(value);
+					// Strong segments (token/secret/...) win over AUTHOR, as in
+					// walkCred/env: authorToken/authorSecret are credentials,
+					// only an auth-only author key (authorAuth) stays skipped.
+					const strongCred =
+						/(token|secret|password|passwd|credential|bearer|api[_-]?key|apikey)/.test(
+							normalized,
+						);
+					if (!metaKey && credKey && (!authorKey || strongCred) && harvestable(value))
+						pushHarvested(value);
 				}
 				// F-19: wider tail plus numeric/boolean token values so escaped/long keys and non-string JSON credential values are harvested from blocked sources.
 				for (const nm of text.matchAll(/"((?:[^"\\]|\\.)*)"\s*:\s*(-?\d{4,}|true|false)/g)) {
@@ -1055,7 +1063,11 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 						/(token|secret|password|passwd|credential|bearer|api[_-]?key|apikey|auth)/.test(
 							normalized,
 						);
-					if (!authorKey && !metaKey && credKey) {
+					const strongCred =
+						/(token|secret|password|passwd|credential|bearer|api[_-]?key|apikey)/.test(
+							normalized,
+						);
+					if (!metaKey && credKey && (!authorKey || strongCred)) {
 						const val = nm[2] as string;
 						if (val !== "true" && val !== "false") pushHarvested(val);
 					}
