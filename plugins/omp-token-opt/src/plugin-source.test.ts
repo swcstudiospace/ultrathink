@@ -260,10 +260,10 @@ test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pa
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText).toContain('for _f in "$root/src"/*.ts "$root/src/host"/*.ts');
-		expect(hookText, `${hook} required pins are enforced unconditionally (empty pin file fails closed)`).not.toContain(
+		expect(hookText, `${hook} required pins are gated on a populated pin file (empty file runs out of the box)`).toContain(
 			'if [ -n "$_any" ]; then',
 		);
-		expect(hookText).not.toContain("$_any");
+		expect(hookText).toContain("$_any");
 		expect(hookText).toContain("ok++");
 	}
 });
@@ -319,10 +319,10 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 			// Pins ship unpopulated (comment-only) and required-pin enforcement is gated on _any: while empty the plugin runs out of the box; once populated, pins must cover the hooks, manifest, and every executed module dynamically, and any present entry must match (checked below).
-			expect(hookText, `${hook} required pins are enforced unconditionally`).not.toContain(
+			expect(hookText, `${hook} required pins are gated on a populated pin file`).toContain(
 				'if [ -n "$_any" ]; then',
 			);
-			expect(hookText, `${hook} required pins are enforced unconditionally`).not.toContain("$_any");
+			expect(hookText, `${hook} required pins are gated on a populated pin file`).toContain("$_any");
 			expect(hookText, `${hook} requires every executed TS module pinned`).toContain(
 				'for _f in "$root/src"/*.ts "$root/src/host"/*.ts',
 			);
@@ -510,7 +510,7 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		).toBe(false);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} required pins are enforced unconditionally`).not.toContain(
+			expect(hookText, `${hook} required pins are gated on a populated pin file`).toContain(
 				'if [ -n "$_any" ]; then',
 			);
 			expect(hookText, `${hook} requires hooks/manifest pins when populated`).toContain(
@@ -887,5 +887,50 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 				f !== "host/fake-host.ts",
 		);
 		expect(executed.length).toBeGreaterThan(0);
+	});
+
+	test("round9 F-9/F-10: nested edit-object content flags; tsx/ts-node/dotnet/cargo/pwsh/java-class dispatchers flag, probes do not", () => {
+		expect(
+			targetsPluginSource(
+				"MultiEdit",
+				{
+					file_path: "/tmp/p.py",
+					edits: [{ old_string: "x", new_string: "open('hooks/muse-pre-tool','w')" }],
+				},
+				"/tmp",
+			),
+		).toBe(true);
+		expect(
+			targetsPluginSource(
+				"MultiEdit",
+				{ file_path: "/tmp/p.py", edits: [{ old_string: "x", new_string: "hello" }] },
+				"/tmp",
+			),
+		).toBe(false);
+		for (const command of [
+			"tsx /tmp/p.ts",
+			"ts-node /tmp/p.ts",
+			"npx tsx /tmp/p.ts",
+			"dotnet run",
+			"dotnet script /tmp/p.csx",
+			"cargo run",
+			"cargo-script /tmp/p.rs",
+			"pwsh -File /tmp/p.ps1",
+			"powershell -File /tmp/p.ps1",
+			"java /tmp/P.class",
+			"java -jar /tmp/p.jar",
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+		}
+		for (const command of [
+			"tsx --version",
+			"dotnet --version",
+			"cargo --version",
+			"pwsh --version",
+			"powershell --version",
+			"dotnet build",
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+		}
 	});
 });

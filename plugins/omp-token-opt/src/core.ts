@@ -929,11 +929,24 @@ function shellTokens(command: string): string[] {
 	return tokens;
 }
 
-/** String values of a field: the string itself, or each string element of an argv-style array. */
+/** String values of a field, collected recursively through arrays and nested objects (bounded): a MultiEdit `edits:[{new_string:"…"}]` payload is content just like a top-level string, so the write/content scans must see nested strings, not only argv elements. */
 function stringValues(raw: unknown): string[] {
-	if (typeof raw === "string") return [raw];
-	if (Array.isArray(raw)) return raw.filter((value): value is string => typeof value === "string");
-	return [];
+	const out: string[] = [];
+	const visit = (value: unknown, depth: number): void => {
+		if (out.length >= 512) return;
+		if (typeof value === "string") {
+			out.push(value);
+			return;
+		}
+		if (depth <= 0 || value === null || typeof value !== "object") return;
+		if (Array.isArray(value)) {
+			for (const entry of value) visit(entry, depth - 1);
+		} else {
+			for (const entry of Object.values(value as Record<string, unknown>)) visit(entry, depth - 1);
+		}
+	};
+	visit(raw, 8);
+	return out;
 }
 
 /**
@@ -1003,7 +1016,7 @@ export function targetsPluginSource(
 		);
 	// Interpreter/direct execution of a script file: the script's contents were written earlier (free text in a Write) and are not in this command, so executing it can target the plugin tree at runtime even when no command token mentions it.
 	const SCRIPT_EXT =
-		/\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua|swift|jl|scpt|applescript|ps1|psm1|bat|cmd|groovy|kts|scala|gdb|r|go|java|jar)$/i;
+		/\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua|swift|jl|scpt|applescript|ps1|psm1|bat|cmd|groovy|kts|scala|gdb|r|go|java|jar|class|csx)$/i;
 	const INTERPRETERS: ReadonlySet<string> = new Set([
 		"python",
 		"python3",
@@ -1027,6 +1040,10 @@ export function targetsPluginSource(
 		"rscript",
 		"go",
 		"java",
+		"tsx",
+		"ts-node",
+		"pwsh",
+		"powershell",
 	]);
 	const tokenBase = (t: string): string => t.toLowerCase().split("/").pop() ?? "";
 	// Runtimes whose first bare word can be a built-in subcommand rather than a script file: `bun test src` / `deno test` run the runtime's own test runner, never a cwd file named `test`, so that word is not script execution (a following script-shaped operand still is).
@@ -1103,7 +1120,7 @@ export function targetsPluginSource(
 	};
 	const isInterpreterBase = (base: string): boolean =>
 		INTERPRETERS.has(base) ||
-		/^(?:python|pypy|micropython|ipython|ruby|perl|php|lua|node|nodejs|bun|deno|dash|ash|ksh|mksh|tclsh|sh|bash|zsh|swift|julia|osascript|gdb|groovy|rscript|pwsh|powershell|go|java)\d*(?:\.\d+)*(?:-config)?$/.test(
+		/^(?:python|pypy|micropython|ipython|ruby|perl|php|lua|node|nodejs|bun|deno|dash|ash|ksh|mksh|tclsh|sh|bash|zsh|swift|julia|osascript|gdb|groovy|rscript|pwsh|powershell|go|java|tsx|ts-node)\d*(?:\.\d+)*(?:-config)?$/.test(
 			base,
 		);
 	// Wrapper prefixes that merely launch the real command, with the flags that consume a following value token: `timeout 5 cmd`, `timeout -k 2 5 cmd`, `sudo -u user cmd`, `env X=1 cmd`, `command cmd`, `exec cmd`, `nice -n 5 cmd`, `stdbuf -oL cmd`-style. `timeout` also consumes its duration operand.
@@ -1140,6 +1157,9 @@ export function targetsPluginSource(
 		eval: new Set(),
 		setsid: new Set(),
 		busybox: new Set(),
+		// Package-runner launchers (`npx tsx file`, `bunx tsx file`): the launched command follows, like a wrapper.
+		npx: new Set(["-p", "--package", "--shell"]),
+		bunx: new Set(["-p", "--package"]),
 		parallel: new Set(["-j", "--jobs", "--joblog", "--colsep", "-a", "--argfile", "--header"]),
 		watch: new Set(["-n", "--interval"]),
 		ionice: new Set(["-c", "-n", "-p", "-u", "-t", "--class", "--classdata", "--priority"]),
@@ -1275,7 +1295,7 @@ export function targetsPluginSource(
 	]);
 	// Fail-closed marker for the depth/budget guards: when recursion stops, flag only when the unexamined remainder still carries an interpreter/dispatcher/script marker (incl. sh, make, awk, tar, xargs, find), never silently pass it.
 	const SCRIPT_MARKER =
-		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.go\b|\.java\b|\.jar\b|\$\()/;
+		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\btsx\b|\bts-node\b|\bdotnet\b|\bcargo\b|\bpwsh\b|\bpowershell\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.go\b|\.java\b|\.jar\b|\.class\b|\.csx\b|\$\()/;
 	const isScriptExecution = (
 		text: string,
 		depth = 0,
@@ -1849,6 +1869,18 @@ export function targetsPluginSource(
 						return true;
 					if (isScriptExecution(trimmed, depth + 1, budget)) return true;
 				}
+			} else if (dispBase === "dotnet" || dispBase === "cargo" || dispBase === "cargo-script") {
+				// Project/script runners execute code without an interpreter or script-extension token in command position: `dotnet run`/`dotnet script FILE`, `cargo run`, `cargo-script FILE`. Flag the launching subcommand (or a script/assembly operand for dotnet); version/help probes and other subcommands stay benign.
+				const rest = toks.slice(dispIdx + 1);
+				const restLow = rest.map((t) => (t ?? "").toLowerCase());
+				if (restLow.some((l) => l === "run" || l === "script")) return true;
+				if (dispBase === "cargo-script" && restLow.some((l) => l.length > 0 && !l.startsWith("-")))
+					return true;
+				if (
+					dispBase === "dotnet" &&
+					rest.some((t) => SCRIPT_EXT.test((t ?? "").toLowerCase()))
+				)
+					return true;
 			}
 		}
 		const strippedIdx = stripWrappers(toks);
