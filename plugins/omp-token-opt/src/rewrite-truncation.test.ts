@@ -26,14 +26,23 @@ describe("rtk rewrite truncation", () => {
 	// Fake rtk uses only shell builtins so the child process can run with PATH set to the fake's directory alone.
 	function fakeRtk(body: string): string {
 		const bin = mkdtempSync(join(tmpdir(), "token-opt-rtk-bin-"));
-		writeFileSync(join(bin, "rtk"), ["#!/bin/sh", 'if [ "$1" = rewrite ]; then', `  ${body}`, "fi", ""].join("\n"), {
-			mode: 0o755,
-		});
+		writeFileSync(
+			join(bin, "rtk"),
+			["#!/bin/sh", 'if [ "$1" = rewrite ]; then', `  ${body}`, "fi", ""].join("\n"),
+			{
+				mode: 0o755,
+			},
+		);
 		return bin;
 	}
 
 	// Bun.which reads PATH once at process start, so the rtk lookup is exercised in a child process with its own PATH.
-	async function toolCallInChild(opts: { home: string; path: string; cwd: string; command: string }): Promise<unknown> {
+	async function toolCallInChild(opts: {
+		home: string;
+		path: string;
+		cwd: string;
+		command: string;
+	}): Promise<unknown> {
 		const script = [
 			`import tokenOpt from ${JSON.stringify(indexPath)};`,
 			"(async () => {",
