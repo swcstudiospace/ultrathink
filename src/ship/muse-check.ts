@@ -85,26 +85,22 @@ export function isCheckAuthFailure(text: string): boolean {
 	// later (echoed/PR-controlled bodies quote one on line 2+) never counts.
 	const nonEmpty = text.split("\n").filter((l) => l.trim().length > 0);
 	if (nonEmpty.length === 0) return false;
-	// F-11: gh may emit a warning/context line before the anchored
-	// Bad-credentials line and diagnostics after it, so the anchored
-	// shape counts among the first few non-empty lines (never a bare
-	// phrase deeper in echoed text), and trailing lines are ignored.
+	// F-23: gh may emit several warning/context/diagnostic lines before
+	// its anchored error, and may pretty-print the JSON body over many
+	// lines - a fixed first-3-lines window missed genuine credential
+	// rejections (verdict lost, no remint). The STRUCTURE still gates:
+	// only an anchored gh:/GraphQL: line or a line-start balanced JSON
+	// object whose parsed message is exactly Bad credentials counts, at
+	// any position; a bare phrase anywhere never counts.
 	const anchoredGh = /^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i;
-	// F-8: the anchored shape counts among the first few (3) non-empty
-	// lines, so a warning/context line before it still classifies as an
-	// auth failure; deeper bare/anchored text stays echoed content.
-	if (nonEmpty.slice(0, 3).some((l) => anchoredGh.test(l.trim()))) return true;
-	// JSON shape: the first balanced object beginning at a line start
-	// within the first few non-empty lines; trailing gh lines ignored.
-	let trimmed = text.trim();
+	if (nonEmpty.some((l) => anchoredGh.test(l.trim()))) return true;
+	// JSON shape: the first balanced object beginning at a line start,
+	// wherever it starts; trailing gh lines after the object ignored.
+	let trimmed = "";
 	{
 		const lines = text.split("\n");
-		let seen = 0;
 		for (let li = 0; li < lines.length; li++) {
 			const raw = lines[li] as string;
-			if (raw.trim().length === 0) continue;
-			seen++;
-			if (seen > 3) break;
 			if (raw.trimStart().startsWith("{")) {
 				trimmed = lines.slice(li).join("\n").trim();
 				break;

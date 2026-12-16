@@ -714,8 +714,8 @@ describe("reconcileRound", () => {
 			false,
 		);
 		const unlocatedMinor = finding({ severity: "minor", location: undefined });
-		// Later round + moved head: candidate.
-		expect(findingEvidenceEligible(unlocatedMinor, touched, ranges, "b".repeat(40), 2)).toBe(true);
+		// F-21: later round + moved head alone is never evidence - fail closed.
+		expect(findingEvidenceEligible(unlocatedMinor, touched, ranges, "b".repeat(40), 2)).toBe(false);
 		// Same head: not a candidate.
 		expect(findingEvidenceEligible(unlocatedMinor, touched, ranges, "a".repeat(40), 2)).toBe(false);
 		// Same round: not a candidate.
@@ -880,13 +880,14 @@ describe("reconcileRound", () => {
 				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
 			}).addressed,
 		).toEqual([]);
+		// F-21: evidence-supplied fold never addresses an unlocated finding.
 		expect(
 			reconcileRound(unlocated, [], {
 				round: 2,
 				headSha: "b".repeat(40),
 				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
 			}).addressed.map((f) => f.id),
-		).toEqual(["F-1"]);
+		).toEqual([]);
 	});
 
 	test("same-round located findings never clear on touch alone, any severity (F-9)", () => {

@@ -427,20 +427,13 @@ export function findingEvidenceEligible(
 	const rawPath = finding.location?.path;
 	const path = typeof rawPath === "string" ? rawPath.trim() : "";
 	if (path.length === 0) {
-		// Arbitration: unlocated - no file/hunk evidence exists, so only
-		// minor/nit non-security findings qualify as candidates, and only
-		// with both a strictly later fold round and a verifiably moved
-		// head ("unlocated: laterRound && headMoved"; the guard above
-		// binds laterRound). reconcileRound's unlocated rule then governs
-		// whether evidence-supplied folds actually clear them.
-		if (round === undefined || currentHeadSha === undefined) return false;
-		if (
-			finding.severity === "blocker" ||
-			finding.severity === "major" ||
-			finding.kind === "security"
-		)
-			return false;
-		return finding.headSha !== currentHeadSha;
+		// F-21: unlocated findings have no file evidence to fold on, so a
+		// moved head alone (laterRound && headMoved) is never evidence -
+		// an unrelated commit plus a reviewer miss must not launder them.
+		// Fail closed at every severity; only an explicit human
+		// waived/false-positive disposition (or the legacy no-evidence
+		// opt-in in reconcileRound) resolves them.
+		return false;
 	}
 	if (typeof rawPath !== "string") return false;
 	// F-8: the candidate predicate must match reconcileRound's eligible
@@ -448,13 +441,18 @@ export function findingEvidenceEligible(
 	// paths (exact or trimmed) and, when a current head is supplied, it must
 	// differ from the raised head. Ranges presence alone is not enough.
 	if (currentHeadSha !== undefined && finding.headSha === currentHeadSha) return false;
-	const touchedForHead = touchedPathsByHead[finding.headSha];
+	const own = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+	// F-18: own-property + Array guard - a plain-object record keyed by an
+	// attacker-controlled headSha ("toString", "__proto__", ...) must never
+	// surface an inherited Object.prototype member here.
+	const touchedForHead = own(touchedPathsByHead, finding.headSha)
+		? touchedPathsByHead[finding.headSha]
+		: undefined;
 	if (
-		touchedForHead === undefined ||
+		!Array.isArray(touchedForHead) ||
 		!(touchedForHead.includes(rawPath) || touchedForHead.includes(path))
 	)
 		return false;
-	const own = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 	const rangesForHead = own(touchedRangesByHead, finding.headSha)
 		? touchedRangesByHead[finding.headSha]
 		: undefined;
@@ -765,9 +763,13 @@ export function reconcileRound(
 				  !highStakes &&
 				  laterRound &&
 				  headMoved &&
-				  (!evidenceSupplied
-						? input.allowLegacyLaterRoundWithoutEvidence === true
-						: true);
+				  // F-21: with any evidence channel supplied, an unlocated
+				  // finding clears on NOTHING - there is no file evidence
+				  // to consult, so head movement alone never addresses it.
+				  // Legacy disappearance rule only on explicit opt-in with
+				  // no evidence supplied at all.
+				  !evidenceSupplied &&
+				  input.allowLegacyLaterRoundWithoutEvidence === true;
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {
 			finding.disposition = { status: "addressed", round: input.round };
 			finding.roundResolved = input.round;

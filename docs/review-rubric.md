@@ -57,13 +57,14 @@ through it exactly when the fold's head moved AND its own-head
 evidence shows the flagged lines touched (touched path + actual
 overlapping '-' hunk - anchors never count) - that evidence is what
 proves the defect was patched, not merely missed twice; without it
-the refold clears nothing. A cosmetic whitespace edit can still
-produce an overlapping '-' hunk; the arbitration accepts that
-residual risk because the identical evidence already clears majors
-in real later rounds, while barring severity would latch seeded
-majors forever. Unlocated findings have no file evidence to fold on,
-so only minor/nit non-security ones qualify, strictly later on a
-verifiably moved head; path-only findings fail closed. A finding the
+the refold clears nothing. Whitespace-only edits produce no '-'
+evidence: deletions whose whitespace-normalized text matches an added
+line in the same change block, and blank/whitespace-only deletions,
+are suppressed in `touchedRangesFromPatch`, so a cosmetic whitespace
+edit cannot launder a finding through the refold or a real round.
+Unlocated findings have no file evidence to fold on and fail closed
+at every severity in any evidence-supplied fold; path-only findings
+likewise fail closed. A finding the
 fold re-raises stays open; a finding covered by a waived or
 false-positive disposition is not resurrected by the fold. The
 verdict comment records how many findings it addressed. A caller

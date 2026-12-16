@@ -90,6 +90,10 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 			"if (false) { return; }",
 			"if (false) throw new Error('x');",
 			"while (false) doThing();",
+			// F-22: numeric-comparison dead guards.
+			"if (1>2) return;",
+			"if (0==1) return;",
+			"if (2<1) { return; }",
 		]) {
 			const ranges = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+${code}\n ctx\n`);
 			expect(ranges.filter((r) => r.anchor)).toEqual([]);
@@ -114,9 +118,13 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		expect(parseGhJsonObjects('echoed {"filename":"src/a.ts"} tail')).toEqual([]);
 	});
 
-	test("parseGhJsonObjects rejects a line-start forged object after log text (F-11)", () => {
-		expect(parseGhJsonObjects('log line\n{"filename":"src/a.ts","patch":"x"}')).toEqual([]);
-		expect(parseGhJsonObjects('warning: hi\n{"filename":"src/a.ts","patch":"x"}\n')).toEqual([]);
+	test("parseGhJsonObjects recovers a line-start object after a leading log line (F-24)", () => {
+		expect(parseGhJsonObjects('log line\n{"filename":"src/a.ts","patch":"x"}')).toEqual([
+			{ filename: "src/a.ts", patch: "x" },
+		]);
+		expect(parseGhJsonObjects('warning: hi\n{"filename":"src/a.ts","patch":"x"}\n')).toEqual([
+			{ filename: "src/a.ts", patch: "x" },
+		]);
 		// First-unit and NDJSON shapes (no preceding log text) still parse.
 		expect(
 			parseGhJsonObjects('{"filename":"src/a.ts","patch":"x"}\n{"filename":"src/b.ts"}'),
@@ -130,6 +138,14 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		expect(ranges.filter((r) => r.anchor)).toEqual([
 			{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true },
 		]);
+	});
+
+	// F-17: whitespace-only/internal-spacing edits emit no LEFT evidence.
+	test("whitespace-only edits emit no LEFT ranges (F-17)", () => {
+		const patch = "@@ -12,1 +12,1 @@\n-x  =  arr[i];\n+x = arr[i];\n";
+		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
+		const blank = "@@ -12,2 +12,1 @@\n-   \n const x = 1;\n";
+		expect(touchedRangesFromPatch(blank).filter((r) => r.side === "LEFT")).toEqual([]);
 	});
 
 	test("zero-count insertion anchors at the next line, once per block", () => {

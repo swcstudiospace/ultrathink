@@ -276,7 +276,18 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 			idx++;
 			continue;
 		}
-		if (c !== "{" && c !== "[") break;
+		if (c !== "{" && c !== "[") {
+			// F-24: a leading log/diagnostic line before the genuine
+			// listing must not drop it - skip to the next line-start and
+			// keep scanning for the first unit. Once a unit has been
+			// collected, any other top-level char still stops the scan
+			// (nothing after junk is ever accepted).
+			if (out.length > 0) break;
+			const nl = stdout.indexOf("\n", idx);
+			if (nl < 0) break;
+			idx = nl + 1;
+			continue;
+		}
 		const end = scanSpan(idx);
 		if (end < 0) break;
 		try {
@@ -326,6 +337,48 @@ function isSafeEvidencePath(p: unknown): p is string {
  * deletions above it shifted current-head coordinates. Insertions in
  * an added-file hunk (oldLine 0, no old side) emit no anchor.
  */
+/** F-22: statically-false condition evaluator for simple constant forms (no eval). */
+function staticallyFalseCondition(raw: string): boolean {
+	let c = raw.trim();
+	while (c.startsWith("(") && c.endsWith(")")) c = c.slice(1, -1).trim();
+	const lit = (s: string): boolean | undefined => {
+		const t = s.trim();
+		if (["false", "0", "null", "undefined", "''", '""', "!true", "!1", "!!0", "!!false"].includes(t)) return true;
+		if (["true", "1", "!!true", "!!1"].includes(t)) return false;
+		return t !== "" && Number.isFinite(Number(t)) ? Number(t) === 0 : undefined;
+	};
+	const direct = lit(c);
+	if (direct !== undefined) return direct;
+	if (c.startsWith("!")) { const v = lit(c.slice(1)); if (v !== undefined) return !v; }
+	const and = /^([^&]+)&&/.exec(c);
+	if (and && lit(and[1] as string) === true) return true;
+	const m = /^(false|true|0|1|null|undefined|\d+(?:\.\d+)?)\s*(===|!==|==|!=|>=|<=|>|<)\s*(false|true|0|1|null|undefined|\d+(?:\.\d+)?)$/.exec(c);
+	if (m) {
+		const val = (s: string) => (s === "true" ? 1 : s === "false" || s === "null" || s === "undefined" ? 0 : Number(s));
+		const a = val(m[1] as string); const b = val(m[3] as string); const op = m[2] as string;
+		const res = op === ">" ? a > b : op === "<" ? a < b : op === ">=" ? a >= b : op === "<=" ? a <= b : op === "===" || op === "==" ? a === b : a !== b;
+		return !res;
+	}
+	return false;
+}
+/** F-22: rest after a statically-dead if/while/for guard, else null. */
+function deadGuardRest(inserted: string): string | null {
+	const m = /^(?:if|while)\s*\(/.exec(inserted);
+	if (m) {
+		let depth = 0; const open = m[0].length - 1;
+		for (let i = open; i < inserted.length; i++) {
+			if (inserted[i] === "(") depth++;
+			else if (inserted[i] === ")" && --depth === 0) {
+				return staticallyFalseCondition(inserted.slice(open + 1, i)) ? inserted.slice(i + 1).trim() : null;
+			}
+		}
+		return null;
+	}
+	const f = /^for\s*\(\s*[^;]*;\s*([^;]*);/.exec(inserted);
+	if (f && staticallyFalseCondition(f[1] as string)) return inserted.slice(f[0].length).trim();
+	return null;
+}
+
 export function touchedRangesFromPatch(patch: string): {
 	lineStart: number;
 	lineEnd: number;
@@ -363,6 +416,12 @@ export function touchedRangesFromPatch(patch: string): {
 		const counts = new Map<string, number>();
 		for (const t of pendingAdds) counts.set(t, (counts.get(t) ?? 0) + 1);
 		for (const d of pendingDeletes) {
+			// F-17: whitespace-only deletions (blank/whitespace-only lines)
+			// never emit LEFT evidence either.
+			if (d.text.length === 0) {
+				d.ref.lineStart = 0;
+				continue;
+			}
 			const n = counts.get(d.text) ?? 0;
 			if (n > 0) {
 				counts.set(d.text, n - 1);
@@ -403,7 +462,7 @@ export function touchedRangesFromPatch(patch: string): {
 		if (!inHunk || line.length === 0) continue;
 		if (line.startsWith("+")) {
 			if (newLine >= 1) out.push({ lineStart: newLine, lineEnd: newLine, side: "RIGHT" });
-			pendingAdds.push(line.slice(1).trim());
+			pendingAdds.push(line.slice(1).replace(/\s+/g, " ").trim());
 			// F-9: raised-head anchor for this insertion (see doc above),
 			// emitted once per insertion block at the next old line.
 			// F-12: only a code insertion anchors; a blank/comment-only
@@ -415,14 +474,11 @@ export function touchedRangesFromPatch(patch: string): {
 			// continuations (`* `, `*/`) and '#' comments (`# `, bare `#`)
 			// are non-code.
 			// F-10: obvious no-op insertions never anchor.
+			// F-22: any statically-false guard is dead whatever follows.
+			const deadRest = deadGuardRest(inserted);
 			const isNoOp =
 				/^void\s+[\w$.]+\s*;?$/.test(inserted) ||
-				// F-11: any statically-false guard is dead whatever follows
-				// on the line: `if (false) return;`, `if (false) { return; }`,
-				// `if (false) throw ...`, `while (false) ...`.
-				/^(?:if|while)\s*\(\s*(?:false|!true|!1|0)\s*\)/.test(inserted) ||
-				/^for\s*\(\s*;\s*(?:false|0)\s*;/.test(inserted) ||
-				/^(?:false|0)\s*&&/.test(inserted) ||
+				deadRest !== null ||
 				/^(0|true|false|null|undefined)\s*;$/.test(inserted) ||
 				inserted === ";";
 			// F-11: dead bodies of a multi-line statically-false guard
@@ -430,9 +486,7 @@ export function touchedRangesFromPatch(patch: string): {
 			// statement) never count as code either.
 			const braceNet = (s: string): number =>
 				(s.match(/\{/g)?.length ?? 0) - (s.match(/\}/g)?.length ?? 0);
-			const deadGuard =
-				/^(?:if|while)\s*\(\s*(?:false|!true|!1|0)\s*\)/.test(inserted) ||
-				/^for\s*\(\s*;\s*(?:false|0)\s*;/.test(inserted);
+			const deadGuard = deadRest !== null;
 			let inDeadBody = false;
 			if (deadDepth > 0) {
 				inDeadBody = true;
@@ -443,10 +497,7 @@ export function touchedRangesFromPatch(patch: string): {
 				if (braceNet(inserted) > 0) deadDepth = braceNet(inserted);
 			} else if (deadGuard) {
 				inDeadBody = true;
-				const rest = inserted
-					.replace(/^(?:if|while)\s*\(\s*(?:false|!true|!1|0)\s*\)/, "")
-					.replace(/^for\s*\(\s*;\s*(?:false|0)\s*;/, "")
-					.trim();
+				const rest = (deadRest ?? "").trim();
 				if (rest.length === 0) pendingDeadBody = true;
 				else if (braceNet(inserted) > 0) deadDepth = braceNet(inserted);
 			}
@@ -470,7 +521,7 @@ export function touchedRangesFromPatch(patch: string): {
 			if (oldLine >= 1) {
 				const ref = { lineStart: oldLine, lineEnd: oldLine, side: "LEFT" as const };
 				out.push(ref);
-				pendingDeletes.push({ ref, text: line.slice(1).trim() });
+				pendingDeletes.push({ ref, text: line.slice(1).replace(/\s+/g, " ").trim() });
 			}
 			oldLine++;
 		} else if (line.startsWith(" ")) {
@@ -1186,10 +1237,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// touched-then-reverted file gains no clearance from the sweep.
 				// F-10: ranges swept from per-commit patches, used below only
 				// for wanted paths lacking net-diff ranges.
-				const sweptRanges: Record<
-					string,
-					{ lineStart: number; lineEnd: number; side: "LEFT" | "RIGHT" }[]
-				> = Object.create(null);
+				// F-16: per-commit sweep ranges are NOT collected - they are in
+				// intermediate parents' coordinates, never net-diff evidence.
 				if (listingSaturated && !localDiffOk) {
 					try {
 						const commits = run(
@@ -1219,11 +1268,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 										// listing - swept paths join touched, and
 										// swept patch ranges are kept for wanted
 										// paths with no net-diff range below.
+										// F-16: paths only - never merge per-commit
+										// LEFT ranges into net-diff evidence.
 										touched.add(rec.filename);
-										if (typeof rec.patch === "string") {
-											const r = touchedRangesFromPatch(rec.patch);
-											if (r.length > 0) (sweptRanges[rec.filename] ??= []).push(...r);
-										}
 									}
 								} catch {
 									// Fail closed for this commit.
@@ -1293,7 +1340,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 										.filter((p) => p.length > 0),
 								);
 								for (const p of wanted) {
-									if (ranges[p]?.length) continue;
+									if (Object.prototype.hasOwnProperty.call(ranges, p) && ranges[p]?.length) continue;
 									// F-13: ledger paths are attacker-influencable; reject absolute, '..', leading-dash, drive, backslash, and control/NUL paths before use as a pathspec.
 									if (
 										!/^[0-9a-f]{40,64}$/i.test(oldHead) ||
@@ -1303,6 +1350,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 										p.startsWith("-") ||
 										p.startsWith("/") ||
 										p.startsWith("\\") ||
+										// F-25: pathspec magic/glob/range syntax never keys a local diff.
+										p.includes(":(") ||
+										/[*?[\]\\^]/.test(p) ||
 										/^[a-zA-Z]:/.test(p) ||
 										p.split("/").includes("..")
 									)
@@ -1341,13 +1391,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							// F-11: present-but-empty entry = ranges supplied
 							// with no overlap, so located findings fail closed
 							// instead of downgrading to touched-path evidence.
-							touchedRangesByHead[oldHead] = {};
+							touchedRangesByHead[oldHead] = Object.create(null);
 							console.error(
 								`muse-ci: touched-range patch listing ${oldHead}...${currentHead} failed: ${short(patches.stderr || patches.stdout)}; high-stakes findings fail closed`,
 							);
 						}
 					} catch (error) {
-						touchedRangesByHead[oldHead] = {};
+						touchedRangesByHead[oldHead] = Object.create(null);
 						console.error(
 							`muse-ci: touched-range patch listing ${oldHead}...${currentHead} threw: ${short(error instanceof Error ? error.message : String(error))}; high-stakes findings fail closed`,
 						);
@@ -1361,7 +1411,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// overlap: fail closed, never downgrade to another
 				// head's or union evidence.
 				touchedPathsByHead[oldHead] = [];
-				touchedRangesByHead[oldHead] = {};
+				touchedRangesByHead[oldHead] = Object.create(null);
 			}
 		}
 		const { raised } = reconcileRound(ledger, raws, {
@@ -2084,8 +2134,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				console.error(`muse-ci: could not post the verdict comment: ${verdict.error}`);
 			}
 		}
-		// F-19: re-validate the head after all publication awaits before
-		// returning "armed" - a push during publication must disarm.
+		// F-20: re-validate AFTER the last await (ciSuites.close) before
+		// returning "armed" - a push during any publication await must
+		// disarm, and an unreadable head fails closed into the same hold.
+		await ciSuites.close();
 		if (outcome.status === "armed") {
 			let cur: string | undefined;
 			try {
@@ -2093,12 +2145,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			} catch {
 				cur = undefined;
 			}
-			if (cur !== undefined && cur !== outcome.headSha)
-				return holdArmedOutcome(outcome, "PR head moved after arming during publication");
+			if (cur === undefined || cur !== outcome.headSha)
+				return holdArmedOutcome(outcome, "PR head moved or unreadable after arming during publication");
 		}
-		// Substrate session close (fail-open inside the session): the
-		// terminal publication above is this run's last word.
-		await ciSuites.close();
 		return outcome;
 	};
 
