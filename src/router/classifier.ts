@@ -3,7 +3,7 @@
 /**
  * The classifier chain (SPE-48895): local heuristics are the live path; the
  * Jev adapter sits behind config on Ultrathink's existing Decisions path
- * (src/decisions) and joins the chain only when enabled by configuration —
+ * (src/decisions) and joins the chain only when enabled by configuration -
  * the settled posture while OpenRouter credits are insufficient (expected
  * since 2026-10-30, not a fault). When credits return, flipping
  * `classifier.jevEnabled` turns Jev on with no code change, and the adapter
@@ -97,11 +97,11 @@ const isScore = (value: unknown): value is number =>
 
 /**
  * Builds the Jev tier classifier, or returns undefined when Jev is not
- * enabled by configuration — the chain then has no providers and reports
+ * enabled by configuration - the chain then has no providers and reports
  * "unavailable", leaving heuristics as the live path.
  *
  * The adapter asks Jev two questions per turn: the tier choice, and the
- * probability that Default (Ember) completes the turn well — the confidence
+ * probability that Default (Ember) completes the turn well - the confidence
  * signal the two-signal Wonder gate consumes. A malformed or failed answer
  * is a failed classification, never a guessed tier.
  */

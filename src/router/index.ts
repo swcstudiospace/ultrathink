@@ -3,7 +3,7 @@
 /**
  * The absorbed model-router core (pi-model-router Branch B, SPE-48886):
  * heuristics and tier/budget logic absorbed from @yeliu84/pi-model-router
- * v0.5.12 (MIT) under Ultrathink's settled rules — two-signal Wonder
+ * v0.5.12 (MIT) under Ultrathink's settled rules - two-signal Wonder
  * escalation, sticky continuations, Jev behind config on the Decisions path,
  * a decision record per routed turn, and per-route accounting with the
  * Wonder-share guardrail.

@@ -13,10 +13,10 @@
  *     the G-1 binding shape re-affirms it at continuations). The one
  *     exception is upstream's: budget-exceeded still downgrades a sticky
  *     high to medium. A changed pin breaks stickiness.
- *  4. A pin stands; a high pin is not exempt from the Wonder gate — it lands
+ *  4. A pin stands; a high pin is not exempt from the Wonder gate - it lands
  *     on Wonder only with the two signals, carrying the escalation record.
  *  5. A matched custom rule stands, subject to the same gate at high.
- *  6. Total classifier failure degrades to Default — never a failed turn,
+ *  6. Total classifier failure degrades to Default - never a failed turn,
  *     never an escalation.
  *  7. Otherwise heuristics and the classifier outcome combine under the
  *     two-signal Wonder rule, IN CODE: a new Wonder escalation requires the
@@ -26,7 +26,7 @@
  *     function holds no session state, so a Wonder decision can never leak
  *     into the next turn except through an explicit sticky continuation.
  *  8. Budget-exceeded downgrades high to medium, re-checked after the
- *     classifier (upstream budget rule) — it beats even an agreed
+ *     classifier (upstream budget rule) - it beats even an agreed
  *     escalation, and a downgraded escalation creates no escalation record.
  */
 import type { ClassifierChain } from "./classifier.ts";
@@ -209,8 +209,7 @@ export function routeTurn(
 	const favourable = confidenceScore !== null && confidenceScore > config.favourableConfidenceAbove;
 	// The two signals, as one predicate: only this may produce an untraced-by-
 	// inheritance Wonder turn, and it always creates the escalation record.
-	const twoSignalWonder =
-		classifier.status === "ok" && classifier.tier === "high" && adverse;
+	const twoSignalWonder = classifier.status === "ok" && classifier.tier === "high" && adverse;
 	const makeEscalation = (): EscalationRecord => ({
 		id: `esc-${id}`,
 		classifierTier: "high",
@@ -246,7 +245,7 @@ export function routeTurn(
 		);
 	};
 
-	// 4. A pin stands — except a high pin, which must earn Wonder at the gate.
+	// 4. A pin stands - except a high pin, which must earn Wonder at the gate.
 	if (heuristic.rule === "pin" && input.pinnedTier) {
 		if (input.budgetExceeded && input.pinnedTier === "high") {
 			return budgetDowngrade("pin", "Pinned to high, but budget exceeded: downgraded to Default.");
@@ -257,7 +256,7 @@ export function routeTurn(
 		return build(input.pinnedTier, "pin", heuristic.reasoning, signals);
 	}
 
-	// 5. A matched custom rule stands — except a high rule, gated as above.
+	// 5. A matched custom rule stands - except a high rule, gated as above.
 	if (heuristic.isRuleMatched) {
 		if (input.budgetExceeded && heuristic.tier === "high") {
 			return budgetDowngrade(
@@ -288,7 +287,7 @@ export function routeTurn(
 	if (classifier.status === "ok") {
 		if (classifier.tier === "high") {
 			if (adverse) {
-				// Two-signal agreement — the only path that creates an escalation.
+				// Two-signal agreement - the only path that creates an escalation.
 				if (input.budgetExceeded) {
 					return budgetDowngrade(
 						"classifier",
@@ -371,11 +370,11 @@ export function routeTurn(
 			// itself is unlikely to complete the turn well. Budget is weaker
 			// than Default, so honouring the classifier's low here would be
 			// incoherent; the signals disagree, and disagreement resolves to
-			// Default — never to Budget, never to Wonder.
+			// Default - never to Budget, never to Wonder.
 			return build(
 				"medium",
 				"two-signal-gate",
-				"Classifier said low, but the confidence signal says Default is unlikely to complete this turn well — Budget (weaker than Default) cannot follow from that signal. Disagreement resolves to Default.",
+				"Classifier said low, but the confidence signal says Default is unlikely to complete this turn well - Budget (weaker than Default) cannot follow from that signal. Disagreement resolves to Default.",
 				signals,
 			);
 		}
@@ -388,7 +387,7 @@ export function routeTurn(
 	}
 
 	// 7b. Classifier unavailable: heuristics are the live path, but a
-	// heuristic high is not the classifier signal — the gate still applies.
+	// heuristic high is not the classifier signal - the gate still applies.
 	if (heuristic.tier === "high") {
 		return build(
 			"medium",
@@ -402,7 +401,7 @@ export function routeTurn(
 
 /**
  * Async front door: resolves the classifier chain (unless the turn is one
- * the classifier is never consulted for — spawns, direct requests, sticky
+ * the classifier is never consulted for - spawns, direct requests, sticky
  * continuations, pins) and then runs the pure core.
  */
 export async function routeTurnWithClassifier(

@@ -5,18 +5,13 @@
  *
  * Upstream pi-model-router kept only a single in-memory session-cost scalar;
  * this ledger is the new build the forensic required: turns and tokens per
- * tier, per model and per deciding classifier, plus the guardrail — every
+ * tier, per model and per deciding classifier, plus the guardrail - every
  * Wonder turn must trace to an escalation record showing classifier tier
  * high AND an adverse confidence score. A Wonder turn that cannot be traced
  * is a guardrail violation, whatever tier the run reported for it.
  */
 import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
-import type {
-	RouteUsage,
-	RouterConfig,
-	RouterTier,
-	RoutingDecision,
-} from "./types.ts";
+import type { RouteUsage, RouterConfig, RouterTier, RoutingDecision } from "./types.ts";
 
 export interface RouterAccountingOptions {
 	/** Adverse line: an escalation score must be finite and at or below this to trace a Wonder turn. */
@@ -55,7 +50,7 @@ export interface GuardrailReport {
 	newEscalations: number;
 	/** All turns that landed on Wonder, sticky continuations included. */
 	wonderTurns: number;
-	/** newEscalations / decisions — the guardrail's headline share. */
+	/** newEscalations / decisions - the guardrail's headline share. */
 	newEscalationShare: number;
 	/** wonderTurns / decisions. */
 	wonderTurnShare: number;
@@ -71,8 +66,7 @@ export class RouterAccounting {
 	constructor(
 		options?: RouterAccountingOptions | Pick<RouterConfig, "adverseConfidenceAt"> | number,
 	) {
-		const threshold =
-			typeof options === "number" ? options : options?.adverseConfidenceAt;
+		const threshold = typeof options === "number" ? options : options?.adverseConfidenceAt;
 		this.adverseConfidenceAt =
 			typeof threshold === "number" && Number.isFinite(threshold)
 				? threshold
@@ -212,7 +206,7 @@ export function buildGuardrailReport(accounting: RouterAccounting, title: string
 		lines.push("|---|---|---|---|---|");
 		for (const trace of report.traces) {
 			lines.push(
-				`| ${trace.decisionId} | ${trace.via} | ${trace.escalationId} | ${trace.classifierTier ?? "—"} | ${trace.confidenceScore ?? "—"} |`,
+				`| ${trace.decisionId} | ${trace.via} | ${trace.escalationId} | ${trace.classifierTier ?? "-"} | ${trace.confidenceScore ?? "-"} |`,
 			);
 		}
 	}

@@ -16,7 +16,7 @@
  * arbiter for this build:
  *  - Keyword matching is word-boundary aware for single words (upstream used
  *    raw substring includes, which fires "write" inside "writes" and makes
- *    corpus case C25 — recorded as "no rule fires cleanly" — unexplainable).
+ *    corpus case C25 - recorded as "no rule fires cleanly" - unexplainable).
  *  - The AU spelling "summarise" joins the summary keywords (corpus C03).
  *  - The bare keywords "plan" / "planning" are NOT planning keywords here.
  *    Corpus C06 records a plan-execution prompt ("Following the plan: step

@@ -4,7 +4,7 @@
  * Shared types for the absorbed model-router core (pi-model-router Branch B, SPE-48886).
  *
  * The decision logic here is absorbed from @yeliu84/pi-model-router v0.5.12
- * (pinned upstream commit a15df6ed5330521eeb478ad8e829040f919c21d6, MIT —
+ * (pinned upstream commit a15df6ed5330521eeb478ad8e829040f919c21d6, MIT -
  * see heuristics.ts for the attribution notice). The tier vocabulary is the
  * upstream one (high / medium / low); the Muse tier mapping, the two-signal
  * Wonder gate, decision records and accounting are Ultrathink's own build.
@@ -61,7 +61,7 @@ export interface RouterClassifierConfig {
 
 export interface RouterConfig {
 	tiers: Record<RouterTier, TierModelConfig>;
-	/** Upstream phase-bias (0–1): stickiness of the planning/implementation phase thresholds. */
+	/** Upstream phase-bias (0-1): stickiness of the planning/implementation phase thresholds. */
 	phaseBias: number;
 	/**
 	 * The confidence score reads as confidence that Default (Ember) completes
@@ -99,7 +99,7 @@ export interface RoutingSignals {
 /**
  * Proof that a Wonder turn was earned: created only when the classifier tier
  * is high AND the confidence signal is adverse (the two-signal rule). Every
- * Wonder turn in the accounting must trace to one of these records — its own
+ * Wonder turn in the accounting must trace to one of these records - its own
  * (a new escalation) or an inherited one (a sticky continuation).
  */
 export interface EscalationRecord {

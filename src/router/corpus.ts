@@ -90,7 +90,7 @@ export function buildCorpusReport(
 	guardrailMarkdown: string,
 ): string {
 	const lines: string[] = [
-		"# Router corpus run — actual vs expected (pre-recorded 2026-12-15)",
+		"# Router corpus run - actual vs expected (pre-recorded 2026-12-15)",
 		"",
 		"| Case | Kind | Expected | Actual | Decider expected | Decider actual | Match |",
 		"|---|---|---|---|---|---|---|",

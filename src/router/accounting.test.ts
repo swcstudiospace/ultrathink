@@ -92,7 +92,9 @@ describe("guardrail", () => {
 			const base = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, cfg, { id });
 			accounting.record({
 				...base,
-				escalation: base.escalation ? { ...base.escalation, confidenceScore: score } : base.escalation,
+				escalation: base.escalation
+					? { ...base.escalation, confidenceScore: score }
+					: base.escalation,
 			});
 			const report = accounting.guardrail();
 			expect(report.violations.length).toBeGreaterThan(0);
