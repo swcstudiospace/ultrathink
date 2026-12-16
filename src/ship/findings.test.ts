@@ -9,6 +9,7 @@ import {
 	FINDING_KINDS,
 	FINDING_SEVERITIES,
 	FINDINGS_LEDGER_MARKER,
+	findingEvidenceEligible,
 	findingMatchKey,
 	findingTitle,
 	INCUMBENT_PROVENANCE,
@@ -475,6 +476,88 @@ describe("reconcileRound", () => {
 				touchedRangesByHead: {
 					["a".repeat(40)]: { "src/a.ts": [{ lineStart: 3, lineEnd: 3, side: "LEFT" }] },
 				},
+			}).addressed.map((f) => f.id),
+		).toEqual(["F-1"]);
+	});
+
+	// F-9: an insertion anchor alone never clears a high-stakes finding
+	// in a real later round (cosmetic pad / ineffective guard before the
+	// flagged line); an actual '-' overlap does. Anchors still count for
+	// minor/nit non-security findings in a real later round, but never
+	// through the synthetic refold (excludeInsertionAnchors).
+	test("insertion anchors never clear high-stakes findings (F-9)", () => {
+		const anchorOnly = [{ lineStart: 12, lineEnd: 12, side: "LEFT" as const, anchor: true }];
+		const mk = (over: Partial<RawFinding>) => {
+			const l = createLedger("acme/app", 7);
+			reconcileRound(l, [raw(over)], { round: 1, headSha: "a".repeat(40) });
+			return l;
+		};
+		const fold = (l: FindingLedger, ranges: typeof anchorOnly, extra: { excludeInsertionAnchors?: boolean } = {}) =>
+			reconcileRound(l, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+				touchedRangesByHead: { ["a".repeat(40)]: { "src/a.ts": ranges } },
+				...extra,
+			});
+		for (const over of [
+			{ severity: "blocker" as const },
+			{ severity: "major" as const },
+			{ severity: "minor" as const, kind: "security" as const },
+		]) {
+			const l = mk(over);
+			expect(fold(l, anchorOnly).addressed).toEqual([]);
+			expect(l.findings[0]?.disposition.status).toBe("open");
+			expect(
+				fold(l, [{ lineStart: 12, lineEnd: 12, side: "LEFT" }]).addressed.map((f) => f.id),
+			).toEqual(["F-1"]);
+		}
+		for (const over of [{ severity: "minor" as const }, { severity: "nit" as const }]) {
+			const l = mk(over);
+			expect(fold(l, anchorOnly).addressed.map((f) => f.id)).toEqual(["F-1"]);
+			const l2 = mk(over);
+			expect(fold(l2, anchorOnly, { excludeInsertionAnchors: true }).addressed).toEqual([]);
+		}
+	});
+
+	// F-10: a LEFT (base-side) finding with a line never auto-addresses -
+	// its line is in base coordinates, incomparable to raised-head '-'
+	// ranges - even when a '-' range numerically overlaps it. Manual
+	// waived/false-positive disposition is the only resolution. A
+	// path-only LEFT finding (no base line) follows the path-only rule.
+	test("LEFT findings with a line require manual disposition (F-10)", () => {
+		const rangesByHead = {
+			["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" as const }] },
+		};
+		const leftLined = finding({
+			location: { path: "src/a.ts", lineStart: 12, side: "LEFT" },
+		});
+		expect(findingEvidenceEligible(leftLined, {}, rangesByHead)).toBe(false);
+		const ledger = createLedger("acme/app", 7);
+		ledger.findings.push(leftLined);
+		ledger.nextId = 2;
+		const out = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+			touchedRangesByHead: rangesByHead,
+		});
+		expect(out.addressed).toEqual([]);
+		expect(leftLined.disposition.status).toBe("open");
+		// Path-only LEFT: no base line to map, clears on any comparable hunk.
+		const leftPathOnly = finding({
+			location: { path: "src/a.ts", side: "LEFT" },
+		});
+		expect(findingEvidenceEligible(leftPathOnly, {}, rangesByHead)).toBe(true);
+		const ledger2 = createLedger("acme/app", 7);
+		ledger2.findings.push(leftPathOnly);
+		ledger2.nextId = 2;
+		expect(
+			reconcileRound(ledger2, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+				touchedRangesByHead: rangesByHead,
 			}).addressed.map((f) => f.id),
 		).toEqual(["F-1"]);
 	});

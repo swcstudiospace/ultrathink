@@ -76,10 +76,19 @@ are in shifted current-head coordinates); ranges evidence never
 substitutes for a missing per-head touched-path entry. A path-only
 finding (path with no line) satisfies ranges evidence on any
 comparable hunk in its file, since there is no flagged line to
-overlap. The synthetic verification fold additionally requires an
-actual '-' overlap - '+' insertion anchors alone never address
-through it - and refolds strictly later than every open finding's
-round raised, not at a hardcoded round 2. A caller
+overlap. '+' insertion anchors prove only proximity, not that the
+flagged code changed: for high-stakes (blocker/major/security)
+findings they never suffice in ANY round - a real later round still
+requires overlap with an actual '-' range, exactly as the synthetic
+verification fold requires for every finding; anchors may count only
+for minor/nit non-security findings in a real later round. A
+LEFT-side (base-anchored) finding carrying a line likewise never
+auto-addresses: its line is in base coordinates, unmapped through
+the PR diff and therefore incomparable to raised-head '-' ranges,
+so it requires a manual waived/false-positive disposition (a
+path-only LEFT finding, with no base line, follows the path-only
+rule). The synthetic verification fold refolds strictly later than
+every open finding's round raised, not at a hardcoded round 2. A caller
 that supplies NO evidence channel at all is fail-closed by default;
 the legacy rule (later round on a moved head addresses on
 non-reproduction) applies only on explicit opt-in. The shipped

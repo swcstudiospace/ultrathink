@@ -103,8 +103,12 @@ export interface TouchedRange {
 	side?: "LEFT" | "RIGHT";
 	/**
 	 * Insertion anchor emitted for a '+' block (see touchedRangesFromPatch):
-	 * comparable in real later rounds, but never sufficient evidence for the
-	 * synthetic verification refold, which requires an actual '-' overlap.
+	 * proves only proximity to the flagged line, not that the flagged code
+	 * changed. Never sufficient evidence for high-stakes findings
+	 * (blocker/major/security) in any round, nor for any finding in the
+	 * synthetic verification refold; both require an actual '-' overlap.
+	 * It may count only for minor/nit non-security findings in a real
+	 * later round.
 	 */
 	anchor?: boolean;
 }
@@ -373,6 +377,19 @@ export interface ReconcileResult {
  * Ledger paths are matched trimmed as well as exactly, so surrounding
  * whitespace in a seeded ledger path cannot silently miss exact
  * JSON-parsed filenames.
+ *
+ * LEFT-side findings: a finding anchored to the base (LEFT) side carries
+ * its line in base coordinates, which are not comparable to the
+ * raised-head coordinates of inter-head '-' ranges without mapping the
+ * line through the PR diff, and no such mapping is supplied here. A
+ * LEFT finding WITH a line therefore fails closed unconditionally and
+ * never auto-addresses short of a manual waived/false-positive
+ * disposition - this permanent latch is deliberate fail-closed
+ * behaviour, not an oversight, and is pinned by tests. (A path-only
+ * LEFT finding has no base line to map and follows the path-only rule.)
+ * Insertion anchors never suffice here (see findingEvidenceEligible's
+ * comparable filter), matching the high-stakes '-' requirement in
+ * reconcileRound.
  */
 export function findingEvidenceEligible(
 	finding: Finding,
@@ -547,12 +564,31 @@ export function reconcileRound(
 		// ranges (RIGHT) are in current-head coordinates: padding above
 		// the flagged code shifts them, so a numeric overlap with the
 		// stale line proves nothing. A LEFT (base-side) finding line is
-		// in neither inter-head coordinate system: fail closed.
-		if (finding.location?.side === "LEFT") return false;
+		// in neither inter-head coordinate system (its line is in base
+		// coordinates, unmapped through the PR diff): a LEFT finding
+		// with a line never auto-addresses here - manual
+		// waived/false-positive disposition only. See the LEFT note on
+		// findingEvidenceEligible; the latch is deliberate and tested.
+		// (Checked below, after the path-only branch, so a path-only
+		// LEFT finding - no base line to map - follows the path-only
+		// rule exactly as in findingEvidenceEligible.)
+		// F-9: an insertion anchor proves only proximity, not that the
+		// flagged code changed - a cosmetic pad / ineffective-guard code
+		// insertion immediately before the flagged line must not clear a
+		// high-stakes finding (blocker/major/security) in a real later
+		// round either. High-stakes clearance requires overlap with an
+		// actual '-' range (or an untagged caller range), exactly as the
+		// synthetic refold already requires via excludeInsertionAnchors.
+		// Anchors may still count for minor/nit non-security findings in
+		// a real later round.
+		const highStakes =
+			finding.severity === "blocker" ||
+			finding.severity === "major" ||
+			finding.kind === "security";
 		const comparable = valid.filter(
 			(r) =>
 				(r.side === undefined || r.side === "LEFT") &&
-				!(input.excludeInsertionAnchors && r.anchor),
+				!((input.excludeInsertionAnchors || highStakes) && r.anchor),
 		);
 		if (comparable.length === 0) return false;
 		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
@@ -562,6 +598,7 @@ export function reconcileRound(
 		// channel (the driver always supplies one, so requiring a line
 		// overlap would latch path-only findings forever).
 		if (fStart === undefined || fEnd === undefined) return comparable.length > 0;
+		if (finding.location?.side === "LEFT") return false;
 		return comparable.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
 	};
 	for (const finding of ledger.findings) {

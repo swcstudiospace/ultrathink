@@ -46,7 +46,9 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 					body: "src/a.ts: unchecked index",
 					path: "src/a.ts",
 					line: 12,
-					severity: "major",
+					// F-9: anchors count only for minor/nit non-security in a
+					// real later round; high-stakes need an actual '-' overlap.
+					severity: "minor",
 					kind: "correctness",
 					provenance: "incumbent",
 				},
