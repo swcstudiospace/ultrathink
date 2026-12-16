@@ -1622,8 +1622,10 @@ function gitStatusPorcelain(repoRoot: string): string {
 					if (state !== "H" && state !== "S" && state !== "V") continue;
 					keep.add(path);
 					if (state === "S") skipWorktree.add(path);
-					// F-26: lowercase 'h' is plain cached in ls-files -v here, not assume-unchanged; only V (and lowercase s/v) re-mark assume-unchanged.
-					if (state === "V" || (flag === flag.toLowerCase() && flag !== "h")) assumeUnchanged.add(path);
+					// F-32: lowercase tag (incl. 'h') denotes the assume-unchanged bit on
+					// git versions where ls-files -v lowercases cached entries for it;
+					// 'V' is the explicit assume-unchanged tag. Re-apply for all of them.
+					if (state === "V" || flag === flag.toLowerCase()) assumeUnchanged.add(path);
 				}
 				if (keep.size > 0) {
 					const staged = execFileSync("git", ["--git-dir", statusGitDir, "ls-files", "-s", "-z"], {
@@ -2872,10 +2874,19 @@ function recordGeneration(
 	markPruned(next);
 	const manifestPath = join(generationsDir(dir), entry.manifestFile);
 	let manifestWritten = false;
+	// F-28: inode of the manifest this attempt wrote, so cleanup cannot
+	// delete a successor's manifest at the same path after a lost lock.
+	let manifestIdentity: { dev: bigint; ino: bigint } | null = null;
 	try {
 		assertHeld?.();
 		writeJsonAtomic(manifestPath, manifest);
 		manifestWritten = true;
+		try {
+			const st = statSync(manifestPath, { bigint: true });
+			manifestIdentity = { dev: st.dev, ino: st.ino };
+		} catch {
+			manifestIdentity = null;
+		}
 		// F-30: the pointer write is the recording act; re-assert the
 		// lock immediately before it so a steal after the manifest
 		// write cannot commit a generation under a lost lock.
@@ -2889,8 +2900,15 @@ function recordGeneration(
 		// pre-existing orphan manifest is preserved when this attempt
 		// never wrote one.
 		removeOwnBundle();
-		if (manifestWritten && !pointerReferences(manifestPath, "manifest"))
-			rmSync(manifestPath, { force: true });
+		if (manifestWritten && manifestIdentity !== null && !pointerReferences(manifestPath, "manifest")) {
+			try {
+				const current = statSync(manifestPath, { bigint: true });
+				if (current.dev === manifestIdentity.dev && current.ino === manifestIdentity.ino)
+					rmSync(manifestPath, { force: true });
+			} catch {
+				// Manifest already gone, or successor replaced it: leave it.
+			}
+		}
 		for (const [tmpDir, prefix] of [
 			[generationsDir(dir), `${entry.manifestFile}.tmp-`],
 			[resolve(dir), "generations.json.tmp-"],

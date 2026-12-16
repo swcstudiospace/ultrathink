@@ -1205,6 +1205,17 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	shortSecretValues.sort((a, b) => b.length - a.length);
 	for (const v of shortSecretValues) {
 		if (!v) continue;
+		// F-31: >=4-char non-numeric short secrets (AUTH-only, BEARER/AUTHORIZATION,
+		// KB, embed, harvested) exact-scrub everywhere, including embedded in a URL
+		// path or compound word; <4-char and short numeric values keep the boundary
+		// scrub so diagnostics (words/SHAs) are not corrupted. Long numeric (>=6)
+		// exact-scrubs like strong numeric env values above.
+		const trimmedV = v.trim();
+		const isNumeric = /^-?\d+$/.test(trimmedV);
+		if ((trimmedV.length >= 4 && !isNumeric) || trimmedV.length >= 6) {
+			text = text.split(v).join("***");
+			continue;
+		}
 		const esc = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 		text = text.replace(new RegExp(`(?<![A-Za-z0-9_])${esc}(?![A-Za-z0-9_])`, "g"), "***");
 	}

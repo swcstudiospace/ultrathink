@@ -831,6 +831,19 @@ export function readContainedRepoFile(
 						for (const idx of markedIdx) addStripped(new Set([idx]));
 						addStripped(new Set(markedIdx));
 					}
+					// F-29: targeted binding for any marked count: an acceptable
+					// spelling matches the fd path iff every segment is equal
+					// or the fd segment adds one " (deleted)" marker. This
+					// covers still-linked paths with >8 legitimate markers and
+					// multi-component strips the subset enumeration above misses,
+					// without enumerating 2^n subsets. The loop below still
+					// requires containment, exclusion pass, and inode match.
+					for (const acc of acceptable) {
+						const accSegs = acc.split(sep);
+						if (accSegs.length !== fdSegs.length) continue;
+						if (accSegs.every((seg, i) => fdSegs[i] === seg || fdSegs[i] === seg + deletedSuffix))
+							candidates.add(acc);
+					}
 				}
 				let bound = false;
 				for (const cand of candidates) {
@@ -1211,9 +1224,13 @@ export function walkRepoSource(
 		} else byPath.set(f.path, f);
 	}
 	// F-29: a dir first reached via an alias is never re-walked canonically, so alias-time sizes can be stale. Refresh every deduped size from the canonical contained path (dropping files now oversize) before reporting.
+	// F-30: a null contained stat (swapped to FIFO/device, unreadable, or replaced out-of-tree after the alias walk) must drop the entry instead of keeping its stale walked size.
 	for (const p of [...byPath.keys()]) {
 		const fresh = statContainedRepoFileSize(rootReal, p);
-		if (fresh === null) continue;
+		if (fresh === null) {
+			byPath.delete(p);
+			continue;
+		}
 		if (fresh > maxFileBytes) byPath.delete(p);
 		else byPath.set(p, { path: p, bytes: fresh });
 	}

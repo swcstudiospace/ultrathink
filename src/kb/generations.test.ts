@@ -2170,7 +2170,9 @@ PRAGMA user_version = 1;
 		};
 		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
 		expect(out).not.toContain(" abc123 ");
-		expect(out).toContain("xabc123y");
+		// F-31: embedded echoes (compound word / URL path) of a >=4-char short secret must not leak.
+		expect(out).not.toContain("xabc123y");
+		expect(out).not.toContain("abc123");
 		expect(out).toContain("bare end");
 	});
 
