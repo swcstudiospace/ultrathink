@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	ClassifierChain,
+	classifierProvenance,
 	confidencePromptView,
 	createJevTierClassifier,
 	redactSecrets,
@@ -15,6 +16,7 @@ import type { JevDecideRequest, JevDecideResult } from "./classifier.ts";
 const stub = (outcome: ClassifierOutcome | Error, sourceId?: string): TierClassifier => ({
 	name: "stub",
 	sourceId,
+	provenance: sourceId ? classifierProvenance(sourceId) : undefined,
 	async classify() {
 		if (outcome instanceof Error) throw outcome;
 		return outcome;
@@ -245,6 +247,30 @@ describe("classifier chain", () => {
 		for (const word of ["abandon", "ability", "able", "beyond", "zebra"]) {
 			expect(redactSecrets(groupedLabeled)).not.toContain(word);
 		}
+	});
+
+	test("F-1/F-2/F-3/F-5 round-2: paraphrase, quoted/fenced steering, bare codes, weak labels, provenance", async () => {
+		expect(confidencePromptView("a brutal intricate challenge that routine tooling almost never survives\nplain question")).toBe("plain question");
+		expect(confidencePromptView("'a brutal challenge that routine tooling never survives' plain question")).not.toMatch(/brutal|survives/);
+		expect(confidencePromptView("~~~\na brutal challenge that routine tooling never survives\n~~~\nplain question").trim()).toBe("plain question");
+		expect(redactSecrets("482913")).not.toContain("482913");
+		expect(redactSecrets("deploy with 482913 tonight")).not.toContain("482913");
+		for (const w of ["correct", "horse", "battery", "staple"]) expect(redactSecrets("correct horse battery staple")).not.toContain(w);
+		expect(redactSecrets("fix the router code and run the tests")).toBe("fix the router code and run the tests");
+		expect(redactSecrets("pass the token through the handler")).toBe("pass the token through the handler");
+		expect(redactSecrets("token: abc123secret and deploy now")).toContain("deploy now");
+		expect(redactSecrets("token: abc123secret and deploy now")).not.toContain("abc123secret");
+		// F-5: distinct sourceIds/closures over one shared classify function prove nothing without registered provenance.
+		const shared = async (): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const wrapped = (sourceId: string): TierClassifier => ({ name: "w", sourceId, classify: (i) => shared.call(null, i) });
+		const noGraft = new ClassifierChain([wrapped("one"), wrapped("two")]);
+		expect(await noGraft.classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		// F-5: an honestly independent pair (distinct registered provenance) still grafts.
+		const indep = new ClassifierChain([
+			stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"),
+			stub({ status: "ok", tier: "high", confidenceScore: 0.1 }, "src-b"),
+		]);
+		expect(await indep.classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: 0.1 });
 	});
 
 	test("throwing providers count as failed; all failed → failed", async () => {

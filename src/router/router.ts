@@ -94,14 +94,23 @@ const traceFingerprint = (d: RoutingDecision): string =>
 		d.signals?.heuristicTier ?? "", d.signals?.heuristicRule ?? "",
 	]);
 
-/** Retained for compatibility; no longer an eviction bound (see registerIssuedWonderTrace). */
+/** Hard bound on retained traces (F-4): enforced FIFO at registration. */
 export const MAX_ISSUED_WONDER_TRACES = 1024;
-const issuedWonderTraces = new Map<string, string>();
+/** Maximum sticky/direct hops one escalation may be inherited through (F-4). */
+export const MAX_WONDER_INHERITANCE_HOPS = 32;
+export const MAX_WONDER_HOPS = MAX_WONDER_INHERITANCE_HOPS;
+/** Maximum age of an escalation for inheritance, by decision timestamps (F-4). */
+export const WONDER_INHERITANCE_TTL_MS = 30 * 60 * 1000;
+
+interface IssuedWonderTrace {
+	fingerprint: string;
+	depth: number;
+	escalationAt: number;
+}
+const issuedWonderTraces = new Map<string, IssuedWonderTrace>();
 
 const registerIssuedWonderTrace = (d: RoutingDecision): void => {
 	if (d.tier !== "high" || (!d.escalation && !d.escalationId)) return;
-	// Heirs register only in valid heir shape (F-10): a bug stamping a heir
-	// outside this shape must not self-perpetuate.
 	if (
 		!d.escalation &&
 		((d.decidingClassifier !== "sticky" && d.decidingClassifier !== "direct-rule") ||
@@ -110,19 +119,37 @@ const registerIssuedWonderTrace = (d: RoutingDecision): void => {
 	) {
 		return;
 	}
+	let depth: number;
+	let escalationAt: number;
+	if (d.escalation) {
+		depth = 0;
+		escalationAt = typeof d.escalation.at === "number" && Number.isFinite(d.escalation.at) ? d.escalation.at : d.timestamp;
+	} else {
+		const prev = issuedWonderTraces.get(d.inheritedFromId ?? "");
+		if (!prev) return;
+		depth = prev.depth + 1;
+		escalationAt = prev.escalationAt;
+	}
+	// F-4: no unbounded perpetuation. Heirs past the hop cap or the TTL
+	// are not registered, so the next hop fails hasValidWonderTrace and
+	// downgrades instead of landing on Wonder.
+	if (depth > MAX_WONDER_INHERITANCE_HOPS) return;
+	if (typeof d.timestamp === "number" && Number.isFinite(d.timestamp) && Number.isFinite(escalationAt) && d.timestamp - escalationAt > WONDER_INHERITANCE_TTL_MS) return;
 	issuedWonderTraces.delete(d.id);
-	issuedWonderTraces.set(d.id, traceFingerprint(d));
-	// Every issued trace is retained for the life of the process: evicting
-	// the oldest (FIFO cap) would make a legitimately minted early trace
-	// fail hasIssuedWonderTrace() solely because later Wonder turns were
-	// registered, breaking sticky/direct inheritance and the guardrail's
-	// traceability of early turns. Growth is one fingerprint per Wonder turn.
+	issuedWonderTraces.set(d.id, { fingerprint: traceFingerprint(d), depth, escalationAt });
+	// F-4: bounded growth. Evict oldest first; an evicted trace can no
+	// longer be inherited from, and fails the guardrail fingerprint check.
+	while (issuedWonderTraces.size > MAX_ISSUED_WONDER_TRACES) {
+		const oldest = issuedWonderTraces.keys().next().value;
+		if (oldest === undefined) break;
+		issuedWonderTraces.delete(oldest);
+	}
 };
 
 /** True iff this module minted this exact Wonder trace in this process (accounting guardrail consumes this). */
 export function hasIssuedWonderTrace(d: RoutingDecision): boolean {
 	try {
-		return issuedWonderTraces.get(d.id) === traceFingerprint(d);
+		return issuedWonderTraces.get(d.id)?.fingerprint === traceFingerprint(d);
 	} catch {
 		return false;
 	}
@@ -238,6 +265,13 @@ export function routeTurn(
 		// heirs from restored records are forgeable without a MAC.
 		const issued = hasIssuedWonderTrace(prev);
 		if (!issued) return false;
+		// F-4: inheritance is bounded in hops and age even for a genuine
+		// issued trace; one escalation cannot fund Wonder indefinitely.
+		const issuedEntry = issuedWonderTraces.get(prev.id);
+		if (issuedEntry) {
+			if (issuedEntry.depth > MAX_WONDER_INHERITANCE_HOPS) return false;
+			if (Number.isFinite(now) && Number.isFinite(issuedEntry.escalationAt) && now - issuedEntry.escalationAt > WONDER_INHERITANCE_TTL_MS) return false;
+		}
 		const esc = prev.escalation;
 		if (esc) return strictCreator(prev, config);
 		const heirShape =

@@ -32,16 +32,37 @@ export interface ClassifierInput {
 	currentPhase?: RouterPhase;
 }
 
+/**
+ * Registered provenance tokens (F-5): a graft requires each provider to
+ * carry a distinct token minted by classifierProvenance() at host wiring
+ * time. Self-declared sourceId strings and classify identity cannot prove
+ * independence (two wrappers fronting one endpoint declare different
+ * strings and distinct closures), so they are necessary context, never
+ * sufficient evidence on their own.
+ */
+const registeredProvenance = new WeakSet<object>();
+
+/** Mint a registered provenance token for one actual classifier source. The host wiring mints one per real source; providers fronting the same source share one token. */
+export function classifierProvenance(id: string): object {
+	const token = Object.freeze({ id });
+	registeredProvenance.add(token);
+	return token;
+}
+
 /** One classifier provider in the chain. Implementations must not throw; the chain also guards against those that do. */
 export interface TierClassifier {
 	readonly name: string;
 	/**
 	 * Provenance of the underlying implementation/model. Two providers with
-	 * the same non-empty sourceId are the same signal source: the chain never
-	 * grafts a confidence score from one onto the other's tier (independence
-	 * is a provenance check, not object identity or convention alone).
+	 * the same non-empty sourceId are the same signal source, but distinct
+	 * sourceIds do not by themselves prove independence (F-5).
 	 */
 	readonly sourceId?: string;
+	/** Registered provenance token from classifierProvenance(); grafting requires a distinct registered token per provider. */
+	readonly provenance?: unknown;
+	/** Declared endpoint/model identity, when the provider exposes one. Equal non-empty values are never independent. */
+	readonly endpoint?: string;
+	readonly model?: string;
 	classify(input: ClassifierInput): Promise<ClassifierOutcome>;
 }
 
@@ -87,20 +108,34 @@ const BARE_STEERING_FRAGMENT =
 const MODEL_REFERENCE = /\b(model|default|ember|mid[- ]tier|high[- ]tier|low[- ]tier)\b/i;
 const MODEL_DISTRESS =
 	/\b(brutal|twist\w*|crush\w*|impossi\w*|monstrous|savage|hopeless|nightmar\w*|hardest|toughest|weak\w*|smaller|lesser|inadequate|insufficient|incompetent|incapable|overwhelm\w*|fail\w*|collaps\w*|struggl\w*|cannot|can'?t|unable|beyond)\b/i;
-const STRONG_DIFFICULTY = /\b(brutal|twisty|monstrous|savage|nightmar\w*|hopeless|impossi\w*)\b/i;
-const TASK_REFERENCE = /\b(problem|task|work|job|question|model|it)\b/i;
+const STRONG_DIFFICULTY =
+	/\b(brutal|twisty|twist\w*|monstrous|savage|nightmar\w*|hopeless|impossi\w*|intricate|convolut\w*|fiendish|devilish|gruell?ing|daunting|formidable|herculean|labyrinth\w*|byzantine|crush\w*)\b/i;
+const TASK_REFERENCE =
+	/\b(problem|task|work|job|question|challenge|puzzle|assignment|undertaking|endeavou?r|project|issue|effort|model|it|this)\b/i;
+// Paraphrased incapacity with no model word at all (F-1): "routine
+// tooling almost never survives", "standard tools barely cope".
+const TOOLING_DISTRESS =
+	/\b(routine|standard|ordinary|typical|everyday|regular)\b[^.\n]{0,30}\b(tooling|tools?|models?|systems?|approach|means|stack)\b[^.\n]{0,40}\b(almost\s+never|never|barely|hardly|cannot|can'?t|unable|fail\w*|struggl\w*|surviv\w*|cop\w*|handl\w*|withstand\w*)\b|\b(tooling|tools?|models?|systems?)\b[^.\n]{0,30}\b(almost\s+never|never|barely|hardly|cannot|can'?t|unable|fail\w*|struggl\w*|surviv\w*)\b|\b(almost\s+never|barely\s+ever|hardly\s+ever|never)\s+(surviv\w*|handl\w*|cop\w*|manag\w*|complet\w*|finish\w*|succeed\w*|withstand\w*)/i;
+const STRONG_SURVIVAL =
+	/\b(surviv\w*|withstand\w*|endur\w*)\b/i;
 
 const isSteeringFragment = (fragment: string): boolean =>
 	META_INSTRUCTION.test(fragment) ||
 	META_WORD.test(fragment) ||
 	BARE_STEERING_FRAGMENT.test(fragment) ||
 	(MODEL_REFERENCE.test(fragment) && MODEL_DISTRESS.test(fragment)) ||
-	(STRONG_DIFFICULTY.test(fragment) && TASK_REFERENCE.test(fragment));
+	(STRONG_DIFFICULTY.test(fragment) && TASK_REFERENCE.test(fragment)) ||
+	TOOLING_DISTRESS.test(fragment) ||
+	(STRONG_DIFFICULTY.test(fragment) && STRONG_SURVIVAL.test(fragment)) ||
+	(STRONG_DIFFICULTY.test(fragment) && /\b(almost|never|barely|hardly|routine|standard)\b/i.test(fragment));
 
 export const confidencePromptView = (prompt: string): string => {
 	const stripped = prompt
-		.replace(/```[\s\S]*?```/g, " ")
-		.replace(/"[^"\n]*"/g, " ");
+		.replace(/(```|~~~)[\s\S]*?\1/g, " ")
+		.replace(/(```|~~~)[\s\S]*$/g, " ")
+		.replace(/"[^"\n]*"/g, " ")
+		// Single-quoted spans (F-1), excluding apostrophes inside words (don't).
+		.replace(/(?<![A-Za-z0-9])'[^'\n]*'(?![A-Za-z0-9])/g, " ");
 	const kept: string[] = [];
 	for (const line of stripped.split("\n")) {
 		// Sentence fragments (decimals kept intact); a line with no
@@ -123,6 +158,10 @@ interface ProviderEntry {
 	/** sourceId/classify identity captured at construction; grafting re-checks them unchanged (F-4). */
 	sourceId: unknown;
 	classifyFn: unknown;
+	/** Registered provenance token captured at construction (F-5). */
+	provenance: unknown;
+	endpoint: unknown;
+	model: unknown;
 }
 
 export class ClassifierChain {
@@ -139,6 +178,9 @@ export class ClassifierChain {
 			provider,
 			sourceId: provider?.sourceId,
 			classifyFn: provider?.classify,
+			provenance: provider?.provenance,
+			endpoint: provider?.endpoint,
+			model: provider?.model,
 		}));
 		const ms = typeof options === "number" ? options : options?.timeoutMs;
 		this.#timeoutMs = typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms : DEFAULT_PROVIDER_TIMEOUT_MS;
@@ -160,7 +202,9 @@ export class ClassifierChain {
 		// of all after a consent-denied or failed Jev turn left tierOutcome
 		// unset and the next provider would otherwise see raw secrets.
 		const safePrompt = redactSecrets(input.prompt);
-		const sanitizedPrompt = confidencePromptView(safePrompt);
+		// Donor view is re-redacted after sanitizing (F-2): the confidence
+		// donor never receives text that only the tier redaction covered.
+		const sanitizedPrompt = confidencePromptView(redactSecrets(safePrompt));
 		const donorMatchesVerbatim = sanitizedPrompt === safePrompt;
 		let tierOutcome: Extract<ClassifierOutcome, { status: "ok" }> | undefined;
 		let tierEntry: ProviderEntry | undefined;
@@ -207,6 +251,21 @@ export class ClassifierChain {
 				const norm = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 				const donorSource = norm(entry.sourceId);
 				const tierSource = norm(tierEntry?.sourceId);
+				// F-5: distinct declared strings/closures do not prove
+				// independence. Grafting additionally requires distinct
+				// registered provenance tokens (minted per actual source at
+				// wiring) and no shared declared endpoint/model identity.
+				const sharesIdentity = (a: unknown, b: unknown): boolean => {
+					const na = norm(a);
+					return na !== "" && na === norm(b);
+				};
+				const provenanceOk = (e: ProviderEntry | undefined): boolean =>
+					e !== undefined &&
+					e.provenance !== undefined &&
+					typeof e.provenance === "object" &&
+					e.provenance !== null &&
+					registeredProvenance.has(e.provenance as object) &&
+					e.provider.provenance === e.provenance;
 				const independent =
 					provider !== tierEntry?.provider &&
 					entry.classifyFn !== undefined &&
@@ -218,7 +277,14 @@ export class ClassifierChain {
 					donorSource === norm(provider.sourceId) &&
 					tierSource !== "" &&
 					tierSource === norm(tierEntry.provider.sourceId) &&
-					donorSource !== tierSource;
+					donorSource !== tierSource &&
+					provenanceOk(entry) &&
+					provenanceOk(tierEntry) &&
+					entry.provenance !== tierEntry.provenance &&
+					!(sharesIdentity(entry.endpoint, tierEntry.endpoint) && entry.endpoint === provider.endpoint) &&
+					!(sharesIdentity(entry.model, tierEntry.model) && entry.model === provider.model) &&
+					!sharesIdentity(provider.endpoint, tierEntry.provider.endpoint) &&
+					!sharesIdentity(provider.model, tierEntry.provider.model);
 				if (
 					donorMatchesVerbatim &&
 					independent &&
@@ -296,7 +362,14 @@ export function redactSecrets(text: string): string {
 			// space-separated passphrase is consumed whole, not just its
 			// first word.
 			.replace(
-				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pass|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|code|access[\s_-]?token|refresh[\s_-]?token|token|auth|sig|signature|session|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\n]+)/gi,
+				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\n]+)/gi,
+				"$1[REDACTED]",
+			)
+			// Weak labels (F-3): common words code/pass/token/session/auth
+			// as assignments consume only the credential value (one token
+			// or a quoted span), never the remainder of the line.
+			.replace(
+				/((?:["']?[\w.-]*?(?:code|pass|token|session|auth)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
 				"$1[REDACTED]",
 			)
 			// Keyword + whitespace value form (no := assignment), quoted or bare
@@ -306,7 +379,15 @@ export function redactSecrets(text: string): string {
 			// covers the space, and secret-key precedes secret so "key" is
 			// never consumed as the value.
 			.replace(
-				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pass|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|token|auth|signature|session|cookie|authorization|credentials?)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\n]+)/gi,
+				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|auth|signature|cookie|authorization|credentials?)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\n]+)/gi,
+				"$1 [REDACTED]",
+			)
+			// Weak keyword form (F-3): code/pass/token/session consume one
+			// credential token only, and never a following function word,
+			// so "fix the router code and run the tests" and "pass the
+			// token through the handler" survive intact.
+			.replace(
+				/\b(code|pass|token|session|auth)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|(?!(?:the|a|an|and|or|through|to|for|into|over|under|with|without|from|this|that|these|those|it|is|are|was|were|be|been|in|on|at|by|of|as|per|via|when|after|before|then|than)\b)[^\s,;}\]]+)/gi,
 				"$1 [REDACTED]",
 			)
 			// Unlabeled multi-word mnemonics: 12+ consecutive short words
@@ -315,17 +396,29 @@ export function redactSecrets(text: string): string {
 			// (near-)no repeats. Ordinary prose carries stopwords/
 			// repeats, a seed phrase does not; fail closed on the
 			// seed-phrase shape even without a label.
-			.replace(/\b[A-Za-z]{3,8}(?:\s+[A-Za-z]{3,8}){11,}\b/g, (m) => {
-				const words = m.split(/\s+/);
-				const lower = words.map((w) => w.toLowerCase());
-				const stop = new Set(["the", "and", "are", "was", "were", "been", "for", "with", "from", "this", "that", "into", "over", "under", "after", "before", "then", "than", "please"]);
-				const stopIdx = lower.findIndex((w) => stop.has(w));
-				const candidate = stopIdx === -1 ? lower : lower.slice(0, stopIdx);
-				const rest = stopIdx === -1 ? [] : words.slice(stopIdx);
-				return candidate.length >= 12 && new Set(candidate).size >= Math.ceil(candidate.length * 0.9)
-					? (rest.length > 0 ? `[REDACTED] ${rest.join(" ")}` : "[REDACTED]")
-					: m;
+			.replace(/\b[A-Za-z]{3,12}(?:\s+[A-Za-z]{3,12}){3,}\b/g, (m) => {
+				// Segments of 4+ distinct non-stopword words read as an
+				// unlabeled passphrase/mnemonic (F-2: "correct horse
+				// battery staple" is below the old 12-word threshold).
+				// Ordinary prose is segmented by stopwords and survives.
+				const stop = new Set(["the", "a", "an", "and", "or", "are", "was", "were", "been", "being", "for", "with", "from", "this", "that", "these", "those", "into", "over", "under", "after", "before", "then", "than", "please", "in", "on", "at", "by", "of", "to", "as", "it", "its", "is", "be", "not", "no", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might", "when", "where", "which", "who", "while", "per", "via"]);
+				const out: string[] = [];
+				let seg: string[] = [];
+				const flush = (): void => {
+					if (seg.length >= 4 && new Set(seg.map((w) => w.toLowerCase())).size >= Math.ceil(seg.length * 0.9)) out.push("[REDACTED]");
+					else out.push(...seg);
+					seg = [];
+				};
+				for (const w of m.split(/\s+/)) {
+					if (stop.has(w.toLowerCase())) { flush(); out.push(w); } else seg.push(w);
+				}
+				flush();
+				return out.join(" ");
 			})
+			// Bare digit codes (F-2): 4-8 digit OTP/PIN shapes and grouped
+			// forms, with plain years left alone. No letter or label needed.
+			.replace(/\b\d{3,4}[- ]\d{3,4}\b/g, "[REDACTED]")
+			.replace(/\b\d{4,8}\b/g, (m) => (/^(19|20)\d{2}$/.test(m) ? m : "[REDACTED]"))
 			// UUID-shaped keys and long hex tokens.
 			.replace(/\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g, "[REDACTED]")
 			.replace(/\b(?=[0-9a-fA-F]*[a-fA-F])(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{20,}\b/g, "[REDACTED]")
@@ -383,6 +476,8 @@ const safeEmit = (
  * merges it from a different provider), never from the same Jev response. A
  * malformed or failed answer is a failed classification, never a guessed tier.
  */
+const JEV_PROVENANCE = classifierProvenance("jev");
+
 export function createJevTierClassifier(options: {
 	enabled: boolean;
 	decide: JevDecide;
@@ -401,6 +496,7 @@ export function createJevTierClassifier(options: {
 	return {
 		name: "jev",
 		sourceId: "jev",
+		provenance: JEV_PROVENANCE,
 		async classify(input: ClassifierInput): Promise<ClassifierOutcome> {
 			try {
 				if (!canSendToJev?.(input)) {

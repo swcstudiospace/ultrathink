@@ -1,16 +1,16 @@
 {
-  "briefHash": "ecaa67b3754057822bd2fc1bf8c249aa2e3a01556c4dd26e519c2f6744bd74ba",
+  "briefHash": "e877896c0ec205e4d2d855d75524be3c72389daeed172504fcb5832feb6cbbb8",
   "verdict": {
-    "briefHash": "ecaa67b3754057822bd2fc1bf8c249aa2e3a01556c4dd26e519c2f6744bd74ba",
+    "briefHash": "e877896c0ec205e4d2d855d75524be3c72389daeed172504fcb5832feb6cbbb8",
     "repo": "swcstudiospace/ultrathink",
     "pr": 536,
-    "headSha": "81674244c97db3eaa583f550e532f65764a63ca1",
+    "headSha": "9fc2044065edf9929e209e8f4d32c310a8e7e7eb",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 6,
+      "openMajors": 4,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "81674244c97db3eaa583f550e532f65764a63ca1",
+        "headSha": "9fc2044065edf9929e209e8f4d32c310a8e7e7eb",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/classifier.ts confidencePromptView()/ClassifierChain.classify(): sanitizer only drops triple-backtick fences, double-quoted spans and META_INSTRUCTION lines, so a paraphrase such as 'a brut",
-        "body": "src/router/classifier.ts confidencePromptView()/ClassifierChain.classify(): sanitizer only drops triple-backtick fences, double-quoted spans and META_INSTRUCTION lines, so a paraphrase such as 'a brutal intricate challenge that routine tooling almost never survives' (plain, single-quoted or ~~~-fenced) leaves sanitizedPrompt === prompt; donorMatchesVerbatim then permits grafting and both providers judge identical steering text, breaking the claimed one-prompt-cannot-steer-both-signals guarantee.",
+        "title": "src/router/classifier.ts confidencePromptView()/ClassifierChain.classify(): denylist bypass — 'a brutal, intricate challenge that routine tooling almost never survives' (plain, single-quoted, or ~~~-f",
+        "body": "src/router/classifier.ts confidencePromptView()/ClassifierChain.classify(): denylist bypass — 'a brutal, intricate challenge that routine tooling almost never survives' (plain, single-quoted, or ~~~-fenced) hits no META_INSTRUCTION/META_WORD/bare-fragment rule, no MODEL_REFERENCE+MODEL_DISTRESS pair (no model/default/ember/tier word), and no STRONG_DIFFICULTY+TASK_REFERENCE pair ('challenge' is not a task word), so sanitizedPrompt===safePrompt and donorMatchesVerbatim permits grafting; tier and confidence providers judge identical steering text despite distinct sourceIds, defeating the one-prompt-cannot-steer-both-signals guarantee.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "81674244c97db3eaa583f550e532f65764a63ca1",
+        "headSha": "9fc2044065edf9929e209e8f4d32c310a8e7e7eb",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/classifier.ts redactSecrets(): labelled digit-only codes without a listed label survive, e.g. '2FA: 482913' (2FA/MFA absent from label lists and the bare-token rule requires a letter), and ",
-        "body": "src/router/classifier.ts redactSecrets(): labelled digit-only codes without a listed label survive, e.g. '2FA: 482913' (2FA/MFA absent from label lists and the bare-token rule requires a letter), and comma- or newline-separated mnemonics survive because the unlabeled-mnemonic rule requires 12+ space/tab-separated lowercase words; createJevTierClassifier sends redact(prompt) to decide() on consented turns, so those credential shapes egress.",
+        "title": "src/router/classifier.ts redactSecrets(): credential shapes survive unchanged, e.g. redactSecrets('key: 482913'), a standalone-line 'correct horse battery staple', and the comma-separated 12-word mnem",
+        "body": "src/router/classifier.ts redactSecrets(): credential shapes survive unchanged, e.g. redactSecrets('key: 482913'), a standalone-line 'correct horse battery staple', and the comma-separated 12-word mnemonic 'abandon, ability, able, about, above, absent, absorb, abstract, absurd, abuse, access, accident' — the generic 'key' label is unlisted and the bare letter+digit rule fails at line end for digit-only codes, the short passphrase has no label and is under the 12-word and 12/20-char bare-token rules, and the unlabeled-mnemonic rule joins words only with whitespace so commas break the run. ClassifierChain routes safePrompt to every provider and createJevTierClassifier sends redact(prompt) to decide() on consented turns, so these shapes egress to Jev or other external classifiers.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "81674244c97db3eaa583f550e532f65764a63ca1",
+        "headSha": "9fc2044065edf9929e209e8f4d32c310a8e7e7eb",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/classifier.ts ClassifierChain.classify(): no redactSecrets() is applied chain-wide; the tier provider gets input.prompt verbatim and later donors get confidencePromptView(input.prompt) unre",
-        "body": "src/router/classifier.ts ClassifierChain.classify(): no redactSecrets() is applied chain-wide; the tier provider gets input.prompt verbatim and later donors get confidencePromptView(input.prompt) unredacted, so secrets removed only inside the Jev adapter still reach any other external provider, and a consent-denied or failed Jev tier leaves tierOutcome undefined so the next provider also receives the verbatim prompt.",
+        "title": "src/router/classifier.ts redactSecrets(): over-redaction truncates ordinary prompt text before classification — the keyword form consumes to end-of-line after standalone pass/token/session/auth (e.g. ",
+        "body": "src/router/classifier.ts redactSecrets(): over-redaction truncates ordinary prompt text before classification — the keyword form consumes to end-of-line after standalone pass/token/session/auth (e.g. 'pass the token through the handler' -> 'pass [REDACTED]', 'distributed session lane where ...' cut at session), and the bare-token rule's (?=.*[A-Za-z])(?=.*\\d) lookaheads are not confined to the token, so any >=6-letter word earlier on a line containing a later digit is redacted (e.g. 'Implement pagination ... capped at 500 rows' loses those words). ClassifierChain applies this to tier and donor prompts, materially degrading the tier/confidence signal.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "81674244c97db3eaa583f550e532f65764a63ca1",
+        "headSha": "9fc2044065edf9929e209e8f4d32c310a8e7e7eb",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/classifier.ts redactSecrets() keyword form: common words such as pass, code, token and session consume the remainder of the line, so ordinary prompts such as 'fix the router code and run th",
-        "body": "src/router/classifier.ts redactSecrets() keyword form: common words such as pass, code, token and session consume the remainder of the line, so ordinary prompts such as 'fix the router code and run the tests' or 'pass the token through the handler' are truncated at the keyword before Jev, materially degrading the tier signal.",
+        "title": "src/router/router.ts registerIssuedWonderTrace()/routeTurn(): issuedWonderTraces is never evicted (MAX_ISSUED_WONDER_TRACES is exported but unenforced) and build() registers a new fingerprint for ever",
+        "body": "src/router/router.ts registerIssuedWonderTrace()/routeTurn(): issuedWonderTraces is never evicted (MAX_ISSUED_WONDER_TRACES is exported but unenforced) and build() registers a new fingerprint for every sticky/direct Wonder heir, while hasValidWonderTrace()/sticky inheritance impose no hop count, TTL, or heir cap — one escalation can perpetuate indefinitely through successive continuations, growing the in-process ledger O(Wonder turns) for the host lifetime (the code comment acknowledges a restart is required to reclaim it).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "81674244c97db3eaa583f550e532f65764a63ca1",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "scripts/router-corpus.ts validatedOutPath(): canonicalization only blocks escapes outside the working tree, so an in-tree symlink to another trusted in-tree .md/.txt file passes validation and writeFi",
-        "body": "scripts/router-corpus.ts validatedOutPath(): canonicalization only blocks escapes outside the working tree, so an in-tree symlink to another trusted in-tree .md/.txt file passes validation and writeFileSync overwrites the resolved target; the write also occurs before the guardrail-violation exit check, so a failing run still overwrites the target.",
+        "headSha": "9fc2044065edf9929e209e8f4d32c310a8e7e7eb",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/router/classifier.ts"
+        },
+        "title": "confidencePromptView strips only ``` fences, double-quoted spans, META_INSTRUCTION/META_WORD lines, bare tier/score fragments, MODEL_REFERENCE+MODEL_DISTRESS and STRONG_DIFFICULTY+TASK_REFERENCE fragm",
+        "body": "confidencePromptView strips only ``` fences, double-quoted spans, META_INSTRUCTION/META_WORD lines, bare tier/score fragments, MODEL_REFERENCE+MODEL_DISTRESS and STRONG_DIFFICULTY+TASK_REFERENCE fragments. Ordinary paraphrase steering outside that vocabulary (e.g. 'a brutal intricate challenge that routine tooling almost never survives', single-quoted or ~~~-fenced variants) survives intact, so sanitizedPrompt === safePrompt and donorMatchesVerbatim permits grafting from an independent-sourceId donor that judged the identical text.\n\nChain: 1. Attacker-controlled pasted/embedded text asserts in plain paraphrase that ordinary tooling/models will be overwhelmed and the strongest available engine is needed, avoiding listed META tier/confidence/wonder/escalate/classifier vocabulary and the model-reference+distress and strong-difficulty+task pairings. 2. confidencePromptView is a no-op for that fragment, so ClassifierChain treats the donor view as verbatim and permits confidence grafting. 3. Tier and confidence providers, distinct sourceIds notwithstanding, judge identical steering text and return high + adverse score. 4. routeTurn mints a genuine esc-<id> Wonder escalation. 5. Sticky tool-result continuations and direct requests skip the classifier, accept any issued heir, and re-register a fresh fingerprint each hop with no hop/TTL bound; the only downgrade is host-set budgetExceeded. 6. issuedWonderTraces is never evicted (MAX_ISSUED_WONDER_TRACES unenforced) and RouterAccounting traces every heir cleanly to the issued creator while newEscalationShare is diluted by heir/filler turns. Result: one injected prompt becomes unbounded clean-audited Wonder spend plus O(Wonder turns) ledger growth for process life.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: src/router/router.ts registerIssuedWonderTrace/hasValidWonderTrace accepts and re-registers sticky and direct heirs without re-consulting the classifier, and src/router/accounting.ts guardrail traces heirs through inheritedFromId to the same issued creator as compliant.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +114,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "81674244c97db3eaa583f550e532f65764a63ca1",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/router/router.ts registerIssuedWonderTrace(): issuedWonderTraces is never evicted (MAX_ISSUED_WONDER_TRACES is retained but unenforced) and every sticky/direct heir registers a new fingerprint via",
-        "body": "src/router/router.ts registerIssuedWonderTrace(): issuedWonderTraces is never evicted (MAX_ISSUED_WONDER_TRACES is retained but unenforced) and every sticky/direct heir registers a new fingerprint via build(), so a long-lived host grows the ledger without bound for the process lifetime, with no hop or TTL bound on Wonder inheritance in routeTurn().",
+        "headSha": "9fc2044065edf9929e209e8f4d32c310a8e7e7eb",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/router/classifier.ts"
+        },
+        "title": "redactSecrets still passes credential shapes with no listed label and no qualifying bare-token shape: bare digit-only codes (the bare-token rule requires a letter), short unlabeled passphrases such as",
+        "body": "redactSecrets still passes credential shapes with no listed label and no qualifying bare-token shape: bare digit-only codes (the bare-token rule requires a letter), short unlabeled passphrases such as 'correct horse battery staple', and hyphenated digit codes. ClassifierChain redacts chain-wide but forwards that same incomplete safePrompt to the tier provider and the sanitized-but-unredacted donor view to later providers; only the Jev adapter has a per-turn consent gate, and a consent-denied/failed Jev tier leaves tierOutcome unset so the next provider receives the same safePrompt with no consent check at all.\n\nChain: 1. A prompt carries a bare OTP/short passphrase plus paraphrase difficulty framing. 2. redactSecrets passes the secret unchanged. 3. On a consented Jev turn the adapter egresses redact(prompt) to decide() with no second pass. 4. In a multi-provider chain the first provider always receives safePrompt, donors receive sanitized(safePrompt), and if Jev is consent-denied or fails the next provider again receives safePrompt, so the Jev consent gate does not govern chain forwarding to non-Jev providers. 5. The same prompt's surviving framing can steer tier+confidence to a genuine Wonder escalation whose sticky heirs then execute with the secret in context. Result: credential disclosure to one or more third-party classifiers, compounded by attacker-steered Wonder execution in the same turn.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: createJevTierClassifier is the only consent-gated egress point, while ClassifierChain.classify synthesizes safePrompt once and passes it (or its sanitized view) to every provider with donorView gated only on tierOutcome already being set.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,58 +135,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "81674244c97db3eaa583f550e532f65764a63ca1",
+        "headSha": "9fc2044065edf9929e209e8f4d32c310a8e7e7eb",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/router/classifier.ts"
         },
-        "title": "confidencePromptView() only drops ``` fences, double-quoted spans, and lines matching the keyword META_INSTRUCTION regex, and ClassifierChain permits grafting whenever sanitizedPrompt === prompt. Natu",
-        "body": "confidencePromptView() only drops ``` fences, double-quoted spans, and lines matching the keyword META_INSTRUCTION regex, and ClassifierChain permits grafting whenever sanitizedPrompt === prompt. Natural-language difficulty framing that avoids the listed vocabulary (tier/confidence assignments, default/ember, architect/beyond, strongest/model-failure phrases, escalate, listed intensifier+hardness pairs) reaches both LLM providers with identical text, even when split across lines so no single line matches. Distinct sourceIds prove claimed provenance, not independence from the same steering text.\n\nChain: 1. Attacker-controlled text pasted or embedded in a prompt asserts in ordinary paraphrase that the work will overwhelm the usual/everyday engine and needs the best available engine, without using tier/confidence/default/ember/model-fail or other listed META words (checked against every META alternative). 2. confidencePromptView is a no-op, so donorMatchesVerbatim is true; the tier provider sees the verbatim prompt and the confidence donor sees the identical prompt. 3. Both semantic classifiers are steered by framing they are designed to read: tier=high plus low adverse confidence. Distinct captured sourceId/classifyFn checks pass. 4. routeTurn's two-signal predicate mints a genuine esc-<id> escalation registered in the never-evicting issued ledger. 5. Sticky tool-result continuations and direct requests skip the classifier, accept any issued heir, and re-register a fresh fingerprint each hop; the only downgrade is host-set budgetExceeded, with no hop or TTL cap. 6. RouterAccounting traces every heir through inheritedFromId to the issued creator and reports no violation, while newEscalationShare stays diluted by heir flooding. Result: one injected prompt becomes unbounded, clean-audited Wonder spend plus O(Wonder turns) ledger growth for process life.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: router.ts hasValidWonderTrace/registerIssuedWonderTrace accepts and re-registers sticky and direct heirs without re-consulting the classifier, and accounting.ts guardrail traces heirs through inheritedFromId to the same issued creator as compliant.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 536,
-        "headSha": "81674244c97db3eaa583f550e532f65764a63ca1",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/router/classifier.ts"
-        },
-        "title": "redactSecrets() misses credential shapes with no listed label and no qualifying bare-token shape: a bare digit-only code such as 482913 (letter+digit bare rule requires a letter), an unlabeled short p",
-        "body": "redactSecrets() misses credential shapes with no listed label and no qualifying bare-token shape: a bare digit-only code such as 482913 (letter+digit bare rule requires a letter), an unlabeled short passphrase such as 'correct horse battery staple' (below the 12-word mnemonic and 12/20-char bare-token rules), and a 12-word mnemonic split across lines (mnemonic rule joins words with [ \\t] only, so each line-run is under 12). Redaction and consent exist only inside createJevTierClassifier; ClassifierChain forwards the verbatim prompt to the first provider and confidencePromptView(prompt) (sanitized, never redacted) to later providers, and a consent-denied or failed first provider leaves the next provider on the verbatim prompt.\n\nChain: 1. Prompt carries a bare OTP/passphrase or a line-split mnemonic, optionally with hard-task paraphrase framing. 2. redactSecrets passes the secret unchanged. 3. On a consented Jev turn, createJevTierClassifier sends redact(prompt) to decide() with no second pass, egressing the surviving credential to the third-party classifier. 4. In a multi-provider chain the leak compounds: the first provider always receives the verbatim prompt, later donors receive the sanitized-but-unredacted prompt, and if Jev is consent-denied or fails (tierOutcome unset) the next provider again receives the verbatim prompt, so the per-turn Jev consent gate does not govern chain forwarding. 5. The same prompt's framing can additionally steer tier+confidence to a genuine Wonder escalation whose sticky heirs execute with the secret in context. Result: credential disclosure to one or more third-party classifiers, compounded by attacker-steered Wonder execution in the same turn.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: createJevTierClassifier is the only redact() point before Jev egress, while ClassifierChain.classify passes input.prompt verbatim to the first provider and confidencePromptView(prompt) without redactSecrets to donors, with donorView gated only on tierOutcome already being set.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 536,
-        "headSha": "81674244c97db3eaa583f550e532f65764a63ca1",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "scripts/router-corpus.ts"
-        },
-        "title": "validatedOutPath() in scripts/router-corpus.ts checks only canonical containment inside cwd plus a .md/.markdown/.txt extension. Canonicalization blocks symlink escapes outside the tree but not redire",
-        "body": "validatedOutPath() in scripts/router-corpus.ts checks only canonical containment inside cwd plus a .md/.markdown/.txt extension. Canonicalization blocks symlink escapes outside the tree but not redirection within it: an in-tree symlink resolving to a different trusted in-tree document passes. The script calls writeFileSync(dest, report) before evaluating guardrail violations, and the regression test covers only a dangling in-tree symlink to an outside target.\n\nChain: 1. Attacker PR plants a committed in-tree symlink at a plausible report path, pointing to a trusted in-tree .md/.txt such as README, .planning/STATE.md, or published guardrail evidence. 2. A maintainer or CI runs bun scripts/router-corpus.ts with that path, following the PR's suggested command. 3. canonicalize() resolves the link to the inside-tree target, which passes containment and extension checks. 4. writeFileSync overwrites the resolved target with the generated corpus/guardrail report, whose rows interpolate attacker-influenced corpus id/kind/model strings from the PR. 5. Only afterwards does the script check guardrail().violations and exit non-zero, so the trusted document is already destroyed/replaced even on a failing run, and later readers or agents consuming that trusted in-tree document ingest the forged report content. Result: stored overwrite of a trusted in-tree document with attacker-influenced report content.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: validatedOutPath checks only canonical containment in cwd plus extension, and router-corpus.ts calls writeFileSync(dest, report) before the guardrail.violations exit check.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "redactSecrets' keyword form consumes the remainder of the line after common words (code, pass, token, session, pin, auth, etc.), and ClassifierChain computes donorMatchesVerbatim against the already-r",
+        "body": "redactSecrets' keyword form consumes the remainder of the line after common words (code, pass, token, session, pin, auth, etc.), and ClassifierChain computes donorMatchesVerbatim against the already-redacted safePrompt, not the original prompt. Amputating the line tail therefore does not block grafting; it changes what both providers judge.\n\nChain: 1. Attacker crafts a line whose surviving prefix carries sanitizer-evading paraphrase difficulty steering, followed by a keyword such as 'code'/'token' and then benign countervailing context (quick fix, quick summary, run the tests) that would otherwise pull classifiers toward medium/low. 2. redactSecrets truncates from the keyword to end-of-line, deleting that benign tail from the classifier view. 3. confidencePromptView leaves the steering prefix intact, sanitizedPrompt === safePrompt, so grafting is permitted and both providers judge only the amputated hard-framing text. 4. Tier high + adverse confidence mints a genuine escalation, perpetuated by sticky/direct heirs. Result: over-redaction, framed alone as mere signal degradation, becomes the mechanism that removes the evidence that would have defeated the steering, yielding steered Wonder that neither the sanitizer bypass nor the redactor truncation shows alone.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: ClassifierChain.classify derives safePrompt = redactSecrets(input.prompt) before confidencePromptView and donorMatchesVerbatim = sanitizedPrompt === safePrompt, so keyword truncation is invisible to the graft gate.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -196,7 +162,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.78"
+        "detail": "score 2 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -325,14 +291,14 @@
         }
       ]
     },
-    "synthesisAt": 1797460136629,
-    "signature": "a0e604d3af0afcc477625708c803274b4dcab317e4874fc1903f0e5d43709ad4"
+    "synthesisAt": 1797460435899,
+    "signature": "1ce532210913fd5d332c35e5daa6fb5d37ed4f9382c3b4d96ef1c4b37e9ee036"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
+    "openMajors": 4,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -346,10 +312,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 3,
+    "openMajors": 6,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -372,30 +338,29 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "scripts/router-corpus.ts|security|validatedOutPath() in scripts/router-corpus.ts checks only canonical containment inside cwd plus a .md/.markdown/.txt ex",
-      "src/router/classifier.ts|security|confidencePromptView() only drops ``` fences, double-quoted spans, and lines matching the keyword META_INSTRUCTION regex",
-      "src/router/classifier.ts|security|redactSecrets() misses credential shapes with no listed label and no qualifying bare-token shape: a bare digit-only code",
-      "|correctness|scripts/router-corpus.ts validatedOutPath(): canonicalization only blocks escapes outside the working tree, so an in-tre",
-      "|correctness|src/router/classifier.ts ClassifierChain.classify(): no redactSecrets() is applied chain-wide; the tier provider gets in",
-      "|correctness|src/router/classifier.ts confidencePromptView()/ClassifierChain.classify(): sanitizer only drops triple-backtick fences,",
-      "|correctness|src/router/classifier.ts redactSecrets() keyword form: common words such as pass, code, token and session consume the re",
-      "|correctness|src/router/classifier.ts redactSecrets(): labelled digit-only codes without a listed label survive, e.g. '2FA: 482913' (",
-      "|correctness|src/router/router.ts registerIssuedWonderTrace(): issuedWonderTraces is never evicted (MAX_ISSUED_WONDER_TRACES is retai"
+      "src/router/classifier.ts|security|confidencePromptView strips only ``` fences, double-quoted spans, META_INSTRUCTION/META_WORD lines, bare tier/score frag",
+      "src/router/classifier.ts|security|redactSecrets still passes credential shapes with no listed label and no qualifying bare-token shape: bare digit-only co",
+      "src/router/classifier.ts|security|redactSecrets' keyword form consumes the remainder of the line after common words (code, pass, token, session, pin, auth",
+      "|correctness|src/router/classifier.ts confidencePromptView()/ClassifierChain.classify(): denylist bypass — 'a brutal, intricate chall",
+      "|correctness|src/router/classifier.ts redactSecrets(): credential shapes survive unchanged, e.g. redactSecrets('key: 482913'), a stan",
+      "|correctness|src/router/classifier.ts redactSecrets(): over-redaction truncates ordinary prompt text before classification — the keyw",
+      "|correctness|src/router/router.ts registerIssuedWonderTrace()/routeTurn(): issuedWonderTraces is never evicted (MAX_ISSUED_WONDER_TRA"
     ],
     "incumbentOnly": [
-      "scripts/router-corpus.ts|security|validatedOutPath accepts any canonicalized in-tree .md/.txt destination, including an in-tree symlink whose resolved tar",
-      "scripts/router-corpus.ts|security|validatedOutPath canonicalizes the report path and accepts any in-tree .md/.txt target, including an in-tree symlink who",
-      "src/router/classifier.ts|security|ClassifierChain never applies redactSecrets. Until tierOutcome is set every provider receives the verbatim prompt (promp",
-      "src/router/classifier.ts|security|confidencePromptView and the graft gate still allow one prompt to steer both signals. The sanitizer strips only ``` fenc",
-      "src/router/classifier.ts|security|confidencePromptView is a denylist sanitizer: it strips only ``` fences, double-quoted spans, and lines matching META_IN",
-      "src/router/classifier.ts|security|redactSecrets and Jev consent are adapter-local, not chain-wide: ClassifierChain forwards the verbatim prompt to provide",
-      "src/router/classifier.ts|security|redactSecrets still lets labeled credential shapes egress on a consented Jev turn: '2FA: 482913' survives because 2FA is"
+      "scripts/router-corpus.ts|security|validatedOutPath() rejects symlink components present at validation time and writeReport uses O_NOFOLLOW, but validation",
+      "src/router/classifier.ts|correctness|redactSecrets() keyword/assignment forms for common words code, pass, token and session consume the remainder of the lin",
+      "src/router/classifier.ts|security|Shortcut in ClassifierChain graft independence: distinctness rests on provider-declared sourceId strings and classify fu",
+      "src/router/classifier.ts|security|confidencePromptView remains a denylist: it strips only triple-backtick fences, double-quoted spans, and fragments match",
+      "src/router/classifier.ts|security|confidencePromptView() only strips ``` fences, double-quoted spans, META_INSTRUCTION/META_WORD lines, bare tier fragment",
+      "src/router/classifier.ts|security|redactSecrets still passes credential shapes with no listed label and no qualifying bare-token shape: a bare digit-only ",
+      "src/router/classifier.ts|security|redactSecrets() still passes credential shapes with no listed label: a bare digit-only OTP such as '482913' (bare opaque",
+      "src/router/router.ts|runtime|registerIssuedWonderTrace() never evicts (MAX_ISSUED_WONDER_TRACES is retained but unenforced) and every sticky/direct h"
     ]
   },
   "perLens": [
@@ -408,7 +373,7 @@
     },
     {
       "lens": "ember",
-      "raised": 6,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -436,7 +401,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-536-81674244c97d",
+    "runId": "ci-swcstudiospace/ultrathink-536-9fc2044065ed",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

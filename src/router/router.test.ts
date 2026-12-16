@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { ClassifierChain, type TierClassifier } from "./classifier.ts";
+import { ClassifierChain, classifierProvenance, type TierClassifier } from "./classifier.ts";
 import { DEFAULT_ROUTER_CONFIG, DEFAULT_TIER_MODELS } from "./config.ts";
 import {
 	hasIssuedWonderTrace,
 	MAX_ISSUED_WONDER_TRACES,
+	MAX_WONDER_INHERITANCE_HOPS,
+	WONDER_INHERITANCE_TTL_MS,
 	routeTurn,
 	routeTurnWithClassifier,
 } from "./router.ts";
@@ -233,7 +235,7 @@ describe("routeTurnWithClassifier", () => {
 	test("consults the chain for ordinary turns and skips it for sticky ones", async () => {
 		let calls = 0;
 		const mk = (sourceId: string): TierClassifier => ({
-			name: "stub", sourceId,
+			name: "stub", sourceId, provenance: classifierProvenance(sourceId),
 			async classify() {
 				calls += 1;
 				return { status: "ok", tier: "high", confidenceScore: 0.2 };
@@ -265,7 +267,7 @@ describe("routeTurnWithClassifier", () => {
 	test("a continuation whose high pin breaks stickiness consults the classifier and can earn Wonder", async () => {
 		let calls = 0;
 		const mk = (sourceId: string): TierClassifier => ({
-			name: "stub", sourceId,
+			name: "stub", sourceId, provenance: classifierProvenance(sourceId),
 			async classify() {
 				calls += 1;
 				return { status: "ok" as const, tier: "high" as const, confidenceScore: 0.2 };
@@ -317,18 +319,37 @@ describe("tier config", () => {
 });
 
 describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () => {
-	test("F-3: registering more than MAX traces does not evict the earliest Wonder trace", () => {
+	test("F-4: trace ledger is bounded; the earliest trace is evicted past MAX", () => {
 		const first = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "early-wonder");
 		for (let i = 0; i < MAX_ISSUED_WONDER_TRACES + 2; i++) {
 			turn({ prompt: "hard", classifier: ok("high", 0.2) }, `later-wonder-${i}`);
 		}
-		expect(hasIssuedWonderTrace(first)).toBe(true);
+		expect(hasIssuedWonderTrace(first)).toBe(false);
 		const cont = turn(
 			{ prompt: "log", trailingToolResult: true, previousDecision: first },
 			"early-cont",
 		);
-		expect(cont.tier).toBe("high");
-		expect(cont.escalationId).toBe(first.escalationId);
+		expect(cont.tier).toBe("medium");
+		expect(cont.escalationId).toBeUndefined();
+	});
+
+	test("F-4: one escalation cannot be perpetuated past the hop cap or TTL", () => {
+		let prev = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "hop-creator");
+		let sawDowngrade = false;
+		for (let i = 0; i < MAX_WONDER_INHERITANCE_HOPS + 5; i++) {
+			prev = turn({ prompt: "log", trailingToolResult: true, previousDecision: prev }, `hop-${i}`);
+			if (prev.tier === "medium") sawDowngrade = true;
+		}
+		expect(sawDowngrade).toBe(true);
+		expect(prev.tier).toBe("medium");
+		const creator = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "ttl-creator");
+		const stale = routeTurn(
+			{ prompt: "log", trailingToolResult: true, previousDecision: creator, classifier: unavailable },
+			cfg,
+			{ id: "ttl-heir", now: 42 + WONDER_INHERITANCE_TTL_MS + 1 },
+		);
+		expect(stale.tier).toBe("medium");
+		expect(stale.escalationId).toBeUndefined();
 	});
 
 	test("forged escalationId with no genuine record downgrades sticky and direct", () => {

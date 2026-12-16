@@ -6,7 +6,7 @@
  * path given as argv[2], or stdout when no path is given.
  * Usage: bun scripts/router-corpus.ts [report-path]
  */
-import { closeSync, constants, lstatSync, openSync, readlinkSync, realpathSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readlinkSync, realpathSync, writeSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { buildGuardrailReport, RouterAccounting } from "../src/router/accounting.ts";
 import corpusCases from "../src/router/corpus-cases.json";
@@ -45,8 +45,8 @@ function validatedOutPath(arg: string): string {
 		.split(sep)
 		.filter((part) => part !== "" && part !== ".");
 	let prefix = process.cwd();
-	for (const part of relParts) {
-		prefix = join(prefix, part);
+	for (let i = 0; i < relParts.length; i++) {
+		prefix = join(prefix, relParts[i] as string);
 		let stat;
 		try {
 			stat = lstatSync(prefix);
@@ -54,17 +54,71 @@ function validatedOutPath(arg: string): string {
 			break;
 		}
 		if (stat.isSymbolicLink()) throw new Error(`report path must not traverse a symlink: ${arg}`);
+		// F-6: a hardlink to a trusted in-tree document is not a symlink
+		// and O_NOFOLLOW does not block it; refuse multi-link targets.
+		if (i === relParts.length - 1 && stat.isFile() && stat.nlink > 1) {
+			throw new Error(`report path must not be a hardlink: ${arg}`);
+		}
 	}
 	return out;
 }
 
-/** Write without following a symlink planted at the destination (TOCTOU-safe final component). */
+/**
+ * Write without following a symlink planted at the destination or in any
+ * intermediate directory (F-6). Where /proc/self/fd is available, walk the
+ * parent directories one component at a time from an opened directory fd
+ * (each step relative to the previous fd, O_NOFOLLOW), then open the final
+ * component relative to the parent fd and check the opened file (regular,
+ * link count 1) BEFORE truncating, so a swapped-in symlink or a hardlink
+ * to a trusted document is never truncated. Falls back to a revalidated
+ * path open with the same opened-file checks.
+ */
 function writeReport(dest: string, report: string): void {
-	const fd = openSync(dest, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0));
-	try {
+	validatedOutPath(dest);
+	const cwd = canonicalize(process.cwd());
+	const relParts = relative(cwd, dest).split(sep).filter((p) => p !== "" && p !== ".");
+	const nofollow = constants.O_NOFOLLOW ?? 0;
+	const writeChecked = (fd: number): void => {
+		const st = fstatSync(fd);
+		if (!st.isFile() || st.nlink > 1) throw new Error(`report path must be a regular single-link file: ${dest}`);
+		ftruncateSync(fd, 0);
 		writeSync(fd, report);
+	};
+	let dirFd: number | undefined;
+	try {
+		dirFd = openSync(cwd, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0));
+		for (const part of relParts.slice(0, -1)) {
+			const next = openSync(`/proc/self/fd/${dirFd}/${part}`, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | nofollow);
+			closeSync(dirFd);
+			dirFd = next;
+		}
+		const fd = openSync(`/proc/self/fd/${dirFd}/${relParts[relParts.length - 1] as string}`, constants.O_WRONLY | constants.O_CREAT | nofollow, 0o666);
+		try {
+			writeChecked(fd);
+		} finally {
+			closeSync(fd);
+		}
+	} catch (error) {
+		if (dirFd !== undefined) {
+			try { closeSync(dirFd); } catch { /* already closed */ }
+			dirFd = undefined;
+			// Only fall back when the fd-relative walk itself is
+			// unavailable; a check failure on an opened file (symlink,
+			// hardlink, not regular) must fail closed, not retry by path.
+			if (error instanceof Error && /regular single-link/.test(error.message)) throw error;
+			const fd = openSync(dest, constants.O_WRONLY | constants.O_CREAT | nofollow, 0o666);
+			try {
+				writeChecked(fd);
+			} finally {
+				closeSync(fd);
+			}
+		} else {
+			throw error;
+		}
 	} finally {
-		closeSync(fd);
+		if (dirFd !== undefined) {
+			try { closeSync(dirFd); } catch { /* already closed */ }
+		}
 	}
 }
 const decisions = runCorpus(cases);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
@@ -54,6 +54,23 @@ describe("router-corpus report path (F-2)", () => {
 			writeFileSync(trusted, "trusted content\n");
 			const link = join(inTreeDir, "report.md");
 			symlinkSync(trusted, link);
+			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, link)], { cwd: repoRoot });
+			expect(proc.exitCode).not.toBe(0);
+			expect(readFileSync(trusted, "utf8")).toBe("trusted content\n");
+		} finally {
+			scratch = undefined;
+			rmSync(inTreeDir, { recursive: true, force: true });
+		}
+	});
+
+	test("a hardlink to a trusted in-tree document is rejected and left unchanged", () => {
+		const inTreeDir = mkdtempSync(join(repoRoot, ".corpus-link-test-"));
+		scratch = inTreeDir;
+		try {
+			const trusted = join(inTreeDir, "STATE.md");
+			writeFileSync(trusted, "trusted content\n");
+			const link = join(inTreeDir, "report.md");
+			linkSync(trusted, link);
 			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, link)], { cwd: repoRoot });
 			expect(proc.exitCode).not.toBe(0);
 			expect(readFileSync(trusted, "utf8")).toBe("trusted content\n");
