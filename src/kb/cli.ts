@@ -470,22 +470,36 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 		// bytes in the hash. A post-read fstat mismatch marks the
 		// identity blocked so loadConfig is skipped this call instead of
 		// caching a torn snapshot.
-		fd = openSync(
-			p,
-			constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0),
-		);
+			// F-16: follow a final-component symlink instead of O_NOFOLLOW:
+		// the fd binds to the resolved target (fstat + bounded read on
+		// the fd, regular-file check), so rotating/replacing a symlinked
+		// config changes the content hash below. O_NOFOLLOW made every
+		// symlink a constant `:missing` identity and the cached config
+		// (and its harvested secrets) went stale indefinitely.
+		fd = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
 		const st = fstatSync(fd);
 		if (!st.isFile()) return { id: `${p}:not-regular`, blocked: true };
 		const chunks: Buffer[] = [];
+		const hash = createHash("sha256");
+		let hashing = false;
 		const buf = Buffer.alloc(64 * 1024);
 		let total = 0;
 		for (;;) {
 			const n = readSync(fd, buf, 0, buf.length, null);
 			if (n <= 0) break;
 			total += n;
-			if (total > 1024 * 1024)
-				return { id: `${p}:large:${total}:${st.mtimeMs}:${st.ino}`, blocked: false };
-			chunks.push(Buffer.from(buf.subarray(0, n)));
+			// F-16: past the in-memory size, stream-hash the whole file
+			// (identity bound to content, not size/mtime/ino); past a
+			// hard cap, block the load this call rather than hash unbounded.
+			if (total > 16 * 1024 * 1024)
+				return { id: `${p}:large:${total}:${st.mtimeMs}:${st.ino}`, blocked: true };
+			if (hashing) hash.update(buf.subarray(0, n));
+			else if (total > 1024 * 1024) {
+				hashing = true;
+				for (const c of chunks) hash.update(c);
+				chunks.length = 0;
+				hash.update(buf.subarray(0, n));
+			} else chunks.push(Buffer.from(buf.subarray(0, n)));
 		}
 		const after = fstatSync(fd);
 		if (
@@ -496,7 +510,7 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 		)
 			return { id: `${p}:unstable:${after.size}:${after.mtimeMs}:${after.ino}`, blocked: true };
 		return {
-			id: `${p}:${createHash("sha256").update(Buffer.concat(chunks)).digest("hex")}`,
+			id: `${p}:${hashing ? hash.digest("hex") : createHash("sha256").update(Buffer.concat(chunks)).digest("hex")}`,
 			blocked: false,
 		};
 	} catch {
@@ -520,7 +534,9 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// F-17: scrub the named KB token at >=4 chars like other strong env
 	// secrets (shorter values get the boundary-only scrub below via the
 	// strong-env path, never a substring split/join that corrupts words).
-	if (token && !/^-?\d+$/.test(token.trim()))
+	// F-17: <4-char KB tokens take the boundary-only pass below (via the
+	// strong-env path), never split/join, which would corrupt words/SHAs.
+	if (token && token.length >= 4 && !/^-?\d+$/.test(token.trim()))
 		text = text.split(token).join("***");
 	// Scrub URL userinfo (embed-config URLs can carry credentials).
 	text = text.replace(/(\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@\s]+@/g, "$1***@");
@@ -669,11 +685,10 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// replace every occurrence and corrupt diagnostics. Innocuous
 		// flag values were already filtered above.
 		if (strong && v.length < 4) {
-			// F-19: exact-scrub even short strong secrets: boundary-only
-			// scrubbing leaks a short token embedded in a longer echoed
-			// word (e.g. `t=zzabczz`). Innocuous/numeric values were
-			// already filtered above.
-			secretValues.push(v);
+			// F-17: boundary-only scrub for <4-char strong secrets:
+			// exact split/join replaces every substring occurrence and
+			// corrupts diagnostics (words/SHAs containing e.g. "abc").
+			shortSecretValues.push(v);
 			continue;
 		}
 		// F-16: AUTH-only matches (AUTH segment/substring, but no strong
@@ -743,7 +758,9 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// secrets: a purely numeric value goes to the boundary-only list, never
 	// exact split/join, so its digits inside SHAs/counts survive.
 	const pushHarvested = (v: string): void => {
-		(!/^-?\d+$/.test(v.trim()) ? secretValues : shortSecretValues).push(v);
+		// F-17: <4-char harvested values (like strong-env/KB-token ones)
+		// go boundary-only, never exact split/join.
+		(!/^-?\d+$/.test(v.trim()) && v.length >= 4 ? secretValues : shortSecretValues).push(v);
 	};
 	// F-18/F-17: recurse propagating credential context. Descriptor data
 	// values only: never invoke getters on the injected client / loaded

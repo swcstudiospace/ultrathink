@@ -2034,6 +2034,37 @@ PRAGMA user_version = 1;
 		expect(out).toContain("bare end");
 	});
 
+	test("F-17r: short strong/KB/harvested secrets boundary-scrub, embedded substrings survive", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: { ULTRATHINK_KB_TOKEN: "abc", ULTRATHINK_EMBED_TOKEN: "q7z" },
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1", apiKey: "m3n" },
+				embedBatch: async () => {
+					throw new Error("failed abc q7z m3n xabcx aq7zb am3nb end");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain(" abc ");
+		expect(out).not.toContain(" q7z ");
+		expect(out).not.toContain(" m3n ");
+		expect(out).toContain("xabcx");
+		expect(out).toContain("aq7zb");
+		expect(out).toContain("am3nb");
+	});
+
 	test("F-16: errorLine boundary-scrubs short AUTH-only env secrets echoed bare", async () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });
 		const dir = kbDir();
