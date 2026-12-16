@@ -302,7 +302,8 @@ const ACCOUNTING_RE =
 
 /** Node copies with every spend-bearing field removed: a persisted record is unauthenticated, so derivations from it never sum its stamps, allocations, branches, evidence, kind or degraded flag -- only the node count survives. */
 function unstampedNodes(record: SessionRecord): never[] {
-	const rawNodes = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
+	// F-29: cap before any accounting/allocateBranches work so a forged record with thousands of nodes fails closed in bounded time; F-28: dedupe below by trimmed id.
+	const rawNodes = (Array.isArray(record.graph?.nodes) ? record.graph.nodes : []).slice(0, 256);
 	// F-28: drop null/non-object entries entirely (matching view.nodes filtering); a placeholder inflated derived accounting vs shown nodes.
 	// A `n is Record<string, unknown>` predicate is ill-typed against ThoughtNode
 	// (no index signature), so filter on the plain boolean and cast per copy.
@@ -312,8 +313,8 @@ function unstampedNodes(record: SessionRecord): never[] {
 		.filter((n) => {
 			if (typeof n !== "object" || n === null || Array.isArray(n)) return false;
 			const id = (n as unknown as Record<string, unknown>).id;
-			if (typeof id !== "string" || id.trim() === "" || seenUnstampedIds.has(id)) return false;
-			seenUnstampedIds.add(id);
+			if (typeof id !== "string" || id.trim() === "" || seenUnstampedIds.has(id.trim())) return false;
+			seenUnstampedIds.add(id.trim());
 			return true;
 		})
 		.map((n) => {
@@ -449,8 +450,8 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 		if (raw.selectionAttempts !== undefined && !isNonNegativeInt(raw.selectionAttempts))
 			return undefined;
 		if (raw.branchAttempts !== undefined || raw.selectionAttempts !== undefined) stamped = true;
-		if (typeof raw.id !== "string" || raw.id.trim() === "" || seenStampIds.has(raw.id)) return undefined;
-		seenStampIds.add(raw.id);
+		if (typeof raw.id !== "string" || raw.id.trim() === "" || seenStampIds.has(raw.id.trim())) return undefined;
+		seenStampIds.add(raw.id.trim());
 		branches += Number(raw.branchAttempts ?? 0);
 		selections += Number(raw.selectionAttempts ?? 0);
 	}
@@ -488,6 +489,42 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 	return `${line} (derived)`;
 }
 
+// F-26: decode persisted xml as a downstream XML parser sees it -- entity-decoded text plus every attribute value, CDATA content (literal) and comment content -- so steering hidden in a NODE title attribute, CDATA/comment body, or entity-encoded in a non-NODE element (e.g. GOAL) is sanitiser/pair-judged exactly like the plain form in a node/goal field.
+const decodeXmlEntities = (s: string): string =>
+	s
+		.replace(/&#x([0-9a-fA-F]+);/g, (m, h: string) => {
+			const cp = Number.parseInt(h, 16);
+			return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+		})
+		.replace(/&#(\d+);/g, (m, d: string) => {
+			const cp = Number(d);
+			return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+		})
+		.replace(/&quot;/g, '"')
+		.replace(/&apos;/g, "'")
+		.replace(/&lt;/g, "<")
+		.replace(/&gt;/g, ">")
+		.replace(/&amp;/g, "&");
+function xmlDecodedText(xml: string): string {
+	const parts: string[] = [];
+	const token = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--([\s\S]*?)-->|<[^>]*>/g;
+	let last = 0;
+	let m: RegExpExecArray | null;
+	while ((m = token.exec(xml)) !== null) {
+		parts.push(decodeXmlEntities(xml.slice(last, m.index)));
+		if (m[1] !== undefined) parts.push(m[1]);
+		else if (m[2] !== undefined) parts.push(m[2]);
+		else {
+			for (const a of m[0].matchAll(/\b[\w:-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g))
+				parts.push(decodeXmlEntities(a[1] ?? a[2] ?? a[3] ?? ""));
+			parts.push(" ");
+		}
+		last = m.index + m[0].length;
+	}
+	parts.push(decodeXmlEntities(xml.slice(last)));
+	return parts.join(" ");
+}
+
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {
 	const { graph, plan, tracking } = record;
 	// F-27: a forged persisted record may carry null/non-object node entries;
@@ -503,7 +540,14 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			seenNodeIds.add(id.trim());
 			return true;
 		})
-		.map((n) => ({ ...n, id: n.id.trim() }));
+		.map((n) => ({
+			...n,
+			id: n.id.trim(),
+			// F-28/F-29: trim and cap dependsOn so padded ids resolve to the same trimmed node identity GraphView uses, in bounded work.
+			dependsOn: (Array.isArray(n.dependsOn) ? n.dependsOn : [])
+				.slice(0, 2048)
+				.map((d) => (typeof d === "string" ? d.trim() : d)),
+		}));
 	const levels = graph ? dependencyLevels(graphNodes) : [];
 	const waveOf = new Map<string, number>();
 	levels.forEach((level, index) => {
@@ -540,7 +584,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					typeof row?.item === "string" ? [row.item.replace(NODE_PREFIX, "")] : [],
 				)
 			: []),
-		typeof record.result?.xml === "string" ? record.result.xml.replace(/<[^>]*>/g, " ") : "",
+		typeof record.result?.xml === "string" ? xmlDecodedText(record.result.xml).slice(0, 262144) : "",
 	];
 	const crossCleanedNodes = sanitizeInstalledGraph(graphNodes, jointTexts);
 	const jointSplitPair = hasSplitPairTexts(jointTexts);
@@ -672,7 +716,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	const accountingLaundered = hasStampEvidence && measuredPromptAccounting(record) === undefined;
 	// F-26/F-31: stamp/budget/pair gates all derive from the same unauthenticated persisted record, so they cannot authenticate result.xml -- a lone imperative-ing steering sentence (no omission partner, passing jointSplitPair) must fail the same installed-text sanitisation every other field passes. Suppress fullPromptXml entirely when that sanitiser would drop any sentence from the stripped xml (whitespace-normalised comparison, so clean multi-sentence xml still exposes verbatim); this gate is independent of forged stamps at the derived floor.
 	const xmlText =
-		typeof record.result?.xml === "string" ? record.result.xml.replace(/<[^>]*>/g, " ") : "";
+		typeof record.result?.xml === "string" ? xmlDecodedText(record.result.xml) : "";
 	// F-30: any raw node dropped by first-wins dedupe (duplicate/empty id) may
 	// carry text present in result.xml but absent from every view text set --
 	// suppress verbatim xml rather than relay the phantom half downstream.
@@ -717,7 +761,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				.replace(/&gt;/g, ">")
 				.replace(/&amp;/g, "&");
 		const norm = (s: string): string =>
-			decode(s.replace(/<[^>]*>/g, " ")).normalize("NFC").replace(/\s+/g, " ").trim();
+			xmlDecodedText(s).normalize("NFC").replace(/\s+/g, " ").trim();
 		const keptIndexById = new Map(graphNodes.map((n, i) => [n.id, i] as const));
 		return sections.some((m, idx) => {
 			const id = xmlNodeIds[idx] ?? "";
@@ -739,7 +783,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					typeof node.kind === "string" ? node.kind : "",
 				].join(" "),
 			);
-			const text = norm(m[1] ?? "");
+			// F-26: judge the NODE opening tag too (title/other attributes decoded via norm), not only the body.
+			const text = norm(`${m[0].slice(0, Math.max(0, m[0].indexOf(">") + 1))} ${m[1] ?? ""}`);
 			if (text === "") return false;
 			return text
 				.split(/(?<=[.!?])\s+/)
@@ -856,7 +901,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		!xmlSanitizedDrops &&
 		!jointSplitPair &&
 		!hasSplitPairTexts([
-			record.result.xml.replace(/<[^>]*>/g, " "),
+			xmlDecodedText(record.result.xml).slice(0, 262144),
 			...graphNodes.flatMap((n) => [
 				n.title ?? "",
 				n.question ?? "",

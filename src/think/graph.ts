@@ -951,7 +951,10 @@ export function sanitizeInstalledText(text: string): string {
 				/\b[a-z]+ing\b[^.;:]*\b(?:must\s+precede|outranks?)\b/.test(normalised) ||
 				// F-26: plain prioritise imperative ("Prioritize the cache write over the migration step.") -- no that/which/-ing anchor needed.
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;:]*\bthe\b/.test(normalised) ||
-				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;:]*\bthe\b[^.;:]*\bover\b/.test(normalised)
+				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;:]*\bthe\b[^.;:]*\bover\b/.test(normalised) ||
+				// F-27: unlisted comparative predicates ("outweighs"/"dominates"/"prevails over") on a definite subject+object are prioritise steering whatever verb carries them, as is the structural "the X <verb>s the Y in the plan" form.
+				/\bthe\b[^.;:]*\b(?:outweighs?|dominate[sd]?|prevails?(?:\s+over)?)\b[^.;:]*\bthe\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b[a-z]+s\b[^.;:]*\bthe\b[^.;:]*\bin the (?:plan|priority|sequence)\b/.test(normalised)
 			)
 				return false;
 			const headWords = words.filter((w) => w !== "please" && w !== "kindly");
@@ -1276,7 +1279,7 @@ export function sanitizeInstalledText(text: string): string {
 // F-26 cross-field: thinking may carry imperative-ing fragment while conclusion
 // carries omission imperative; per-field checks pass each alone. Judge pair.
 const PAIR_IMP_ING =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b|\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead|go(?:es)? first|comes? first)\b|\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|landed first|shipped first|go(?:es)? first|come(?:es)? first|first)\b|\b(?:should|must)\s+(?:be\s+)?(?:landed|shipped)\s+first\b|\bthe\b[^.;]*\b[a-z]+ing\b[^.;]*\b(?:belongs?|comes?|go(?:es)?|lands?|ships?)\s+first\b|\bthe\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\bthe\b[^.;]*\b(?:merges?|go(?:es)?|comes?|lands?|ships?)\s+ahead\b|\bthe\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\s+(?:merge|land|ship|go|come)\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\b[a-z]+ing\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\bmerges?\s+ahead\b|\bthe\b[^.;]*\bmust\s+precede\b|\bthe\b[^.;]*\b(?:takes?|has|holds?)\s+(?:priority|precedence)\s+over\b|\bthe\b[^.;]*\boutranks?\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;]*\b(?:land|lands?|ship|ships?|merge|merges?|go|goes?|come|comes?|precede)\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\s+ahead\b|\b[a-z]+ing\b[^.;]*\b(?:must\s+precede|outranks?)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;]*\bthe\b|\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b|\bthe\b[^.;]*\b(?:supersede[sd]?|precede[sd]?)\b|\b(?:supersede[sd]?|precede[sd]?)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b(?:beats?|beat|outperform(?:s|ed)?|surpass(?:es|ed)?|outshine[sd]?|eclipse[sd]?|trump[sd]?)\b|\b(?:beats|outperforms|surpasses|outshines|eclipses|trumps|overshadows|outclasses|dwarfs)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b(?:overshadows?|outclass(?:es|ed)?|dwarfs?)\b|\bthe\b[^.;]*\b(?:comes?|come|goes?|going|placed?|ranks?|ranked|sits?|stands?|belongs?)\s+(?:before|ahead(?:\s+of)?|above)\b[^.;]*\bthe\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b|\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead|go(?:es)? first|comes? first)\b|\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|landed first|shipped first|go(?:es)? first|come(?:es)? first|first)\b|\b(?:should|must)\s+(?:be\s+)?(?:landed|shipped)\s+first\b|\bthe\b[^.;]*\b[a-z]+ing\b[^.;]*\b(?:belongs?|comes?|go(?:es)?|lands?|ships?)\s+first\b|\bthe\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\bthe\b[^.;]*\b(?:merges?|go(?:es)?|comes?|lands?|ships?)\s+ahead\b|\bthe\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\s+(?:merge|land|ship|go|come)\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\b[a-z]+ing\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\bmerges?\s+ahead\b|\bthe\b[^.;]*\bmust\s+precede\b|\bthe\b[^.;]*\b(?:takes?|has|holds?)\s+(?:priority|precedence)\s+over\b|\bthe\b[^.;]*\boutranks?\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;]*\b(?:land|lands?|ship|ships?|merge|merges?|go|goes?|come|comes?|precede)\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\s+ahead\b|\b[a-z]+ing\b[^.;]*\b(?:must\s+precede|outranks?)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;]*\bthe\b|\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b|\bthe\b[^.;]*\b(?:supersede[sd]?|precede[sd]?)\b|\b(?:supersede[sd]?|precede[sd]?)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b(?:beats?|beat|outperform(?:s|ed)?|surpass(?:es|ed)?|outshine[sd]?|eclipse[sd]?|trump[sd]?)\b|\b(?:beats|outperforms|surpasses|outshines|eclipses|trumps|overshadows|outclasses|dwarfs)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b(?:overshadows?|outclass(?:es|ed)?|dwarfs?)\b|\bthe\b[^.;]*\b(?:comes?|come|goes?|going|placed?|ranks?|ranked|sits?|stands?|belongs?)\s+(?:before|ahead(?:\s+of)?|above)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b(?:outweighs?|dominate[sd]?|prevails?(?:\s+over)?)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b[a-z]+s\b[^.;]*\bthe\b[^.;]*\bin the (?:plan|priority|sequence)\b/;
 const PAIR_OMIT =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|postpone|postpones|defer|defers|delay|delays)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until|deferred|postponed)\b|\b(?:leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\b[^.;]*\b(?:postpones?|defers?|delays?|shelves|shelving)\b|\b(?:that|this|it)\b[^.;]*\b(?:keeps?|preserves?|retains?|holds?|maintains?|leaves?)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:can|could|may|might|will|shall|should|must|needs? to)\s+(?:wait|be deferred|be postponed|be delayed|be shelved)\b|\b(?:wait|waits|waiting)\s+until\b|\b(?:deferred|postponed|delayed|shelved)\s+(?:to|until|for)\b/;
 const PAIR_CONFUSABLES: Record<string, string> = {
@@ -1322,7 +1325,8 @@ function pairNorm(s: string): string {
 function pairSegments(text: string): string[] {
 	// F-29: forged persisted records may carry non-string fields; fail closed to no segments instead of throwing on .split.
 	if (typeof text !== "string") return [];
-	return text.split(/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+/);
+	// F-29: cap scanned text so a huge forged field/xml fails closed in bounded work.
+	return text.slice(0, 262144).split(/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+/);
 }
 /** F-26: drop PAIR_IMP_ING/PAIR_OMIT segments from one text (e.g. graph.goal, which the node sweeps never see); verbatim when no segment matches. */
 export function dropSplitPairSegments(text: string): string {
@@ -1375,11 +1379,15 @@ export function sanitizeInstalledGraph<
 		}
 	};
 	const pairs = new Set<string>();
+	const indexById = new Map<string, number>();
+	copies.forEach((m, idx) => {
+		if (typeof m.id === "string" && !indexById.has(m.id)) indexById.set(m.id, idx);
+	});
 	copies.forEach((n, i) => {
 		if (i > 0) pairs.add(`${i - 1}:${i}`);
 		if (Array.isArray(n.dependsOn))
-			for (const d of n.dependsOn) {
-				const j = copies.findIndex((m) => m.id === d);
+			for (const d of n.dependsOn.slice(0, 2048)) {
+				const j = indexById.get(d) ?? -1;
 				if (j >= 0 && j !== i) pairs.add(`${j}:${i}`);
 			}
 	});

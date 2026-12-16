@@ -420,9 +420,9 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		const seenStampIds = new Set<string>();
 		for (const item of readAll) {
 			// F-28: duplicate/empty raw ids reject stamp accounting, matching measuredPromptAccounting in src/host/view.ts.
-			if (typeof item.id !== "string" || item.id.trim() === "" || seenStampIds.has(item.id))
+			if (typeof item.id !== "string" || item.id.trim() === "" || seenStampIds.has(item.id.trim()))
 				return undefined;
-			seenStampIds.add(item.id);
+			seenStampIds.add(item.id.trim());
 			if (!isNodeKind(item.kind)) return undefined;
 			// F-28: partial stamps are genuine (branch-phase degraded node: branchAttempts only) and a reported zero-attempt call stamps 0; missing contributes 0, present-but-invalid rejects. The derived-floor guard after derivedLine rejects laundered low sums.
 			if (

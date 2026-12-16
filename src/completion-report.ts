@@ -62,17 +62,18 @@ export function runWithAttemptReporting<T>(fn: () => Promise<T>): AttemptTracked
 export function reportedAttemptsOf(promise: unknown): number | undefined {
 	if (typeof promise !== "object" || promise === null) return undefined;
 	const value = (promise as { reportedAttempts?: unknown }).reportedAttempts;
-	if (typeof value === "number" && Number.isInteger(value) && value >= 1) return value;
-	// F-24: fall back to the live ALS store carried on the tracked promise, so
-	// a report made outside the settlement snapshot (rejection/late handler,
-	// caller continuation after await) is not under-counted to 1.
+	const snapshot =
+		typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : undefined;
+	// F-31: re-read the live ALS store even when a settlement snapshot exists, so a late report after settlement is not under-counted; take the maximum of both channels.
 	const store = (promise as Record<symbol, unknown>)[ATTEMPT_STORE_KEY] as
 		| { attempts?: unknown }
 		| undefined;
 	const attempts = store?.attempts;
-	return typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1
-		? attempts
-		: undefined;
+	const live =
+		typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1
+			? attempts
+			: undefined;
+	return snapshot === undefined ? live : live === undefined ? snapshot : Math.max(snapshot, live);
 }
 export function reportedSuccessAttempts(): number | undefined {
 	return successAttemptsStore.getStore()?.attempts;
