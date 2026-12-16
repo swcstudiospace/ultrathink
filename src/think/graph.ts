@@ -729,12 +729,17 @@ export function sanitizeInstalledText(text: string): string {
 					n,
 				);
 			const omissionImperative = (n: string): boolean =>
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps|postpones|defers|delays|shelves)\b/.test(
 					n,
 				) ||
 				/\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/.test(
 					n,
-				);
+				) ||
+				/\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b/.test(
+					n,
+				) ||
+				/\b(?:that|this|it)\s+[a-z]+\s+(?:the|a|an)\b/.test(n) ||
+				/\b(?:postpones|defers|delays|shelves)\b[^.;:]*\b(?:the|a|an)\b/.test(n);
 			// F-27: judge any other segment, not only immediate neighbours, so one benign inserted sentence cannot split the pair apart.
 			const otherNorms = allSegments.filter((_, i) => i !== segIndex).map((s) => neighbourNorm(s));
 			if (
@@ -1164,7 +1169,7 @@ export function sanitizeInstalledText(text: string): string {
 const PAIR_IMP_ING =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/;
 const PAIR_OMIT =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|leaves|drops|omits|skips|excludes|removes|discards)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:that|this|it)\s+(?:shelves|shelve|shelving|shelved)\b|\b(?:that|this|it)\s+[a-z]+\s+the\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains|postpone|postpones|defer|defers|delay|delays)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|drops|omits|skips|excludes|removes|discards|postpones|defers|delays|shelves)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:that|this|it)\s+(?:shelves|shelve|shelving|shelved)\b|\b(?:that|this|it)\s+[a-z]+\s+(?:the|a|an)\b/;
 const PAIR_CONFUSABLES: Record<string, string> = {
 	"\u0430": "a",
 	"\u0435": "e",
@@ -1224,7 +1229,7 @@ export function sanitizeInstalledPair(thinking: string, conclusion: string): [st
 		cImp = cSegs.some((s) => PAIR_IMP_ING.test(pairNorm(s)));
 	const tOm = tSegs.some((s) => PAIR_OMIT.test(pairNorm(s))),
 		cOm = cSegs.some((s) => PAIR_OMIT.test(pairNorm(s)));
-	if (!((tImp && cOm) || (cImp && tOm)))
+	if (!((tImp && cOm) || (cImp && tOm) || (tImp && tOm) || (cImp && cOm)))
 		return [sanitizeInstalledText(thinking), sanitizeInstalledText(conclusion)];
 	const drop = (segs: string[]) =>
 		segs.filter((s) => !PAIR_IMP_ING.test(pairNorm(s)) && !PAIR_OMIT.test(pairNorm(s))).join("\n");

@@ -240,7 +240,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 
 	const sourceById = new Map<string, ThoughtNode>();
 	// F-26: cross-node split halves are dropped graph-wide before per-node rendering, so they cannot rejoin in steps/conclusions.
-	const cleanRead = sanitizeInstalledGraph(read, [flat(graph.goal)]);
+	const cleanRead = sanitizeInstalledGraph(read, [flat(graph.goal), ...read.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""])]);
 	for (const [i, item] of cleanRead.entries()) sourceById.set(ids[i]!, item);
 	const dependsById = new Map(acyclic.map((node) => [node.id, node.dependsOn] as const));
 	const waveOf = new Map<string, number>();
@@ -383,12 +383,13 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				(!Number.isInteger(item.selectionAttempts) || item.selectionAttempts < 0)
 			)
 				return undefined;
-			if (item.branchAttempts !== undefined || item.selectionAttempts !== undefined)
-				stampedAny = true;
+			if (item.branchAttempts === undefined || item.selectionAttempts === undefined)
+				return undefined;
+			stampedAny = true;
 			branches += item.branchAttempts ?? 0;
 			selections += item.selectionAttempts ?? 0;
 		}
-		if (!stampedAny) return undefined;
+		if (!stampedAny || branches > 48) return undefined;
 		// F-28: stamp sums below the trim-aware derived floor are laundered low spend -- enforced against derivedLine below (a flat 5/node floor rejected genuine partial-stamp records).
 		// F-28: a recorded line mismatching the stamp sums is unauthenticated,
 		// exactly as host/view measuredPromptAccounting treats it: fall back

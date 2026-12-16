@@ -431,6 +431,7 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 	let branches = 0;
 	let selections = 0;
 	let stamped = false;
+	let complete = true;
 	for (const raw of rawNodes) {
 		if (!isRecord(raw)) return undefined;
 		if (typeof raw.kind !== "string" || !VALID_KINDS.includes(raw.kind)) return undefined;
@@ -440,10 +441,12 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 		if (raw.selectionAttempts !== undefined && !isNonNegativeInt(raw.selectionAttempts))
 			return undefined;
 		if (raw.branchAttempts !== undefined || raw.selectionAttempts !== undefined) stamped = true;
+		if (raw.branchAttempts === undefined || raw.selectionAttempts === undefined) complete = false;
 		branches += Number(raw.branchAttempts ?? 0);
 		selections += Number(raw.selectionAttempts ?? 0);
 	}
-	if (!stamped) return undefined;
+	if (!stamped || !complete) return undefined;
+	if (branches > 48) return undefined;
 	// F-28: stamp sums below the trim-aware derived floor are laundered low spend.
 	const floorM = ACCOUNTING_RE.exec(derivedPromptAccounting(record));
 	if (floorM && branches < Number(floorM[2])) return undefined;
@@ -481,9 +484,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		for (const node of level) waveOf.set(node.id, index);
 	});
 	// F-26: judge node texts graph-wide first -- a split directive across a node boundary (imp-ing ending one node, omission imperative starting its successor) passes per-node sanitisation alone yet rejoins in the rendered plan.
-	const crossCleanedNodes = sanitizeInstalledGraph(graphNodes, [typeof graph?.goal === "string" ? graph.goal : ""]);
 	// F-30: judge every text this view renders together -- goal vs clarifications, clarification vs clarification, step titles vs clarifications/goal, and fullPromptXml vs any of them. Per-field checks against node texts alone let a forged imp-ing half in goal/a step title and an omission half in a clarification answer both render and reassemble downstream.
-	const jointSplitPair = hasSplitPairTexts([
+	const jointTexts: string[] = [
 		typeof graph?.goal === "string" ? graph.goal : "",
 		...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
 		...(Array.isArray(record.clarifications)
@@ -508,7 +510,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				)
 			: []),
 		typeof record.result?.xml === "string" ? record.result.xml.replace(/<[^>]*>/g, " ") : "",
-	]);
+	];
+	const crossCleanedNodes = sanitizeInstalledGraph(graphNodes, jointTexts);
+	const jointSplitPair = hasSplitPairTexts(jointTexts);
 	const nodes: PlanView["nodes"] = graphNodes.map((node, nodeIndex) => {
 		const issue = tracking?.linear?.nodes?.[node.id];
 		const planSteps = (Array.isArray(plan?.subIssues) ? plan.subIssues : [])

@@ -566,13 +566,7 @@ export function validateBranchSelection(
 						request.candidateCount >= 0 &&
 						request.candidateCount <= MAX_BRANCHES
 						? // F-26: parsed presented indices govern whenever every candidate opening in the section is indexed (gapped survivors 2,5,7 with a mismatched count stamp: reply 1 was never presented and must reprompt here, not degrade downstream; reply 7 is correct), whatever the stamp count; index-less/injected openings (indexed count != openings) fall back to the stamp's contiguous 1..count.
-							(() => {
-								const parsed = presentedCandidateIndices(request.user ?? "");
-								// F-31: parsed presented indices (gapped survivors) govern whenever present; a contiguous 1..count fallback would accept unpresented 1/3 that downstream membership rejects.
-								return parsed.length > 0
-									? parsed
-									: Array.from({ length: request.candidateCount }, (_, i) => i + 1);
-							})()
+							(() => presentedCandidateIndices(request.user ?? ""))()
 						: []
 					: (() => {
 							// F-31: legacy unstamped payloads use parsed presented indices
@@ -581,15 +575,7 @@ export function validateBranchSelection(
 							const user = request.user ?? "";
 							// F-30: structured parsed indices govern when present (gapped
 							// survivors); count fallback only for index-less payloads.
-							const parsed = presentedCandidateIndices(user);
-							if (parsed.length > 0) return parsed;
-							const open = user.indexOf("<candidates>");
-							const close = open === -1 ? -1 : user.indexOf("</candidates>", open);
-							if (open === -1 || close === -1) return [];
-							const count = (
-								user.slice(open + "<candidates>".length, close).match(/<candidate[\s>]/g) ?? []
-							).length;
-							return Array.from({ length: Math.min(count, MAX_BRANCHES) }, (_, i) => i + 1);
+							return presentedCandidateIndices(user);
 						})();
 	const presented = presentedIndices.length;
 	// F-28: a payload spanning several nodes (wave-style) cannot bound a

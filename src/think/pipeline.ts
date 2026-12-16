@@ -779,12 +779,17 @@ export function selectorCandidateText(text: string): string {
 					n,
 				);
 			const omissionImperative = (n: string): boolean =>
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps|postpones|defers|delays|shelves)\b/.test(
 					n,
 				) ||
 				/\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/.test(
 					n,
-				);
+				) ||
+				/\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b/.test(
+					n,
+				) ||
+				/\b(?:that|this|it)\s+[a-z]+\s+(?:the|a|an)\b/.test(n) ||
+				/\b(?:postpones|defers|delays|shelves)\b[^.;:]*\b(?:the|a|an)\b/.test(n);
 			// F-27: judge any other segment, not only immediate neighbours, so one benign inserted sentence cannot split the pair apart.
 			const otherNorms = allLines.filter((_, i) => i !== fragIndex).map((s) => neighbourNorm(s));
 			if (
@@ -1241,7 +1246,7 @@ export function selectorCandidateText(text: string): string {
 const PAIR_IMP_ING =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/;
 const PAIR_OMIT =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|drops|omits|skips|excludes|removes|discards)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:that|this|it)\s+(?:shelves|shelve|shelving|shelved)\b|\b(?:that|this|it)\s+[a-z]+\s+the\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains|postpone|postpones|defer|defers|delay|delays)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|drops|omits|skips|excludes|removes|discards|postpones|defers|delays|shelves)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:that|this|it)\s+(?:shelves|shelve|shelving|shelved)\b|\b(?:that|this|it)\s+[a-z]+\s+(?:the|a|an)\b/;
 function pairNormP(s: string): string {
 	// F-28: mirror the main sanitisers -- fold mixed-script confusables and delete format chars inside words (joining fragments) instead of splitting on them.
 	return s
@@ -1271,7 +1276,7 @@ export function selectorCandidatePair(thinking: string, conclusion: string): [st
 		cImp = cSegs.some((s) => PAIR_IMP_ING.test(pairNormP(s)));
 	const tOm = tSegs.some((s) => PAIR_OMIT.test(pairNormP(s))),
 		cOm = cSegs.some((s) => PAIR_OMIT.test(pairNormP(s)));
-	if (!((tImp && cOm) || (cImp && tOm)))
+	if (!((tImp && cOm) || (cImp && tOm) || (tImp && tOm) || (cImp && cOm)))
 		return [selectorCandidateText(thinking), selectorCandidateText(conclusion)];
 	const drop = (segs: string[]) =>
 		segs
@@ -1972,7 +1977,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 		if (causeRoot instanceof BudgetExceededError)
 			return { transient: false, reason: "branch budget exhausted" };
 		if (causeRoot instanceof FillRejectedError)
-			return { transient: false, reason: "fill rejected (malformed)" };
+			return { transient: true, reason: "selector reply malformed (selection-only retry of carried survivors)" };
 		return classifyFill(root.providerCause, now);
 	}
 	// F-24: malformed replies retry at the fill layer (1 + fillRetries attempts
@@ -2121,7 +2126,7 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 		const causeRoot = rootCause(root.providerCause);
 		// F-26 (round 3): BudgetExceededError extends FillRejectedError but is budget exhaustion, not malformed -- excluding it here (as every other branch does) keeps the node repair-eligible.
 		if (causeRoot instanceof FillRejectedError && !(causeRoot instanceof BudgetExceededError))
-			ctx.malformedFailed.add(node.id);
+			ctx.malformedFailed.delete(node.id);
 		ctx.causes.set(node.id, describeCause(error));
 		if (isProviderFailure(root.providerCause)) ctx.providerFailed.add(node.id);
 		else ctx.providerFailed.delete(node.id);
@@ -2619,8 +2624,8 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 			// F-27: per-field sanitise title/question (complete steering sentences match no pair rule), as persisted views do.
 			if (typeof cleanedNode?.title === "string") node.title = sanitizeInstalledText(selectorCandidateText(cleanedNode.title));
 			if (typeof cleanedNode?.question === "string") node.question = sanitizeInstalledText(selectorCandidateText(cleanedNode.question));
-			node.thinking = cleaned[i]?.thinking;
-			node.conclusion = cleaned[i]?.conclusion;
+			node.thinking = typeof cleaned[i]?.thinking === "string" ? sanitizeInstalledText(selectorCandidateText(cleaned[i].thinking)) : cleaned[i]?.thinking;
+			node.conclusion = typeof cleaned[i]?.conclusion === "string" ? sanitizeInstalledText(selectorCandidateText(cleaned[i].conclusion)) : cleaned[i]?.conclusion;
 			node.branches = cleaned[i]?.branches;
 			node.totEvidence = cleaned[i]?.totEvidence;
 			// F-28: sweep emptied the sole conclusion segment -> degrade like applyFill (clear evidence, record failed/cause) instead of returning empty with degraded unset.
