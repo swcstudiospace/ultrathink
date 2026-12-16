@@ -2105,6 +2105,12 @@ function inSessionsDir(statePath: string): boolean {
 		const realDir = realpathSync(dir);
 		const trusted = trustedSessionsReal();
 		if (trusted === undefined || realDir !== trusted) return false;
+		// Physical containment of the raw path: resolve() above collapses `..`
+		// lexically, so `link/../outside.json` (link -> elsewhere/sessions) would
+		// pass while the OS traverses to elsewhere/outside.json. realpathSync on
+		// the un-normalized absolute path follows the symlink then `..`.
+		const rawAbs = statePath.startsWith(sep) ? statePath : `${process.cwd()}${sep}${statePath}`;
+		if (dirname(realpathSync(rawAbs)) !== trusted) return false;
 		return dirname(realpathSync(resolved)) === realDir;
 	} catch {
 		return false;
@@ -2188,7 +2194,7 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	};
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
-	const result = bindShip(ctx.statePath, boundPr, {
+	const result = bindShip(resolve(ctx.statePath), boundPr, {
 		replace,
 		expectedPriorPr: priorPr ?? null,
 		expectedOrigins: sessionOriginRepos(record),
@@ -2237,7 +2243,18 @@ function validatedPrRef(value: unknown): PrRef | null {
 
 /** Reads a record via an O_NOFOLLOW fd with explicit-position reads (a symlink swapped in after lstat checks fails the open, never followed); undefined on any doubt. */
 function readRecordNoFollow(path: string): ShipRecord | undefined {
-	if (constants.O_NOFOLLOW === undefined) return undefined;
+	if (constants.O_NOFOLLOW === undefined) {
+		// Degraded fallback (as in state.ts readRecord): plain read where
+		// O_NOFOLLOW is unavailable, instead of failing every command.
+		try {
+			const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+			return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+				? (parsed as ShipRecord)
+				: undefined;
+		} catch {
+			return undefined;
+		}
+	}
 	let fd: number | undefined;
 	try {
 		fd = openSync(path, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
@@ -2468,7 +2485,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 	}
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
-	const result = markShipMerged(ctx.statePath, {
+	const result = markShipMerged(resolve(ctx.statePath), {
 		...opts,
 		...(pr ? { expectedPr: pr } : {}),
 		expectedOrigins: sessionOriginRepos(boundRecord),

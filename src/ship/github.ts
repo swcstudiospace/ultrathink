@@ -458,7 +458,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 			// Older gh rejects unknown fields: retry with the legacy field set so existing
 			// merge-gate/review callers keep working (fork fields simply stay unproven).
 			if (r.exitCode !== 0)
-				r = view("state,headRefOid,baseRefName,mergeable,statusCheckRollup,url,author");
+				r = view("state,headRefOid,mergeable,statusCheckRollup,url");
 			if (r.exitCode !== 0) return undefined;
 			const o = asObj(parseJson(r.stdout));
 			const state = str(o?.state);

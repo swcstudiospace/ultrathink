@@ -545,15 +545,15 @@ export function markShipMerged(
 				// trusting the phase. A recorded merge matches on exact equality or the
 				// legacy short/full prefix form (GitHub re-verifies in the CLI path).
 				if (recorded && headsCompatible(recorded.headSha, pr.head)) {
-					if (typeof prior.mergedAt === "number" && Number.isFinite(prior.mergedAt))
-						return { outcome: "already-merged", mergedAt: prior.mergedAt };
-					// Partial write: repair mergedAt instead of leaving it undefined forever.
-					const repaired =
-						typeof recorded.at === "number" && Number.isFinite(recorded.at) ? recorded.at : now;
-					const repairedShip: ShipState = { ...prior, phase: "merged", mergedAt: repaired, updatedAt: now } as ShipState;
-					return writeRecord(statePath, { ...record, ship: repairedShip })
-						? { outcome: "already-merged", mergedAt: repaired }
-						: { outcome: "unavailable" };
+					// Already merged, no write — even when mergedAt is missing/non-numeric
+					// from a partial write (then mergedAt stays undefined).
+					return {
+						outcome: "already-merged",
+						mergedAt:
+							typeof prior.mergedAt === "number" && Number.isFinite(prior.mergedAt)
+								? prior.mergedAt
+								: undefined,
+					};
 				}
 				// Recorded merge was for a different head: fall through and record this head.
 			}
@@ -568,14 +568,7 @@ export function markShipMerged(
 					: {}),
 			};
 			const priorAttempts = Array.isArray(prior.attempts) ? prior.attempts : [];
-			// A stale passed merge for a different head must not survive alongside this one.
-			const keptAttempts =
-				prior.phase === "merged"
-					? priorAttempts.filter(
-							(a) => !(a?.step === "merge" && a?.outcome === "passed" && !headsCompatible(a.headSha, pr.head)),
-						)
-					: priorAttempts;
-			const attempts = [...keptAttempts, mergeAttempt].slice(-MAX_ATTEMPTS);
+			const attempts = [...priorAttempts, mergeAttempt].slice(-MAX_ATTEMPTS);
 			const ship: ShipState = {
 				phase: "not-done",
 				rounds: [],

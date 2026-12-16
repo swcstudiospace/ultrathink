@@ -1,22 +1,20 @@
 {
-  "briefHash": "4e93e1040e7e8747df6ceffab2668650b0b57f2df4b7375f72a97ba795c7d246",
+  "briefHash": "88c0f26446375d3991276a6984e30902b394d0a475b0e653e93e161fcf571222",
   "verdict": {
-    "briefHash": "4e93e1040e7e8747df6ceffab2668650b0b57f2df4b7375f72a97ba795c7d246",
+    "briefHash": "88c0f26446375d3991276a6984e30902b394d0a475b0e653e93e161fcf571222",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "94fc77af77719cf5081db441860aee793063b581",
+    "headSha": "444ec95ed3e4541629fa1c6806fef3dfc33ad764",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 1,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,18 +25,37 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "94fc77af77719cf5081db441860aee793063b581",
+        "headSha": "444ec95ed3e4541629fa1c6806fef3dfc33ad764",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/cli.ts",
-          "lineStart": 2140,
-          "side": "RIGHT"
+          "path": "src/ship/cli.ts"
         },
-        "title": "Residual TOCTOU chain survives the PR's O_NOFOLLOW/confine fixes: GitHub/origin verification runs on a pre-lock snapshot, while the locked state layer only re-pins PR number/repo/head, never origin (w",
-        "body": "Residual TOCTOU chain survives the PR's O_NOFOLLOW/confine fixes: GitHub/origin verification runs on a pre-lock snapshot, while the locked state layer only re-pins PR number/repo/head, never origin (workRepos/plan.repo) or author, and writes by pathname.\n\nChain: 1) Attacker with write access to the sessions dir/parent (shared HOME/XDG, malicious local process/setup, compromised hook) swaps the session file contents between stepBind/stepMarkMerged's readRecordNoFollow snapshot and bindShip/markShipMerged's locked re-read, preserving priorPr/pr (number/repo/head) so expectedPriorPr/expectedPr sameHead checks pass, but changing workRepos/plan.repo to attacker repo. 2) GitHub verification (state OPEN/MERGED, author==authenticated or recorded author, forkUnproven, urlRepo, headVerified) was done against the snapshot origin/in another repo query; locked layer never rechecks originMismatch against the bytes it actually writes. 3) bindShip/markShipMerged stamps bound/merged (phase, mergedAt, passed merge attempt) for attacker-chosen origin record. 4) Downstream find/bound/merge-gate consumers trust it as GitHub-verified, session-proven binding — forged binding/merge stamp no single check shows. Requires local write to state dir, hence minor without deterministic corroboration.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection contrasting stepBind/stepMarkMerged originMismatch on readRecordNoFollow snapshot vs bindShip/markShipMerged locked recheck limited to number/repo/head in src/ship/state.ts, with no origin/author revalidation; no deterministic finding this round, capped at minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "mark-merged stamps attacker-chosen merge provenance: when the bound PrRef has a recorded author, stepMarkMerged never calls authenticatedGhUser, and neither caller-supplied --merge-sha nor --merged-at",
+        "body": "mark-merged stamps attacker-chosen merge provenance: when the bound PrRef has a recorded author, stepMarkMerged never calls authenticatedGhUser, and neither caller-supplied --merge-sha nor --merged-at is ever checked against GitHub (status.mergedAt is fetched by prStatus but unused here). The locked writer then persists the forged values as a passed merge attempt (detail=\"merge <sha>\") and phase=merged.\n\nChain: 1) Attacker able only to execute the CLI as the user (malicious hook/prompt-injected agent with no direct state-dir write and no gh identity as the PR author) learns the bound PR number/repo/head/author from `bound`/`find` or public GitHub. 2) The PR is genuinely MERGED on GitHub by its recorded author, so prStatus passes state/author/head/url/fork checks. 3) Attacker calls mark-merged --merged-at <backdated/arbitrary epoch> --merge-sha <forged sha>; the author-present branch skips authenticated-user verification and no comparison to GitHub's mergedAt/merge commit exists. 4) markShipMerged writes phase=merged, the forged mergedAt, and a passed merge attempt carrying the forged sha. 5) Downstream bound/find/audit consumers trust that attempt log and mergedAt as GitHub-verified merge provenance, yielding a forged, backdatable audit trail no single check exposes.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection contrasting the author-present branch (authenticatedGhUser skipped, status.mergedAt unused) in stepMarkMerged with markShipMerged persisting opts.mergeSha/opts.mergedAt verbatim into the passed merge attempt in src/ship/state.ts; no deterministic finding this round, capped at minor\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "444ec95ed3e4541629fa1c6806fef3dfc33ad764",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/state.ts"
+        },
+        "title": "Locked writers revalidate confinement only once at lock entry: bindShip/markShipMerged call confine(statePath), then readRecord(statePath) and writeRecord(statePath, ...) by pathname, with no revalida",
+        "body": "Locked writers revalidate confinement only once at lock entry: bindShip/markShipMerged call confine(statePath), then readRecord(statePath) and writeRecord(statePath, ...) by pathname, with no revalidation that the path still resolves inside the trusted sessions dir at read or write time (state-layer readRecord uses O_NOFOLLOW only for the final component, so a swapped parent component is followed).\n\nChain: 1) Attacker with write access to the state-dir parent (shared HOME/XDG, malicious local process) prepares a look-alike sessions dir containing a session file mirroring the victim record's origins and bound PR snapshot, because the locked checks (expectedOrigins/expectedPriorPr/expectedPr) compare file contents, not location. 2) Attacker spins rename of the real sessions dir + symlink swap while victim runs bind/mark-merged, timing the swap after the in-lock confine check but before readRecord/writeRecord pathname resolution. 3) Locked layer reads and stamps the attacker's mirrored file and returns outcome bound/merged; the genuine trusted session file is untouched. 4) The CLI's JSON success is the agent-facing contract, so downstream steps proceed as if a GitHub-verified binding/merge stamp were recorded in the trusted session when it exists only in the attacker's redirected file.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection contrasting the single confine() check at locked-callback entry with subsequent pathname-based readRecord/writeRecord and final-component-only O_NOFOLLOW in src/ship/state.ts (parent-swap revalidation exists in stepFind per-file in src/ship/cli.ts but not between confine and write in the locked writers); no deterministic finding this round, capped at minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -66,7 +83,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -81,7 +98,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -185,30 +202,28 @@
         }
       ]
     },
-    "synthesisAt": 1797437943884,
-    "signature": "f27be570570451ff3969d58d93bd0d0b37ea550dfd49a2ff52bac127dda2efb2"
+    "synthesisAt": 1797438701966,
+    "signature": "914d8f4d76526e54d59395764910add318db63401ca9dd2f5eebd15e3f100403"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2.5,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
+    "openMajors": 3,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -240,13 +255,16 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|Residual TOCTOU chain survives the PR's O_NOFOLLOW/confine fixes: GitHub/origin verification runs on a pre-lock snapshot"
+      "src/ship/cli.ts|security|mark-merged stamps attacker-chosen merge provenance: when the bound PrRef has a recorded author, stepMarkMerged never ca",
+      "src/ship/state.ts|security|Locked writers revalidate confinement only once at lock entry: bindShip/markShipMerged call confine(statePath), then rea"
     ],
     "incumbentOnly": [
-      "src/ship/cli.ts|correctness|An unverified base can be persisted on a same-PR rebind: when GitHub omits base and the same prior PR has no usable base",
-      "src/ship/cli.ts|correctness|stepBind crashes on a null prior PR: priorPr is record.ship.pr, which is null for a corrupt or partial ship section with",
-      "src/ship/cli.ts|security|Locked recheck does not re-verify origin or recorded author: stepBind and stepMarkMerged check sessionOriginRepos and au",
-      "src/ship/state.ts|security|Origin/author identity is verified only on the pre-lock snapshot, while the locked writers re-check only pr number/repo/"
+      "src/ship/cli.ts|correctness|readRecordNoFollow returns undefined whenever constants.O_NOFOLLOW is undefined, so on such platforms bind always fails ",
+      "src/ship/cli.ts|security|Confinement validates resolve(statePath) lexically, so a path such as <trusted>/sessions/link/../outside.json (link to e",
+      "src/ship/cli.ts|security|Residual TOCTOU in bound-state/confine handling remains exploitable as a chain, distinct from the already-fixed bind/mar",
+      "src/ship/github.ts|correctness|prStatus fallback for older gh retries with baseRefName and author added, not the pre-change field set; a gh too old for",
+      "src/ship/state.ts|test-quality|markShipMerged filters out a previous passed merge attempt for a different head when phase is merged, so re-recording af",
+      "src/ship/state.ts|test-quality|markShipMerged's merged-phase repair path writes a repaired ship and returns mergedAt equal to the recorded attempt time"
     ]
   },
   "perLens": [
@@ -273,7 +291,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -287,7 +305,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-94fc77af7771",
+    "runId": "ci-swcstudiospace/ultrathink-515-444ec95ed3e4",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
