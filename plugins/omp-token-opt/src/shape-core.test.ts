@@ -72,6 +72,18 @@ describe("blobElision through the core", () => {
 		expect(span.content[0]?.text).toBe(`visible\n${BLOB}\nend`);
 	});
 
+	test("recovery is one-shot: a served key cannot be replayed by a later prompt", async () => {
+		const host = mount({ blobElision: true });
+		await host.emit("sessionStart", { sessionId: "shape-oneshot" });
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [DUMP] });
+		const key = /read_span path=(\S+)/.exec(reply?.text ?? "")?.[1];
+		expect(key).toBeDefined();
+		const first = await host.callTool("read_span", { path: key, start: 1, end: 3 });
+		expect(first.content[0]?.text).toBe(DUMP);
+		const replay = await host.callTool("read_span", { path: key, start: 1, end: 3 });
+		expect(replay.isError).toBe(true);
+	});
+
 	test("two instances mint distinct recovery keys that do not overwrite each other", async () => {
 		const first = mount({ blobElision: true });
 		await first.emit("sessionStart", { sessionId: "shape-first" });

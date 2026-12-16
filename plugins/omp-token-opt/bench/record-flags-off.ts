@@ -31,7 +31,6 @@ import { fileURLToPath } from "node:url";
 // Static import is safe: src/index.ts reads flag env only inside its default export, never at module load.
 import tokenOpt from "../src/index.ts";
 import { estimateTokens } from "../src/estimate.ts";
-import { clearSkimArchive } from "../src/skim.ts";
 import { FLAG_ENV, FLAG_NAMES } from "../src/flags.ts";
 
 type PiLike = Parameters<typeof tokenOpt>[0];
@@ -224,29 +223,21 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 	const home = process.env.HOME;
 	if (home === undefined || home === "") throw new Error("replay child needs HOME");
 	const replays: FixtureReplay[] = [];
+	// One extension instance, one HOME (hence one on-disk ledger), and one
+	// skim archive for the whole sequence, as in bench/run.ts: dedupe,
+	// budget, savings points and provider totals carry across fixtures, so
+	// the goldens prove flags-off behaviour in a single session sequence.
+	const emitted: EmittedEvent[] = [];
+	const hooks = instantiate(emitted, home);
+	emitted.length = 0;
 	for (const file of listFixtureFiles()) {
-		// Fresh instance, fresh HOME (hence a fresh on-disk ledger), and no
-		// skim-archive state per fixture: each golden is reproducible in
-		// isolation, with no savings points or provider totals carried over
-		// from earlier fixtures on the shared host/session ledger.
-		clearSkimArchive();
-		let fixtureHome = "";
-		let previousHome: string | undefined;
-		let homeAssigned = false;
-		try {
-			fixtureHome = mkdtempSync(join(tmpdir(), "flags-off-fixture-"));
-			previousHome = process.env.HOME;
-			process.env.HOME = fixtureHome;
-			homeAssigned = true;
-			const emitted: EmittedEvent[] = [];
-			const hooks = instantiate(emitted, fixtureHome);
-			emitted.length = 0;
+		emitted.length = 0;
 			const fixture = loadFixture(file);
 			const before = textOf(fixture.content);
 			const toolCall = await hooks.toolCall({
 				toolName: fixture.toolName,
 				input: structuredClone(fixture.input),
-				cwd: fixtureHome,
+				cwd: home,
 			});
 			const toolResult = hooks.toolResult({
 				toolName: fixture.toolName,
@@ -273,13 +264,6 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 				toolResult: toolResult ?? null,
 				events: [...emitted],
 			});
-		} finally {
-			if (homeAssigned) {
-				if (previousHome === undefined) delete process.env.HOME;
-				else process.env.HOME = previousHome;
-			}
-			if (fixtureHome) rmSync(fixtureHome, { recursive: true, force: true });
-		}
 	}
 	return replays;
 }

@@ -49,7 +49,7 @@ describe("normalizeOutput", () => {
 	test("archivable text matches the visible form in both flag modes", () => {
 		const text = `\x1b[31mred\x1b[0m\n${b64(600)}`;
 		const offR = shapeAndShrink(text, { normalizeOutput: false, blobElision: true }, 12000, "k");
-		expect(offR.archivableText).toBe(text);
+		expect(offR.archivableText).toBe(normalizeOutput(text));
 		const onR = shapeAndShrink(text, { normalizeOutput: true, blobElision: true }, 12000, "k");
 		expect(onR.archivableText).toBe(normalizeOutput(text));
 		expect(onR.archivableText).not.toContain("\x1b");
@@ -110,13 +110,18 @@ describe("shapeToolText and shapeAndShrink", () => {
 	const off = { normalizeOutput: false, blobElision: false };
 	test("with every flag off shaping is the identity", () => {
 		const text = `\x1b[31mred\x1b[0m\r\n${b64(500)}`;
-		expect(shapeToolText(text, off, "k")).toEqual({ text, elided: 0 });
+		expect(shapeToolText(text, off, "k")).toEqual({
+			text,
+			elided: 0,
+			archivableText: normalizeOutput(text),
+		});
 	});
 	test("flags apply independently", () => {
 		expect(shapeToolText("\x1b[1mx\x1b[0m", { ...off, normalizeOutput: true }, "k").text).toBe("x");
 		expect(shapeToolText("x", { ...off, blobElision: true }, "k")).toEqual({
 			text: "x",
 			elided: 0,
+			archivableText: "x",
 		});
 	});
 	test("a cap that clips the marker gets it re-appended, and a result that saves nothing reports no recovery", () => {

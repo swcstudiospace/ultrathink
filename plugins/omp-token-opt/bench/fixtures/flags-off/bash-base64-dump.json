@@ -3,15 +3,28 @@
     {
       "event": "token-opt:savings",
       "payload": {
-        "baselineTokens": 0,
+        "baselineTokens": 12543,
         "cacheHitPct": 0,
-        "currentTokens": 0,
-        "points": [],
+        "currentTokens": 3013,
+        "points": [
+          {
+            "baseline": 10677,
+            "current": 1507,
+            "saved": 9170,
+            "source": "compress"
+          },
+          {
+            "baseline": 1866,
+            "current": 1506,
+            "saved": 360,
+            "source": "compress"
+          }
+        ],
         "providerCacheRead": 0,
         "providerCacheWrite": 0,
-        "providerInput": 1009,
+        "providerInput": 13552,
         "providerOutput": 0,
-        "savedTokens": 0,
+        "savedTokens": 9530,
         "sessionId": "bench-session",
         "v": 1
       }

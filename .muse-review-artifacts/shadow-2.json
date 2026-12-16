@@ -1,0 +1,361 @@
+{
+  "briefHash": "c2864ed372a025f4d6a6094bbd5868e4b7c565c96ba64f5022b9a3c0f7c297bb",
+  "verdict": {
+    "briefHash": "c2864ed372a025f4d6a6094bbd5868e4b7c565c96ba64f5022b9a3c0f7c297bb",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 528,
+    "headSha": "a8a6767239a14256045df6b96e78aabd4b9167df",
+    "round": 2,
+    "score": {
+      "score": 0.5,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 4,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "a8a6767239a14256045df6b96e78aabd4b9167df",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/shape.ts and plugins/omp-token-opt/src/core.ts contradict plugins/omp-token-opt/src/shape-core.test.ts on blob recovery when normalizeOutput is off: shapeAndShrink archives t",
+        "body": "plugins/omp-token-opt/src/shape.ts and plugins/omp-token-opt/src/core.ts contradict plugins/omp-token-opt/src/shape-core.test.ts on blob recovery when normalizeOutput is off: shapeAndShrink archives the raw text in that mode (shape.test.ts asserts archivableText equals the raw input) and core read_span serves the archived body verbatim, but the shape-core test expects the ESC/APC payload stripped on recovery; as written, recovery with normalizeOutput off returns raw terminal-control payloads, or that test fails.",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "a8a6767239a14256045df6b96e78aabd4b9167df",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts read-skim path appends the skim recovery key before shrinkToolText applies the budget cap and never re-appends or verifies it afterwards, unlike shapeAndShrink which ",
+        "body": "plugins/omp-token-opt/src/core.ts read-skim path appends the skim recovery key before shrinkToolText applies the budget cap and never re-appends or verifies it afterwards, unlike shapeAndShrink which explicitly re-appends a clipped elision marker; a tight cap can clip the skim key and leave an orphaned archive entry with unrecoverable skimmed text.",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "a8a6767239a14256045df6b96e78aabd4b9167df",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts and shape.ts recovery design: random skim/result keys are emitted in model-visible results and read_span is authorized only by the host-computed archiveOwner() for th",
+        "body": "plugins/omp-token-opt/src/core.ts and shape.ts recovery design: random skim/result keys are emitted in model-visible results and read_span is authorized only by the host-computed archiveOwner() for the same instance and session (15-minute TTL) with no binding to the originating read or user confirmation; plain-text lines withheld by skimming or elision are archived verbatim apart from terminal-sequence stripping, so a second-stage injection referencing the in-context key can reintroduce withheld instructions through read_span.",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "a8a6767239a14256045df6b96e78aabd4b9167df",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/bench/record-flags-off.ts isolation changes fixture semantics (repeat-second is now replayed on a fresh instance so its dedupe-omission golden becomes a null toolResult), and ben",
+        "body": "plugins/omp-token-opt/bench/record-flags-off.ts isolation changes fixture semantics (repeat-second is now replayed on a fresh instance so its dedupe-omission golden becomes a null toolResult), and bench/shape-ab-results.json does not match the REJECTED list emitted by bench/shape-ab.ts, so the committed bench goldens and A/B results are not reproducible by simply re-running the bench scripts.",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "a8a6767239a14256045df6b96e78aabd4b9167df",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Two-stage harvest via emitted recovery key + same-owner archive + verbatim archivable text: skimmed/capped lines and elided blobs are withheld from the audited visible view but retained in full, and t",
+        "body": "Two-stage harvest via emitted recovery key + same-owner archive + verbatim archivable text: skimmed/capped lines and elided blobs are withheld from the audited visible view but retained in full, and the random key needed to retrieve them is printed in the model-visible result, with read_span gated only by host-computed archiveOwner() for the whole session (15-min TTL). No single element is exploitable alone: random keys stop guessing, owner scoping stops cross-session/instance access, and normalizeOutput strips terminal escapes — but together they still deliver withheld plain-text (or base64-encoded) instructions to the model on attacker prompting, bypassing the skim/cap audit view.\n\nChain: 1) Attacker-controlled file/tool output contains a second-stage plain-text instruction on a line that skimSource drops (read path archives normalizeOutput(sourceText) / sourceText in full) or in/around a >400-char base64/hex blob that elideBlobs replaces (shapeAndShrink archives shaped.archivableText, the full pre-elision text), or beyond the cap cut by shrinkToolText. The visible transcript shows only skimmed lines / '[base64 N chars elided]' plus 'full text: read_span path=skim:<hex>|result:<tool>:<hex>'. 2) That recovery key is in model context verbatim; a separate later injection in the same session (another tool result, file, web page) instructs the agent to call read_span with that exact key and paginate (<=200 lines/call). No guessing or cross-owner access is needed. 3) core.ts computes archiveOwner() itself (${instanceNamespace}:${activeSession()}) and skim.ts serves any caller presenting entries under that owner until TTL/expiry, with no binding to the originating read, the requesting user turn, or confirmation. 4) read_span returns the archived normalized text: ANSI/C1/C0 terminal payloads are stripped, but plain instruction text and the raw encoded blob are returned intact and fresh to the model, having never appeared in the skimmed/capped/elided audited view. 5) The recovered instruction directs exfiltration/code execution via bash/write tools — cross-tool harvest + re-injection that requires both the withholding (skim/elide/cap) and the emitted-key recovery path; neither key predictability nor terminal-escape stripping alone explains it.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: core.ts emits skimKey/recoveryKey in visible results (skimmed/full-text marker and shapeAndShrink elision marker re-appended after cap via hasElisionMarker) and archives sourceText/shaped.archivableText for the whole pre-skim/pre-cap/pre-elision body gated only on archiveOwner(); skim.ts serves any same-owner caller (TTL 15m, per-owner cap 8/global 64); shape.ts normalizeOutput removes only ANSI/C1/C0 sequences and converts CR to LF, leaving plain instruction text and base64 blob content intact for recovery\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 23 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 3 confidence 0.62"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (23 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797422213065,
+    "signature": "da4b4bc627aae19c8e70a812eeaea2ac8405903b308f5aadb0f25bf748378891"
+  },
+  "panelScore": {
+    "score": 0.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 4,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 2,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 1,
+    "openMinors": 4,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (23 file(s) scanned, engine cache)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "plugins/omp-token-opt/src/core.ts|security|Two-stage harvest via emitted recovery key + same-owner archive + verbatim archivable text: skimmed/capped lines and eli",
+      "|correctness|plugins/omp-token-opt/bench/record-flags-off.ts isolation changes fixture semantics (repeat-second is now replayed on a ",
+      "|correctness|plugins/omp-token-opt/src/core.ts and shape.ts recovery design: random skim/result keys are emitted in model-visible res",
+      "|correctness|plugins/omp-token-opt/src/core.ts read-skim path appends the skim recovery key before shrinkToolText applies the budget ",
+      "|correctness|plugins/omp-token-opt/src/shape.ts and plugins/omp-token-opt/src/core.ts contradict plugins/omp-token-opt/src/shape-core"
+    ],
+    "incumbentOnly": [
+      "plugins/omp-token-opt/bench/record-flags-off.ts|test-quality|flags-off golden fixtures were regenerated with maskRecoveryTokens replacing hex with zeros of same length, but tokens.c",
+      "plugins/omp-token-opt/src/core.ts|security|Two-stage skim/shape recovery re-injection: attacker-controlled content is hidden in the visible transcript by skim/cap/",
+      "plugins/omp-token-opt/src/core.ts|security|read_span recovery is still a two-stage harvest: core emits the random skim:/result: key into model-visible marker text ",
+      "plugins/omp-token-opt/src/shape.ts|correctness|Recovery normalization is inconsistent when normalizeOutput is off: shapeAndShrink archives the raw text (archivableText",
+      "plugins/omp-token-opt/src/shape.ts|correctness|shapeAndShrink always re-appends the elision marker after the cap by stripping a final-line marker match, but if the cap"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 4,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-528-a8a6767239a1",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

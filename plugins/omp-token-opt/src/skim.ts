@@ -50,6 +50,12 @@ export function skimArchiveSize(): number {
 	return skimArchive.size;
 }
 
+/** Drop one owner's entry for `path` (one-shot recovery: serving consumes it). */
+export function dropSkimEntry(path: string, owner?: string): void {
+	if (typeof owner !== "string" || owner.length === 0) return;
+	skimArchive.delete(archiveKey(owner, path));
+}
+
 /**
  * Keep the original body for a path that was actually shortened. Entries are
  * keyed by owner+path, so one session/instance remembering the same path

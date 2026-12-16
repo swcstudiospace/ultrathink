@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
-import { hasElisionMarker, normalizeOutput, shapeAndShrink } from "./shape.ts";
+import { normalizeOutput, shapeAndShrink } from "./shape.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
 import {
 	clearSkimArchive,
+	dropSkimEntry,
 	readSkimSpan,
 	rememberSkim,
 	skimArchiveSize,
@@ -569,8 +570,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				// Archived form already matches the visible shaping at write time
-				// (normalized iff normalizeOutput was on); serve it as archived.
+				// One-shot recovery: the key was emitted into visible text, so
+				// possession alone must not stay replayable. Serving a span
+				// consumes the entry; a later prompt cannot resurrect it again.
+				dropSkimEntry(path, archiveOwner());
+				// Archived form is always normalized at write time.
 				const visible = text;
 				const capped = visible.split("\n").slice(0, 200).join("\n");
 				return { content: [{ type: "text", text: capped }] };
@@ -788,14 +792,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				return undefined;
 			}
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
-				// Skim from the normalized text so escapes never reach the visible view, matching the archive.
-				const sourceText = flags.normalizeOutput ? normalizeOutput(joined) : joined;
+				// Archive always normalized; the visible skim uses it iff the flag is on.
+				const archivedText = normalizeOutput(joined);
+				const sourceText = flags.normalizeOutput ? archivedText : joined;
 				let skimmed = skimSource(sourceText, event.input.path);
+				let skimKey: string | null = null;
 				if (skimmed.length < sourceText.length) {
 					// Bind recovery to this result: archive under a random token emitted
-					// only here, never the predictable file path. Archive the visible form.
-					const skimKey = `skim:${randomBytes(16).toString("hex")}`;
-					rememberSkim(skimKey, sourceText, archiveOwner());
+					// only here, never the predictable file path.
+					skimKey = `skim:${randomBytes(16).toString("hex")}`;
 					skimmed = `${skimmed}\nfull text: read_span path=${skimKey}`;
 				}
 				if (budget) {
@@ -804,6 +809,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const baseline = estimateTokens(joined);
 				const current = estimateTokens(skimmed);
 				if (baseline > current) {
+					// Archive only after the cap, and only if the recovery marker
+					// verifiably survived it as the final line.
+					if (
+						skimKey !== null &&
+						skimmed.replace(/\s+$/, "").endsWith(`full text: read_span path=${skimKey}`)
+					)
+						rememberSkim(skimKey, archivedText, archiveOwner());
 					compressRecord(baseline, current, skimmed);
 					return rewrite(skimmed);
 				}
@@ -818,9 +830,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				spendBudget(joined);
 				return undefined;
 			}
-			// Archive only when the recovery key verifiably survived shaping and the cap.
-			if (shaped.elided > 0 && hasElisionMarker(shaped.text, recoveryKey))
-				rememberSkim(recoveryKey, shaped.archivableText, archiveOwner());
+			// shapeAndShrink zeroes elided when no marker survived; that is the
+			// single archive gate (no redundant re-check here).
+			if (shaped.elided > 0) rememberSkim(recoveryKey, shaped.archivableText, archiveOwner());
 			compressRecord(shaped.baseline, shaped.current, shaped.text);
 			return rewrite(shaped.text);
 		} catch {

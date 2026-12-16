@@ -62,6 +62,13 @@ export interface Shaped {
 	text: string;
 	/** Number of blobs replaced by a marker. Zero means the text carries no recovery pointer. */
 	elided: number;
+	/**
+	 * Pre-elision text for the archive, always normalized (terminal sequences
+	 * stripped) regardless of `normalizeOutput`: recovery must never
+	 * reintroduce escapes or APC/OSC payloads the visible view may carry raw
+	 * when normalization is off.
+	 */
+	archivableText: string;
 }
 
 /** Strips ANSI/C1 sequences and C0 controls, and turns carriage returns into newlines. No frame is dropped. */
@@ -121,15 +128,17 @@ export function elideBlobs(text: string, recoveryKey: string): { text: string; c
 }
 
 export function shapeToolText(text: string, flags: ShapeFlags, recoveryKey: string): Shaped {
-	let next = text;
-	if (flags.normalizeOutput) next = normalizeOutput(next);
+	// Normalize once: the visible form uses it iff the flag is on, the
+	// archivable form always does. One pass, so the two cannot diverge.
+	const normalized = normalizeOutput(text);
+	let next = flags.normalizeOutput ? normalized : text;
 	let elided = 0;
 	if (flags.blobElision) {
 		const result = elideBlobs(next, recoveryKey);
 		next = result.text;
 		elided = result.count;
 	}
-	return { text: next, elided };
+	return { text: next, elided, archivableText: normalized };
 }
 
 export interface ShapedShrink {
@@ -139,9 +148,9 @@ export interface ShapedShrink {
 	current: number;
 	elided: number;
 	/**
-	 * Pre-elision text in exactly the form shaping shows the reader: the
-	 * normalized text when `normalizeOutput` is on, the raw text when it is
-	 * off. Recovery must reproduce the visible form, not diverge from it.
+	 * Pre-elision text for the archive: always the normalized form, even when
+	 * `normalizeOutput` is off, so recovery never resurrects terminal
+	 * sequences or string-sequence payloads.
 	 */
 	archivableText: string;
 }
@@ -153,9 +162,8 @@ export function shapeAndShrink(
 	cap: number,
 	recoveryKey: string,
 ): ShapedShrink {
-	// Archive exactly the visible form: normalized iff the flag is on.
-	const archivableText = flags.normalizeOutput ? normalizeOutput(text) : text;
 	const shaped = shapeToolText(text, flags, recoveryKey);
+	const archivableText = shaped.archivableText;
 	const shrunk = shrinkToolText(shaped.text, cap);
 	let out = shrunk.saved > 0 ? shrunk.text : shaped.text;
 	const baseline = estimateTokens(text);
@@ -164,17 +172,32 @@ export function shapeAndShrink(
 	// check is a suffix match on the final line, not a substring search, so a
 	// recovery key pre-seeded in the tool output cannot satisfy it. Only a
 	// surviving marker counts as recoverable, so elided is zeroed otherwise.
+	let markerKept = false;
 	if (shaped.elided > 0 && recoveryKey.length > 0) {
 		// Never trust a marker-shaped final line that survived the cap: it may
-		// be planted partial content. Strip any such line and append our own.
+		// be planted partial content, and the cap may have clipped our own
+		// marker to a prefix. Strip every trailing marker line (or clipped
+		// marker prefix) for this key, then append exactly one marker of our
+		// own. An empty base keeps no marker: there is nothing to recover to.
 		const marker = elisionMarker(shaped.elided, recoveryKey);
-		let base = out;
-		if (hasElisionMarker(out, recoveryKey)) {
-			const trimmed = out.replace(/\s+$/, "");
-			const cut = trimmed.lastIndexOf("\n");
-			base = cut === -1 ? "" : trimmed.slice(0, cut);
+		let base = out.replace(/\s+$/, "");
+		for (;;) {
+			const cut = base.lastIndexOf("\n");
+			const lastLine = cut === -1 ? base : base.slice(cut + 1);
+			const isMarkerLine = hasElisionMarker(base, recoveryKey);
+			const isClippedMarker =
+				lastLine.length > 0 &&
+				lastLine.startsWith("token-opt:") &&
+				marker.startsWith(lastLine);
+			if (!isMarkerLine && !isClippedMarker) break;
+			base = cut === -1 ? "" : base.slice(0, cut).replace(/\s+$/, "");
 		}
-		out = base === "" || base.endsWith("\n") ? `${base}${marker}` : `${base}\n${marker}`;
+		if (base.length > 0) {
+			out = `${base}\n${marker}`;
+			markerKept = true;
+		} else {
+			out = base;
+		}
 	}
 	const current = estimateTokens(out);
 	if (current >= baseline) {
@@ -182,9 +205,8 @@ export function shapeAndShrink(
 		// pointer, so callers never archive under a key that was not sent.
 		return { text, baseline, current: baseline, elided: 0, archivableText };
 	}
-	const elided =
-		shaped.elided > 0 && recoveryKey.length > 0 && hasElisionMarker(out, recoveryKey)
-			? shaped.elided
-			: 0;
+	// elided is zeroed here, inside shapeAndShrink, exactly when no marker
+	// was kept; callers archive iff elided > 0 and need no re-check.
+	const elided = markerKept ? shaped.elided : 0;
 	return { text: out, baseline, current, elided, archivableText };
 }
