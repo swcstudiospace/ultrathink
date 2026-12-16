@@ -487,6 +487,32 @@ describe("normalizeOutput through the core", () => {
 		}
 	});
 
+	test("lone surrogates are dropped and cannot recombine across a stripped code point (F-6)", () => {
+		expect(normalizeOutput("\ud800\u200b\udc00")).toBe("");
+		expect(normalizeOutput("a\ud800b\udc00c")).toBe("abc");
+		expect(normalizeOutput("\u{1f600}")).toBe("\u{1f600}");
+		expect(normalizeCheckedOutput("\u{1f600}").sanitized).toBe(false);
+	});
+	test("digits continue an RTL isolate run (F-5)", () => {
+		const he = "\u05e9\u05dc\u05d5\u05dd";
+		expect(normalizeOutput(`PASS ${he}123 file`)).toContain(`\u2067${he}123\u2069`);
+	});
+	test("headTail drops an odd tail RI run entirely, no lone RI kept (F-9)", () => {
+		const text = `${"a".repeat(400)}${"\u{1f1e6}".repeat(3)}${"x".repeat(194)}`;
+		const tail = shrinkToolText(text, 500).text.split("\n").at(-1) ?? "";
+		expect(tail.startsWith("x")).toBe(true);
+	});
+	test("shrink balances directional isolates at head and tail cuts (F-5)", () => {
+		const he = "\u05e9\u05dc\u05d5\u05dd";
+		const norm = normalizeOutput(`PASS ${he} file ${"x".repeat(800)}`);
+		const out = shrinkToolText(norm, 500).text;
+		const parts = out.split("\n\u2026 omitted");
+		const head = parts[0] ?? "";
+		const tail = out.slice(out.lastIndexOf("\n") + 1);
+		const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
+		expect(count(head, /[\u2066\u2067\u2068]/g)).toBe(count(head, /\u2069/g));
+		expect(count(tail, /[\u2066\u2067\u2068]/g)).toBe(count(tail, /\u2069/g));
+	});
 	test("mixed strong RTL/LTR runs are isolated (F-1)", () => {
 		const he = "\u05e9\u05dc\u05d5\u05dd";
 		expect(normalizeOutput(`PASS ${he} file`)).toBe(`\u2066PASS\u2069 \u2067${he}\u2069 \u2066file\u2069`);
@@ -519,7 +545,7 @@ describe("normalizeOutput through the core", () => {
 		await host.emit("sessionStart", { sessionId: "norm-f2-failclosed" });
 		const bad = { toString() { throw new Error("boom"); } } as unknown as string;
 		const reply = await host.emit("toolResult", { toolName: "bash", texts: [bad] });
-		expect(reply?.text).toBe("");
+		expect(reply?.text).toBe("token-opt: tool result omitted (normalization failed)");
 	});
 	test("on: sanitized-but-unshrunk result spends session budget (F-5)", async () => {
 		useHome();
@@ -539,5 +565,30 @@ describe("normalizeOutput through the core", () => {
 		} finally {
 			delete process.env.TOKEN_OPT_SESSION_TOKEN_BUDGET;
 		}
+	});
+	test("on: dedupe slice after ZWJ drop re-checks a lone RI (F-4)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f4-zwj-ri" });
+		const path = `${"a".repeat(76)}\u{1f1e6}\u200d\u{1f1e7}${"b".repeat(20)}`;
+		await host.emit("toolResult", { toolName: "grep", input: { path }, texts: [coloured] });
+		const again = await host.emit("toolResult", { toolName: "grep", input: { path }, texts: [coloured] });
+		expect((again?.text ?? "").endsWith("a".repeat(76))).toBe(true);
+	});
+	test("on: pre-cap cut inside an OSC payload leaks no payload and keeps the tail line (F-1)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f1-precaps" });
+		const joined = `${"a".repeat(28_790)}\x1b]8;;${"Q".repeat(30_000)}\x07LEGIT\ntail-ok`;
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [joined] });
+		expect(reply?.text.includes("Q")).toBe(false);
+		expect(reply?.text).toContain("tail-ok");
+	});
+	test("on: pre-cap truncation of plain text books compress, not normalize (F-3)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f3-precaps" });
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: ["word ".repeat(15_000)] });
+		expect((reply?.text ?? "").length).toBeGreaterThan(0);
+		const points = host.savings().at(-1)?.points ?? [];
+		expect(points.some((p) => p.source === "normalize")).toBe(false);
+		expect(points.some((p) => p.source === "compress" && p.saved > 0)).toBe(true);
 	});
 });

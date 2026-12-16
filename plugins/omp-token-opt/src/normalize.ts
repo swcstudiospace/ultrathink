@@ -114,6 +114,7 @@ function codePointAt(text: string, index: number): { cp: number; len: number } |
 }
 
 const LETTER_RE = unicodeRegExp("\\p{L}");
+const DIGIT_RE = unicodeRegExp("\\p{Nd}");
 
 /** Strong RTL letters (Hebrew/Arabic/Syriac/Thaana/Nko/Samaritan/Mandaic/Adlam and presentation forms). */
 function isStrongRtl(cp: number): boolean {
@@ -141,14 +142,15 @@ function isStrongRtl(cp: number): boolean {
 function neutralizeMixedDirection(text: string): { text: string; runs: number } {
 	let runs = 0;
 	const lines = text.split("\n").map((line) => {
-		const toks: { s: string; dir: "ltr" | "rtl" | "mark" | "other" }[] = [];
+		const toks: { s: string; dir: "ltr" | "rtl" | "mark" | "digit" | "other" }[] = [];
 		for (let i = 0; i < line.length;) {
 			const d = codePointAt(line, i);
 			if (!d) break;
-			let dir: "ltr" | "rtl" | "mark" | "other" = "other";
+			let dir: "ltr" | "rtl" | "mark" | "digit" | "other" = "other";
 			if (isStrongRtl(d.cp)) dir = "rtl";
 			else if (hasProperty(LETTER_RE, d.cp)) dir = "ltr";
 			else if (d.cp === 0x200d || hasProperty(MARK_RE, d.cp) || hasProperty(SPACE_MARK_RE, d.cp)) dir = "mark";
+			else if ((d.cp >= 0x30 && d.cp <= 0x39) || (d.cp >= 0x660 && d.cp <= 0x669) || (d.cp >= 0x6f0 && d.cp <= 0x6f9) || hasProperty(DIGIT_RE, d.cp)) dir = "digit";
 			toks.push({ s: line.slice(i, i + d.len), dir });
 			i += d.len;
 		}
@@ -163,7 +165,8 @@ function neutralizeMixedDirection(text: string): { text: string; runs: number } 
 			}
 			let run = t.s;
 			idx += 1;
-			while (idx < toks.length && (toks[idx]?.dir === t.dir || toks[idx]?.dir === "mark")) {
+			// Digits continue a strong run (F-5): leaving them outside lets bidi reorder them against the RTL text.
+			while (idx < toks.length && (toks[idx]?.dir === t.dir || toks[idx]?.dir === "mark" || toks[idx]?.dir === "digit")) {
 				run += toks[idx]?.s;
 				idx += 1;
 			}
@@ -508,11 +511,52 @@ function charWidth(
  * A scanner abort returns the aborting ESC/C1 unconsumed only so the main loop re-scans it as its own sequence and
  * strips it there; that index is never copied to the output, so no live escape can survive via recombination.
  */
+/** End index (exclusive) of the escape/C1 sequence whose introducer is at `start`, per the scanners above. */
+export function escapeSequenceEndAt(text: string, start: number): number {
+	const code = text.charCodeAt(start);
+	if (code === ESC) {
+		if (start + 1 >= text.length) return start + 1;
+		const next = text.charCodeAt(start + 1);
+		if (next === 0x5b) return scanCsi(text, start + 2);
+		if (next === 0x5d || next === 0x50 || next === 0x58 || next === 0x5e || next === 0x5f)
+			return scanString(text, start + 2);
+		return scanOtherEsc(text, start + 1);
+	}
+	if (code === 0x9b) return scanCsi(text, start + 1);
+	return scanString(text, start + 1);
+}
+
+/** Drops a trailing escape/C1 sequence that is unterminated at end of `text`, so a sliced fragment cannot consume following legitimate text differently than the full text would (F-1). */
+export function trimUnterminatedEscape(text: string): string {
+	let i = 0;
+	while (i < text.length) {
+		const code = text.charCodeAt(i);
+		const isIntro =
+			code === ESC ||
+			code === 0x9b ||
+			code === 0x9d ||
+			code === 0x90 ||
+			code === 0x98 ||
+			code === 0x9e ||
+			code === 0x9f;
+		if (isIntro) {
+			const end = escapeSequenceEndAt(text, i);
+			if (end >= text.length) return text.slice(0, i);
+			i = Math.max(end, i + 1);
+			continue;
+		}
+		i += 1;
+	}
+	return text;
+}
+
 export function normalizeCheckedOutput(text: string): { text: string; sanitized: boolean } {
 	let out = "";
 	let i = 0;
 	let col = 0;
 	let sanitized = false;
+	// True only for the low half of a valid pair emitted on the previous step (F-6).
+	let expectLowSurrogate = false;
 	let prevCp = 0;
 	let prevSignificantCp = 0;
 	let afterZwj = false;
@@ -610,6 +654,26 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			sanitized = true;
 			i += 1;
 			continue;
+		}
+		// Lone surrogates are dropped (F-6): emitting them per code unit let a stripped code point between a
+		// high and a low surrogate recombine them into an astral character never present in the input.
+		if (code >= 0xdc00 && code <= 0xdfff) {
+			if (!expectLowSurrogate) {
+				sanitized = true;
+				i += 1;
+				continue;
+			}
+			expectLowSurrogate = false;
+		} else if (code >= 0xd800 && code <= 0xdbff) {
+			const decoded = codePointAt(text, i);
+			if (!decoded || decoded.len === 1) {
+				sanitized = true;
+				i += 1;
+				continue;
+			}
+			expectLowSurrogate = true;
+		} else {
+			expectLowSurrogate = false;
 		}
 		out += text[i];
 		if (code === LF) {

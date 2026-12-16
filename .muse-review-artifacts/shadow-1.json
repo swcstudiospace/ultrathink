@@ -1,19 +1,19 @@
 {
-  "briefHash": "dbc2110457dff7e9717c782c917a2eb3047f55746bdf063fee788ff673928a64",
+  "briefHash": "e2194a4469cd21ecaeb142a356e77be66dea630b2d03525e65dc80fed849affc",
   "verdict": {
-    "briefHash": "dbc2110457dff7e9717c782c917a2eb3047f55746bdf063fee788ff673928a64",
+    "briefHash": "e2194a4469cd21ecaeb142a356e77be66dea630b2d03525e65dc80fed849affc",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "e57c2dd18145fa0ef7e832287eb21c31fb3db9fe",
+    "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 5,
-      "openMinors": 2,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "e57c2dd18145fa0ef7e832287eb21c31fb3db9fe",
+        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts skim branch: shrink is applied only under `if (budget)` and the new skimSanitized early-return emits via rewrite() without the DEFAULT_CAP fallback used by the main, ",
-        "body": "plugins/omp-token-opt/src/core.ts skim branch: shrink is applied only under `if (budget)` and the new skimSanitized early-return emits via rewrite() without the DEFAULT_CAP fallback used by the main, rtk and read_span paths, so a sanitized-but-unsaved read result with no session budget bypasses the length cap entirely.",
+        "title": "plugins/omp-token-opt/src/compress.ts headTail tail regional-indicator handling: when the tail starts at a pair boundary before an odd-length RI run, tailStart += (lead - 1) * 2 skips the valid flag p",
+        "body": "plugins/omp-token-opt/src/compress.ts headTail tail regional-indicator handling: when the tail starts at a pair boundary before an odd-length RI run, tailStart += (lead - 1) * 2 skips the valid flag pairs and keeps only the final lone regional indicator. Example: an oversized text whose retained tail begins with three RIs (one flag pair plus a lone RI) loses the pair and emits the lone RI instead of preserving the pair.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "e57c2dd18145fa0ef7e832287eb21c31fb3db9fe",
+        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: stripping an ESC/C1/format sequence between the halves of a surrogate pair emits the lone halves consecutively, recombining them in the o",
-        "body": "plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: stripping an ESC/C1/format sequence between the halves of a surrogate pair emits the lone halves consecutively, recombining them in the output into an astral character (e.g. a tag/format code point split by a CSI sequence) that single-pass callers such as read_span in core.ts return without re-normalizing.",
+        "title": "plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: a stripped ESC/C1/format sequence between the two halves of a surrogate pair leaves the two lone halves emitted consecutively, recombinin",
+        "body": "plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: a stripped ESC/C1/format sequence between the two halves of a surrogate pair leaves the two lone halves emitted consecutively, recombining them into an astral code point that was never format/emoji checked. E.g. U+DB40 + ESC[31m + U+DC67 outputs U+E0067, a tag format character that isFormatCodePoint would strip if contiguous; single-pass callers such as core.ts read_span return the recombined character without re-normalizing.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "e57c2dd18145fa0ef7e832287eb21c31fb3db9fe",
+        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/compress.ts headTail tail regional-indicator handling: for an odd RI run at the tail boundary, `tailStart += (lead - 1) * 2` drops valid flag pairs and keeps only the final l",
-        "body": "plugins/omp-token-opt/src/compress.ts headTail tail regional-indicator handling: for an odd RI run at the tail boundary, `tailStart += (lead - 1) * 2` drops valid flag pairs and keeps only the final lone regional indicator (and does not re-check for a combining-mark orphan after skipping a split pair), losing pairs that the head-side logic preserves.",
+        "title": "plugins/omp-token-opt/src/core.ts read_span path: normalize inserts U+2066/U+2067...U+2069 isolates for mixed-direction runs, but the subsequent shrinkToolText/headTail cut in compress.ts has no isola",
+        "body": "plugins/omp-token-opt/src/core.ts read_span path: normalize inserts U+2066/U+2067...U+2069 isolates for mixed-direction runs, but the subsequent shrinkToolText/headTail cut in compress.ts has no isolate balancing and leadingOrphan drops a leading Cf isolate opener at the tail cut. read_span returns the shrunk text directly with no re-normalization (unlike the rewrite() paths), so a tail segment containing both the unwrapped RTL run and later LTR text is emitted mixed-direction and can be visually reordered by a bidi renderer.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "e57c2dd18145fa0ef7e832287eb21c31fb3db9fe",
+        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts (main/skim/rtk/read_span) normalizes the full joined/cached text before any cap: normalizeCheckedOutput in normalize.ts expands each TAB to up to 8 spaces and runs mu",
-        "body": "plugins/omp-token-opt/src/core.ts (main/skim/rtk/read_span) normalizes the full joined/cached text before any cap: normalizeCheckedOutput in normalize.ts expands each TAB to up to 8 spaces and runs multiple Unicode-property regex tests per code point (plus neutralizeMixedDirection rescans), so attacker-controlled multi-megabyte tool output is expanded and scanned in the host before shrinkToolText or the 200-line cap ever applies.",
+        "title": "plugins/omp-token-opt/src/core.ts preCapRaw tail handling: the tail cut only drops a lone low surrogate and leading extend/Cf code points, with no regional-indicator parity check unlike graphemeSafeSl",
+        "body": "plugins/omp-token-opt/src/core.ts preCapRaw tail handling: the tail cut only drops a lone low surrogate and leading extend/Cf code points, with no regional-indicator parity check unlike graphemeSafeSlice/headTail. For inputs over rawLimit, a tail starting on the second RI of a pair emits that lone RI after the omitted marker; the repeated tail.slice(...) per leading extend also makes a long leading mark run at the cut quadratic in the retained tail length.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "e57c2dd18145fa0ef7e832287eb21c31fb3db9fe",
+        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts toolResult catch fail-closed fallback: when normalizeOutput is on, an exception returns the full normalizeOutput(joined) text with no shrinkToolText cap and the fallb",
-        "body": "plugins/omp-token-opt/src/core.ts toolResult catch fail-closed fallback: when normalizeOutput is on, an exception returns the full normalizeOutput(joined) text with no shrinkToolText cap and the fallback itself performs no budget booking, so the error path can emit unbounded text that the normal paths would have capped.",
+        "title": "plugins/omp-token-opt/src/core.ts skim path with normalizeOutput on: normalizeCheckedBounded/preCapRaw truncates the raw read result to head+tail before skimSource runs, so a kept line in the omitted ",
+        "body": "plugins/omp-token-opt/src/core.ts skim path with normalizeOutput on: normalizeCheckedBounded/preCapRaw truncates the raw read result to head+tail before skimSource runs, so a kept line in the omitted middle of a file over rawLimit is lost even when skimSource on the full file would have produced a result fitting the cap.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,16 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "e57c2dd18145fa0ef7e832287eb21c31fb3db9fe",
+        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Fail-closed fallback is uncapped: the catch added for flag-on normalization returns normalizeOutput(joined) with no DEFAULT_CAP/budget shrink, no skim and no spendBudget booking. A throw anywhere in t",
-        "body": "Fail-closed fallback is uncapped: the catch added for flag-on normalization returns normalizeOutput(joined) with no DEFAULT_CAP/budget shrink, no skim and no spendBudget booking. A throw anywhere in the new normalize/skim/grapheme/ledger chain on attacker-shaped output therefore emits the full normalized (TAB-expanded up to 8x) text to the model, even though the same text on the success path would be capped and booked. Repeating the triggering result repeatedly incurs the unbounded emission with no budget accounting.\n\nChain: 1) Attacker-controlled tool output is large/TAB-heavy (or a read result retained by skim) so normalized text far exceeds DEFAULT_CAP and any session tier cap. 2) A downstream step in the same try (skimSource/graphemeSafeSlice/headTail slicing, estimateTokens, or ledger record/spendBudget via bookTelescoped on the grown emitted text) throws on that hostile-shaped input. 3) The catch, intended to fail closed vs raw ESC/C1, returns {text: normalizeOutput(joined)} verbatim-normalized but never calls shrinkToolText/capFor or spendBudget. 4) Host emits megabytes/expanded text into context, bypassing the cap and budget that bound every success path (main/rtk/read_span/skim-with-budget); no spend is booked, so the attacker can repeat it without exhausting the session budget. Neither the sanitizer alone nor the try/catch alone shows this: their composition trades raw-escape leakage for unbounded, unbooked emission.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: success paths all shrink via shrinkToolText(text)/shrinkToolText(normalized,rtkCap)/spanCap DEFAULT_CAP fallback and book via bookTelescoped/spendBudget, while the new catch fallback in core.ts calls only normalizeOutput((event.texts??[]).join('\\n')) on the joined text with no shrinkToolText and no spendBudget call\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Post-cap bidi re-normalization can emit up to ~3x the cap: shrinkToolText caps the normalized text, then rewrite() re-runs normalizeBounded on the shrunk text and neutralizeMixedDirection adds an isol",
+        "body": "Post-cap bidi re-normalization can emit up to ~3x the cap: shrinkToolText caps the normalized text, then rewrite() re-runs normalizeBounded on the shrunk text and neutralizeMixedDirection adds an isolate opener and closer around every directional run, with no re-shrink after that final rewrite.\n\nChain: 1) Attacker-controlled file/tool output alternates single Latin and Hebrew/Arabic letters (L R L R...) and exceeds DEFAULT_CAP/session cap. 2) First normalize wraps runs; shrinkToolText/headTail cuts emitted text to cap. 3) rewrite(out) re-normalizes the capped text: each 1-code-point run gains U+2066/U+2067 + U+2069 (+2 chars per char, up to ~3x cap). 4) Main/skim/rtk return rewrite() output directly via bookTelescoped with no post-rewrite length check, so every such result exceeds DEFAULT_CAP/tier cap and can be repeated to exhaust context/cost; spendBudget only books the overshoot after emission. Neither the cap nor the bidi wrapper alone shows this; their ordering (cap before final expansion) creates it.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: normalize.ts neutralizeMixedDirection inserts \\u2066/\\u2067...\\u2069 per strong run, while core.ts calls rewrite() (= normalizeBounded) after shrinkToolText in main/skim/rtk paths and returns bookTelescoped(..., emitted.text) with no subsequent shrinkToolText/cap check\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -131,16 +131,37 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "e57c2dd18145fa0ef7e832287eb21c31fb3db9fe",
+        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/compress.ts"
+          "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Bidi neutralization is defeated by cap slicing: normalizeCheckedOutput wraps mixed LTR/RTL runs in U+2066/U+2067 isolates closed by U+2069, but shrinkToolText/headTail and graphemeSafeSlice cut by cod",
-        "body": "Bidi neutralization is defeated by cap slicing: normalizeCheckedOutput wraps mixed LTR/RTL runs in U+2066/U+2067 isolates closed by U+2069, but shrinkToolText/headTail and graphemeSafeSlice cut by code points with no isolate-balance awareness (leadingOrphan explicitly drops a leading Cf, i.e. an isolate opener, at the tail cut). A mixed-direction line positioned so the cap falls inside an isolate wrapper emits unbalanced/unwrapped segments.\n\nChain: 1) Attacker file/test output contains a long line mixing Latin PASS/FAIL text with a strong RTL (Hebrew/Arabic) filename/word run, long enough to exceed DEFAULT_CAP. 2) normalizeCheckedOutput/neutralizeMixedDirection wraps each directional run in LRI/RLI...PDI isolates, which is the sole defense against inherent bidi reordering (bidi controls themselves are already stripped). 3) headTail cuts head/tail at cap*0.6/cap*0.4 handling only surrogates/ZWJ/RI/leading Cf-M orphans: a tail cut landing on the RTL run drops its leading U+2067 as a Cf orphan, and a head cut can end just after an opener with no PDI; the inserted newline+omitted marker starts a new bidi paragraph containing the now-unwrapped mixed tail. 4) Terminal/log renderer applies the bidi algorithm to the unwrapped tail segment, visually reordering Latin and RTL text (e.g. PASS/FAIL or filename/extension) exactly as if neutralization had never run, despite the flag-on sanitized rewrite and clean ESC/C1 scan. The neutralizer alone and the grapheme-safe slicer alone each look correct; their composition at the cap boundary reintroduces the spoof.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: normalize.ts neutralizeMixedDirection inserts \\u2066/\\u2067...\\u2069 per strong run and sets sanitized, while compress.ts headTail leadingOrphan is /\\p{M}|\\p{Cf}/u (isolates are Cf) and its head/tail cuts handle only surrogate/ZWJ/regional-indicator parity, with no isolate open/close balancing in either headTail or core.ts graphemeSafeSlice\" is not driver-verifiable and does not lift the ceiling",
+        "title": "read_span is single-pass: it normalizeBounds once, then applies the 200-line/spamCap shrink, unlike rewrite-gated paths which re-normalize after shrinking. headTail's leadingOrphan drops leading Cf co",
+        "body": "read_span is single-pass: it normalizeBounds once, then applies the 200-line/spamCap shrink, unlike rewrite-gated paths which re-normalize after shrinking. headTail's leadingOrphan drops leading Cf code points, so it deletes the U+2067 isolate opener that neutralizeMixedDirection relies on, leaving the tail RTL run unwrapped after the omitted marker.\n\nChain: 1) Attacker file read via skim/retained cache contains a line >spanCap mixing Latin PASS/FAIL text with a strong RTL filename/word positioned at the tail cut. 2) normalizeCheckedBounded wraps the RTL run in U+2067...U+2069 as the sole defense against inherent bidi reordering (bidi controls are stripped). 3) read_span shrinkToolText/headTail cuts tailStart inside the wrapper and its leadingOrphan (/\\p{M}|\\p{Cf}/) drops the leading U+2067; the inserted newline+omitted marker starts a new bidi paragraph with the bare mixed-direction tail. 4) read_span returns this without a second normalize/re-wrap (rewrite() paths are masked by their second pass), so the renderer visibly reorders Latin/RTL text (e.g. filename extension or PASS/FAIL) exactly as if neutralization never ran.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: compress.ts headTail leadingOrphan explicitly matches \\p{Cf} (isolates U+2066-U+2069 are Cf) with no isolate-balance handling, while core.ts read_span does normalizeBounded then shrinkToolText(cappedLines, spanCap) and returns directly, unlike main/skim/rtk which pass through rewrite() after shrinking\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/normalize.ts"
+        },
+        "title": "normalizeCheckedOutput emits lone surrogate halves separately when a stripped ESC/C1/format sequence sits between them; the halves become adjacent in output and recombine into the astral code point th",
+        "body": "normalizeCheckedOutput emits lone surrogate halves separately when a stripped ESC/C1/format sequence sits between them; the halves become adjacent in output and recombine into the astral code point the scanner never classified (e.g. tag/format U+E0067, supplementary variation selector or astral Cf). read_span returns after one pass, so the resurrected invisible character reaches the transcript/log renderer.\n\nChain: 1) Attacker file encodes a forbidden astral format/tag code point split as high-surrogate + ESC[0m (or OSC/C1/format sequence) + low-surrogate. 2) Scanner sees each half as a lone surrogate (format check only fires on an intact decoded pair), strips the intervening sequence, and emits both halves consecutively. 3) Output string now contains the intact astral tag/Cf character that single-pass sanitization was meant to strip. 4) core.ts read_span path (normalizeBounded once, then line/shrink cap, return) never re-normalizes, so the invisible tag/format/VS reaches terminal/log rendering where it can hide or spoof text (e.g. subdivision-flag tags); rewrite-gated main/skim/rtk paths mask this via their second normalize pass, read_span does not.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: normalize.ts emits text[i] per code unit with pair-decoding only when halves are adjacent in input, and core.ts read_span applies normalizeBounded a single time before slice/shrink with no rewrite() second pass present on that path\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -158,7 +179,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.72"
+        "detail": "score 2 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -168,7 +189,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -183,7 +204,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -287,17 +308,17 @@
         }
       ]
     },
-    "synthesisAt": 1797429542488,
-    "signature": "fdec01951fc7b14bcddeaf9bbf1a7a0a52e4f038b792c134c441c87261e40f3a"
+    "synthesisAt": 1797430001982,
+    "signature": "40c662bacb4188bf1f47b42bf7b74e6cb89f4f10133644aac9aa5be20078ad08"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 5,
-    "openMinors": 2,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -308,9 +329,9 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 6,
     "openMinors": 5,
-    "openNits": 0,
+    "openNits": 1,
     "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
@@ -334,29 +355,34 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/compress.ts|security|Bidi neutralization is defeated by cap slicing: normalizeCheckedOutput wraps mixed LTR/RTL runs in U+2066/U+2067 isolate",
-      "plugins/omp-token-opt/src/core.ts|security|Fail-closed fallback is uncapped: the catch added for flag-on normalization returns normalizeOutput(joined) with no DEFA",
-      "|correctness|plugins/omp-token-opt/src/compress.ts headTail tail regional-indicator handling: for an odd RI run at the tail boundary,",
-      "|correctness|plugins/omp-token-opt/src/core.ts (main/skim/rtk/read_span) normalizes the full joined/cached text before any cap: norma",
-      "|correctness|plugins/omp-token-opt/src/core.ts skim branch: shrink is applied only under `if (budget)` and the new skimSanitized earl",
-      "|correctness|plugins/omp-token-opt/src/core.ts toolResult catch fail-closed fallback: when normalizeOutput is on, an exception return",
-      "|correctness|plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: stripping an ESC/C1/format sequence between the halves of"
+      "plugins/omp-token-opt/src/core.ts|security|Post-cap bidi re-normalization can emit up to ~3x the cap: shrinkToolText caps the normalized text, then rewrite() re-ru",
+      "plugins/omp-token-opt/src/core.ts|security|read_span is single-pass: it normalizeBounds once, then applies the 200-line/spamCap shrink, unlike rewrite-gated paths ",
+      "plugins/omp-token-opt/src/normalize.ts|security|normalizeCheckedOutput emits lone surrogate halves separately when a stripped ESC/C1/format sequence sits between them; ",
+      "|correctness|plugins/omp-token-opt/src/compress.ts headTail tail regional-indicator handling: when the tail starts at a pair boundary",
+      "|correctness|plugins/omp-token-opt/src/core.ts preCapRaw tail handling: the tail cut only drops a lone low surrogate and leading exte",
+      "|correctness|plugins/omp-token-opt/src/core.ts read_span path: normalize inserts U+2066/U+2067...U+2069 isolates for mixed-direction ",
+      "|correctness|plugins/omp-token-opt/src/core.ts skim path with normalizeOutput on: normalizeCheckedBounded/preCapRaw truncates the raw",
+      "|correctness|plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: a stripped ESC/C1/format sequence between the two halves "
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/compress.ts|correctness|headTail adjusts RI parity after its ZWJ/orphan cleanup and never re-runs that cleanup: dropping the final RI of a ZWJ-j",
-      "plugins/omp-token-opt/src/core.ts|runtime|The fail-closed catch returns normalizeOutput((event.texts ?? []).join(\"\\n\")) with no shrinkToolText cap and no budget b",
-      "plugins/omp-token-opt/src/core.ts|security|All flag-on paths normalize the full joined/cached text before any cap is applied (main, skim, rtk, read_span): TABs exp",
-      "plugins/omp-token-opt/src/core.ts|security|Skim early-return bypasses DEFAULT_CAP when there is no session budget: shrinkToolText runs only inside `if (budget)`, t",
-      "plugins/omp-token-opt/src/core.ts|security|Skim early-return emits normalized, TAB-expanded attacker file content with no length cap when no session budget is conf",
-      "plugins/omp-token-opt/src/core.ts|security|The fail-closed catch fallback re-normalizes the full joined text and returns it with no shrinkToolText cap and no budge",
-      "plugins/omp-token-opt/src/normalize.ts|correctness|isEmojiCodePoint treats keycap bases (digits, '#', '*') as emoji-capable for ZWJ/FE0F preservation regardless of a follo",
-      "plugins/omp-token-opt/src/normalize.ts|security|Normalization of the full unbounded tool text runs before any cap, twice over, with per-code-point Unicode-property rege"
+      "plugins/omp-token-opt/src/compress.ts|correctness|compress.ts headTail tail RI logic: `while (tailStart + lead * 2 < text.length && isRI(text.codePointAt(tailStart + lead",
+      "plugins/omp-token-opt/src/core.ts|correctness|bookTelescoped: hasNormalize = normalizedTokens < baseline && emittedTokens < baseline. If normalization grows tokens (T",
+      "plugins/omp-token-opt/src/core.ts|correctness|catch fail-closed fallback: normalizeBounded(raw, cap) -> shrinkToolText(normalized, cap) -> if out.length>cap graphemeS",
+      "plugins/omp-token-opt/src/core.ts|correctness|graphemeSafeSlice: while loop drops last code point when nextCp isExtend, then loop repeats. If text is long run of comb",
+      "plugins/omp-token-opt/src/core.ts|correctness|normalizeCheckedBounded forces sanitized=true whenever preCapRaw truncated (bounded !== text), even if normalizeCheckedO",
+      "plugins/omp-token-opt/src/core.ts|correctness|preCapRaw slices head/tail of raw (unsanitized) text before normalizeCheckedOutput (core.ts: preCapRaw called from norma",
+      "plugins/omp-token-opt/src/core.ts|correctness|rewrite() calls normalizeBounded() on already-normalized text (out in main path, skimmed, pointer). normalizeBounded cal",
+      "plugins/omp-token-opt/src/core.ts|security|On the read_span path, bidi neutralization and cap slicing compose unsafely with no repair pass: normalizeBounded wraps ",
+      "plugins/omp-token-opt/src/core.ts|security|read_span is the only flag-on path that normalizes once and then emits without the rewrite() second normalization applie",
+      "plugins/omp-token-opt/src/normalize.test.ts|test-quality|normalize.test.ts 'on: a toolResult handler failure fails closed' passes object with toString throwing as texts[0]. text",
+      "plugins/omp-token-opt/src/normalize.ts|security|normalize.ts neutralizeMixedDirection: isStrongRtl requires LETTER_RE test, but tokens classified 'mark' include SPACE_M",
+      "plugins/omp-token-opt/src/normalize.ts|security|normalizeCheckedOutput surrogate recombination: when a format/supplementary-selector astral code point is stripped (code"
     ]
   },
   "perLens": [
@@ -383,7 +409,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -397,7 +423,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-e57c2dd18145",
+    "runId": "ci-swcstudiospace/ultrathink-530-9844bb36e12a",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
