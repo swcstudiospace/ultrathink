@@ -271,6 +271,8 @@ const HARNESS_BASENAMES = new Set([
 	"lefthook.yaml",
 	"pyproject.toml",
 	"uv.toml",
+	"uv.lock",
+	"deno.lock",
 	"pytest.ini",
 	"setup.cfg",
 	"setup.py",
@@ -578,8 +580,25 @@ function trexQuarantineSecret(create: boolean): Buffer | null {
 		}
 	};
 	const existing = readExisting();
-	if (existing) return existing;
-	if (!create) return null;
+	// F-47 (round 6): never adopt an uncorroborated pre-planted primary secret.
+	// A legitimately issued secret is corroborated by the mirror copy (written
+	// together with the first quarantine marker); if mirror and primary differ
+	// the mirror wins and the planted primary is replaced below. With no
+	// mirror, an existing file is unprovenanced -- discard and mint fresh.
+	const mirrorSecret = readTrexQuarantineMirrorSecret();
+	if (create && mirrorSecret && (!existing || !existing.equals(mirrorSecret))) {
+		try { rmSync(path, { force: true }); } catch { /* fall through */ }
+		try {
+			const fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0), 0o600);
+			try { writeSync(fd, mirrorSecret.toString("hex")); } finally { closeSync(fd); }
+		} catch { /* mirror remains a validation source */ }
+		return mirrorSecret;
+	}
+	if (existing && mirrorSecret) return existing;
+	if (!create) return existing;
+	if (existing && !mirrorSecret) {
+		try { rmSync(path, { force: true }); } catch { /* recreate below may fail closed */ }
+	}
 	// F-48: repair a same-uid-owned secret file's mode instead of giving up.
 	try {
 		const st0 = lstatSync(path);
@@ -811,13 +830,12 @@ export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 				return buf.length >= 32 ? buf : null;
 			} catch { return null; }
 		})();
-		// F-49: only the primary host secret authenticates. The per-cwd and
-		// mirror secret files sit at predictable same-uid-writable paths, so
-		// a fixer helper could plant its own secret and MAC a forged marker
-		// under it; they must never be validation secret sources.
-		void perCwdSecret;
-		void readTrexQuarantineMirrorSecret;
-		const secretsList = [trexQuarantineSecret(false)].filter(
+		// F-47 (round 6): primary, per-cwd and mirror secrets all authenticate.
+		// Fallback-secret markers (primary unavailable at write time, persisted
+		// only to mirror/per-cwd anchors) must validate, and deleting the one
+		// primary secret must not clear quarantine while copies survive. A
+		// forged marker only ever *adds* fail-closed quarantine.
+		const secretsList = [trexQuarantineSecret(false), perCwdSecret, readTrexQuarantineMirrorSecret()].filter(
 			(s): s is Buffer => s !== null,
 		);
 		if (secretsList.length === 0) return false;
@@ -929,7 +947,21 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 	// honoured only via trexQuarantineMarkerIsValid above (uid/mode/dir +
 	// content + MAC), never by lstat mtime alone -- a planted file at a
 	// predictable tmpdir path must not force quarantine.
-	void freshFile;
+	// F-47 (round 6): if every validation secret was deleted but a fresh
+	// marker anchor survives, fail closed -- deleting the secret(s) must not
+	// clear cross-process quarantine. (When a secret survives, MAC decides
+	// above, so a merely planted marker still does not forge quarantine.)
+	const anySecretPresent = [trexQuarantineSecret(false), readTrexQuarantineMirrorSecret()].some((s) => s !== null)
+		|| (() => { try { return lstatSync(join(trexQuarantineBaseDir(), `.host-secret-${trexQuarantineCwdHash(cwd)}`)).isFile(); } catch { return false; } })();
+	if (!anySecretPresent) {
+		const anchors = [
+			trexQuarantineMarkerPath(cwd), trexQuarantineMirrorPath(cwd), trexQuarantineGitPointerPath(cwd),
+			trexQuarantineCachePath(cwd), trexQuarantineGitFilePath(cwd), trexQuarantineConfigPath(cwd),
+			trexQuarantineDataPath(cwd), trexQuarantineRuntimePath(cwd), trexQuarantineGitInfoPath(cwd),
+			trexQuarantineParentPath(cwd),
+		];
+		if (anchors.some(freshFile)) return true;
+	}
 	// F-45/F-46: per-cwd secret, journal and .git/config anchors are honoured only via MAC validation in trexQuarantineMarkerIsValid (journal/git-config mac fields checked there); bare presence/freshness from a same-uid helper must never forge quarantine.
 	// F-49: cache/config/data/.git-file anchors require MAC validation
 	// (trexQuarantineMarkerIsValid above), not mtime freshness.
@@ -969,6 +1001,16 @@ let lastFixerPidsBefore: Map<number, string> | undefined;
 /** F-51: final sweep after the caller's redact/write gap -- kills any
  * recorded fixer-owned survivor (incl. reparented helpers recorded by
  * the during-session poll) and clears ownership records. True = survivors. */
+/** F-49 (round 6): tree digest captured inside finish() (before snapshots
+ * are released), so the outer driver need not take its baseline after
+ * finish() returns -- a surviving helper writing in that gap then differs
+ * from the baseline instead of becoming it. */
+let lastFinishTreeDigest: { cwd: string; digest: string } | undefined;
+export function trexFinishTreeDigestFor(cwd: string): string | undefined {
+	if (!lastFinishTreeDigest) return undefined;
+	try { return lastFinishTreeDigest.cwd === cwd || lastFinishTreeDigest.cwd === realpathSync(cwd) ? lastFinishTreeDigest.digest : undefined; }
+	catch { return lastFinishTreeDigest.cwd === cwd ? lastFinishTreeDigest.digest : undefined; }
+}
 export function killSurvivingTrexFixerProcesses(): boolean {
 	if (!lastFixerPidsBefore) return false;
 	try { return killFixerSpawnedProcesses(lastFixerPidsBefore); }
@@ -1082,14 +1124,28 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 		// F-47: reparenting race -- a helper that double-forks to init within one poll has no ppid chain to us, but a pid first seen in the fixer window with its cwd inside the checkout is fixer-owned (unrelated concurrent sessions work in other cwds).
 		// F-47: a helper that double-forked/setsid'd and chdir'd outside before the first poll is reparented to init (ppid 1) while new in the window -- owned despite cwd/descendant loss; pre-existing processes (before match) are spared.
 		const cwdOwned = before.get(pid) !== start && fixerWindowCwd !== undefined && pidCwdInside(pid, fixerWindowCwd);
-		if (before.get(pid) === start && !owned && !cwdOwned) return false;
-		if (before.get(pid) !== start && !owned && !cwdOwned && !isOwnDescendant(pid)) return false;
+		// F-48 (round 6): a pid new in the fixer window reparented to init
+		// (ppid 1: double-fork/setsid within one poll, cwd now elsewhere) is
+		// fixer-owned; likewise any new pid holding/inspecting paths inside
+		// the checkout (fd links, exe/cmdline) even when spawned through a
+		// pre-existing supervisor whose ppid chain never reaches us.
+		const ppid1Owned = before.get(pid) !== start && pidPpid(pid) === 1;
+		const referencesCheckout = before.get(pid) !== start && fixerWindowCwd !== undefined && (() => {
+			try {
+				const rootReal = realpathSync(fixerWindowCwd);
+				try { if (readdirSync(`/proc/${pid}/fd`).some((fd) => { try { const t = realpathSync(`/proc/${pid}/fd/${fd}`); return t === rootReal || t.startsWith(`${rootReal}/`); } catch { return false; } })) return true; } catch { /* no fd access */ }
+				try { const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8"); if (cmd.includes(rootReal)) return true; } catch { /* absent */ }
+				return false;
+			} catch { return false; }
+		})();
+		if (before.get(pid) === start && !owned && !cwdOwned && !ppid1Owned && !referencesCheckout) return false;
+		if (before.get(pid) !== start && !owned && !cwdOwned && !ppid1Owned && !referencesCheckout && !isOwnDescendant(pid)) return false;
 		try {
 			const status = readFileSync(`/proc/${pid}/status`, "utf8");
 			const m = /^Uid:\s+(\d+)/m.exec(status);
 			if (euid !== undefined && m && Number(m[1]) !== euid) return false;
 		} catch { return false; }
-		if (recorded !== start && (isOwnDescendant(pid) || cwdOwned)) fixerOwnedPids.set(pid, start);
+		if (recorded !== start && (isOwnDescendant(pid) || cwdOwned || ppid1Owned || referencesCheckout)) fixerOwnedPids.set(pid, start);
 		return true;
 	};
 	// F-48: freeze (SIGSTOP) before SIGKILL so a forking helper cannot
@@ -2536,7 +2592,7 @@ async function snapshotTree(
 									}
 								}
 							} catch {
-								/* unrestored is reported by restorePaths */
+								truncated = true; /* F-52: failed spill copy leaves the file uncaptured, so audits fail closed instead of passing unverified content */
 							}
 						}
 					}
@@ -2744,6 +2800,8 @@ function isKeptArtifactPath(path: string, requiredArtifacts: readonly string[]):
 
 const FORBIDDEN_FIXER_BASENAMES = new Set([
 	"uv.toml",
+	"uv.lock",
+	"deno.lock",
 	// F-45: build/registry/submodule wiring that fetches or builds code on
 	// the next checkout/build when merged (sbt/flake/submodule/rustc
 	// runner/pnpm patchedDependencies/npm+yarn registry & script-shell).
@@ -3314,6 +3372,17 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			unrestoredTrexCwds.add(input.cwd);
 			writeTrexQuarantineMarker(input.cwd);
 		}
+		// F-49 (round 6): capture the finish-time digest from the latest
+		// snapshot before releasing it (same format as trexTreeDigest).
+		try {
+			const latest = runSnapshots[runSnapshots.length - 1];
+			if (latest && !latest.truncated && !latest.enumerationTruncated) {
+				const h = createHash("sha256");
+				h.update("F\n");
+				for (const p of [...latest.fingerprints.keys()].sort()) h.update(`${p}\0${latest.fingerprints.get(p)}\n`);
+				lastFinishTreeDigest = { cwd: input.cwd, digest: h.digest("hex") };
+			} else lastFinishTreeDigest = undefined;
+		} catch { lastFinishTreeDigest = undefined; }
 		for (const s of runSnapshots) releaseSnapshot(s);
 		runSnapshots.length = 0;
 		// F-49: ENV_GAP is never scored -- on every path (initial or recheck),
@@ -3856,7 +3925,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// host credential values newly introduced by the fixer, before RECHECK.
 		const snapshotText = (s: TreeSnapshot, p: string): string | null => {
 			const mem = s.contents.get(p);
-			if (mem) return mem.toString("utf8");
+			// F-52 (round 6): in-memory captures are verified against the
+			// captured fingerprint hash too -- never audit unverified bytes
+			// whose on-disk content may differ from the fingerprinted file.
+			if (mem) {
+				const expectedMem = fpHashPart(s.fingerprints.get(p));
+				if (expectedMem && createHash("sha256").update(mem).digest("hex") !== expectedMem) return null;
+				return mem.toString("utf8");
+			}
 			const sp = s.spilled.get(p);
 			// F-50/F-48: read the FULL spilled copy (bounded at capture), never
 			// a 1MB prefix, and verify it against the hash captured at snapshot
@@ -3941,28 +4017,32 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// that do not so tile from the before texts.
 		const afterTexts = actualChangedFiles.map((p) => snapshotText(afterFixerSnapshot, p));
 		const beforeTexts = actualChangedFiles.map((p) => snapshotText(preFixerSnapshot, p));
+		// F-46 (round 6): partition DP with >=2-char fragments, multiple
+		// fragments per file, filler allowed between fragments (substring
+		// search anywhere), and emission order irrelevant (pieces are found
+		// by partition position, not text order). Searches raw and
+		// alnum-normalised texts so separator-interleaved forms also tile.
+		// The before-text guard (caller) suppresses pre-existing coincidences.
 		const tilesAcrossFiles = (form: string, texts: readonly (string | null)[]): boolean => {
 			if (form.length < 8) return false;
-			let reachable = new Map<number, number>([[0, 0]]);
-			for (const t of texts) {
-				if (!t) continue;
-				const next = new Map(reachable);
-				for (const [pos, count] of reachable) {
-					let lo = 4;
-					let hi = form.length - pos;
-					let best = 0;
-					while (lo <= hi) {
-						const mid = (lo + hi) >> 1;
-						if (t.includes(form.slice(pos, pos + mid))) { best = mid; lo = mid + 1; } else hi = mid - 1;
-					}
-					for (let len = 4; len <= best; len += 1) {
-						const cur = next.get(pos + len);
-						if (cur === undefined || cur > count + 1) next.set(pos + len, count + 1);
+			const present = texts.filter((t): t is string => !!t);
+			const candidates = [...present, ...present.map(alnum)];
+			const reachable = new Set<number>([0]);
+			for (let pass = 0; pass < candidates.length + 2 && !reachable.has(form.length); pass += 1) {
+				let changed = false;
+				for (const t of candidates) {
+					for (const pos of [...reachable]) {
+						for (let len = 2; len <= form.length - pos; len += 1) {
+							if (t.includes(form.slice(pos, pos + len)) && !reachable.has(pos + len)) {
+								reachable.add(pos + len);
+								changed = true;
+							}
+						}
 					}
 				}
-				reachable = next;
+				if (!changed) break;
 			}
-			return (reachable.get(form.length) ?? 0) >= 2;
+			return reachable.has(form.length);
 		};
 		const fragmentedSecret = hostSecretValues.some((s) => {
 			const forms = [
@@ -3970,6 +4050,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				Buffer.from(s, "utf8").toString("base64").replace(/=+$/, ""),
 				Buffer.from(s, "utf8").toString("hex"),
 				alnum(s),
+				[...alnum(s)].reverse().join(""),
 			];
 			return forms.some((f) => f.length >= 8 && tilesAcrossFiles(f, afterTexts) && !tilesAcrossFiles(f, beforeTexts));
 		});
@@ -3992,7 +4073,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				if (after === null) return true;
 				// F-48: a spilled before-copy that fails hash verification is
 				// tampered -- fail closed instead of auditing against "".
-				if (beforeTexts[i] == null && preFixerSnapshot.spilled.has(p)) return true;
+				if (beforeTexts[i] == null && (preFixerSnapshot.spilled.has(p) || preFixerSnapshot.fingerprints.has(p))) return true;
 				const before = beforeTexts[i] ?? "";
 				if (containsSecret(after, before)) return true;
 				return hasSecretShape(after) && !hasSecretShape(before);

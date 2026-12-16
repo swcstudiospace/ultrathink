@@ -95,6 +95,7 @@ import { evidenceComments, runRepro } from "./trex/reproduce.ts";
 import {
 	clearTrexQuarantineMarker,
 	trexQuarantineMarkerExists,
+	trexFinishTreeDigestFor,
 	killSurvivingTrexFixerProcesses,
 	trexQuarantineMarkerIsValid,
 	writeTrexQuarantineMarker,
@@ -1487,10 +1488,22 @@ export async function createCiSuitesSession(
 						quarantineCwdForUnrestored(cwd);
 						trexLoopQuarantined = true;
 						blockedThisRound = true;
-					} else if (graceOutcome === "settled") {
+					} else if (
+						graceOutcome === "settled" &&
+						graceArtefact !== undefined &&
+						(graceArtefact as { hasUnrestoredPaths?: unknown }).hasUnrestoredPaths === false &&
+						!artefactHasUnrestored(graceArtefact)
+					) {
 						// F-48: clean grace settlement -- undo the early timeout quarantine.
 						clearQuarantineCwd(cwd);
 						trexLoopQuarantined = false;
+					} else if (graceOutcome === "settled") {
+						// F-51 (round 6): rejected/no-artefact settlement after abort
+						// proves nothing about tree state (possibly mid-restore) --
+						// keep durable quarantine and block this round.
+						quarantineCwdForUnrestored(cwd);
+						trexLoopQuarantined = true;
+						blockedThisRound = true;
 					}
 					if (graceOutcome !== "settled") {
 						abandoned = true;
@@ -1529,7 +1542,15 @@ export async function createCiSuitesSession(
 					// file a surviving helper writes during the redact/write
 					// gap (even if then killed) changes the digest and blocks.
 					let treeDigestBeforeRedact: string | undefined;
-					try { treeDigestBeforeRedact = await trexTreeDigest(cwd); } catch { treeDigestBeforeRedact = undefined; }
+					// F-49 (round 6): prefer the digest captured inside finish()
+					// before it returned -- a helper writing between finish()
+					// and a post-loop digest must differ from baseline, not
+					// become it. Fallback: kill survivors first, then digest.
+					try { treeDigestBeforeRedact = trexFinishTreeDigestFor(cwd); } catch { treeDigestBeforeRedact = undefined; }
+					if (!treeDigestBeforeRedact) {
+						try { killSurvivingTrexFixerProcesses(); } catch { /* digest comparison still runs */ }
+						try { treeDigestBeforeRedact = await trexTreeDigest(cwd); } catch { treeDigestBeforeRedact = undefined; }
+					}
 					const redactedArtefact = await redactArtefact(loopArtefact, secrets);
 					// F-51: post-redact stability audit -- during the redact
 					// await a surviving fixer helper could re-apply a restored
@@ -1561,6 +1582,21 @@ export async function createCiSuitesSession(
 						writeTrexQuarantineMarker(cwd);
 					}
 					writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
+					// F-49 (round 6): writes during writeArtifact/verdict return
+					// are audited too -- final kill sweep + digest vs baseline.
+					{
+						let lateSurvivors = false;
+						try { lateSurvivors = killSurvivingTrexFixerProcesses(); } catch { lateSurvivors = true; }
+						let lateChanged = false;
+						if (treeDigestBeforeRedact !== undefined) {
+							try { lateChanged = (await trexTreeDigest(cwd)) !== treeDigestBeforeRedact; } catch { lateChanged = true; }
+						}
+						if (lateSurvivors || lateChanged) {
+							writeTrexQuarantineMarker(cwd);
+							trexLoopQuarantined = true;
+							blockedThisRound = true;
+						}
+					}
 					// F-47/F-48: publish only the redacted artefact's outcome
 					// (host-supplied free-form outcome text is PR/host-controlled).
 					const redactedOutcome =

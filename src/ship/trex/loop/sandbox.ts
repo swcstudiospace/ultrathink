@@ -104,6 +104,20 @@ export function isCredentialEnvValue(value: string, name?: string): boolean {
 	// F-50: short bare passwords/base64 credentials under innocuous names
 	// (e.g. APP_X) are credentials too -- >=8 chars, no whitespace, mixing
 	// letters with digits/symbols, and not path/version-like values.
+	// F-50 (round 6): fail closed on short (<8), purely alphabetic, or
+	// whitespace-containing values under innocuous names -- a credential
+	// need not contain a digit/symbol or be >=8 chars to be reconstructable
+	// from labelled fragments in published output. Only recognisably benign
+	// config shapes survive (paths, versions, numbers, booleans/levels).
+	const benignShort = new Set(["true", "false", "yes", "no", "on", "off", "debug", "info", "warn", "warning", "error", "trace", "test", "testing", "dev", "development", "prod", "production", "staging", "local", "linux", "darwin", "windows", "x64", "arm64"]);
+	const shortOrAlphaOrSpaced =
+		trimmed.length > 0 &&
+		!benignShort.has(trimmed.toLowerCase()) &&
+		!trimmed.startsWith("/") &&
+		!/^\d+(?:\.\d+)*$/.test(trimmed) &&
+		(trimmed.length < 8 ||
+			/^[A-Za-z]+$/.test(trimmed) ||
+			(/\s/.test(trimmed) && trimmed.length >= 4));
 	const shortCredential =
 		trimmed.length >= 8 &&
 		trimmed.length < 24 &&
@@ -122,6 +136,7 @@ export function isCredentialEnvValue(value: string, name?: string): boolean {
 		/[0-9]/.test(trimmed);
 	return (
 		blob ||
+		shortOrAlphaOrSpaced ||
 		shortCredential ||
 		/[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s/@:]+:[^\s/@]+@/.test(value) ||
 		/(^|[\s,;])[^\s/:@,;]+:[^\s/@,;]+@/.test(value) ||
