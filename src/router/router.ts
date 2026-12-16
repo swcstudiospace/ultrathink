@@ -106,6 +106,23 @@ export function routeTurn(
 	if (input.reason === "direct") {
 		const previous = input.previousDecision;
 		const tier = previous?.tier ?? "medium";
+		if (tier === "high" && input.budgetExceeded) {
+			return build(
+				"medium",
+				"direct-rule",
+				"Direct request (e.g. compaction summary): pinned to the previous tier, but budget exceeded: a direct Wonder turn still downgrades to Default.",
+				noSignals,
+				{ isBudgetForced: true },
+			);
+		}
+		if (tier === "high" && !previous?.escalationId) {
+			return build(
+				"medium",
+				"direct-rule",
+				"Direct request (e.g. compaction summary): the previous Wonder decision carries no escalation trace, so it cannot land on Wonder untraceable; downgraded to Default.",
+				noSignals,
+			);
+		}
 		const inherited =
 			tier === "high" && previous?.escalationId
 				? { escalationId: previous.escalationId, inheritedFromId: previous.id }
@@ -394,6 +411,10 @@ export async function routeTurnWithClassifier(
 	config: RouterConfig,
 	meta: RouteMeta = {},
 ): Promise<RoutingDecision> {
+	const pinBreaksStickiness =
+		input.pinnedTier !== undefined &&
+		input.previousDecision !== undefined &&
+		input.pinnedTier !== input.previousDecision.tier;
 	const skipsClassifier =
 		input.requestClass === "subagent" ||
 		input.requestClass === "background" ||
@@ -402,7 +423,8 @@ export async function routeTurnWithClassifier(
 		((input.trailingToolResult === true ||
 			input.reason === "continuation" ||
 			input.reason === "retry") &&
-			input.previousDecision !== undefined);
+			input.previousDecision !== undefined &&
+			!pinBreaksStickiness);
 	const classifier: ClassifierOutcome = skipsClassifier
 		? { status: "unavailable" }
 		: await chain.classify({

@@ -148,6 +148,29 @@ describe("spawns, direct requests, pins, rules, failure", () => {
 		expect(d.decidingClassifier).toBe("direct-rule");
 	});
 
+	test("a direct request after Wonder inherits its trace, but budget exceeded downgrades it", () => {
+		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "wonder");
+		const inherited = turn({ prompt: "summary", reason: "direct", previousDecision: wonder }, "d1");
+		expect(inherited.tier).toBe("high");
+		expect(inherited.escalationId).toBe(wonder.escalationId);
+		const forced = turn(
+			{ prompt: "summary", reason: "direct", previousDecision: wonder, budgetExceeded: true },
+			"d2",
+		);
+		expect(forced.tier).toBe("medium");
+		expect(forced.decidingClassifier).toBe("direct-rule");
+		expect(forced.isBudgetForced).toBe(true);
+		expect(forced.escalationId).toBeUndefined();
+	});
+
+	test("a direct request after an untraced Wonder decision downgrades to Default", () => {
+		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "wonder2");
+		const rogue = { ...wonder, escalation: undefined, escalationId: undefined };
+		const d = turn({ prompt: "summary", reason: "direct", previousDecision: rogue }, "d3");
+		expect(d.tier).toBe("medium");
+		expect(d.escalationId).toBeUndefined();
+	});
+
 	test("total classifier failure degrades to Default, whatever the prompt", () => {
 		const easy = turn({ prompt: "What is TEI?", classifier: { status: "failed" } }, "f1");
 		const hard = turn(
@@ -206,6 +229,29 @@ describe("routeTurnWithClassifier", () => {
 		);
 		expect(spawn.tier).toBe("low");
 		expect(calls).toBe(1);
+	});
+
+	test("a continuation whose high pin breaks stickiness consults the classifier and can earn Wonder", async () => {
+		let calls = 0;
+		const provider: TierClassifier = {
+			name: "stub",
+			async classify() {
+				calls += 1;
+				return { status: "ok" as const, tier: "high" as const, confidenceScore: 0.2 };
+			},
+		};
+		const chain = new ClassifierChain([provider]);
+		const previous = turn({ prompt: "What is TEI?" }, "prev-low");
+		const d = await routeTurnWithClassifier(
+			{ prompt: "log", trailingToolResult: true, previousDecision: previous, pinnedTier: "high" },
+			chain,
+			cfg,
+			{ id: "pin-high" },
+		);
+		expect(calls).toBe(1);
+		expect(d.tier).toBe("high");
+		expect(d.decidingClassifier).toBe("pin");
+		expect(d.escalation?.confidenceScore).toBe(0.2);
 	});
 
 	test("an empty chain leaves heuristics as the live path", async () => {

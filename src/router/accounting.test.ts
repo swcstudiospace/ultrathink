@@ -83,6 +83,33 @@ describe("guardrail", () => {
 		expect(markdown).toContain("esc-w1");
 	});
 
+	test("an escalation with a non-adverse or non-finite confidence score is a violation", () => {
+		for (const [id, score] of [
+			["bad-high", 0.99],
+			["bad-nan", Number.NaN],
+		] as const) {
+			const accounting = new RouterAccounting();
+			const base = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, cfg, { id });
+			accounting.record({
+				...base,
+				escalation: base.escalation ? { ...base.escalation, confidenceScore: score } : base.escalation,
+			});
+			const report = accounting.guardrail();
+			expect(report.violations.length).toBeGreaterThan(0);
+			expect(report.violations[0]).toContain(id);
+		}
+	});
+
+	test("the adverse threshold is configurable on the accounting", () => {
+		const accounting = new RouterAccounting({ adverseConfidenceAt: 0.95 });
+		const base = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, cfg, { id: "ok95" });
+		accounting.record({
+			...base,
+			escalation: base.escalation ? { ...base.escalation, confidenceScore: 0.9 } : base.escalation,
+		});
+		expect(accounting.guardrail().violations).toEqual([]);
+	});
+
 	test("a Wonder turn with no escalation record is a violation", () => {
 		const accounting = new RouterAccounting();
 		const rogue = {

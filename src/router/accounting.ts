@@ -10,7 +10,18 @@
  * high AND an adverse confidence score. A Wonder turn that cannot be traced
  * is a guardrail violation, whatever tier the run reported for it.
  */
-import type { RouteUsage, RouterTier, RoutingDecision } from "./types.ts";
+import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
+import type {
+	RouteUsage,
+	RouterConfig,
+	RouterTier,
+	RoutingDecision,
+} from "./types.ts";
+
+export interface RouterAccountingOptions {
+	/** Adverse line: an escalation score must be finite and at or below this to trace a Wonder turn. */
+	adverseConfidenceAt?: number;
+}
 
 export interface BucketTotals {
 	turns: number;
@@ -55,6 +66,18 @@ export interface GuardrailReport {
 export class RouterAccounting {
 	readonly #decisions: RoutingDecision[] = [];
 	readonly #usage = new Map<string, RouteUsage>();
+	readonly adverseConfidenceAt: number;
+
+	constructor(
+		options?: RouterAccountingOptions | Pick<RouterConfig, "adverseConfidenceAt"> | number,
+	) {
+		const threshold =
+			typeof options === "number" ? options : options?.adverseConfidenceAt;
+		this.adverseConfidenceAt =
+			typeof threshold === "number" && Number.isFinite(threshold)
+				? threshold
+				: DEFAULT_ROUTER_CONFIG.adverseConfidenceAt;
+	}
 
 	/** Records one routed turn. Recording the same decision id twice replaces its usage but never double-counts the turn. */
 	record(decision: RoutingDecision, usage?: RouteUsage): void {
@@ -124,10 +147,12 @@ export class RouterAccounting {
 				}
 				if (
 					decision.escalation.classifierTier !== "high" ||
-					typeof decision.escalation.confidenceScore !== "number"
+					typeof decision.escalation.confidenceScore !== "number" ||
+					!Number.isFinite(decision.escalation.confidenceScore) ||
+					decision.escalation.confidenceScore > this.adverseConfidenceAt
 				) {
 					violations.push(
-						`decision ${decision.id}: escalation record lacks classifier tier high or a confidence score`,
+						`decision ${decision.id}: escalation record lacks classifier tier high or a finite adverse confidence score at or below ${this.adverseConfidenceAt}`,
 					);
 				}
 			}

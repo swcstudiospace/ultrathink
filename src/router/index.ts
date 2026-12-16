@@ -14,6 +14,7 @@ export {
 	type AccountingTotals,
 	type BucketTotals,
 	type GuardrailReport,
+	type RouterAccountingOptions,
 	type WonderTrace,
 } from "./accounting.ts";
 export {

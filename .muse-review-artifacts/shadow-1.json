@@ -1,19 +1,19 @@
 {
-  "briefHash": "a5f7f780eaa896c039c1c45ec4cace95defd7ef724ac4e0c5621c345c0725d8d",
+  "briefHash": "13e2c2fd84de195e960bce9bb691f935c1ab572f1447d4768a2e8c70b823608c",
   "verdict": {
-    "briefHash": "a5f7f780eaa896c039c1c45ec4cace95defd7ef724ac4e0c5621c345c0725d8d",
+    "briefHash": "13e2c2fd84de195e960bce9bb691f935c1ab572f1447d4768a2e8c70b823608c",
     "repo": "swcstudiospace/ultrathink",
     "pr": 536,
-    "headSha": "b4f15edae6d39dec73081ef02410d79da5297459",
+    "headSha": "00fa5ca7f6dcf8c37164e48369a30919a01b5fa4",
     "round": 1,
     "score": {
-      "score": 1,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
-      "openMinors": 2,
+      "openMajors": 4,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "b4f15edae6d39dec73081ef02410d79da5297459",
+        "headSha": "00fa5ca7f6dcf8c37164e48369a30919a01b5fa4",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/router.ts direct-rule branch returns previousDecision.tier (including high/Wonder) with no escalationId and ignores budgetExceeded, unlike the sticky branch; a direct request after a Wonder",
-        "body": "src/router/router.ts direct-rule branch returns previousDecision.tier (including high/Wonder) with no escalationId and ignores budgetExceeded, unlike the sticky branch; a direct request after a Wonder turn creates an untraceable Wonder turn and bypasses the budget downgrade.",
+        "title": "src/router/router.ts routeTurn direct branch (reason 'direct') returns previousDecision.tier including high without checking input.budgetExceeded, unlike the sticky, pin, rule, and classifier paths; a",
+        "body": "src/router/router.ts routeTurn direct branch (reason 'direct') returns previousDecision.tier including high without checking input.budgetExceeded, unlike the sticky, pin, rule, and classifier paths; a direct/compaction turn after a Wonder turn therefore stays on Wonder despite budget exceeded, contradicting the stated budget-beats-escalation rule. It also inherits escalationId only when previousDecision.escalationId is set, so a high previousDecision without one is returned as untraceable high.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "b4f15edae6d39dec73081ef02410d79da5297459",
+        "headSha": "00fa5ca7f6dcf8c37164e48369a30919a01b5fa4",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/router.ts pin branch (pinnedTier: \"high\") and matched-rule branch (rule tier: \"high\") return tier high with no escalation record or escalationId, bypassing the two-signal Wonder gate and co",
-        "body": "src/router/router.ts pin branch (pinnedTier: \"high\") and matched-rule branch (rule tier: \"high\") return tier high with no escalation record or escalationId, bypassing the two-signal Wonder gate and contradicting accounting.ts's invariant that every Wonder turn must trace to an escalation record; such decisions are necessarily reported as guardrail violations.",
+        "title": "src/router/accounting.ts RouterAccounting.guardrail() validates an escalation only by classifierTier === 'high' and typeof confidenceScore === 'number'; it never checks that the score is finite, in ra",
+        "body": "src/router/accounting.ts RouterAccounting.guardrail() validates an escalation only by classifierTier === 'high' and typeof confidenceScore === 'number'; it never checks that the score is finite, in range, or adverse (at or below adverseConfidenceAt, which accounting never receives). An escalation carrying confidenceScore 0.99, NaN, or Infinity produces no violation, while buildGuardrailReport claims every trace shows an adverse confidence score.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "b4f15edae6d39dec73081ef02410d79da5297459",
+        "headSha": "00fa5ca7f6dcf8c37164e48369a30919a01b5fa4",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/accounting.ts guardrail() only checks an escalation's confidenceScore is a number, not that it is adverse (<= adverseConfidenceAt); a high-tier decision carrying an escalation with confiden",
-        "body": "src/router/accounting.ts guardrail() only checks an escalation's confidenceScore is a number, not that it is adverse (<= adverseConfidenceAt); a high-tier decision carrying an escalation with confidenceScore 0.99 produces no violation, while buildGuardrailReport asserts every trace has an adverse score.",
+        "title": "src/router/router.ts routeTurnWithClassifier skips the classifier chain for any continuation with a previousDecision, ignoring pinBreaksStickiness: when pinnedTier changes to high on a tool-result con",
+        "body": "src/router/router.ts routeTurnWithClassifier skips the classifier chain for any continuation with a previousDecision, ignoring pinBreaksStickiness: when pinnedTier changes to high on a tool-result continuation, routeTurn breaks stickiness and gates the high pin on classifier plus adverse confidence, but the wrapper has already substituted {status:'unavailable'}, so gatedHigh always returns medium via two-signal-gate and the high pin can never earn Wonder through this entry point.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,16 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "b4f15edae6d39dec73081ef02410d79da5297459",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/router/router.ts"
-        },
-        "title": "Direct requests and sticky tool-result continuations can keep turns on Wonder without a fresh two-signal check, and the direct path ignores budgetExceeded entirely (sticky path only downgrades on that",
-        "body": "Direct requests and sticky tool-result continuations can keep turns on Wonder without a fresh two-signal check, and the direct path ignores budgetExceeded entirely (sticky path only downgrades on that flag). Either path reuses a prior high tier indefinitely, so a single Wonder decision can be extended into unbounded expensive turns, while the accounting guardrail treats sticky Wonder turns as traced and reports the headline share on new escalations only.\n\nChain: 1. Attacker/user obtains one legitimate two-signal Wonder (high) decision, or a previousDecision with tier high is restored. 2. Attacker-controlled tool output keeps subsequent turns as trailingToolResult continuations (or triggers reason=direct/compaction requests); routeTurn reuses previous tier/model verbatim, and the direct branch does not check budgetExceeded before returning high. 3. Classifier/heuristics are skipped, confidence is never re-sanitised, and no new escalation is required. 4. Every continuation repeats on Wonder at full cost; accounting.guardrail() traces sticky turns to the original escalation, reports no violation, and its headline newEscalationShare stays low regardless of total Wonder turns, hiding cost exhaustion from the guardrail.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/accounting.ts guardrail() counts sticky Wonder turns as traced with no length cap and computes newEscalationShare from new escalations only\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "00fa5ca7f6dcf8c37164e48369a30919a01b5fa4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/router/classifier.ts createJevTierClassifier derives both Wonder signals from one JevDecide result (answers.tier.choice and answers.defaultCompletesWell.probability) over the same prompt and recen",
+        "body": "src/router/classifier.ts createJevTierClassifier derives both Wonder signals from one JevDecide result (answers.tier.choice and answers.defaultCompletesWell.probability) over the same prompt and recentConversation, truncated to 16000 and 8000 characters. When Jev is enabled, a single injected prompt/tool result steering that one response can satisfy both classifier-high and adverse-confidence in router.ts, so the two-signal gate is not independent corroboration.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -97,16 +93,58 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "b4f15edae6d39dec73081ef02410d79da5297459",
+        "headSha": "00fa5ca7f6dcf8c37164e48369a30919a01b5fa4",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/router/router.ts"
+        },
+        "title": "One forged Wonder escalation can be extended into unbounded Wonder spend that stays invisible to the guardrail: Jev manufacture of the two signals, sticky/direct reuse of the prior high tier, direct-b",
+        "body": "One forged Wonder escalation can be extended into unbounded Wonder spend that stays invisible to the guardrail: Jev manufacture of the two signals, sticky/direct reuse of the prior high tier, direct-branch ignoring of budgetExceeded, and accounting that traces every reuse to the original escalation while headlining only newEscalationShare.\n\nChain: 1. Attacker-controlled text in a prompt, file or tool result included in prompt/recentConversation reaches createJevTierClassifier.classify, which sends prompt.slice(0,16000) and recentConversation.slice(0,8000) to one Jev decide() call, so the same compromised source produces both answers.tier.choice=high and answers.defaultCompletesWell.probability<=0.25. 2. routeTurn's two-signal gate creates esc-<id> and lands on Muse Wonder for that turn. 3. Attacker-controlled tool output keeps later turns as trailingToolResult/reason=continuation: routeTurnWithClassifier skips the classifier and the sticky branch spreads previousDecision verbatim (tier high, escalationId retained), indefinitely, with no fresh two-signal check and no length cap. 4. When the host sets budgetExceeded, the attacker instead drives reason=direct turns (e.g. triggered compaction/direct requests): the direct branch returns previousDecision.tier=high with the inherited escalationId and never checks budgetExceeded, unlike the sticky branch, so even the budget-exceeded downgrade is bypassed. 5. RouterAccounting.guardrail() traces every sticky/direct Wonder turn via=sticky to the single original escalation, reports zero violations, and newEscalationShare (=1/turns) falls as abuse grows, so the headline guardrail metric stays clean while total Wonder cost is unbounded.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/classifier.ts obtains tier and confidence from one JevDecide result over the same input (independent of the prompt-injection premise); src/router/router.ts sticky branch reuses previousDecision verbatim and direct branch returns previous tier without a budgetExceeded check; src/router/accounting.ts guardrail() counts sticky turns as traced and computes newEscalationShare from new escalations only\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 536,
+        "headSha": "00fa5ca7f6dcf8c37164e48369a30919a01b5fa4",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/router/router.ts"
+        },
+        "title": "A high previousDecision restored without an escalation record is laundered into repeated, already-executed Wonder tool turns: the direct branch propagates the untraceable high tier, the sticky branch ",
+        "body": "A high previousDecision restored without an escalation record is laundered into repeated, already-executed Wonder tool turns: the direct branch propagates the untraceable high tier, the sticky branch then propagates it indefinitely, and the guardrail is only a post-hoc report that never blocks execution.\n\nChain: 1. Session state is restored across branch/compaction (the corpus C22/C23 scenarios thread a previousDecision into routeTurn; C27 shows a direct/compaction turn consumes previousDecision) with tier=high but no escalationId, or the first direct turn after such a restore creates it. 2. The reason=direct branch returns previousDecision.tier=high; its inherited object is empty when previous.escalationId is absent, so the turn lands on Wonder untraceable, with budgetExceeded also unchecked on this branch. 3. That untraceable high decision becomes previousDecision for trailing-tool-result turns, and the sticky branch spreads it verbatim (signals null, classifier and heuristics skipped), so every attacker-controlled continuation executes on Wonder with no two-signal gate ever being re-run. 4. Tools already ran on the most capable model during those turns; RouterAccounting.guardrail() can only list violations afterwards, and routeTurn itself contains no fail-closed check that a high previousDecision carries a traceable escalationId, so detection never prevents the impact.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/router.ts direct branch inherits escalationId only when previous.escalationId exists and otherwise still returns tier high; src/router/router.ts sticky branch spreads previousDecision without validating escalationId; src/router/accounting.ts guardrail() is reporting-only and is the sole place the untraceable Wonder is flagged\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 536,
+        "headSha": "00fa5ca7f6dcf8c37164e48369a30919a01b5fa4",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/router/classifier.ts"
         },
-        "title": "The two-signal Wonder gate is not independent corroboration when Jev is enabled: classifier tier and the adverse confidence score are both answers from the same decide() call over the same attacker-in",
-        "body": "The two-signal Wonder gate is not independent corroboration when Jev is enabled: classifier tier and the adverse confidence score are both answers from the same decide() call over the same attacker-influenced prompt/recentConversation. A prompt/tool-output injection can therefore manufacture both signals at once and force Wonder escalation, defeating the gate's stated purpose, while also sending up to 16k prompt + 8k conversation to the external Decisions path.\n\nChain: 1. Host enables jevEnabled (classifier.jevEnabled) so routeTurnWithClassifier consults the chain for ordinary turns. 2. Attacker embeds instruction-like text in the user prompt, a repo/file/tool result included in recentText/recentConversation. 3. createJevTierClassifier.classify sends that text as state.prompt/recentConversation to Jev; the injected text steers both the tier choice to high and defaultCompletesWell probability to <=0.25 in the single response. 4. router.ts sees classifier high + adverse sanitised score and creates an escalation to Muse Wonder, even though only one compromised source produced both signals. 5. The more capable Wonder model then executes the attacker-influenced turn (with tool access in the host binding), amplifying prompt-injection impact and cost.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/router.ts two-signal gate treats tier and confidence as independent signals, but src/router/classifier.ts obtains both from one JevDecide result (answers.tier.choice and answers.defaultCompletesWell.probability) over the same input\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Prompt/tool-output injection is amplified into external egress plus privileged execution: the injected text is sent to the external Jev Decisions path, the same text manufactures both Wonder signals i",
+        "body": "Prompt/tool-output injection is amplified into external egress plus privileged execution: the injected text is sent to the external Jev Decisions path, the same text manufactures both Wonder signals in one decide() call, and the resulting Wonder turn (kept alive by stickiness) executes attacker instructions with host tool access.\n\nChain: 1. Host enables jevEnabled, so routeTurnWithClassifier sends the turn prompt and recentConversation (up to 16k and 8k chars of repo/tool-output text, which may contain secrets from tool results) to the external Jev/OpenRouter Decisions path. 2. Instruction-like text in that tool output steers both questions in the single decide() response: tier.choice=high and defaultCompletesWell.probability<=adverseConfidenceAt, so the two-signal gate's supposed independence collapses to one compromised source. 3. routeTurn creates an escalation to Muse Wonder, the model the host binding applies for tier high with tool access, which then executes the attacker-influenced turn. 4. Trailing tool results from that execution keep subsequent turns sticky on Wonder without reclassification, letting the injected instruction chain continue across many tool steps. 5. guardrail() treats all of it as one legitimately traced escalation with no violations, so the egress, the forced escalation and the multi-step Wonder execution all present as compliant in the report.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/classifier.ts slices prompt/recentConversation into the external decide() state and derives both classifier tier and confidenceScore from that one result; src/router/router.ts sticky branch keeps the Wonder tier across tool-result continuations without re-running the classifier; src/router/accounting.ts traces sticky Wonder turns to the original escalation with no violation\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -119,12 +157,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "4 parts across 17 files"
+        "detail": "5 parts across 18 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.78"
+        "detail": "score 2 confidence 0.68"
       },
       {
         "stage": "claude",
@@ -134,7 +172,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -144,12 +182,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (17 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -253,17 +291,17 @@
         }
       ]
     },
-    "synthesisAt": 1797453872162,
-    "signature": "401a353a95d5c060254322ea039ac7584a8a6a511d3ae8dddc2109ab45c57af1"
+    "synthesisAt": 1797454149624,
+    "signature": "8a664ca08ec7574b28bbff8f67c264921f5050b8ced814d4feb993ac2618b4df"
   },
   "panelScore": {
-    "score": 1,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 2,
+    "openMajors": 4,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -271,13 +309,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 4,
+    "openMajors": 2,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -295,28 +333,31 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (17 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/router/classifier.ts|security|The two-signal Wonder gate is not independent corroboration when Jev is enabled: classifier tier and the adverse confide",
-      "src/router/router.ts|security|Direct requests and sticky tool-result continuations can keep turns on Wonder without a fresh two-signal check, and the ",
-      "|correctness|src/router/accounting.ts guardrail() only checks an escalation's confidenceScore is a number, not that it is adverse (<=",
-      "|correctness|src/router/router.ts direct-rule branch returns previousDecision.tier (including high/Wonder) with no escalationId and i",
-      "|correctness|src/router/router.ts pin branch (pinnedTier: \"high\") and matched-rule branch (rule tier: \"high\") return tier high with n"
+      "src/router/classifier.ts|security|Prompt/tool-output injection is amplified into external egress plus privileged execution: the injected text is sent to t",
+      "src/router/router.ts|security|A high previousDecision restored without an escalation record is laundered into repeated, already-executed Wonder tool t",
+      "src/router/router.ts|security|One forged Wonder escalation can be extended into unbounded Wonder spend that stays invisible to the guardrail: Jev manu",
+      "|correctness|src/router/accounting.ts RouterAccounting.guardrail() validates an escalation only by classifierTier === 'high' and type",
+      "|correctness|src/router/classifier.ts createJevTierClassifier derives both Wonder signals from one JevDecide result (answers.tier.cho",
+      "|correctness|src/router/router.ts routeTurn direct branch (reason 'direct') returns previousDecision.tier including high without chec",
+      "|correctness|src/router/router.ts routeTurnWithClassifier skips the classifier chain for any continuation with a previousDecision, ig"
     ],
     "incumbentOnly": [
-      "src/router/router.ts|correctness|Direct-request path builds a new decision from previousDecision.tier via build() without carrying over previousDecision.",
-      "src/router/router.ts|correctness|Matched-rule path can return tier high via build(heuristic.tier, \"rule\", ...) with no escalation/escalationId, before th",
-      "src/router/router.ts|correctness|Pin path can return tier high via build(input.pinnedTier, \"pin\", ...) with no escalation/escalationId, and routeTurnWith",
-      "src/router/router.ts|security|The two-signal Wonder gate is not independent, and its cost guardrail can be defeated by stickiness. Both Wonder signals"
+      "src/router/accounting.ts|correctness|guardrail() only requires escalation.confidenceScore to be typeof number (NaN qualifies), not a finite adverse score at ",
+      "src/router/accounting.ts|security|Restored previousDecision trust plus the accounting guardrail's weak confidence check launder a non-qualifying Wonder de",
+      "src/router/router.ts|correctness|Direct-rule branch returns previousDecision.tier (including high/Wonder) without checking budgetExceeded, unlike the sti",
+      "src/router/router.ts|correctness|routeTurnWithClassifier skips the classifier for every continuation with a previousDecision, including when a changed pi",
+      "src/router/router.ts|security|Jev two-signal Wonder gate, sticky/direct Wonder reuse, and accounting share calculation compose into unbounded, guardra"
     ]
   },
   "perLens": [
@@ -329,7 +370,7 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -343,7 +384,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -357,7 +398,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-536-b4f15edae6d3",
+    "runId": "ci-swcstudiospace/ultrathink-536-00fa5ca7f6dc",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
