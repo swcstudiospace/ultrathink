@@ -1245,9 +1245,36 @@ CREATE TABLE IF NOT EXISTS kb_files (
  * `KB_SCHEMA_VERSION`, adding the per-file `kb_files` table. Existing tables
  * and rows are never touched; safe to run on every open.
  */
+/**
+ * Write-probe for read-only connections (F-16): writing the current
+ * `user_version` back inside a savepoint that is then rolled back succeeds
+ * only on a writable connection. A read-only open must never be mutated by
+ * migration/repair, and must not throw for attempting it.
+ */
+function isDbWritable(db: Database, version: number): boolean {
+	const v = Number.isSafeInteger(version) && version >= 0 ? version : 0;
+	try {
+		db.exec(
+			`SAVEPOINT kb_write_probe; PRAGMA user_version = ${v}; ROLLBACK TO kb_write_probe; RELEASE kb_write_probe;`,
+		);
+		return true;
+	} catch {
+		try {
+			db.exec("ROLLBACK TO kb_write_probe; RELEASE kb_write_probe;");
+		} catch {
+			// No savepoint was left behind (failure before SAVEPOINT took effect).
+		}
+		return false;
+	}
+}
+
 export function migrateIndexDb(db: Database): void {
 	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 	const version = row?.user_version ?? 0;
+	// F-16: a read-only connection is migration-inert: no DDL, no backfill,
+	// no version bump, and no throw. Repair only ever runs on writable opens
+	// (openIndexDb's default, or an explicit writable Database).
+	if (!isDbWritable(db, version)) return;
 	const kbFilesExisted =
 		db
 			.query<{ n: number }, []>(
@@ -1277,23 +1304,15 @@ export function migrateIndexDb(db: Database): void {
 			const kbFilesEmpty =
 				db.query<Record<string, never>, []>("SELECT 1 FROM kb_files LIMIT 1").get() == null;
 			if (kbFilesEmpty) {
-				// F-18: only a provenance-stamped (pinned/generation) DB has
-				// its truncated inventory repaired. A legitimate unpinned
-				// build stamps no kb_files rows; backfilling empty-hash rows
-				// there would trip legacyEmptyHash escalation on every later
-				// open and wedge generation chaining.
-				let stamped = false;
-				try {
-					stamped =
-						db.query<Record<string, never>, []>(
-							"SELECT 1 FROM meta WHERE key = 'kb.generation' LIMIT 1",
-						).get() != null;
-				} catch {
-					stamped = false;
-				}
-				needsBackfill =
-					stamped &&
-					db.query<Record<string, never>, []>("SELECT 1 FROM chunks LIMIT 1").get() != null;
+				// F-16: an EMPTY kb_files on a version>=1 DB (stamped or not)
+				// is never backfilled with fabricated content_hash='' rows.
+				// Such rows make SUM(chunk_count) reconcile and masquerade as
+				// a real inventory while hiding the truncation; leaving the
+				// table empty lets readers/generations see the mismatch
+				// (generations escalates on inventoryMismatch) and rebuild
+				// with real hashes. Only a MISSING table (handled above via
+				// needsBackfill) and partial truncation (below) are repaired.
+				needsBackfill = false;
 			}
 			// F-20/F-18: a partially truncated kb_files (non-empty but missing
 			// paths) is repaired on every open, but the healthy case must not
@@ -1347,8 +1366,24 @@ export function migrateIndexDb(db: Database): void {
 	db.exec("PRAGMA user_version = 1;");
 }
 
-/** Opens `dbPath` in WAL mode, failing fast on corruption before migrations run. */
-export function openIndexDb(dbPath: string): Database {
+/**
+ * Opens `dbPath` in WAL mode, failing fast on corruption before migrations run.
+ * With `{ readonly: true }` (F-16) the DB is opened read-only instead: no
+ * directory creation, no WAL/migration DDL, and no repair writes, so a
+ * read-intended caller can never mutate the file through this helper.
+ */
+export function openIndexDb(dbPath: string, options?: { readonly?: boolean }): Database {
+	if (options?.readonly) {
+		const db = new Database(dbPath, { readonly: true });
+		try {
+			const check = quickCheck(db);
+			if (!check.ok) throw new CodeIndexCorruptError(dbPath, check.detail);
+		} catch (error) {
+			db.close();
+			throw error;
+		}
+		return db;
+	}
 	mkdirSync(dirname(dbPath), { recursive: true });
 	const db = new Database(dbPath, { create: true });
 	try {

@@ -1669,7 +1669,7 @@ PRAGMA user_version = 1;
 		expect(errOut).not.toContain("--bogus needs a value");
 	});
 
-	test("F-19: version>=1 DB with empty kb_files but chunks is repaired", () => {
+	test("F-16: version>=1 stamped DB with empty kb_files is left empty (no fabricated '' rows)", () => {
 		const db = new Database(":memory:");
 		try {
 			db.exec(`
@@ -1678,15 +1678,43 @@ CREATE TABLE chunks (chunk_id TEXT PRIMARY KEY, path TEXT NOT NULL, span TEXT NO
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE kb_files (path TEXT PRIMARY KEY, content_hash TEXT NOT NULL, chunk_count INTEGER NOT NULL, head_sha TEXT NOT NULL);
 INSERT INTO chunks VALUES ('src/a.ts#0', 'src/a.ts', '1-1', 'code', 'x', 1, NULL, 'm');
+INSERT INTO meta VALUES ('kb.generation', '3');
 PRAGMA user_version = 1;
 `);
+			// F-16: no empty-hash backfill on repeated migrate; the empty
+			// inventory stays visible as a mismatch for generations to escalate.
+			migrateIndexDb(db);
 			migrateIndexDb(db);
 			const rows = db
 				.query<{ path: string; chunk_count: number }, []>(
 					"SELECT path, chunk_count FROM kb_files ORDER BY path",
 				)
 				.all();
-			expect(rows).toEqual([{ path: "src/a.ts", chunk_count: 1 }]);
+			expect(rows).toEqual([]);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("F-16: migrateIndexDb is inert on a read-only connection", () => {
+		const dbPath = join(kbDir(), "readonly.db");
+		const setup = new Database(dbPath, { create: true });
+		setup.exec(`
+CREATE TABLE chunks (chunk_id TEXT PRIMARY KEY, path TEXT NOT NULL, span TEXT NOT NULL,
+	kind TEXT NOT NULL, text TEXT NOT NULL, tokens INTEGER NOT NULL, embedding BLOB, model TEXT);
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE kb_files (path TEXT PRIMARY KEY, content_hash TEXT NOT NULL, chunk_count INTEGER NOT NULL, head_sha TEXT NOT NULL);
+INSERT INTO chunks VALUES ('src/a.ts#0', 'src/a.ts', '1-1', 'code', 'x', 1, NULL, 'm');
+INSERT INTO meta VALUES ('kb.generation', '3');
+PRAGMA user_version = 1;
+`);
+		setup.close();
+		const db = new Database(dbPath, { readonly: true });
+		try {
+			expect(() => migrateIndexDb(db)).not.toThrow();
+			expect(
+				db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM kb_files").get()?.n,
+			).toBe(0);
 		} finally {
 			db.close();
 		}
