@@ -212,7 +212,19 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 	// long bare words/blobs (>=12 chars, e.g. a 12-char pure-alphabetic or
 	// long dashed token) fail closed here.
 	if (/[^A-Za-z0-9_.-]/.test(trimmed)) return true;
-	return trimmed.length >= 12;
+	// F-61: length alone is not a credential signal -- structured benign
+	// config (dotted hostnames/versions, slash paths, dashed/underscored
+	// word tokens, leading-digit values) survives at any length. Only a
+	// single bare blob token (>=12 chars, no separators) mixing character
+	// classes (upper+lower or letters+digits) is treated as a credential;
+	// pure word-like tokens are config, indistinguishable from short
+	// alphabetic values that the name/symbol/blob checks above already gate.
+	if (/^\d/.test(trimmed) || trimmed.includes(".") || trimmed.includes("/")) return false;
+	if (/[_-]/.test(trimmed)) return false;
+	const mixedClasses =
+		(/[a-z]/.test(trimmed) && /[A-Z]/.test(trimmed)) ||
+		(/[A-Za-z]/.test(trimmed) && /\d/.test(trimmed));
+	return trimmed.length >= 12 && mixedClasses;
 }
 
 export function buildSandboxEnv(

@@ -20,6 +20,7 @@
  * audited by the loop for test edits (loop.ts).
  */
 import { escapeInlineCode, type TrexTrace } from "./comment.ts";
+import type { TrexCommandRunner } from "./sandbox.ts";
 
 /** The artefact handed to a separate fixer session. */
 export interface FixerSessionInput {
@@ -46,7 +47,9 @@ export interface FixerResult {
 /** Consumes a FixerSessionInput and returns the session's outcome. Injected; scripted in fixtures. */
 export type TrexFixer = (
 	input: FixerSessionInput,
-	ctx?: { signal?: AbortSignal },
+	// F-56: the only sanctioned reproduction path is the bubblewrap
+	// sandbox runner in ctx -- never a bare host shell/process env.
+	ctx?: { signal?: AbortSignal; runSandboxed?: TrexCommandRunner },
 ) => Promise<FixerResult>;
 
 /** Builds the uplifted fix prompt for one fixer round. Pure. Contains no untrusted sandbox output. */
@@ -72,7 +75,7 @@ export function buildFixerSessionInput(input: {
 			return [
 				`## ${escapeInlineCode(trace.errorId)}`,
 				`Command: \`${escapeInlineCode(trace.command)}\` (exit ${String(trace.exitCode)})`,
-				"Reproduce with the command above and fix the underlying source error.",
+				"Reproduce ONLY through the sandboxed runner supplied via ctx.runSandboxed (bubblewrap, scrubbed env, no network); fixing the underlying source error is the goal -- never run the command as a host process.",
 			].join("\n");
 		}),
 		"</trex_fix>",

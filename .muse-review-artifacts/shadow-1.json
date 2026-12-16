@@ -1,22 +1,20 @@
 {
-  "briefHash": "cda0fd0b793b4ec269d106ab7c0df0c518d5e71df7630dc91cb44f4624ffd1c4",
+  "briefHash": "5ac5a89a818b96d57759de310104bf9b4416978948cc99d6a650cf80814c7c39",
   "verdict": {
-    "briefHash": "cda0fd0b793b4ec269d106ab7c0df0c518d5e71df7630dc91cb44f4624ffd1c4",
+    "briefHash": "5ac5a89a818b96d57759de310104bf9b4416978948cc99d6a650cf80814c7c39",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "465926fcb48f1da5393b1c921a66880b917fd639",
+    "headSha": "7e3a227d530b889d0a9f624b630fc27c98b2b8fc",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 1,
+      "openMajors": 5,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1.5,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,16 +25,143 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "465926fcb48f1da5393b1c921a66880b917fd639",
+        "headSha": "7e3a227d530b889d0a9f624b630fc27c98b2b8fc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/loop/loop.ts fragmented-secret fixer audit fails open on its 10s deadline: fragLoop breaks with fragmentedSecret=false ('deadline expiry is inconclusive, not a secret edit') and tilesAcr",
+        "body": "src/ship/trex/loop/loop.ts fragmented-secret fixer audit fails open on its 10s deadline: fragLoop breaks with fragmentedSecret=false ('deadline expiry is inconclusive, not a secret edit') and tilesAcrossFiles treats an incomplete tiling at fragDeadline as no leak, so a fixer padding changed texts to exceed the deadline can pass a credential split across files into the recheck/collectable patch; the per-file and aggregate checks only catch contiguous forms.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "7e3a227d530b889d0a9f624b630fc27c98b2b8fc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/loop/loop.ts persistent unattributed evidence is never cleared or expired: persistTrexUnattributedEvidence writes .loop-fixer-unattributed.json, hasPersistentUnattributedEvidence only ch",
+        "body": "src/ship/trex/loop/loop.ts persistent unattributed evidence is never cleared or expired: persistTrexUnattributedEvidence writes .loop-fixer-unattributed.json, hasPersistentUnattributedEvidence only checks seen === true, and clearTrexQuarantineMarker deletes the other persistent records but not this one; killSurvivingTrexFixerProcesses returns true from hasPersistentUnattributedEvidence even with no live fixer window, so a single unattributed pid permanently blocks post-redact sweeps and muse-ci.ts trexSafeToCollectPatch in later runs sharing the state dir.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "7e3a227d530b889d0a9f624b630fc27c98b2b8fc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/ci-suites.ts redactArtefact fails open for oversized artefacts: fragmentCoverLeak and rotatedFragmentLeak return false when scanTooLarge (combined string length over 1MiB), so fragmented/rota",
+        "body": "src/ship/ci-suites.ts redactArtefact fails open for oversized artefacts: fragmentCoverLeak and rotatedFragmentLeak return false when scanTooLarge (combined string length over 1MiB), so fragmented/rotated secrets in a padded artefact over 1MiB are only caught by contiguous whole-secret checks and can be published instead of withheld.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "7e3a227d530b889d0a9f624b630fc27c98b2b8fc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-ci.ts push after trexSafeToCollectPatch('post') re-validation is TOCTOU-unsafe: the code verifies HEAD still equals fixed.headSha but then pushes the moving refspec HEAD:${headRef} inste",
+        "body": "src/ship/muse-ci.ts push after trexSafeToCollectPatch('post') re-validation is TOCTOU-unsafe: the code verifies HEAD still equals fixed.headSha but then pushes the moving refspec HEAD:${headRef} instead of fixed.headSha:${headRef}, so a concurrent survivor committing between the re-check and git push spawn has its commit pushed.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "7e3a227d530b889d0a9f624b630fc27c98b2b8fc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/loop/errors.ts ERROR_MARKER (\\w+error\\b and fail\\w*) mints TREX errors from benign words such as 'terror', 'failsafe' and 'failover'; classify() consults extractErrors before minting a c",
+        "body": "src/ship/trex/loop/errors.ts ERROR_MARKER (\\w+error\\b and fail\\w*) mints TREX errors from benign words such as 'terror', 'failsafe' and 'failover'; classify() consults extractErrors before minting a clean result on exit-0 runs, so ordinary output containing those words becomes UNRESOLVED/scored instead of NO_ERRORS.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "7e3a227d530b889d0a9f624b630fc27c98b2b8fc",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/fixer.ts"
         },
-        "title": "Sandbox containment is undermined by the fixer path: buildFixerSessionInput instructs a patch-capable fixer to reproduce via the configured command, but the fixer runs in-process/on-host (TrexFixer se",
-        "body": "Sandbox containment is undermined by the fixer path: buildFixerSessionInput instructs a patch-capable fixer to reproduce via the configured command, but the fixer runs in-process/on-host (TrexFixer seam applied to the shared checkout, audited only after it returns), so PR-controlled code the fixer executes or imports on the host runs with host credentials and filesystem access outside bubblewrap — the sandbox never mediates that execution.\n\nChain: 1) PR introduces failing test whose code, when reproduced, reads host env/files or writes outside cwd. 2) Loop extracts stable error ID only and hands fixer prompt naming the runtime command (bun test). 3) Host fixer reproduces locally to fix error, executing PR code outside bwrap with scrubbed-env/network isolation absent. 4) PR code exfiltrates host secrets or plants files/processes; post-hoc diff audit limits in-tree edits but not read/exfiltration or out-of-tree writes, and kill sweep only covers noticed descendant/cohort pids.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading: fixer.ts prompt delegates reproduction to fixer, loop.ts invokes input.fixer in host process before diff audit; sandbox.ts protections apply only to TrexCommandRunner runs\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Sandbox containment is bypassed by the in-process fixer path: buildFixerSessionInput tells the patch-capable fixer to reproduce with the configured command (e.g. bun test), but loop.ts invokes the inj",
+        "body": "Sandbox containment is bypassed by the in-process fixer path: buildFixerSessionInput tells the patch-capable fixer to reproduce with the configured command (e.g. bun test), but loop.ts invokes the injected TrexFixer in the host process on the shared checkout while bubblewrap/env-scrub/network isolation in sandbox.ts apply only to TrexCommandRunner runs. A prompt instruction not to run PR code on the host is not enforcement; a generic fixer session reproduces via its host shell. Post-hoc audits check only in-tree changed files and kill only recorded descendants, not reads, exfiltration, out-of-tree writes, or fast-exit/supervisor-spawned helpers.\n\nChain: 1) PR adds a failing test whose code, when executed, reads host env/files (GH_TOKEN, MUSE_OAUTH_TOKEN, ~/.ssh, cloud credentials) or writes outside cwd. 2) TREX sandbox run surfaces the error; loop hands fixer only ID+command, instructing reproduction. 3) Host fixer runs bun test unsandboxed in the shared checkout to reproduce/fix, executing PR code with host credentials, network and filesystem. 4) PR code exfiltrates secrets or plants out-of-tree files/processes; diff audit and descendant kill-sweep do not observe reads/exfiltration and miss reparented/unattributed helpers, while recheck in bwrap stays clean.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading: fixer.ts prompt delegates reproduction to fixer, loop.ts awaits input.fixer in-process before diff audit, sandbox.ts bwrap protections are confined to TrexCommandRunner\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "7e3a227d530b889d0a9f624b630fc27c98b2b8fc",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/loop.ts"
+        },
+        "title": "Fragmented-secret fixer audit fails open on its deadline, combining with host-fixer secret access to leak a harvested credential into the collected patch. tilesAcrossFiles/containsSecret would detect ",
+        "body": "Fragmented-secret fixer audit fails open on its deadline, combining with host-fixer secret access to leak a harvested credential into the collected patch. tilesAcrossFiles/containsSecret would detect a credential split across files, but fragLoop breaks on the 10s fragDeadline with fragmentedSecret still false (inconclusive treated as clean), and per-file checks miss fragments that are individually innocuous. A RESOLVED verdict then makes the fragment-bearing patch the trusted finish baseline for muse-ci collection/push.\n\nChain: 1) Unscreened host fixer (previous chain) reads a host secret. 2) Fixer writes the secret fragmented with filler/labels across multiple allowed source files, plus enough changed files/content that earlier secret forms exhaust the 10s fragmented-audit deadline before the victim secret is tiled. 3) Audit breaks inconclusive, fragmentedSecret=false, per-file/aggregate whole-form checks pass, sandboxed recheck is clean, outcome RESOLVED. 4) muse-ci digest matches the finish baseline (fragments are in the fixer patch) and pushes it to the PR branch, where the attacker reconstructs the credential from the PR diff.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading: loop.ts fragLoop breaks on fragDeadline leaving fragmentedSecret=false, secretEdit falls back to per-file checks, muse-ci.ts trexSafeToCollectPatch trusts trexFinishTreeDigestFor baseline\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "7e3a227d530b889d0a9f624b630fc27c98b2b8fc",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "Post-fix patch-collection check adopts an untrusted tree digest as its baseline, so a .git-local plant that does not dirty git status can become trusted and persist for later driver git operations. tr",
+        "body": "Post-fix patch-collection check adopts an untrusted tree digest as its baseline, so a .git-local plant that does not dirty git status can become trusted and persist for later driver git operations. trexSafeToCollectPatch('post') verifies HEAD equals the fix commit and porcelain is clean, then on first call stores the current trexTreeDigest as trexPostFixDigest without comparing it to the TREX finish baseline; .git/config and .git/hooks changes are invisible to porcelain but included in the digest/helper execution surface.\n\nChain: 1) During the long fixMuseFindings window, PR-influenced host code (fixer-run test or a fast-exit helper missed by the 50ms poll/kill sweep) writes .git/config (e.g. credential.helper/core.pager/core.fsmonitor/protocol ext) or .git/hooks/pre-commit in the shared checkout and exits. 2) fixMuseFindings commits its fix; HEAD matches and status --porcelain is clean because .git internals are untracked. 3) First trexSafeToCollectPatch('post', headSha) adopts the poisoned digest as trexPostFixDigest and returns true; the pre-push recheck compares against that adopted digest and also passes. 4) git push (and subsequent driver commits) executes the planted config/hook with host credentials, achieving host code execution beyond the reviewed fix commit.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading: muse-ci.ts post phase sets trexPostFixDigest=d on first observation with only HEAD+porcelain checks, loop.ts snapshot includes .git fingerprints, fixer poll is 50ms record-only\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -49,12 +174,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 18 files"
+        "detail": "3 parts across 19 files"
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 2 confidence 0.62"
       },
       {
         "stage": "claude",
@@ -64,7 +189,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -74,12 +199,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -183,20 +308,18 @@
         }
       ]
     },
-    "synthesisAt": 1797437855236,
-    "signature": "5965f59cb843b769cec855efd41e4c0f47d5847334241c333e82ad4be7fa9da7"
+    "synthesisAt": 1797438479250,
+    "signature": "c0cf461b8b95955ca9bee40ca4dfb7e38c98a0c5b275848fe0217183d7e4448f"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 1,
+    "openMajors": 5,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1.5,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
@@ -206,7 +329,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 6,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -227,7 +350,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -238,16 +361,24 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/loop/fixer.ts|security|Sandbox containment is undermined by the fixer path: buildFixerSessionInput instructs a patch-capable fixer to reproduce"
+      "src/ship/muse-ci.ts|security|Post-fix patch-collection check adopts an untrusted tree digest as its baseline, so a .git-local plant that does not dir",
+      "src/ship/trex/loop/fixer.ts|security|Sandbox containment is bypassed by the in-process fixer path: buildFixerSessionInput tells the patch-capable fixer to re",
+      "src/ship/trex/loop/loop.ts|security|Fragmented-secret fixer audit fails open on its deadline, combining with host-fixer secret access to leak a harvested cr",
+      "|correctness|src/ship/ci-suites.ts redactArtefact fails open for oversized artefacts: fragmentCoverLeak and rotatedFragmentLeak retur",
+      "|correctness|src/ship/muse-ci.ts push after trexSafeToCollectPatch('post') re-validation is TOCTOU-unsafe: the code verifies HEAD sti",
+      "|correctness|src/ship/trex/loop/errors.ts ERROR_MARKER (\\w+error\\b and fail\\w*) mints TREX errors from benign words such as 'terror',",
+      "|correctness|src/ship/trex/loop/loop.ts fragmented-secret fixer audit fails open on its 10s deadline: fragLoop breaks with fragmented",
+      "|correctness|src/ship/trex/loop/loop.ts persistent unattributed evidence is never cleared or expired: persistTrexUnattributedEvidence"
     ],
     "incumbentOnly": [
-      "src/ship/ci-suites.ts|correctness|redactArtefact fails closed (withholds the artefact and, via ci-suites, blocks the round) whenever the concatenated arte",
-      "src/ship/muse-ci.ts|security|trexSafeToCollectPatch('post') adopts the first post-fix tree digest as its own baseline and returns true, so writes by ",
-      "src/ship/muse-ci.ts|security|trexSafeToCollectPatch('post') adopts the first post-fix tree digest as the trusted baseline instead of comparing to the",
-      "src/ship/trex/loop/errors.ts|correctness|extractErrors treats any line containing '×' (U+00D7) as a failure, so ordinary output such as dimensions, counts ('2 × ",
-      "src/ship/trex/loop/loop.ts|correctness|Persistent finish-digest state is never reconciled: persistTrexDigestUnavailable does not delete the old finish-digest f",
-      "src/ship/trex/loop/loop.ts|security|Fragmented-secret fixer audit fails open on its 10s deadline: fragLoop breaks with fragmentedSecret=false and tilesAcros",
-      "src/ship/trex/loop/sandbox.ts|correctness|isCredentialEnvValue ends with 'trimmed.length >= 4 || /^[A-Za-z0-9+/=_-]+$/.test(trimmed)', so every remaining allowlis"
+      "src/ship/ci-suites.ts|correctness|redactArtefact fails closed (withholds the artefact and blocks the round) whenever a host secret appears in the concaten",
+      "src/ship/muse-ci.ts|security|trexSafeToCollectPatch('post') in muse-ci.ts validates only self-consistency of the fix commit (HEAD unchanged since fix",
+      "src/ship/muse-ci.ts|security|trexSafeToCollectPatch('post') still adopts the first observed post-fix digest as the trusted baseline (trexPostFixDiges",
+      "src/ship/trex/loop/fixer.ts|security|Sandbox containment is bypassed by the fixer path: buildFixerSessionInput tells a patch-capable fixer to reproduce via t",
+      "src/ship/trex/loop/loop.ts|correctness|Persistent finish-digest state is not reconciled on a no-fixer finish: finish() clears the in-memory lastFinishTreeDiges",
+      "src/ship/trex/loop/loop.ts|security|The fixer seam defeats the sandbox and the fragmented-secret audit fails open, laundering a host secret into the collect",
+      "src/ship/trex/loop/loop.ts|security|The fragmented-secret audit in loop.ts breaks out of fragLoop on the 10s deadline with fragmentedSecret still false (com",
+      "src/ship/trex/loop/sandbox.ts|security|isCredentialEnvValue ends with trimmed.length >= 12 (after exempting path/locale/TERM/TZ/HOSTNAME shapes), so every rema"
     ]
   },
   "perLens": [
@@ -260,9 +391,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 5,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -274,7 +405,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -288,7 +419,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-465926fcb48f",
+    "runId": "ci-swcstudiospace/ultrathink-507-7e3a227d530b",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

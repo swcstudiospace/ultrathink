@@ -1048,7 +1048,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// between ci-suites' late digest check and this collection must differ
 	// from the finish-time baseline and refuse collection, not be committed
 	// as a legitimate change. Unavailable baseline + blocked flag fail closed.
-	let trexPostFixDigest: string | undefined;
 	const trexSafeToCollectPatch = async (
 		phase: "pre" | "post" = "pre",
 		expectedHeadSha?: string,
@@ -1074,14 +1073,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (status.exitCode !== 0 || status.stdout.trim()) return false;
 				const d = await trexTreeDigest(input.cwd);
 				if (!d) return false;
-				if (trexPostFixDigest !== undefined) return d === trexPostFixDigest;
-				trexPostFixDigest = d;
+				// F-57: never adopt this observation as a trusted baseline.
+				// The trusted reference is the fix commit itself (HEAD +
+				// clean tree verified above on every post call, incl. the
+				// pre-push re-check), so a helper write during the fix
+				// await cannot become the baseline later calls compare to.
 				return true;
 			} catch {
 				return false;
 			}
 		}
-		trexPostFixDigest = undefined;
 		const baseline = trexFinishTreeDigestFor(input.cwd);
 		if (baseline !== undefined) {
 			try {

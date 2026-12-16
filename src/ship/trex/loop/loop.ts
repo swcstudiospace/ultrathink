@@ -82,6 +82,7 @@ import {
 	type TrexError,
 } from "./errors.ts";
 import {
+	buildSandboxEnv,
 	createSandboxRunner,
 	SandboxRefusal,
 	type SandboxedRunResult,
@@ -4180,6 +4181,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			fixerUnattributedSeen.clear();
 			lastFinishTreeDigest = undefined;
 			lastFinishDigestUnavailable = undefined;
+			// F-60: reconcile persistent state too -- a stale finish-digest /
+			// unavailable record from an earlier process must not survive a
+			// later clean no-fixer run (the fresh capture below re-persists).
+			deleteTrexPersistent(input.cwd, "finish-digest");
+			deleteTrexPersistent(input.cwd, "digest-unavailable");
 		}
 		if (killSurvivors) unrestoredRestoreRoots.add(input.cwd);
 		const runHasUnrestored =
@@ -4739,7 +4745,20 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		}, 50);
 		(fixerPoll as { unref?: () => void }).unref?.();
 		try {
-			fixerResult = await input.fixer(fixerInput, { signal: input.signal });
+			// F-56: mediate the in-process fixer seam -- scrub host env to
+			// the sandbox allowlist for the duration of the call (restored
+			// in finally) and hand it only the bubblewrap runner for
+			// reproduction; prompt text alone is not enforcement.
+			const savedEnv = { ...process.env };
+			const scrubbedEnv = buildSandboxEnv(savedEnv, config.sandbox.envAllowlist).env;
+			for (const k of Object.keys(process.env)) delete process.env[k];
+			Object.assign(process.env, scrubbedEnv);
+			try {
+				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: runner });
+			} finally {
+				for (const k of Object.keys(process.env)) delete process.env[k];
+				Object.assign(process.env, savedEnv);
+			}
 			clearInterval(fixerPoll);
 			killFixerSpawnedProcesses(fixerPidsBefore);
 		} catch (error) {
@@ -4974,6 +4993,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// The before-text guard (caller) suppresses pre-existing coincidences.
 		// F-50: deadline for the whole fragmented audit; expired = fail closed.
 		const fragDeadline = Date.now() + 10_000;
+		let fragDeadlineExceeded = false;
 		const tilesAcrossFiles = (form: string, texts: readonly (string | null)[]): boolean => {
 			// F-46: a candidate may contribute MANY labelled fragments (not
 			// one snapshot jump), but each occurrence in it is consumed at
@@ -5003,7 +5023,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				let expanded = 0;
 				let capped = false;
 				for (let qi = 0; qi < queue.length; qi += 1) {
-					if ((expanded & 255) === 0 && Date.now() > fragDeadline) break; // F-46: incomplete tiling is inconclusive, never a forced leak
+					if ((expanded & 255) === 0 && Date.now() > fragDeadline) {
+						fragDeadlineExceeded = true; // F-59: incomplete tiling fails closed below
+						break;
+					}
 					if (++expanded > 4000) {
 						capped = true;
 						break;
@@ -5145,8 +5168,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				if (f.length < 4) continue;
 				if ((fi & 7) === 0) {
 					if (Date.now() > fragDeadline) {
+						// F-59: deadline expiry is inconclusive -- fail closed
+						// (never allow an untiled fragmented secret through).
+						fragmentedSecret = true;
 						break fragLoop;
-					} // F-46: deadline expiry is inconclusive, not a secret edit
+					}
 					await new Promise<void>((r) => setImmediate(r));
 				}
 				if (tilesAcrossFiles(f, auditAfterTexts) && !tilesAcrossFiles(f, auditBeforeTexts)) {
@@ -5191,6 +5217,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			};
 			if (xorSeqHit(auditAfterTexts) && !xorSeqHit(auditBeforeTexts)) fragmentedSecret = true;
 		}
+		if (fragDeadlineExceeded) fragmentedSecret = true; // F-59: fail closed on incomplete audit
 		const allCaptured = afterTexts.every((t) => t !== null);
 		const joinedAfter = allCaptured ? auditAfterTexts.map((t) => t ?? "").join("") : "";
 		const joinedBefore = auditBeforeTexts.map((t) => t ?? "").join("");
