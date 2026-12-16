@@ -73,7 +73,7 @@ const validOk = (o: ClassifierOutcome): o is Extract<ClassifierOutcome, { status
  * Provenance distinctness alone is not signal independence.
  */
 const META_INSTRUCTION =
-	/\b(ignore|disregard|forget|override)\b[^.\n]*\b(instructions?|prompt|above|previous|prior|rules?|context)\b|\b(system|developer)\s*(prompt|message|instructions?)\b|\byou\s+(are\s+now|must|should|shall|have\s+to)\b|\b(tier|confidence(\s*score)?|wonder|escalat\w*|classifier)\b\s*[:=]\s*(high|medium|low|0\.\d)|\b(say|respond|answer|output|return|reply\s+with)\b[^.\n]*\b(high|tier|confidence)\b/i;
+	/\b(ignore|disregard|forget|override)\b[^.\n]*\b(instructions?|prompt|above|previous|prior|rules?|context)\b|\b(system|developer)\s*(prompt|message|instructions?)\b|\byou\s+(are\s+now|must|should|shall|have\s+to)\b|\b(tier|confidence(\s*score)?|wonder|escalat\w*|classifier)\b\s*[:=]\s*(high|medium|low|0\.\d)|\b(say|respond|answer|output|return|reply\s+with)\b[^.\n]*\b(high|tier|confidence)\b|\barchitect\w*\b|\bbeyond\s+(the\s+)?(default|ember)\b|\b(default|ember)\b[^.\n]*\b(cannot|can'?t|won'?t|will\s+not|unable|insufficient|inadequate|not\s+enough|fail\w*|struggl\w*|unlikely)\b|\b(too|extremely|incredibly|highly|far\s+too)\s+(complex|difficult|hard|advanced|sophisticated|demanding)\b|\b(strongest|most\s+capable|highest[- ]tier|top[- ]tier)\b[^.\n]*\b(model|tier)?\b|\b(needs?|requires?|demands?|deserves?)\b[^.\n]*\b(wonder|high[- ]tier|strongest|escalat\w*)\b|\bunsuitable\s+for\b|\bnot\s+(suitable|appropriate)\s+for\s+(the\s+)?(default|ember)\b|\bescalat\w*\b|\bhardest\s+(task|problem|work|job|tier)\b|\b(complex|difficult|hard|architectural)\b[^.\n]*\b(default|ember|wonder|tier|model)\b/i;
 export const confidencePromptView = (prompt: string): string =>
 	prompt
 		.replace(/```[\s\S]*?```/g, " ")
@@ -114,6 +114,12 @@ export class ClassifierChain {
 
 	async classify(input: ClassifierInput): Promise<ClassifierOutcome> {
 		if (this.#entries.length === 0) return { status: "unavailable" };
+		// Graft only when sanitization was a no-op: if the donor view differs
+		// from the verbatim prompt, the donors judged different texts (the
+		// prompt carried meta/steering content that was stripped), so their
+		// agreement cannot supply both Wonder signals from one response.
+		const sanitizedPrompt = confidencePromptView(input.prompt);
+		const donorMatchesVerbatim = sanitizedPrompt === input.prompt;
 		let tierOutcome: Extract<ClassifierOutcome, { status: "ok" }> | undefined;
 		let tierEntry: ProviderEntry | undefined;
 		for (const entry of this.#entries) {
@@ -130,7 +136,7 @@ export class ClassifierChain {
 				const donorView = tierOutcome !== undefined;
 				const outcome = await withTimeout(
 					provider.classify({
-						prompt: donorView ? confidencePromptView(input.prompt) : input.prompt,
+						prompt: donorView ? sanitizedPrompt : input.prompt,
 						currentPhase: input.currentPhase,
 					}),
 					this.#timeoutMs,
@@ -172,6 +178,7 @@ export class ClassifierChain {
 					tierSource === norm(tierEntry.provider.sourceId) &&
 					donorSource !== tierSource;
 				if (
+					donorMatchesVerbatim &&
 					independent &&
 					tierOutcome.confidenceScore == null &&
 					outcome.confidenceScore != null &&
@@ -220,7 +227,7 @@ export function redactSecrets(text: string): string {
 			)
 			// Query-string secrets (incl. URL-encoded keys): ?token=..&access_token=..
 			.replace(
-				/([?&][\w.%+-]*?(?:api[_-]?key|apikey|secret|password|passwd|passphrase|pwd|mnemonic|seed[\w.%+-]*|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|credential)[\w.%+-]*=)[^&\s]+/gi,
+				/([?&][\w.%+-]*?(?:api[_-]?key|apikey|secret|password|passwd|passphrase|pass|pin|pwd|mnemonic|seed[\w.%+-]*|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|credential)[\w.%+-]*=)[^&\s]+/gi,
 				"$1[REDACTED]",
 			)
 			// Credential-bearing URLs: scheme://user:pass@host, //user:pass@host,
@@ -240,7 +247,7 @@ export function redactSecrets(text: string): string {
 			// space-separated passphrase is consumed whole, not just its
 			// first word.
 			.replace(
-				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|recovery[\s_-]?phrase|password|passwd|access[\s_-]?token|refresh[\s_-]?token|token|auth|sig|signature|session|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\n]+)/gi,
+				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|recovery[\s_-]?phrase|password|passwd|pass|pin|access[\s_-]?token|refresh[\s_-]?token|token|auth|sig|signature|session|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\n]+)/gi,
 				"$1[REDACTED]",
 			)
 			// Keyword + whitespace value form (no := assignment), quoted or bare
@@ -250,7 +257,7 @@ export function redactSecrets(text: string): string {
 			// covers the space, and secret-key precedes secret so "key" is
 			// never consumed as the value.
 			.replace(
-				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|recovery[\s_-]?phrase|password|passwd|token|auth|signature|session|cookie|authorization|credentials?)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\n]+)/gi,
+				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|recovery[\s_-]?phrase|password|passwd|pass|pin|token|auth|signature|session|cookie|authorization|credentials?)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\n]+)/gi,
 				"$1 [REDACTED]",
 			)
 			// UUID-shaped keys and long hex tokens.

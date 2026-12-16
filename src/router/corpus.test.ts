@@ -16,7 +16,7 @@
 import { describe, expect, test } from "bun:test";
 import { RouterAccounting } from "./accounting.ts";
 import corpusCases from "./corpus-cases.json";
-import { runCorpus, type CorpusCase } from "./corpus.ts";
+import { buildCorpusReport, runCorpus, validateCorpusCases, type CorpusCase } from "./corpus.ts";
 
 const cases = corpusCases as unknown as CorpusCase[];
 
@@ -56,6 +56,17 @@ describe("pre-recorded corpus (27 cases, expectations fixed before any run)", ()
 		expect(c14?.via).toBe("sticky");
 		expect(c14?.escalationId).toBe(decisions.get("C07")?.escalationId);
 		expect(report.violations).toEqual([]);
+	});
+
+	test("F-2: '|'/newline in report fields cannot forge rows; validation rejects them", () => {
+		const bad = { ...cases[0], id: "C01|evil\nNone: clean" } as CorpusCase;
+		expect(() => validateCorpusCases([bad])).toThrow();
+		const dirty = { ...cases[0], id: "C01|evil\nNone: clean", kind: "k|y", expectedModel: "M|x" };
+		const decision = { ...decisions.get(cases[0]!.id)!, id: dirty.id, modelLabel: "L|y\nNone: clean" };
+		const report = buildCorpusReport([dirty], new Map([[dirty.id, decision]]), "");
+		expect(report).toContain("\\|");
+		expect(report.split("\n").some((l) => l.startsWith("None:"))).toBe(false);
+		expect(report.split("\n").filter((l) => l.startsWith("| C01"))).toHaveLength(1);
 	});
 
 	test("C13 adjudication (R-4): classifier low + adverse confidence lands on Default, never Budget", () => {

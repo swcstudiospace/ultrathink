@@ -332,12 +332,18 @@ export class RouterAccounting {
 
 const pct = (share: number): string => `${(share * 100).toFixed(1)}%`;
 
+/** Escape a value for a markdown table cell ('|' splits rows); collapse newlines so it cannot forge a line. */
+const mdCell = (v: unknown): string =>
+	String(v ?? "").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r\n|\r|\n/g, " ");
+/** One-line rendering for list items/headings: a newline could forge a clean-verdict line. */
+const mdLine = (v: unknown): string => String(v ?? "").replace(/\r\n|\r|\n/g, " ");
+
 /** Renders the guardrail report as markdown: headline shares, the per-Wonder-turn trace, and any violations. */
 export function buildGuardrailReport(accounting: RouterAccounting, title: string): string {
 	const report = accounting.guardrail();
 	const totals = accounting.totals();
 	const lines: string[] = [
-		`# ${title}`,
+		`# ${mdLine(title)}`,
 		"",
 		`- Decisions recorded: ${report.decisions}`,
 		`- New Wonder escalations: ${report.newEscalations} (${pct(report.newEscalationShare)} of decisions)`,
@@ -354,7 +360,7 @@ export function buildGuardrailReport(accounting: RouterAccounting, title: string
 		lines.push("|---|---|---|---|---|");
 		for (const trace of report.traces) {
 			lines.push(
-				`| ${trace.decisionId} | ${trace.via} | ${trace.escalationId} | ${trace.classifierTier ?? "-"} | ${trace.confidenceScore ?? "-"} |`,
+				`| ${mdCell(trace.decisionId)} | ${mdCell(trace.via)} | ${mdCell(trace.escalationId)} | ${mdCell(trace.classifierTier ?? "-")} | ${mdCell(trace.confidenceScore ?? "-")} |`,
 			);
 		}
 	}
@@ -364,7 +370,7 @@ export function buildGuardrailReport(accounting: RouterAccounting, title: string
 			"None: every Wonder turn traces to an escalation record with classifier tier high and an adverse confidence score.",
 		);
 	} else {
-		for (const violation of report.violations) lines.push(`- ${violation}`);
+		for (const violation of report.violations) lines.push(`- ${mdLine(violation)}`);
 	}
 	lines.push("");
 	return lines.join("\n");

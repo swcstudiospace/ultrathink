@@ -10,17 +10,21 @@ const script = join(import.meta.dir, "router-corpus.ts");
 let scratch: string | undefined;
 
 afterEach(() => {
-	if (scratch) rmSync(scratch, { recursive: true, force: true });
+	// Clear before deleting: a throwing rmSync must not leave a stale
+	// scratch for a later afterEach to recursively delete.
+	const dir = scratch;
 	scratch = undefined;
+	if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
 describe("router-corpus report path (F-2)", () => {
 	test("a dangling in-tree symlink to an outside target is rejected and writes nothing outside", () => {
 		const outsideDir = mkdtempSync(join(tmpdir(), "corpus-outside-"));
+		// scratch holds only the outside mkdtemp dir (under tmpdir), never a
+		// parent of an in-tree dir: join(inTreeDir, "..") is the repo root.
 		scratch = outsideDir;
 		const outsideTarget = join(outsideDir, "outside.md");
 		const inTreeDir = mkdtempSync(join(repoRoot, ".corpus-link-test-"));
-		scratch = join(inTreeDir, "..");
 		try {
 			const link = join(inTreeDir, "report.md");
 			symlinkSync(outsideTarget, link);
@@ -28,9 +32,14 @@ describe("router-corpus report path (F-2)", () => {
 			expect(proc.exitCode).not.toBe(0);
 			expect(existsSync(outsideTarget)).toBe(false);
 		} finally {
-			rmSync(inTreeDir, { recursive: true, force: true });
-			rmSync(outsideDir, { recursive: true, force: true });
+			// Clear scratch first, so a throwing rmSync below cannot leave
+			// afterEach() holding a directory to recursively delete.
 			scratch = undefined;
+			try {
+				rmSync(inTreeDir, { recursive: true, force: true });
+			} finally {
+				rmSync(outsideDir, { recursive: true, force: true });
+			}
 		}
 	});
 });

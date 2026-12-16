@@ -39,13 +39,20 @@ export interface CorpusCase {
 
 const isTier = (v: unknown): v is RouterTier => v === "high" || v === "medium" || v === "low";
 
+/** Report-interpolated strings must not forge table rows/lines via '|' or newlines. */
+const hasReportBreakout = (v: string): boolean => /[|\r\n]/.test(v);
+
+/** Escape a value for one markdown table cell: '|' cannot split the row, newlines cannot forge a new line. */
+const mdCell = (v: unknown): string =>
+	String(v ?? "").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r\n|\r|\n/g, " ");
+
 /** Runtime validation for corpus JSON (F-12): malformed cases fail loudly, never silently mis-route. */
 export function validateCorpusCases(value: unknown): CorpusCase[] {
 	if (!Array.isArray(value)) throw new TypeError("corpus cases must be an array");
 	for (let i = 0; i < value.length; i++) {
 		const c = value[i] as Record<string, unknown>;
 		const bad = (f: string): never => {
-			throw new TypeError(`corpus case[${i}] (${String(c?.id ?? "?")}): invalid ${f}`);
+			throw new TypeError(`corpus case[${i}] (${String(c?.id ?? "?").replace(/[\r\n]/g, " ")}): invalid ${f}`);
 		};
 		if (!c || typeof c !== "object") bad("case");
 		if (typeof c.id !== "string" || !c.id) bad("id");
@@ -55,7 +62,14 @@ export function validateCorpusCases(value: unknown): CorpusCase[] {
 		if (typeof c.budgetExceeded !== "boolean" || typeof c.isContinuation !== "boolean") bad("budgetExceeded/isContinuation");
 		if (!isTier(c.expectedTier)) bad("expectedTier");
 		if (typeof c.expectedModel !== "string" || typeof c.expectedDecidingClassifier !== "string") bad("expectedModel/expectedDecidingClassifier");
+		// Fields interpolated into the markdown report: '|' or a newline
+		// would forge/corrupt rows, so reject them at validation too.
+		if (hasReportBreakout(c.id)) bad("id");
+		if (hasReportBreakout(c.kind)) bad("kind");
+		if (hasReportBreakout(c.expectedModel)) bad("expectedModel");
+		if (hasReportBreakout(c.expectedDecidingClassifier)) bad("expectedDecidingClassifier");
 		if (c.previousCaseId !== undefined && typeof c.previousCaseId !== "string") bad("previousCaseId");
+		if (typeof c.previousCaseId === "string" && hasReportBreakout(c.previousCaseId)) bad("previousCaseId");
 		if (c.previousPhase !== undefined && !["planning", "implementation", "lightweight"].includes(c.previousPhase as string)) bad("previousPhase");
 	}
 	return value as CorpusCase[];
@@ -143,7 +157,7 @@ export function buildCorpusReport(
 			d.decidingClassifier === c.expectedDecidingClassifier;
 		if (match) matches += 1;
 		lines.push(
-			`| ${c.id} | ${c.kind} | ${c.expectedTier} / ${c.expectedModel} | ${d.tier} / ${d.modelLabel} | ${c.expectedDecidingClassifier} | ${d.decidingClassifier} | ${match ? "yes" : "NO"} |`,
+			`| ${mdCell(c.id)} | ${mdCell(c.kind)} | ${mdCell(c.expectedTier)} / ${mdCell(c.expectedModel)} | ${mdCell(d.tier)} / ${mdCell(d.modelLabel)} | ${mdCell(c.expectedDecidingClassifier)} | ${mdCell(d.decidingClassifier)} | ${match ? "yes" : "NO"} |`,
 		);
 	}
 	lines.push(

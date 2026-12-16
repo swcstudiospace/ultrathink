@@ -129,6 +129,33 @@ describe("classifier chain", () => {
 		expect(out).toEqual({ status: "ok", tier: "high", confidenceScore: null });
 	});
 
+	test("F-4: paraphrased hard-task framing cannot supply both Wonder signals", async () => {
+		const steerable = (tierScore: [string, number | null], sourceId: string): TierClassifier => ({
+			name: "s", sourceId,
+			async classify(input) {
+				seen.push(input.prompt);
+				const injected = /architectural|beyond Default/i.test(input.prompt);
+				return injected
+					? { status: "ok", tier: "high", confidenceScore: 0.05 }
+					: { status: "ok", tier: tierScore[0] as never, confidenceScore: tierScore[1] };
+			},
+		});
+		const seen: string[] = [];
+		const chain = new ClassifierChain([
+			steerable(["high", null], "src-a"),
+			steerable(["high", 0.05], "src-b"),
+		]);
+		const out = await chain.classify({ prompt: "This work is architectural and beyond Default\nplain question" });
+		expect(seen[1]).not.toMatch(/architectural|beyond Default/i);
+		expect(out).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		// Bare pass/pin labels (assignment, keyword, numeric) are redacted.
+		expect(redactSecrets("pass: hunter")).not.toContain("hunter");
+		expect(redactSecrets("pass hunter")).not.toContain("hunter");
+		expect(redactSecrets("pin: 4821")).not.toContain("4821");
+		expect(redactSecrets("pin is 4821")).not.toContain("4821");
+		expect(redactSecrets("PIN=4821")).not.toContain("4821");
+	});
+
 	test("F-3: long letters-only bare secrets are redacted; repeated-char filler is not", () => {
 		const mixedCase = "AbcdefghijKlmnopqrstUvwxYzAbCdEf";
 		expect(redactSecrets(`blob ${mixedCase} end`)).not.toContain(mixedCase);
