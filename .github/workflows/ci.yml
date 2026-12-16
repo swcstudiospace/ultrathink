@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Manual retrigger: pushes made with a user token from the conductor host do
+  # not create workflow runs there, so CI needs an explicit dispatch path.
+  workflow_dispatch:
 
 permissions:
   contents: read
