@@ -26,8 +26,10 @@ function readRecord(statePath: string): Record<string, unknown> | undefined {
 	try {
 		let text: string;
 		if (constants.O_NOFOLLOW === undefined) {
-			// F-8: fail closed like the bound readers; a plain readFileSync here would follow a swapped-in symlink and regress confinement for every non-bound reader (readShip).
-			return undefined;
+			// General reader (readShip): fall back to the pre-O_NOFOLLOW plain read so
+			// assess/pr/review/merge/status keep working on platforms without it (e.g. Windows).
+			// The bound/confined writers (readRecordBound) still fail closed there.
+			text = readFileSync(statePath, "utf8");
 		} else {
 			// O_NOFOLLOW so a symlink swapped in after the caller's confinement
 			// check fails the open instead of being followed on read paths.
@@ -511,6 +513,18 @@ export interface BindShipResult {
  * over from the old PR. Re-binding the same PR refreshes its ref in place and keeps its rounds and attempts.
  * Never throws.
  */
+/** F-7: review provenance preserved across a GitHub-verified stamp only for the bound head; mergedAt from prior state never carries. */
+function priorForHead(prior: Partial<ShipState>, head: string): Partial<ShipState> {
+	const kept: Partial<ShipState> = { ...prior };
+	delete kept.mergedAt;
+	kept.rounds = (Array.isArray(prior.rounds) ? prior.rounds : []).filter((r) => sameHead(r?.headSha, head));
+	if (Array.isArray(prior.attempts)) kept.attempts = prior.attempts.filter((a) => sameHead(a?.headSha, head));
+	if (prior.reviewWaiver && !sameHead(prior.reviewWaiver.headSha, head)) delete kept.reviewWaiver;
+	if (prior.pending && !sameHead(prior.pending.headSha, head)) delete kept.pending;
+	if (prior.waiting && !sameHead(prior.waiting.headSha, head)) delete kept.waiting;
+	return kept;
+}
+
 export function bindShip(
 	statePath: string,
 	pr: PrRef,
@@ -588,7 +602,7 @@ export function bindShip(
 				priorRepo === incomingRepo;
 			if (priorPr && samePr && !isFinished(prior)) {
 				if (sameHead(priorPr.head, pr.head)) {
-					const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
+					const ship: ShipState = { phase: "not-done", rounds: [], ...priorForHead(prior, pr.head), pr, updatedAt: now };
 					return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 						? { outcome: "updated", ship }
 						: { outcome: "unavailable" };
@@ -803,7 +817,7 @@ export function markShipMerged(
 					const ship: ShipState = {
 						phase: "not-done",
 						rounds: [],
-						...prior,
+						...priorForHead(prior, pr.head),
 						...(mergedAt !== undefined ? { mergedAt } : {}),
 						attempts,
 						updatedAt: now,
@@ -830,7 +844,7 @@ export function markShipMerged(
 			const ship: ShipState = {
 				phase: "not-done",
 				rounds: [],
-				...prior,
+				...priorForHead(prior, pr.head),
 				mergedAt,
 				attempts,
 				updatedAt: now,

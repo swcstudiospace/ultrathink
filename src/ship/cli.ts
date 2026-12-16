@@ -2083,15 +2083,25 @@ function retainLastPin(lexical: string, pin: SessionsPin, boundary = false): voi
 function closeSessionsPins(): void {
 	for (const [lexical, pin] of sessionsPins) {
 		if (pinWasDeleted(pin)) provenDeletedPins.set(lexical, { dev: pin.dev, ino: pin.ino, boundary: true });
-		retainLastPin(lexical, pin, true);
+		// F-5: close the fd instead of retaining it in lastSessionsPins (leaked one fd
+		// per distinct lexical for process life in long-lived importers). Deletion
+		// proof, when any, is already captured in provenDeletedPins above.
+		try { closeSync(pin.fd); } catch { /* already closed */ }
+		lastSessionsPins.delete(lexical);
+		lastPinAtBoundary.delete(lexical);
 	}
 	sessionsPins.clear();
 	poisonedPins.clear();
-	anchorResetConsumed = false;
+	// F-6: clear stale anchor-failure so a later symlink failure cannot surface it.
+	sessionsPinFailure = undefined;
+	// F-8: do NOT clear anchorResetConsumed here — the one-shot reset stays consumed
+	// for the process while the env var remains set; runShip clears it only when the
+	// env var is no longer "1" at invocation start (fresh operator action in a new process).
 }
 /** Operator-explicit anchor recovery (F-6): a legit delete/recreate or migration in a fresh process re-anchors only when the operator opts in for one run. */
 function sessionsAnchorReset(): boolean {
-	return process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET === "1" && !anchorResetConsumed;
+	if (process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET !== "1") { anchorResetConsumed = false; return false; }
+	return !anchorResetConsumed;
 }
 /** Lexicals whose retained last pin was retained at an invocation boundary (closeSessionsPins), not mid-invocation. */
 const lastPinAtBoundary = new Set<string>();
@@ -2391,6 +2401,8 @@ function forkUnproven(status: PrStatus | undefined, repo: string): boolean {
 
 /** The trusted sessions directory only (see trustedSessionsReal), or undefined on any doubt. */
 function realSessionsDir(sessionsDir: string): string | undefined {
+	// F-6: clear stale failure; a symlink failure below returns before sessionsPin() can reset it.
+	sessionsPinFailure = undefined;
 	const resolved = resolve(sessionsDir);
 	try {
 		if (!lstatSync(resolved).isDirectory()) return undefined;
@@ -2404,6 +2416,8 @@ function realSessionsDir(sessionsDir: string): string | undefined {
 }
 
 function inSessionsDir(statePath: string): boolean {
+	// F-6: clear stale failure; a symlink failure below returns before sessionsPin() can reset it.
+	sessionsPinFailure = undefined;
 	const resolved = resolve(statePath);
 	const dir = dirname(resolved);
 	try {
@@ -2425,7 +2439,7 @@ function inSessionsDir(statePath: string): boolean {
 
 function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	if (!inSessionsDir(ctx.statePath))
-		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
+		return sessionsFailureOutput("state path is not in a sessions directory");
 	// Every bind is GitHub-verified first - first bind, bind after a finished ship, same-PR rebind
 	// and `--replace` alike - so a format-valid but nonexistent/mismatched PR can never be bound,
 	// archived into history, or used to evict the legitimate entry. The prior-PR snapshot is always
@@ -2434,7 +2448,7 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	const snapshot = readBoundSnapshot(ctx.statePath);
 	const record = snapshot?.record;
 	if (!inSessionsDir(ctx.statePath))
-		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
+		return sessionsFailureOutput("state path is not in a sessions directory");
 	// A corrupt/partial ship section can carry `pr: null` (or any non-object): normalize
 	// it to no prior PR, exactly as bindShip does under the lock, so the same-PR checks
 	// below never dereference null and the locked re-check expects no prior.
@@ -2500,7 +2514,7 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		author: status?.author,
 	};
 	if (!inSessionsDir(ctx.statePath))
-		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
+		return sessionsFailureOutput("state path is not in a sessions directory");
 	const result = bindShip(resolve(ctx.statePath), boundPr, {
 		replace,
 		expectedPriorPr: priorPr ?? null,
@@ -2660,7 +2674,7 @@ function stepBound(ctx: Ctx): Output {
 	const record = snapshot?.record;
 	if (!record) return { ok: false, done: false, reason: "state file missing or unreadable" };
 	if (!inSessionsDir(ctx.statePath))
-		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
+		return sessionsFailureOutput("state path is not in a sessions directory");
 	// F-8: a snapshot PR alone proves nothing — verify it on GitHub (repo/head/author
 	// continuity + session origin) before reporting it, so a trusted-looking mirror
 	// record cannot launder a format-valid forged PR through `bound`.
@@ -2834,11 +2848,11 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 
 function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }): Output {
 	if (!inSessionsDir(ctx.statePath))
-		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
+		return sessionsFailureOutput("state path is not in a sessions directory");
 	const snapshot = readBoundSnapshot(ctx.statePath);
 	const boundRecord = snapshot?.record;
 	if (!inSessionsDir(ctx.statePath))
-		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
+		return sessionsFailureOutput("state path is not in a sessions directory");
 	const boundShip = boundRecord?.ship;
 	const rawPr: unknown = boundShip?.pr;
 	if (
@@ -2920,7 +2934,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			ghMergeSha !== undefined && /^[0-9a-f]{40,64}$/i.test(ghMergeSha) ? ghMergeSha : undefined;
 	}
 	if (!inSessionsDir(ctx.statePath))
-		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
+		return sessionsFailureOutput("state path is not in a sessions directory");
 	const result = markShipMerged(resolve(ctx.statePath), {
 		...opts,
 		...(effectiveMergedAt !== undefined ? { mergedAt: effectiveMergedAt } : {}),
@@ -2952,6 +2966,8 @@ export async function runShip(
 	argv: string[],
 	deps: ShipDeps,
 ): Promise<{ code: number; output: Output }> {
+	// F-8: a fresh operator action can re-arm the reset only after the env var was unset.
+	if (process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET !== "1") anchorResetConsumed = false;
 	// F-10: close cached sessions-pin fds at the end of every top-level run so
 	// long-lived in-process importers/tests do not leak a pin fd for process life.
 	try {
