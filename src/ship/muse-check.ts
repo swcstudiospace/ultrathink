@@ -66,11 +66,6 @@ export type MuseCheckResult = { ok: true } | { ok: false; error: string; authFai
 // appearing anywhere later in a line/body, matched echoed/PR-controlled
 // bodies and forced token remints/replays.
 
-/** First non-empty line, for display and for auth classification. */
-function firstLine(text: string): string {
-	return text.split("\n").find((l) => l.trim().length > 0) ?? "";
-}
-
 /**
  * True when a failed `gh` reply reads as the posting credential being
  * rejected. F-11: no line counts on a bare phrase alone - not even the

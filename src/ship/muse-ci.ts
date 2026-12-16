@@ -1340,9 +1340,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// F-13: reconcileRound re-evaluates the whole ledger; snapshot every
 		// disposition so any non-candidate it addresses can be restored -
 		// the refold stays bounded to candidates.
-		const priorDispositions = new Map(
-			ledger.findings.map((f) => [f.id, { ...f.disposition }]),
-		);
+		const priorDispositions = new Map(ledger.findings.map((f) => [f.id, { ...f.disposition }]));
 		const priorResolved = new Map(ledger.findings.map((f) => [f.id, f.roundResolved]));
 		// A raw matching a waived/false-positive record would re-create it
 		// under a fresh open id (only open/disputed records hold identity
@@ -1594,8 +1592,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// (post-arm failures flagged mayHaveArmed). A pre-arm failure
 				// (validation, missing pin) armed nothing here, and disabling
 				// could tear down a human/other workflow's pre-existing arm.
-				if (armed.mayHaveArmed)
-					disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
+				if (armed.mayHaveArmed) disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 				return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
 			}
 			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };

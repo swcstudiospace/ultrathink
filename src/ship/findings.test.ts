@@ -575,31 +575,33 @@ describe("reconcileRound", () => {
 	});
 
 	// F-8: findingEvidenceEligible requires the finding's path in its own
-// head's touched paths (and a moved head when supplied); ranges alone
-// do not make a candidate. F-9: union ranges never supply per-head
-// evidence alongside a per-head touched-path channel.
-test("evidence eligibility requires own-head touched path; union ranges cannot leak (F-8/F-9)", () => {
-	const f = finding({ location: { path: "src/a.ts", lineStart: 12, side: "RIGHT" } });
-	const ranges = { ["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" as const }] } };
-	expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/other.ts"] }, ranges)).toBe(false);
-	expect(findingEvidenceEligible(f, {}, ranges)).toBe(false);
-	expect(
-		findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "a".repeat(40)),
-	).toBe(false);
-	expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges)).toBe(true);
-	const ledger = createLedger("acme/app", 7);
-	reconcileRound(ledger, [raw()], { round: 1, headSha: "a".repeat(40) });
-	expect(
-		reconcileRound(ledger, [], {
-			round: 2,
-			headSha: "b".repeat(40),
-			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
-			touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
-		}).addressed,
-	).toEqual([]);
-});
+	// head's touched paths (and a moved head when supplied); ranges alone
+	// do not make a candidate. F-9: union ranges never supply per-head
+	// evidence alongside a per-head touched-path channel.
+	test("evidence eligibility requires own-head touched path; union ranges cannot leak (F-8/F-9)", () => {
+		const f = finding({ location: { path: "src/a.ts", lineStart: 12, side: "RIGHT" } });
+		const ranges = {
+			["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" as const }] },
+		};
+		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/other.ts"] }, ranges)).toBe(false);
+		expect(findingEvidenceEligible(f, {}, ranges)).toBe(false);
+		expect(
+			findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "a".repeat(40)),
+		).toBe(false);
+		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges)).toBe(true);
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		expect(
+			reconcileRound(ledger, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
+			}).addressed,
+		).toEqual([]);
+	});
 
-test("per-head touched evidence cannot clear a finding raised on another head (F-2)", () => {
+	test("per-head touched evidence cannot clear a finding raised on another head (F-2)", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({ severity: "minor" })], {
 			round: 1,
