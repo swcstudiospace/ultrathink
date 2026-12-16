@@ -65,9 +65,9 @@ const MARK_CF_RE = (() => {
 	}
 })();
 const ESCAPE_INTRO_RE = /[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/g;
-/** Payloads that must never ship raw even with normalizeOutput off (F-4): ESC, C1 controls, Unicode line separators, and a bare CR (CRLF is benign line folding). */
+/** Payloads that must never ship raw even with normalizeOutput off (F-4): ESC, C1 controls, Unicode line separators, a bare CR (CRLF is benign line folding), and TAB (F-3: normalize expands TABs because they displace/hide following text, so TAB-bearing flag-off text must sanitize instead of shipping/archiving raw). */
 const FLAG_OFF_CONTROL_RE =
-	/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0080-\u009f\u00ad\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2\u180e\u200b\u200c\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{110bd}\u{110cd}\u{13430}-\u{13438}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0001}\u{e0020}-\u{e007f}]|\r(?!\n)/u;
+	/[\x00-\x09\x0b\x0c\x0e-\x1f\x7f\u0080-\u009f\u00ad\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2\u180e\u200b\u200c\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{110bd}\u{110cd}\u{13430}-\u{13438}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0001}\u{e0020}-\u{e007f}]|\r(?!\n)/u;
 const FLAG_OFF_CF_RE: RegExp | null = (() => {
 	try {
 		return /\p{Cf}/gu;
@@ -959,8 +959,15 @@ function recutMarkedOmitted(text: string, cap: number): string {
 	if (markerCount !== 1) return headTailWithin(text, cap);
 	const head = text.slice(0, lastM.index);
 	const tail = text.slice(lastM.index + lastM[0].length);
-	const oldOmitted = Number(lastM[1]);
-	if (!Number.isSafeInteger(oldOmitted) || oldOmitted < 0) return headTailWithin(text, cap);
+	const claimedOmitted = Number(lastM[1]);
+	if (!Number.isSafeInteger(claimedOmitted) || claimedOmitted < 0) return headTailWithin(text, cap);
+	// F-1: a single marker-like line can be attacker-forged (e.g. omitted 0) in
+	// already-truncated/raw text; never trust a count below the recomputed floor.
+	// Recomputing omission from this text counts the marker's own dropped chars,
+	// so the trusted count is floored at the marker length: genuine omissions
+	// (which exceed it whenever the omitted run is non-trivial) are preserved,
+	// while a forged 0/small count is raised to at least the recomputed omission.
+	const oldOmitted = Math.max(claimedOmitted, lastM[0].length);
 	if (head.length > Math.max(1024, tail.length * 2 + 64)) return headTailWithin(text, cap);
 	if (head.length > Math.floor((head.length + tail.length) * 0.7) + 64) return headTailWithin(text, cap);
 	// F-5: copied-input coverage of the emitted segments (excludes appended PDIs

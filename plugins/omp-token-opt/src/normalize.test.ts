@@ -613,6 +613,32 @@ describe("normalizeOutput through the core", () => {
 		expect(omitted).toBe(text.length - retainedCopied);
 	});
 
+	test("flag-off: a forged omitted-0 marker is not trusted (F-1)", async () => {
+		const host = mount(false);
+		await host.emit("sessionStart", { sessionId: "norm-f1forge" });
+		const text = `${"a".repeat(3000)}\n… omitted 0 chars …\n${("\u2066" + "b".repeat(100)).repeat(770)}`;
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [text] });
+		const marker = reply?.text.match(/\n… omitted (\d+) chars …\n/);
+		expect(marker).not.toBeNull();
+		const omitted = Number(marker?.[1] ?? -1);
+		const appendedPdis = (reply?.text ?? "").split("\u2069").length - 1;
+		const retainedCopied = (reply?.text.length ?? 0) - (marker?.[0].length ?? 0) - appendedPdis;
+		expect(omitted).toBeGreaterThan(0);
+		expect(omitted).toBe(text.length - retainedCopied);
+	});
+
+	test("flag-off: TAB-bearing text is sanitized, not shipped raw (F-3)", async () => {
+		const host = mount(false);
+		await host.emit("sessionStart", { sessionId: "norm-f3tab" });
+		const reply = await host.emit("toolResult", {
+			toolName: "bash",
+			texts: [`safe\t${"x".repeat(100)}\tFAIL`],
+		});
+		expect(reply).toBeDefined();
+		expect(reply?.text.includes("\t")).toBe(false);
+		expect(reply?.text).toContain("FAIL");
+	});
+
 	test("flag-off: dedupe segments are length-prefixed so embedded NUL cannot collide (F-6)", async () => {
 		const host = mount(false);
 		await host.emit("sessionStart", { sessionId: "norm-dedupe6" });

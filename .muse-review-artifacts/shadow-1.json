@@ -1,10 +1,10 @@
 {
-  "briefHash": "34ce515e9a9992bedf0b77df36a0377c719e4fb83010c92ce6cf8ede07361591",
+  "briefHash": "d2c41beffce546640e331665e4b2acf14229ec5a7eb7e52bdfbc78672deb7b5c",
   "verdict": {
-    "briefHash": "34ce515e9a9992bedf0b77df36a0377c719e4fb83010c92ce6cf8ede07361591",
+    "briefHash": "d2c41beffce546640e331665e4b2acf14229ec5a7eb7e52bdfbc78672deb7b5c",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "03b6cb9d43160fb7456a4886da417ed4587aab70",
+    "headSha": "e0c80634f5dce536dd4fa54090df4ed2fbc8b8b2",
     "round": 1,
     "score": {
       "score": 3.5,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "03b6cb9d43160fb7456a4886da417ed4587aab70",
+        "headSha": "e0c80634f5dce536dd4fa54090df4ed2fbc8b8b2",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Forged omitted-marker laundering through the recut fallback: recutMarkedOmitted (and repairGraphemeBoundaries) trust the last marker-like line in already-truncated text, so an attacker-controlled tool",
-        "body": "Forged omitted-marker laundering through the recut fallback: recutMarkedOmitted (and repairGraphemeBoundaries) trust the last marker-like line in already-truncated text, so an attacker-controlled tool result can set the omitted count that survives a later re-cap, hiding how much was genuinely cut.\n\nChain: 1) Attacker tool output (e.g. a test/build log) embeds a fake final line '\\n… omitted 0 chars …\\n' with a plausible head/tail (head within the 60/40 sanity bound recutMarkedOmitted checks), after a genuine FAIL/error section in the oversize middle. 2) The output is sized/emitted so the first shrink saves nothing token-wise (just over cap, marker overhead, or duplicate-line collapse returns the text unchanged), so finalizeAlreadyNormalized/the flag-off rewrite falls back to recutMarkedOmitted instead of a fresh headTailWithin cut. 3) recut trusts oldOmitted from the attacker's fake marker and only adds back head/tail chars dropped from the already-truncated text; the genuine omission from the earlier shrink/pre-cap is never counted. 4) The final emission carries the attacker's head (e.g. PASS summary) and a marker understating omission by orders of magnitude, so the agent/human treats the log as near-complete and the omitted FAIL section stays hidden — an integrity deception neither the fake marker alone nor the no-shrink fallback alone produces.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: both recutMarkedOmitted and repairGraphemeBoundaries parse the last /\\n… omitted (\\d+) chars …\\n/ match in attacker text and adjust counts from it, while shrinkToolText's saved<=0 unchanged return is the trigger that routes to recut.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Flag-off TAB/backspace spoofing is amplified from a transient terminal overwrite into persistent, trusted re-emission by chaining three individually partial gaps: (1) FLAG_OFF_CONTROL_RE/hasFlagOffCon",
+        "body": "Flag-off TAB/backspace spoofing is amplified from a transient terminal overwrite into persistent, trusted re-emission by chaining three individually partial gaps: (1) FLAG_OFF_CONTROL_RE/hasFlagOffControl omit TAB (U+0009) and BS (U+0008) although normalizeCheckedOutput treats them as sanitized, so undersize flag-off results ship raw via the undefined pass-through; (2) rememberSkim archives the raw skimSubject regardless of that pass-through, preserving BS/TAB bytes in the archive; (3) read_span flag-off sets checkedSpan=null, sanitizeFlagOff no-ops when FLAG_OFF_CONTROL_RE does not match, splits only on LF, and finalizeAlreadyNormalized's balance-only closure in core.ts only escalates on ESC/C1 introducers or hasFlagOffControl, so BS/TAB survive the 200-line cap unchanged. A later read_span therefore re-emits the spoofed FAIL\\b\\b\\b\\bPASS / TAB-displaced code as if it were the archived source, and each such emission is booked/spent via bookTelescoped as a legitimate span.\n\nChain: 1) Attacker-controlled read/bash output under cap contains BS/TAB/C0 but no ESC/C1/bidi/U+2028/bare-CR trigger. 2) Main path: shrink saved<=0, FLAG_OFF_CONTROL_RE miss, all undefined conditions hold -> host emits original raw to terminal (spoof #1) and spendBudget charges it. 3) Read path archives raw subject via rememberSkim (skim.ts) irrespective of emission. 4) Agent later calls read_span; flag-off branch skips normalizeCheckedBounded, sanitizeFlagOff no-ops, LF-only 200-line cap and finalizeAlreadyNormalized balance-only closure miss TAB/BS. 5) read_span returns archived raw span, terminal overwrites FAIL with PASS / shifts columns again (spoof #2, now attributed to on-disk file content), reinforcing a false audit even if the initial emission was discounted as transient terminal noise.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: flags.ts defaults normalizeOutput=false and normalize.ts expand/fold handling treats TAB/BS/C0 as requiring sanitization, while core.ts FLAG_OFF_CONTROL_RE excludes TAB/BS and skim.ts rememberSkim retains the raw subject with no control stripping.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "03b6cb9d43160fb7456a4886da417ed4587aab70",
+        "headSha": "e0c80634f5dce536dd4fa54090df4ed2fbc8b8b2",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/skim.ts"
+          "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Phantom skim span via error-path eviction skip chained with stat-less pinned serving: a partially-failing mutating tool can change a file without evicting its skim archive, and a stat-less entry is th",
-        "body": "Phantom skim span via error-path eviction skip chained with stat-less pinned serving: a partially-failing mutating tool can change a file without evicting its skim archive, and a stat-less entry is then served as current on the marker-disclosed expectedHash alone.\n\nChain: 1) Agent reads a file via a path skimStat cannot resolve (plugin-cwd-relative/virtual spelling vs the workspace path the read tool used), so rememberSkim stores entry.stat=null and the skimmed result visibly embeds 'hash <len>:<sha256>' in its marker line. 2) A mutating tool or bash script then rewrites the real workspace file (e.g. inserts a backdoor) but fails/errors, or mentions the path only past the 65536-char scanText cap / beyond 256 tokens / via variable indirection: the eviction block is gated on !event.isError and the error branch returns before the second forgetSkim call, and forgetSkimMentioned never matches. 3) Agent calls read_span with the marker hash as expectedHash (the normal pinned flow); the stat-less branch only stales the entry if skimStat(path) has become non-null, which it has not for the resolver-blind path, and expectedHash matches the archived (stale) hash, so no on-disk pin ever runs. 4) read_span serves the clean archived lines as current; the agent audits/patches/approves the phantom version while the actual on-disk backdoor is invisible — impact requires eviction-skip + resolver-blindness + hash-only pin together; for statful entries the fd content pin would have caught the rewrite.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.ts eviction requires !event.isError and the isError branch returns before the later forgetSkim path block, while skim.ts gates the content pin inside entry.stat !== null and forgetSkimMentioned bounds its scan to 65536 chars and 256 tokens containing a separator or dot.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Forged omitted-marker laundering chained with the no-shrink recut fallback and grapheme repair converts a merely visible fake marker in attacker text into a system-emitted marker with a false omitted ",
+        "body": "Forged omitted-marker laundering chained with the no-shrink recut fallback and grapheme repair converts a merely visible fake marker in attacker text into a system-emitted marker with a false omitted count. recutMarkedOmitted trusts a single plausible marker (60/40 sanity only: head <= max(1024,tail*2+64) and <=70%+64) and repairGraphemeBoundaries likewise trusts the last marker and adjusts its count by stripped ZWJ/RI orphans; both are reachable from finalizeAlreadyNormalized/rewrite when shrinkToolText saved<=0 (marker overhead / duplicate-collapse unchanged) on already-marked text. The genuine omission from the earlier pre-cap/shrink is never in the input to the recut, so oldOmitted (attacker-chosen, e.g. 0) plus only newly dropped head/tail chars is emitted as authoritative.\n\nChain: 1) Attacker tool output embeds one fake '\\n… omitted 0 chars …\\n' line with PASS-like head inside the 60/40 sanity bound and a FAIL/error section in the oversize middle. 2) Output sized just over cap so first shrink/pre-cap yields saved<=0 or unchanged text, routing finalizeAlreadyNormalized/shrink to recutMarkedOmitted instead of a fresh headTailWithin cut from true length. 3) recutMarkedOmitted accepts the single marker (markerCount==1 passes), takes oldOmitted=0, adds back only head/tail chars dropped in the recut; repairGraphemeBoundaries further adjusts around the same last marker. 4) Final emission carries attacker head + system-formatted marker understating true omission by orders of magnitude; agent/human treats log as near-complete and the omitted FAIL section stays hidden — requiring forged marker + saved<=0 fallback + recut trust together.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: compress.ts shrinkToolText saved<=0 unchanged return is the trigger, core.ts recutMarkedOmitted parses the last /\\n… omitted (\\d+) chars …\\n/ and repairGraphemeBoundaries adjusts counts from that same attacker-controlled marker.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "03b6cb9d43160fb7456a4886da417ed4587aab70",
+        "headSha": "e0c80634f5dce536dd4fa54090df4ed2fbc8b8b2",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
+          "path": "plugins/omp-token-opt/src/skim.ts"
         },
-        "title": "Persistent TAB/backspace spoofing via raw skim retention chained with the flag-off undersize pass-through: controls normalizeOutput strips (TAB expansion, BS and other C0/DEL drops) are absent from FL",
-        "body": "Persistent TAB/backspace spoofing via raw skim retention chained with the flag-off undersize pass-through: controls normalizeOutput strips (TAB expansion, BS and other C0/DEL drops) are absent from FLAG_OFF_CONTROL_RE, so they ship raw initially, are archived raw, and are re-emitted raw by read_span's balance-only closure.\n\nChain: 1) Attacker file/test output under the cap contains BS sequences ('FAIL\\b\\b\\b\\bPASS'), TAB-displaced columns, BEL/DEL or other C0 controls, but no ESC/C1/U+2028/bare-CR/bidi character in FLAG_OFF_CONTROL_RE. 2) Main toolResult path (normalizeOutput off by default): shrink saves 0, FLAG_OFF_CONTROL_RE does not match, all undefined-return conditions hold, so spendBudget(text) runs and undefined is returned — the host emits the original with TAB/BS intact to the terminal transcript. 3) The read path archives the raw subject via rememberSkim regardless of emission. 4) Later read_span with the flag off sets checkedSpan=null, FLAG_OFF_CONTROL_RE.test(text) is false so normalized is the raw archived text, the 200-line cap splits only on LF, and finalizeAlreadyNormalized's introducer-only regex (ESC/C1 introducers) misses TAB/BS/C0, so balance-only closure ships them unchanged. 5) Terminal rendering overwrites FAIL with PASS and TAB-displaces following text/code indentation on both the initial emission and the later trusted archived span, reinforcing the spoof — persistent re-emission requires the undersize-undefined pass-through, raw archive retention, and the span's balance-only gate together.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: normalizeCheckedOutput treats TAB (expands to next 8-column stop) and C0/DEL controls (drops them) as sanitized=true when the flag is on, while FLAG_OFF_CONTROL_RE covers only ESC, VT/FF, C1, listed Cf/bidi, U+2028/U+2029 and bare CR — no TAB, BS or DEL — and flags.ts defaults normalizeOutput to false.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Stat-less skim phantom serving is reachable despite the fd content pin, by chaining resolver-blind archive creation, eviction bypass, and the expectedHash-only acceptance disclosed in the skim marker.",
+        "body": "Stat-less skim phantom serving is reachable despite the fd content pin, by chaining resolver-blind archive creation, eviction bypass, and the expectedHash-only acceptance disclosed in the skim marker. rememberSkim stores stat=null when skimStat cannot resolve plugin-cwd-relative/virtual spellings; skimSource visibly embeds 'hash <len>:<sha256>' in the emitted marker, giving the agent the exact pin. Eviction in core.ts is gated to non-error mutating tools (forgetSkim/forgetSkimMentioned, the latter bounded to 256 tokens / 65536-char scan in the panel version) and returns early on isError before the path eviction, so a partially-failing mutating bash/tool that rewrites the real workspace file (or mentions the path only past the scan cap / via variable indirection) leaves the stale stat-less entry alive. readSkimSpan's stat-less branch then only stales if skimStat later becomes non-null — it does not for resolver-blind paths — and expectedHash matches the archived hash, so no fd pin ever runs for statful entries that would have caught the rewrite.\n\nChain: 1) Agent reads file via spelling skimStat cannot resolve -> entry.stat=null, marker discloses hash. 2) Mutating tool/bash rewrites real file but errors (isError early return skips forgetSkim) or evades forgetSkimMentioned bounds/indirection. 3) Agent calls read_span with marker hash as expectedHash (normal pinned flow). 4) Stat-less branch: skimStat still null so no stale check, expectedHash==archived hash so no mismatch, content pin (gated on entry.stat!==null) never executes. 5) read_span servesclean archived lines as current; agent audits/patches/approves phantom version while on-disk backdoor is invisible — impact requires eviction-skip + resolver-blindness + hash-only pin together.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.ts eviction requires !event.isError / path-specific forgetSkim, while skim.ts gates the fd content pin inside entry.stat!==null and forgetSkimMentioned bounds its scan; skimSource embeds the hash in the marker line.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -223,8 +223,8 @@
         }
       ]
     },
-    "synthesisAt": 1797445171187,
-    "signature": "13973f1d5996be55dccc96d95ab2886f884856714672e9bdaabf9890a5db4b12"
+    "synthesisAt": 1797445519191,
+    "signature": "42be79c41cb300713d1e7c0c0274302f2e3e73d190ba928961fb83d9372972f3"
   },
   "panelScore": {
     "score": 3.5,
@@ -241,13 +241,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 4,
+    "openMajors": 2,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -276,20 +276,16 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Forged omitted-marker laundering through the recut fallback: recutMarkedOmitted (and repairGraphemeBoundaries) trust the",
-      "plugins/omp-token-opt/src/core.ts|security|Persistent TAB/backspace spoofing via raw skim retention chained with the flag-off undersize pass-through: controls norm",
-      "plugins/omp-token-opt/src/skim.ts|security|Phantom skim span via error-path eviction skip chained with stat-less pinned serving: a partially-failing mutating tool "
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off TAB/backspace spoofing is amplified from a transient terminal overwrite into persistent, trusted re-emission by",
+      "plugins/omp-token-opt/src/core.ts|security|Forged omitted-marker laundering chained with the no-shrink recut fallback and grapheme repair converts a merely visible",
+      "plugins/omp-token-opt/src/skim.ts|security|Stat-less skim phantom serving is reachable despite the fd content pin, by chaining resolver-blind archive creation, evi"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|recutMarkedOmitted trusts the count in the last marker-like line of already-truncated text. An attacker-controlled resul",
-      "plugins/omp-token-opt/src/core.ts|security|FLAG_OFF_CONTROL_RE omits VT (U+000B) and FF (U+000C) handling consistency and the undersize flag-off error gate /[\\x1b\\",
-      "plugins/omp-token-opt/src/core.ts|security|On the default flag-off path undersize results containing only bidi/format controls (U+202A-U+202E, U+200E/U+200F, U+061",
-      "plugins/omp-token-opt/src/core.ts|security|On the default flag-off path, payloads using C0 controls outside FLAG_OFF_CONTROL_RE (notably BS U+0008, plus BEL/DEL an",
-      "plugins/omp-token-opt/src/core.ts|security|read_span on the flag-off path never calls sanitizeFlagOff when FLAG_OFF_CONTROL_RE does not match, and finalizeAlreadyN",
-      "plugins/omp-token-opt/src/skim.ts|correctness|Out-of-range span requests on a truncated skim entry delete the archive entry and memo (skimArchive.delete/skimMemo.dele",
-      "plugins/omp-token-opt/src/skim.ts|security|Stat-less skim entries are served on expectedHash alone when the resolver still cannot stat the path, with no content pi",
-      "plugins/omp-token-opt/src/skim.ts|security|Stat-less skim entries can serve a phantom version after an on-disk mutation that evades eviction: the content pin runs ",
-      "plugins/omp-token-opt/src/skim.ts|security|readSkimSpan re-resolves the pathname for openSync after skimStat, despite the comment claiming no pathname re-resolutio"
+      "plugins/omp-token-opt/src/core.ts|security|FLAG_OFF_CONTROL_RE omits TAB (U+0009) while normalizeOutput expands TABs because they can displace columns and hide fol",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off terminal spoofing persists through the skim archive: TAB expansion and mixed-direction neutralization are norma",
+      "plugins/omp-token-opt/src/core.ts|security|Forged omitted-marker laundering through the later re-cap paths: recutMarkedOmitted trusts a sole marker-like line's cou",
+      "plugins/omp-token-opt/src/core.ts|security|recutMarkedOmitted trusts the omitted count from any single marker-like line in already-truncated text (with only head/t",
+      "plugins/omp-token-opt/src/skim.ts|security|readSkimSpan serves stat-less (virtual/resolver-blind) archive entries on expectedHash alone after the code change that "
     ]
   },
   "perLens": [
@@ -330,7 +326,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-03b6cb9d4316",
+    "runId": "ci-swcstudiospace/ultrathink-530-e0c80634f5dc",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

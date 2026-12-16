@@ -12,14 +12,16 @@ import {
 	skimSource,
 } from "./skim.ts";
 
-/** Virtual-path entries are stat-less, so spans pin the archived hash (F-2); real-file entries serve unpinned after the stat check. */
+/** Stat-less (virtual-path) entries fail closed even when pinned (F-2): expectedHash
+ * is disclosed in the skim marker and is not an on-disk content pin, so this wrapper
+ * no longer injects skimHashOf to serve virtual entries. Only real-file entries
+ * (stat + content-pin path in skim.ts) serve spans. */
 const readSkimSpan = (
 	path: string,
 	start: number,
 	end: number,
 	expectedHash?: string,
-): string | null =>
-	rawReadSkimSpan(path, start, end, expectedHash ?? skimHashOf(path) ?? undefined);
+): string | null => rawReadSkimSpan(path, start, end, expectedHash);
 
 describe("skimSource", () => {
 	test("keeps an export line and drops a long body", () => {
@@ -84,15 +86,13 @@ describe("skimSource", () => {
 		clearSkimArchive();
 	});
 
-	test("a stat-less unpinned span fails closed; a pinned span serves that version (F-2)", () => {
+	test("a stat-less span fails closed even when pinned by expectedHash (F-2)", () => {
 		clearSkimArchive();
 		rememberSkim("src/virtual-only.ts", "export const a = 1;\nbody\n");
 		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1)).toBeNull();
-		clearSkimArchive();
-		rememberSkim("src/virtual-only.ts", "export const a = 1;\nbody\n");
-		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1, skimHashOf("src/virtual-only.ts") ?? "")).toBe(
-			"export const a = 1;",
-		);
+		// expectedHash is disclosed in the skim marker, so it is not a content
+		// pin: with no stat/content pin against disk a stat-less entry never serves.
+		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1, skimHashOf("src/virtual-only.ts") ?? "")).toBeNull();
 		clearSkimArchive();
 	});
 
@@ -162,13 +162,13 @@ describe("readSkimSpan bounds", () => {
 		clearSkimArchive();
 	});
 
-	test("a stat-less unpinned span does not destroy the entry for a later pinned call (F-7)", () => {
+	test("a stat-less span does not destroy the entry (F-7)", () => {
 		clearSkimArchive();
 		rememberSkim("src/virtual-kept.ts", "export const a = 1;\nbody\n");
 		expect(rawReadSkimSpan("src/virtual-kept.ts", 1, 1)).toBeNull();
-		expect(rawReadSkimSpan("src/virtual-kept.ts", 1, 1, skimHashOf("src/virtual-kept.ts") ?? "")).toBe(
-			"export const a = 1;",
-		);
+		// Still stat-less: even a pinned call fails closed (F-2) without evicting.
+		expect(rawReadSkimSpan("src/virtual-kept.ts", 1, 1, skimHashOf("src/virtual-kept.ts") ?? "")).toBeNull();
+		expect(skimArchiveSize()).toBe(1);
 		clearSkimArchive();
 	});
 

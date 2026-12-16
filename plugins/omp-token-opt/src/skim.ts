@@ -174,6 +174,10 @@ export function readSkimSpan(
 	const entry = skimArchive.get(key);
 	if (entry === undefined) return null;
 	if (expectedHash !== undefined && entry.hash !== expectedHash) return null;
+	// F-2: stat-less entries fail closed even on a matching expectedHash — that
+	// hash is disclosed in the skim marker and is not an on-disk content pin.
+	// Serving requires the stat + content-pin path below; never destroy the entry.
+	if (entry.stat === null) return null;
 	// External edits between archive and span (F-2): a real file whose stat moved (or vanished) stales the entry.
 	if (entry.stat !== null) {
 		const now = skimStat(key);
