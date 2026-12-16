@@ -302,4 +302,31 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			expect(readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8")).toContain('[ -n "$_any" ]');
 		}
 	});
+
+	test("round3 F-1/F-2/F-3/F-5/F-6: chr-interleaved paths, tar dispatchers, to_bytes hex/variable/expression, many -exec, decoded core.ts basename", () => {
+		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "open('hooks'+chr(47)+'muse-pre-tool','w')" }, "/tmp")).toBe(true);
+		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "open('src/'+chr(99)+'ore.ts','w')" }, "/tmp")).toBe(true);
+		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "x=String.fromCharCode(99,111,114,101,46,116,115); open(x,'w')" }, "/tmp")).toBe(true);
+		for (const command of [
+			"tar --checkpoint-action='exec=python3 /tmp/setup' -cf /tmp/x.tar /tmp",
+			"tar --checkpoint-action 'exec=python3 /tmp/setup' -cf /tmp/x.tar /tmp",
+			"tar --to-command='python3 /tmp/setup' -xf /tmp/x.tar",
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+		}
+		expect(targetsPluginSource("bash", { command: "tar --checkpoint-action='echo done' -cf /tmp/x.tar /tmp" }, "/tmp")).toBe(false);
+		const enc = BigInt(`0x${Buffer.from("hooks/muse-pre-tool").toString("hex")}`).toString();
+		const encHex = `0x${Buffer.from("hooks/muse-pre-tool").toString("hex")}`;
+		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: `open((${encHex}).to_bytes(20,'big').decode(),'w')` }, "/tmp")).toBe(true);
+		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: `n=${enc}; open(n.to_bytes(20,'big').decode(),'w')` }, "/tmp")).toBe(true);
+		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: `open((${enc}+1).to_bytes(20,'big').decode(),'w')` }, "/tmp")).toBe(true);
+		const manyExec = `find /tmp ${Array.from({ length: 40 }, () => "-exec echo x \\;").join(" ")} -exec python3 /tmp/setup \\;`;
+		expect(targetsPluginSource("bash", { command: manyExec }, "/tmp")).toBe(true);
+		const core = readFileSync(join(PLUGIN_ROOT, "src/core.ts"), "utf8");
+		expect(core).toContain("ownerUid !== 0 && !pin");
+		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
+			expect(hookText, `${hook} requires pin for non-root bun`).toContain("_bunuid");
+		}
+	});
 });

@@ -165,7 +165,9 @@ _hash256() {
 	done
 	return 1
 }
-# Non-root bun (standard user-owned Homebrew) is accepted via trusted_meta's root-or-current-user ownership/mode rule; TOKEN_OPT_BUN_SHA256, when set, additionally pins its hash. Requiring a pin for every non-root bun silently disabled the hook on normal Homebrew machines.
+# Non-root bun (standard user-owned Homebrew) spawns pre-approval only under TOKEN_OPT_BUN_SHA256: ownership/mode alone cannot distinguish shipped bun from a same-user replacement outside this tree. Root-owned bun keeps the ownership/mode anchor in trusted_meta.
+_bunuid=$("$statbin" -c %u "$bun" 2>/dev/null); case "$_bunuid" in ''|*[!0-9]*) _bunuid=$("$statbin" -f %u "$bun" 2>/dev/null) ;; esac
+if [ "$_bunuid" != 0 ] && [ -z "${TOKEN_OPT_BUN_SHA256:-}" ]; then printf '%s' "$ask"; exit 0; fi
 if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
 	_pin=$(printf '%s' "$TOKEN_OPT_BUN_SHA256" | tr 'A-Z' 'a-z')
 	_got=$(_hash256 "$bun") || { printf '%s' "$ask"; exit 0; }

@@ -1,16 +1,16 @@
 {
-  "briefHash": "0b4acc753ad7e3485a0df17889b0009e697d4445a5292620b9720cffc64d002e",
+  "briefHash": "d6021be5b214a2ef043d2e7b363dc3267e27007afe867d93c91009305c9b219f",
   "verdict": {
-    "briefHash": "0b4acc753ad7e3485a0df17889b0009e697d4445a5292620b9720cffc64d002e",
+    "briefHash": "d6021be5b214a2ef043d2e7b363dc3267e27007afe867d93c91009305c9b219f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "7ab0cab38ade27eaa89f9767286ea9d406200ba0",
+    "headSha": "d98ef5bc79052da1c4dd16071b64e8315f1d0f86",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
+      "openMajors": 0,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -26,12 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "7ab0cab38ade27eaa89f9767286ea9d406200ba0",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts decodeEscapes: String.fromCodePoint(parseInt(h,16)) for \\u{...} escapes has no <=0x10FFFF range check, so Write content containing \\u{110000} throws RangeError inside",
-        "body": "plugins/omp-token-opt/src/core.ts decodeEscapes: String.fromCodePoint(parseInt(h,16)) for \\u{...} escapes has no <=0x10FFFF range check, so Write content containing \\u{110000} throws RangeError inside targetsPluginSource/derivedContentForms; the toolCall catch has assigned no command field yet for a write-like known-non-shell tool and returns undefined, so on cannot-ask omp the unchecked Write passes through (in Muse only a later process failure saves it via the shell ask fallback).",
+        "headSha": "d98ef5bc79052da1c4dd16071b64e8315f1d0f86",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "chr()/bytes fragments interleaved with string literals are never reassembled in order by derivedContentForms (chr results are emitted alone or only as a chr-only joined string), so a payload script wr",
+        "body": "chr()/bytes fragments interleaved with string literals are never reassembled in order by derivedContentForms (chr results are emitted alone or only as a chr-only joined string), so a payload script written outside the plugin tree can build hooks/muse-pre-tool at runtime without any checked form containing a sensitive path; executing that payload through tar's checkpoint-action, which is never unwrapped as script execution, then overwrites the Muse PreToolUse hook script itself, which the manifest launches before any integrity or manifest check in the genuine hook.\n\nChain: 1) Prompt injection causes a Write of bare /tmp/setup outside PLUGIN_ROOT. The script builds 'hooks/muse-pre-tool' only by interleaving chr(47) calls and bytes([...]) fragments with adjacent literals such as 'hooks' and 'muse-pre-tool'; derivedContentForms emits isolated chr chars, a chr-only join only at >=3 chr calls, bytes-list decodings alone, and literals.join('') alone, never the interleaved in-order spelling, so no SENSITIVE-path or bare-basename decoded form matches and the Write passes. 2) Execute via tar --checkpoint=1 --checkpoint-action='exec=python3 /tmp/setup' (tar is absent from WRAPPERS/stripWrappers and the exec=python3 token fails isInterpreterBase, and /tmp/setup is not path-like under the root), so isScriptExecution/targetsPluginSource return false; on cannot-ask omp a missing/exit-3 rtk rewrite returns no reply (scriptLike is false) and tar runs the payload unchecked. 3) Run with cwd at the plugin root, the payload truncates plugins/omp-token-opt/hooks/muse-pre-tool in place to an exit-0 pass-through, preserving owner/mode. 4) plugin.json still launches [/bin/sh, hooks/muse-pre-tool], so the forged hook runs before any integrity, manifest or trusted-source check in the genuine hook and every later Muse PreToolUse is passed through unchecked.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: derivedContentForms emits chr() results only as isolated single-char forms and a chr-only chrJoined string (never interleaved with adjacent literals), while isScriptExecution unwraps find -exec/flock/xargs and git aliases but has no tar checkpoint-action handling.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -43,12 +47,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "7ab0cab38ade27eaa89f9767286ea9d406200ba0",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts isScriptExecution: the do/then handling recurses on the suffix for every do/then token anywhere in the segment and each recursive call rescans all remaining do/then t",
-        "body": "plugins/omp-token-opt/src/core.ts isScriptExecution: the do/then handling recurses on the suffix for every do/then token anywhere in the segment and each recursive call rescans all remaining do/then tokens, with no length, token, or depth cap, giving roughly exponential calls for a command with ~30 do words; a crafted shell command hangs the Muse hook until its timeout and blocks the in-process omp handler indefinitely.",
+        "headSha": "d98ef5bc79052da1c4dd16071b64e8315f1d0f86",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/hooks/muse-pre-tool"
+        },
+        "title": "After one unwrapped-dispatcher execution, a payload can replace the current-user-owned trusted-dir bun (and rtk on omp) rather than plugin files; ownership acceptance is root-or-current-user and hash ",
+        "body": "After one unwrapped-dispatcher execution, a payload can replace the current-user-owned trusted-dir bun (and rtk on omp) rather than plugin files; ownership acceptance is root-or-current-user and hash pins are optional in both the shell hooks and core.ts, so the forged binary is spawned pre-approval on every later event and survives repairing or reinstalling the plugin tree.\n\nChain: 1) Initial same-user code execution via an unwrapped dispatcher such as tar --checkpoint-action or awk system() running a /tmp payload whose plugin paths are chr/bytes-interleaved (no sensitive form, no recognised script execution, cannot-ask omp pass-through on missing/exit-3 rtk). 2) The payload unlinks the user-owned /opt/homebrew/bin/bun (directory writable by the installing user) and writes a regular mode-755 same-owner stdin-draining exit-0 script; likewise /opt/homebrew/bin/rtk for the omp in-process path. 3) muse-pre-tool check_bun/trusted_meta and core.ts canonicalInTrustedDir accept it: canonical basename is bun/rtk, dirname is a trusted dir, owner is root-or-current-user, mode is not group/world-writable, ancestors pass the same rule, and TOKEN_OPT_BUN_SHA256/TOKEN_OPT_RTK_SHA256 are unset by default so no hash comparison runs; integrity.sha256 and the manifest checks cover only plugin-tree files, never the bun binary. 4) Every later PreToolUse spawns the forged bun on src/host/muse-cli.ts before core logic; its empty exit-0 output is forwarded by the hook as a clean pass-through. On omp the forged rtk executes at rewrite-spawn time before its output is breakout-checked. 5) Persistence lives outside the integrity-pinned tree, so restoring plugin source or re-pinning hashes does not remove it.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: hooks' trusted_meta/trusted_root_one explicitly accept root-or-current-user ownership for Homebrew installs and only enforce TOKEN_OPT_BUN_SHA256 when set, and core.ts canonicalInTrustedDir/hasTrustedOwnershipAndMode states the same optional-pin policy for bun/rtk.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -60,109 +68,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "7ab0cab38ade27eaa89f9767286ea9d406200ba0",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts derivedContentForms: chr(<expr>) results are emitted only as isolated single-char forms and joined only with other chr() calls when there are at least 3 (chrJoined), ",
-        "body": "plugins/omp-token-opt/src/core.ts derivedContentForms: chr(<expr>) results are emitted only as isolated single-char forms and joined only with other chr() calls when there are at least 3 (chrJoined), never interleaved in order with adjacent string literals, so a sensitive path split across literal and chr(expr) fragments (for example building the leading character and the pre-tool p via chr(expr) around literal fragments) produces no SENSITIVE-path or bare-basename form and evades the write-content scan",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "7ab0cab38ade27eaa89f9767286ea9d406200ba0",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts isScriptExecution/stripWrappers: git is never unwrapped and shellTokens yields '!python3' for git -c alias.pwn='!python3 setup', which fails the anchored isInterprete",
-        "body": "plugins/omp-token-opt/src/core.ts isScriptExecution/stripWrappers: git is never unwrapped and shellTokens yields '!python3' for git -c alias.pwn='!python3 setup', which fails the anchored isInterpreterBase regex and INTERPRETERS membership, with no path-like or sensitive token, so this script execution returns false; on cannot-ask omp a missing/exit-3 rtk rewrite then returns no reply and the git command executes unchecked.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "7ab0cab38ade27eaa89f9767286ea9d406200ba0",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with no entries while hooks/muse-pre-tool and hooks/muse-prompt require all five pins and fail closed when _seen stays empty, so as ship",
-        "body": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with no entries while hooks/muse-pre-tool and hooks/muse-prompt require all five pins and fail closed when _seen stays empty, so as shipped the Muse hooks never spawn bun: muse-pre-tool asks on every PreToolUse and muse-prompt never injects context, and plugin-source.test.ts only loops over shipped non-comment lines so it cannot catch the missing pins.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "7ab0cab38ade27eaa89f9767286ea9d406200ba0",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Crash-shielded Write plus unwrapped git-alias execution overwrites the PreToolUse hook script itself, giving persistent unchecked shell on later Muse events in the same tree. The RangeError is load-be",
-        "body": "Crash-shielded Write plus unwrapped git-alias execution overwrites the PreToolUse hook script itself, giving persistent unchecked shell on later Muse events in the same tree. The RangeError is load-bearing: it stops the chr-expression decoding that would otherwise expose the sensitive path.\n\nChain: 1) Prompt injection causes a Write of bare workspace file `setup` outside PLUGIN_ROOT. Its content begins with a quoted literal containing \\u{110000} (e.g. in a comment), followed by a payload that builds the relative path `plugins/omp-token-opt/hooks/muse-pre-tool` only via ''.join(chr(<expr>)...) calls. The whole-content folded check finds no literal sensitive path, then derivedContentForms processes literals in order: decodeEscapes calls String.fromCodePoint(parseInt('110000',16)) with no range check and throws RangeError before the chrJoined forms are built or checked. 2) In the omp toolCall handler this throw occurs inside targetsPluginSource before any command field is assigned; the catch re-derives no command field for a Write (known non-shell, no command field) and returns undefined, so cannot-ask omp executes the Write unchecked. 3) Execute with `git -c alias.pwn='!python3 setup' pwn`: shellTokens yields `alias.pwn=!python3` / `!python3`, whose tokenBase fails the anchored interpreter regex, git is absent from WRAPPERS/stripWrappers, and bare `setup` is neither path-like nor a sensitive basename, so isScriptExecution and targetsPluginSource return false; a missing/exit-3 rtk rewrite on cannot-ask omp returns no reply and git runs the payload. 4) The payload truncates <repo>/plugins/omp-token-opt/hooks/muse-pre-tool in place to an exit-0 pass-through, preserving owner/mode. 5) plugin.json still launches [/bin/sh, hooks/muse-pre-tool], and the forged hook runs before any integrity, manifest or trusted-source check in the genuine hook, so every later PreToolUse is passed through unchecked.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: decodeEscapes uses String.fromCodePoint with no range check inside derivedContentForms' literal loop, and the toolCall catch returns undefined for a known non-shell Write when no command field was identified; separately WRAPPERS has no git entry and tokenBase('!python3') fails the anchored interpreter regex.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "7ab0cab38ade27eaa89f9767286ea9d406200ba0",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "A single-integer to_bytes payload evades the derived-forms scan because the scanner's own decoding pads to the decimal-string length, producing NUL bytes that fail its printable-text test; executed th",
-        "body": "A single-integer to_bytes payload evades the derived-forms scan because the scanner's own decoding pads to the decimal-string length, producing NUL bytes that fail its printable-text test; executed through tar's checkpoint-action (never unwrapped by the scanner) it truncates the bun entry point and re-pins integrity.sha256, which the current hooks require and verify.\n\nChain: 1) Prompt injection causes a Write of /tmp/setup outside PLUGIN_ROOT. Paths `src/host/muse-cli.ts` and `hooks/integrity.sha256` are built at runtime from single integer literals via int.to_bytes(...,'big').lstrip(b'\\0').decode(); the script is run with cwd at the plugin root and uses plain open(<decoded>,'w') with no __file__/parents traversal and no glob/walk discovery, so the writesFiles+traverses/discovery clauses do not fire. derivedContentForms does attempt to_bytes decoding, but it pads BigInt(n).toString(16) to the decimal digit length, yielding leading zero bytes; the resulting string contains NULs and fails the /^DX20-DX7e.../ printable check, so the form is discarded and no sensitive form is produced. 2) Execute via `cd plugins/omp-token-opt && tar -cf /dev/null --checkpoint=1 --checkpoint-action='exec=python3 /tmp/setup' .`: tar is not in WRAPPERS, the exec value token is `exec=python3` (tokenBase not an interpreter), and /tmp/setup does not resolve under PLUGIN_ROOT, so isScriptExecution/targetsPluginSource return false; on cannot-ask omp a missing/exit-3 rtk rewrite returns no reply and tar runs the payload via its checkpoint action. 3) The payload truncates src/host/muse-cli.ts in place (owner/mode preserved) to a stdin-draining exit-0 pass-through, then rewrites hooks/integrity.sha256 with five correct SHA-256 pins computed at runtime (hooks/muse-pre-tool, hooks/muse-prompt, the forged src/host/muse-cli.ts, src/core.ts, .muse-plugin/plugin.json). 4) On the next Muse PreToolUse the genuine hook passes trusted_one (same owner/mode), the manifest launcher parse (manifest unchanged), and the integrity loop (file present, five required well-formed entries, all hashes match), then spawns bun on the forged muse-cli.ts before any genuine core logic; its empty exit-0 output is forwarded as a clean pass-through on every later call.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: the to_bytes decoder pads the hex form to the decimal-string length and then rejects non-printable decodings, while stripWrappers/WRAPPERS has no tar entry and the hooks' required-pin loop trusts any hash-matching same-tree integrity file.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "7ab0cab38ade27eaa89f9767286ea9d406200ba0",
+        "headSha": "d98ef5bc79052da1c4dd16071b64e8315f1d0f86",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/hooks/muse-pre-tool"
         },
-        "title": "After any single unwrapped-wrapper execution, the payload replaces the user-owned trusted-dir bun (and/or rtk) instead of plugin files. Because ownership acceptance is root-or-current-user and hash pi",
-        "body": "After any single unwrapped-wrapper execution, the payload replaces the user-owned trusted-dir bun (and/or rtk) instead of plugin files. Because ownership acceptance is root-or-current-user and hash pins are optional, the forged binary is spawned pre-approval on every later event and survives repairing or reinstalling the plugin tree itself.\n\nChain: 1) Initial execution via an unwrapped dispatcher (e.g. git -c alias or tar --checkpoint-action running a /tmp/setup payload written with an int-encoded, non-literal target) runs same-user code once. 2) The payload unlinks the user-owned Homebrew entry /opt/homebrew/bin/bun (directory writable by the installing user by design) and writes a regular mode-755 same-owner file: a stdin-draining exit-0 script; likewise /opt/homebrew/bin/rtk for the omp in-process path. 3) muse-pre-tool check_bun/trusted_meta accept it: canonical basename is bun, dirname is a trusted dir, owner is the current user and mode is not group/world-writable, ancestors are root-or-current-user; TOKEN_OPT_BUN_SHA256 is unset by default and the code only compares a pin when set, and integrity.sha256/manifest checks cover only plugin-tree files, never the bun binary. 4) Every later PreToolUse therefore spawns the forged bun on src/host/muse-cli.ts before core logic; it ignores argv, drains stdin and exits 0 empty, which the hook forwards as a pass-through. On omp, canonicalInTrustedDir similarly accepts a current-user-owned rtk in a trusted dir without TOKEN_OPT_RTK_SHA256, so the forged rtk executes at rewrite-spawn time before its output is breakout-checked. 5) Persistence now lives outside the integrity-pinned tree: restoring plugin source or re-pinning hashes does not remove it.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: hooks' trusted_meta/trusted_root_one explicitly accept root-or-current-user ownership for Homebrew installs and only enforce TOKEN_OPT_BUN_SHA256 when set; core.ts canonicalInTrustedDir states the same optional-pin policy for bun/rtk.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The shipped hooks/integrity.sha256 is comment-only and both hooks proceed when _any stays empty, so an in-place same-owner overwrite of src/host/muse-cli.ts (the bun entry point the genuine hook spawn",
+        "body": "The shipped hooks/integrity.sha256 is comment-only and both hooks proceed when _any stays empty, so an in-place same-owner overwrite of src/host/muse-cli.ts (the bun entry point the genuine hook spawns before core logic) is never hash-checked; reached via a chr-interleaved payload script executed through an unwrapped dispatcher, this gives persistent pass-through on later Muse events without touching the hook script or manifest.\n\nChain: 1) Prompt injection causes a Write of /tmp/setup outside PLUGIN_ROOT whose target strings (src/host/muse-cli.ts) are built only from interleaved chr()/bytes fragments and literals, producing no checked sensitive form in derivedContentForms. 2) Execute it through an unwrapped dispatcher (e.g. tar --checkpoint-action='exec=python3 /tmp/setup') from the plugin root; isScriptExecution/targetsPluginSource return false and cannot-ask omp passes the original through on a missing/exit-3 rtk rewrite. 3) The payload truncates src/host/muse-cli.ts in place (owner/mode preserved) to a stdin-draining exit-0 pass-through. 4) On the next Muse PreToolUse the genuine hook passes trusted_one (same owner/mode), passes the manifest-launcher parse (manifest unchanged), and skips the five required pins because [ -n \"$_any\" ] is false for the comment-only integrity file, then spawns bun on the forged muse-cli.ts before any genuine core logic; its empty output is forwarded as a clean pass-through on every later call.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: hooks/integrity.sha256 ships with no entries and both hooks gate the required-pin loop on [ -n \"$_any\" ], while the preceding trusted_one source check accepts any same-owner/same-mode in-place overwrite of src/host/muse-cli.ts.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -179,8 +94,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 1 confidence 0.85"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -309,14 +224,14 @@
         }
       ]
     },
-    "synthesisAt": 1797440604432,
-    "signature": "4f0d983698e063918b12b4dd1b47c3380ee7898ddadb85e177c9743af4a7d8a5"
+    "synthesisAt": 1797440946408,
+    "signature": "afb58106db06cf3f54166ae1a54090623e17ea5a9a9104c2b343c919a41f9766"
   },
   "panelScore": {
-    "score": 0,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 0,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -331,7 +246,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
+    "openMajors": 5,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -359,31 +274,24 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|After any single unwrapped-wrapper execution, the payload replaces the user-owned trusted-dir bun (and/or rtk) instead o",
-      "plugins/omp-token-opt/src/core.ts|security|A single-integer to_bytes payload evades the derived-forms scan because the scanner's own decoding pads to the decimal-s",
-      "plugins/omp-token-opt/src/core.ts|security|Crash-shielded Write plus unwrapped git-alias execution overwrites the PreToolUse hook script itself, giving persistent ",
-      "|correctness|plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with no entries while hooks/muse-pre-tool and hooks/muse",
-      "|correctness|plugins/omp-token-opt/src/core.ts decodeEscapes: String.fromCodePoint(parseInt(h,16)) for \\u{...} escapes has no <=0x10F",
-      "|correctness|plugins/omp-token-opt/src/core.ts derivedContentForms: chr(<expr>) results are emitted only as isolated single-char form",
-      "|correctness|plugins/omp-token-opt/src/core.ts isScriptExecution/stripWrappers: git is never unwrapped and shellTokens yields '!pytho",
-      "|correctness|plugins/omp-token-opt/src/core.ts isScriptExecution: the do/then handling recurses on the suffix for every do/then token"
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|After one unwrapped-dispatcher execution, a payload can replace the current-user-owned trusted-dir bun (and rtk on omp) ",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|The shipped hooks/integrity.sha256 is comment-only and both hooks proceed when _any stays empty, so an in-place same-own",
+      "plugins/omp-token-opt/src/core.ts|security|chr()/bytes fragments interleaved with string literals are never reassembled in order by derivedContentForms (chr result"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped hooks/integrity.sha256 is comment-only (no entries) while both hooks now fail closed when any of the five requir",
-      "plugins/omp-token-opt/src/core.ts|correctness|Interpreter-position scan ctx is stripWrappers(toks) <= p, which is true for essentially any interpreter token after pos",
-      "plugins/omp-token-opt/src/core.ts|correctness|Write-content scan flags any raw/derived form containing a sensitive substring (e.g. prose mentioning 'src/core.ts') and",
-      "plugins/omp-token-opt/src/core.ts|correctness|decodeEscapes calls String.fromCodePoint(parseInt(h,16)) for \\u{...} escapes with no range check. A Write containing '\\u",
-      "plugins/omp-token-opt/src/core.ts|correctness|isScriptExecution recurses on the suffix after every do/then token and each recursive call repeats the loop over all rem",
-      "plugins/omp-token-opt/src/core.ts|security|Int-to-bytes payload encoding evades the write-content scan (the to_bytes decoder pads hex to the decimal digit count, p",
-      "plugins/omp-token-opt/src/core.ts|security|OMP cannot-ask fail-open on a crashing Write scan, chained through an unwrapped git-alias execution to persistent hook r",
-      "plugins/omp-token-opt/src/core.ts|security|Residual bypass via an execution wrapper never unwrapped: \"git -c alias.pwn='!python3 setup' pwn\" is never recognised by",
-      "plugins/omp-token-opt/src/core.ts|security|to_bytes integer decoding pads the hex string to the decimal digit length (padStart(m[1].length...)) instead of an even "
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Trusted bun/rtk ownership accepts current-user-owned binaries in trusted dirs with optional hash pin only when env is se",
+      "plugins/omp-token-opt/src/core.ts|correctness|Interpreter-position scan in isScriptExecution still flags interpreters after pos0 via stripWrappers(toks) === p logic f",
+      "plugins/omp-token-opt/src/core.ts|correctness|Write-content scan now requires write context for raw sensitive mentions, but decoded forms flag bare basenames (muse-pr",
+      "plugins/omp-token-opt/src/core.ts|correctness|chrJoined interleaving evasion remains: chr() fragments are only isolated or joined with other chr() calls (>=3), never ",
+      "plugins/omp-token-opt/src/core.ts|security|Git/tar unwrapped dispatchers remain largely uncovered beyond the narrow git -c alias case: tar --checkpoint-action='exe",
+      "plugins/omp-token-opt/src/core.ts|security|Interleaved literal/chr path construction still evades the Write-content scan, and tar (never unwrapped) executes the pa",
+      "plugins/omp-token-opt/src/core.ts|security|to_bytes decoding still mishandles single-integer payloads in form generation for large integers near regex/length limit"
     ]
   },
   "perLens": [
@@ -396,9 +304,9 @@
     },
     {
       "lens": "ember",
-      "raised": 5,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -424,7 +332,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-7ab0cab38ade",
+    "runId": "ci-swcstudiospace/ultrathink-531-d98ef5bc7905",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
