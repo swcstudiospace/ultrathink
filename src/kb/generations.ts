@@ -125,7 +125,13 @@ function osResolvedSymlinkTarget(root: string, rawAbsPath: string): string | nul
 		} else candSegs.push(seg);
 	}
 	const rootSegs = rootReal.split(sep).filter((s) => s !== "");
-	const inside = candSegs.length > rootSegs.length && rootSegs.every((s, i) => candSegs[i] === s);
+	// F-18: case-fold the prefix comparison like the other containment
+	// checks: on case-insensitive filesystems (default APFS/NTFS) a
+	// symlink target spelled with different casing for the repo prefix
+	// is still in-tree and must not be judged out-of-tree.
+	const inside =
+		candSegs.length > rootSegs.length &&
+		rootSegs.every((s, i) => candSegs[i]?.toLowerCase() === s.toLowerCase());
 	return inside ? candSegs.slice(rootSegs.length).join("/") : null;
 }
 

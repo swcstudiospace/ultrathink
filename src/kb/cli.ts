@@ -35,6 +35,7 @@ import {
 	openSync,
 	readFileSync,
 	readSync,
+	statSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
@@ -660,8 +661,13 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			!strong &&
 			(segments.includes("BEARER") || segments.includes("AUTHORIZATION")) &&
 			v.length < 8
-		)
+		) {
+			// F-19: 4-7 char values are boundary-scrubbed like other short
+			// secrets, so a bare echoed token cannot leak verbatim; <4
+			// char values stay skipped (boundary hits would corrupt text).
+			if (v.length >= 4) shortSecretValues.push(v);
 			continue;
+		}
 		// Exact-scrub every non-innocuous credential value, however short
 		// (F-21): a 4-7 char embed/KB token echoed bare must not leak;
 		// innocuous flag values were filtered above so diagnostics stay intact.
@@ -806,13 +812,31 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// them in later error lines.
 		const cwdKey = deps.cwd ?? process.cwd();
 		try {
-			// F-19: load the config once per cwd per process and reuse it;
-			// reloading (with getter/file side-effects) on every error
-			// formatting is a perf/DoS regression on the error path.
-			let cfg = configCredCache.get(cwdKey);
+			// F-19/F-16: load the config once per cwd+config identity per
+			// process and reuse it; reloading (with getter/file
+			// side-effects) on every error formatting is a perf/DoS
+			// regression on the error path. The identity covers the
+			// injected env (paths derive from deps.env, not process.env)
+			// and each config file's mtime/size, so a call under a
+			// different HOME/XDG/CLAUDE_CONFIG_DIR or after a config
+			// rotation never reuses the first config's harvested secrets.
+			const configSources = claudeConfigPaths(cwdKey, envAll);
+			const cacheKey = [
+				cwdKey,
+				...configSources.map((src) => {
+					const p = typeof src === "string" ? src : src.path;
+					try {
+						const st = statSync(p);
+						return `${p}:${st.mtimeMs}:${st.size}`;
+					} catch {
+						return `${p}:missing`;
+					}
+				}),
+			].join("\0");
+			let cfg = configCredCache.get(cacheKey);
 			if (cfg === undefined) {
-				cfg = loadConfig(claudeConfigPaths(cwdKey));
-				configCredCache.set(cwdKey, cfg);
+				cfg = loadConfig(configSources);
+				configCredCache.set(cacheKey, cfg);
 			}
 			walkCred(cfg);
 		} catch {

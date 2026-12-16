@@ -1786,6 +1786,31 @@ export async function buildUnifiedIndex(
 						throw new Error(
 							`file ${path} is in the HEAD pin but was not walked/read for indexing; refusing to silently omit it under the build head`,
 						);
+					// F-17: pinnedHeadText is also null for oversize blobs
+					// (the pin caps at DEFAULT_MAX_FILE_BYTES), and a
+					// not-walked oversize path has no walkedAny entry, so
+					// the check above cannot see it. Probe the on-disk
+					// entry: an oversize regular file refuses as
+					// OverBudget; a dangling symlink/gitlink stays exempt;
+					// a missing pinned file fails closed like the
+					// text-non-null case instead of being silently omitted.
+					try {
+						const st = lstatSync(join(repoRoot, ...path.split("/")));
+						if (!st.isFile()) continue;
+						if (st.size > budgets.maxFileBytes)
+							throw new OverBudgetError(
+								"file-too-large",
+								`${path} is ${st.size} bytes (maxFileBytes=${budgets.maxFileBytes})`,
+							);
+					} catch (probeErr) {
+						if (probeErr instanceof OverBudgetError) throw probeErr;
+						throw new Error(
+							`file ${path} is in the HEAD pin but was not walked/read for indexing; refusing to silently omit it under the build head`,
+						);
+					}
+					throw new Error(
+						`file ${path} is in the HEAD pin but was not walked/read for indexing; refusing to silently omit it under the build head`,
+					);
 				}
 			}
 			const remoteByPath = new Map(
