@@ -909,6 +909,10 @@ export function readContainedRepoFile(
 			if (total > maxBytes) return null;
 			chunks.push(Buffer.from(buf.subarray(0, n)));
 		}
+		// F-23: EOF after truncation (or extra bytes from growth) is not a
+		// complete read: total must equal the opened fd's fstat size, else
+		// callers would hash/index a torn prefix as the file's content.
+		if (total !== opened.size) return null;
 		const text = Buffer.concat(chunks).toString("utf8");
 		// F-18 r2: post-read revalidation (the /proc-less TOCTOU guard):
 		// bytes came from the fd, but re-resolve target+walked paths now and
@@ -933,6 +937,9 @@ export function readContainedRepoFile(
 			for (const p of [finalAgain, finalWalked]) {
 				const st = statSync(p);
 				if (st.dev !== opened.dev || st.ino !== opened.ino) return null;
+				// F-23: a size change during/after the read (truncate/grow on
+				// the same inode) means the bytes are not a stable snapshot.
+				if (st.size !== total) return null;
 				const segs = relative(rootReal, p)
 					.split(sep)
 					.filter((s) => s !== "");
