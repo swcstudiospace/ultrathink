@@ -62,6 +62,24 @@ public class GitTool
         return $"<untrusted_source path=\"{safePath}\">\n{cleaned}\n</untrusted_source>";
     }
 
+    /// <summary>F-3: scoped ListFiles entries are attacker-chosen names reaching the model as tool output; neutralize controls/format chars/markup and bound length (mirrors WikiGenerator.SanitizeUntrustedPath).</summary>
+    internal static string SanitizeScopedListEntry(string path)
+    {
+        var builder = new StringBuilder(path.Length);
+        foreach (var c in path)
+        {
+            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format) continue;
+            builder.Append(char.IsControl(c) ? ' ' : c);
+        }
+        var cleaned = builder.ToString().Replace('\\', '/').Replace('<', '＜').Trim();
+        if (cleaned.Length > 200)
+        {
+            cleaned = cleaned[..200];
+            if (cleaned.Length > 0 && char.IsHighSurrogate(cleaned[^1])) cleaned = cleaned[..^1];
+        }
+        return cleaned;
+    }
+
     public bool IsReadAllowed(string? relativePath)
     {
         if (_allowedReadFiles is null || string.IsNullOrWhiteSpace(relativePath)) return _allowedReadFiles is null;
@@ -623,6 +641,10 @@ Glob Examples:
                 .Where(IsReadAllowed)
                 .OrderBy(f => f)
                 .Take(maxResults)
+                // F-3: scoped (restricted) listings reach the model as raw
+                // tool output; sanitize attacker-chosen names (controls,
+                // format chars, markup) like prompt-embedded paths.
+                .Select(f => _allowedReadFiles is null ? f : SanitizeScopedListEntry(f))
                 .ToArray();
         }, cancellationToken);
     }

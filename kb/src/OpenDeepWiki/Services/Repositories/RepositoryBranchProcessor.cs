@@ -131,7 +131,10 @@ public sealed class RepositoryBranchProcessor(
                 if (pendingSkipped.Count > 0)
                 {
                     var union = changedPaths.ToList();
-                    var keys = new HashSet<string>(union.Select(p => $"{p.Path}|{p.Status}|{p.OldPath}"), StringComparer.OrdinalIgnoreCase);
+                    // F-3: source paths are case-sensitive (Ordinal, like
+                    // GitTool/DocTool); IgnoreCase would drop a genuine
+                    // case-variant file from the union.
+                    var keys = new HashSet<string>(union.Select(p => $"{p.Path}|{p.Status}|{p.OldPath}"), StringComparer.Ordinal);
                     foreach (var pending in pendingSkipped)
                     {
                         if (keys.Add($"{pending.Path}|{pending.Status}|{pending.OldPath}")) union.Add(pending);
@@ -173,12 +176,15 @@ public sealed class RepositoryBranchProcessor(
             var anyNeedsFollowUp = false;
             var followUpLanguageIds = new List<string>();
             var outcomeByLanguage = new Dictionary<string, (bool NeedsFollowUp, int PagesWritten)>();
-            if (forceFullGeneration || driftRequiresFullGeneration)
+            if (!isIncremental)
             {
-                // Drop scout-review-pending markers before the full pass so
-                // GenerateDocumentsAsync does not exclude those leaves; the
-                // baseline advances to the tip afterwards, outside the
-                // deferred re-add window.
+                // F-4: drop scout-review-pending markers before ANY full pass
+                // (forced, drift-escalated, or scheduled non-incremental —
+                // e.g. PreviousCommitId==CommitId after the baseline already
+                // advanced past a deferred leaf) so GenerateDocumentsAsync
+                // does not exclude those leaves; gating on force/drift alone
+                // stranded them once the baseline advanced outside the
+                // deferred re-add window (ClearDriftAsync runs too late).
                 var languageIdsForMarkers = languages.Select(l => l.Id).ToList();
                 var pendingMarkers = await context.WikiPageGenerationRecords
                     .Where(r => !r.IsDeleted && languageIdsForMarkers.Contains(r.BranchLanguageId)

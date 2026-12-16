@@ -325,7 +325,8 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             if (pendingSkippedPaths.Count > 0)
             {
                 var union = changedPaths.ToList();
-                var keys = new HashSet<string>(union.Select(p => $"{p.Path}|{p.Status}|{p.OldPath}"), StringComparer.OrdinalIgnoreCase);
+                // F-3: source paths are case-sensitive (Ordinal, like GitTool/DocTool).
+                var keys = new HashSet<string>(union.Select(p => $"{p.Path}|{p.Status}|{p.OldPath}"), StringComparer.Ordinal);
                 foreach (var pending in pendingSkippedPaths)
                 {
                     if (keys.Add($"{pending.Path}|{pending.Status}|{pending.OldPath}"))
