@@ -229,13 +229,14 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 	// numbers, booleans/levels, strict PATH lists under path names,
 	// LANG/TERM/TZ/HOSTNAME under their own names).
 	// F-65: an 8-11 char alphanumeric password (abcd1234) under an innocuous name is a credential even though <12.
-	if (/[A-Za-z]/.test(trimmed) && /\d/.test(trimmed) && trimmed.length >= 6) return true;
+	if (/[A-Za-z]/.test(trimmed) && /\d/.test(trimmed) && trimmed.length >= 4) return true;
 	// F-60: letters-only (and letter/separator-only, no digit) bare tokens
 	// >=6 chars are credentials too -- benign short words already returned
 	// above (benignShort, LANG/TERM/TZ/HOSTNAME/PATH shapes).
-	if (/^[A-Za-z]+$/.test(trimmed) && trimmed.length >= 6) return true;
-	if (/^[A-Za-z][A-Za-z_-]*[A-Za-z]$/.test(trimmed) && trimmed.length >= 6) return true;
-	return trimmed.length >= 12;
+	// F-64: 4-5 char bare tokens under innocuous names are credentials too (no fall-through survival).
+	if (/^[A-Za-z]+$/.test(trimmed) && trimmed.length >= 4) return true;
+	if (/^[A-Za-z][A-Za-z_-]*[A-Za-z]$/.test(trimmed) && trimmed.length >= 4) return true;
+	return trimmed.length >= 4;
 }
 
 export function buildSandboxEnv(

@@ -49,7 +49,8 @@ export type TrexFixer = (
 	input: FixerSessionInput,
 	// F-56: the only sanctioned reproduction path is the bubblewrap
 	// sandbox runner in ctx -- never a bare host shell/process env.
-	ctx?: { signal?: AbortSignal; runSandboxed?: TrexCommandRunner },
+	// F-59: runSandboxed is REQUIRED, not an optional hint -- execution must go through the bubblewrap runner.
+	ctx: { signal?: AbortSignal; runSandboxed: TrexCommandRunner },
 ) => Promise<FixerResult>;
 
 /** Builds the uplifted fix prompt for one fixer round. Pure. Contains no untrusted sandbox output. */

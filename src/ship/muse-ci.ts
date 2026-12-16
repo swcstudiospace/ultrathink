@@ -1084,6 +1084,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						.filter((l) => !/^\s*(?:http\.)?extraheader\s*=/i.test(l))
 						.join("\n");
 					h.update(cfg);
+					// F-56: resolve core.hooksPath + include.path/includeIf.*.path targets (relative to the config dir) and hash them -- a hook/helper planted there must change the surface.
+					const resolveCfgPath = (v: string): string => { const t = v.trim(); const e = t.startsWith("~/") ? join(process.env.HOME ?? "~", t.slice(2)) : t; return isAbsolute(e) ? e : join(dir, e); };
+					for (const m of cfg.matchAll(/^\s*path\s*=\s*([^\n\r]+)$/gim)) { try { h.update(readFileSync(resolveCfgPath(m[1] as string))); } catch { h.update("missing-include"); } h.update("\0"); }
+					const hp = /^\s*hooksPath\s*=\s*([^\n\r]+)$/im.exec(cfg)?.[1];
+					if (hp) { h.update(`hooksPath=${hp}\0`); try { for (const n of readdirSync(resolveCfgPath(hp)).sort()) { h.update(n); try { const st = lstatSync(join(resolveCfgPath(hp), n)); h.update(`\0${(st.mode & 0o7777).toString(8)}\0`); } catch { h.update("?"); } try { h.update(readFileSync(join(resolveCfgPath(hp), n))); } catch { h.update("?"); } h.update("\0"); } } catch { h.update("no-hooksPath"); } }
 				} catch {
 					h.update("no-config");
 				}
@@ -1132,10 +1137,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		} catch {
 			return false;
 		}
-		if (phase === "pre" && gitSurfaceBaseline === undefined) {
-			const g = gitSurfaceDigest(input.cwd);
-			if (g) gitSurfaceBaseline = g;
-		}
+		// F-56: do NOT adopt the pre-check surface as baseline -- adoption happens only after the TREX finish baseline verifies (below).
 		if (phase === "post") {
 			// F-56: never adopt the first post-fix observation as a trusted
 			// baseline -- a helper writing (or committing) during the long
@@ -1176,7 +1178,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		if (baseline !== undefined) {
 			try {
 				const ok = (await trexTreeDigest(input.cwd)) === baseline;
-				if (ok) finishBaselineVerifiedAtPre = true;
+				if (ok) { finishBaselineVerifiedAtPre = true; if (gitSurfaceBaseline === undefined) { const g = gitSurfaceDigest(input.cwd); if (!g) return false; gitSurfaceBaseline = g; } }
 				return ok;
 			} catch {
 				return false;
@@ -1193,6 +1195,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		} catch {
 			return false;
 		}
+		// F-56: no finish baseline and no fixer window -- only now adopt the surface.
+		if (gitSurfaceBaseline === undefined) { const g = gitSurfaceDigest(input.cwd); if (!g) return false; gitSurfaceBaseline = g; }
 		return true;
 	};
 	// Human kill switch: a PR carrying the suspend label keeps its review and

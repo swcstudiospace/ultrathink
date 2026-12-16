@@ -90,7 +90,13 @@ function isZeroCountSummary(line: string): boolean {
 		// F-63: benign compounds fail-safe / errors-free / fails-free / no-error(s) / error-free.
 		.replace(/\b(?:errors?|fails?|failures?)[-\s]?free\b/gi, " ")
 		.replace(/\bfail[-\s]?safe\b/gi, " ")
-		.replace(/\bno[-\s]+errors?\b/gi, " ");
+		// F-63: worded zero counts ("no failures found", "zero errors",
+		// "no failed tests", "errors: none") are benign summaries too --
+		// previously they left an ERROR_MARKER and minted errors on exit-0.
+		.replace(/\bno\s+(?:errors?|failures?|fails?|failed|exceptions?)\b(?:\s+found)?/gi, " ")
+		.replace(/\bzero\s+(?:errors?|failures?|fails?|failed|exceptions?)\b/gi, " ")
+		.replace(/\b(?:errors?|failures?|fails?|failed)\s*:\s*none\b/gi, " ")
+		.replace(/\bwithout\s+(?:errors?|failures?|any\s+errors?)\b/gi, " ");
 	if (stripped === line) return false;
 	return !ERROR_MARKER.test(stripped);
 }

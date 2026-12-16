@@ -1228,8 +1228,8 @@ function trexQuarantineMarkerIsValid(cwd: string): boolean {
 		} catch {
 			/* absent */
 		}
-		// F-47: with no corroborated secret left (mirror/per-cwd copies deleted), any surviving cwd-bound anchor fails closed instead of clearing quarantine.
-		if (secretsList.length === 0) {
+		// F-61: unauthenticated shaped-anchor fallback REMOVED -- a valid MAC under a corroborated secret is always required; a 64-hex-shaped plant must never forge quarantine.
+		if (false) {
 			// F-59: no-secret fallback still requires a fully-shaped, fresh,
 			// cwd-bound anchor (real 0600 same-uid file, v1, reason, fresh
 			// `at`, 64-hex mac) -- a bare {cwdHash} plant, journal line, or
@@ -1365,7 +1365,9 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 	// primary surviving after the mirror secret alone was deleted, which
 	// validation rejects -- must not clear quarantine while fresh anchors remain.
 	const anySecretPresent = trexQuarantineSecret(false) !== null;
-	if (!anySecretPresent) {
+	void anySecretPresent;
+	// F-61: no-secret shaped-anchor fallback removed (MAC required, see trexQuarantineMarkerIsValid).
+	if (false) {
 		const anchors = [
 			trexQuarantineMarkerPath(cwd),
 			trexQuarantineMirrorPath(cwd),
@@ -1504,26 +1506,64 @@ function trexPersistentPath(cwd: string, kind: string): string {
 function trexPersistentMirrorPath(path: string): string {
 	return join(dirname(trexQuarantineCachePath("")), `.loop-mirror-${path.split("/").pop() ?? path}`);
 }
+// F-60: MAC-authenticated persistent records under a corroborated (primary+mirror) secret, strict owner/mode/no-symlink reads; present-but-invalid fails closed via persistentRecordInvalid.
+function readStrictSecretFile(p: string): Buffer | null {
+	try {
+		const st = lstatSync(p);
+		if (st.isSymbolicLink() || !st.isFile()) return null;
+		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+		if (euid !== undefined && st.uid !== euid) return null;
+		if ((st.mode & 0o777) !== 0o600) return null;
+		const b = Buffer.from(readFileSync(p, "utf8").trim(), "hex");
+		return b.length >= 32 ? b : null;
+	} catch { return null; }
+}
+function trexPersistentSecret(create: boolean): Buffer | null {
+	const pp = join(trexQuarantineBaseDir(), ".loop-persistent-secret");
+	const mp = join(dirname(trexQuarantineCachePath("")), ".loop-persistent-secret");
+	const a = readStrictSecretFile(pp); const b = readStrictSecretFile(mp);
+	if (a && b && a.equals(b)) return a;
+	if (!create) return null;
+	const buf = randomBytes(32);
+	for (const p of [pp, mp]) { try { mkdirSync(dirname(p), { recursive: true, mode: 0o700 }); writeFileNoFollow(p, Buffer.from(`${buf.toString("hex")}\n`)); } catch { /* per-copy */ } }
+	const ra = readStrictSecretFile(pp); const rb = readStrictSecretFile(mp);
+	return ra && rb && ra.equals(rb) ? buf : null;
+}
+function persistentMac(secret: Buffer, path: string, value: unknown): string {
+	return createHmac("sha256", secret).update(`${path.split("/").pop()}\n${JSON.stringify(value)}`).digest("hex");
+}
 function writeTrexPersistentJson(path: string, value: unknown): void {
+	const secret = trexPersistentSecret(true);
+	if (!secret) return;
+	const envelope = `${JSON.stringify({ v: 1, payload: value, mac: persistentMac(secret, path, value) })}\n`;
 	for (const p of [path, trexPersistentMirrorPath(path)]) {
-		try {
-			mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
-			writeFileNoFollow(p, Buffer.from(`${JSON.stringify(value)}\n`));
-		} catch {
-			/* best-effort per copy */
-		}
+		try { mkdirSync(dirname(p), { recursive: true, mode: 0o700 }); writeFileNoFollow(p, Buffer.from(envelope)); } catch { /* best-effort per copy */ }
 	}
 }
 function readTrexPersistentJson(path: string): Record<string, unknown> | null {
+	const secret = trexPersistentSecret(false);
+	if (!secret) return null;
 	for (const p of [path, trexPersistentMirrorPath(path)]) {
 		try {
-			const o = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
-			if (o && typeof o === "object") return o;
-		} catch {
-			/* try mirror */
-		}
+			const st = lstatSync(p);
+			if (st.isSymbolicLink() || !st.isFile() || st.size > 65536) continue;
+			const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+			if (euid !== undefined && st.uid !== euid) continue;
+			if ((st.mode & 0o777) !== 0o600) continue;
+			const o = JSON.parse(readFileSync(p, "utf8")) as { v?: unknown; payload?: unknown; mac?: unknown };
+			if (o.v !== 1 || !o.payload || typeof o.payload !== "object" || typeof o.mac !== "string") continue;
+			const want = Buffer.from(persistentMac(secret, path, o.payload), "utf8");
+			const got = Buffer.from(o.mac, "utf8");
+			if (got.length !== want.length || !timingSafeEqual(got, want)) continue;
+			return o.payload as Record<string, unknown>;
+		} catch { /* try mirror */ }
 	}
 	return null;
+}
+function persistentRecordInvalid(path: string): boolean {
+	let present = false;
+	for (const p of [path, trexPersistentMirrorPath(path)]) { try { lstatSync(p); present = true; } catch { /* absent */ } }
+	return present && readTrexPersistentJson(path) === null;
 }
 /** F-58: deleting the superseded persistent record keeps a later process from reading a stale digest/unavailable/window state as current. */
 function deleteTrexPersistent(cwd: string, kind: string): void {
@@ -1548,15 +1588,18 @@ function persistTrexDigestUnavailable(cwd: string): void {
 	writeTrexPersistentJson(trexPersistentPath(cwd, "digest-unavailable"), { unavailable: true });
 }
 function trexPersistentDigestUnavailableFor(cwd: string): boolean {
+	// F-60: a present-but-unauthenticated finish/unavailable record fails closed.
 	return (
-		readTrexPersistentJson(trexPersistentPath(cwd, "digest-unavailable"))?.unavailable === true
+		readTrexPersistentJson(trexPersistentPath(cwd, "digest-unavailable"))?.unavailable === true ||
+		persistentRecordInvalid(trexPersistentPath(cwd, "finish-digest")) ||
+		persistentRecordInvalid(trexPersistentPath(cwd, "digest-unavailable"))
 	);
 }
 function persistTrexFixerWindowSeen(cwd: string): void {
 	writeTrexPersistentJson(trexPersistentPath(cwd, "fixer-window"), { seen: true });
 }
 function trexPersistentFixerWindowSeenFor(cwd: string): boolean {
-	return readTrexPersistentJson(trexPersistentPath(cwd, "fixer-window"))?.seen === true;
+	return readTrexPersistentJson(trexPersistentPath(cwd, "fixer-window"))?.seen === true || persistentRecordInvalid(trexPersistentPath(cwd, "fixer-window"));
 }
 /** F-59: evidence is cwd-keyed -- a global record let one window's pid
  * re-quarantine unrelated later runs for the full TTL. */
@@ -1591,6 +1634,7 @@ function clearTrexPersistentUnattributedEvidence(cwd?: string): void {
 function hasPersistentUnattributedEvidence(cwd?: string): boolean {
 	const target = trexUnattributedCwd(cwd);
 	if (!target) return false;
+	if (persistentRecordInvalid(trexUnattributedEvidencePath(target))) return true; // F-60 fail closed
 	const rec = readTrexPersistentJson(trexUnattributedEvidencePath(target));
 	if (!rec || rec.seen !== true) return false;
 	// F-61: evidence expires (same TTL as quarantine) and is cleared on a
@@ -1679,7 +1723,8 @@ function harvestTrexHostSecretValues(): string[] {
 			([k, v]) =>
 				typeof v === "string" &&
 				!innocentEnv.has(k) &&
-				(v.length >= 8 || (v.length >= 4 && isCredentialEnvName(k))),
+				// F-64: harvest short (4-7 char) env credentials too, not only >=8 / credential-named.
+				v.trim().length >= 4,
 		)
 		.map(([, v]) => v as string);
 	const push = (v: string): void => {
@@ -1956,8 +2001,10 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 		// unattributed-new-process check after the kill passes fails
 		// closed (blocks patch collection) instead.
 		const newInWindow = before.get(pid) !== start;
-		if (before.get(pid) === start && !owned) return false;
-		if (newInWindow && !owned && !isOwnDescendant(pid)) return false;
+		// F-62: unattributed new-in-window pids (flagged in fixerUnattributedSeen) ARE victims -- kill them, do not merely flag.
+		const unattributed = fixerUnattributedSeen.has(`${pid}:${start}`);
+		if (before.get(pid) === start && !owned && !unattributed) return false;
+		if (newInWindow && !owned && !unattributed && !isOwnDescendant(pid)) return false;
 		try {
 			const status = readFileSync(`/proc/${pid}/status`, "utf8");
 			const m = /^Uid:\s+(\d+)/m.exec(status);
@@ -4912,6 +4959,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const scrubbedEnv = buildSandboxEnv(savedEnv, config.sandbox.envAllowlist).env;
 			for (const k of Object.keys(process.env)) delete process.env[k];
 			Object.assign(process.env, scrubbedEnv);
+			// F-59: block in-process network exfiltration during the fixer session (fetch stub); any attempt voids trust below.
+			const origFetch = globalThis.fetch;
+			let fixerFetchAttempted = false;
+			globalThis.fetch = (() => { fixerFetchAttempted = true; return Promise.reject(new Error("network disabled during fixer session")); }) as typeof fetch;
 			try {
 				fixerResult = await input.fixer(fixerInput, {
 					signal: input.signal,
@@ -4921,9 +4972,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					runSandboxed: (command, opts) => runner(command, { ...opts, cwd: input.cwd }),
 				});
 			} finally {
+				globalThis.fetch = origFetch;
 				for (const k of Object.keys(process.env)) delete process.env[k];
 				Object.assign(process.env, savedEnv);
 			}
+			if (fixerFetchAttempted) throw new Error("fixer attempted in-process network fetch during session; refusing to trust in-process fixer edits");
 			// F-58: env scrub + runSandboxed hint do not contain an in-process fixer; any non-bubblewrap host process it spawned (owned or unattributed, incl. via a supervisor) voids trust in its edits -- throw into the audit/restore path.
 			try {
 				recordOwnDescendantPids(fixerPidsBefore);

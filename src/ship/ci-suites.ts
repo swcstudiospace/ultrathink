@@ -418,10 +418,11 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				// F-58: long secrets split into <4-char fragments padded
 				// into arbitrarily long filler strings must still tile.
 				// F-64: short secrets (<8) split into 2-3 char fragments in long filler must tile too; small fragments count from any part for every length (deadline + >=2-fragment rule bound false positives).
-				const smallFromAnyPart = s.length >= 2;
-				const labelled = true;
+				// F-57: per-part snapshot (one part advances dp at most one fragment) and small fragments only from short labelled parts.
+				const dpPrev = [...dp];
+				const labelled = part.length <= 28;
 				for (let i = 0; i < s.length; i += 1) {
-					if (!Number.isFinite(dp[i])) continue;
+					if (!Number.isFinite(dpPrev[i])) continue;
 					// Longest prefix of s[i..] contained in this one part.
 					let lo = 1;
 					let hi = s.length - i;
@@ -435,8 +436,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					}
 					for (let len = 1; len <= best; len += 1) {
 						if (len < 4 && !labelled) continue;
-						if (len < 4 && !smallFromAnyPart) continue;
-						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dp[i] as number) + 1);
+						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dpPrev[i] as number) + 1);
 					}
 				}
 			}
@@ -548,7 +548,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				if (joinedParts.includes(rot) || parts.some((p) => p.includes(rot))) return true;
 				// F-50: probe with a 3-char head so a rotation split into
 				// <=3-char fragments (no 4-char contiguous head) still gates in.
-				if (joinedParts.includes(rot.slice(0, 3)) && (await fragmentCoverLeak(parts, rot)))
+				// F-58: no contiguous-head gate -- a 1-2 char first fragment never contains rot.slice(0,3) contiguously.
+				if (await fragmentCoverLeak(parts, rot))
 					return true;
 			}
 			return false;
