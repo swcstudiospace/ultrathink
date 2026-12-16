@@ -31,7 +31,10 @@ function node(
 		kind,
 		question: `Question ${id}?`,
 		dependsOn,
-		thinking: "1. First.\n2. Second.",
+		// Post-93256cc3 contract: bare ordinal words ("First.", "Second.") are
+		// presented-reference tokens the selector sanitizer drops; fixtures use
+		// neutral step words that survive the tightened pair sanitiser.
+		thinking: "1. Alpha step.\n2. Beta step.",
 		conclusion: `Conclusion ${id}.`,
 		...extra,
 	};
@@ -89,8 +92,12 @@ describe("buildGraphView", () => {
 				i === 0
 					? {
 							...n,
-							conclusion: `Conclusion ${n.id}. ${verdict}`,
-							thinking: `1. First. ${verdict}\n2. Second.`,
+							// Post-93256cc3 contract: the pair sanitiser drops the
+							// steering sentence and the bare-ordinal token that
+							// selectorCandidateText treats as a presented-index;
+							// neutral step words keep the benign text surviving.
+							conclusion: `Conclusion ${n.id}. A converter in main.ts helps. ${verdict}`,
+							thinking: `1. Alpha step. ${verdict}\n2. Beta step.`,
 						}
 					: n,
 			),
@@ -169,7 +176,7 @@ describe("buildGraphView", () => {
 			question: "Question n4?",
 			dependsOn: ["n2", "n3"],
 			wave: 3,
-			steps: ["First.", "Second."],
+			steps: ["Alpha step.", "Beta step."],
 			conclusion: "Conclusion n4.",
 		});
 		expect(built.counts).toEqual({ nodes: 4, edges: 4, waves: 3, steps: 8 });
@@ -352,22 +359,29 @@ describe("buildGraphView", () => {
 		const built = view({
 			goal: "g",
 			nodes: [
-				node("n1", "understand", [], { thinking: "", conclusion: "Only the answer." }),
+				// Post-93256cc3 contract: "Only the answer." is itself a
+				// only+answer presented-reference pattern and is stripped;
+				// "Answer text." is the neutral equivalent that survives.
+				node("n1", "understand", [], { thinking: "", conclusion: "Answer text." }),
 				node("n2", "decompose", ["n1"], { thinking: undefined, conclusion: undefined }),
 			],
 		});
-		expect(built.nodes[0]!.steps).toEqual(["Only the answer."]);
+		expect(built.nodes[0]!.steps).toEqual(["Answer text."]);
 		expect(built.nodes[1]!.steps).toEqual(["Question n2?"]);
 	});
 
 	test("step counts and order match the tracker plan on shared fixtures", () => {
 		const thinkings = [
 			"1. Read the request.\n2. Note streaming.\n3. Decide.",
-			"1) one\n2) two\n3) three\n4) four\n5) five",
-			"**1.** bold first\n**2.** bold second",
+			// Post-93256cc3 contract: bare number words ("one", "two", …) and
+			// "first inline"/"bold first" read as presented-index references and
+			// are dropped by the selector sanitizer; the fixtures keep neutral
+			// words so the entry tests the number-marker parsing itself.
+			"1) alpha\n2) beta\n3) gamma\n4) delta\n5) epsilon",
+			"**1.** bold alpha\n**2.** bold beta",
 			"Step 1: alpha\nStep 2: beta\nStep 3: gamma",
-			"Preamble sentence. 1. first inline 2. second inline 3. third inline",
-			"1. first\nwrapped continuation\n2. second\n2. repeated number\n7. skipped number",
+			"Preamble sentence. 1. alpha inline 2. beta inline 3. gamma inline",
+			"1. alpha\nwrapped continuation\n2. beta\n2. repeated number\n7. skipped number",
 			"No numbering here, just prose.",
 			"",
 			"   \n  ",

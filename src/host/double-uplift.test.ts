@@ -35,7 +35,13 @@ const theme = {
 };
 const p = paint(theme);
 
-/** A 7-node Double Uplift record: 1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59. */
+/**
+ * A 7-node Double Uplift record. Post-50fd8518 contract (F-28): the derived
+ * accounting line uses the same trim-aware allocation as
+ * recordedBranchSpendExceeded — SHAPE §4.2 trims the 7x generate default of 49
+ * to 47 under the 48 ceiling, so the line reads 1 graph + 7 node trees
+ * (47 branches + 7 selections) + 2 uplifts = 57.
+ */
 function record7(): SessionRecord {
 	const nodes = Array.from({ length: 7 }, (_, i) => ({
 		id: `n${i + 1}`,
@@ -65,7 +71,7 @@ describe("buildPlanView double uplift projection", () => {
 		const view = buildPlanView(record7(), 0);
 		expect(view.nodes).toHaveLength(7);
 		expect(view.promptAccounting).toBe(
-			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59 (derived)",
+			"1 graph + 7 node trees (47 branches + 7 selections) + 2 uplifts = 57 (derived)",
 		);
 	});
 	test("F-27: a recorded measured promptAccounting is honoured verbatim when per-node stamps sum exactly to it", () => {
@@ -102,7 +108,7 @@ describe("buildPlanView double uplift projection", () => {
 		} as unknown as SessionRecord;
 		const view = buildPlanView(recorded, 0);
 		expect(view.promptAccounting).toBe(
-			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59 (derived)",
+			"1 graph + 7 node trees (47 branches + 7 selections) + 2 uplifts = 57 (derived)",
 		);
 		expect(view.branchBudgetExceeded).toBe(true);
 	});
@@ -128,7 +134,7 @@ describe("buildPlanView double uplift projection", () => {
 		} as unknown as SessionRecord;
 		const view = buildPlanView(forged, 0);
 		expect(view.promptAccounting).toBe(
-			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59 (derived)",
+			"1 graph + 7 node trees (47 branches + 7 selections) + 2 uplifts = 57 (derived)",
 		);
 		expect(view.nodes[0]?.conclusion).toContain("Ship it");
 		expect(view.nodes[0]?.conclusion).not.toContain("third candidate");
@@ -160,7 +166,7 @@ describe("buildPlanView double uplift projection", () => {
 		} as unknown as SessionRecord;
 		const view = buildPlanView(forged, 0);
 		expect(view.promptAccounting).toBe(
-			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59 (derived)",
+			"1 graph + 7 node trees (47 branches + 7 selections) + 2 uplifts = 57 (derived)",
 		);
 		expect(view.branchBudgetExceeded).toBe(true);
 		expect(view.nodes[0]?.conclusion).toContain("direct cache write");
@@ -245,9 +251,9 @@ describe("double uplift row builders", () => {
 		expect(rows).toHaveLength(1);
 	});
 
-	test("accounting row reads 1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59 (AC-56)", () => {
+	test("accounting row reads 1 graph + 7 node trees (47 branches + 7 selections) + 2 uplifts = 57 (AC-56)", () => {
 		expect(promptAccountingRows(view, p).join("\n")).toContain(
-			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59",
+			"1 graph + 7 node trees (47 branches + 7 selections) + 2 uplifts = 57",
 		);
 	});
 
@@ -281,7 +287,7 @@ describe("double uplift row builders", () => {
 			.render(100)
 			.join("\n");
 		expect(expanded).toContain(
-			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59",
+			"1 graph + 7 node trees (47 branches + 7 selections) + 2 uplifts = 57",
 		);
 		expect(expanded).toContain("[final] lines:3");
 		expect(expanded).toContain(DOUBLE_UPLIFT_ORDER_LINES[0]);
