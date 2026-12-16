@@ -52,17 +52,35 @@ curl -X POST https://wiki.example.com/api/v1/repositories/{repositoryId}/increme
 
 手动触发走高优先级队列，插队执行。API 细节见 [API 参考 → 增量更新](/docs/api-reference/incremental-updates)。
 
-## 什么会被重新生成
+## 什么会被重新生成（Phase 192 确定性契约）
 
-增量流水线按提交差异（`PreviousCommitId → TargetCommitId`）决定：
+增量流水线按“变更路径 → 页面来源记录（`DocFile.SourceFiles`）”的确定性映射选择页面，
+**不再由模型自由决定**（KB-42-03）：
 
 | 变更 | 处理 |
 | --- | --- |
-| 源码文件变更 | 重新生成受影响的章节 |
-| 新增模块/目录 | 目录树补充新章节并生成 |
-| README 变更 | 刷新项目概览 |
-| 文档正文变更 | 对应章节的翻译任务增量派发 |
-| 仅配置/文档小改 | 可能判定为无需更新（省 Token） |
+| 修改/新增文件命中某页面记录的来源 | 仅重新生成该页面（`SourceMatch`） |
+| 删除文件命中来源 | 该页面进入更新/移除流程（`DeletedSourceMatch`） |
+| 重命名 | 以旧路径命中页面（`RenamedSourceMatch`），新路径若已被记录同样命中 |
+| 删除整个目录（前缀命中） | 引用其内文件的页面命中（`DirectoryRemoval`） |
+| 未被任何页面引用的新增 | 记为孤儿新增；任意数量均在本次运行运行一次仅目录范围的结构性侦察（不能改写页面正文），基线不因孤儿新增被无限 withheld |
+| 无命中 | 零模型调用，仅推进分支基线 |
+
+其他保证：
+
+- 单次运行再生页面数上限 `MaxPagesPerIncremental`（默认 12），超出页面记入台账并置
+  `NeedsFollowUp`；连续两次超限（`NeedsFollowUp`）运行即升级为已记录漂移。
+- 每个受影响页面的运行台账（`WikiPageGenerationRecords`）记录 before/after sha256
+  与影响原因，可经 `GET /api/v1/incremental-updates/{taskId}/impact` 查询——这是
+  “仅受影响页面变化”的页面级证据。
+- 页面再生复用既有 per-page 生成机制（MuseCode `WIKI_CONTENT_*` 配置），并在每次运行后
+  把该页读取的来源并入 `DocFile.SourceFiles`（含 `EditDoc` 路径的来源修复）。
+
+**全量再生只发生在两种情况**：分支存在已记录漂移（生成失败不再升级为漂移、基线不可归因、
+超限升级、哈希台账不一致、或经 `POST /api/v1/incremental-updates/drift` 外部记录），
+以及操作员显式调用既有 regenerate 接口。触发端点（含合并 ping
+`POST /api/v1/repositories/{repositoryId}/branches/{branchId}/merge-ping`）现要求
+仓库属主或 Admin 登录。
 
 思维导图随文档变化一并刷新。
 
