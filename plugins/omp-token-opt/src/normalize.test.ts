@@ -38,6 +38,28 @@ describe("normalizeOutput", () => {
 	test("plain text is returned unchanged", () => {
 		expect(normalizeOutput("plain  text\n\n\n\n\nend ")).toBe("plain  text\n\n\n\n\nend ");
 	});
+	test("CSI aborted by a control drops the control but keeps following text and newlines", () => {
+		expect(normalizeOutput("\x1b[31\x07RED")).toBe("RED");
+		expect(normalizeOutput("\x1b[31\nred")).toBe("\nred");
+		expect(normalizeOutput("\x1b[31\rred")).toBe("\rred");
+		expect(normalizeOutput("a\x07b\x18c\x1ad\x00e\x7ff")).toBe("abcdef");
+	});
+	test("malformed CSI (parameter byte after intermediates) consumes the printable payload to the abort", () => {
+		expect(normalizeOutput("\x1b[31 32mRED\nnext")).toBe("\nnext");
+		expect(normalizeOutput("\x1b[(31mRED\nnext")).toBe("\nnext");
+		expect(normalizeOutput("\x1b[31 \x1b[0mok")).toBe("ok");
+	});
+	test("unterminated or CAN/SUB/LF-aborted strings swallow at most their own line", () => {
+		expect(normalizeOutput("\x1b]8;;https://e.test\nline two\nline three")).toBe("\nline two\nline three");
+		expect(normalizeOutput("\x1b]8;;https://e.test\x18rest")).toBe("rest");
+		expect(normalizeOutput("\x1b]8;;https://e.test\x1arest")).toBe("rest");
+		expect(normalizeOutput("\x1bPpayload\nok")).toBe("\nok");
+	});
+	test("C1 introducers and controls are stripped", () => {
+		expect(normalizeOutput("a\u009b31mb\u009b0mc")).toBe("abc");
+		expect(normalizeOutput("\u009d8;;https://e.test\u009clink")).toBe("link");
+		expect(normalizeOutput("a\u0085b\u009cc")).toBe("abc");
+	});
 });
 
 function mount(on: boolean): FakeHost {
@@ -97,6 +119,42 @@ describe("normalizeOutput through the core", () => {
 		await host.emit("sessionStart", { sessionId: "norm-noop" });
 		expect(
 			await host.emit("toolResult", { toolName: "bash", texts: ["plain output ".repeat(20)] }),
+		).toBeUndefined();
+	});
+
+	test("on: CRLF folding alone is not rewritten or booked as normalize", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-crlf" });
+		expect(
+			await host.emit("toolResult", {
+				toolName: "bash",
+				texts: ["plain\r\nlines here\r\n".repeat(20)],
+			}),
+		).toBeUndefined();
+		expect(host.savings().at(-1)?.points ?? []).toEqual([]);
+	});
+
+	test("on: an rtk-prefixed bash result still has escapes stripped", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-rtk" });
+		const reply = await host.emit("toolResult", {
+			toolName: "bash",
+			input: { command: "rtk ls" },
+			texts: ["\x1b[32mok\x1b[0m ".repeat(20)],
+		});
+		expect(reply?.text.includes("\x1b")).toBe(false);
+		expect(host.savings().at(-1)?.points?.some((p) => p.source === "normalize")).toBe(true);
+	});
+
+	test("on: the read/skim path keeps escapes verbatim (bash-only flag)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-skim" });
+		expect(
+			await host.emit("toolResult", {
+				toolName: "read",
+				input: { path: "src/x.ts" },
+				texts: ["\x1b[32mok\x1b[0m ".repeat(20)],
+			}),
 		).toBeUndefined();
 	});
 });

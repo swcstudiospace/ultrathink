@@ -752,7 +752,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					.digest("hex");
 				if (seen.has(hash)) {
 					// Name the call so the model can re-run it after the original result left its context.
-					const subject = str(event.input?.path) || str(event.input?.command);
+					const rawSubject = str(event.input?.path) || str(event.input?.command);
+					const subject =
+						flags.normalizeOutput && event.toolName === "bash"
+							? normalizeOutput(rawSubject)
+							: rawSubject;
 					const pointer = `token-opt: repeated ${toolName} result omitted (${joined.length} chars)${subject.length > 0 ? ` for ${subject.slice(0, 80)}` : ""}`;
 					const baseline = estimateTokens(joined);
 					const current = estimateTokens(pointer);
@@ -767,9 +771,30 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					.trimStart()
 					.startsWith("rtk ")
 			) {
+				// rtk already rewrote the command, so no shrink here; normalize-on still strips escapes from its
+				// output. A CRLF-only difference is left verbatim, as on the main path below.
+				if (flags.normalizeOutput) {
+					const normalized = normalizeOutput(joined);
+					if (normalized !== joined.replace(/\r\n/g, "\n")) {
+						const baseline = estimateTokens(joined);
+						const current = estimateTokens(normalized);
+						if (current < baseline) {
+							record({
+								at: Date.now(),
+								source: "normalize",
+								baseline,
+								current,
+								saved: baseline - current,
+							});
+						}
+						spendBudget(normalized);
+						return rewrite(normalized);
+					}
+				}
 				spendBudget(joined);
 				return undefined;
 			}
+			// Skim applies only to read results, so it can never bypass normalizeOutput on bash output.
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
 				let skimmed = skimSource(joined, event.input.path);
 				if (skimmed.length < joined.length) rememberSkim(event.input.path, joined);
@@ -785,8 +810,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 			// normalizeOutput applies only to terminal output (bash): stripping escapes from read/grep
 			// results would mutate file content the model asked to see verbatim.
-			const text =
+			const normalizedText =
 				flags.normalizeOutput && event.toolName === "bash" ? normalizeOutput(joined) : joined;
+			// A CRLF-only difference is not an escape strip: keep the verbatim joined text (and book no normalize
+			// point) so line endings survive exactly as before normalization existed.
+			const text = normalizedText !== joined.replace(/\r\n/g, "\n") ? normalizedText : joined;
 			const shrunk = budget
 				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP))
 				: shrinkToolText(text);
