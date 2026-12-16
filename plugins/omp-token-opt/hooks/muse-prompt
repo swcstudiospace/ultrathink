@@ -3,19 +3,16 @@
 # absolute locations only (never inherited PATH). Loader/interpreter
 # injection vars are stripped and bun spawns from a neutral cwd.
 # On failure: emit nothing (no context injection).
-# Loader vars in the inherited env were already consumed by the launching
-# process's dynamic loader before this script runs, so if present this
-# process is tainted: inject nothing rather than run bun logic. NOTE: this
-# check cannot protect the hook shell itself -- any dynamically-linked
-# launcher (env, then /bin/sh) consumes LD_PRELOAD/DYLD_* and runs preload
-# constructors before this script can act. The manifest therefore launches
-# via `env -u <loader vars> /bin/sh` so this script and bun start clean, and
-# the check below covers direct spawns (no bun spawn, no trusted output) --
-# it does not retroactively undo preload execution in the launcher
-# processes; only host-side env scrubbing by the spawner can do that. Vars
-# are also unset below before any child (bun) is spawned.
-if [ -n "${LD_PRELOAD:-}" ] || [ -n "${LD_LIBRARY_PATH:-}" ] || [ -n "${LD_AUDIT:-}" ] || [ -n "${DYLD_INSERT_LIBRARIES:-}" ] || [ -n "${DYLD_LIBRARY_PATH:-}" ] || [ -n "${DYLD_FALLBACK_LIBRARY_PATH:-}" ] || [ -n "${DYLD_FRAMEWORK_PATH:-}" ] || [ -n "${DYLD_IMAGE_SUFFIX:-}" ]; then exit 0; fi
-unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_IMAGE_SUFFIX BUN_OPTIONS BUN_INSTALL NODE_OPTIONS NODE_PATH ENV HOME XDG_CONFIG_HOME
+# The manifest launches /bin/sh directly (no `env -u` wrapper: the loader
+# would consume LD_PRELOAD/DYLD_* for env itself and run preload
+# constructors before env could unset them for its child). The check below
+# therefore only fails closed -- inject nothing, no bun spawn, no trusted
+# output -- when loader vars survived into this script; it cannot
+# retroactively undo preload execution in /bin/sh itself, only host-side
+# env scrubbing by the spawner can. Vars are also unset below before any
+# child (bun) is spawned.
+if [ -n "${LD_PRELOAD:-}" ] || [ -n "${LD_LIBRARY_PATH:-}" ] || [ -n "${LD_AUDIT:-}" ] || [ -n "${DYLD_INSERT_LIBRARIES:-}" ] || [ -n "${DYLD_LIBRARY_PATH:-}" ] || [ -n "${DYLD_FALLBACK_LIBRARY_PATH:-}" ] || [ -n "${DYLD_FALLBACK_FRAMEWORK_PATH:-}" ] || [ -n "${DYLD_FRAMEWORK_PATH:-}" ] || [ -n "${DYLD_IMAGE_SUFFIX:-}" ]; then exit 0; fi
+unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FALLBACK_FRAMEWORK_PATH DYLD_FRAMEWORK_PATH DYLD_IMAGE_SUFFIX BUN_OPTIONS BUN_INSTALL NODE_OPTIONS NODE_PATH ENV HOME XDG_CONFIG_HOME
 PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin
 export PATH
 root=$(CDPATH= cd -- "${0%/*}/.." && pwd) || exit 0
@@ -30,7 +27,15 @@ statbin=""
 for c in /usr/bin/stat /bin/stat /usr/local/bin/stat /opt/homebrew/bin/stat; do
 	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then statbin="$c"; break; fi
 done
-# Reject group/world-writable paths and any path not owned by root. Current-user ownership is deliberately NOT trusted (file or ancestors): Write/Edit are known-non-shell pass-throughs with no ask, so a prompt-injected Write could replace a user-owned Homebrew bun in place preserving mode and the next hook would spawn the planted bun. User-owned installs fail closed (no injection) until root-owned.
+# Current uid (absolute id only, like stat above); empty when unavailable, in which case only root ownership is trusted.
+idbin=""
+for c in /usr/bin/id /bin/id /usr/local/bin/id /opt/homebrew/bin/id; do
+	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then idbin="$c"; break; fi
+done
+me_uid=""
+[ -n "$idbin" ] && me_uid=$("$idbin" -u 2>/dev/null)
+case "$me_uid" in ''|*[!0-9]*) me_uid="" ;; esac
+# Reject group/world-writable paths and any path owned by anyone other than root or the current user. Root-or-current-user is required for standard Homebrew installs, where /opt/homebrew, its bin, and Cellar files are user-owned by design; root-only ownership would make those trusted roots unreachable. A same-user prompt-injected overwrite of the plugin source itself is closed separately (targetsPluginSource asks on write-like tools aimed at this tree, and the source check below re-validates ownership/mode before spawning bun).
 trusted_one() {
 	[ -n "$statbin" ] || return 1
 	_m=$("$statbin" -c %a "$1" 2>/dev/null)
@@ -43,7 +48,7 @@ trusted_one() {
 	case "$_w" in [2367]) return 1 ;; esac
 	_u=$("$statbin" -c %u "$1" 2>/dev/null)
 	case "$_u" in ''|*[!0-9]*) _u=$("$statbin" -f %u "$1" 2>/dev/null) ;; esac
-	[ "$_u" = 0 ] || return 1
+	if [ "$_u" != 0 ]; then [ -n "$me_uid" ] && [ "$_u" = "$me_uid" ] || return 1; fi
 }
 # Like core.ts hasTrustedOwnershipAndMode: every ancestor up to the trusted-bin or Cellar root must also pass trusted_one, so a bun reached through a group/world-writable or other-owned ancestor is rejected even if the file itself looks clean.
 trusted_meta() {
@@ -96,9 +101,10 @@ check_bun() {
 		[ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] && trusted_meta "$1" && checked="$1"
 	fi
 }
-# TOKEN_OPT_BUN is never honoured: inherited from the hook session, it is
-# attacker-controllable and has no independent allowlist anchor.
-unset TOKEN_OPT_BUN
+# TOKEN_OPT_BUN/TOKEN_OPT_RTK are never honoured here: inherited from the
+# hook session, they are attacker-controllable, and TOKEN_OPT_RTK would
+# otherwise nominate the binary muse-cli spawns pre-approval.
+unset TOKEN_OPT_BUN TOKEN_OPT_RTK
 bun=""
 if [ -z "$bun" ]; then
 	for c in /usr/local/bin/bun /opt/homebrew/bin/bun /usr/bin/bun /bin/bun; do
@@ -107,5 +113,15 @@ if [ -z "$bun" ]; then
 	done
 fi
 [ -n "$bun" ] || exit 0
-out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) && printf '%s' "$out" || true
+# The bun binary alone is not the trust boundary: validate the plugin source
+# it is about to execute (entry, host binding, core, and their directories)
+# with the same ownership/mode rule, or a planted overwrite in a
+# user-writable install would run before the core's approval logic.
+for f in "$root/src/host/muse-cli.ts" "$root/src/host/muse.ts" "$root/src/core.ts" "$root/src/host" "$root/src"; do
+	trusted_one "$f" || exit 0
+done
+out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
+# Never forward arbitrary bun stdout verbatim: only an empty reply or a hookSpecificOutput object is protocol output.
+case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) exit 0 ;; esac
+printf '%s' "$out"
 exit 0

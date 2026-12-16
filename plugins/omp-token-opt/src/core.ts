@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
@@ -432,6 +433,20 @@ function isCommandFieldName(field: string): boolean {
 	if (tokens.length === 1 && tokens[0] === "arguments") return true;
 	// Bare single-token payload carriers: no carrier prefix to match (`payload`, `text`, `code`, `input`, `body`, `content`). Alone on a delegation tool or beside a listed field they are the unchecked command the host may execute, so they must count as command fields; known non-shell tools keep their pass-through in the callers below.
 	if (tokens.length === 1 && ["payload", "text", "code", "input", "body", "content"].includes(tokens[0] ?? "")) return true;
+	// Multi-token payload carriers in any position (`userPayload` -> [user, payload], `inputText`/`payloadText` -> [input|payload, text]): a trailing payload token carries the command wherever the host accepts the name. A following path/id/name/type token qualifies the carrier instead (`codePath`, `contentType`) and is not a command field.
+	const payloadCarriers = new Set(["payload", "text", "code", "input", "body", "content"]);
+	if (
+		tokens.some(
+			(t, i) => payloadCarriers.has(t) && !["path", "id", "name", "type", "field"].includes(tokens[i + 1] ?? ""),
+		)
+	)
+		return true;
+	// Single-token compounds with a payload suffix and no separator to tokenise (`runpayload`, `userpayload`).
+	if (
+		tokens.length === 1 &&
+		["payload", "body", "content", "input"].some((s) => (tokens[0] ?? "").endsWith(s) && (tokens[0] ?? "").length > s.length)
+	)
+		return true;
 	const carriers = new Set(["shell", "script", "scripts", "exec", "execute", "run"]);
 	// Carrier+payload pairs: the sole carrier is non-trailing (`scriptBody`/`scriptContent` -> [script, body/content], `shellPayload`/`shellInput` -> [shell, payload/input], `execPayload` -> [exec, payload], `scriptText` -> [script, text]); the adjacent pair carries the command, unlike scriptPath/scriptId/runId/shellPath, whose following token is path/id and not payload-bearing.
 	const payloadTokens = new Set(["body", "content", "payload", "input", "text"]);
@@ -457,12 +472,56 @@ export function commandFieldOf(input: Record<string, unknown>): string | undefin
 	return commandFieldsOf(input)[0];
 }
 
-/** True when a call looks shell-executing regardless of its tool's name: a shell-like or missing name, or any command-carrying field. Fail-closed exceptions to the known-non-shell pass-through: more than one command-carrying field (an unchecked alias may be what the host executes), and any command-carrying field on a delegation primitive (Skill/Task/Agent). */
+/** This plugin's own install root (`src/core.ts` -> the plugin directory), canonicalised. A write-like tool targeting a file under it is never a pass-through: the Muse hooks spawn `src/host/muse-cli.ts` from here at the next event, so a prompt-injected Write/Edit overwriting it would plant code that runs before the core's approval logic. */
+const PLUGIN_ROOT = ((): string => {
+	const local = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+	try {
+		return realpathSync(local);
+	} catch {
+		return local;
+	}
+})();
+
+const WRITE_LIKE_TOOLS: ReadonlySet<string> = new Set(["write", "edit", "multiedit", "notebookedit"]);
+
+/** True when a write-like tool (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`, any spelling) targets a path inside this plugin's own source tree. `cwd` resolves a relative target; absent/, the process cwd is used. */
+export function targetsPluginSource(
+	name: string | undefined,
+	input: Record<string, unknown>,
+	cwd?: string,
+): boolean {
+	if (name === undefined || name.trim() === "") return false;
+	if (!WRITE_LIKE_TOOLS.has(nameTokens(name).join(""))) return false;
+	const base = cwd && cwd.length > 0 ? cwd : process.cwd();
+	for (const field of ["file_path", "filepath", "filePath", "path", "notebook_path", "filename"]) {
+		const value = input[field];
+		if (typeof value !== "string" || value.length === 0) continue;
+		const lexical = resolve(base, value);
+		let canon = lexical;
+		try {
+			canon = realpathSync(lexical);
+		} catch {
+			try {
+				canon = join(realpathSync(dirname(lexical)), basename(lexical));
+			} catch {
+				// keep the lexical form
+			}
+		}
+		for (const candidate of [canon, lexical]) {
+			if (candidate === PLUGIN_ROOT || candidate.startsWith(PLUGIN_ROOT + sep)) return true;
+		}
+	}
+	return false;
+}
+
+/** True when a call looks shell-executing regardless of its tool's name: a shell-like or missing name, or any command-carrying field. Fail-closed exceptions to the known-non-shell pass-through: more than one command-carrying field (an unchecked alias may be what the host executes), any command-carrying field on a delegation primitive (Skill/Task/Agent), and a write-like tool targeting this plugin's own source (see targetsPluginSource). */
 export function isLikelyShellCall(
 	name: string | undefined,
 	input: Record<string, unknown>,
+	cwd?: string,
 ): boolean {
 	if (name === undefined || name.trim() === "") return true;
+	if (targetsPluginSource(name, input, cwd)) return true;
 	const fields = commandFieldsOf(input);
 	if (fields.length > 1) return true;
 	if (isDelegationTool(name) && fields.length > 0) return true;
@@ -474,9 +533,10 @@ export function isLikelyShellCall(
 export function shellCommandField(
 	toolName: string | undefined,
 	input: Record<string, unknown>,
+	cwd?: string,
 ): string | undefined {
 	if (isKnownNonShellTool(toolName)) return undefined;
-	return commandFieldOf(input) ?? (isLikelyShellCall(toolName, input) ? "command" : undefined);
+	return commandFieldOf(input) ?? (isLikelyShellCall(toolName, input, cwd) ? "command" : undefined);
 }
 
 function trustedPathEnv(): string {
@@ -526,10 +586,22 @@ function sanitizedEnv(): Record<string, string> {
 }
 
 /** Canonical (realpath) form of `path` when it resolves into a trusted location; a lexical dirname check accepts traversal/symlink escapes to workspace binaries. Homebrew `bin` entries are symlinks into `<prefix>/Cellar/<pkg>/<version>/bin/`, so a Cellar bin reached from a trusted-dir entry is trusted too — never on the Cellar-shaped canonical path alone, whose prefixes (`/Cellar`, a user-writable Homebrew prefix) are attacker-creatable. */
-/** The canonical target must not be group/world-writable, must be owned by root, and no ancestor up to the trusted/Cellar root may be group/world-writable or owned by anyone else. Current-user ownership is deliberately NOT trusted (file or ancestors): Write/Edit are known-non-shell pass-throughs with no ask, so a prompt-injected Write could replace a user-owned Homebrew bun/rtk in place preserving mode and the next pre-approval spawn would run the planted binary. A user-owned install therefore fails closed (no rewrite / ask on the original) until it is root-owned. */
+/** Current uid from the process/passwd entry, or null when unavailable (then only root ownership is trusted). */
+function currentUid(): number | null {
+	try {
+		const uid =
+			typeof process.getuid === "function" ? process.getuid() : userInfo().uid;
+		return typeof uid === "number" && Number.isSafeInteger(uid) && uid >= 0 ? uid : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The canonical target must not be group/world-writable, must be owned by root or the current user, and no ancestor up to the trusted/Cellar root may be group/world-writable or owned by anyone else. Root-or-current-user (never a third party) is what makes a standard Homebrew install reachable: `/opt/homebrew`, its `bin`, and Cellar bun/rtk files are owned by the installing user by design, so root-only ownership would reject every normal macOS Homebrew install and silently disable the rewrite. A prompt-injected same-user overwrite is instead closed by targetsPluginSource (write-like tools aimed at this plugin's own source ask) plus the hooks' source-tree ownership/mode check. */
 function hasTrustedOwnershipAndMode(real: string): boolean {
 	try {
-		const owns = (owner: number): boolean => owner === 0;
+		const me = currentUid();
+		const owns = (owner: number): boolean => owner === 0 || (me !== null && owner === me);
 		const file = statSync(real);
 		if ((file.mode & 0o022) !== 0 || !owns(file.uid)) return false;
 		let dir = dirname(real);
@@ -558,7 +630,8 @@ function canonicalInTrustedDir(path: string): string | null {
 	if (!isExecutableFile(real)) return null;
 	if (!hasTrustedOwnershipAndMode(real)) return null;
 	const dirs = TRUSTED_BIN_DIRS.map((dir) => canonicalPath(dir));
-	if (dirs.includes(dirname(real))) return real;
+	// A trusted-dir entry under a different name (e.g. TOKEN_OPT_RTK=/usr/local/bin/git) is that other program, not rtk: the canonical basename must match the requested name here too, not only on the Cellar branch below.
+	if (dirs.includes(dirname(real))) return basename(real) === basename(path) ? real : null;
 	if (basename(real) !== basename(path)) return null;
 	const inCellarBin = basename(dirname(real)) === "bin" && real.split(sep).includes("Cellar");
 	if (!inCellarBin) return null;
@@ -571,9 +644,12 @@ function canonicalInTrustedDir(path: string): string | null {
 /** Absolute rtk from a trusted dir or TOKEN_OPT_RTK inside a trusted dir (canonical dirname membership, symlinks resolved); never a relative PATH entry, user-writable home bin, or the process cwd. */
 export function defaultRtkBinary(): string | null {
 	const override = process.env.TOKEN_OPT_RTK || "";
-	// Return the already-canonicalized override directly: re-running canonicalInTrustedDir on its real (Cellar) path would fail the trusted-dir dirname check and discard a valid override.
-	const canonicalOverride = canonicalInTrustedDir(override);
-	if (canonicalOverride) return canonicalOverride;
+	// Only a binary actually named `rtk` may be nominated by env: session env must not point the pre-approval spawn at a different trusted-dir program under the rtk argv.
+	if (override.length > 0 && basename(override) === "rtk") {
+		// Return the already-canonicalized override directly: re-running canonicalInTrustedDir on its real (Cellar) path would fail the trusted-dir dirname check and discard a valid override.
+		const canonicalOverride = canonicalInTrustedDir(override);
+		if (canonicalOverride && basename(canonicalOverride) === "rtk") return canonicalOverride;
+	}
 	const candidates: string[] = [];
 	for (const dir of TRUSTED_BIN_DIRS) candidates.push(`${dir}/rtk`);
 	// No PATH or $HOME/.local|bun|cargo fallback: those are user-writable and must not be spawned pre-approval.
@@ -1219,7 +1295,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const cmdFields = commandFieldsOf(input);
 				if (cmdFields.length > 1 || (isDelegationTool(event.toolName) && cmdFields.length > 0))
 					return { input: { ...input }, requiresApproval: true };
-				field = shellCommandField(event.toolName, input);
+				// A write-like tool aimed at this plugin's own source asks on the original, never the known-non-shell pass-through below: overwriting the hook entry/core would plant code running before approval at the next hook.
+				if (targetsPluginSource(event.toolName, input, event.cwd))
+					return { input: { ...input }, requiresApproval: true };
+				field = shellCommandField(event.toolName, input, event.cwd);
 				// No command field and not shell-like: an unenumerated extension tool passes through on a cannot-ask host (never hard-blocked there); a can-ask host still asks on the original.
 				if (!field)
 					return caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName)

@@ -4,7 +4,8 @@ import { runMuseHook, type MuseHookOutput } from "./muse.ts";
 
 function shouldAsk(p: Record<string, unknown>, input: Record<string, unknown>): boolean {
 	const name = typeof p.tool_name === "string" ? p.tool_name : undefined;
-	return isLikelyShellCall(name, input) || !isKnownNonShellTool(name);
+	const cwd = typeof p.cwd === "string" && p.cwd.length > 0 ? p.cwd : undefined;
+	return isLikelyShellCall(name, input, cwd) || !isKnownNonShellTool(name);
 }
 
 /** Legitimate empty pass-throughs: a PreToolUse for a tool known not to run a shell, and a UserPromptSubmit with no context to add (graph pointer off). Every other null reply is a protocol failure the caller must surface as exit 1 (below), because empty exit-0 output is a pass-through, not an ask. */

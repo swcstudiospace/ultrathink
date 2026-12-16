@@ -20,7 +20,8 @@ function shouldAskOnOriginal(
 	input: Record<string, unknown>,
 ): boolean {
 	const name = typeof payload.tool_name === "string" ? payload.tool_name : undefined;
-	return isLikelyShellCall(name, input) || !isKnownNonShellTool(name);
+	const cwd = typeof payload.cwd === "string" && payload.cwd.length > 0 ? payload.cwd : undefined;
+	return isLikelyShellCall(name, input, cwd) || !isKnownNonShellTool(name);
 }
 
 function askOutput(input?: Record<string, unknown>): MuseHookOutput {
