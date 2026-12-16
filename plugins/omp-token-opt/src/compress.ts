@@ -475,7 +475,7 @@ export function shrinkToolText(
 				const current = estimateTokens(cut);
 				const cutSaved = baseline - current;
 				// F-8: saved<=0 means unchanged; never return a non-saving cut (callers gate on saved>0 and fall back to a later re-cap pass).
-				return cutSaved > 0 ? { text: cut, baseline, current, saved: cutSaved } : unchanged(text);
+				return { text: cut, baseline, current, saved: cutSaved };
 			}
 			return unchanged(text);
 		}

@@ -1,16 +1,16 @@
 {
-  "briefHash": "6eeedf30df1782368956d11d8263117ce044908a5e9539fd8d4f79bf8afe85ef",
+  "briefHash": "6b6db60225cafbc6a70cc61619eb194095534ded8db6a6897296d3eeeab69edb",
   "verdict": {
-    "briefHash": "6eeedf30df1782368956d11d8263117ce044908a5e9539fd8d4f79bf8afe85ef",
+    "briefHash": "6b6db60225cafbc6a70cc61619eb194095534ded8db6a6897296d3eeeab69edb",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "a70b1db79e6bc128f45ff94428a252a3bc365e52",
+    "headSha": "1b96043910ca2b75ac337058c12bb0f9430cffe0",
     "round": 1,
     "score": {
-      "score": 2.5,
+      "score": 1.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 2,
+      "openMajors": 3,
       "openMinors": 1,
       "openNits": 0,
       "minorDeduction": 0.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a70b1db79e6bc128f45ff94428a252a3bc365e52",
+        "headSha": "1b96043910ca2b75ac337058c12bb0f9430cffe0",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/normalize.ts: hasSkinBase() only substitutes prevSignificantCp when prevCp is U+FE0F, so a skin-tone modifier after an emitted combining mark (emoji + U+0301 + U+1F3FD, prevC",
-        "body": "plugins/omp-token-opt/src/normalize.ts: hasSkinBase() only substitutes prevSignificantCp when prevCp is U+FE0F, so a skin-tone modifier after an emitted combining mark (emoji + U+0301 + U+1F3FD, prevCp=U+0301 but prevSignificantCp=emoji) is treated as stray and dropped, contradicting normalize.test.ts which expects the modifier preserved; the following TAB width is also wrong as a consequence.",
+        "title": "plugins/omp-token-opt/src/core.ts rewrite() flag-off branch: the alreadyNormalized omitted-marker exemption (marker present and no ESC/C1 introducer) skips sanitizeFlagOff, but the main/rtk/skim calle",
+        "body": "plugins/omp-token-opt/src/core.ts rewrite() flag-off branch: the alreadyNormalized omitted-marker exemption (marker present and no ESC/C1 introducer) skips sanitizeFlagOff, but the main/rtk/skim callers pass alreadyNormalized=true for raw flag-off text (boundedSource, emissionFromBounded, or shrunk raw skim text). Oversize flag-off output therefore ships bare CR, TAB, bidi and Cf controls retained in the head/tail, and undersize raw text with a forged omitted-marker line ships verbatim, contradicting the sanitizeFlagOff enforcement on the error and read_span paths.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a70b1db79e6bc128f45ff94428a252a3bc365e52",
+        "headSha": "1b96043910ca2b75ac337058c12bb0f9430cffe0",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/normalize.ts: the U+20E3 check requires prevCp itself to be a keycap base or U+FE0F over a keycap prevSignificantCp, so after an emitted combining mark and a dropped FE0F (1 ",
-        "body": "plugins/omp-token-opt/src/normalize.ts: the U+20E3 check requires prevCp itself to be a keycap base or U+FE0F over a keycap prevSignificantCp, so after an emitted combining mark and a dropped FE0F (1 + U+0301 + U+FE0F + U+20E3, prevCp=U+0301) the keycap mark is dropped as stray, contradicting normalize.test.ts which expects 1 + U+0301 + U+20E3 preserved.",
+        "title": "plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart() and the preCapRaw() tail window: when the 16384-char window before the tail cut has no LF and does not reach offset 0, the tail is dropped e",
+        "body": "plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart() and the preCapRaw() tail window: when the 16384-char window before the tail cut has no LF and does not reach offset 0, the tail is dropped entirely even when no introducer is in the window or a long OSC terminated after the cut. LF-free oversize results such as the included normalize.test.ts cases with a long x-run plus TAIL-MARKER and a long OSC payload plus LEGIT/tail-ok lose their true tail instead of keeping head+tail.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,16 +59,33 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a70b1db79e6bc128f45ff94428a252a3bc365e52",
+        "headSha": "1b96043910ca2b75ac337058c12bb0f9430cffe0",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts read_span execute(): the 200-line slice is applied to normalized text, so CR-to-LF folding expands one retained line into many lines and can slice away the omission m",
+        "body": "plugins/omp-token-opt/src/core.ts read_span execute(): the 200-line slice is applied to normalized text, so CR-to-LF folding expands one retained line into many lines and can slice away the omission marker and tail produced by preCapRaw/normalizeCheckedBounded before finalizeAlreadyNormalized runs. A span whose first line contains 250 bare CRs therefore loses omission disclosure entirely, contradicting the included F-11 test expecting an omitted count greater than 13000.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "1b96043910ca2b75ac337058c12bb0f9430cffe0",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Flag-off sanitize bypass via the already-normalized omitted-marker exemption in rewrite(): oversize (or marker-forged) raw tool text carrying bare CR, TAB, bidi controls or other Cf/format points in t",
-        "body": "Flag-off sanitize bypass via the already-normalized omitted-marker exemption in rewrite(): oversize (or marker-forged) raw tool text carrying bare CR, TAB, bidi controls or other Cf/format points in the retained head/tail ships unsanitized, contradicting the flag-off never-ship-raw guarantee applied on the error and read_span paths.\n\nChain: 1) Attacker-controlled tool output (default flags: normalizeOutput off) contains a bare CR / TAB / U+202E-class bidi or Cf payload in its first or last cap-sized region, plus filler making it oversize, or a forged '\\n… omitted N chars …\\n' line if undersize. 2) The main (and rtk) path builds the emission from raw text (boundedJoined/emissionFromBounded or shrinkToolText headTailWithin) and calls rewrite(out, true), marking raw flag-off text as alreadyNormalized. 3) rewrite()'s flag-off branch exempts text from sanitizeFlagOff when alreadyNormalized && an omitted marker matches && no ESC/C1 introducer is present; bare CR, TAB and bidi/Cf payloads do not trip that introducer check, and no finalizeAlreadyNormalized backstop runs on the flag-off branch. 4) The host emits the retained head/tail verbatim to the transcript/terminal, where CR overwrites the line, TAB displaces following text, and bidi controls visually reorder PASS/FAIL content the model/operator reads.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: sanitizeFlagOff and the read_span/error paths sanitize the same control classes flag-off, while rewrite()'s F-8 marker exception combined with main/rtk callers passing alreadyNormalized=true for raw flag-off text exempts them\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Flag-off sanitize bypass chained through shrink-generated/forged omitted markers: main, rtk and skim callers pass raw flag-off head/tail text to rewrite(text, true), and rewrite() exempts it from sani",
+        "body": "Flag-off sanitize bypass chained through shrink-generated/forged omitted markers: main, rtk and skim callers pass raw flag-off head/tail text to rewrite(text, true), and rewrite() exempts it from sanitizeFlagOff whenever any '\\n… omitted N chars …\\n' marker is present and no ESC/C1 introducer is present, even when the retained text carries bare CR, TAB, bidi/Cf or other controls hasFlagOffControl() would catch. No finalizeAlreadyNormalized/finalizeChecked backstop runs on that flag-off branch, so the exempt payload ships verbatim to the transcript.\n\nChain: 1) Attacker-controlled tool/file output (normalizeOutput off by default) places a bare CR, TAB, U+202E-class bidi override or other Cf point in the retained head/tail region, plus filler making it oversize (or a forged omitted-marker line if undersize). 2) boundedJoined/emissionFromBounded, shrinkToolText/headTailWithin, or the skim shrink builds the emission from that raw text and inserts or preserves an omitted marker. 3) The main/rtk/skim caller invokes rewrite(emission, true); rewrite()'s flag-off branch sees alreadyNormalized=true, a marker match, and no ESC/C1 introducer (CR/TAB/bidi do not trip that check), so it skips sanitizeFlagOff entirely and, when the emission is at/under cap, returns it unchanged. 4) The host emits the head/tail verbatim: CR overwrites the current line, TAB displaces following PASS/FAIL text, and bidi/Cf controls visually reorder what the model/operator reads, spoofing results the same controls are sanitized for on other paths.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the toolResult error branch and read_span route the same bare-CR/TAB/bidi/Cf classes through sanitizeFlagOff/finalizeChecked with no marker exemption, while main/rtk/skim pass alreadyNormalized=true into rewrite()'s marker exemption for raw flag-off text.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -86,7 +103,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.8"
+        "detail": "score 2 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -215,14 +232,14 @@
         }
       ]
     },
-    "synthesisAt": 1797449540679,
-    "signature": "2bf2980e076fbe7e699040ba5237335f2570e710113ca8be13d492366be502d6"
+    "synthesisAt": 1797449982344,
+    "signature": "0c398e24b4ffccd7449ca5bd44e4fd6ffa75bb387804f0493888b96aa31061fb"
   },
   "panelScore": {
-    "score": 2.5,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 3,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -233,13 +250,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
+    "openBlockers": 0,
     "openMajors": 4,
-    "openMinors": 1,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -262,23 +279,26 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitize bypass via the already-normalized omitted-marker exemption in rewrite(): oversize (or marker-forged) r",
-      "|correctness|plugins/omp-token-opt/src/normalize.ts: hasSkinBase() only substitutes prevSignificantCp when prevCp is U+FE0F, so a ski",
-      "|correctness|plugins/omp-token-opt/src/normalize.ts: the U+20E3 check requires prevCp itself to be a keycap base or U+FE0F over a key"
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitize bypass chained through shrink-generated/forged omitted markers: main, rtk and skim callers pass raw fl",
+      "|correctness|plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart() and the preCapRaw() tail window: when the 16384-char window ",
+      "|correctness|plugins/omp-token-opt/src/core.ts read_span execute(): the 200-line slice is applied to normalized text, so CR-to-LF fol",
+      "|correctness|plugins/omp-token-opt/src/core.ts rewrite() flag-off branch: the alreadyNormalized omitted-marker exemption (marker pres"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|With multiple omitted markers, each marker's added dropped count uses the total length difference of both adjacent segme",
-      "plugins/omp-token-opt/src/core.ts|correctness|escapeAdjustedTailStart (and the matching preCapRaw tail window) drops the tail whenever the 16k window before the cut c",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off oversize emissions bypass sanitizeFlagOff: rewrite() treats any alreadyNormalized text containing an omission m",
-      "plugins/omp-token-opt/src/core.ts|security|When more than one plausible omitted marker exists (e.g. a forged marker at the tail start within the 60/40 slack of the",
-      "plugins/omp-token-opt/src/normalize.ts|correctness|Keycap-mark preservation likewise only skips a preserved FE0F. When an emitted combining mark breaks FE0F adjacency and ",
-      "plugins/omp-token-opt/src/normalize.ts|correctness|Skin-tone preservation only skips a preserved FE0F via prevCp, not emitted combining marks via the significant predecess"
+      "plugins/omp-token-opt/src/compress.ts|correctness|shrinkToolText oversize fallback returns unchanged(text) when the forced headTailWithin cut does not save tokens (cutSav",
+      "plugins/omp-token-opt/src/core.ts|correctness|escapeAdjustedTailStart drops the entire tail (returns length) whenever the 16k window before the cut contains no LF and",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitize bypass in rewrite(): raw attacker-controlled tool text is marked alreadyNormalized by the main, rtk an",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitize bypass: rewrite() exempts alreadyNormalized text containing an omitted marker and no ESC/C1 introducer",
+      "plugins/omp-token-opt/src/core.ts|security|recutMarkedOmitted trusts the largest claimed omission among 'plausible' markers, validated only by a loose 60/40 split ",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|Keycap width inconsistency after an emitted mark: '1'+U+0301+U+FE0F+U+20E3 drops FE0F (prevCp is the mark, not a keycap/",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|Skin-tone width inconsistency: hasSkinBase() preserves a skin tone after an emitted combining mark via prevSignificantCp",
+      "plugins/omp-token-opt/src/skim.ts|security|Stale skim serving for stat-less entries chained with mention-eviction evasion: archived bodies for resolver-blind or cw"
     ]
   },
   "perLens": [
@@ -291,7 +311,7 @@
     },
     {
       "lens": "ember",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -319,7 +339,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-a70b1db79e6b",
+    "runId": "ci-swcstudiospace/ultrathink-530-1b96043910ca",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

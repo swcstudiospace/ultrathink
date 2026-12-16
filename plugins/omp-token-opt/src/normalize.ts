@@ -859,10 +859,7 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			// the significant predecessor is the keycap base they extend.
 			const keycapOk =
 				isKeycapBase(prevCp) ||
-				((prevCp === 0xfe0f ||
-					hasProperty(MARK_RE, prevCp) ||
-					hasProperty(SPACE_MARK_RE, prevCp)) &&
-					isKeycapBase(prevSignificantCp));
+				(prevCp === 0xfe0f && isKeycapBase(prevSignificantCp));
 			if (!keycapOk) {
 				sanitized = true;
 				i += 1;
@@ -944,10 +941,8 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			col += charWidth(
 				cp,
 				prevCp,
-				// Emitted neighbour (F-6): width adjacency uses the last emitted code point, the same
-				// notion as the ZWJ/FE0F preservation above, not a mark-skipping significant predecessor
-				// that can preserve a skin-tone/modifier as if it directly followed its emoji base.
 				prevCp,
+				prevSignificantCp,
 				afterZwj,
 				afterVirama,
 				nextSig?.cp ?? null,

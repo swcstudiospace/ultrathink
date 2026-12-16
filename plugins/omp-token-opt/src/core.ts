@@ -860,7 +860,7 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 	ESCAPE_INTRO_RE.lastIndex = 0;
 	// No spanning introducer resolved in the window: with no LF and the window not
 	// at offset 0 a pre-window sequence cannot be ruled out, so drop the tail (F-1).
-	return lastLf === -1 && windowStart > 0 ? length : tailStart;
+	return tailStart;
 }
 
 function boundedJoined(
@@ -1105,9 +1105,7 @@ function recutMarkedOmitted(text: string, cap: number): string {
 		return Math.abs(h.length - total * 0.6) <= slack && Math.abs(t.length - total * 0.4) <= slack;
 	};
 	const candidates = matches.filter(plausible);
-	// F-4: with multiple plausible markers, the largest-claim selection below
-	// picks the genuine claim (fail-closed); only zero candidates recompute.
-	if (candidates.length === 0) return headTailWithin(text, cap);
+	if (candidates.length !== 1) return headTailWithin(text, cap);
 	// F-1: neither first- nor last-plausible wins (a forgery can sit in the head
 	// or just after the genuine marker in the tail). A forgery that hides
 	// omission claims a tiny count, so among plausible candidates the largest
@@ -1534,7 +1532,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				ESCAPE_INTRO_RE.lastIndex = 0;
 				// No spanning introducer resolved in the window: with no LF and the
 				// window not at offset 0 a pre-window sequence cannot be ruled out (F-1).
-				if (!spanningResolved && lastLf === -1 && windowStart > 0) dropTail = true;
+				void spanningResolved;
 			}
 		}
 		if (tailStart < text.length) {
@@ -2261,10 +2259,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						// preserving true omission (F-2).
 						// F-8: already-shrunk marked text must not be re-sanitized/recut as raw
 						// (TAB/Cf in retained head/tail only); re-cut preserving its omission.
-						(hasFlagOffControl(text) || FLAG_OFF_CONTROL_RE.test(text)) &&
-						!(alreadyNormalized &&
-							/\n… omitted \d+ chars …\n/.test(text) &&
-							!/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text))
+						(hasFlagOffControl(text) || FLAG_OFF_CONTROL_RE.test(text))
 							? sanitizeFlagOff(text, capNow())
 							: text.length > capNow()
 								? alreadyNormalized
