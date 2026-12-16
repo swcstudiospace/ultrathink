@@ -582,9 +582,7 @@ export function reconcileRound(
 		// Anchors may still count for minor/nit non-security findings in
 		// a real later round.
 		const highStakes =
-			finding.severity === "blocker" ||
-			finding.severity === "major" ||
-			finding.kind === "security";
+			finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security";
 		const comparable = valid.filter(
 			(r) =>
 				(r.side === undefined || r.side === "LEFT") &&

@@ -24,10 +24,12 @@ import {
 	serialiseLedger,
 	type Finding,
 	type FindingDisposition,
+	type FindingLedger,
 	type FindingDispositionStatus,
 	type FindingLocation,
 	type RawFinding,
 	type StageRun,
+	type TouchedRange,
 } from "./findings.ts";
 
 const RAN: StageRun[] = [
@@ -486,13 +488,19 @@ describe("reconcileRound", () => {
 	// minor/nit non-security findings in a real later round, but never
 	// through the synthetic refold (excludeInsertionAnchors).
 	test("insertion anchors never clear high-stakes findings (F-9)", () => {
-		const anchorOnly = [{ lineStart: 12, lineEnd: 12, side: "LEFT" as const, anchor: true }];
+		const anchorOnly: readonly TouchedRange[] = [
+			{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true },
+		];
 		const mk = (over: Partial<RawFinding>) => {
 			const l = createLedger("acme/app", 7);
 			reconcileRound(l, [raw(over)], { round: 1, headSha: "a".repeat(40) });
 			return l;
 		};
-		const fold = (l: FindingLedger, ranges: typeof anchorOnly, extra: { excludeInsertionAnchors?: boolean } = {}) =>
+		const fold = (
+			l: FindingLedger,
+			ranges: readonly TouchedRange[],
+			extra: { excludeInsertionAnchors?: boolean } = {},
+		) =>
 			reconcileRound(l, [], {
 				round: 2,
 				headSha: "b".repeat(40),
