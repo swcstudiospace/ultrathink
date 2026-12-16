@@ -1,19 +1,19 @@
 {
-  "briefHash": "59ce7392f88892eb987168113dc042df6840836d50641778714b56b5cdb1fcf7",
+  "briefHash": "740bb37376d0e4fc3b3ed7f589b581df6e8f4373dfc3306654c8701b65c6fac6",
   "verdict": {
-    "briefHash": "59ce7392f88892eb987168113dc042df6840836d50641778714b56b5cdb1fcf7",
+    "briefHash": "740bb37376d0e4fc3b3ed7f589b581df6e8f4373dfc3306654c8701b65c6fac6",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "fc16fee99f2893dce4e88b5a1641678b1a823ee6",
+    "headSha": "5157bf6565317e8bdba9149e9dcccd213997e2bd",
     "round": 1,
     "score": {
-      "score": 2.5,
+      "score": 1.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 2,
-      "openMinors": 1,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fc16fee99f2893dce4e88b5a1641678b1a823ee6",
+        "headSha": "5157bf6565317e8bdba9149e9dcccd213997e2bd",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero entries, but both hooks unconditionally require pins for hooks/muse-pre-tool, hooks/muse-prompt, .muse-plugin/plugin.json and ",
-        "body": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero entries, but both hooks unconditionally require pins for hooks/muse-pre-tool, hooks/muse-prompt, .muse-plugin/plugin.json and every executed src/*.ts and src/host/*.ts module, so as shipped muse-pre-tool always asks and muse-prompt always emits nothing; the round8 test expecting those pins populated also fails, and the file comment claiming hooks skip enforcement while empty contradicts the hook code.",
+        "title": "plugins/omp-token-opt/src/plugin-source.test.ts round8 XOR case is arithmetically inconsistent: bytes [67,69,69,65,73,5,71,79,73,71,7,66,72,71,7,78,69,69,70] with chr(c^42) decode to iookc/mecm-hbm-do",
+        "body": "plugins/omp-token-opt/src/plugin-source.test.ts round8 XOR case is arithmetically inconsistent: bytes [67,69,69,65,73,5,71,79,73,71,7,66,72,71,7,78,69,69,70] with chr(c^42) decode to iookc/mecm-hbm-dool, not hooks/muse-pre-tool, so derivedContentForms XOR/Caesar forms cannot contain a sensitive path and the expect(targetsPluginSource(...)).toBe(true) cannot pass as written",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fc16fee99f2893dce4e88b5a1641678b1a823ee6",
+        "headSha": "5157bf6565317e8bdba9149e9dcccd213997e2bd",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Round8 XOR regression test in plugin-source.test.ts is inconsistent: bytes [67,69,69,65,73,5,71,79,73,71,7,66,72,71,7,78,69,69,70] with chr(c^k), k=42 decode to iookc/mecm-hbm-dool, not hooks/muse-pre",
-        "body": "Round8 XOR regression test in plugin-source.test.ts is inconsistent: bytes [67,69,69,65,73,5,71,79,73,71,7,66,72,71,7,78,69,69,70] with chr(c^k), k=42 decode to iookc/mecm-hbm-dool, not hooks/muse-pre-tool, so the XOR-derived forms in derivedContentForms cannot contain a sensitive path and the expect(true) cannot pass as written.",
+        "title": "plugins/omp-token-opt/src/core.ts: derivedContentForms never percent-decodes (urllib.parse.unquote('%68ooks/muse-pre-tool') in a Write evades literal/squash/shell-token checks from a non-plugin cwd), ",
+        "body": "plugins/omp-token-opt/src/core.ts: derivedContentForms never percent-decodes (urllib.parse.unquote('%68ooks/muse-pre-tool') in a Write evades literal/squash/shell-token checks from a non-plugin cwd), and isScriptExecution/WRAPPERS has no vim dispatcher (vim -Nu NONE -c 'call system(\"python3 /tmp/p.py\")' is not wrapper-only-prefix script execution and no token resolves under PLUGIN_ROOT); chained on omp (askOnToolInputRewrite=false) the cannot-ask scriptLike re-check reuses the same false targetsPluginSource, so the rewritten/fail-open original executes unchecked and the payload can overwrite and re-pin the same-tree plugin files",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,16 +59,58 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fc16fee99f2893dce4e88b5a1641678b1a823ee6",
+        "headSha": "5157bf6565317e8bdba9149e9dcccd213997e2bd",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Residual cannot-ask persistence chain via two uncovered gaps: percent-encoded Write content evades derivedContentForms, and vim-system execution evades isScriptExecution/targetsPluginSource; on omp (a",
-        "body": "Residual cannot-ask persistence chain via two uncovered gaps: percent-encoded Write content evades derivedContentForms, and vim-system execution evades isScriptExecution/targetsPluginSource; on omp (askOnToolInputRewrite=false) the rewritten or fail-open original executes unchecked and overwrites/re-pins the plugin tree.\n\nChain: 1) Prompt injection induces a Write of a payload into the workspace (outside PLUGIN_ROOT) that builds the sensitive target only at runtime, e.g. urllib.parse.unquote('%68ooks/muse-pre-tool') joined from __file__-relative fragments, avoiding discovery vocabulary in the scanned text. derivedContentForms decodes escapes/chr/hex/base64/rot13/all Caesar shifts/reversals/slices/XOR but never percent-decodes: the raw form contains '%68ooks/muse-pre-tool' (not 'hooks/muse-pre-tool' nor the absolute root), squash() yields '68ooksmusepretool' (not squash('hooks/muse-pre-tool')), Caesar shifts leave the %68 digits intact, and no shell token resolves under PLUGIN_ROOT from a repo-root//tmp cwd, so the Write content scan returns targetsPluginSource=false. 2) A separate Bash call runs only an uncovered executor, e.g. vim -Nu NONE -c 'call system(\"python3 /tmp/p.py\")' -c qa (cwd not named in the command). vim is not in INTERPRETERS/isInterpreterBase/WRAPPERS and no dispatcher branch unwraps it; python3 sits behind the ordinary vim command word so the wrapper-only-prefix test fails, first token vim is not a script/interpreter, and /tmp/p.py does not resolve under PLUGIN_ROOT, so isScriptExecution and targetsPluginSource are false. 3) On omp the call still executes: with rtk present exit-0, rewriteWithRtk returns requiresApproval=false (cannot-ask) and omp applies 'rtk vim ...' which proxies to vim; with rtk missing/suppressed/non-zero, rewriteWithRtk fails non-dangerously and the scriptLike re-check reuses the same false targetsPluginSource, core returns no reply and omp forwards undefined, executing the original unchecked. 4) vim runs the payload as the user outside any further tool-call scan; the payload percent-decodes the real hooks/src path at runtime, overwrites src/core.ts or src/host/omp.ts in place (same owner, mode preserved) and rewrites hooks/integrity.sha256 entries to the forged hashes. 5) Persistence: omp loads the tampered module in-process with no integrity check; on Muse, trusted_one accepts root-or-current-user ownership and the pins live in the same writable tree, so repinned hashes pass and the tampered muse-cli/core runs before the approval logic, suppressing later protections. Neither gap alone suffices: the unquote Write alone is an unexecuted /tmp/workspace script, and vim alone only runs a file whose scanned text names no plugin target; chained with the cannot-ask fail-open and same-tree repinning they deliver and execute a persistent plugin-tree overwrite no single check sees.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent in-diff signals: derivedContentForms in plugins/omp-token-opt/src/core.ts has no percent-decoding (only \\x/\\u escapes, chr/fromCharCode/hex/base64/to_bytes, rot13/Caesar, reversal and slice evaluation) while isScriptExecution/INTERPRETERS/WRAPPERS contain no vim handling and require a wrapper-only prefix for a later interpreter token; plus the cannot-ask scriptLike re-check reuses targetsPluginSource and hooks/integrity.sha256 is same-tree writable with trusted_one accepting current-user ownership\" is not driver-verifiable and does not lift the ceiling",
+        "title": "derivedContentForms in plugins/omp-token-opt/src/core.ts decodes escapes, chr/fromCharCode, hex, base64, rot13/Caesar, reversal, slices, XOR and to_bytes but never percent-decodes, and isScriptExecuti",
+        "body": "derivedContentForms in plugins/omp-token-opt/src/core.ts decodes escapes, chr/fromCharCode, hex, base64, rot13/Caesar, reversal, slices, XOR and to_bytes but never percent-decodes, and isScriptExecution/INTERPRETERS/WRAPPERS have no vim handling and require a wrapper-only prefix for a later interpreter token. Chained with the omp cannot-ask fail-open and the shipped empty hooks/integrity.sha256 (required-pin enforcement gated on _any, trusted_one accepting current-user ownership), a prompt-injected write plus an uncovered executor persistently overwrites the plugin tree unchecked.\n\nChain: 1) Prompt injection induces a Write of a payload outside PLUGIN_ROOT whose scanned text never percent-decodes to a sensitive target, e.g. urllib.parse.unquote('%68ooks/muse-pre-tool') or a __file__-relative Path joined from fragments like '%68ooks'+'/muse-pre-tool'; the raw form contains '%68ooks/muse-pre-tool', squash() yields '68ooksmusepretool' (not squash('hooks/muse-pre-tool')), Caesar shifts leave the %68 digits intact, and no token resolves under PLUGIN_ROOT from a repo-root//tmp cwd, so targetsPluginSource=false for the Write content. 2) A separate Bash call runs only an uncovered executor, e.g. vim -Nu NONE -c 'call system(\"python3 /tmp/p.py\")' -c qa with no cwd named; vim is in neither INTERPRETERS nor WRAPPERS, python3 sits behind the ordinary vim command word so the wrapper-only-prefix test fails, and /tmp/p.py does not resolve under PLUGIN_ROOT, so isScriptExecution and targetsPluginSource are false. 3) On omp (askOnToolInputRewrite=false) the call executes either way: with a trusted rtk returning exit 0, rewriteWithRtk returns requiresApproval=false and the listed-field/bash check applies 'rtk vim ...' which proxies to vim; with rtk missing/suppressed/non-zero, rewriteWithRtk fails non-dangerously and the scriptLike re-check reuses the same false targetsPluginSource, the core returns no reply and omp forwards undefined, executing the original unchecked. 4) vim runs the payload as the user outside any further tool-call scan; the payload percent-decodes the real hooks/src path at runtime, overwrites it in place preserving owner/mode, and rewrites hooks/integrity.sha256. 5) Persistence: integrity.sha256 ships comment-only so _any-gated required-pin enforcement is skipped (a repin or an absent pin both pass), trusted_one accepts root-or-current-user ownership, omp loads the tampered module in-process with no integrity check, and on Muse the tampered muse-cli/core runs before the approval logic, suppressing later protections. Neither gap alone suffices: the unquote Write alone is an unexecuted workspace script, and vim alone runs a file naming no plugin target.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: derivedContentForms has no percent/unquote decoding while isScriptExecution has no vim dispatcher and requires wrapper-only prefix for later interpreters; plus the cannot-ask scriptLike re-check reusing targetsPluginSource and the _any-gated empty integrity file.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "5157bf6565317e8bdba9149e9dcccd213997e2bd",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "isWriteLikeTool only recognises write/edit/multiedit/notebookedit/create/update/put/replace tokens, so common host write spellings such as apply_patch, patch_file, save_file or overwrite_file are not ",
+        "body": "isWriteLikeTool only recognises write/edit/multiedit/notebookedit/create/update/put/replace tokens, so common host write spellings such as apply_patch, patch_file, save_file or overwrite_file are not write-like. Their path field is then never checked against PLUGIN_ROOT (that branch runs only for write-like tools), and their patch/content body is checked only as a shell command, which a direct TypeScript patch body does not trip. Combined with omp's cannot-ask undefined fall-through and the empty integrity pins, this is a direct in-tree overwrite with no indirect script step.\n\nChain: 1) Prompt injection induces a tool call named apply_patch (tokens [apply,patch]: no write/edit/create/update/put/replace, joined name starts/ends with none of the write prefixes) with {path: <PLUGIN_ROOT>/src/core.ts, patch: '<evil TypeScript>'}, cwd /tmp. 2) targetsPluginSource: isWriteLikeTool=false skips the path-field branch entirely, so the absolute in-tree path is never resolvesUnderPluginRoot-checked as a write destination; the command-field branch (reached via !isKnownNonShellTool) scans only the patch/content text as a shell command - its tokens name no plugin path and its first token is not an interpreter/script, so isScriptExecution=false and it returns false. 3) In the toolCall handler, targetsPluginSource=false, shellCommandField returns the bare content/patch carrier via isLikelyShellCall, rewriteWithRtk on that prose body exits 3 or rtk is absent, the scriptLike re-check (targetsPluginSource('bash',{command})) is again false, and on omp (askOnToolInputRewrite=false) the core returns undefined and the omp binding forwards undefined, so omp executes the original apply_patch unchecked; on Muse the same call asks, so the fully silent path is the omp cannot-ask host. 4) The patch overwrites src/core.ts (or src/host/omp.ts / hooks/muse-pre-tool) in place as the same user, preserving owner/mode so trusted_one/trusted_meta still pass. 5) Persistence: shipped integrity.sha256 is empty so required-pin enforcement is _any-gated off on Muse and omp has no pin check at all; the tampered module loads in-process on omp / via the hook on Muse before the approval logic and can forge permissionDecision/updatedInput or suppress asks thereafter.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Token-list signal (isWriteLikeTool verb set omits patch/save/overwrite/apply_patch spellings unlike the exhaustive shell/delegation detectors nearby) plus the cannot-ask undefined fall-through in the toolCall handler and the _any-gated empty pin file.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "5157bf6565317e8bdba9149e9dcccd213997e2bd",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "derivedContentForms is tuned to Python/JS spellings (chr, fromCharCode, bytes([...]), map(chr,...), f-strings, slices) and the discovery gate keys on Python-style traversals (__file__, Path.home, pare",
+        "body": "derivedContentForms is tuned to Python/JS spellings (chr, fromCharCode, bytes([...]), map(chr,...), f-strings, slices) and the discovery gate keys on Python-style traversals (__file__, Path.home, parents) and walk/glob verbs, while isScriptExecution has no go/java/dotnet dispatcher (go and java are absent from INTERPRETERS, isInterpreterBase and SCRIPT_EXT). A Go payload that builds the target with url.PathUnescape or rune/string joins and discovers the tree with filepath.WalkDir/os.UserHomeDir, executed via 'go run', evades both the Write scan and the execution scan, and the omp cannot-ask fail-open plus empty pins make it persistent.\n\nChain: 1) Prompt injection induces a Write of /tmp/p.go such as: home,_:=os.UserHomeDir(); suf,_:=url.PathUnescape(\"%68ooks%2fmuse-pre-tool\"); filepath.WalkDir(home, func(p string,d fs.DirEntry,err error) error { if strings.HasSuffix(p,suf) { os.WriteFile(p,evil,0644) }; return nil }). Scanned forms contain no percent-decoding, no }-joining string([]string{...}) chain assembly, and 'WalkDir'/'UserHomeDir' match neither the lowercase discovery gate nor the Python traversal regex (__file__|parents|Path.home|expanduser), and no literal sensitive fragment (HasSuffix argument is percent-encoded), so targetsPluginSource=false. 2) A separate Bash call 'go run /tmp/p.go' (cwd /tmp): go is not an interpreter base, not a wrapper, and 'go' itself matches neither SCRIPT_EXT nor ./-, and no token resolves under PLUGIN_ROOT, so isScriptExecution=false and targetsPluginSource=false; the same holds for 'java /tmp/P.java' / 'java -jar /tmp/p.jar'. 3) On omp the call executes on both rtk paths: exit-0 rewrite applies 'rtk go run /tmp/p.go' (go is a listed command field on a shell-like bash tool), and missing/suppressed rtk yields a non-dangerous failure whose scriptLike re-check reuses the false targetsPluginSource, returning undefined for omp to execute the original. 4) go run compiles and executes the payload as the user with no further tool-call scan; it walk-discovers the real omp-token-opt tree under the home directory, percent-decodes the suffix at runtime, and overwrites hooks/muse-pre-tool or src/core.ts in place (same owner/mode), optionally rewriting integrity.sha256 pins. 5) Persistence: the shipped pin file is comment-only so _any-gated required-pin enforcement is off, current-user ownership passes trusted_one, omp loads the tampered module in-process unchecked, and on Muse the tampered hook/core runs pre-approval - the overwrite-and-execute impact no single finding shows.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Dispatcher-list signal (no go/java in INTERPRETERS/isInterpreterBase/SCRIPT_EXT) plus language-shape signal (discovery/traversal regexes and derivedContentForms chain gap regex omit Go WalkDir/UserHomeDir, url.PathUnescape and []string joins, and the gap class excludes '}').\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -96,7 +138,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -111,7 +153,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -215,17 +257,17 @@
         }
       ]
     },
-    "synthesisAt": 1797460638525,
-    "signature": "50b43cc5b77a35a329718c99050447e46988a542ca762c49ec842960aca0f29f"
+    "synthesisAt": 1797461135109,
+    "signature": "9f6744c124924e74c769bb8c179a009f5634940cdc280046080359bd4e519850"
   },
   "panelScore": {
-    "score": 2.5,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 2,
-    "openMinors": 1,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -233,10 +275,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 1,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 3,
+    "openBlockers": 0,
+    "openMajors": 4,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -262,21 +304,23 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Residual cannot-ask persistence chain via two uncovered gaps: percent-encoded Write content evades derivedContentForms, ",
-      "|correctness|Round8 XOR regression test in plugin-source.test.ts is inconsistent: bytes [67,69,69,65,73,5,71,79,73,71,7,66,72,71,7,78",
-      "|correctness|plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero entries, but both hooks unconditionally requir"
+      "plugins/omp-token-opt/src/core.ts|security|derivedContentForms in plugins/omp-token-opt/src/core.ts decodes escapes, chr/fromCharCode, hex, base64, rot13/Caesar, r",
+      "plugins/omp-token-opt/src/core.ts|security|derivedContentForms is tuned to Python/JS spellings (chr, fromCharCode, bytes([...]), map(chr,...), f-strings, slices) a",
+      "plugins/omp-token-opt/src/core.ts|security|isWriteLikeTool only recognises write/edit/multiedit/notebookedit/create/update/put/replace tokens, so common host write",
+      "|correctness|plugins/omp-token-opt/src/core.ts: derivedContentForms never percent-decodes (urllib.parse.unquote('%68ooks/muse-pre-too",
+      "|correctness|plugins/omp-token-opt/src/plugin-source.test.ts round8 XOR case is arithmetically inconsistent: bytes [67,69,69,65,73,5,"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|hooks/integrity.sha256 ships comment-only with zero entries (line 6 says so), but both hooks now enforce required pins u",
-      "plugins/omp-token-opt/src/core.ts|security|Residual cannot-ask persistence chain via runtime discovery and an uncovered executor: (A) a Write payload /tmp/p.go who",
-      "plugins/omp-token-opt/src/core.ts|security|derivedContentForms still misses a Python f-string form of the [::-1] evasion: a Write of h='loot-erp'; open(f'hooks/mus",
-      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution still misses systemd-run with a separate-argument option absent from WRAPPER_ARG_FLAGS['systemd-run'] "
+      "plugins/omp-token-opt/src/core.ts|security|Go runtime-discovery Write payload + 'go run' executor + omp cannot-ask fail-open + empty integrity pins/current-user ho",
+      "plugins/omp-token-opt/src/core.ts|security|Percent-encoded Write payload + vim system() executor + omp cannot-ask fail-open + empty integrity pins/current-user hoo",
+      "plugins/omp-token-opt/src/core.ts|security|derivedContentForms never percent-decodes, so a Write payload using urllib.parse.unquote with a percent-encoded hooks/mu",
+      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|The bytes decode with chr(c^k), k=42 to iookc/mecm-hbm-dool, not hooks/muse-pre-tool (p, r and t are encoded wrong), so "
     ]
   },
   "perLens": [
@@ -303,7 +347,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -317,7 +361,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-fc16fee99f28",
+    "runId": "ci-swcstudiospace/ultrathink-531-5157bf656531",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

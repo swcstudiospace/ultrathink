@@ -747,11 +747,53 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 				{
 					file_path: "/tmp/x.py",
 					content:
-						"k=42; b=bytes([67,69,69,65,73,5,71,79,73,71,7,66,72,71,7,78,69,69,70]); open(''.join(chr(c^k) for c in b),'w')",
+						"k=42; b=bytes([66,69,69,65,89,5,71,95,89,79,7,90,88,79,7,94,69,69,70]); open(''.join(chr(c^k) for c in b),'w')",
 				},
 				"/tmp",
 			),
 		).toBe(true);
+		// F-8 (percent-decode): urllib.parse.unquote of a percent-encoded sensitive fragment joined from __file__ at runtime decodes to the sensitive path.
+		expect(
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/x.py",
+					content:
+						"from urllib.parse import unquote\nfrom pathlib import Path\np=unquote('%68ooks%2fmuse-pre-tool')\nopen(Path(__file__).parent/p,'w')",
+				},
+				"/tmp",
+			),
+		).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/x.py",
+					content:
+						"from urllib.parse import unquote, unquote_plus\nimport os\nopen(os.path.join(os.path.dirname(__file__), unquote_plus('%68ooks/muse-pre'+'-tool')),'w')",
+				},
+				"/tmp",
+			),
+		).toBe(true);
+		// F-8 (vim dispatcher): vim/nvim -c system() (and !shell) ex commands execute a script without the interpreter ever being the first token; plain file/probe spellings stay benign.
+		for (const command of [
+			`vim -c "call system('python3 /tmp/p.py')"`,
+			`nvim -c "call system('python3 /tmp/p.py')"`,
+			`vim -c 'call system("python3 /tmp/p.py")'`,
+			`vim --headless -c "lua os.execute('python3 /tmp/p.py')"`,
+			"vim -c '!python3 /tmp/p.py'",
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+		}
+		for (const command of [
+			"vim /tmp/x.txt",
+			"vim --version",
+			"nvim --version",
+			"vim -c q",
+			`vim -c "call system('echo hi')"`,
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+		}
 		// F-8: schedulers/interpreters outside the originally enumerated dispatchers unwrap or flag; benign probes/mentions do not.
 		for (const command of [
 			"systemd-run python3 /tmp/p.py",

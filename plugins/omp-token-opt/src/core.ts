@@ -1242,7 +1242,7 @@ export function targetsPluginSource(
 	]);
 	// Fail-closed marker for the depth/budget guards: when recursion stops, flag only when the unexamined remainder still carries an interpreter/dispatcher/script marker (incl. sh, make, awk, tar, xargs, find), never silently pass it.
 	const SCRIPT_MARKER =
-		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bswift\b|\bjulia\b|\bosascript\b|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\$\()/;
+		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\$\()/;
 	const isScriptExecution = (
 		text: string,
 		depth = 0,
@@ -1727,6 +1727,94 @@ export function targetsPluginSource(
 						for (const sm of s.matchAll(/"([^"]+)"/g))
 							if (sm[1] && isScriptExecution(sm[1], depth + 1, budget)) return true;
 					} else if (/s[/|#][^/|#]*[/|#][^/|#]*[/|#][a-z]*e[a-z]*$/i.test(s.trim())) return true;
+				}
+			} else if (
+				dispBase === "vim" ||
+				dispBase === "vi" ||
+				dispBase === "nvim" ||
+				dispBase === "nvi" ||
+				dispBase === "ex" ||
+				dispBase === "view"
+			) {
+				// vim/nvim -c/--cmd/+CMD ex commands execute without CMD ever being the first token: `call system('python3 setup')`, `:!python3 setup`, `:python3 ...`, `:source FILE`, `lua os.execute(...)`. `-S FILE` sources a script file. Unwrap system-like calls in the raw text (quotes intact there; shellTokens mangles them) and the -c operands, or the payload runs unchecked on a cannot-ask host.
+				const rest = toks.slice(dispIdx + 1);
+				for (let k = 0; k < rest.length; k++) {
+					const low = (rest[k] ?? "").toLowerCase();
+					if (low === "-s" || low === "-S") {
+						if ((rest[k + 1] ?? "").length > 0) return true;
+					} else if (low.startsWith("-s") && low.length > 2 && !low.startsWith("--")) {
+						return true;
+					}
+				}
+				const exCmds: string[] = [];
+				for (let k = 0; k < rest.length; k++) {
+					const raw = rest[k] ?? "";
+					const low = raw.toLowerCase();
+					if (low === "-c" || low === "--cmd" || low === "--command")
+						exCmds.push(rest.slice(k + 1).join(" "));
+					else if (low.startsWith("--cmd=")) exCmds.push([raw.slice("--cmd=".length), ...rest.slice(k + 1)].join(" "));
+					else if (low.startsWith("--command="))
+						exCmds.push([raw.slice("--command=".length), ...rest.slice(k + 1)].join(" "));
+					else if (low.startsWith("-c") && low.length > 2 && !low.startsWith("--"))
+						exCmds.push([raw.slice(2).replace(/^=/, ""), ...rest.slice(k + 1)].join(" "));
+					else if (raw.startsWith("+") && raw.length > 1)
+						exCmds.push([raw.slice(1), ...rest.slice(k + 1)].join(" "));
+				}
+				let sawSystem = false;
+				let sawQuotedSystem = false;
+				for (const sm of text.matchAll(
+					/\b(?:systemlist|system|jobstart|job_start)\s*\(|\bos\.(?:execute|system)\s*\(/g,
+				)) {
+					sawSystem = true;
+					let arg = "";
+					let d = 1;
+					let quote = "";
+					for (let q = (sm.index ?? 0) + sm[0].length; q < text.length && d > 0; q++) {
+						const ch = text[q] ?? "";
+						if (quote) {
+							arg += ch;
+							if (ch === "\\" && q + 1 < text.length) arg += text[++q] ?? "";
+							else if (ch === quote) quote = "";
+							continue;
+						}
+						if (ch === "'" || ch === '"') {
+							quote = ch;
+							arg += ch;
+							continue;
+						}
+						if (ch === "(") d++;
+						else if (ch === ")") {
+							d--;
+							if (d === 0) break;
+						}
+						arg += ch;
+					}
+					const literals = [
+						...arg.matchAll(/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"/g),
+					].map((m) => (m[1] ?? m[2] ?? "").replace(/\\(.)/g, "$1"));
+					const residual = arg.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, "");
+					if (literals.length === 0 || /[A-Za-z_$]/.test(residual)) return true;
+					sawQuotedSystem = true;
+					if (isScriptExecution(literals.join(""), depth + 1, budget)) return true;
+					if (literals.some((lit) => isScriptExecution(lit, depth + 1, budget))) return true;
+				}
+				if (sawSystem && !sawQuotedSystem) return true;
+				for (const cmd of exCmds) {
+					const trimmed = cmd.trim().replace(/^:/, "").trim();
+					if (trimmed.length === 0) continue;
+					if (trimmed.startsWith("!")) {
+						if (isScriptExecution(trimmed.slice(1).trim(), depth + 1, budget)) return true;
+						continue;
+					}
+					if (/^(?:source|so)\s+\S/i.test(trimmed)) return true;
+					if (/^(?:python3?|py3|lua|perl|ruby|node)\b/i.test(trimmed)) {
+						if (isScriptExecution(trimmed, depth + 1, budget)) return true;
+						continue;
+					}
+					const unwrapped = trimmed.replace(/^(?:call|execute|exec)\s+/i, "").trim();
+					if (unwrapped !== trimmed && isScriptExecution(unwrapped, depth + 1, budget))
+						return true;
+					if (isScriptExecution(trimmed, depth + 1, budget)) return true;
 				}
 			}
 		}
@@ -2469,6 +2557,24 @@ export function targetsPluginSource(
 						for (let i = 0; i < s.length; i++) out += String.fromCharCode((s.charCodeAt(i) ^ k) & 0xff);
 						forms.push(out);
 					}
+				}
+			}
+			// Percent-decoding (`urllib.parse.unquote('%68ooks/muse-pre-tool')`, also `unquote_plus`): a percent-encoded sensitive fragment joined from __file__ at runtime spells no literal/concatenated/chr/base64/Caesar/XOR/reversed form, so decode every derived form (literals, joined chains, bytes decodes) once, twice for double-encoding.
+			{
+				const pctDecode = (s: string): string => {
+					try {
+						return decodeURIComponent(s);
+					} catch {
+						return s.replace(/%([0-9a-fA-F]{2})/g, (_m, h: string) =>
+							String.fromCharCode(parseInt(h, 16)),
+						);
+					}
+				};
+				for (const s of [...new Set(forms)]) {
+					if (!/%[0-9a-fA-F]{2}/.test(s)) continue;
+					const once = pctDecode(s);
+					forms.push(once);
+					if (/%[0-9a-fA-F]{2}/.test(once)) forms.push(pctDecode(once));
 				}
 			}
 			return { forms, decodedFrom };
