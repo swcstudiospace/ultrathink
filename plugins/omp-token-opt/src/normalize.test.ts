@@ -14,11 +14,17 @@ describe("normalizeOutput", () => {
 		);
 		expect(normalizeOutput("\x1b[2K\x1b[1Gdone\x1b(B")).toBe("done");
 	});
-	test("turns every carriage-return frame into its own line, so no frame is lost", () => {
+	test("leaves bare carriage returns untouched and only folds CRLF to LF", () => {
 		expect(normalizeOutput("progress 10%\rFAIL hidden\rprogress 100%\n")).toBe(
-			"progress 10%\nFAIL hidden\nprogress 100%\n",
+			"progress 10%\rFAIL hidden\rprogress 100%\n",
 		);
+		expect(normalizeOutput("a\rb,c\rd")).toBe("a\rb,c\rd");
 		expect(normalizeOutput("a\r\nb")).toBe("a\nb");
+	});
+	test("strips an unterminated OSC and a lone ESC at EOF", () => {
+		expect(normalizeOutput("ok \x1b]8;;https://e.test")).toBe("ok ");
+		expect(normalizeOutput("ok \x1b")).toBe("ok ");
+		expect(normalizeOutput("ok \x1b[31")).toBe("ok ");
 	});
 	test("plain text is returned unchanged", () => {
 		expect(normalizeOutput("plain  text\n\n\n\n\nend ")).toBe("plain  text\n\n\n\n\nend ");
@@ -53,6 +59,28 @@ describe("normalizeOutput through the core", () => {
 		expect(reply?.text).toContain("FAIL hidden-frame");
 		expect(reply?.text).toContain("done");
 		expect(host.savings().at(-1)?.savedTokens).toBeGreaterThan(0);
+	});
+
+	test("on: non-terminal tools keep escapes verbatim", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-read" });
+		expect(
+			await host.emit("toolResult", {
+				toolName: "grep",
+				texts: ["\x1b[31mneedle\x1b[0m ".repeat(20)],
+			}),
+		).toBeUndefined();
+	});
+
+	test("on: a normalization-only saving is booked as normalize, not compress", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-ledger" });
+		const small = "\x1b[32mok\x1b[0m ".repeat(20);
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [small] });
+		expect(reply?.text.includes("\x1b")).toBe(false);
+		const points = host.savings().at(-1)?.points ?? [];
+		expect(points.some((p) => p.source === "normalize" && p.saved > 0)).toBe(true);
+		expect(points.some((p) => p.source === "compress")).toBe(false);
 	});
 
 	test("on: a result with nothing to strip is not rewritten", async () => {

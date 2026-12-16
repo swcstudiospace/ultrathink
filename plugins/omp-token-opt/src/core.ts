@@ -783,8 +783,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return rewrite(skimmed);
 				}
 			}
-			// normalizeOutput: terminal control sequences carry no information for the model; strip them before the cap.
-			const text = flags.normalizeOutput ? normalizeOutput(joined) : joined;
+			// normalizeOutput applies only to terminal output (bash): stripping escapes from read/grep
+			// results would mutate file content the model asked to see verbatim.
+			const text =
+				flags.normalizeOutput && event.toolName === "bash" ? normalizeOutput(joined) : joined;
 			const shrunk = budget
 				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP))
 				: shrinkToolText(text);
@@ -795,7 +797,20 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				spendBudget(joined);
 				return undefined;
 			}
-			compressRecord(baseline, current, out);
+			// Book normalization and compression as separate points, so the compress saving stays
+			// shrunk.baseline/current (relative to the normalized text) and never absorbs the strip saving.
+			const normalized = estimateTokens(text);
+			if (normalized < baseline) {
+				record({
+					at: Date.now(),
+					source: "normalize",
+					baseline,
+					current: normalized,
+					saved: baseline - normalized,
+				});
+			}
+			if (shrunk.saved > 0) compressRecord(shrunk.baseline, shrunk.current, out);
+			else spendBudget(out);
 			return rewrite(out);
 		} catch {
 			return undefined;

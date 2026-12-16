@@ -28,7 +28,7 @@ function median(text: string, on: boolean): number {
 		samples.push(performance.now() - t0);
 	}
 	samples.sort((a, b) => a - b);
-	return samples[100] ?? 0;
+	return ((samples[99] ?? 0) + (samples[100] ?? 0)) / 2;
 }
 
 const rows = [];
@@ -39,10 +39,10 @@ for (const file of readdirSync(DIR)
 	const text = raw.content.map((b) => b.text ?? "").join("\n");
 	const off = pipeline(text, false);
 	const on = pipeline(text, true);
-	if (on === off) continue;
+	// Every fixture is reported, including on === off: a no-op or latency-only regression must stay visible (and fails the gate below).
 	const offMs = median(text, false);
 	const onMs = median(text, true);
-	const cut = (off - on) / off;
+	const cut = off > 0 ? (off - on) / off : 0;
 	rows.push({
 		fixture: file.replace(/\.json$/, ""),
 		offTokens: off,

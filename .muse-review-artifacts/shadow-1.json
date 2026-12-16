@@ -1,19 +1,19 @@
 {
-  "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+  "briefHash": "bb5c9e369aeb39bdcc226e36fbf9f2376b1bf04ca7ae4c10d4296cfa4d07720c",
   "verdict": {
-    "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+    "briefHash": "bb5c9e369aeb39bdcc226e36fbf9f2376b1bf04ca7ae4c10d4296cfa4d07720c",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 526,
-    "headSha": "0f79e01d11f38997a2748ed19224dc1405181980",
+    "pr": 530,
+    "headSha": "08da4fa6174255be54cecc2b88fd0a51c43e9191",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 0,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 0,
+      "minorDeduction": 0.5,
       "caps": [
         "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
       ],
@@ -22,17 +22,41 @@
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "08da4fa6174255be54cecc2b88fd0a51c43e9191",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/normalize.ts",
+          "lineStart": 11,
+          "side": "RIGHT"
+        },
+        "title": "Normalization can hide the only copy of attacker-controlled warning text from both the model and terminal logs, while the budget/savings accounting treats the stripped result as a genuine token saving",
+        "body": "Normalization can hide the only copy of attacker-controlled warning text from both the model and terminal logs, while the budget/savings accounting treats the stripped result as a genuine token saving.\n\nChain: 1. Attacker-controlled tool output (e.g. from a malicious repo's tests or build script run via bash) contains an OSC/DCS/APC hyperlink/string sequence, a CSI colour/cursor sequence, or a CR-overwritten frame embedding instruction-like or warning text (the test fixture itself shows a hyperlink URL and a hidden FAIL frame being reduced/reshaped). 2. With TOKEN_OPT_FF_NORMALIZE_OUTPUT on, normalizeOutput strips every ESC sequence and rewrites CR to LF in core.ts before shrinkToolText, so the rewritten tool result returned to the model/host UI contains neither the hyperlink target/escape payload nor CR-overwrite semantics. 3. core.ts computes baseline from the pre-normalization joined text but current from the normalized/capped output, so the stripping alone makes current<baseline: compressRecord publishes a saving and rewrite(out) is returned without the spendBudget(joined) call taken on the no-saving path. 4. A downstream consumer that trusts/display-logs the rewritten result therefore never sees the stripped string payloads (URLs, titles, device-control strings) or the original overwrite framing, while budget/tier accounting is bypassed for that spend.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: normalize.test.ts expects the OSC hyperlink https://e.test to be removed entirely and a CR-hidden FAIL frame to be kept, while core.ts prices savings against the pre-normalization baseline and skips spendBudget whenever normalization alone yields a saving.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 5 files"
+        "detail": "1 parts across 8 files"
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 5 confidence 0.92"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -42,7 +66,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -52,17 +76,17 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,17 +185,17 @@
         }
       ]
     },
-    "synthesisAt": 1797405301664,
-    "signature": "837e77c328c7f2b0fe2a07dccbfb6d4824fa80ac86899587567994a38bb1a373"
+    "synthesisAt": 1797424850735,
+    "signature": "e860ea2d0a6757d1662a8cf6ed647719912ee4a04e4a7facfbc12e5fb138c977"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 0,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 0.5,
     "caps": [
       "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
     ],
@@ -181,13 +205,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 2,
+    "openMajors": 2,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -205,18 +229,27 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
-    "incumbentOnly": []
+    "panelOnly": [
+      "plugins/omp-token-opt/src/normalize.ts|security|Normalization can hide the only copy of attacker-controlled warning text from both the model and terminal logs, while th"
+    ],
+    "incumbentOnly": [
+      "plugins/omp-token-opt/bench/normalize-ab.ts|test-quality|Bench gate in normalize-ab.ts skips fixtures where on===off (continue) and only reports rows with a token change, so a f",
+      "plugins/omp-token-opt/src/core.ts|correctness|Core change applies normalizeOutput to the joined tool result for all tools (bash, read, grep, etc.) whenever the flag i",
+      "plugins/omp-token-opt/src/core.ts|correctness|When the flag is on but normalizeOutput is a no-op and shrinkToolText makes no saving, the new code still computes basel",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|ANSI regex: the OSC/DCS alternative `[^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)` requires a terminating BEL or ST; an unterminated OSC ",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|normalizeOutput converts every CR to LF, which destroys carriage-return overwriting semantics for legitimate non-progres",
+      "plugins/omp-token-opt/src/normalize.ts|security|Sanitizer recombination: normalizeOutput can create a live terminal escape it was meant to strip. A lone ESC followed by"
+    ]
   },
   "perLens": [
     {
@@ -242,9 +275,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 1,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -256,7 +289,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-526-0f79e01d11f3",
+    "runId": "ci-swcstudiospace/ultrathink-530-08da4fa61742",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -13,7 +13,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
-export type SavingsSource = "provider" | "compress" | "graph";
+export type SavingsSource = "provider" | "compress" | "graph" | "normalize";
 
 export interface SavingsPoint {
 	at: number;
@@ -59,7 +59,7 @@ export class LedgerReject extends Error {
 	}
 }
 
-const SOURCES: Record<string, true> = { provider: true, compress: true, graph: true };
+const SOURCES: Record<string, true> = { provider: true, compress: true, graph: true, normalize: true };
 const MAX_POINTS = 200;
 
 export function defaultTokenOptDir(): string {
