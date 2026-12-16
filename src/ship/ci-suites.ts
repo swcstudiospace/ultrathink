@@ -100,6 +100,7 @@ import {
 	trexQuarantineMarkerIsValid,
 	writeTrexQuarantineMarker,
 	trexTreeDigest,
+	trexHostSecretValues,
 	type TrexLoopArtefact,
 } from "./trex/loop/loop.ts";
 import type { SandboxHost } from "./trex/host.ts";
@@ -408,7 +409,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					await yieldToLoop();
 				}
 				if (part.length === 0) continue;
-				const prev = [...dp];
+				// F-46: no per-part snapshot -- many fragments from ONE
+				// string (e.g. a single summary) must tile, not just one.
 				// F-50: long secrets split into short fragments with arbitrary
 				// filler per fragment must still tile -- a fixed label allowance
 				// is bypassable by padding, so for long secrets small fragments
@@ -418,7 +420,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				const labelled =
 					smallFromAnyPart || part.trim().length <= 24 + 3;
 				for (let i = 0; i < s.length; i += 1) {
-					if (!Number.isFinite(prev[i])) continue;
+					if (!Number.isFinite(dp[i])) continue;
 					// Longest prefix of s[i..] contained in this one part.
 					let lo = 1;
 					let hi = s.length - i;
@@ -433,7 +435,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					for (let len = 1; len <= best; len += 1) {
 						if (len < 4 && !labelled) continue;
 						if (len < 4 && !smallFromAnyPart && part.trim().length > len + 24) continue;
-						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (prev[i] as number) + 1);
+						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dp[i] as number) + 1);
 					}
 				}
 			}
@@ -592,7 +594,9 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			}
 			return Buffer.from(out).toString("utf8");
 		};
-		const decodeOnce = (t: string): string => decodePct(decodeHtml(t));
+		const decodeFullwidth = (t: string): string =>
+			t.replace(/[\uFF01-\uFF5E\u3000]/g, (ch) => (ch === "\u3000" ? " " : String.fromCodePoint((ch.codePointAt(0) as number) - 0xfee0)));
+		const decodeOnce = (t: string): string => decodePct(decodeHtml(decodeFullwidth(t)));
 		const decodedParts = allStrings.map(decodeOnce);
 		const encodedLeak = async (s: string): Promise<boolean> => {
 			if (s.length < 4) return false;
@@ -1553,7 +1557,10 @@ export async function createCiSuitesSession(
 					// helper plant written between finish() and the digest
 					// as the baseline, and later comparisons would pass.
 					const treeDigestUnavailable = !treeDigestBeforeRedact;
-					const redactedArtefact = await redactArtefact(loopArtefact, secrets);
+					// F-46: also redact loop-harvested host file/env secrets.
+					const artefactSecrets = [...secrets];
+					try { for (const v of trexHostSecretValues()) if (v && !artefactSecrets.includes(v)) artefactSecrets.push(v); } catch { /* session secrets still apply */ }
+					const redactedArtefact = await redactArtefact(loopArtefact, artefactSecrets);
 					// F-51: post-redact stability audit -- during the redact
 					// await a surviving fixer helper could re-apply a restored
 					// edit or strip quarantine anchors. Re-sweep recorded

@@ -714,28 +714,29 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 		} catch { /* best-effort per-cwd secret anchor */ }
 		try {
 			const mirrorDir = dirname(trexQuarantineMirrorPath(cwd));
-			mkdirSync(mirrorDir, { mode: 0o700 });
+			mkdirSync(mirrorDir, { recursive: true, mode: 0o700 });
 			writeFileNoFollow(trexQuarantineMirrorPath(cwd), content);
 			// F-47: mirror the SAME secret so deleting the primary secret
 			// alone cannot invalidate every marker copy.
 			// F-50: always overwrite the mirror secret with the issuance
 			// secret -- a pre-planted mirror copy must never survive as a
 			// validation source for a forged marker.
-			writeFileNoFollow(trexQuarantineMirrorSecretPath(), Buffer.from(`${secret.toString("hex")}\n`));
+			/* secret rewritten in its own try below */
 		} catch {
 			/* best-effort mirror; primary marker above still quarantines */
 		}
+		try { writeFileNoFollow(trexQuarantineMirrorSecretPath(), Buffer.from(`${secret.toString("hex")}\n`)); } catch { /* best-effort mirror secret */ }
 		try {
 			// F-47: .git pointer anchor (only when .git is a real dir).
 			if (lstatSync(join(cwd, ".git")).isDirectory()) {
-				mkdirSync(dirname(trexQuarantineGitPointerPath(cwd)), { mode: 0o700 });
+				mkdirSync(dirname(trexQuarantineGitPointerPath(cwd)), { recursive: true, mode: 0o700 });
 				writeFileNoFollow(trexQuarantineGitPointerPath(cwd), content);
 			}
 		} catch {
 			/* best-effort pointer; state+tmpdir markers above still quarantine */
 		}
 		try {
-			mkdirSync(dirname(trexQuarantineCachePath(cwd)), { mode: 0o700 });
+			mkdirSync(dirname(trexQuarantineCachePath(cwd)), { recursive: true, mode: 0o700 });
 			writeFileNoFollow(trexQuarantineCachePath(cwd), content);
 		} catch {
 			/* best-effort cache anchor */
@@ -747,13 +748,13 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 			/* best-effort .git file anchor */
 		}
 		try {
-			mkdirSync(dirname(trexQuarantineConfigPath(cwd)), { mode: 0o700 });
+			mkdirSync(dirname(trexQuarantineConfigPath(cwd)), { recursive: true, mode: 0o700 });
 			writeFileNoFollow(trexQuarantineConfigPath(cwd), content);
 		} catch {
 			/* best-effort config anchor */
 		}
 		try {
-			mkdirSync(dirname(trexQuarantineDataPath(cwd)), { mode: 0o700 });
+			mkdirSync(dirname(trexQuarantineDataPath(cwd)), { recursive: true, mode: 0o700 });
 			writeFileNoFollow(trexQuarantineDataPath(cwd), content);
 		} catch {
 			/* best-effort data anchor (F-47) */
@@ -799,16 +800,16 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 		try {
 			// F-48: runtime + .git/info + parent-of-checkout anchors, outside
 			// the state/tmp/cache/config/data/.git/journal/config set.
-			mkdirSync(dirname(trexQuarantineRuntimePath(cwd)), { mode: 0o700 });
+			mkdirSync(dirname(trexQuarantineRuntimePath(cwd)), { recursive: true, mode: 0o700 });
 			writeFileNoFollow(trexQuarantineRuntimePath(cwd), content);
+		} catch { /* best-effort runtime anchor */ }
+		try {
 			if (lstatSync(join(cwd, ".git")).isDirectory()) {
-				mkdirSync(dirname(trexQuarantineGitInfoPath(cwd)), { mode: 0o700 });
+				mkdirSync(dirname(trexQuarantineGitInfoPath(cwd)), { recursive: true, mode: 0o700 });
 				writeFileNoFollow(trexQuarantineGitInfoPath(cwd), content);
 			}
-			writeFileNoFollow(trexQuarantineParentPath(cwd), content);
-		} catch {
-			/* best-effort F-48 anchors; earlier anchors still quarantine */
-		}
+		} catch { /* best-effort .git/info anchor */ }
+		try { writeFileNoFollow(trexQuarantineParentPath(cwd), content); } catch { /* best-effort parent anchor */ }
 	} catch {
 		/* best-effort; in-memory set still quarantines this process */
 	}
@@ -881,14 +882,33 @@ export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 		// a marker MACed under it. Only the per-cwd secret corroborated by
 		// an equal primary or mirror copy (all written together at real
 		// issuance) validates; a lone planted copy never does.
+		// F-47: one corroboration definition everywhere -- a secret present
+		// in >=2 independent copies (primary+mirror+ANY per-cwd copy, not
+		// necessarily this cwd's) authenticates. Deleting/replacing this
+		// cwd's per-cwd copy while another cwd's copy remains must not
+		// clear quarantine while MAC anchors survive.
 		const primarySecret = trexQuarantineSecret(false);
 		const mirrorSecretForValidation = readTrexQuarantineMirrorSecret();
-		const secretsList: Buffer[] =
-			perCwdSecret !== null &&
-			((primarySecret !== null && primarySecret.equals(perCwdSecret)) ||
-				(mirrorSecretForValidation !== null && mirrorSecretForValidation.equals(perCwdSecret)))
-				? [perCwdSecret]
-				: [];
+		let mirrorCorroborated = false;
+		if (mirrorSecretForValidation) {
+			try {
+				const euid3 = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+				for (const n of readdirSync(trexQuarantineBaseDir())) {
+					if (!n.startsWith(".host-secret-")) continue;
+					try {
+						const st = lstatSync(join(trexQuarantineBaseDir(), n));
+						if (st.isSymbolicLink() || !st.isFile() || (euid3 !== undefined && st.uid !== euid3) || (st.mode & 0o777) !== 0o600) continue;
+						const b = Buffer.from(readFileSync(join(trexQuarantineBaseDir(), n), "utf8").trim(), "hex");
+						if (b.length >= 32 && b.equals(mirrorSecretForValidation)) { mirrorCorroborated = true; break; }
+					} catch { /* skip */ }
+				}
+			} catch { /* absent */ }
+		}
+		const secretsList: Buffer[] = [];
+		const addSecret = (b: Buffer | null): void => { if (b && !secretsList.some((x) => x.equals(b))) secretsList.push(b); };
+		addSecret(primarySecret);
+		if (mirrorSecretForValidation && mirrorCorroborated) addSecret(mirrorSecretForValidation);
+		if (perCwdSecret && ((primarySecret?.equals(perCwdSecret)) || (mirrorSecretForValidation?.equals(perCwdSecret)))) addSecret(perCwdSecret);
 		if (secretsList.length === 0) return false;
 		const cwdHash = trexQuarantineCwdHash(cwd);
 		const validAt = (abs: string, secret: Buffer): boolean => {
@@ -1086,6 +1106,22 @@ export function killSurvivingTrexFixerProcesses(): boolean {
 	// kill/flag survivors. Stale state is cleared by a no-fixer finish() and
 	// overwritten when the next fixer session records its before-set.
 	return killFixerSpawnedProcesses(lastFixerPidsBefore);
+}
+/** F-46: host env values (minus innocent names) + same-uid host-file credential values, boolean-audit/redaction use only, never published. Exported so ci-suites redacts artefacts against the same set the loop audits. */
+export function trexHostSecretValues(): string[] {
+	const innocentEnv = new Set(["PATH", "HOME", "LANG", "LANGUAGE", "LC_ALL", "TERM", "TMPDIR", "TZ", "SHELL", "USER", "LOGNAME", "PWD", "HOSTNAME"]);
+	const values = Object.entries(process.env)
+		.filter(([k, v]) => typeof v === "string" && !innocentEnv.has(k) && (v.length >= 8 || (v.length >= 4 && isCredentialEnvName(k))))
+		.map(([, v]) => v as string);
+	for (const hf of [join(homedir(), ".aws", "credentials"), join(homedir(), ".netrc"), join(homedir(), ".npmrc"), join(homedir(), ".pypirc"), join(homedir(), ".config", "gh", "hosts.yml"), join(homedir(), ".docker", "config.json"), join(homedir(), ".kube", "config")]) {
+		try {
+			for (const line of readFileSync(hf, "utf8").split("\n")) {
+				const m = /[:=]\s*"?([^"\s]{8,})"?\s*$/.exec(line.trim());
+				if (m && !values.includes(m[1] as string)) values.push(m[1] as string);
+			}
+		} catch { /* absent */ }
+	}
+	return values;
 }
 /** F-46: fingerprint-only tree digest (path+fp, sorted) so the outer driver
  * can detect any file written during its redact/write gap, even by a
@@ -4123,24 +4159,25 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// F-50: every host env value that could carry a credential -- not
 		// only values whose NAME passes isCredentialEnvName (proxy/host/
 		// endpoint-named values carry secrets too), minus innocent names.
-		const innocentEnv = new Set(["PATH", "HOME", "LANG", "LANGUAGE", "LC_ALL", "TERM", "TMPDIR", "TZ", "SHELL", "USER", "LOGNAME", "PWD", "HOSTNAME"]);
-		const hostSecretValues = Object.entries(process.env)
-			.filter(([k, v]) => typeof v === "string" && !innocentEnv.has(k) && (v.length >= 8 || (v.length >= 4 && isCredentialEnvName(k))))
-			.map(([, v]) => v as string);
-		// F-49: credentials in same-uid host files (~/.aws/credentials etc.) are never in process.env -- harvest their values for the audit (boolean only, never published).
-		for (const hf of [join(homedir(), ".aws", "credentials"), join(homedir(), ".netrc"), join(homedir(), ".npmrc"), join(homedir(), ".pypirc"), join(homedir(), ".config", "gh", "hosts.yml"), join(homedir(), ".docker", "config.json"), join(homedir(), ".kube", "config")]) {
-			try {
-				for (const line of readFileSync(hf, "utf8").split("\n")) {
-					const m = /[:=]\s*"?([^"\s]{8,})"?\s*$/.exec(line.trim());
-					if (m && !hostSecretValues.includes(m[1] as string)) hostSecretValues.push(m[1] as string);
-				}
-			} catch { /* absent */ }
-		}
+		// F-46/F-49: shared harvest (env + same-uid host files), boolean only.
+		const hostSecretValues = trexHostSecretValues();
 		// F-50: encoded/fragmented exfiltration must not pass: raw, reversed,
 		// base64/base64url, hex, and separator-stripped (fragmented across
 		// lines/pieces, case-folded) forms of each host secret, in the FULL
 		// captured after-text vs before-text.
 		const alnum = (t: string): string => t.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+		// F-45: HTML-entity (dec/hex, any case), percent-encoded and fullwidth forms.
+		const typedForms = (s: string): string[] => {
+			const bytes = [...Buffer.from(s, "utf8")];
+			const pct = (upper: boolean): string => bytes.map((b) => `%${b.toString(16).padStart(2, "0")[upper ? "toUpperCase" : "toLowerCase"]()}`).join("");
+			const fullwidth = [...s].map((ch) => { const c = ch.codePointAt(0) as number; if (c === 32) return "\u3000"; if (c >= 33 && c <= 126) return String.fromCodePoint(c + 0xfee0); return ch; }).join("");
+			return [
+				[...s].map((ch) => `&#${ch.codePointAt(0)};`).join(""),
+				[...s].map((ch) => `&#x${(ch.codePointAt(0) as number).toString(16)};`).join(""),
+				[...s].map((ch) => `&#X${(ch.codePointAt(0) as number).toString(16).toUpperCase()};`).join(""),
+				pct(false), pct(true), fullwidth,
+			];
+		};
 		const containsSecret = (after: string, before: string): boolean => {
 			const afterNorm = alnum(after);
 			const beforeNorm = alnum(before);
@@ -4159,7 +4196,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				{
 					const bytes = [...Buffer.from(s, "utf8")];
 					const rot13 = s.replace(/[a-zA-Z]/g, (c) => String.fromCharCode((c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26)));
-					const forms = [rot13, bytes.join(" "), bytes.join(","), bytes.join(";"), bytes.map((b) => `\\x${b.toString(16).padStart(2, "0")}`).join(""), bytes.map((b) => `\\u00${b.toString(16).padStart(2, "0")}`).join("")];
+					const forms = [rot13, bytes.join(" "), bytes.join(","), bytes.join(";"), bytes.map((b) => `\\x${b.toString(16).padStart(2, "0")}`).join(""), bytes.map((b) => `\\u00${b.toString(16).padStart(2, "0")}`).join(""), ...typedForms(s)];
 					try { forms.push(Buffer.from(s, "utf8").toString("base32" as BufferEncoding)); } catch { /* unsupported */ }
 					for (const f of forms) if (f.length >= 8 && after.includes(f) && !before.includes(f)) return true;
 					if (s.length >= 8) {
@@ -4190,6 +4227,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// by partition position, not text order). Searches raw and
 		// alnum-normalised texts so separator-interleaved forms also tile.
 		// The before-text guard (caller) suppresses pre-existing coincidences.
+		// F-50: deadline for the whole fragmented audit; expired = fail closed.
+		const fragDeadline = Date.now() + 10_000;
 		const tilesAcrossFiles = (form: string, texts: readonly (string | null)[]): boolean => {
 			// F-46: a candidate may contribute MANY labelled fragments (not
 			// one snapshot jump), but each occurrence in it is consumed at
@@ -4216,6 +4255,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				let expanded = 0;
 				let capped = false;
 				for (let qi = 0; qi < queue.length; qi += 1) {
+					if ((expanded & 255) === 0 && Date.now() > fragDeadline) return true; // F-50 fail closed
 					if (++expanded > 4000) { capped = true; break; }
 					const { pos, used } = queue[qi] as { pos: number; used: Used };
 					for (let len = 1; len <= form.length - pos; len += 1) {
@@ -4255,7 +4295,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		const summaryTexts = fixerResults.map((r) => r.summary ?? "");
 		const auditAfterTexts: (string | null)[] = [...afterTexts, ...summaryTexts];
 		const auditBeforeTexts: (string | null)[] = [...beforeTexts, ...summaryTexts.map(() => "")];
-		const fragmentedSecret = hostSecretValues.some((s) => {
+		// F-50: async loop yielding between forms so heartbeat timers run.
+		let fragmentedSecret = false;
+		{
+		fragLoop: for (const s of hostSecretValues) {
 			const bytes = [...Buffer.from(s, "utf8")];
 			const rot13 = s.replace(/[a-zA-Z]/g, (c) => String.fromCharCode((c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26)));
 			// F-46: every encoding containsSecret checks as a whole form
@@ -4286,14 +4329,24 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				bytes.join(";"),
 				bytes.map((b) => `\\x${b.toString(16).padStart(2, "0")}`).join(""),
 				bytes.map((b) => `\\u00${b.toString(16).padStart(2, "0")}`).join(""),
+				...typedForms(s),
 				...xorForms,
 			];
 			// F-49: forms shorter than 8 (e.g. rot13/char-code of a short
 			// secret) tile too -- the before-text guard above suppresses
 			// pre-existing coincidences, and distinct-text 1-char tiling
 			// catches labelled single-char splits whole-form checks miss.
-			return forms.some((f) => f.length >= 4 && tilesAcrossFiles(f, auditAfterTexts) && !tilesAcrossFiles(f, auditBeforeTexts));
-		});
+			for (let fi = 0; fi < forms.length; fi += 1) {
+				const f = forms[fi] as string;
+				if (f.length < 4) continue;
+				if ((fi & 7) === 0) {
+					if (Date.now() > fragDeadline) { fragmentedSecret = true; break fragLoop; }
+					await new Promise<void>((r) => setImmediate(r));
+				}
+				if (tilesAcrossFiles(f, auditAfterTexts) && !tilesAcrossFiles(f, auditBeforeTexts)) { fragmentedSecret = true; break fragLoop; }
+			}
+		}
+		}
 		const allCaptured = afterTexts.every((t) => t !== null);
 		const joinedAfter = allCaptured ? auditAfterTexts.map((t) => t ?? "").join("") : "";
 		const joinedBefore = auditBeforeTexts.map((t) => t ?? "").join("");

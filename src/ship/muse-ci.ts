@@ -902,6 +902,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				...(promptPrefix ? { promptPrefix } : {}),
 			});
 			if (!fixed.ok || !fixed.committed) return fixed;
+			// F-49: re-check after the long fix await -- a helper spawned
+			// during the fix window may have written after the pre-fix
+			// digest/survivor check; refuse to collect/push its writes.
+			if (!(await trexSafeToCollectPatch())) {
+				ciSuitesBlocked = true;
+				return { ok: false, error: "trex quarantine: tree changed or fixer survivors present after fix window; refusing to collect/push" };
+			}
 			if (input.bot) {
 				// The checkout persisted the workflow token as an http
 				// extraheader; it would win over the Bot credential helper
