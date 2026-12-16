@@ -94,13 +94,13 @@ export async function runMuseHook(
 				input: input as Record<string, unknown>,
 			});
 			if (!reply) return null;
-			// Exit-3 rewrites deferred approval to the host: ask, so an allow rule for the rewritten `rtk ...` input cannot silently approve them.
-			// Otherwise no permissionDecision: the user's own approval policy still decides whether the rewritten call runs.
+			// Every rewrite asks: rtk output carries no integrity proof, so an allow rule
+			// for the rewritten `rtk ...` input must never approve it silently.
 			return {
 				hookSpecificOutput: {
 					hookEventName: "PreToolUse",
 					updatedInput: reply.input,
-					...(reply.requiresApproval ? { permissionDecision: "ask" as const } : {}),
+					permissionDecision: "ask" as const,
 				},
 			};
 		}
@@ -121,6 +121,20 @@ export async function runMuseHook(
 		}
 		return null;
 	} catch {
+		// Fail closed for shell calls: ask on the original input instead of letting it run unexamined.
+		if (
+			str(payload.hook_event_name) === "PreToolUse" &&
+			coreToolName(str(payload.tool_name)) === "bash" &&
+			typeof payload.tool_input === "object" &&
+			payload.tool_input !== null
+		)
+			return {
+				hookSpecificOutput: {
+					hookEventName: "PreToolUse",
+					updatedInput: payload.tool_input as Record<string, unknown>,
+					permissionDecision: "ask" as const,
+				},
+			};
 		return null;
 	}
 }

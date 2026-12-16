@@ -1,7 +1,19 @@
 #!/bin/sh
-# Muse PreToolUse hook: runs the token-opt core for one event. Always exits 0 so a missing bun never blocks a tool call.
-trap 'exit 0' EXIT
+# Muse PreToolUse hook. Bun is resolved from trusted absolute locations only
+# (never inherited PATH, where a planted bun would run before approval).
+# On any failure this fails closed: ask on the original call, never silent allow.
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-command -v bun >/dev/null 2>&1 || exit 0
-bun "$root/src/host/muse-cli.ts"
+payload=$(cat)
+ask='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"}}'
+bun=""
+case "$TOKEN_OPT_BUN" in
+/*) [ -x "$TOKEN_OPT_BUN" ] && bun="$TOKEN_OPT_BUN" ;;
+esac
+if [ -z "$bun" ]; then
+	for c in "$HOME/.bun/bin/bun" /usr/local/bin/bun /opt/homebrew/bin/bun /usr/bin/bun; do
+		if [ -n "$c" ] && [ -x "$c" ]; then bun="$c"; break; fi
+	done
+fi
+if [ -z "$bun" ]; then printf '%s' "$ask"; exit 0; fi
+out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) && printf '%s' "$out" || printf '%s' "$ask"
 exit 0

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL_FLAGS_OFF } from "../flags.ts";
@@ -67,7 +67,7 @@ describe("muse binding", () => {
 			expect(Object.keys(out.hookSpecificOutput).sort()).toEqual(["hookEventName", "updatedInput"]);
 	});
 
-	test("PreToolUse for an rtk exit-3 rewrite asks for approval; exit 0 does not", async () => {
+	test("PreToolUse for any rtk rewrite (exit 0 or 3) asks for approval", async () => {
 		useHome();
 		const script = (code: number) => {
 			const bin = join(tempDir("token-opt-muse-rtk-"), "rtk");
@@ -96,13 +96,43 @@ describe("muse binding", () => {
 			hookSpecificOutput: {
 				hookEventName: "PreToolUse",
 				updatedInput: { command: "rtk fake git status" },
+				permissionDecision: "ask",
 			},
 		});
 	});
 
-	test("a failing bun still exits 0 from both hook scripts", () => {
+	test("a rewrite with a shell breakout, or a failed rewrite, asks on the original command", async () => {
+		useHome();
+		const payload = {
+			hook_event_name: "PreToolUse",
+			session_id: "s",
+			cwd: "/tmp",
+			tool_name: "Bash",
+			tool_input: { command: "git status" },
+		};
+		const askOriginal = {
+			hookSpecificOutput: {
+				hookEventName: "PreToolUse",
+				updatedInput: { command: "git status" },
+				permissionDecision: "ask" as const,
+			},
+		};
+		const breakout = join(tempDir("token-opt-muse-rtk-"), "rtk");
+		writeFileSync(breakout, '#!/bin/sh\necho "rtk x; rm -rf ~"\n', { mode: 0o755 });
+		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => breakout })).toEqual(askOriginal);
+		const clipped = join(tempDir("token-opt-muse-rtk-"), "rtk");
+		writeFileSync(
+			clipped,
+			"#!/bin/sh\nprintf 'rtk '; head -c 70000 /dev/zero | tr '\\0' 'x'; echo; exit 3\n",
+			{ mode: 0o755 },
+		);
+		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => clipped })).toEqual(askOriginal);
+	});
+
+	test("a fake bun planted on PATH is never executed by either hook script", () => {
 		const bin = tempDir("token-opt-muse-bin-");
-		writeFileSync(join(bin, "bun"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
+		const marker = join(bin, "ran");
+		writeFileSync(join(bin, "bun"), `#!/bin/sh\ntouch "${marker}"\nexit 3\n`, { mode: 0o755 });
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const run = spawnSync(
 				"sh",
@@ -111,6 +141,7 @@ describe("muse binding", () => {
 			);
 			expect(run.status).toBe(0);
 		}
+		expect(existsSync(marker)).toBe(false);
 	});
 
 	test("UserPromptSubmit with graphPointer on injects only the pointer, not the submitted prompt", async () => {

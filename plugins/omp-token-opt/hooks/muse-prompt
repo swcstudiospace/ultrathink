@@ -1,7 +1,17 @@
 #!/bin/sh
-# Muse UserPromptSubmit hook: runs the token-opt core for one event. Always exits 0 so a missing bun never blocks a prompt.
-trap 'exit 0' EXIT
+# Muse UserPromptSubmit hook. Bun is resolved from trusted absolute locations
+# only (never inherited PATH). On failure: emit nothing (no context injection).
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-command -v bun >/dev/null 2>&1 || exit 0
-bun "$root/src/host/muse-cli.ts"
+payload=$(cat)
+bun=""
+case "$TOKEN_OPT_BUN" in
+/*) [ -x "$TOKEN_OPT_BUN" ] && bun="$TOKEN_OPT_BUN" ;;
+esac
+if [ -z "$bun" ]; then
+	for c in "$HOME/.bun/bin/bun" /usr/local/bin/bun /opt/homebrew/bin/bun /usr/bin/bun; do
+		if [ -n "$c" ] && [ -x "$c" ]; then bun="$c"; break; fi
+	done
+fi
+[ -n "$bun" ] || exit 0
+printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null || true
 exit 0

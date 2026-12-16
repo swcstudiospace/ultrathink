@@ -261,11 +261,48 @@ async function readStream(
 	return { text: new TextDecoder().decode(Buffer.concat(chunks)), truncated };
 }
 
-async function runRtk(
-	argv: string[],
-	cwd?: string,
-	okExitCodes: readonly number[] = [0],
-): Promise<{ text: string; exitCode: number } | null> {
+/**
+ * Trusted locations for hook-spawned binaries. Bare PATH lookup is not trusted:
+ * an entry planted earlier on PATH (or "." / a payload cwd) would run before approval.
+ */
+export const TRUSTED_BIN_DIRS = ["/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin"] as const;
+
+function trustedPathEnv(): string {
+	const home = process.env.HOME || "";
+	const dirs = [
+		...(home ? [`${home}/.bun/bin`, `${home}/.local/bin`, `${home}/.cargo/bin`] : []),
+		...TRUSTED_BIN_DIRS,
+	];
+	return dirs.join(":");
+}
+
+/** Absolute rtk from a trusted dir or TOKEN_OPT_RTK; never a relative PATH entry or the process cwd. */
+export function defaultRtkBinary(): string | null {
+	const override = process.env.TOKEN_OPT_RTK || "";
+	const candidates: string[] = [];
+	if (override.startsWith("/")) candidates.push(override);
+	const home = process.env.HOME || "";
+	if (home) candidates.push(`${home}/.local/bin/rtk`, `${home}/.bun/bin/rtk`, `${home}/.cargo/bin/rtk`);
+	for (const dir of TRUSTED_BIN_DIRS) candidates.push(`${dir}/rtk`);
+	// No PATH fallback: a PATH-planted rtk must never be spawned pre-approval.
+	for (const candidate of candidates) {
+		try {
+			if (existsSync(candidate)) return candidate;
+		} catch {
+			// keep looking
+		}
+	}
+	return null;
+}
+
+interface RtkRun {
+	text: string;
+	exitCode: number;
+	/** Output was clipped, timed out, or the spawn failed: no trustworthy exit code or text. */
+	failed: boolean;
+}
+
+async function runRtkRaw(argv: string[], cwd?: string): Promise<RtkRun> {
 	const killer = new AbortController();
 	const timer = setTimeout(() => killer.abort(), RTK_TIMEOUT_MS);
 	try {
@@ -275,17 +312,58 @@ async function runRtk(
 			stderr: "ignore",
 			stdin: "ignore",
 			signal: killer.signal,
+			env: { ...process.env, PATH: trustedPathEnv() },
 		});
 		const { text: stdout, truncated } = await readStream(proc.stdout, 65_536);
 		const exitCode = await proc.exited;
-		// A clipped output is incomplete: a clipped rewrite is a different command, and clipped JSON cannot parse.
-		if (truncated || !okExitCodes.includes(exitCode)) return null;
-		return { text: stdout, exitCode };
+		return { text: stdout, exitCode, failed: truncated || killer.signal.aborted };
 	} catch {
-		return null;
+		return { text: "", exitCode: -1, failed: true };
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+async function runRtk(
+	argv: string[],
+	cwd?: string,
+	okExitCodes: readonly number[] = [0],
+): Promise<{ text: string; exitCode: number } | null> {
+	const run = await runRtkRaw(argv, cwd);
+	// A clipped output is incomplete: a clipped rewrite is a different command, and clipped JSON cannot parse.
+	if (run.failed || !okExitCodes.includes(run.exitCode)) return null;
+	return { text: run.text, exitCode: run.exitCode };
+}
+
+/** True when a rewrite tries to break out of its single `rtk ...` command (quote-aware for `;|&<>`; expansion anywhere outside single quotes). */
+export function hasShellBreakout(line: string): boolean {
+	let single = false;
+	let double = false;
+	for (let i = 0; i < line.length; i++) {
+		const ch = line[i] ?? "";
+		const code = line.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return true;
+		if (single) {
+			if (ch === "'") single = false;
+			continue;
+		}
+		if (ch === "\\") {
+			i++;
+			continue;
+		}
+		if (ch === "'" && !double) {
+			single = true;
+			continue;
+		}
+		if (ch === '"') {
+			double = !double;
+			continue;
+		}
+		if (ch === "`") return true;
+		if (ch === "$" && line[i + 1] === "(") return true;
+		if (!double && (ch === ";" || ch === "|" || ch === "&" || ch === "<" || ch === ">")) return true;
+	}
+	return single || double;
 }
 
 function parseRtkTotalSaved(text: string): number | null {
@@ -320,27 +398,36 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	host.setLabel?.("Token opt");
 	const flags = deps.flags ?? readFlags();
 	const rtkExtensionPresent = deps.rtkExtensionPresent ?? (() => false);
-	const rtkBinary = deps.rtkBinary ?? (() => Bun.which("rtk"));
+	const rtkBinary = deps.rtkBinary ?? defaultRtkBinary;
 	const caps = host.capabilities;
 
 	async function rewriteWithRtk(
 		command: string,
 		cwd: string,
-	): Promise<{ command: string; requiresApproval: boolean } | null> {
+	): Promise<{ command: string; requiresApproval: boolean } | { failed: true } | null> {
 		if (command.trimStart().startsWith("rtk ")) return null;
 		if (rtkExtensionPresent(cwd)) return null;
 		const bin = rtkBinary();
 		if (!bin) return null;
-		// rtk exits 0 (rewrite, allow rules cover it) or 3 (rewrite, defer approval to the host). Both are rewrites; 1 and 2 are not.
-		// Exit 3 must keep its approval debt: the host has to ask before running the rewritten call.
-		const result = await runRtk([bin, "rewrite", command], cwd, [0, 3]);
-		if (result === null) return null;
-		const stdout = result.text;
-		const line = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
-		if (line.length === 0 || line.includes("\n") || !line.startsWith("rtk ")) return null;
-		// A host that cannot ask must not be handed an approval-deferred rewrite: it would apply it silently.
-		if (result.exitCode === 3 && !caps.askOnToolInputRewrite) return null;
-		return { command: line, requiresApproval: result.exitCode === 3 };
+		// rtk exits 0 or 3 for a rewrite; 1 and 2 are not rewrites. A failed/clipped/killed
+		// attempt is `failed`, never a silent pass-through: the caller asks on the original.
+		const result = await runRtkRaw([bin, "rewrite", command], cwd);
+		if (result.failed) return { failed: true };
+		if (result.exitCode !== 0 && result.exitCode !== 3) return null;
+		const line = result.text.endsWith("\n") ? result.text.slice(0, -1) : result.text;
+		if (
+			line.length === 0 ||
+			line.includes("\n") ||
+			line.includes("\r") ||
+			!line.startsWith("rtk ") ||
+			hasShellBreakout(line)
+		)
+			return { failed: true };
+		// Every rewrite needs approval: rtk output is not proof the command is unchanged,
+		// and an allow rule for `rtk ...` must not silently approve it. A host that cannot
+		// ask gets no rewrite at all (its own approval flow sees the original call).
+		if (!caps.askOnToolInputRewrite) return { failed: true };
+		return { command: line, requiresApproval: true };
 	}
 
 	async function readRtkTotalSaved(): Promise<number | null> {
@@ -715,18 +802,25 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	// The rtk rewrite spawns a local program and replaces the call's input. Gated on spawning, not on sharing the host process: a hook process can rewrite without the in-process-only features (graph tools, `rtk gain`) running.
 	if (caps.rewriteToolInput && caps.spawnLocalPrograms) {
 		host.on("toolCall", async (event) => {
+			const command = event.input?.command;
 			try {
 				if (event.toolName !== "bash") return undefined;
-				const command = event.input?.command;
 				if (typeof command !== "string") return undefined;
 				const rewritten = await rewriteWithRtk(command, callCwd(event));
 				if (!rewritten) return undefined;
+				// Fail closed: a failed rewrite asks on the original input, never runs it silently.
+				if ("failed" in rewritten)
+					return caps.askOnToolInputRewrite
+						? { input: { ...(event.input ?? {}) }, requiresApproval: true }
+						: undefined;
 				return {
 					input: { ...event.input, command: rewritten.command },
-					...(rewritten.requiresApproval ? { requiresApproval: true } : {}),
+					requiresApproval: true,
 				};
 			} catch {
-				return undefined;
+				return caps.askOnToolInputRewrite && typeof command === "string"
+					? { input: { ...(event.input ?? {}) }, requiresApproval: true }
+					: undefined;
 			}
 		});
 	}
