@@ -86,9 +86,12 @@ class CaptureHost implements Host {
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
-/** Muse names tools in title case; the core uses lower-case names. */
+/** Muse names tools in title case; the core tokenises camelCase, so split camelCase to snake_case before lower-casing (`RunShell` -> `run_shell`, which `isShellLikeTool` recognises; a plain lower-case `runshell` would lose the token boundary). */
 function coreToolName(name: string): string {
-	return name.toLowerCase();
+	return name
+		.replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+		.replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+		.toLowerCase();
 }
 
 /** Runs one Muse hook event through the core. Never throws: failures on a likely-shell PreToolUse ask on the original input; other failures are `null` (no change). */

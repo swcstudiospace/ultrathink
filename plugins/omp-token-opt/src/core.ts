@@ -365,7 +365,14 @@ export function isShellLikeTool(name: string | undefined): boolean {
 	if (SHELL_LIKE_TOOLS.has(name.toLowerCase()) || SHELL_LIKE_TOOLS.has(tokens.join("_")))
 		return true;
 	// A tool whose name carries a shell token (`run_shell_test`, `customShell`, `shell_runner`) runs commands whatever its suffix.
-	return tokens.some((token) => token === "shell" || token === "bash" || token === "zsh");
+	if (tokens.some((token) => token === "shell" || token === "bash" || token === "zsh"))
+		return true;
+	// Single-token compounds with no separator to tokenise (`runshell` after a host lowercases `runShell`, `shellrunner`, `customshell`): a shell/bash/zsh substring in the sole token is still a shell-like name.
+	return (
+		tokens.length === 1 &&
+		(tokens[0] ?? "").includes("shell") ||
+		tokens.length === 1 && ((tokens[0] ?? "").includes("bash") || (tokens[0] ?? "").includes("zsh"))
+	);
 }
 
 export function isKnownNonShellTool(name: string | undefined): boolean {
@@ -873,7 +880,14 @@ export function targetsPluginSource(
 		exec: new Set(["-a"]),
 		command: new Set(),
 		nohup: new Set(),
-		xargs: new Set(["-I", "-L", "-P", "-s", "-a", "-E", "-d"]),
+		eval: new Set(),
+		setsid: new Set(),
+		busybox: new Set(),
+		parallel: new Set(["-j", "--jobs", "--joblog", "--colsep", "-a", "--argfile", "--header"]),
+		watch: new Set(["-n", "--interval"]),
+		ionice: new Set(["-c", "-n", "-p", "-u", "-t", "--class", "--classdata", "--priority"]),
+		flock: new Set(["-w", "--timeout", "-E", "--conflict-exit-code", "-c", "--command"]),
+		xargs: new Set(["-I", "-L", "-P", "-s", "-a", "-E", "-d", "-n"]),
 	};
 	const WRAPPERS: ReadonlySet<string> = new Set(Object.keys(WRAPPER_ARG_FLAGS));
 	const isAssignment = (t: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(t);
@@ -905,43 +919,138 @@ export function targetsPluginSource(
 		}
 		return i;
 	};
-	// Interpreter flags whose following token is a flag value (a warning spec, option name, ini file, ...), not the script positional: `python3 -W ignore setup` must still see `setup` as the script. `-c`/`-e`/`-m`/`--eval`/`--module` are handled inline (code/module operands, never the bare-script positional check).
-	// Only flags that truly consume the next token belong here. No-argument flags (`-u`/`-B`/`-b`/`-d`/`-S`/`-E`/`-s`/`-I`/`-O` on python/perl) must NOT skip the following bare script positional (`python3 -u setup`).
-	const INTERP_ARG_FLAGS: ReadonlySet<string> = new Set([
-		"-W", "-X", "--check-hash", "-o", "+o", "--input-type", "--loader", "-r", "--require", "-f", "-l", "-L", "-P",
-	]);
+	// Per-interpreter flags whose following token is a flag value, not the script positional. No-argument flags (`python3 -u/-B/-b/-d/-S/-E/-s/-I`, `ruby -w/-l`, `perl -l/-w`) must NOT skip the bare script positional (`python3 -u setup`); arg-taking flags differ per interpreter (`ruby -I lib`, `php -d k=v`, `bash -o nounset`), so a generic set would either skip a script or flag a flag value.
+	const INTERP_ARG_FLAGS_BY_BASE: Record<string, ReadonlySet<string>> = {
+		python: new Set(["-W", "-X"]),
+		python3: new Set(["-W", "-X"]),
+		node: new Set(["--loader", "--input-type", "--conditions", "--experimental-loader"]),
+		bun: new Set(["--loader", "--input-type", "--conditions", "--experimental-loader"]),
+		ruby: new Set(["-I", "-K", "-E", "--encoding", "-C"]),
+		perl: new Set(["-I", "-C", "-D"]),
+		php: new Set(["-d", "-c"]),
+		bash: new Set(["-o", "+o", "-O"]),
+		sh: new Set(["-o", "+o", "-O"]),
+		zsh: new Set(["-o", "+o", "-O"]),
+	};
+	const GENERIC_INTERP_ARG_FLAGS: ReadonlySet<string> = new Set(["-W", "-X", "--loader", "--input-type", "--conditions"]);
 	const isScriptExecution = (text: string): boolean => {
-		// Examine EVERY chained segment (`cd x && python3 setup`, `echo hi; python3 p.py`, `a | node x.js`, `$(python3 setup)`), not only the first: wrapper stripping on the whole string stops at `cd`/`echo` and lets later segments run unchecked.
-		const segments = text.split(/&&|\|\||[;|\n\r`]+|\$\(|<\s*\(/);
-		if (segments.length > 1) return segments.some((s) => isScriptExecution(s));
-		if (/<\s*\(/.test(text)) {
-			const toks0 = shellTokens(text);
-			const i0 = stripWrappers(toks0);
-			if (INTERPRETERS.has(tokenBase((toks0[i0] ?? "").toLowerCase()))) return true;
+		// Command/process substitutions and backticks: check the inner command, and replace the span with a `$SUBST` placeholder so an interpreter fed by it (`python3 $(cat setup)`, `bash <(cat setup)`) sees a dynamic operand instead of splitting the substitution away.
+		const inners: string[] = [];
+		let substituted = "";
+		for (let p = 0; p < text.length; ) {
+			if (text.startsWith("$(", p) || text.startsWith("<(", p)) {
+				let depth = 0;
+				let inner = "";
+				let q = p + 2;
+				for (; q < text.length; q++) {
+					const ch = text[q] ?? "";
+					if (ch === "(") depth++;
+					else if (ch === ")") {
+						if (depth === 0) break;
+						depth--;
+					}
+					inner += ch;
+				}
+				inners.push(inner);
+				substituted += " $SUBST ";
+				p = q + 1;
+				continue;
+			}
+			if (text[p] === "`") {
+				const end = text.indexOf("`", p + 1);
+				if (end > p) {
+					inners.push(text.slice(p + 1, end));
+					substituted += " $SUBST ";
+					p = end + 1;
+					continue;
+				}
+			}
+			substituted += text[p] ?? "";
+			p++;
 		}
-		const toks = shellTokens(text);
+		if (inners.some((s) => isScriptExecution(s))) return true;
+		// Examine EVERY chained segment (`cd x && python3 setup`, `for f in setup; do python3 $f; done` middle segment, `a & python3 setup`), not only the first.
+		const segments = substituted.split(/&&|\|\||\||[;\n\r]+|(?<!&)&(?!&)/);
+		if (segments.length > 1) return segments.some((s) => isScriptExecution(s));
+		const toksRaw = shellTokens(substituted);
+		// Leading shell keywords (`do`/`then`/`if`/`while`/`!`/`{`) merely prefix the real command (`do python3 $f` after the `;` split); strip them so the loop body is inspected.
+		const KEYWORDS: ReadonlySet<string> = new Set(["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until", "for"]);
+		let startIdx = 0;
+		while (startIdx < toksRaw.length && KEYWORDS.has((toksRaw[startIdx] ?? "").toLowerCase())) startIdx++;
+		const toks = toksRaw.slice(startIdx);
+		if (toks.length === 0) return false;
+		// `find ... -exec CMD`, `flock ... -c CMD`, and `xargs [flags] CMD` launch CMD without CMD ever being the segment's first token. For xargs, CMD also receives stdin/`-a` file entries as operands, so an interpreter CMD executes even with no script token in this segment (`echo setup | xargs python3`, `xargs -a setup python3`).
+		for (let k = 0; k < toks.length; k++) {
+			const tk = (toks[k] ?? "").toLowerCase();
+			if (tk === "-exec" || tk === "-execdir" || tk === "-ok" || tk === "-okdir") {
+				const cmd = (toks[k + 1] ?? "").toLowerCase();
+				if (cmd && (INTERPRETERS.has(tokenBase(cmd)) || SCRIPT_EXT.test(cmd) || cmd.includes("$") || cmd.startsWith("./") || cmd.includes("/"))) return true;
+				if (cmd) return isScriptExecution(toks.slice(k + 1).join(" "));
+			}
+			if (tokenBase(tk) === "flock" && toks.slice(k + 1).some((t) => { const l = t.toLowerCase(); return l === "-c" || l.startsWith("-c=") || l.startsWith("--command"); })) return true;
+			if (tokenBase(tk) === "xargs") {
+				const xaFlags = WRAPPER_ARG_FLAGS["xargs"] ?? new Set<string>();
+				let m = k + 1;
+				let hasA = false;
+				while (m < toks.length) {
+					const t = toks[m] ?? "";
+					const low = t.toLowerCase();
+					if (low === "--") { m++; break; }
+					if (t.length > 1 && t.startsWith("-")) {
+						const eq = low.indexOf("=");
+						const fl = eq >= 0 ? low.slice(0, eq) : low;
+						if (fl === "-a" || fl === "--arg-file") hasA = true;
+						if (eq < 0 && xaFlags.has(fl) && low === fl) { m += 2; continue; }
+						m++;
+						continue;
+					}
+					break;
+				}
+				const cmdTok = (toks[m] ?? "").toLowerCase();
+				const cb = tokenBase(cmdTok);
+				if (cmdTok && (INTERPRETERS.has(cb) || SCRIPT_EXT.test(cmdTok) || cmdTok.includes("$") || cmdTok.startsWith("./") || cmdTok.includes("/"))) {
+					if (INTERPRETERS.has(cb) || hasA) return true;
+					return isScriptExecution(toks.slice(m).join(" "));
+				}
+			}
+		}
 		const i = stripWrappers(toks);
 		const first = (toks[i] ?? "").toLowerCase();
 		const firstBase = tokenBase(first);
+		// Dynamic command position (`$cmd args`, `eval $cmd` after wrapper stripping, `"$@"`): the executed program is computed at runtime.
+		if (first.includes("$") || first.includes("`")) return true;
 		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../") || (first.includes("/") && !first.includes("://"))) return true;
 		if (first === "." || INTERPRETERS.has(firstBase)) {
-			if (/<\s*\(/.test(text)) return true;
+			const argFlags = INTERP_ARG_FLAGS_BY_BASE[firstBase] ?? GENERIC_INTERP_ARG_FLAGS;
 			let seenPositional = false;
 			for (let j = i + 1; j < toks.length; j++) {
 				const t = toks[j] ?? "";
 				const low = t.toLowerCase();
-				// Attached/separate code & module operands.
+				// php -c names an ini file (arg flag above), not code.
+				if (firstBase === "php" && (low === "-c" || low.startsWith("-c="))) {
+					if (low === "-c") j++;
+					continue;
+				}
+				// Explicit execute-a-file/module flags for the interpreter: `php -f setup.php`, `lua -l setup`, `perl -MModule script`.
+				const fileFlag =
+					(firstBase === "php" && (low === "-f" || (low.startsWith("-f") && low.length > 2 && !low.startsWith("--")))) ||
+					(firstBase === "lua" && (low === "-l" || (low.startsWith("-l") && low.length > 2 && !low.startsWith("--")))) ||
+					(firstBase === "perl" && (low === "-M" || low === "-m" || ((low.startsWith("-M") || low.startsWith("-m")) && low.length > 2 && !low.startsWith("--"))));
+				if (fileFlag) {
+					if (low.length > 2 || (toks[j + 1] ?? "").length > 0) return true;
+					j++;
+					continue;
+				}
 				const codeFlag = ["-c", "-e", "--eval", "--execute", "-r", "--run"].find((f) => low === f || low.startsWith(`${f}=`) || (low.startsWith(f) && low.length > f.length && f.length === 2));
 				if (codeFlag) {
 					const attachedEq = t.indexOf("=");
 					const code = low === codeFlag ? (toks[j + 1] ?? "") : attachedEq > codeFlag.length - 1 && low.startsWith(`${codeFlag}=`) ? t.slice(attachedEq + 1) : t.slice(codeFlag.length);
-					// Any -c/-e/--eval operand is arbitrary code execution: it can compute the plugin path at runtime (no literal token need resolve), so flag it from any cwd, not only `$`/backtick forms.
+					// Any -c/-e/--eval operand is arbitrary code execution: it can compute the plugin path at runtime, so flag it from any cwd.
 					if (code.length > 0 || low === codeFlag) return true;
 					if (low === codeFlag && attachedEq < 0) j++;
 					continue;
 				}
 				if (low === "-m" || low === "--module" || low.startsWith("--module=") || (low.startsWith("-m") && low.length > 2 && !low.startsWith("--"))) {
-					// Any module operand, including a bare module name (`python3 -m setup`), executes module code that may have been written earlier.
 					const mod = low === "-m" || low === "--module" ? (toks[j + 1] ?? "") : t.slice(t.indexOf("=") >= 0 ? t.indexOf("=") + 1 : 2);
 					if (mod.length > 0) return true;
 					j++;
@@ -950,13 +1059,12 @@ export function targetsPluginSource(
 				if (t.length > 1 && t.startsWith("-") && t !== "-") {
 					const eq = t.indexOf("=");
 					const flag = eq >= 0 ? t.slice(0, eq) : t;
-					if (eq < 0 && INTERP_ARG_FLAGS.has(flag) && t.length === flag.length) j++;
+					if (eq < 0 && argFlags.has(flag) && t.length === flag.length) j++;
 					continue;
 				}
 				if (t === "-") continue;
 				if (t.includes("$") || t.includes("`")) return true;
 				if (SCRIPT_EXT.test(t) || isPathLikeToken(t)) return true;
-				// Bare first positional is the script file (`python3 setup`, `bash payload`): a name with no slash/extension written by an earlier pass-through Write executes from cwd.
 				if (!seenPositional) return true;
 				seenPositional = true;
 			}
