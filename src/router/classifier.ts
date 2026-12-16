@@ -42,15 +42,27 @@ export class ClassifierChain {
 
 	async classify(input: ClassifierInput): Promise<ClassifierOutcome> {
 		if (this.#providers.length === 0) return { status: "unavailable" };
+		let tierOutcome: Extract<ClassifierOutcome, { status: "ok" }> | undefined;
 		for (const provider of this.#providers) {
 			try {
 				const outcome = await provider.classify(input);
-				if (outcome.status === "ok") return outcome;
+				if (outcome.status !== "ok") continue;
+				if (!tierOutcome) {
+					tierOutcome = outcome;
+					if (outcome.confidenceScore != null) return outcome;
+					// Tier signal only: keep looking for a confidence score from
+					// a *different* provider so one response cannot supply both
+					// Wonder signals (F-3). No donor → score stays null.
+					continue;
+				}
+				if (tierOutcome.confidenceScore == null && outcome.confidenceScore != null) {
+					return { ...tierOutcome, confidenceScore: outcome.confidenceScore };
+				}
 			} catch {
 				// A throwing provider is a failed provider; the chain continues.
 			}
 		}
-		return { status: "failed" };
+		return tierOutcome ?? { status: "failed" };
 	}
 }
 
@@ -64,7 +76,6 @@ export interface JevDecideRequest {
 	state: { prompt: string; recentConversation?: string; currentPhase?: string };
 	questions: {
 		tier: { type: "choice"; instructions: string; criteria: Record<RouterTier, string> };
-		defaultCompletesWell: { type: "probability"; instructions: string };
 	};
 	model?: string;
 }
@@ -72,8 +83,16 @@ export interface JevDecideRequest {
 export interface JevDecideResult {
 	answers: {
 		tier?: { choice?: string; confidence?: number };
-		defaultCompletesWell?: { probability?: number };
 	};
+}
+
+/** Best-effort secret redaction applied before any egress to Jev (F-4). */
+export function redactSecrets(text: string): string {
+	return text
+		.replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, "[REDACTED]")
+		.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [REDACTED]")
+		.replace(/\b(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16})\b/g, "[REDACTED]")
+		.replace(/\b(api[_-]?key|apikey|secret|password|passwd|token|authorization)\b(\s*[:=]\s*)\S+/gi, "$1$2[REDACTED]");
 }
 
 export type JevDecide = (request: JevDecideRequest) => Promise<JevDecideResult>;
@@ -92,9 +111,6 @@ const TIER_CRITERIA: Record<RouterTier, string> = {
 const isRouterTier = (value: unknown): value is RouterTier =>
 	value === "high" || value === "medium" || value === "low";
 
-const isScore = (value: unknown): value is number =>
-	typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
-
 /**
  * Builds the Jev tier classifier, or returns undefined when Jev is not
  * enabled by configuration - the chain then has no providers and reports
@@ -110,17 +126,27 @@ export function createJevTierClassifier(options: {
 	decide: JevDecide;
 	model?: string;
 	onEvent?: (event: JevAdapterEvent) => void;
+	/** Per-turn egress consent gate (F-4): decide() is called only when this returns true. Absent/false → fail closed, no egress. */
+	canSendToJev?: (input: ClassifierInput) => boolean;
+	/** Redactor applied to prompt/recentConversation before egress; defaults to redactSecrets. */
+	redact?: (text: string) => string;
 }): TierClassifier | undefined {
 	if (!options.enabled) return undefined;
-	const { decide, model, onEvent } = options;
+	const { decide, model, onEvent, canSendToJev, redact = redactSecrets } = options;
 	return {
 		name: "jev",
 		async classify(input: ClassifierInput): Promise<ClassifierOutcome> {
+			if (!canSendToJev?.(input)) {
+				onEvent?.({ kind: "failed", error: "jev egress not consented for this turn" });
+				return { status: "failed" };
+			}
 			try {
 				const result = await decide({
 					state: {
-						prompt: input.prompt.slice(0, 16_000),
-						recentConversation: input.recentConversation?.slice(0, 8_000),
+						prompt: redact(input.prompt).slice(0, 16_000),
+						recentConversation: input.recentConversation
+							? redact(input.recentConversation).slice(0, 8_000)
+							: undefined,
 						currentPhase: input.currentPhase,
 					},
 					questions: {
@@ -130,11 +156,6 @@ export function createJevTierClassifier(options: {
 								"Choose the smallest tier that serves this turn well. Escalate to high only for genuinely hard, open-ended work.",
 							criteria: TIER_CRITERIA,
 						},
-						defaultCompletesWell: {
-							type: "probability",
-							instructions:
-								"Probability that the Default model (Muse Ember 1.1) completes this turn well without escalation.",
-						},
 					},
 					model,
 				});
@@ -143,8 +164,10 @@ export function createJevTierClassifier(options: {
 					onEvent?.({ kind: "failed", error: "jev answer carried no usable tier choice" });
 					return { status: "failed" };
 				}
-				const rawScore = result.answers.defaultCompletesWell?.probability;
-				const confidenceScore = isScore(rawScore) ? rawScore : null;
+				// F-3: Jev supplies ONLY the tier signal. The confidence signal
+				// must come from an independent provider (chain merge) — a
+				// single Jev response can never satisfy both Wonder signals.
+				const confidenceScore = null;
 				onEvent?.({ kind: "classified", tier, confidenceScore });
 				return { status: "ok", tier, confidenceScore };
 			} catch (error) {

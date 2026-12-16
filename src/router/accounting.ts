@@ -120,10 +120,25 @@ export class RouterAccounting {
 	guardrail(): GuardrailReport {
 		const escalations = new Map<string, { classifierTier: string; confidenceScore: number }>();
 		for (const decision of this.#decisions) {
-			if (decision.escalation) {
-				escalations.set(decision.escalation.id, {
-					classifierTier: decision.escalation.classifierTier,
-					confidenceScore: decision.escalation.confidenceScore,
+			const esc = decision.escalation;
+			// Only a genuine creator record registers as traceable (F-1): the
+			// decision must name itself as creator and carry tier high with a
+			// finite adverse score. A forged/self-traced record cannot trace
+			// its own (or any) Wonder turn.
+			if (
+				esc &&
+				esc.id &&
+				esc.decisionId === decision.id &&
+				esc.classifierTier === "high" &&
+				typeof esc.confidenceScore === "number" &&
+				Number.isFinite(esc.confidenceScore) &&
+				esc.confidenceScore >= 0 &&
+				esc.confidenceScore <= 1 &&
+				esc.confidenceScore <= this.adverseConfidenceAt
+			) {
+				escalations.set(esc.id, {
+					classifierTier: esc.classifierTier,
+					confidenceScore: esc.confidenceScore,
 				});
 			}
 		}

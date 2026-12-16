@@ -10,7 +10,6 @@
  * subagent spawn, C27 is a direct request. A null classifierTier is the
  * classifier-unavailable (live heuristics) path; "FAIL" is total failure.
  */
-import { RouterAccounting } from "./accounting.ts";
 import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
 import { routeTurn } from "./router.ts";
 import type {
@@ -113,8 +112,8 @@ export function buildCorpusReport(
 		`Matched ${matches} of ${cases.length} cases on tier, model and deciding classifier.`,
 		"",
 	);
-	const accounting = new RouterAccounting();
-	for (const d of decisions.values()) accounting.record(d);
+	// The caller renders guardrailMarkdown from its own accounting over these
+	// same decisions (scripts/router-corpus.ts); no dead accounting here.
 	lines.push(guardrailMarkdown);
 	return lines.join("\n");
 }
