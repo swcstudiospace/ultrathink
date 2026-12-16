@@ -913,6 +913,14 @@ export function readContainedRepoFile(
 			const finalWalked = repoRealpathSync(walkedPath);
 			if (!isContainedPath(rootReal, finalAgain) || !isContainedPath(rootReal, finalWalked))
 				return null;
+			// F-16: name binding, not dev/ino alone: a same-inode hardlink
+			// swapped in under finalWalked/finalAgain during the read passes
+			// the dev/ino checks below, so also require the post-read names
+			// to be the pre-read names (case-folded for case-insensitive FS).
+			if (finalAgain !== again && finalAgain.toLowerCase() !== again.toLowerCase())
+				return null;
+			if (finalWalked !== walkedReal && finalWalked.toLowerCase() !== walkedReal.toLowerCase())
+				return null;
 			// F-20: dev/ino equality below binds finalWalked/finalAgain; no case-fold string equality (locale-sensitive folds differ).
 			for (const p of [finalAgain, finalWalked]) {
 				const st = statSync(p);
@@ -1406,10 +1414,10 @@ export function migrateIndexDb(db: Database): void {
 				// positive kb_files row with no chunks. Zero-chunk rows
 				// with no chunks stay healthy.
 				let perPathMismatch = false;
-				// F-24: only probe per-path when the cheap sum already mismatches; the UNION/GROUP BY probe scans all chunks on every healthy open.
-				if (kbSum === expectedChunks) {
-					needsBackfill = false;
-				} else try {
+				// F-19: always probe per-path, even when the sum matches:
+				// permuted per-path chunk_count values reconcile by SUM yet
+				// are wrong per file for direct kb_files readers.
+				try {
 					// F-19: run the probe once; the identical second execution
 					// doubled the scan on every version>=1 open.
 					perPathMismatch =
@@ -1973,6 +1981,16 @@ export async function buildUnifiedIndex(
 						throw new OverBudgetError(
 							"file-too-large",
 							`${path} is ${walkedAny.bytes} bytes (maxFileBytes=${budgets.maxFileBytes})`,
+						);
+					// F-21: a pinned file walked at/under the cap that grew
+					// oversize after the walk must refuse as OverBudget, not
+					// fall through to the generic was-not-walked error below
+					// merely because its HEAD text is non-null.
+					const probeSizeNow = statContainedRepoFileSize(repoRoot, path);
+					if (probeSizeNow !== null && probeSizeNow > budgets.maxFileBytes)
+						throw new OverBudgetError(
+							"file-too-large",
+							`${path} is ${probeSizeNow} bytes (maxFileBytes=${budgets.maxFileBytes})`,
 						);
 					if (deps.pinnedHeadText(path) !== null)
 						throw new Error(

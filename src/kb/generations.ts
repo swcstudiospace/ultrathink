@@ -1976,14 +1976,18 @@ export function deriveChangedSet(
 			// malformed-stream throw on otherwise valid repos.
 			out.push({ path: paths[0] as string, status: "M" });
 		} else if (letter === "C") {
-			// Repo-local diff.renames=copies can emit C despite -M only:
-			// a copy leaves the source unchanged, so the dest is factually
-			// an add. Treat as A of the destination instead of failing.
+			// Repo-local diff.renames=copies can emit C despite -M only.
+			// The dest is factually an add, but the copy source may also
+			// have been modified in the range (git need not emit a separate
+			// M for it), so re-index the source too instead of trusting
+			// that it is unchanged; dedupe below collapses a duplicate M.
 			out.push({ path: paths[1] as string, status: "A" });
+			out.push({ path: paths[0] as string, status: "M" });
 		}
 	}
-	out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-	return out;
+	const deduped = [...new Map(out.map((e) => [e.path, e] as const)).values()];
+	deduped.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+	return deduped;
 }
 
 /**

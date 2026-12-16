@@ -464,6 +464,8 @@ function resolveRepo(deps: KbCliDeps, repoFlag: string | undefined): string | nu
 /** F-19: config harvested for error scrubbing is loaded once per cwd per process, not re-read on every error line. F-20: bounded (oldest evicted) so distinct cwds/rotations cannot leak entries forever on a long-lived daemon. */
 const configCredCache = new Map<string, ReturnType<typeof loadConfig>>();
 const CONFIG_CRED_CACHE_MAX = 16;
+/** F-18: oversize identities carry a per-call nonce so two different oversize contents sharing dev/ino/size/mtime never collide in configCredCache. */
+let configOversizeNonce = 0;
 /** Identity for one config source without blocking on non-regular files: O_NONBLOCK fd-bound fstat + bounded read/hash for regular files; non-regular (FIFO/device) is reported blocked so loadConfig is skipped rather than risking a hang on the error path. */
 function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 	let fd: number | undefined;
@@ -483,9 +485,12 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 		fd = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
 		const st = fstatSync(fd);
 		if (!st.isFile()) return { id: `${p}:not-regular`, blocked: true };
-		// F-19: oversize identity from fstat only (stable across reads), never from bytes read this pass; also avoids re-reading >16MiB on every errorLine call.
+		// F-19/F-18: oversize identity must not be content-free fstat
+		// (stale size/mtime collide across different oversize contents);
+		// a per-call nonce makes it uncacheable so harvested secrets are
+		// never reused for different oversize content.
 		if (st.size > 16 * 1024 * 1024)
-			return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}`, blocked: true };
+			return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${++configOversizeNonce}`, blocked: true };
 		const chunks: Buffer[] = [];
 		const hash = createHash("sha256");
 		let hashing = false;
@@ -508,7 +513,7 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 			// (identity bound to content, not size/mtime/ino); past a
 			// hard cap, block the load this call rather than hash unbounded.
 			if (total > 16 * 1024 * 1024)
-				return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}`, blocked: true };
+				return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${++configOversizeNonce}`, blocked: true };
 			if (hashing) hash.update(buf.subarray(0, n));
 			else if (total > 1024 * 1024) {
 				hashing = true;
@@ -893,12 +898,11 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			let proto =
 				typeof root === "object" && root !== null ? Object.getPrototypeOf(root) : null;
 			while (proto !== null && proto !== Object.prototype) {
-				// F-18: fresh seen map per prototype so an instance-walk visit at depth>0 cannot suppress the shallower prototype harvest.
-				const protoWalk = walkCred;
-				void protoWalk;
-				// Re-walk via a fresh-seen invocation by temporarily using a new map through a nested call:
-				// walkCred's own instance walk uses its map; for prototypes call walk with a reset map.
-				seen.clear();
+				// F-17: share the seen map across instance+prototype walks:
+				// walk() already re-walks an object reached shallower or
+				// under credential context, with depth/cred strictly
+				// monotonic, so clearing discarded that memo and allowed
+				// unbounded re-walks on cyclic/shared prototype graphs.
 				walk(proto, 0, false);
 				proto = Object.getPrototypeOf(proto);
 			}
