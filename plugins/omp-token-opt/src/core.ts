@@ -320,23 +320,31 @@ function repairGraphemeBoundaries(text: string): string {
 		prevEnd = mk.index + mk[0].length;
 	}
 	segs.push(text.slice(prevEnd));
+	const headDropped = segs.map(() => 0);
+	const tailDropped = segs.map(() => 0);
 	const newSegs = segs.map((s, i) => {
 		let out = s;
-		if (i > 0) out = stripUnsafeHead(out);
-		if (i < markers.length) out = stripUnsafeTail(out);
+		if (i > 0) {
+			out = stripUnsafeHead(out);
+			headDropped[i] = s.length - out.length;
+		}
+		if (i < markers.length) {
+			const before = out;
+			out = stripUnsafeTail(out);
+			tailDropped[i] = (before.length - out.length) as number;
+		}
 		return out;
 	});
-	let droppedTotal = 0;
-	for (let i = 0; i < segs.length; i += 1)
-		droppedTotal += (segs[i] as string).length - (newSegs[i] as string).length;
+	const droppedTotal =
+		headDropped.reduce((a, b) => a + b, 0) + tailDropped.reduce((a, b) => a + b, 0);
 	if (droppedTotal === 0) return text;
 	let rebuilt = newSegs[0] as string;
 	for (let i = 0; i < markers.length; i += 1) {
 		const mk = markers[i] as RegExpExecArray;
-		const dropped =
-			(segs[i] as string).length -
-			(newSegs[i] as string).length +
-			((segs[i + 1] as string).length - (newSegs[i + 1] as string).length);
+		// Each marker is charged only its cut-adjacent drops (F-5): the tail drop of the
+		// preceding segment plus the head drop of the following segment. An interior
+		// segment's two drops belong to two different markers, never both to each.
+		const dropped = (tailDropped[i] as number) + (headDropped[i + 1] as number);
 		rebuilt += `\n… omitted ${Number(mk[1]) + dropped} chars …\n${newSegs[i + 1] as string}`;
 	}
 	return rebuilt;
@@ -836,8 +844,7 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 	const windowStart = Math.max(0, tailStart - TAIL_ESCAPE_WINDOW);
 	const win = joinedSlice(texts, windowStart, tailStart);
 	const lastLf = win.lastIndexOf("\n");
-	if (lastLf === -1 && windowStart > 0) return length;
-	// Judge sequences on an extended fragment past the cut, not the cut fragment alone (F-7): a terminator just past tailStart ends the sequence there in full text too. Same window/LF logic as preCapRaw (F-3/F-7); LF aborts every scanner type, so scanning from lastLf+1 matches the full-text scan alignment. Inconclusive past the lookahead drops the tail.
+	// Judge sequences on an extended fragment past the cut, not the cut fragment alone (F-7): a terminator just past tailStart ends the sequence there in full text too. Same window/LF logic as preCapRaw (F-3/F-7); LF aborts every scanner type, so scanning from lastLf+1 matches the full-text scan alignment. Inconclusive past the lookahead drops the tail. With no LF in the window, a spanning introducer inside the window can still be resolved against the lookahead (F-1); only when none is found is the tail inconclusive.
 	const extEnd = Math.min(length, tailStart + TAIL_ESCAPE_WINDOW);
 	const ext = joinedSlice(texts, windowStart, extEnd);
 	ESCAPE_INTRO_RE.lastIndex = lastLf + 1;
@@ -851,7 +858,9 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 		ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
 	}
 	ESCAPE_INTRO_RE.lastIndex = 0;
-	return tailStart;
+	// No spanning introducer resolved in the window: with no LF and the window not
+	// at offset 0 a pre-window sequence cannot be ruled out, so drop the tail (F-1).
+	return lastLf === -1 && windowStart > 0 ? length : tailStart;
 }
 
 function boundedJoined(
@@ -1096,9 +1105,9 @@ function recutMarkedOmitted(text: string, cap: number): string {
 		return Math.abs(h.length - total * 0.6) <= slack && Math.abs(t.length - total * 0.4) <= slack;
 	};
 	const candidates = matches.filter(plausible);
-	// F-5: multiple plausible markers cannot be authenticated (a forged tail claim
-	// would win a largest-claim vote), so none is trusted; recompute from the text.
-	if (candidates.length !== 1) return headTailWithin(text, cap);
+	// F-4: with multiple plausible markers, the largest-claim selection below
+	// picks the genuine claim (fail-closed); only zero candidates recompute.
+	if (candidates.length === 0) return headTailWithin(text, cap);
 	// F-1: neither first- nor last-plausible wins (a forgery can sit in the head
 	// or just after the genuine marker in the tail). A forgery that hides
 	// omission claims a tiny count, so among plausible candidates the largest
@@ -1503,9 +1512,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const windowStart = Math.max(0, tailStart - TAIL_ESCAPE_WINDOW);
 			const win = text.slice(windowStart, tailStart);
 			const lastLf = win.lastIndexOf("\n");
-			if (lastLf === -1 && windowStart > 0) {
-				dropTail = true;
-			} else {
+			let spanningResolved = false;
+			{
 				const extEnd = Math.min(text.length, tailStart + TAIL_ESCAPE_WINDOW);
 				const ext = text.slice(windowStart, extEnd);
 				const cutInExt = tailStart - windowStart;
@@ -1515,12 +1523,18 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const seqEnd = escapeSequenceEndAt(ext, m.index);
 					if (seqEnd > cutInExt) {
 						if (seqEnd >= ext.length && extEnd < text.length) dropTail = true;
-						else tailStart = windowStart + seqEnd;
+						else {
+							tailStart = windowStart + seqEnd;
+							spanningResolved = true;
+						}
 						break;
 					}
 					ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
 				}
 				ESCAPE_INTRO_RE.lastIndex = 0;
+				// No spanning introducer resolved in the window: with no LF and the
+				// window not at offset 0 a pre-window sequence cannot be ruled out (F-1).
+				if (!spanningResolved && lastLf === -1 && windowStart > 0) dropTail = true;
 			}
 		}
 		if (tailStart < text.length) {

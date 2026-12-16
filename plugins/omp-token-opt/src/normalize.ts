@@ -736,7 +736,15 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 		);
 	};
 	const hasSkinBase = (): boolean => {
-		const b = prevCp === 0xfe0f ? prevSignificantCp : prevCp;
+		// Skip a preserved FE0F and any emitted combining/spacing marks (F-2):
+		// the significant predecessor is the emoji base they extend.
+		const skipMark =
+			prevCp === 0x200d ||
+			(prevCp >= 0xfe00 && prevCp <= 0xfe0f) ||
+			isSupplementaryVariationSelector(prevCp) ||
+			hasProperty(MARK_RE, prevCp) ||
+			hasProperty(SPACE_MARK_RE, prevCp);
+		const b = skipMark ? prevSignificantCp : prevCp;
 		return b > 0 && !(b >= 0x1f3fb && b <= 0x1f3ff) && isEmojiCodePoint(b);
 	};
 	while (i < text.length) {
@@ -847,8 +855,14 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			// Preserved U+FE0F: fall through (zero-width, and the base already counted two cells).
 		} else if (code === 0x20e3) {
 			// Stray keycap mark (F-4): kept only on a keycap base (FE0F-skipping).
+			// Skip a preserved FE0F and any emitted combining/spacing mark (F-3):
+			// the significant predecessor is the keycap base they extend.
 			const keycapOk =
-				isKeycapBase(prevCp) || (prevCp === 0xfe0f && isKeycapBase(prevSignificantCp));
+				isKeycapBase(prevCp) ||
+				((prevCp === 0xfe0f ||
+					hasProperty(MARK_RE, prevCp) ||
+					hasProperty(SPACE_MARK_RE, prevCp)) &&
+					isKeycapBase(prevSignificantCp));
 			if (!keycapOk) {
 				sanitized = true;
 				i += 1;

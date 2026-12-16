@@ -1,1 +1,326 @@
-{}
+{
+  "briefHash": "6eeedf30df1782368956d11d8263117ce044908a5e9539fd8d4f79bf8afe85ef",
+  "verdict": {
+    "briefHash": "6eeedf30df1782368956d11d8263117ce044908a5e9539fd8d4f79bf8afe85ef",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 530,
+    "headSha": "a70b1db79e6bc128f45ff94428a252a3bc365e52",
+    "round": 1,
+    "score": {
+      "score": 2.5,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 2,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "a70b1db79e6bc128f45ff94428a252a3bc365e52",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/normalize.ts: hasSkinBase() only substitutes prevSignificantCp when prevCp is U+FE0F, so a skin-tone modifier after an emitted combining mark (emoji + U+0301 + U+1F3FD, prevC",
+        "body": "plugins/omp-token-opt/src/normalize.ts: hasSkinBase() only substitutes prevSignificantCp when prevCp is U+FE0F, so a skin-tone modifier after an emitted combining mark (emoji + U+0301 + U+1F3FD, prevCp=U+0301 but prevSignificantCp=emoji) is treated as stray and dropped, contradicting normalize.test.ts which expects the modifier preserved; the following TAB width is also wrong as a consequence.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "a70b1db79e6bc128f45ff94428a252a3bc365e52",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/normalize.ts: the U+20E3 check requires prevCp itself to be a keycap base or U+FE0F over a keycap prevSignificantCp, so after an emitted combining mark and a dropped FE0F (1 ",
+        "body": "plugins/omp-token-opt/src/normalize.ts: the U+20E3 check requires prevCp itself to be a keycap base or U+FE0F over a keycap prevSignificantCp, so after an emitted combining mark and a dropped FE0F (1 + U+0301 + U+FE0F + U+20E3, prevCp=U+0301) the keycap mark is dropped as stray, contradicting normalize.test.ts which expects 1 + U+0301 + U+20E3 preserved.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "a70b1db79e6bc128f45ff94428a252a3bc365e52",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Flag-off sanitize bypass via the already-normalized omitted-marker exemption in rewrite(): oversize (or marker-forged) raw tool text carrying bare CR, TAB, bidi controls or other Cf/format points in t",
+        "body": "Flag-off sanitize bypass via the already-normalized omitted-marker exemption in rewrite(): oversize (or marker-forged) raw tool text carrying bare CR, TAB, bidi controls or other Cf/format points in the retained head/tail ships unsanitized, contradicting the flag-off never-ship-raw guarantee applied on the error and read_span paths.\n\nChain: 1) Attacker-controlled tool output (default flags: normalizeOutput off) contains a bare CR / TAB / U+202E-class bidi or Cf payload in its first or last cap-sized region, plus filler making it oversize, or a forged '\\n… omitted N chars …\\n' line if undersize. 2) The main (and rtk) path builds the emission from raw text (boundedJoined/emissionFromBounded or shrinkToolText headTailWithin) and calls rewrite(out, true), marking raw flag-off text as alreadyNormalized. 3) rewrite()'s flag-off branch exempts text from sanitizeFlagOff when alreadyNormalized && an omitted marker matches && no ESC/C1 introducer is present; bare CR, TAB and bidi/Cf payloads do not trip that introducer check, and no finalizeAlreadyNormalized backstop runs on the flag-off branch. 4) The host emits the retained head/tail verbatim to the transcript/terminal, where CR overwrites the line, TAB displaces following text, and bidi controls visually reorder PASS/FAIL content the model/operator reads.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: sanitizeFlagOff and the read_span/error paths sanitize the same control classes flag-off, while rewrite()'s F-8 marker exception combined with main/rtk callers passing alreadyNormalized=true for raw flag-off text exempts them\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 17 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 3 confidence 0.8"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (17 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797449540679,
+    "signature": "2bf2980e076fbe7e699040ba5237335f2570e710113ca8be13d492366be502d6"
+  },
+  "panelScore": {
+    "score": 2.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 2,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0.5,
+    "rubricVersion": "v2",
+    "openBlockers": 1,
+    "openMajors": 4,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (17 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitize bypass via the already-normalized omitted-marker exemption in rewrite(): oversize (or marker-forged) r",
+      "|correctness|plugins/omp-token-opt/src/normalize.ts: hasSkinBase() only substitutes prevSignificantCp when prevCp is U+FE0F, so a ski",
+      "|correctness|plugins/omp-token-opt/src/normalize.ts: the U+20E3 check requires prevCp itself to be a keycap base or U+FE0F over a key"
+    ],
+    "incumbentOnly": [
+      "plugins/omp-token-opt/src/core.ts|correctness|With multiple omitted markers, each marker's added dropped count uses the total length difference of both adjacent segme",
+      "plugins/omp-token-opt/src/core.ts|correctness|escapeAdjustedTailStart (and the matching preCapRaw tail window) drops the tail whenever the 16k window before the cut c",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off oversize emissions bypass sanitizeFlagOff: rewrite() treats any alreadyNormalized text containing an omission m",
+      "plugins/omp-token-opt/src/core.ts|security|When more than one plausible omitted marker exists (e.g. a forged marker at the tail start within the 60/40 slack of the",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|Keycap-mark preservation likewise only skips a preserved FE0F. When an emitted combining mark breaks FE0F adjacency and ",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|Skin-tone preservation only skips a preserved FE0F via prevCp, not emitted combining marks via the significant predecess"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-530-a70b1db79e6b",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}
