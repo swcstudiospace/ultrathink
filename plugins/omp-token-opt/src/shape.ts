@@ -78,8 +78,8 @@ export function normalizeOutput(text: string): string {
 /** Whole-line base64 chunk of a line, or null. Allows `=` padding anywhere and a `data:...;base64,` prefix. */
 function wrappedChunk(line: string): string | null {
 	const trimmed = line.trim();
-	const data = /^data:[^,\s]*;base64,([A-Za-z0-9+/_=\-]*)$/.exec(trimmed);
-	const chunk = data !== null ? data[1] : /^[A-Za-z0-9+/_=\-]+$/.test(trimmed) ? trimmed : null;
+	const data = /^data:[^,\s]*;base64,([A-Za-z0-9+/_=-]*)$/.exec(trimmed);
+	const chunk = data !== null ? data[1] : /^[A-Za-z0-9+/_=-]+$/.test(trimmed) ? trimmed : null;
 	if (chunk === null || chunk.length < 4) return null;
 	return chunk;
 }
@@ -156,7 +156,12 @@ function looksLikeBase64(match: string): boolean {
 	if (match.endsWith("=")) return true;
 	if (/[+/]/.test(match)) return true;
 	if (/[-_]/.test(match)) return match.length % 4 === 0;
-	if (new Set(match).size >= 20 && /[A-Z]/.test(match) && /[a-z]/.test(match) && /[0-9]/.test(match))
+	if (
+		new Set(match).size >= 20 &&
+		/[A-Z]/.test(match) &&
+		/[a-z]/.test(match) &&
+		/[0-9]/.test(match)
+	)
 		return true;
 	return isPeriodicRun(match);
 }
@@ -177,7 +182,9 @@ export function elideBlobs(text: string, recoveryKey: string): { text: string; c
 		count += 1;
 		return `[base64 ${group.length} chars elided]`;
 	});
-	out = out.replace(BASE64_RUN, (match) => (looksLikeBase64(match) ? replace("base64")(match) : match));
+	out = out.replace(BASE64_RUN, (match) =>
+		looksLikeBase64(match) ? replace("base64")(match) : match,
+	);
 	if (count === 0) return { text, count };
 	return { text: `${out}\n${elisionMarker(count, recoveryKey)}`, count };
 }

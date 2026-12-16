@@ -781,8 +781,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
 				let skimmed = skimSource(joined, event.input.path);
-				if (skimmed.length < joined.length)
-					rememberSkim(event.input.path, joined, archiveOwner());
+				if (skimmed.length < joined.length) rememberSkim(event.input.path, joined, archiveOwner());
 				if (budget) {
 					skimmed = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP)).text;
 				}
