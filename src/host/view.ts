@@ -478,11 +478,11 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 			Number(m[3]) === selections &&
 			Number(m[4]) === branches + selections + 3
 		)
-			// F-26/F-30: stamps+line from the same unauthenticated persisted record
-			// are not authentication; self-consistency must not launder stamp sums
-			// as measured/derived spend -- reject so the node-derived line governs
-			// and the stamp evidence flags the record laundered, matching buildGraphView.
-			return undefined;
+			// F-26: stamps summing exactly to the recorded line are the genuine
+			// hook-persisted shape -- honour it. Self-consistency is not
+			// authentication, but rejecting it only suppresses genuine records
+			// (a forger evades by omitting the line/stamp); other gates judge xml.
+			return line;
 		// F-29: a genuine branch-phase degraded node stamps branchAttempts only (selection never ran), so a recorded line counting that node's derived selection mismatches the stamp sums by exactly the partial nodes -- yield the stamp line (derived) instead of falling back and suppressing fullPromptXml via accountingLaundered. Fully-stamped mismatches (forged lines) still reject.
 		let missingBranch = 0;
 		let missingSelection = 0;
@@ -986,7 +986,15 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			// from thinking/conclusion/subIssues), so it must not enter the
 			// oracle -- steering there would validate verbatim fullPromptXml
 			// while staying invisible in this view.
-			const questionOracle = "";
+			// F-27/F-30: question/thinking enter the oracle only when PlanView
+			// actually renders them (derived steps, no plan.subIssues steps for
+			// this node); when plan steps render instead, invisible thinking/
+			// question must not launder a forged QUESTION/RATIONALE body.
+			const hasPlanSteps = (Array.isArray(plan?.subIssues) ? plan.subIssues.slice(0, 4096) : []).some(
+				(row) => row?.nodeId === node.id,
+			);
+			const questionOracle =
+				hasPlanSteps || node.degraded ? "" : renderedField(cleanNode.question);
 			// F-27: corr must never self-validate from the XML under test. Oracle is the record's stamped correlation id when valid, else a valid-format corr token from the tag (single opaque token, carries no sentence); a sentence-valued corr is excluded so its fragment mismatches.
 			const corrFromXml = attrVal("corr");
 			const corrOracle = isCorrelationId(record.correlationId)
@@ -1005,9 +1013,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					(Array.isArray(node.dependsOn) ? node.dependsOn : [])
 						.filter((d): d is string => typeof d === "string")
 						.join(","),
-					// F-26 (round 7): degraded nodes render blank thinking/conclusion in both views, so the oracle blanks them too.
-					node.degraded ? "" : renderedField(cleanNode.thinking),
+					// F-30: thinking only when rendered as derived steps (no plan steps).
+					node.degraded || hasPlanSteps ? "" : renderedField(cleanNode.thinking),
 					node.degraded ? "" : renderedField(cleanNode.conclusion),
+					// Rendered step titles are always in the oracle.
+					(nodes[nodeIndex]?.steps ?? []).map((s) => s.title).join(" "),
 				].join(" "),
 			);
 			// F-26: judge the NODE opening tag too (title/other attributes decoded via norm), not only the body.
@@ -1025,12 +1035,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			})();
 			const text = norm(`${m[0].slice(0, tagEnd)} ${m[1] ?? ""}`);
 			if (text === "") return false;
+			// F-29: tokenise the oracle once per node, not per token.
+			const fieldTokens = new Set(fields.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
 			return text
 				.split(/(?<=[.!?])\s+/)
 				.some((sent) => sent.trim() !== "" && /[\p{L}]/u.test(sent) && !fields.includes(sent.trim())) ||
-				(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some(
-					(tok) => !(fields.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).includes(tok),
-				);
+				(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((tok) => !fieldTokens.has(tok));
 		});
 	})();
 	// F-27 (round 7): text outside NODE sections needs an oracle too -- GOAL content must match the rendered goal, and any terminal-punctuated multi-word sentence in outside text/attributes must appear in rendered view texts, else a forged <GOAL> directive validates verbatim.
@@ -1048,17 +1058,32 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		const globalOracle = norm2(
 			[
 				renderedGoal,
+				// F-28: genuine injectGraphXml outside-NODE text repeats the
+				// original request (ORIGINAL/SCOPE) and workflow wave ids.
+				typeof record.result?.original === "string"
+					? record.result.original.slice(0, 262144)
+					: "",
+				typeof graph?.goal === "string" ? graph.goal.slice(0, 262144) : "",
 				...nodes.flatMap((n) => [n.title, n.conclusion ?? "", ...n.steps.map((s) => s.title)]),
 				...clarifications.flatMap((c) => [c.question, c.answer ?? "", c.recommended ?? ""]),
+				...levels.flatMap((l) => l.map((n) => n.id)),
 			].join(" "),
 		);
 		// F-26: judge per segment (text/CDATA/comment/each attribute value), not the concatenated outside text, and drop the terminal-punctuation requirement for a segment that is a single unterminated fragment -- a forged <NOTE> sentence without terminal punctuation must not escape; short unterminated tails of multi-sentence segments stay benign.
+		// F-29: tokenise oracle (and goal oracle) once, not per token/segment.
+		let cachedOracle = "";
+		let cachedOracleTokens = new Set<string>();
+		const oracleTokens = (oracle: string): Set<string> => {
+			if (oracle !== cachedOracle) {
+				cachedOracle = oracle;
+				cachedOracleTokens = new Set(oracle.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+			}
+			return cachedOracleTokens;
+		};
+		const goalTokens = new Set(goalOracle.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
 		const segmentMismatch = (text: string, oracle: string): boolean => {
-			if (
-				(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some(
-					(tok) => !(oracle.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).includes(tok),
-				)
-			)
+			const toks = oracleTokens(oracle);
+			if ((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((tok) => !toks.has(tok)))
 				return true;
 			const frags = text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
 			return frags.some((t) => {
@@ -1086,9 +1111,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				}),
 		);
 		const goalTokenMismatch = goalTexts.some((body) =>
-			(norm2(body).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some(
-				(tok) => !(goalOracle.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).includes(tok),
-			),
+			(norm2(body).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((tok) => !goalTokens.has(tok)),
 		);
 		if (goalMismatch || goalTokenMismatch) return true;
 		// F-26: decode quote-aware (xmlDecodedText) so comment/CDATA bodies and every
@@ -1123,7 +1146,21 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				if (segmentMismatch(norm2(a[1] ?? a[2] ?? a[3] ?? ""), oracle)) return true;
 			pos = last = end + 1;
 		}
-		return segmentMismatch(norm2(outside.slice(last)), oracle);
+		if (segmentMismatch(norm2(outside.slice(last)), oracle)) return true;
+		// F-31: judge the assembled outside text (segments+attributes in order)
+		// as sentences -- a directive split one word per attribute value must
+		// not pass per-segment/single-token checks.
+		const assembled = norm2(xmlDecodedText(outside));
+		return assembled
+			.split(/(?<=[.!?])\s+/)
+			.map((s) => s.trim())
+			.filter(Boolean)
+			.some(
+				(t) =>
+					/[\p{L}]/u.test(t) &&
+					t.split(/\s+/).filter(Boolean).length >= 2 &&
+					!oracle.includes(t),
+			);
 	})();
 	// F-27: benign bare-index fragments ("One.", "Two three", "four") are dropped
 	// by selectorCandidateText's short idx/filler rule but carry no steering;

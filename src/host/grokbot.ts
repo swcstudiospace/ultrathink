@@ -605,11 +605,11 @@ export function validateBranchSelection(
 								// instead of inventing contiguous 1..count, which the
 								// pipeline's allocated-index parse would disagree with.
 								if (indexed > 0) return [];
-								// Index-less count-stamped payloads present contiguous 1..count.
-								return Array.from(
-									{ length: request.candidateCount },
-									(_, i) => i + 1,
-								);
+								// F-32: index-less count-stamped payloads fail closed like
+								// the unstamped path -- a positional reply cannot be mapped
+								// over allocated indices (e.g. [2,5,7]) by indexOf, so
+								// inventing contiguous 1..count installs the wrong branch.
+								return [];
 							})()
 						: []
 					: (() => {

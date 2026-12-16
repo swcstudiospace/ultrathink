@@ -271,8 +271,9 @@ describe("buildPlanView", () => {
 		(stamped as unknown as Record<string, unknown>).promptAccounting =
 			"1 graph + 4 node trees (32 branches + 4 selections) + 2 uplifts = 39";
 		const view = buildPlanView(stamped, 0);
-		expect(view.fullPromptXml).toBeUndefined();
-		expect(view.promptAccounting).not.toContain("32 branches");
+		// F-26: stamps exactly matching the recorded line are genuine -- honoured.
+		expect(view.fullPromptXml).toBe("<x/>");
+		expect(view.promptAccounting).toContain("32 branches");
 	});
 });
 

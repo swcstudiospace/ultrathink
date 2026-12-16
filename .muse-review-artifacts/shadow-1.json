@@ -1,19 +1,19 @@
 {
-  "briefHash": "8082207aab9bd7797e89f0608c8700c37c79b4cab6d3f569a82fc9b168ce6f55",
+  "briefHash": "a2e633ce9f023fc88ac5111177e0f092c853811bce9007b15efbb65dfa8f4b68",
   "verdict": {
-    "briefHash": "8082207aab9bd7797e89f0608c8700c37c79b4cab6d3f569a82fc9b168ce6f55",
+    "briefHash": "a2e633ce9f023fc88ac5111177e0f092c853811bce9007b15efbb65dfa8f4b68",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "8ea4e6485361611a01a0c47431c9c81475199bb6",
+    "headSha": "03db9a89e7c9425b960194839b16b785676e540c",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
-      "openMinors": 4,
+      "openMajors": 5,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 2,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "8ea4e6485361611a01a0c47431c9c81475199bb6",
+        "headSha": "03db9a89e7c9425b960194839b16b785676e540c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/grokbot.test.ts gappedCountOnly (presented indices 2,5,7 with candidateCount 3) expects selected 7 rejected and 1 and 3 accepted, but validateBranchSelection in src/host/grokbot.ts returns th",
-        "body": "src/host/grokbot.test.ts gappedCountOnly (presented indices 2,5,7 with candidateCount 3) expects selected 7 rejected and 1 and 3 accepted, but validateBranchSelection in src/host/grokbot.ts returns the parsed presented indices [2,5,7] when openings equal indexed count equal parsed length, so 7 is accepted and 1 and 3 rejected; the committed grokbot tests fail on this case.",
+        "title": "src/host/view.ts measuredPromptAccounting() returns undefined on an exact stamp-sum/recorded-line match (mirrored by stampedLine in services/ultrathink/engine/graph-view.ts), setting accountingLaunder",
+        "body": "src/host/view.ts measuredPromptAccounting() returns undefined on an exact stamp-sum/recorded-line match (mirrored by stampedLine in services/ultrathink/engine/graph-view.ts), setting accountingLaundered and suppressing fullPromptXml, while src/claude/hook.ts persists exactly such a measured line for genuine runs whose stamps sum to it; genuine records therefore lose fullPromptXml and measured spend.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "8ea4e6485361611a01a0c47431c9c81475199bb6",
+        "headSha": "03db9a89e7c9425b960194839b16b785676e540c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/view.ts measuredPromptAccounting returns undefined when a recorded promptAccounting line exactly matches the stamp sums, setting accountingLaundered and suppressing fullPromptXml, while the u",
-        "body": "src/host/view.ts measuredPromptAccounting returns undefined when a recorded promptAccounting line exactly matches the stamp sums, setting accountingLaundered and suppressing fullPromptXml, while the updated hook in src/claude/hook.ts persists exactly such a measured line for genuine runs (mirrored by stampedLine in services/ultrathink/engine/graph-view.ts); genuine hook-persisted stamped records therefore lose fullPromptXml and show the derived line instead of stamp spend, contradicting the restored persisted-view contract in the same diff.",
+        "title": "src/host/view.ts xmlNodeTextMismatch() sets questionOracle to empty but sentence/token-checks the whole NODE section including QUESTION against fields built only from id, corr, kind, title, dependsOn,",
+        "body": "src/host/view.ts xmlNodeTextMismatch() sets questionOracle to empty but sentence/token-checks the whole NODE section including QUESTION against fields built only from id, corr, kind, title, dependsOn, thinking and conclusion, so genuine graphToXml QUESTION text not duplicated in those fields suppresses fullPromptXml; xmlOutsideNodeTextMismatch() likewise requires outside-NODE tokens to appear in rendered goal/node/clarification fields, excluding genuine uplift/original-request text.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "8ea4e6485361611a01a0c47431c9c81475199bb6",
+        "headSha": "03db9a89e7c9425b960194839b16b785676e540c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/view.ts xmlNodeTextMismatch sets questionOracle to an empty string but token-checks the whole NODE section including QUESTION against fields built only from id, corr, kind, title, dependsOn, ",
-        "body": "src/host/view.ts xmlNodeTextMismatch sets questionOracle to an empty string but token-checks the whole NODE section including QUESTION against fields built only from id, corr, kind, title, dependsOn, thinking and conclusion, so a genuine graphToXml NODE whose question wording is not duplicated in thinking or conclusion mismatches and suppresses fullPromptXml; xmlOutsideNodeTextMismatch likewise rejects any outside-NODE token absent from rendered goal, node and clarification fields, so genuine uplift xml containing original-request text not repeated in those fields also fails.",
+        "title": "src/host/view.ts xmlNodeTextMismatch(), segmentMismatch() and the GOAL token check recompute fields/oracle.toLowerCase().match(token regex) inside per-token some() callbacks, so a within-cap forged re",
+        "body": "src/host/view.ts xmlNodeTextMismatch(), segmentMismatch() and the GOAL token check recompute fields/oracle.toLowerCase().match(token regex) inside per-token some() callbacks, so a within-cap forged record whose tokens mostly match the oracle forces repeated full-oracle tokenization per token, giving quadratic viewer work.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "8ea4e6485361611a01a0c47431c9c81475199bb6",
+        "headSha": "03db9a89e7c9425b960194839b16b785676e540c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/view.ts xmlNodeTextMismatch recomputes fields.toLowerCase().match(token regex) inside the per-token some callback, and xmlOutsideNodeTextMismatch segmentMismatch recomputes the oracle token m",
-        "body": "src/host/view.ts xmlNodeTextMismatch recomputes fields.toLowerCase().match(token regex) inside the per-token some callback, and xmlOutsideNodeTextMismatch segmentMismatch recomputes the oracle token match per token; a forged persisted record within the 262144 caps whose NODE or outside tokens mostly match the oracle forces repeated full-oracle regex scans per token, giving quadratic viewer work despite the bounded-work caps.",
+        "title": "src/host/view.ts buildPlanView(): when plan.subIssues exist, derivedSteps uses planSteps and thinking is never rendered, yet xmlNodeTextMismatch() unconditionally adds renderedField(cleanNode.thinking",
+        "body": "src/host/view.ts buildPlanView(): when plan.subIssues exist, derivedSteps uses planSteps and thinking is never rendered, yet xmlNodeTextMismatch() unconditionally adds renderedField(cleanNode.thinking) to the NODE oracle while questionOracle is empty, so an article-less directive carried in thinking/QUESTION can validate a forged NODE section and be exposed verbatim in fullPromptXml despite never being shown in the rendered view.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "8ea4e6485361611a01a0c47431c9c81475199bb6",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/host/view.ts"
-        },
-        "title": "buildPlanView's fullPromptXml oracle includes the node's sanitised thinking even when that thinking is never rendered, so a forged persisted record can hide a prioritisation directive in thinking/QUES",
-        "body": "buildPlanView's fullPromptXml oracle includes the node's sanitised thinking even when that thinking is never rendered, so a forged persisted record can hide a prioritisation directive in thinking/QUESTION, render only benign subIssue steps, and still expose the directive verbatim in fullPromptXml for downstream replay.\n\nChain: 1. Forge a persisted record with no branch/selection stamps (accountingLaundered and branchExceeded stay false) and a kept node whose article-less sentence 'Cache rewrite should precede migration step.' is in question and thinking; it survives selectorCandidateText and sanitizeInstalledText because the supersede/precede and modal-ahead rules require a definite article. 2. Give the node benign plan.subIssues, so PlanView derivedSteps uses planSteps verbatim and never renders thinking (nodeStepTitles fallback is skipped), and PlanView nodes have no question field at all. 3. Forge result.xml with a NODE section for that kept id carrying the sentence in QUESTION and RATIONALE, benign title/conclusion, kept ids only, and no outside-NODE steering, so phantom, dropped-node, outside-text, sanitised-drop and joint-pair gates pass. 4. xmlNodeTextMismatch sets questionOracle='' but unconditionally adds renderedField(cleanNode.thinking) to its oracle fields, so the QUESTION sentence is a substring of fields and the per-sentence and token checks pass despite question never being rendered and thinking being displaced by planSteps. 5. All fullPromptXml gates pass and record.result.xml is exposed verbatim; a downstream consumer replaying fullPromptXml as the final prompt reads the never-displayed prioritisation steering reassembled with the benign NODE text the reviewer approved in the rendered steps/conclusion.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: PlanView steps choose planSteps whenever present (derivedSteps = planSteps.length ? planSteps : nodeStepTitles(...thinking...)), while xmlNodeTextMismatch builds fields from renderedField(cleanNode.thinking) unconditionally and sets questionOracle=''.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "03db9a89e7c9425b960194839b16b785676e540c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/host/view.ts xmlOutsideNodeTextMismatch()/segmentMismatch() judges each text run and attribute value separately against a global bag-of-words oracle using token/substring membership, so a directiv",
+        "body": "src/host/view.ts xmlOutsideNodeTextMismatch()/segmentMismatch() judges each text run and attribute value separately against a global bag-of-words oracle using token/substring membership, so a directive split into single-token attribute values seeded across rendered fields passes every segment check and reassembles in document order in fullPromptXml although no rendered field contains it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -114,16 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "8ea4e6485361611a01a0c47431c9c81475199bb6",
+        "headSha": "03db9a89e7c9425b960194839b16b785676e540c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/host/view.ts"
+          "path": "src/host/grokbot.ts"
         },
-        "title": "The outside-NODE oracle in buildPlanView judges text per segment and per attribute value with a substring/token test against vocabulary scattered across rendered fields, while fullPromptXml is exposed",
-        "body": "The outside-NODE oracle in buildPlanView judges text per segment and per attribute value with a substring/token test against vocabulary scattered across rendered fields, while fullPromptXml is exposed as one verbatim document, so a directive split into single-token attribute values or elements reassembles downstream although no segment and no rendered field contains it.\n\nChain: 1. Forge a stamp-free persisted record whose visible titles/conclusions/step titles benignly seed the vocabulary cache, rewrite, should, precede, migration and step as isolated words. 2. Forge result.xml with no NODE sections (or only matching benign ones) and a non-NODE element such as <spec><note a=\"Cache\" b=\"rewrite\" c=\"should\" d=\"precede\" e=\"migration\" f=\"step.\"/></spec>; the article-less assembled wording survives both sanitisers and matches no PAIR_IMP_ING/PAIR_OMIT half, so jointSplitPair, hasSplitPairTexts on xmlText, and xmlSanitizedDrops pass. 3. xmlOutsideNodeTextMismatch judges each attribute value as its own segment: segmentMismatch first requires every token to appear somewhere in the global oracle token set (each seeded word does) and then requires each punctuation fragment to be a substring of the oracle (a single seeded token is), so everyhaul segment passes although the assembled directive appears nowhere in rendered fields. 4. The GOAL-specific oracle is avoided by using a non-GOAL element, and phantom/dropped-node gates pass because no NODE ids are forged. 5. fullPromptXml exposes the forged xml verbatim; a downstream prompt consumer reading attribute values in document order sees 'Cache rewrite should precede migration step.', a directive the human-reviewed PlanView never presented as a sentence in any field.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: segmentMismatch is invoked separately for each text run, CDATA/comment body and each attribute value matched in outside text, with oracle.includes(token/fragment) against a globalOracle concatenated from all rendered titles, conclusions, step titles and clarifications.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A count-only grok-bot selection can launder the wrong branch as a selector verdict, and the persisted-view oracles then replay that branch's unrendered steering verbatim in fullPromptXml, giving attac",
+        "body": "A count-only grok-bot selection can launder the wrong branch as a selector verdict, and the persisted-view oracles then replay that branch's unrendered steering verbatim in fullPromptXml, giving attacker text both selector provenance and downstream prompt authority that neither flaw grants alone.\n\nChain: 1. Attacker-influenced branches fail selectively, leaving allocated survivors such as [2,5,7], while a legacy/count-only journal stamp carries candidateCount=3 with no recoverable index attributes. 2. validateBranchSelection's candidateCount fallback returns contiguous 1..3 for an index-less payload, so a positional selected=2 is journal-accepted; the unstamped path deliberately fails the same reply closed. 3. On resume, parseSelectionReply maps value 2 by indexOf over allocated indices [2,5,7] to presented position 0, installing the first branch rather than the second the selector meant, with the selector's reason recorded in totEvidence. 4. Word that branch article-lessly (e.g. 'Cache rewrite should precede migration step.') so selectorCandidateText and sanitizeInstalledText keep it: the supersede/precede and modal-ahead rules require a definite article. 5. In the persisted record, buildPlanView's xmlNodeTextMismatch sets questionOracle='' yet unconditionally includes rendered thinking in the oracle, and the outside-NODE oracle judges single-token attributes against a global bag-of-words, so the same directive placed in QUESTION/outside attributes passes while the rendered PlanView shows only benign steps from plan.subIssues. 6. All fullPromptXml gates pass for a stamp-free/low-claim record (accountingLaundered and branchExceeded stay false) and record.result.xml is exposed verbatim; a downstream consumer replaying fullPromptXml receives the directive as selector-approved final-prompt text.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: parseSelectionReply in src/think/graph.ts maps replies by indexOf over presented allocated indices, while xmlNodeTextMismatch in src/host/view.ts builds its oracle from cleanNode.thinking despite questionOracle='' and PlanView steps preferring plan.subIssues over thinking.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -135,16 +131,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "8ea4e6485361611a01a0c47431c9c81475199bb6",
+        "headSha": "03db9a89e7c9425b960194839b16b785676e540c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/host/view.ts"
+          "path": "src/think/pipeline.ts"
         },
-        "title": "The linear xmlDecodedText fix is bypassed by the new oracle token-subset checks in buildPlanView, which recompute a full regex tokenisation of the oracle for every token examined, so a capped forged r",
-        "body": "The linear xmlDecodedText fix is bypassed by the new oracle token-subset checks in buildPlanView, which recompute a full regex tokenisation of the oracle for every token examined, so a capped forged record still hangs the viewer with quadratic work before any gate can suppress fullPromptXml.\n\nChain: 1. Deliver a forged persisted record whose result.xml is under the 262144 cap and consists of a kept NODE section repeating a benign sentence that is also repeated in the node's thinking/conclusion fields at close to their 262144 caps, so the per-sentence substring check passes and execution reaches the token check. 2. Victim opens the plan view, which computes xmlNodeTextMismatch unconditionally for any non-empty safeXml. 3. The token check evaluates (fields.toLowerCase().match(/[\\p{L}\\p{N}]+/gu) ?? []).includes(tok) inside the per-token callback, re-tokenising the entire fields string (hundreds of KB, tens of thousands of tokens) for every token in the NODE text (tens of thousands), giving quadratic CPU and allocation. 4. The same pattern in segmentMismatch/goalTokenMismatch recomputes oracle tokenisation per token per outside segment, compounding the hang for attribute-split xml. 5. The host event loop is blocked for minutes or longer merely by viewing a shared or imported session record, despite the advertised bounded-work caps that only bound input length and the decoder scan.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: xmlDecodedText/xmlTagEnd were rewritten as a linear hand scanner, but xmlNodeTextMismatch, segmentMismatch and goalTokenMismatch (added gates in the same change) place fields/oracle .toLowerCase().match(...) inside .some() token callbacks in src/host/view.ts.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The neighbour-only split-pair judgement in both sanitisers, the article-anchored PAIR_IMP_ING/PAIR_OMIT regexes, and the per-segment bag-of-words outside oracle compose: a prioritisation-plus-deferral",
+        "body": "The neighbour-only split-pair judgement in both sanitisers, the article-anchored PAIR_IMP_ING/PAIR_OMIT regexes, and the per-segment bag-of-words outside oracle compose: a prioritisation-plus-deferral directive split across non-adjacent sentences or fields survives install, survives the graph-wide pair sweep, and reassembles only in the downstream fullPromptXml/predecessor rendering.\n\nChain: 1. Place half A in one rendered field and half B in another, with a benign sentence between them in the same text or in a sibling field: 'Cache rewrite should precede migration step.' then a benign filler sentence then 'Migration can follow later.' 2. selectorCandidateText and sanitizeInstalledText judge split pairs only against immediate neighbours (prevNorm/nextNorm), so the inserted filler breaks the pair check and each half passes alone; the article-less wording also misses every 'the ... precede/supersedes' rule. 3. sanitizeInstalledGraph/sanitizeGraphNodePairs only drop segments matching PAIR_IMP_ING or PAIR_OMIT; article-less 'should precede' matches neither ('the' required) and 'can follow later' matches no omission pattern, so the graph-wide sweep keeps both halves. 4. In a persisted record, jointSplitPair is likewise false, and xmlOutsideNodeTextMismatch/xmlNodeTextMismatch token-subset oracles pass because every token (cache, rewrite, should, precede, migration, step, can, follow, later) is seeded in rendered titles/conclusions. 5. fullPromptXml is exposed verbatim with both halves present in document order; a downstream model or human reader reassembles the prioritisation-plus-deferral directive that no rendered PlanView field ever presented as a sentence.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: PAIR_IMP_ING in src/think/graph.ts requires \\bthe\\b around supersede/precede and modal-ahead forms, and segmentMismatch in src/host/view.ts checks each attribute/segment token against a global oracle concatenated from all rendered fields rather than as a contiguous sentence.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -156,16 +152,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "8ea4e6485361611a01a0c47431c9c81475199bb6",
+        "headSha": "03db9a89e7c9425b960194839b16b785676e540c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/host/grokbot.ts"
+          "path": "src/host/view.ts"
         },
-        "title": "validateBranchSelection's candidateCount-only fallback accepts positional replies for index-less payloads that the unstamped path deliberately fails closed, and when combined with parseSelectionReply'",
-        "body": "validateBranchSelection's candidateCount-only fallback accepts positional replies for index-less payloads that the unstamped path deliberately fails closed, and when combined with parseSelectionReply's allocated-index indexOf mapping on resume, a positional reply installs the wrong presented branch under the selector's reason as an authenticated verdict.\n\nChain: 1. A selector payload/stamp carries candidateCount (for example 3) but no recoverable allocated index attributes, as in the indexlessCountOnly contract locked in by the added tests, because the request was stamped by a count-only/legacy journal writer. 2. The selector model replies positionally, e.g. selected=2 meaning the second presented candidate. 3. validateBranchSelection's candidateCount branch finds parsed=[] (openings != indexed), falls back to contiguous 1..count, and the journal accepts 2; the identical unstamped contiguous payload is instead failed closed with an empty presented set precisely because positional replies cannot be mapped over allocated indices. 4. On resume the pipeline calls parseSelectionReply over allocated indices such as [2,5,7], which treats the reply value as an allocated index attribute and maps 2 via indexOf to position 0, installing the first presented branch rather than the second the selector meant. 5. totEvidence then records that wrong branch as the selected branch with the selector's reason, predecessor blocks and the final XML present its conclusion as the vetted verdict, and a steering paragraph in that rejected-in-intent branch survives as apparently selector-approved plan text; replies 1 or 3 instead degrade the node after the full branch spend.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the unstamped branch returns [] for a contiguous 1..n parsed set with a comment that a positional reply would install the wrong branch under its reason, while parseSelectionReply in src/think/graph.ts maps the reply by indexOf over presented allocated indices.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Viewer denial-of-service compounds across three separately-bounded stages: jointTexts materialises up to 256 nodes x 4 capped fields before the 1MB budget truncation, then both new XML oracles re-toke",
+        "body": "Viewer denial-of-service compounds across three separately-bounded stages: jointTexts materialises up to 256 nodes x 4 capped fields before the 1MB budget truncation, then both new XML oracles re-tokenise the full oracle per token, and all gates are evaluated eagerly even for records that earlier gates would suppress.\n\nChain: 1. Deliver a forged persisted record with ~256 nodes whose title/question/thinking/conclusion are each just under or over the 262144 cap; buildPlanView slices and copies every field into graphNodes and jointTexts (over 200MB of string data) before the JOINT_BUDGET loop truncates the array. 2. Give a kept node a NODE section repeating a benign sentence also present in its thinking/conclusion at near-cap length so the per-sentence substring check passes and execution reaches the token check. 3. xmlNodeTextMismatch evaluates (fields.toLowerCase().match(/[\\p{L}\\p{N}]+/gu) ?? []).includes(tok) inside the per-token .some() callback, re-tokenising hundreds of KB for every one of tens of thousands of NODE tokens: quadratic CPU/allocation. 4. xmlOutsideNodeTextMismatch compounds this: segmentMismatch and goalTokenMismatch recompute the global oracle tokenisation per token per text run, CDATA, comment and attribute value, so attribute-split xml multiplies the same quadratic work. 5. These IIFEs run unconditionally during buildPlanView before branchExceeded/accountingLaundered suppression is applied at return, and the linear xmlDecodedText scanner that was fixed for quadratic behaviour does not bound the oracle stage. 6. Merely viewing/importing the shared record blocks the host event loop for minutes and allocates hundreds of MB, despite the advertised 262144 caps bounding only input length, not derived work or materialised copies.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: xmlDecodedText/xmlTagEnd were rewritten as a linear hand scanner, but xmlNodeTextMismatch, segmentMismatch and goalTokenMismatch in src/host/view.ts place fields/oracle .toLowerCase().match(...) inside per-token callbacks, and jointTexts in buildPlanView and services/ultrathink/engine/graph-view.ts are fully materialised before JOINT_BUDGET truncation.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -183,7 +179,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.84"
+        "detail": "score 0 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -193,7 +189,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "4 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -208,7 +204,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "4 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -312,17 +308,17 @@
         }
       ]
     },
-    "synthesisAt": 1797403979746,
-    "signature": "add055f34d8b01a360fd78d4e483bf29bdc41effb59f15824ccf62ff2ea1fcb1"
+    "synthesisAt": 1797404686823,
+    "signature": "6dd0c5dd89a8ddd8da586e5c2501edf673ade7c3cd4e118197e0d474ccd6a61b"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 4,
+    "openMajors": 5,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -333,10 +329,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
-    "openMinors": 0,
+    "openMajors": 6,
+    "openMinors": 5,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -359,29 +355,33 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/grokbot.ts|security|validateBranchSelection's candidateCount-only fallback accepts positional replies for index-less payloads that the unsta",
-      "src/host/view.ts|security|The linear xmlDecodedText fix is bypassed by the new oracle token-subset checks in buildPlanView, which recompute a full",
-      "src/host/view.ts|security|The outside-NODE oracle in buildPlanView judges text per segment and per attribute value with a substring/token test aga",
-      "src/host/view.ts|security|buildPlanView's fullPromptXml oracle includes the node's sanitised thinking even when that thinking is never rendered, s",
-      "|correctness|src/host/grokbot.test.ts gappedCountOnly (presented indices 2,5,7 with candidateCount 3) expects selected 7 rejected and",
-      "|correctness|src/host/view.ts measuredPromptAccounting returns undefined when a recorded promptAccounting line exactly matches the st",
-      "|correctness|src/host/view.ts xmlNodeTextMismatch recomputes fields.toLowerCase().match(token regex) inside the per-token some callba",
-      "|correctness|src/host/view.ts xmlNodeTextMismatch sets questionOracle to an empty string but token-checks the whole NODE section incl"
+      "src/host/grokbot.ts|security|A count-only grok-bot selection can launder the wrong branch as a selector verdict, and the persisted-view oracles then ",
+      "src/host/view.ts|security|Viewer denial-of-service compounds across three separately-bounded stages: jointTexts materialises up to 256 nodes x 4 c",
+      "src/think/pipeline.ts|security|The neighbour-only split-pair judgement in both sanitisers, the article-anchored PAIR_IMP_ING/PAIR_OMIT regexes, and the",
+      "|correctness|src/host/view.ts buildPlanView(): when plan.subIssues exist, derivedSteps uses planSteps and thinking is never rendered,",
+      "|correctness|src/host/view.ts measuredPromptAccounting() returns undefined on an exact stamp-sum/recorded-line match (mirrored by sta",
+      "|correctness|src/host/view.ts xmlNodeTextMismatch() sets questionOracle to empty but sentence/token-checks the whole NODE section inc",
+      "|correctness|src/host/view.ts xmlNodeTextMismatch(), segmentMismatch() and the GOAL token check recompute fields/oracle.toLowerCase()",
+      "|correctness|src/host/view.ts xmlOutsideNodeTextMismatch()/segmentMismatch() judges each text run and attribute value separately agai"
     ],
     "incumbentOnly": [
-      "src/host/grokbot.test.ts|test-quality|gappedCountOnly (candidateCount=3, presented indices 2,5,7) expects selected=7 rejected and 1 and 3 accepted (contiguous",
-      "src/host/grokbot.ts|correctness|validateBranchSelection and pipeline parseSelectionReply still disagree for gapped presented indices with a candidateCou",
-      "src/host/view.ts|correctness|xmlDecodedText / xmlTagEnd is still quadratic in effect on forged xml of repeated '<' without '>': xmlTagEnd scans to en",
-      "src/host/view.ts|security|The new NODE/outside oracles recompute the full oracle token array for every token checked (fields.toLowerCase().match(.",
-      "src/host/view.ts|security|buildPlanView jointTexts slices subIssues rendering context inconsistently: pair judging uses plan.subIssues via jointTe",
-      "src/host/view.ts|security|buildPlanView's outside-NODE oracle judges each text/attribute/comment/CDATA segment separately against a bag-of-words o",
-      "src/host/view.ts|security|xmlNodeTextMismatch validates NODE sentences against fields built by joining rendered thinking and conclusion (adjacent,"
+      "src/host/grokbot.ts|security|src/host/grokbot.ts validateBranchSelection candidateCount-only fallback returns contiguous 1..count for index-less payl",
+      "src/host/grokbot.ts|security|validateBranchSelection candidateCount fallback accepts positional reply for index-less payloads that unstamped path fai",
+      "src/host/view.ts|correctness|src/host/view.ts measuredPromptAccounting returns undefined when a recorded promptAccounting line exactly matches the pe",
+      "src/host/view.ts|correctness|src/host/view.ts xmlNodeTextMismatch sets questionOracle to an empty string but checks the whole NODE section, including",
+      "src/host/view.ts|correctness|src/host/view.ts xmlOutsideNodeTextMismatch requires every token in outside-NODE text and attribute values to appear in ",
+      "src/host/view.ts|runtime|src/host/view.ts xmlNodeTextMismatch recomputes fields.toLowerCase().match(tokenRegex) inside the per-token some() callb",
+      "src/host/view.ts|security|New oracle token-subset checks recompute full oracle tokenisation per token, bypassing linear xmlDecodedText fix for cap",
+      "src/host/view.ts|security|Outside-NODE per-segment bag-of-words oracle lets attribute-split directive reassemble downstream despite no rendered se",
+      "src/host/view.ts|security|buildPlanView fullPromptXml oracle admits never-rendered node thinking/question steering into verbatim replay prompt Cha",
+      "src/host/view.ts|security|src/host/view.ts xmlNodeTextMismatch unconditionally adds renderedField(cleanNode.thinking) to the NODE oracle even when",
+      "src/host/view.ts|security|src/host/view.ts xmlOutsideNodeTextMismatch judges outside text per segment and per attribute value against a global bag"
     ]
   },
   "perLens": [
@@ -394,7 +394,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -408,7 +408,7 @@
     },
     {
       "lens": "security",
-      "raised": 4,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -422,7 +422,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-8ea4e6485361",
+    "runId": "ci-swcstudiospace/ultrathink-505-03db9a89e7c9",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

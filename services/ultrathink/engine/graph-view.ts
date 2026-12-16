@@ -606,7 +606,8 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				Number(m[2]) === branches + missingBranch &&
 				Number(m[3]) === selections + missingSelection &&
 				Number(m[4]) === branches + missingBranch + selections + missingSelection + 3;
-			if (exactMatch || !adjustedMatch) return undefined;
+			// F-26: exact stamp/line match is the genuine shape -- honour it (adjustedMatch includes exact).
+			if (!adjustedMatch) return undefined;
 		}
 		return `1 graph + ${seenStampIds.size} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	})();
