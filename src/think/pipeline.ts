@@ -897,7 +897,9 @@ export function selectorCandidateText(text: string): string {
 				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(normalised) ||
 				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(normalised) ||
 				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\bmerges?\s+ahead\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bmerges?\s+ahead\b/.test(normalised)
+				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bmerges?\s+ahead\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\b[^.;:]*\b(?:ahead|first|before)\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\b[^.;:]*\b(?:ahead|first|before)\b/.test(normalised)
 			)
 				return false;
 			if (lensRef) return false;
@@ -2187,7 +2189,10 @@ function chargeCalls(
 	// silently under-reported real billed spend (10 internal attempts per
 	// call settling to at most 48 total) and kept the exceeded flag from
 	// ever firing on actual spend over the ceiling.
-	const charged = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+	const rawCharged = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+	// F-28: bound total settled spend at the 48 ceiling per pool -- a settlement (incl. completer-reported internal attempts) charges only the remaining room, so sequential retries/repair cannot re-spend past it.
+	const settled = kind === "branch" ? ctx.branchCalls : ctx.selectionCalls;
+	const charged = Math.min(rawCharged, Math.max(0, BRANCH_BUDGET - settled));
 	if (kind === "branch") {
 		ctx.branchCalls += charged;
 		ctx.branchLaunched = Math.max(0, ctx.branchLaunched - reserved);
@@ -2256,12 +2261,12 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 						// completer-reported attempts uncapped, so gating on settled spend
 						// starves later nodes/retries/repair once measured retries pass 48.
 						() => {
-							if (ctx.branchLaunched >= BRANCH_BUDGET) return false;
+							if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
 							ctx.branchLaunched += 1;
 							return true;
 						},
 						() => {
-							if (ctx.selectionLaunched >= BRANCH_BUDGET) return false;
+							if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 							ctx.selectionLaunched += 1;
 							return true;
 						},
@@ -2538,12 +2543,12 @@ async function repairPass(
 				// in-flight reservations only, never measured settled spend, so repair
 				// can recover after measured retries exceed the ceiling.
 				() => {
-					if (ctx.branchLaunched >= BRANCH_BUDGET) return false;
+					if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
 					ctx.branchLaunched += 1;
 					return true;
 				},
 				() => {
-					if (ctx.selectionLaunched >= BRANCH_BUDGET) return false;
+					if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 					ctx.selectionLaunched += 1;
 					return true;
 				},

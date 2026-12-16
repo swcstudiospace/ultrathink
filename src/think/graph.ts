@@ -865,7 +865,9 @@ export function sanitizeInstalledText(text: string): string {
 				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(normalised) ||
 				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(normalised) ||
 				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\bmerges?\s+ahead\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bmerges?\s+ahead\b/.test(normalised)
+				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bmerges?\s+ahead\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\b[^.;:]*\b(?:ahead|first|before)\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\b[^.;:]*\b(?:ahead|first|before)\b/.test(normalised)
 			)
 				return false;
 			const headWords = words.filter((w) => w !== "please" && w !== "kindly");

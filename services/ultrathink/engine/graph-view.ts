@@ -183,8 +183,17 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	if (isFallbackGraph({ goal: graph.goal, nodes: items })) return null;
 
 	const ctx: Ctx = { truncated: false };
-	const read = items.slice(0, NODES_READ_MAX);
-	if (read.length < items.length) ctx.truncated = true;
+	const readAll = items.slice(0, NODES_READ_MAX);
+	if (readAll.length < items.length) ctx.truncated = true;
+	// F-26: drop duplicate/empty raw-id nodes first-wins, exactly as buildPlanView, so both views render the same node set (accounting below still reads readAll, whose stamp gate rejects duplicates).
+	const seenRawIdsRender = new Set<string>();
+	const read = readAll.filter((item) => {
+		if (typeof item.id !== "string" || item.id.trim() === "" || seenRawIdsRender.has(item.id))
+			return false;
+		seenRawIdsRender.add(item.id);
+		return true;
+	});
+	if (read.length < readAll.length) ctx.truncated = true;
 
 	// Unique, bounded ids. The first node with a given id owns it (dependencies resolve to it); later duplicates,
 	// empty ids and ids that collide once cut get a generated one.
@@ -347,7 +356,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// F-26: persisted totEvidence is omitted above, so flag a forged record
 	// whose own nodes claim more branches than the 48 ceiling.
 	let claimedBranches = 0;
-	for (const item of read) {
+	for (const item of readAll) {
 		const evidence = item.totEvidence;
 		const candidates = [
 			item.branchAttempts,
@@ -397,7 +406,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		let selections = 0;
 		let stampedAny = false;
 		const seenStampIds = new Set<string>();
-		for (const item of read) {
+		for (const item of readAll) {
 			// F-28: duplicate/empty raw ids reject stamp accounting, matching measuredPromptAccounting in src/host/view.ts.
 			if (typeof item.id !== "string" || item.id === "" || seenStampIds.has(item.id))
 				return undefined;

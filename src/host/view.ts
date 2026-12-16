@@ -687,10 +687,14 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			})
 			.join(" ");
 	};
+	// F-29: compare like with like -- the sanitisers NFC-normalise and strip Cf/variation-selector/tatweel characters, so apply the same emitted-text normalisation to the benign side before comparing, or clean ZWJ/NFD xml falsely suppresses fullPromptXml.
+	const xmlTextEmitted = xmlText
+		.normalize("NFC")
+		.replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu, "");
 	const xmlSanitizedDrops =
 		xmlText.trim() !== "" &&
 		sanitizeInstalledText(selectorCandidateText(xmlText)).replace(/\s+/g, " ").trim() !==
-			benignIndexStripped(xmlText).replace(/\s+/g, " ").trim();
+			benignIndexStripped(xmlTextEmitted).replace(/\s+/g, " ").trim();
 	return {
 		root: record.result.root,
 		source: record.result.source,
