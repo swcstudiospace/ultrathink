@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
@@ -405,7 +405,7 @@ function isCommandFieldName(field: string): boolean {
 		)
 	)
 		return true;
-	// Single-token compounds with no separator to tokenise: `shellscript`, `runshell`, `runscript`, `shellcmd`.
+	// Single-token compounds with no separator to tokenise: `shellscript`, `runshell`, `runscript`, `shellcmd`, `execpayload`.
 	if (
 		tokens.length === 1 &&
 		tokens.some(
@@ -413,14 +413,17 @@ function isCommandFieldName(field: string): boolean {
 				t.includes("shell") ||
 				t.startsWith("script") ||
 				(t.startsWith("run") && t.endsWith("script")) ||
+				(t.startsWith("exec") &&
+					(t.includes("payload") || t.includes("body") || t.includes("content") || t.includes("input"))) ||
 				t === "argv",
 		)
 	)
 		return true;
 	if (tokens.length === 1 && tokens[0] === "arguments") return true;
-	// `scriptText`/`script_text`: the script payload tokenises to [script, text], so the sole carrier is not trailing; the adjacent script+text pair still carries the command (unlike scriptPath/scriptId, whose following token is path/id).
-	if (tokens.some((t, i) => t === "script" && tokens[i + 1] === "text")) return true;
 	const carriers = new Set(["shell", "script", "scripts", "exec", "execute", "run"]);
+	// Carrier+payload pairs: the sole carrier is non-trailing (`scriptBody`/`scriptContent` -> [script, body/content], `shellPayload`/`shellInput` -> [shell, payload/input], `execPayload` -> [exec, payload], `scriptText` -> [script, text]); the adjacent pair carries the command, unlike scriptPath/scriptId/runId/shellPath, whose following token is path/id and not payload-bearing.
+	const payloadTokens = new Set(["body", "content", "payload", "input", "text"]);
+	if (tokens.some((t, i) => carriers.has(t) && payloadTokens.has(tokens[i + 1] ?? ""))) return true;
 	if (tokens.some((t) => carriers.has(t)) && tokens.length === 1) return true;
 	const found = tokens.filter((t) => carriers.has(t));
 	// Paired carriers (`shell_script`, `run_shell`, `exec_cmd`, `script_to_run`) or a trailing carrier (`command_to_run`, `to_run`, `execute_script` via script) carry the command; a leading carrier before a path/id token (`scriptPath`, `runId`, `shellPath`) does not.
@@ -487,11 +490,21 @@ function canonicalPath(path: string): string {
 	}
 }
 
-/** Sanitised env for pre-approval spawns: trusted PATH only, no loader/interpreter injection vars, no cwd-derived config. HOME comes from the passwd entry (`homedir()`), never the inherited env: an attacker-set HOME must not redirect config lookup, but rtk still finds its real config. */
+/** Home directory from the passwd entry (`userInfo()`, i.e. getpwuid), never the inherited env: on POSIX `homedir()` returns $HOME when set, so an attacker-controlled HOME would flow through it into the pre-approval spawn env. Empty when the passwd entry is unavailable, so no HOME is passed rather than a tainted one. */
+function passwdHomeDir(): string {
+	try {
+		const home = userInfo().homedir;
+		return typeof home === "string" && isAbsolute(home) ? home : "";
+	} catch {
+		return "";
+	}
+}
+
+/** Sanitised env for pre-approval spawns: trusted PATH only, no loader/interpreter injection vars, no cwd-derived config. HOME comes from the passwd entry (see passwdHomeDir), never the inherited env: an attacker-set HOME must not redirect config lookup, but rtk still finds its real config. */
 function sanitizedEnv(): Record<string, string> {
 	const env: Record<string, string> = { PATH: trustedPathEnv() };
-	const home = homedir();
-	if (home.length > 0 && isAbsolute(home)) env.HOME = home;
+	const home = passwdHomeDir();
+	if (home.length > 0) env.HOME = home;
 	for (const key of ["LANG", "LC_ALL", "TZ", "TERM", "USER"]) {
 		const value = process.env[key];
 		if (typeof value !== "string" || value.length === 0) continue;
@@ -501,10 +514,11 @@ function sanitizedEnv(): Record<string, string> {
 }
 
 /** Canonical (realpath) form of `path` when it resolves into a trusted location; a lexical dirname check accepts traversal/symlink escapes to workspace binaries. Homebrew `bin` entries are symlinks into `<prefix>/Cellar/<pkg>/<version>/bin/`, so a Cellar bin reached from a trusted-dir entry is trusted too — never on the Cellar-shaped canonical path alone, whose prefixes (`/Cellar`, a user-writable Homebrew prefix) are attacker-creatable. */
-/** The canonical target must not be group/world-writable, must be owned by root, and no ancestor up to the trusted/Cellar root may be group/world-writable or non-root-owned — a same-uid planted/edited executable (e.g. under a current-uid-owned Homebrew Cellar reached via a trusted symlink) is not trusted on ownership alone, since the same-uid prompt-injection attacker behind pass-through Write/Edit can create or edit it. */
+/** The canonical target must not be group/world-writable, must be owned by root or by the current user, and no ancestor up to the trusted/Cellar root may be group/world-writable or owned by anyone else. Standard Homebrew installs are owned by the installing user, not root, so root-only ownership would make the Homebrew trusted dirs/Cellar dead on macOS; an owner that is neither root nor the current user is still rejected. */
 function hasTrustedOwnershipAndMode(real: string): boolean {
 	try {
-		const owns = (owner: number): boolean => owner === 0;
+		const currentUid = typeof process.getuid === "function" ? process.getuid() : null;
+		const owns = (owner: number): boolean => owner === 0 || (currentUid !== null && owner === currentUid);
 		const file = statSync(real);
 		if ((file.mode & 0o022) !== 0 || !owns(file.uid)) return false;
 		let dir = dirname(real);

@@ -12,14 +12,14 @@
 			{
 				"id": "pre-tool-use",
 				"event": "PreToolUse",
-				"command": ["/usr/bin/env", "-u", "LD_PRELOAD", "-u", "LD_LIBRARY_PATH", "-u", "LD_AUDIT", "-u", "DYLD_INSERT_LIBRARIES", "-u", "DYLD_LIBRARY_PATH", "-u", "DYLD_FALLBACK_LIBRARY_PATH", "-u", "DYLD_FRAMEWORK_PATH", "-u", "DYLD_IMAGE_SUFFIX", "-u", "BUN_OPTIONS", "-u", "BUN_INSTALL", "-u", "NODE_OPTIONS", "-u", "NODE_PATH", "/bin/sh", "hooks/muse-pre-tool"],
+				"command": ["/bin/sh", "hooks/muse-pre-tool"],
 				"timeoutMs": 10000,
 				"statusMessage": "Token opt · command rewrite"
 			},
 			{
 				"id": "user-prompt-submit",
 				"event": "UserPromptSubmit",
-				"command": ["/usr/bin/env", "-u", "LD_PRELOAD", "-u", "LD_LIBRARY_PATH", "-u", "LD_AUDIT", "-u", "DYLD_INSERT_LIBRARIES", "-u", "DYLD_LIBRARY_PATH", "-u", "DYLD_FALLBACK_LIBRARY_PATH", "-u", "DYLD_FRAMEWORK_PATH", "-u", "DYLD_IMAGE_SUFFIX", "-u", "BUN_OPTIONS", "-u", "BUN_INSTALL", "-u", "NODE_OPTIONS", "-u", "NODE_PATH", "/bin/sh", "hooks/muse-prompt"],
+				"command": ["/bin/sh", "hooks/muse-prompt"],
 				"timeoutMs": 10000,
 				"statusMessage": "Token opt · graph pointer"
 			}
