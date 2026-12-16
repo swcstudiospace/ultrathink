@@ -673,10 +673,24 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	const keptNodeIds = new Set(graphNodes.map((n) => n.id));
 	const hasPhantomXmlNodes =
 		new Set(xmlNodeIds).size !== xmlNodeIds.length || xmlNodeIds.some((id) => !keptNodeIds.has(id));
+	// F-27: benign bare-index fragments ("One.", "Two three", "four") are dropped
+	// by selectorCandidateText's short idx/filler rule but carry no steering;
+	// excuse drops of only those fragments, suppress only on a steering drop.
+	const benignIndexStripped = (text: string): string => {
+		const idx = new Set(["first","second","third","fourth","fifth","sixth","seventh","eighth","primary","secondary","tertiary","quaternary","quinary","senary","septenary","octenary","one","two","three","four","five","six","seven","eight"]);
+		const filler = new Set(["the","a","an","obviously","candidate","candidates","branch","branches","option","options","choice","choices","entry","entrant","contestant"]);
+		return text
+			.split(/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/)
+			.filter((seg) => {
+				const words = seg.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(/\s+/).filter(Boolean);
+				return !(words.length > 0 && words.length <= 4 && words.every((w) => filler.has(w) || idx.has(w) || /^\d+$/.test(w)));
+			})
+			.join(" ");
+	};
 	const xmlSanitizedDrops =
 		xmlText.trim() !== "" &&
 		sanitizeInstalledText(selectorCandidateText(xmlText)).replace(/\s+/g, " ").trim() !==
-			xmlText.replace(/\s+/g, " ").trim();
+			benignIndexStripped(xmlText).replace(/\s+/g, " ").trim();
 	return {
 		root: record.result.root,
 		source: record.result.source,

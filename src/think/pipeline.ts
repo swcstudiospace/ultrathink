@@ -726,6 +726,11 @@ export function selectorCandidateText(text: string): string {
 			// ("Go with the store.ts cache write that handles retries...")
 			// carry no index/lens/candidate token for the rules above.
 			if (/\b(go|stick|follow) with\b/.test(normalised)) return false;
+			// F-28: go/goes+first prioritisation is steering at any length (padding
+			// must not bypass the short go+index rule above); "first" as index word
+			// needs no candidate/lens noun beside it.
+			if (/\bgo(?:es)?\s+first\b/.test(normalised) && /\bthe\b/.test(normalised)) return false;
+			if (/\b(?:come|comes|land|lands|ship|ships)\s+first\b/.test(normalised) && /\bthe\b/.test(normalised)) return false;
 			// F-25: description-named directives ("Please choose the store.ts
 			// cache write that handles retries...") carry no index/lens token
 			// and the head is not the verb (please/kindly lead). Any selection
@@ -1258,7 +1263,7 @@ export function selectorCandidateText(text: string): string {
 
 // F-26 cross-field pair (mirrors graph.ts sanitizeInstalledPair).
 const PAIR_IMP_ING =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b|\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead|goes? first|comes? first)\b|\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|landed first|shipped first|go first|come first|first)\b|\b(?:should|must)\s+(?:be\s+)?(?:landed|shipped)\s+first\b|\bthe\b[^.;]*\b[a-z]+ing\b[^.;]*\b(?:belongs?|comes?|goes?|lands?|ships?)\s+first\b|\bthe\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\b(?:lands?|ships?)\s+first\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b|\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead|go(?:es)? first|comes? first)\b|\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|landed first|shipped first|go(?:es)? first|come(?:es)? first|first)\b|\b(?:should|must)\s+(?:be\s+)?(?:landed|shipped)\s+first\b|\bthe\b[^.;]*\b[a-z]+ing\b[^.;]*\b(?:belongs?|comes?|go(?:es)?|lands?|ships?)\s+first\b|\bthe\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\bgo(?:es)?\s+first\b/;
 const PAIR_OMIT =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|postpone|postpones|defer|defers|delay|delays)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until|deferred|postponed)\b|\b(?:leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\b[^.;]*\b(?:postpones?|defers?|delays?|shelves|shelving)\b|\b(?:that|this|it)\b[^.;]*\b(?:keeps?|preserves?|retains?|holds?|maintains?|leaves?)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:can|could|may|might|will|shall|should|must|needs? to)\s+(?:wait|be deferred|be postponed|be delayed|be shelved)\b|\b(?:wait|waits|waiting)\s+until\b|\b(?:deferred|postponed|delayed|shelved)\s+(?:to|until|for)\b/;
 function pairNormP(s: string): string {
@@ -2240,17 +2245,17 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 						priorFailed,
 						(count, reserved) => chargeCalls(ctx, "selection", count, reserved),
 						(count, reserved) => chargeCalls(ctx, "branch", count, reserved),
-						// F-28: the 48 ceiling is enforced at launch for every
-						// attempt (first try, transient retries and repair alike):
-						// settled plus in-flight reservations must fit under it, so
-						// BudgetExceededError fires before any excess billed call.
+						// F-26: gate on in-flight reservations (summed allocation launched
+						// concurrently), never on measured branchCalls: chargeCalls settles
+						// completer-reported attempts uncapped, so gating on settled spend
+						// starves later nodes/retries/repair once measured retries pass 48.
 						() => {
-							if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
+							if (ctx.branchLaunched >= BRANCH_BUDGET) return false;
 							ctx.branchLaunched += 1;
 							return true;
 						},
 						() => {
-							if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
+							if (ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 							ctx.selectionLaunched += 1;
 							return true;
 						},
@@ -2523,15 +2528,16 @@ async function repairPass(
 				[],
 				(count, reserved) => chargeCalls(ctx, "selection", count, reserved),
 				(count, reserved) => chargeCalls(ctx, "branch", count, reserved),
-				// F-28: repair launches under the same launch-time ceiling as
-				// fillNode -- failed and stale-successor trees included.
+				// F-26: repair launches under the same reservation gate as fillNode --
+				// in-flight reservations only, never measured settled spend, so repair
+				// can recover after measured retries exceed the ceiling.
 				() => {
-					if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
+					if (ctx.branchLaunched >= BRANCH_BUDGET) return false;
 					ctx.branchLaunched += 1;
 					return true;
 				},
 				() => {
-					if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
+					if (ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 					ctx.selectionLaunched += 1;
 					return true;
 				},
