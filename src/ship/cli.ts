@@ -67,6 +67,7 @@ import {
 	isFinished,
 	sameHead,
 	isValidPrRef,
+	isValidRepo,
 	markShipMerged,
 	readShip,
 	writeShip,
@@ -189,7 +190,7 @@ const minutes = (ms: number) => String(Math.round(ms / 6000) / 10);
 function formatAttempt(attempt: ShipAttempt): string {
 	const at = Number.isFinite(attempt.at) ? new Date(attempt.at).toISOString() : String(attempt.at);
 	const score = typeof attempt.score === "number" ? ` ${attempt.score}/${GREPTILE_MAX_SCORE}` : "";
-	const detail = attempt.detail ? ` - ${attempt.detail}` : "";
+	const detail = attempt.detail ? ` — ${attempt.detail}` : "";
 	return `- ${at} ${attempt.step} ${attempt.headSha.slice(0, 7)} ${attempt.outcome}${score}${detail}`;
 }
 
@@ -332,6 +333,21 @@ function sessionOriginRepos(record: ShipRecord | undefined): string[] {
  * no labelled plan repo — e.g. recorded before `workRepos` existed) mismatches every repo,
  * so bind/mark-merged refuse it even when GitHub verifies the PR.
  */
+/** Distinct diagnostic when the record carries origin proof but every entry is invalid (vs no proof at all). */
+function originInvalidReason(record: ShipRecord | undefined): string | undefined {
+	const workRepos = record?.workRepos;
+	if (
+		Array.isArray(workRepos) &&
+		workRepos.length > 0 &&
+		!workRepos.some((r) => typeof r === "string" && isValidRepo(r))
+	)
+		return "session origin repo is invalid or unproven in the state file";
+	const labelled = (record?.plan as { task?: { repo?: unknown } } | undefined)?.task?.repo;
+	if (typeof labelled === "string" && labelled && !isValidRepo(labelled))
+		return "session origin repo is invalid or unproven in the state file";
+	return undefined;
+}
+
 function originMismatch(record: ShipRecord | undefined, repo: string | undefined): boolean {
 	if (!repo) return true;
 	const origins = sessionOriginRepos(record);
@@ -2024,20 +2040,20 @@ function hasSymlinkComponent(resolved: string): boolean {
 	// symlink at the state dir or sessions dir itself is never exempt, however it
 	// resolves, so an attacker link in that chain cannot launder a path inward.
 	const isExempt = (prefix: string) => {
-		if (!exemptRoots.some((root) => root.startsWith(`${prefix}${sep}`))) return false;
-		// Only genuine OS links (e.g. /var -> /private/var): the link's target must also be a
-		// proper ancestor of the real state dir. A link into the sessions dir itself is not.
-		// When the state dir does not exist yet realpath of a root fails: fall back to the
-		// lexical ancestor check (downstream realpath containment still gates the result).
+		// Only proper ancestors of the state dir, proven by realpath on both sides.
+		// Any realpath failure (missing/unresolvable component) is NOT exempt: fail closed.
 		try {
 			const realPrefix = realpathSync(prefix);
-			return exemptRoots.some(
-				(root) => {
-					try { return realpathSync(root).startsWith(`${realPrefix}${sep}`); } catch { return root.startsWith(`${prefix}${sep}`); }
-				},
-			);
+			return exemptRoots.some((root) => {
+				try {
+					const realRoot = realpathSync(root);
+					return realRoot.startsWith(`${realPrefix}${sep}`) && realRoot !== realPrefix;
+				} catch {
+					return false;
+				}
+			});
 		} catch {
-			return true;
+			return false;
 		}
 	};
 	const parts = resolved.split(sep).filter((part) => part !== "");
@@ -2070,7 +2086,9 @@ function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean
 /** True when GitHub does not prove this is a non-fork PR in `repo`. */
 function forkUnproven(status: PrStatus | undefined, repo: string): boolean {
 	if (!status) return true;
+	if (status.isCrossRepository === true) return true;
 	// headRepo === repo proves non-fork even when gh omits isCrossRepository (old gh).
+	// An empty headRepo is unproven (empty !== repo).
 	if (status.headRepo !== undefined)
 		return status.headRepo.toLowerCase() !== repo.toLowerCase();
 	return status.isCrossRepository !== false;
@@ -2102,18 +2120,6 @@ function inSessionsDir(statePath: string): boolean {
 	} catch {
 		return false;
 	}
-}
-
-/** Strict `owner/repo` for --repo: exactly one slash, GitHub-valid owner and repo segments, no traversal. */
-function isValidRepo(value: string): boolean {
-	const parts = value.split("/");
-	if (parts.length !== 2) return false;
-	const [owner, name] = parts;
-	if (owner === undefined || name === undefined) return false;
-	if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(owner) || owner.length > 39) return false;
-	if (!/^[A-Za-z0-9._-]+$/.test(name) || name === "." || name === ".." || name.includes(".."))
-		return false;
-	return true;
 }
 
 function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
@@ -2150,7 +2156,9 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		return {
 			ok: false,
 			done: false,
-			reason: replace ? "replacement PR not verified on GitHub" : "PR not verified on GitHub",
+			reason:
+				originInvalidReason(record) ??
+				(replace ? "replacement PR not verified on GitHub" : "PR not verified on GitHub"),
 		};
 	// Store GitHub's exact head SHA (verified against the caller's possibly abbreviated
 	// head by `headVerified`): stored heads are full (`sameHead`), never a short prefix.
@@ -2169,9 +2177,20 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 			(samePriorPr && typeof priorPr.base === "string" && priorPr.base ? priorPr.base : pr.base),
 		author: status?.author,
 	};
+	// Base must be GitHub-proven (or the same prior PR's): never persist the '--base' default silently.
+	if (!status?.base && !samePriorPr)
+		return {
+			ok: false,
+			done: false,
+			reason: replace ? "replacement PR not verified on GitHub" : "PR not verified on GitHub",
+		};
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
-	const result = bindShip(ctx.statePath, boundPr, { replace, expectedPriorPr: priorPr ?? null });
+	const result = bindShip(ctx.statePath, boundPr, {
+		replace,
+		expectedPriorPr: priorPr ?? null,
+		confine: (p) => inSessionsDir(p),
+	});
 	switch (result.outcome) {
 		case "bound":
 			return {
@@ -2191,14 +2210,12 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 			};
 		case "refused":
 			return { ok: false, done: false, reason: result.reason ?? "session is bound to another PR" };
+		case "invalid":
+			return { ok: false, done: false, reason: "invalid PR reference" };
+		case "missing":
+			return { ok: false, done: false, reason: "state file missing or unreadable" };
 		default:
-			return {
-				ok: false,
-				done: false,
-				reason: record
-					? STATE_WRITE_ERROR
-					: "state file missing or unreadable",
-			};
+			return { ok: false, done: false, reason: STATE_WRITE_ERROR };
 	}
 }
 
@@ -2221,14 +2238,24 @@ function readRecordNoFollow(path: string): ShipRecord | undefined {
 	let fd: number | undefined;
 	try {
 		fd = openSync(path, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
-		const size = fstatSync(fd).size;
+		const st = fstatSync(fd);
+		if (!st.isFile()) return undefined;
+		const size = st.size;
 		const buf = Buffer.alloc(size);
 		let off = 0;
 		while (off < size) {
 			const n = readSync(fd, buf, off, size - off, off);
-			if (n <= 0) break;
+			if (n <= 0) return undefined;
 			off += n;
 		}
+		if (off !== size) return undefined;
+		// Growth/shrink/concurrent replace: inode identity and size must be unchanged,
+		// and no extra byte may be readable past the fstat size.
+		const after = fstatSync(fd);
+		if (!after.isFile() || after.size !== size || after.dev !== st.dev || after.ino !== st.ino)
+			return undefined;
+		const extra = Buffer.alloc(1);
+		if (readSync(fd, extra, 0, 1, size) > 0) return undefined;
 		const parsed: unknown = JSON.parse(buf.toString("utf8", 0, off));
 		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
 			? (parsed as ShipRecord)
@@ -2298,6 +2325,26 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 			skipped++;
 			continue;
 		}
+		// Parent-swap TOCTOU revalidation: dir still trusted and same inode as pre-read lstat.
+		if (!realSessionsDir(sessionsDir)) {
+			skipped++;
+			continue;
+		}
+		try {
+			const again = lstatSync(join(sessionsDir, name));
+			if (
+				again.isSymbolicLink() ||
+				!again.isFile() ||
+				again.dev !== st.dev ||
+				again.ino !== st.ino
+			) {
+				skipped++;
+				continue;
+			}
+		} catch {
+			skipped++;
+			continue;
+		}
 		const ship =
 			record.ship && typeof record.ship === "object" && !Array.isArray(record.ship)
 				? record.ship
@@ -2355,7 +2402,10 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		// (full SHA or an explicit sha-like prefix of it). A session-proven origin repo must also
 		// name the bound repo.
 		const github = ctx.deps.github(ctx.cwd);
-		const authUser = authenticatedGhUser(github);
+		// Bot-token merges: a recorded author matching GitHub's author is continuity proof;
+		// only legacy author-less refs need the extra `gh api user` call (avoids forcing it
+		// where the token identity has no user endpoint).
+		const authUser = pr.author === undefined ? authenticatedGhUser(github) : undefined;
 		const boundRepo = prRepo(pr);
 		const status = github.prStatus(pr.number, boundRepo);
 		const headMatches = headVerified(status, pr.head);
@@ -2371,8 +2421,8 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			originMismatch(readRecord(ctx.statePath), boundRepo) ||
 			forkUnproven(status, boundRepo) ||
 			!status.author ||
-			!authUser ||
-			status.author.toLowerCase() !== authUser.toLowerCase() ||
+			(pr.author === undefined &&
+				(authUser === undefined || status.author.toLowerCase() !== authUser.toLowerCase())) ||
 			(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase()) ||
 			urlRepo === undefined ||
 			urlRepo.toLowerCase() !== boundRepo.toLowerCase() ||
@@ -2380,7 +2430,13 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		)
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
 	}
-	const result = markShipMerged(ctx.statePath, { ...opts, ...(pr ? { expectedPr: pr } : {}) });
+	if (!inSessionsDir(ctx.statePath))
+		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
+	const result = markShipMerged(ctx.statePath, {
+		...opts,
+		...(pr ? { expectedPr: pr } : {}),
+		confine: (p) => inSessionsDir(p),
+	});
 	switch (result.outcome) {
 		case "merged":
 			return { ok: true, done: true, mergedAt: result.mergedAt };

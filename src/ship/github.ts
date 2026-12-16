@@ -442,15 +442,23 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 			return toPrRef(parseJson(view.stdout)) ?? { error: "could not parse created PR" };
 		},
 		prStatus(number, repo) {
-			const r = exec([
-				"gh",
-				"pr",
-				"view",
-				String(number),
-				...(repo ? ["--repo", repo] : []),
-				"--json",
+			const view = (fields: string) =>
+				exec([
+					"gh",
+					"pr",
+					"view",
+					String(number),
+					...(repo ? ["--repo", repo] : []),
+					"--json",
+					fields,
+				]);
+			let r = view(
 				"state,headRefOid,baseRefName,mergeable,statusCheckRollup,url,author,isCrossRepository,headRepository,mergedAt",
-			]);
+			);
+			// Older gh rejects unknown fields: retry with the legacy field set so existing
+			// merge-gate/review callers keep working (fork fields simply stay unproven).
+			if (r.exitCode !== 0)
+				r = view("state,headRefOid,baseRefName,mergeable,statusCheckRollup,url,author");
 			if (r.exitCode !== 0) return undefined;
 			const o = asObj(parseJson(r.stdout));
 			const state = str(o?.state);

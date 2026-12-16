@@ -1,38 +1,143 @@
 {
-  "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+  "briefHash": "f3349418fabb36e75070209ffd154594c4d0c789d7aea19d1aa70a60447cac4e",
   "verdict": {
-    "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+    "briefHash": "f3349418fabb36e75070209ffd154594c4d0c789d7aea19d1aa70a60447cac4e",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 526,
-    "headSha": "0f79e01d11f38997a2748ed19224dc1405181980",
+    "pr": 515,
+    "headSha": "614fe9517bb58afde08702f333a411675cc58199",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 0,
+      "openMajors": 5,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 0,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 0.5,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "614fe9517bb58afde08702f333a411675cc58199",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Security: stepBind and stepMarkMerged read the record via readRecord (readFileSync follows symlinks) before GitHub verification and bindShip/markShipMerged re-read/write via readRecord/writeFileAtomic",
+        "body": "Security: stepBind and stepMarkMerged read the record via readRecord (readFileSync follows symlinks) before GitHub verification and bindShip/markShipMerged re-read/write via readRecord/writeFileAtomic without O_NOFOLLOW, so a symlink swapped in after inSessionsDir checks is followed for the write path; only stepBound/stepFind use readRecordNoFollow.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "614fe9517bb58afde08702f333a411675cc58199",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Correctness: authenticatedGhUser tries authenticatedUser then currentUser with optional chaining in a loop, so a fake returning a spoofed/invalid authenticatedUser and a valid currentUser falls throug",
+        "body": "Correctness: authenticatedGhUser tries authenticatedUser then currentUser with optional chaining in a loop, so a fake returning a spoofed/invalid authenticatedUser and a valid currentUser falls through to the alias instead of failing closed, contradicting the stated fail-closed on any doubt contract.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "614fe9517bb58afde08702f333a411675cc58199",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Correctness/regression: stepMarkMerged only verifies on GitHub when a validated pr is present; when pr is null it calls markShipMerged with no expectedPr, which returns unbound only if no pr is record",
+        "body": "Correctness/regression: stepMarkMerged only verifies on GitHub when a validated pr is present; when pr is null it calls markShipMerged with no expectedPr, which returns unbound only if no pr is recorded under lock, but the no-lock readShip snapshot used for verification can race a concurrent bind (bindShip does not check phase) so the verification is not bound to the locked write when pr was initially absent.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "614fe9517bb58afde08702f333a411675cc58199",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Correctness: in stepBind the samePriorPr base preservation checks priorPr.repo case-insensitively but a legacy prior without repo (repo recovered from url in state.ts) is treated as not same, so re-bi",
+        "body": "Correctness: in stepBind the samePriorPr base preservation checks priorPr.repo case-insensitively but a legacy prior without repo (repo recovered from url in state.ts) is treated as not same, so re-binding a legacy PR without --base overwrites its stored base with the 'main' default if GitHub status.base is absent.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "614fe9517bb58afde08702f333a411675cc58199",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Correctness: trustedSessionsReal fallback when sessions dir is missing returns join(realpath(defaultStateDir()),'sessions') even when that path is a symlink file created after the fallback check; inSe",
+        "body": "Correctness: trustedSessionsReal fallback when sessions dir is missing returns join(realpath(defaultStateDir()),'sessions') even when that path is a symlink file created after the fallback check; inSessionsDir then compares realpath(dir) to that lexical fallback, but hasSymlinkComponent exempt logic falls back to lexical ancestor check when realpath(root) fails, potentially treating a symlinked ancestor as exempt in the not-yet-created state dir case.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "614fe9517bb58afde08702f333a411675cc58199",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/cli.ts"
+        },
+        "title": "hasSymlinkComponent's OS-link exemption is tautological for any symlink ancestor of the trusted state dir: isExempt() accepts a prefix when realpath(trustedRoot) starts with realpath(prefix), but real",
+        "body": "hasSymlinkComponent's OS-link exemption is tautological for any symlink ancestor of the trusted state dir: isExempt() accepts a prefix when realpath(trustedRoot) starts with realpath(prefix), but realpath(trustedRoot) resolves *through* that same prefix symlink, so an attacker-planted symlink at any proper ancestor of defaultStateDir (e.g. the state dir's parent) is exempted exactly like macOS /var. inSessionsDir/stepFind then realpath both the candidate and trustedSessionsReal() through the symlink, so both agree on the attacker target and the containment/confine-to-sessions checks pass for an attacker-controlled directory merely reached via that link. This defeats the stated F-1/F-3 confinement (symlinked ancestor cannot launder a path into the trusted sessions dir) for the one ancestor an attacker who obtained a write in the state-dir parent chain (shared/tmp XDG_STATE_HOME or HOME, a malicious setup script, or another local process) actually controls.\n\nChain: 1) Attacker with write access to a proper ancestor of defaultStateDir() (not the sessions dir itself) replaces/creates an ancestor component as a symlink to an attacker directory containing sessions/<id>.json with forged workRepos/ship.pr. 2) Victim/agent invokes bind/bound/mark-merged/find with --state/--sessions-dir under the lexically-trusted path. 3) hasSymlinkComponent() walks components, finds the planted symlink, but isExempt() returns true because realpath(lexicalRoot) (which traverses the planted link) starts with realpath(prefix)+sep. 4) trustedSessionsReal() and realpath(dir) both resolve through the link to the attacker's sessions dir, so realDir===trusted passes. 5) readRecord/readRecordNoFollow and the locked bindShip/markShipMerged writes operate on the forged session file outside the real trusted sessions directory, allowing forged origin repos/PR binding or merge stamps the confinement was meant to prevent.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of isExempt/trustedSessionsReal/inSessionsDir in cli.ts — the exemption predicate is satisfied by construction for any on-path symlink ancestor, contradicting the comment's genuine-OS-link-only claim; no deterministic finding this round, hence capped at minor\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 5 files"
+        "detail": "1 parts across 6 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.92"
+        "detail": "score 3 confidence 0.72"
       },
       {
         "stage": "claude",
@@ -42,7 +147,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -52,17 +157,17 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,33 +266,31 @@
         }
       ]
     },
-    "synthesisAt": 1797405301664,
-    "signature": "837e77c328c7f2b0fe2a07dccbfb6d4824fa80ac86899587567994a38bb1a373"
+    "synthesisAt": 1797436826145,
+    "signature": "4f316ee51349b577b6b36be87889b7d161221f1ef22d4a9eff983cdd47079bd6"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 0,
+    "openMajors": 5,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 0.5,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 2,
-    "openNits": 0,
-    "minorDeduction": 1,
+    "openMajors": 4,
+    "openMinors": 8,
+    "openNits": 3,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -205,7 +308,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -215,8 +318,31 @@
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
-    "incumbentOnly": []
+    "panelOnly": [
+      "src/ship/cli.ts|security|hasSymlinkComponent's OS-link exemption is tautological for any symlink ancestor of the trusted state dir: isExempt() ac",
+      "|correctness|Correctness/regression: stepMarkMerged only verifies on GitHub when a validated pr is present; when pr is null it calls ",
+      "|correctness|Correctness: authenticatedGhUser tries authenticatedUser then currentUser with optional chaining in a loop, so a fake re",
+      "|correctness|Correctness: in stepBind the samePriorPr base preservation checks priorPr.repo case-insensitively but a legacy prior wit",
+      "|correctness|Correctness: trustedSessionsReal fallback when sessions dir is missing returns join(realpath(defaultStateDir()),'session",
+      "|correctness|Security: stepBind and stepMarkMerged read the record via readRecord (readFileSync follows symlinks) before GitHub verif"
+    ],
+    "incumbentOnly": [
+      "src/ship/cli.test.ts|test-quality|Tests: seedSession in cli.test.ts writes directly under defaultStateDir()/sessions and rmSync recursive — if tests run p",
+      "src/ship/cli.ts|correctness|Em-dash to hyphen change in formatAttempt silently changes PR comment format consumed by parsers/regexes downstream (sti",
+      "src/ship/cli.ts|correctness|forkUnproven: when headRepo is present but empty string (gh fake/parse yields '' via str? in real github.ts empty is omi",
+      "src/ship/cli.ts|correctness|readRecordNoFollow reads based on fstat size at open but breaks on short read without failing closed for truncated/concu",
+      "src/ship/cli.ts|correctness|stepBind default case distinguishes missing vs write-error via stale `record` snapshot read before GitHub verification; ",
+      "src/ship/cli.ts|correctness|stepBind stores author from status but boundPr spreads ...pr first then overrides head/base/author — if status.base unde",
+      "src/ship/cli.ts|pattern-consistency|authenticatedGhUser accepts currentUser alias from any Github implementation, but createGithub sets both to same exec; a",
+      "src/ship/cli.ts|security|hasSymlinkComponent exemption is flawed: isExempt can return true for any symlink whose target realpaths somewhere under",
+      "src/ship/cli.ts|security|stepFind/stepBound/mark-merged TOCTOU: inSessionsDir does lstat+realpath checks, then readRecordNoFollow opens by path (",
+      "src/ship/cli.ts|simplification|isValidRepo duplicated in cli.ts and state.ts with identical logic but cli version takes string, state takes unknown; di",
+      "src/ship/github.ts|correctness|github.ts authenticatedUser trims stdout then str(); `gh api user --jq .login` on failure with exit 0 but empty/non-logi",
+      "src/ship/github.ts|runtime|github.ts prStatus now always requests author,isCrossRepository,headRepository,mergedAt fields; older gh versions reject",
+      "src/ship/state.ts|correctness|bindShip head-changed reset keeps rounds filtered by sameHead(newHead) but drops assessment entirely (by construction) w",
+      "src/ship/state.ts|correctness|markShipMerged in state.ts: when prior.phase==='merged' and recorded merge attempt exists but with incompatible head, fa",
+      "src/ship/state.ts|simplification|bindShip duplicate expectedPriorPr check: first block handles expectedPriorPr !== undefined (including null and value), "
+    ]
   },
   "perLens": [
     {
@@ -228,9 +354,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 5,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -242,9 +368,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 1,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -256,7 +382,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-526-0f79e01d11f3",
+    "runId": "ci-swcstudiospace/ultrathink-515-614fe9517bb5",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

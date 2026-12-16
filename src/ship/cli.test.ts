@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultStateDir, type SessionRecord } from "../claude/state.ts";
 import { createDecisions } from "../decisions/gate.ts";
@@ -3185,6 +3185,20 @@ describe("phase verify", () => {
 });
 
 describe("session↔PR binding commands", () => {
+	// Isolate the trusted state dir per test inside HOME so seedSession never
+	// touches (or rm -rf's) a real user's sessions directory.
+	let bindStateDir: string;
+	let prevStateDir: string | undefined;
+	beforeEach(() => {
+		prevStateDir = process.env.ULTRATHINK_STATE_DIR;
+		bindStateDir = mkdtempSync(join(homedir(), ".ultrathink-bind-test-"));
+		process.env.ULTRATHINK_STATE_DIR = bindStateDir;
+	});
+	afterEach(() => {
+		if (prevStateDir === undefined) delete process.env.ULTRATHINK_STATE_DIR;
+		else process.env.ULTRATHINK_STATE_DIR = prevStateDir;
+		rmSync(bindStateDir, { recursive: true, force: true });
+	});
 	const sessionsDir = () => join(defaultStateDir(), "sessions");
 	const bindPath = () => join(sessionsDir(), "s.json");
 	function seedSession(shipSection?: Record<string, unknown>): void {
@@ -3659,12 +3673,13 @@ describe("session↔PR binding commands", () => {
 			deps({ status: { state: "MERGED", headSha: "abc1234", author: "mallory" }, authUser: "mallory" }),
 		);
 		expect(transferred.output).toMatchObject({ ok: false });
+		// Recorded-author continuity suffices (bot-token merge): no `gh api user` needed.
 		const noAuth = await runShip(
 			["mark-merged", "--state", bindPath()],
 			deps({ status: { state: "MERGED", headSha: "abc1234" }, authUser: null }),
 		);
-		expect(noAuth.output).toMatchObject({ ok: false });
-		expect(readShip(bindPath())?.phase).not.toBe("merged");
+		expect(noAuth.output).toMatchObject({ ok: true, done: true });
+		expect(readShip(bindPath())?.phase).toBe("merged");
 		seedSession({
 			phase: "pr-open",
 			rounds: [],

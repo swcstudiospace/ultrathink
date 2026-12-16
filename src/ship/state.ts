@@ -224,7 +224,7 @@ function prRepo(pr: PrRef): string | undefined {
 	return match ? `${match[1]}/${match[2]}`.toLowerCase() : undefined;
 }
 
-type BindShipOutcome = "bound" | "updated" | "refused" | "mismatch" | "unavailable";
+type BindShipOutcome = "bound" | "updated" | "refused" | "mismatch" | "unavailable" | "invalid" | "missing";
 
 export interface BindShipResult {
 	outcome: BindShipOutcome;
@@ -250,15 +250,21 @@ export interface BindShipResult {
 export function bindShip(
 	statePath: string,
 	pr: PrRef,
-	opts: { replace?: boolean; expectedPriorPr?: PrRef | null } = {},
+	opts: {
+		replace?: boolean;
+		expectedPriorPr?: PrRef | null;
+		/** Revalidated under the lock before any read/write (parent-swap TOCTOU confinement). */
+		confine?: (statePath: string) => boolean;
+	} = {},
 	now: number = Date.now(),
 	lock: LockOptions = HOOK_LOCK,
 ): BindShipResult {
 	const result = withFileLock(
 		statePath,
 		(): BindShipResult => {
+			if (opts.confine && !opts.confine(statePath)) return { outcome: "unavailable" };
 			const record = readRecord(statePath);
-			if (!record) return { outcome: "unavailable" };
+			if (!record) return { outcome: "missing" };
 			const prior = priorShip(record);
 			// A corrupt stored `pr: null` (or any non-object) is no prior PR, not a dereference:
 			// normalize it to undefined so the expectedPriorPr/samePr checks below treat it
@@ -270,7 +276,7 @@ export function bindShip(
 			// Same PR means same number in the same repo. The repo is recovered from the recorded url for
 			// legacy records that omit it; when neither side establishes a repo the identity is unproven,
 			// so the bind falls through to the refusal/replace path instead of silently rebinding.
-			if (!isValidPrRef(pr)) return { outcome: "unavailable" };
+			if (!isValidPrRef(pr)) return { outcome: "invalid" };
 			const incomingRepo = prRepo(pr);
 			const priorRepo = priorPr ? prRepo(priorPr) : undefined;
 			// Locked re-verification of the caller's prior-PR snapshot on every path (same-PR,
@@ -330,16 +336,19 @@ export function bindShip(
 								// History entries for this same PR were recorded against the old head:
 								// drop them so find/history cannot attribute the old head's reviewed
 								// record to the session now bound to the unreviewed new head.
-								history: prior.history.filter(
-									(entry) =>
-										!(
-											entry?.pr &&
-											typeof entry.pr === "object" &&
-											entry.pr.number === pr.number &&
-											incomingRepo !== undefined &&
-											prRepo(entry.pr) === incomingRepo
-										),
-								),
+								history: prior.history.filter((entry) => {
+									if (!(entry?.pr && typeof entry.pr === "object" && entry.pr.number === pr.number))
+										return true;
+									// Same number with unproven repo (either side) is dropped, never kept.
+									const entryRepo = prRepo(entry.pr);
+									return !(
+										entryRepo !== undefined &&
+										incomingRepo !== undefined &&
+										entryRepo === incomingRepo
+									) && entryRepo !== undefined && incomingRepo !== undefined
+										? true
+										: false;
+								}),
 							}
 						: {}),
 					updatedAt: now,
@@ -347,21 +356,6 @@ export function bindShip(
 				return writeRecord(statePath, { ...record, ship })
 					? { outcome: "updated", ship }
 					: { outcome: "unavailable" };
-			}
-			// Locked re-verification for --replace (F-1): the caller verified a snapshot of the
-			// in-flight PR on GitHub before this write; only displace/archive it when the PR
-			// still bound under lock is exactly that verified one. A changed/disappeared
-			// prior PR mismatches instead of being silently archived unverified.
-			if (opts.expectedPriorPr) {
-				const expected = opts.expectedPriorPr;
-				const matches =
-					priorPr !== undefined &&
-					priorPr.number === expected.number &&
-					priorRepo !== undefined &&
-					prRepo(expected) !== undefined &&
-					priorRepo === prRepo(expected) &&
-					sameHead(priorPr.head, expected.head);
-				if (!matches) return { outcome: "mismatch" };
 			}
 			if (priorPr && !isFinished(prior) && !opts.replace) {
 				return {
@@ -419,13 +413,20 @@ export interface MarkShipMergedResult {
  */
 export function markShipMerged(
 	statePath: string,
-	opts: { mergedAt?: number; mergeSha?: string; expectedPr?: PrRef } = {},
+	opts: {
+		mergedAt?: number;
+		mergeSha?: string;
+		expectedPr?: PrRef;
+		/** Revalidated under the lock before any read/write (parent-swap TOCTOU confinement). */
+		confine?: (statePath: string) => boolean;
+	} = {},
 	now: number = Date.now(),
 	lock: LockOptions = HOOK_LOCK,
 ): MarkShipMergedResult {
 	const result = withFileLock(
 		statePath,
 		(): MarkShipMergedResult => {
+			if (opts.confine && !opts.confine(statePath)) return { outcome: "unavailable" };
 			const record = readRecord(statePath);
 			if (!record) return { outcome: "unavailable" };
 			const prior = priorShip(record);
@@ -458,12 +459,15 @@ export function markShipMerged(
 				// trusting the phase. A recorded merge matches on exact equality or the
 				// legacy short/full prefix form (GitHub re-verifies in the CLI path).
 				if (recorded && headsCompatible(recorded.headSha, pr.head)) {
-					return {
-						outcome: "already-merged",
-						...(typeof prior.mergedAt === "number" && Number.isFinite(prior.mergedAt)
-							? { mergedAt: prior.mergedAt }
-							: {}),
-					};
+					if (typeof prior.mergedAt === "number" && Number.isFinite(prior.mergedAt))
+						return { outcome: "already-merged", mergedAt: prior.mergedAt };
+					// Partial write: repair mergedAt instead of leaving it undefined forever.
+					const repaired =
+						typeof recorded.at === "number" && Number.isFinite(recorded.at) ? recorded.at : now;
+					const repairedShip: ShipState = { ...prior, phase: "merged", mergedAt: repaired, updatedAt: now } as ShipState;
+					return writeRecord(statePath, { ...record, ship: repairedShip })
+						? { outcome: "already-merged", mergedAt: repaired }
+						: { outcome: "unavailable" };
 				}
 				// Recorded merge was for a different head: fall through and record this head.
 			}
@@ -477,10 +481,15 @@ export function markShipMerged(
 					? { detail: `merge ${opts.mergeSha}`.replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL) }
 					: {}),
 			};
-			const attempts = [
-				...(Array.isArray(prior.attempts) ? prior.attempts : []),
-				mergeAttempt,
-			].slice(-MAX_ATTEMPTS);
+			const priorAttempts = Array.isArray(prior.attempts) ? prior.attempts : [];
+			// A stale passed merge for a different head must not survive alongside this one.
+			const keptAttempts =
+				prior.phase === "merged"
+					? priorAttempts.filter(
+							(a) => !(a?.step === "merge" && a?.outcome === "passed" && !headsCompatible(a.headSha, pr.head)),
+						)
+					: priorAttempts;
+			const attempts = [...keptAttempts, mergeAttempt].slice(-MAX_ATTEMPTS);
 			const ship: ShipState = {
 				phase: "not-done",
 				rounds: [],
