@@ -188,7 +188,11 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 	// reservation gate in the pipeline blocks anything past 48 regardless.
 	while (total() > BRANCH_BUDGET) {
 		const node = [...nodes]
-			.filter((item) => !Object.isFrozen(item) && (item.allocatedBranches ?? defaultBranchesForKind(item.kind)) > 1)
+			.filter(
+				(item) =>
+					!Object.isFrozen(item) &&
+					(item.allocatedBranches ?? defaultBranchesForKind(item.kind)) > 1,
+			)
 			.sort(
 				(a, b) =>
 					(b.allocatedBranches ?? defaultBranchesForKind(b.kind)) -
