@@ -1561,9 +1561,19 @@ function gitStatusPorcelain(repoRoot: string): string {
 				}
 				if (!copied) writeFileSync(dest, "");
 				const cfgPath = join(fakeCommon, "config");
+				// F-31: quote/escape as a git config string: a TMPDIR with
+				// whitespace, '#', ';' or newline would otherwise truncate or
+				// inject directives into the sanitized config.
+				const quotedDest = `"${dest
+					.replace(/\\/g, "\\\\")
+					.replace(/"/g, '\\"')
+					.replace(/\n/g, "\\n")
+					.replace(/\r/g, "\\r")
+					.replace(/\t/g, "\\t")
+					.replace(/\x08/g, "\\b")}"`;
 				writeFileSync(
 					cfgPath,
-					`${readFileSync(cfgPath, "utf8").trimEnd()}\n[core]\n\texcludesfile = ${dest}\n`,
+					`${readFileSync(cfgPath, "utf8").trimEnd()}\n[core]\n\texcludesfile = ${quotedDest}\n`,
 				);
 			}
 		} catch {
@@ -3159,6 +3169,12 @@ export async function applyGeneration(
 		headSha: normalizedHead,
 	};
 	const oversizeFraction = opts.oversizeFraction ?? DEFAULT_OVERSIZE_FRACTION;
+	// F-32: NaN/negative/>1 fractions would make the scaled comparison below
+	// always false, silently disabling full-build escalation.
+	if (!Number.isFinite(oversizeFraction) || oversizeFraction < 0 || oversizeFraction > 1)
+		throw new GenerationError(
+			`kb generation apply oversizeFraction must be a finite number in [0, 1], got ${oversizeFraction}`,
+		);
 	const lock = acquireLock(dir, pid, now);
 	try {
 		const pointer = readGenerationPointer(dir);

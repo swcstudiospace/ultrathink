@@ -699,7 +699,13 @@ export function readContainedRepoFile(
 		// rejected by containedRepoPathFromReal.
 		// F-22: do not filter empty/dot segments: isWalkIndexablePath rejects them, so the contained reader must agree on canonicalisation.
 		const requestedSegs = repoRelSegs(relPath);
-		if (isExcludedPath(requestedSegs) || isExcludedPath(canonicalSegs)) return null;
+		// F-28: '.'/'..' in the requested path are already judged physically by
+		// containedRepoPathFromReal above (e.g. aliasdir/../../file staying
+		// in-tree through a deep symlink target), so they must not reject here;
+		// exclusion checks run on the remaining requested segments (empty
+		// segments still reject) and on the canonical target.
+		const requestedCheckSegs = requestedSegs.filter((s) => s !== "." && s !== "..");
+		if (isExcludedPath(requestedCheckSegs) || isExcludedPath(canonicalSegs)) return null;
 		// Capture the validated target's identity before open: an intermediate
 		// component swapped between validation and open yields a different
 		// inode, which the fstat comparison below rejects (both post-open
@@ -1024,18 +1030,23 @@ export function walkRepoSource(
 		ancestors: readonly string[] = [],
 	): void => {
 		let realDir = dir;
+		let realpathFailed = false;
 		try {
 			realDir = repoRealpathSync(dir);
 		} catch (error) {
 			if (isRoot) throw error;
-			return;
+			// F-30: fall back to logical paths (as per-entry failures do) instead
+			// of dropping the subtree: the canonical dir may be walkable directly.
+			realpathFailed = true;
 		}
 		// F-19: never report canonical segments for a dir that resolved
 		// outside the root (relative() would yield leading `..` segments).
-		if (!isContainedPath(rootReal, realDir)) return;
-		const realRelSegs = relative(rootReal, realDir)
-			.split(sep)
-			.filter((s) => s !== "");
+		if (!realpathFailed && !isContainedPath(rootReal, realDir)) return;
+		const realRelSegs = realpathFailed
+			? [...logicalRel]
+			: relative(rootReal, realDir)
+					.split(sep)
+					.filter((s) => s !== "");
 		const isExactCanonical =
 			isRoot ||
 			(logicalRel.length === realRelSegs.length &&
@@ -1044,13 +1055,16 @@ export function walkRepoSource(
 		// Key by dev+ino, not realpath string: case-insensitive filesystems
 		// (APFS) can realpath the same inode with different casing, missing
 		// the map and double-walking/deduping by case-variant strings.
-		let dirKey = realDir;
-		try {
-			const st = statSync(realDir);
-			dirKey = st.ino !== 0 ? `${st.dev}:${st.ino}` : realDir;
-		} catch {
-			// Fall back to the path string.
-		}
+		// F-30: in fallback mode key by the logical dir only, so the canonical
+		// visit (under its dev:ino key) is not suppressed by this alias walk.
+		let dirKey = realpathFailed ? `fallback:${dir}` : realDir;
+		if (!realpathFailed)
+			try {
+				const st = statSync(realDir);
+				dirKey = st.ino !== 0 ? `${st.dev}:${st.ino}` : realDir;
+			} catch {
+				// Fall back to the path string.
+			}
 		// Suppress a cycle back to an ancestor real dir, and any re-walk of
 		// a real dir already visited under another logical alias: entries
 		// are reported under canonical paths, so re-walking only duplicates
@@ -1062,7 +1076,14 @@ export function walkRepoSource(
 		// the later canonical visit is the only one that can report it.
 		if (!(logicalRel[0] === "kb" && logicalRel.length > 0)) visitedDirs.add(dirKey);
 		const childAncestors = [...ancestors, dirKey];
-		const entries = readdirSync(dir, { withFileTypes: true })
+		let entries: import("node:fs").Dirent[];
+		try {
+			entries = readdirSync(dir, { withFileTypes: true });
+		} catch (error) {
+			if (realpathFailed) return;
+			throw error;
+		}
+		entries = entries
 			.slice()
 			.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 		for (const entry of entries) {

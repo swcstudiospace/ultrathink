@@ -498,7 +498,10 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 		// a per-call nonce makes it uncacheable so harvested secrets are
 		// never reused for different oversize content.
 		if (st.size > 16 * 1024 * 1024)
-			return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`, blocked: true };
+			// F-29: nonce unconditionally in the oversize identity itself, so no
+			// cache keyed on it (configCredCache/blockedHarvestCache/memo) can
+			// reuse a same-size/same-tick rewrite's stale harvested secrets.
+			return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${identityNonce()}`, blocked: true };
 		const chunks: Buffer[] = [];
 		const hash = createHash("sha256");
 		let hashing = false;
@@ -521,7 +524,7 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 			// (identity bound to content, not size/mtime/ino); past a
 			// hard cap, block the load this call rather than hash unbounded.
 			if (total > 16 * 1024 * 1024)
-				return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`, blocked: true };
+				return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${identityNonce()}`, blocked: true };
 			if (hashing) hash.update(buf.subarray(0, n));
 			else if (total > 1024 * 1024) {
 				hashing = true;
@@ -1164,7 +1167,11 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				}
 				if (tuple !== "") {
 					const hit = configIdentityMemo.get(p);
-					if (hit?.tuple === tuple) return { id: hit.id, blocked: false };
+					// F-29: a memoised oversize identity must also nonce (defence in depth; oversize is normally never memoised).
+					if (hit?.tuple === tuple)
+						return hit.id.includes(":large:")
+							? { id: `${hit.id}:${identityNonce()}`, blocked: true }
+							: { id: hit.id, blocked: false };
 				}
 				const ident = configSourceIdentity(p);
 				if (ident.blocked || /:(large|unstable|not-regular|blocked-eagain|blocked-read)(:|JSON)/.test(ident.id) || ident.id.includes(":blocked-"))
@@ -1222,7 +1229,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 						// F-28: never cache non-regular harvests: the same FIFO/device
 						// inode can produce different content on the next read, so a
 						// cached harvest could replay a rotated credential.
-						identities[i]?.id.includes(":not-regular:")
+						identities[i]?.id.includes(":not-regular:") || identities[i]?.id.includes(":large:")
 							? undefined
 							: [cwdKey, envDigest, identities[i]?.id].join("\0"),
 					);
