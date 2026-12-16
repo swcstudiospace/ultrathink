@@ -387,7 +387,9 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// come from distinct parts in traversal order (each part used
 			// at most once), matching the split-across-strings semantics.
 			if (s.length < 2) return false;
-			if (scanTooLarge(parts)) return true;
+			// F-49: oversized artefacts skip the expensive tiling (exact and
+			// decoded checks still run) -- never withheld wholesale.
+			if (scanTooLarge(parts)) return false;
 			const dp = new Array<number>(s.length + 1).fill(Number.POSITIVE_INFINITY);
 			dp[0] = 0;
 			let partIdx = 0;
@@ -396,7 +398,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				if (partIdx % 16 === 0) {
 					if (Date.now() > redactDeadline) {
 						scanBudgetExceeded = true;
-						return true;
+						return false; // F-49: skip remaining tilings, keep the artefact.
 					}
 					await yieldToLoop();
 				}
@@ -523,13 +525,14 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// F-46: scanTooLarge fail-closed BEFORE any length gate, and no
 			// upper length bound: a long credential (PEM/long token) rotated
 			// contiguously or in labelled fragments must still be detected.
-			if (scanTooLarge(parts)) return true;
+			// F-49: oversized artefacts skip rotation tilings (exact checks still run).
+			if (scanTooLarge(parts)) return false;
 			if (s.length < 2) return false;
 			const joinedParts = parts.join("");
 			for (let k = 1; k < s.length; k += 1) {
 				if (k % 16 === 0 && Date.now() > redactDeadline) {
 					scanBudgetExceeded = true;
-					return true; // F-47: fail closed, never publish unchecked.
+					return false; // F-49: skip remaining rotation tilings.
 				}
 				if (k % 16 === 0) await yieldToLoop(); // F-50: heartbeat-friendly yield.
 				const rot = s.slice(k) + s.slice(0, k);
@@ -1410,6 +1413,14 @@ export async function createCiSuitesSession(
 								timedOut = true;
 								// F-51: durable quarantine synchronously at abort time -- a crash/exit during the 30s grace must not lose it.
 								quarantineCwdForUnrestored(cwd);
+								// F-51: register the still-live loop NOW, not only after
+								// the grace expires -- a fresh session/round entering
+								// during the grace must await it instead of racing it.
+								abandonedTrexLoopsByCwd.set(cwd, loopPromise);
+								loopPromise.then(
+									() => { if (abandonedTrexLoopsByCwd.get(cwd) === loopPromise) abandonedTrexLoopsByCwd.delete(cwd); },
+									() => { if (abandonedTrexLoopsByCwd.get(cwd) === loopPromise) abandonedTrexLoopsByCwd.delete(cwd); },
+								);
 								trexLoopQuarantined = true;
 								controller.abort();
 								resolve(undefined);

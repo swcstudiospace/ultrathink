@@ -312,7 +312,15 @@ export function isCredentialEnvName(name: string): boolean {
 	if (!n) return true;
 	return /(^|[_-])(token|tokens|secret|secrets|password|passwd|credentials?|oauth|auth[_-]?token|access[_-]?key|private[_-]?key|api[_-]?key|session[_-]?key|client[_-]?secret)([_-]|$)/i.test(n)
 		|| /(token|secret|passwd|password|credential|oauth)/i.test(n)
-		|| /(_key|_KEY)$/.test(n) && !/^(MONKEY|TURKEY|KEYSTONE)$/i.test(n);
+		|| /_key$/i.test(n) && !/^(MONKEY|TURKEY|KEYSTONE)$/i.test(n)
+		// F-50: URL-shaped/connection credential names and auth headers
+		// carry secrets without any token/secret/password substring.
+		|| /^(AUTHORIZATION|AUTHORISATION|DSN|DATABASE_URL|DATABASE_URI|DB_URL|DB_URI|CONNECTION_STRING|CONNECTION_URL|CONNECTION_URI|REDIS_URL|REDIS_URI|MONGO_URL|MONGO_URI|MONGODB_URL|MONGODB_URI|MYSQL_URL|POSTGRES_URL|POSTGRESQL_URL|AMQP_URL|JDBC_URL)$/i.test(n)
+		|| /(database|datasource|db|redis|postgres(?:ql)?|mysql|mongo(?:db)?|amqp|ldap|jdbc)[_-]?(url|uri|dsn)$/i.test(n)
+		|| /(^|[_-])connection[_-]?string([_-]|$)/i.test(n)
+		|| /(^|[_-])(authorization|authorisation|bearer|cookie|passphrase|pwd|pass)([_-]|$)/i.test(n)
+		|| /basic[_-]?auth/i.test(n)
+		|| n === "AUTH";
 }
 /** F-45: a required artifact must never be a CI-workflow, VCS, credential, or harness path -- writable binds there would persist PR writes into the collected patch. */
 export function isForbiddenRequiredArtifact(path: string): boolean {

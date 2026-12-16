@@ -515,7 +515,13 @@ function trexQuarantineDirSafe(create: boolean): string | null {
 			if (!create) return null;
 			rmSync(dir, { force: true });
 			mkdirSync(dir, { mode: 0o700 });
-		} else if ((euid !== undefined && st.uid !== euid) || (st.mode & 0o777) !== 0o700) return null;
+		} else if ((euid !== undefined && st.uid !== euid) || (st.mode & 0o777) !== 0o700) {
+			// F-48: repair a same-uid-owned dir's mode on write instead of
+			// abandoning every anchor (a helper pre-created/chmodded it).
+			if (euid !== undefined && st.uid !== euid) return null;
+			if (!create) return null;
+			try { chmodSync(dir, 0o700); } catch { return null; }
+		}
 		return dir;
 	} catch {
 		if (!create) return null;
@@ -548,6 +554,13 @@ function trexQuarantineSecret(create: boolean): Buffer | null {
 	const existing = readExisting();
 	if (existing) return existing;
 	if (!create) return null;
+	// F-48: repair a same-uid-owned secret file's mode instead of giving up.
+	try {
+		const st0 = lstatSync(path);
+		if (st0.isFile() && !st0.isSymbolicLink()) chmodSync(path, 0o600);
+		const repaired = readExisting();
+		if (repaired) return repaired;
+	} catch { /* fall through to O_EXCL create */ }
 	try {
 		const buf = randomBytes(32);
 		const fd = openSync(
@@ -575,8 +588,8 @@ function trexQuarantineMac(secret: Buffer, cwdHash: string, at: string): string 
 }
 export function writeTrexQuarantineMarker(cwd: string): void {
 	try {
+		// F-48: no secret (unsafe state dir) must still write bare anchors.
 		const secret = trexQuarantineSecret(true);
-		if (!secret) return;
 		const abs = trexQuarantineMarkerPath(cwd);
 		try {
 			if (!lstatSync(abs).isFile()) rmSync(abs, { force: true });
@@ -586,9 +599,18 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 		const at = new Date().toISOString();
 		const cwdHash = trexQuarantineCwdHash(cwd);
 		const content = Buffer.from(
-			`${JSON.stringify({ v: 1, cwdHash, reason: TREX_QUARANTINE_REASON, at, mac: trexQuarantineMac(secret, cwdHash, at) })}\n`,
+			`${JSON.stringify({ v: 1, cwdHash, reason: TREX_QUARANTINE_REASON, at, mac: secret ? trexQuarantineMac(secret, cwdHash, at) : "" })}\n`,
 		);
-		writeFileNoFollow(abs, content);
+		// F-48: primary failure (e.g. planted dir at marker path) must not
+		// abort the remaining independent anchors below.
+		try { writeFileNoFollow(abs, content); } catch { /* anchors below still run */ }
+		try {
+			// F-48: per-cwd secret anchor -- its fresh presence alone proves
+			// a quarantine was issued for this cwd (MarkerExists fail-closed).
+			const csp = join(trexQuarantineBaseDir(), `.host-secret-${cwdHash}`);
+			mkdirSync(dirname(csp), { recursive: true, mode: 0o700 });
+			writeFileNoFollow(csp, Buffer.from(`${(secret ?? randomBytes(32)).toString("hex")}\n`));
+		} catch { /* best-effort per-cwd secret anchor */ }
 		try {
 			const mirrorDir = dirname(trexQuarantineMirrorPath(cwd));
 			mkdirSync(mirrorDir, { mode: 0o700 });
@@ -740,6 +762,8 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 	// anchor must not permanently suppress TREX for the cwd.
 	if (freshFile(trexQuarantineMirrorPath(cwd))) return true;
 	if (freshFile(trexQuarantineGitPointerPath(cwd))) return true;
+	// F-48: per-cwd secret survives marker deletion -> fail closed.
+	if (freshFile(join(trexQuarantineBaseDir(), `.host-secret-${trexQuarantineCwdHash(cwd)}`))) return true;
 	try {
 		const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
 		for (const line of readFileSync(journal, "utf8").split("\n")) {
@@ -795,27 +819,36 @@ function isOwnDescendant(pid: number): boolean {
 }
 function killFixerSpawnedProcesses(before: Set<number>): void {
 	if (before.size === 0) return;
-	for (const pid of snapshotLivePids()) {
-		// F-49: a double-forked/setsided helper reparents to init and leaves the ppid chain -- kill by before-window membership + same uid (not ppid ancestry alone), so it cannot re-apply edits after restore.
-		if (before.has(pid) || pid === process.pid) continue;
-		void isOwnDescendant;
-		try {
-			const status = readFileSync(`/proc/${pid}/status`, "utf8");
-			const m = /^Uid:\s+(\d+)/m.exec(status);
-			const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
-			if (euid !== undefined && m && Number(m[1]) !== euid) continue;
-		} catch {
-			continue;
-		}
-		try {
-			process.kill(-pid, "SIGKILL");
-		} catch {
+	const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+	// F-47: repeat sweeps -- a helper forking during the kill loop creates
+	// a pid absent from the first enumeration; later passes catch it.
+	// Kill criterion: spawned inside the fixer window (not in the ORIGINAL
+	// before-set) or our own descendant, same uid -- reparented/setsid
+	// helpers (ppid chain broken) are therefore still killed.
+	for (let pass = 0; pass < 4; pass += 1) {
+		let victims = 0;
+		for (const pid of snapshotLivePids()) {
+			if (pid === process.pid) continue;
+			if (before.has(pid) && !isOwnDescendant(pid)) continue;
 			try {
-				process.kill(pid, "SIGKILL");
+				const status = readFileSync(`/proc/${pid}/status`, "utf8");
+				const m = /^Uid:\s+(\d+)/m.exec(status);
+				if (euid !== undefined && m && Number(m[1]) !== euid) continue;
 			} catch {
-				/* already gone */
+				continue;
+			}
+			victims += 1;
+			try {
+				process.kill(-pid, "SIGKILL");
+			} catch {
+				try {
+					process.kill(pid, "SIGKILL");
+				} catch {
+					/* already gone */
+				}
 			}
 		}
+		if (victims === 0) break;
 	}
 }
 function pinSpoolDir(dir: string): void {
@@ -2260,6 +2293,9 @@ async function snapshotTree(
 	// no hashing) so restore can delete beyond-frontier creations while
 	// sparing pre-existing paths it merely never fingerprinted.
 	let enumerationTruncated = false;
+	// F-45: abort during the fingerprint walk skips the fill-in below, so
+	// seenPaths stays frontier-only -- that IS an incomplete enumeration.
+	if (truncated && opts.signal?.aborted) enumerationTruncated = true;
 	if (truncated && !opts.signal?.aborted) {
 		try {
 			// F-47: the fill-in gets a FRESH deadline (caller abort still
@@ -2281,9 +2317,10 @@ async function snapshotTree(
 			for (const d of enumerated.unreadableDirs) {
 				if (!unreadableDirs.includes(d)) unreadableDirs.push(d);
 				truncated = true;
+				enumerationTruncated = true;
 			}
 		} catch {
-			/* best-effort */
+			enumerationTruncated = true;
 		}
 	}
 	return {
@@ -2305,7 +2342,7 @@ function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
 	// Review F-46: truncation is tracked only by snapshot.truncated --
 	// no sentinel fingerprint key, which would collide with a real
 	// root-level path literally named "<truncated>".
-	const truncated = before.truncated || after.truncated;
+	const truncated = before.truncated || after.truncated || before.enumerationTruncated === true || after.enumerationTruncated === true;
 	const keys = new Set<string>([
 		...before.fingerprints.keys(),
 		...after.fingerprints.keys(),
@@ -2342,6 +2379,14 @@ function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
 		// must be spared, not deleted via restorePaths' seenPaths branch).
 		// Only a presence difference (seen/fingerprinted on exactly one side)
 		// or differing fingerprints prove a change.
+		// F-45: seen-but-unfingerprinted in BOTH snapshots is unverifiable
+		// (beyond-frontier edit invisible) even if neither snapshot flags
+		// truncation -- fail closed as changed. Link-ancestor children
+		// already continued above.
+		if (b === undefined && a === undefined && !unreadable && (before.seenPaths?.has(path) ?? false) && (after.seenPaths?.has(path) ?? false)) {
+			changed.push(path);
+			continue;
+		}
 		if (truncated && !unreadable) {
 			const beforeSeen = b !== undefined || (before.seenPaths?.has(path) ?? false);
 			const afterSeen = a !== undefined || (after.seenPaths?.has(path) ?? false);
@@ -2382,12 +2427,23 @@ function isAllowedRunWrite(
 		const underArtifact = requiredArtifacts.some((a) =>
 			path.startsWith(`${a.replace(/\/$/, "")}/`),
 		);
-		if (!underArtifact) return true;
+		if (!underArtifact) {
+			const exactArtifact = requiredArtifacts.some((a) => path === a.replace(/\/$/, ""));
+			if (!exactArtifact) return true; // ancestor dir of an artifact
+			// F-51: exact-artifact exemption only for a NEW artifact (or a
+			// baseline dir) -- overwriting an existing file/link artifact
+			// is a tamper write, never an allowed kept write.
+			const fpExact = before?.fingerprints.get(path);
+			if (before === undefined || fpExact === undefined || fpExact.startsWith("d:")) return true;
+		}
 	}
 	if (isTestHarnessFile(path) && !artifactAllowed) return false;
 	return requiredArtifacts.some((artifact) => {
 		const base = artifact.replace(/\/$/, "");
-		if (path === base) return true;
+		if (path === base) {
+			const fp = before?.fingerprints.get(base);
+			return before === undefined || fp === undefined || fp.startsWith("d:");
+		}
 		if (base.startsWith(`${path}/`)) return true;
 		if (path.startsWith(`${base}/`)) {
 			// F-34: a newly created directory artifact (absent in baseline)
@@ -2887,7 +2943,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		changed: readonly string[],
 		truncated: boolean,
 	): string[] => {
-		if (!truncated) return [...changed];
+		if (!truncated && !before.enumerationTruncated) return [...changed];
 		const restored = new Set(before.fingerprints.keys());
 		for (const path of changed) restored.add(path);
 		// F-45: merely-enumerated beyond-frontier paths are audited too -- restorePaths spares+reports them unrestored (no captured bytes), so finish() quarantines instead of re-baselining an unverifiable edit.
@@ -2927,7 +2983,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		state = to;
 	};
 
+	// F-47: captured once before the FIRST fixer session, reused on every
+	// re-audit/round/stability sweep and in finish() -- never refreshed
+	// (a fresh set would exempt helpers spawned in an earlier window).
+	let firstFixerPidsBefore: Set<number> | undefined;
 	const finish = (outcome: TrexLoopOutcome, unresolved: readonly TrexError[]): TrexLoopArtefact => {
+		if (firstFixerPidsBefore) {
+			try { killFixerSpawnedProcesses(firstFixerPidsBefore); } catch { /* best-effort */ }
+		}
 		const runHasUnrestored =
 			unrestoredRestoreRoots.delete(input.cwd) ||
 			(() => {
@@ -3391,7 +3454,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// F-49: process-group enforcement for the in-process fixer seam --
 		// helpers spawned during the session are killed on settle, before
 		// any audit/restore, so a detached helper cannot re-apply edits.
-		const fixerPidsBefore = snapshotLivePids();
+		const fixerPidsBefore = (firstFixerPidsBefore ??= snapshotLivePids());
 		try {
 			fixerResult = await input.fixer(fixerInput, { signal: input.signal });
 			killFixerSpawnedProcesses(fixerPidsBefore);
