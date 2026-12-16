@@ -98,6 +98,7 @@ import {
 	killSurvivingTrexFixerProcesses,
 	trexQuarantineMarkerIsValid,
 	writeTrexQuarantineMarker,
+	trexTreeDigest,
 	type TrexLoopArtefact,
 } from "./trex/loop/loop.ts";
 import type { SandboxHost } from "./trex/host.ts";
@@ -1524,6 +1525,11 @@ export async function createCiSuitesSession(
 					}
 				}
 				if (loopArtefact) {
+					// F-46: baseline tree digest before the redact await -- any
+					// file a surviving helper writes during the redact/write
+					// gap (even if then killed) changes the digest and blocks.
+					let treeDigestBeforeRedact: string | undefined;
+					try { treeDigestBeforeRedact = await trexTreeDigest(cwd); } catch { treeDigestBeforeRedact = undefined; }
 					const redactedArtefact = await redactArtefact(loopArtefact, secrets);
 					// F-51: post-redact stability audit -- during the redact
 					// await a surviving fixer helper could re-apply a restored
@@ -1533,7 +1539,12 @@ export async function createCiSuitesSession(
 					// quarantine marker block this round and quarantine the cwd.
 					let postRedactSurvivors = false;
 					try { postRedactSurvivors = killSurvivingTrexFixerProcesses(); } catch { postRedactSurvivors = true; }
-					if (postRedactSurvivors || trexQuarantineMarkerExists(cwd)) {
+					let treeChangedDuringRedact = false;
+					if (treeDigestBeforeRedact !== undefined) {
+						try { treeChangedDuringRedact = (await trexTreeDigest(cwd)) !== treeDigestBeforeRedact; }
+						catch { treeChangedDuringRedact = true; }
+					}
+					if (postRedactSurvivors || treeChangedDuringRedact || trexQuarantineMarkerExists(cwd)) {
 						writeTrexQuarantineMarker(cwd);
 						trexLoopQuarantined = true;
 						blockedThisRound = true;
@@ -1586,7 +1597,7 @@ export async function createCiSuitesSession(
 		// F-46: a loop abandoned this round is STILL LIVE in the shared cwd --
 		// return a quarantined verdict now, before patch collection/push can
 		// race the zombie loop (later rounds await its settlement at entry).
-		if (abandonedLoopPromise || blockedThisRound) {
+		if (abandonedLoopPromise || blockedThisRound || trexLoopQuarantined) {
 			const quarantinedInfo: CiSuitesVerdictInfo = {
 				panel: {
 					status: "skipped",

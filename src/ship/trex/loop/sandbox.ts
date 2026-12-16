@@ -101,14 +101,28 @@ export function isCredentialEnvValue(value: string, name?: string): boolean {
 	if (name !== undefined && /(login|username|passwd|password|credential|secret|token|b64|base64)/i.test(name) && value.length > 0) return true;
 	const trimmed = value.trim();
 	// F-48: a bare long base64/base64url/hex blob under an innocuous name is a credential payload, not config.
+	// F-50: short bare passwords/base64 credentials under innocuous names
+	// (e.g. APP_X) are credentials too -- >=8 chars, no whitespace, mixing
+	// letters with digits/symbols, and not path/version-like values.
+	const shortCredential =
+		trimmed.length >= 8 &&
+		trimmed.length < 24 &&
+		!/\s/.test(trimmed) &&
+		!trimmed.startsWith("/") &&
+		!/^[A-Za-z0-9_.-]+$/.test(trimmed.replace(/[0-9]/g, "")) === false &&
+		/[A-Za-z]/.test(trimmed) &&
+		/(\d|[^A-Za-z0-9\s])/.test(trimmed) &&
+		/^[^\s]+$/.test(trimmed) &&
+		!/(?:^|\/)[A-Za-z0-9_.-]+\.[A-Za-z0-9]+$/.test(trimmed);
 	const blob =
-		trimmed.length >= 24 &&
-		!/\\s/.test(trimmed) &&
+		trimmed.length >= 12 &&
+		!/\s/.test(trimmed) &&
 		/^[A-Za-z0-9+/=_-]+$/.test(trimmed) &&
 		/[A-Za-z]/.test(trimmed) &&
 		/[0-9]/.test(trimmed);
 	return (
 		blob ||
+		shortCredential ||
 		/[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s/@:]+:[^\s/@]+@/.test(value) ||
 		/(^|[\s,;])[^\s/:@,;]+:[^\s/@,;]+@/.test(value) ||
 		/(api[_-]?key|apikey|password|passwd|secret|token|authorization|cookie)\s*[:=]/i.test(value) ||

@@ -811,7 +811,13 @@ export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 				return buf.length >= 32 ? buf : null;
 			} catch { return null; }
 		})();
-		const secretsList = [trexQuarantineSecret(false), readTrexQuarantineMirrorSecret(), perCwdSecret].filter(
+		// F-49: only the primary host secret authenticates. The per-cwd and
+		// mirror secret files sit at predictable same-uid-writable paths, so
+		// a fixer helper could plant its own secret and MAC a forged marker
+		// under it; they must never be validation secret sources.
+		void perCwdSecret;
+		void readTrexQuarantineMirrorSecret;
+		const secretsList = [trexQuarantineSecret(false)].filter(
 			(s): s is Buffer => s !== null,
 		);
 		if (secretsList.length === 0) return false;
@@ -968,6 +974,21 @@ export function killSurvivingTrexFixerProcesses(): boolean {
 	try { return killFixerSpawnedProcesses(lastFixerPidsBefore); }
 	finally { fixerOwnedPids.clear(); }
 }
+/** F-46: fingerprint-only tree digest (path+fp, sorted) so the outer driver
+ * can detect any file written during its redact/write gap, even by a
+ * helper that was then killed (or exited) before the kill sweep. */
+export async function trexTreeDigest(cwd: string): Promise<string> {
+	const s = await snapshotTree(cwd, {});
+	try {
+		const h = createHash("sha256");
+		h.update(s.truncated || s.enumerationTruncated ? "T\n" : "F\n");
+		for (const p of [...s.fingerprints.keys()].sort())
+			h.update(`${p}\0${s.fingerprints.get(p)}\n`);
+		return h.digest("hex");
+	} catch {
+		return "";
+	}
+}
 /** F-49: kill process groups spawned during the in-process fixer window
  * (detached helpers included) so none can re-apply a restored edit after
  * restorePaths, in the gap before the outer driver collects the cwd. */
@@ -1060,7 +1081,7 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 		// same-uid processes are spared.
 		// F-47: reparenting race -- a helper that double-forks to init within one poll has no ppid chain to us, but a pid first seen in the fixer window with its cwd inside the checkout is fixer-owned (unrelated concurrent sessions work in other cwds).
 		// F-47: a helper that double-forked/setsid'd and chdir'd outside before the first poll is reparented to init (ppid 1) while new in the window -- owned despite cwd/descendant loss; pre-existing processes (before match) are spared.
-		const cwdOwned = before.get(pid) !== start && ((fixerWindowCwd !== undefined && pidCwdInside(pid, fixerWindowCwd)) || pidPpid(pid) === 1);
+		const cwdOwned = before.get(pid) !== start && fixerWindowCwd !== undefined && pidCwdInside(pid, fixerWindowCwd);
 		if (before.get(pid) === start && !owned && !cwdOwned) return false;
 		if (before.get(pid) !== start && !owned && !cwdOwned && !isOwnDescendant(pid)) return false;
 		try {
@@ -1073,15 +1094,20 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 	};
 	// F-48: freeze (SIGSTOP) before SIGKILL so a forking helper cannot
 	// spawn past the enumeration; repeat until a sweep finds no victims.
+	// F-46: any victim killed in this sweep counts (not only survivors) --
+	// the outer post-redact sweep must block when a helper alive during the
+	// redact/write gap was killed, since it may have written files in the gap.
+	let killedAnyVictim = false;
 	for (let pass = 0; pass < 25; pass += 1) {
 		const victims = [...snapshotLivePids().keys()].filter(isVictim);
-		if (victims.length === 0) return false;
+		if (victims.length === 0) return killedAnyVictim;
+		killedAnyVictim = true;
 		for (const pid of victims) { try { process.kill(pid, "SIGSTOP"); } catch { /* gone */ } }
 		for (const pid of victims) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
 		try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); } catch { /* no-wait */ }
 	}
 	// F-48: survivors remain -- caller must fail closed (quarantine).
-	return [...snapshotLivePids().keys()].some(isVictim);
+	return killedAnyVictim || [...snapshotLivePids().keys()].some(isVictim);
 }
 function pinSpoolDir(dir: string): void {
 	spoolDirPins.set(dir, (spoolDirPins.get(dir) ?? 0) + 1);
@@ -3832,9 +3858,23 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const mem = s.contents.get(p);
 			if (mem) return mem.toString("utf8");
 			const sp = s.spilled.get(p);
-			// F-50: read the FULL spilled copy (bounded at capture), never a
-			// 1MB prefix -- a credential beyond the cap must not pass unaudited.
-			if (sp) { try { return readFileSync(sp, "utf8"); } catch { return null; } }
+			// F-50/F-48: read the FULL spilled copy (bounded at capture), never
+			// a 1MB prefix, and verify it against the hash captured at snapshot
+			// time (spilledHashes, else the h: fingerprint) -- spill copies sit
+			// in predictable trex-spool-* dirs a surviving same-uid helper
+			// could overwrite after capture so the audit sees clean text
+			// while the real file keeps the secret. Mismatch => null (fail closed).
+			if (sp) {
+				try {
+					const buf = readFileUpTo(sp, SNAPSHOT_MAX_CAPTURE_FILE_BYTES);
+					if (buf === null) return null;
+					const expected =
+						s.spilledHashes?.get(p) ?? fpHashPart(s.fingerprints.get(p));
+					if (!expected || createHash("sha256").update(buf).digest("hex") !== expected)
+						return null;
+					return buf.toString("utf8");
+				} catch { return null; }
+			}
 			return null;
 		};
 		// F-50: every host env value that could carry a credential -- not
@@ -3893,16 +3933,70 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			}
 			return false;
 		};
-		const secretEdit = actualChangedFiles.find((p) => {
-			const after = snapshotText(afterFixerSnapshot, p);
-			// F-50: a changed file whose contents could not be captured
-			// (uncaptured/oversized beyond spill) is unauditable -- fail
-			// closed as a secret edit, never pass it to patch collection.
-			if (after === null) return true;
-			const before = snapshotText(preFixerSnapshot, p) ?? "";
-			if (containsSecret(after, before)) return true;
-			return hasSecretShape(after) && !hasSecretShape(before);
+		// F-47: a credential split into short fragments across multiple
+		// allowed files (each below form thresholds) must not pass per-file
+		// audits and be reconstructed from the pushed patch. Audit the
+		// aggregate changed texts, and tile each secret form from >=2
+		// distinct changed files (fragments >=4 chars, in traversal order)
+		// that do not so tile from the before texts.
+		const afterTexts = actualChangedFiles.map((p) => snapshotText(afterFixerSnapshot, p));
+		const beforeTexts = actualChangedFiles.map((p) => snapshotText(preFixerSnapshot, p));
+		const tilesAcrossFiles = (form: string, texts: readonly (string | null)[]): boolean => {
+			if (form.length < 8) return false;
+			let reachable = new Map<number, number>([[0, 0]]);
+			for (const t of texts) {
+				if (!t) continue;
+				const next = new Map(reachable);
+				for (const [pos, count] of reachable) {
+					let lo = 4;
+					let hi = form.length - pos;
+					let best = 0;
+					while (lo <= hi) {
+						const mid = (lo + hi) >> 1;
+						if (t.includes(form.slice(pos, pos + mid))) { best = mid; lo = mid + 1; } else hi = mid - 1;
+					}
+					for (let len = 4; len <= best; len += 1) {
+						const cur = next.get(pos + len);
+						if (cur === undefined || cur > count + 1) next.set(pos + len, count + 1);
+					}
+				}
+				reachable = next;
+			}
+			return (reachable.get(form.length) ?? 0) >= 2;
+		};
+		const fragmentedSecret = hostSecretValues.some((s) => {
+			const forms = [
+				s,
+				Buffer.from(s, "utf8").toString("base64").replace(/=+$/, ""),
+				Buffer.from(s, "utf8").toString("hex"),
+				alnum(s),
+			];
+			return forms.some((f) => f.length >= 8 && tilesAcrossFiles(f, afterTexts) && !tilesAcrossFiles(f, beforeTexts));
 		});
+		const allCaptured = afterTexts.every((t) => t !== null);
+		const joinedAfter = allCaptured ? (afterTexts as string[]).join("") : "";
+		const joinedBefore = beforeTexts.map((t) => t ?? "").join("");
+		const aggregateSecret =
+			allCaptured &&
+			(containSecretAggregate(joinedAfter, joinedBefore) ||
+				(hasSecretShape(joinedAfter) && !hasSecretShape(joinedBefore)));
+		function containSecretAggregate(after: string, before: string): boolean {
+			return containsSecret(after, before);
+		}
+		const secretEdit =
+			actualChangedFiles.find((p, i) => {
+				const after = afterTexts[i] ?? null;
+				// F-50: a changed file whose contents could not be captured
+				// (uncaptured/oversized beyond spill) is unauditable -- fail
+				// closed as a secret edit, never pass it to patch collection.
+				if (after === null) return true;
+				// F-48: a spilled before-copy that fails hash verification is
+				// tampered -- fail closed instead of auditing against "".
+				if (beforeTexts[i] == null && preFixerSnapshot.spilled.has(p)) return true;
+				const before = beforeTexts[i] ?? "";
+				if (containsSecret(after, before)) return true;
+				return hasSecretShape(after) && !hasSecretShape(before);
+			}) ?? (fragmentedSecret || aggregateSecret ? actualChangedFiles[0] : undefined);
 		const forbiddenEdit =
 			actualForbidden ?? secretEdit ?? reportedSymlink ?? reportedForbidden ?? [...transientFixer][0];
 		const fixerTruncated = preFixerSnapshot.truncated || afterFixerSnapshot.truncated;
