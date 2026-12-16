@@ -14,7 +14,7 @@ import { normalizeOutput } from "../src/normalize.ts";
 const DIR = join(fileURLToPath(new URL(".", import.meta.url)), "fixtures", "tool-results");
 
 function pipeline(text: string, on: boolean): number {
-	// F-4: the arms must differ. Flag-off: the raw text as the host would emit it without normalizeOutput, capped by shrink alone (escapes retained and counted). Flag-on: normalizeOutput(text) then the same cap. (Core's flag-off sanitize of dirty text normalizes too, which is exactly why that path cannot serve as the off arm: it makes offTokens === onTokens by construction and the gate unmeasurable.)
+	// F-4: the arms must differ. Flag-off: the raw text as the host would emit it without normalizeOutput, capped cap-inclusively by headTailWithin (escapes retained and counted). Flag-on: normalizeOutput(text) then the same cap. (Core's flag-off sanitize of dirty text normalizes too, which is exactly why that path cannot serve as the off arm: it makes offTokens === onTokens by construction and the gate unmeasurable.)
 	const input = on ? normalizeOutput(text) : text;
 	// F-8: cap both arms cap-inclusively with headTailWithin — shrinkToolText returns its input unchanged oversize when saved<=0 (and with capInclusive=false emits cap+marker), so either fallback made off/on tokens incomparable whenever normalized text crossed the cap differently.
 	return estimateTokens(headTailWithin(input, DEFAULT_CAP));

@@ -48,6 +48,8 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 	const stack: number[] = [];
 	// boundInput[k] = input code units covered by the first k code points of `out`.
 	const boundInput: number[] = [0];
+	const boundLone: number[] = [0];
+	let loneDropped = 0;
 	// F-3: isolates inside an escape payload are opaque bytes, not real depth.
 	let escapeEnd = -1;
 	const isIntro = (c: number): boolean =>
@@ -73,6 +75,7 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 		if (i < escapeEnd) {
 			out += s;
 			boundInput.push(i + len);
+			boundLone.push(loneDropped);
 			metaCp.push(cp); metaInEsc.push(true); metaIntro.push(false);
 			metaDepth.push(stack.length); metaRiRunVal = 0; metaRiRun.push(metaRiRunVal);
 			metaEscStart.push(curEscStart); metaOutEnd.push(out.length);
@@ -84,7 +87,7 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 		if (intro) { escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len); curEscStart = metaCp.length; }
 		let copied = true;
 		// F-8: drop lone surrogates — copying a lone high, a dropped stray PDI, and a lone low adjacently would recombine them into an astral point never contiguous in the input (normalize's guard runs only later / not at all on flag-off paths).
-		if (len === 1 && cp >= 0xd800 && cp <= 0xdfff) copied = false;
+		if (len === 1 && cp >= 0xd800 && cp <= 0xdfff) { copied = false; loneDropped += 1; }
 		if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) {
 			stack.push(cp);
 		} else if (cp === 0x2069) {
@@ -96,6 +99,7 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 		if (copied) {
 			out += s;
 			boundInput.push(i + len);
+			boundLone.push(loneDropped);
 			const visible = !intro;
 			if (!visible) metaRiRunVal = 0;
 			else if (cp >= 0x1f1e6 && cp <= 0x1f1ff) metaRiRunVal = metaPrevVisible === 0x200d ? 0 : metaRiRunVal + 1;
@@ -142,7 +146,7 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 			}
 		}
 		let kept = out.slice(0, bestPos);
-		let bestInput = boundInput[bestBoundary] ?? bestPos;
+		let bestInput = (boundInput[bestBoundary] ?? bestPos) - (boundLone[bestBoundary] ?? 0);
 		// Stray PDIs dropped from `out` just past the retained prefix are balance, not a cut:
 		// when the retained depth is 0 a following input PDI can only be stray, so cover it.
 		if (bestDepth === 0) {
@@ -157,7 +161,7 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 			// F-5: count retained code points in original meta coordinates (metaOutEnd), never by rescanning kept — a code-unit slice can split a pair and kept may recombine points dropped as stray PDIs/lone surrogates, misaligning boundInput.
 			let cps = 0;
 			while (cps < metaOutEnd.length && (metaOutEnd[cps] as number) <= kept.length) cps += 1;
-			bestInput = boundInput[cps] ?? kept.length;
+			bestInput = (boundInput[cps] ?? kept.length) - (boundLone[cps] ?? 0);
 		}
 		// F-4: no escape trim by rescanning kept/out - dropped stray PDIs can recombine an introducer with following text there and alias payload boundaries/depth. The meta-based trim below cuts in original coordinates.
 		// Depth unconditionally from the original-context metadata at the final kept
@@ -177,7 +181,7 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 					if (escStart >= 0 && escStart < keptCps) {
 						kept = out.slice(0, escStart > 0 ? (metaOutEnd[escStart - 1] as number) : 0);
 						keptCps = escStart;
-						bestInput = boundInput[escStart] ?? kept.length;
+						bestInput = (boundInput[escStart] ?? kept.length) - (boundLone[escStart] ?? 0);
 					}
 				}
 			}
@@ -193,7 +197,7 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 	return {
 		text: out + "\u2069".repeat(stack.length),
 		retainedOut: out,
-		retainedInput: text.length,
+		retainedInput: text.length - loneDropped,
 		trimmed: false,
 	};
 }
@@ -230,10 +234,9 @@ export function copiedPrefixCoverage(text: string, outLen: number): number {
 		const len = cp > 0xffff ? 2 : 1;
 		const inEsc = i < escapeEnd;
 		if (!inEsc && isIntroCp(cp)) escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len);
-		// F-8: lone surrogates are not copied by balanceInfo, so they do not count toward copied coverage here either.
-		if (len === 1 && cp >= 0xd800 && cp <= 0xdfff) {
+		// F-8/F-7: lone surrogates outside escapes are not copied by balanceInfo, so they neither count toward copied coverage nor advance it (they are omitted, not covered).
+		if (!inEsc && len === 1 && cp >= 0xd800 && cp <= 0xdfff) {
 			i += len;
-			coverage = i;
 			continue;
 		}
 		if (!inEsc && cp === 0x2069 && depth === 0) {

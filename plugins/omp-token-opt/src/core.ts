@@ -34,6 +34,7 @@ import {
 	rememberSkim,
 	SKIM_SCAN_MAX,
 	skimArchiveSize,
+	isSkimArchived,
 	skimSource,
 	canonicalSkimPath,
 	cachedCanonicalSkimPath,
@@ -441,7 +442,7 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 	// Any mutating tool (not only bash/script paths) can supersede a stat-less entry via a dynamically constructed path evading mention scans; stat-pinned entries re-validate on disk at span time.
 	forgetStatLessSkim();
 	if (overflow || strs.some((s) => s.length > 1024)) clearSkimArchive();
-	for (const s of strs) if (s.includes("/") || s.includes("\\") || s.includes(".")) forgetSkim(s);
+	for (const s of strs) if ((s.includes("/") || s.includes("\\") || s.includes(".")) && isSkimArchived(s)) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"));
 	// F-5: with an empty skim archive there is nothing to evict — skip the token canonicalization + script reads entirely.
 	if (toolName === "bash" && skimArchiveSize() > 0) {
@@ -485,11 +486,8 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 						if (!st.isFile()) throw new Error("not a regular file");
 						const scriptFp = `${st.mtimeMs}:${st.size}:${st.dev}:${st.ino}`;
 						const cachedScript = scriptTextCache.get(canonTok);
-						// F-5: an exact fingerprint hit reuses the cached mention sets without re-reading/re-decoding the whole script on every bash call.
-						if (cachedScript && cachedScript.fp === scriptFp) {
-							forgetSkimByMentionSets(cachedScript.canonical, cachedScript.basenames, cachedScript.overflow);
-							forgetStatLessSkim();
-						} else if (st.size > scriptReadBudget) {
+						// F-1: never reuse mention sets on a fingerprint hit alone (same-size/same-mtime preserved edits collide); always re-read, reuse only on exact fp+text match below.
+						if (st.size > scriptReadBudget) {
 							clearSkimArchive();
 							break outer;
 						} else {
@@ -1402,11 +1400,16 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, ge
 		const claimed = Number(m[1]);
 		// Explicit/untrusted prior (F-5): the claim is never trusted, so its size must not gate selection; only a non-empty 60/40-ish split is needed to locate the cut. Trusted internal markers keep the claim/size gates below.
 		if (priorOmitted !== undefined && priorOmitted !== -1) {
-			// Known/untrusted prior: the claim never supplies the count, so no
-			// split-ratio gate may reject the marker either (TAB expansion can
-			// distort a genuine 60/40 split beyond any slack); the closest-to-
-			// 60/40 candidate below locates the cut.
-			return true;
+			// F-3: provenance (genuineMarkerIndex) needs no gate; without it a>=0 prior is length-derived only, so require claim plausibility and a 60/40 split (TAB expansion distorts only beyond the slack below) before this marker may locate the recut.
+			if (genuineMarkerIndex >= 0) return true;
+			const claimed0 = Number(m[1]);
+			if (!Number.isSafeInteger(claimed0) || claimed0 < 0 || claimed0 > 100_000_000) return false;
+			const h0 = text.slice(0, m.index);
+			const t0 = text.slice(m.index + m[0].length);
+			if (h0.length === 0 || t0.length === 0) return claimed0 === priorOmitted;
+			const tot0 = h0.length + t0.length;
+			const slack0 = Math.max(256, tot0 * 0.25);
+			return Math.abs(h0.length - tot0 * 0.6) <= slack0 && Math.abs(t0.length - tot0 * 0.4) <= slack0;
 		}
 		if (!Number.isSafeInteger(claimed) || claimed < m[0].length) return false;
 		// F-2: bound the claim and the marked emission. A genuine marked emission
@@ -2213,8 +2216,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// recombine an escape, so balancing plus a cap-inclusive shrink is the only closure.
 		let cur = balanceDirectionalIsolates(text);
 		let recutApplied = false;
+		let priorInRecut = false;
 		const recutWithPrior = (t: string): string => {
 			recutApplied = true;
+			priorInRecut = priorOmitted !== undefined && priorOmitted >= 0;
 			return recutMarkedOmitted(t, cap, priorOmitted, genuineMarkerIndex);
 		};
 		for (let i = 0; i < 3 && cur.length > cap; i += 1) {
@@ -2258,7 +2263,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 		}
 		// F-1: when no over-cap recut ran, priorOmitted (stripped-by-normalize + pre-cap chars counted against the normalized length by shrink/preCapRaw) is not yet in the in-text marker claim — add it to the genuine marker (provenance index when threaded, else the closest genuine split) so the common cap-fitting case does not understate omission.
-		if (!recutApplied && priorOmitted !== undefined && priorOmitted > 0) {
+		if (!priorInRecut && priorOmitted !== undefined && priorOmitted > 0) {
 			// F-3: apply the prior even when `done` carries no marker (bumpMarkerByPrior appends the disclosure) and recut the bumped text so the prior survives the over-cap path too.
 			const bumped = bumpMarkerByPrior(done, priorOmitted, genuineMarkerIndex);
 			if (bumped.length <= cap) return bumped;
@@ -2268,8 +2273,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	}
 
 	/** F-4: with normalizeOutput off, ESC/C1/bare-CR payloads still never ship raw - a controlled emission is closed through the checked normalize loop instead of the host emitting the original. Clean text is returned unchanged. */
-	function sanitizeFlagOff(text: string, cap: number, priorOmitted?: number): string {
-		if (flags.normalizeOutput || !hasFlagOffControl(text)) return text;
+	function sanitizeFlagOff(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1): string {
+		if (flags.normalizeOutput) return text;
+		if (!hasFlagOffControl(text)) {
+			// F-4: clean text from an untrusted caller (prior -1, no provenance) still neutralizes marker-shaped lines so a forged marker cannot govern a later recut/finalize by closest-split; provenance-trusted genuine markers pass through.
+			if (genuineMarkerIndex < 0 && priorOmitted === -1 && /\n… omitted \d+ chars …\n/.test(text))
+				return text.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n");
+			return text;
+		}
 		// F-3: pre-cap before normalizing (the bounded path flag-on uses) so a whole skim span/ZWJ run cannot make normalizeCheckedOutput's per-point lookahead quadratic/unbounded.
 		const boundedInfo = preCapRaw(text, cap);
 		const preNorm = boundedInfo.text;
@@ -2294,6 +2305,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			};
 			// F-2: when preCapRaw truncated, the genuine marker is at boundedInfo.markerIndex by construction — take it by provenance, never by closest-to-60/40 search over attacker content (a forged marker near the split must not win). The normalized counterpart is anchored at the normalized head length derived from that index.
 			let preM = genuine(preNorm);
+			if (genuineMarkerIndex >= 0) {
+				markerRe.lastIndex = genuineMarkerIndex;
+				const atG = markerRe.exec(preNorm);
+				if (atG !== null && atG.index === genuineMarkerIndex) preM = atG;
+				markerRe.lastIndex = 0;
+			}
 			if (boundedInfo.omitted > 0 && boundedInfo.markerIndex >= 0) {
 				markerRe.lastIndex = boundedInfo.markerIndex;
 				const atIdx = markerRe.exec(preNorm);
@@ -2455,7 +2472,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	host.registerTool({
 		name: "read_span",
 		label: "Read span",
-		description: "Return up to 200 archived skim lines for a path; pass expectedHash from the skim marker to pin that version. Does not read the filesystem.",
+		description: "Return up to 200 archived skim lines for a path; pass expectedHash from the skim marker to pin that version. For stat-pinned entries this stats and re-reads/hashes the on-disk file by fd on every span, so it touches disk.",
 		parameters: { path: "string", start: "number", end: "number", expectedHash: "string" },
 		async execute(params) {
 			try {
@@ -2590,12 +2607,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 							: checkedSpan && checkedSpan.priorOmitted > 0
 								? checkedSpan.priorOmitted
 								: -1;
+				const spanMarkerIndex = insertedOmitted >= 0 ? cappedLines.indexOf(`\n… omitted ${insertedOmitted} chars …\n`) : checkedSpan?.preCapMarkerIndex ?? -1;
 				const shrunkSpan =
-					cappedLines.length > spanCap ? recutMarkedOmitted(cappedLines, spanCap, spanPrior) : cappedLines;
+					cappedLines.length > spanCap ? recutMarkedOmitted(cappedLines, spanCap, spanPrior, spanMarkerIndex) : cappedLines;
 				const capped = finalizeAlreadyNormalized(
 					shrunkSpan,
 					spanCap,
 					spanPrior,
+					spanMarkerIndex,
 				);
 				// F-8: an identical repeat span (same path/range/body) returns the already-booked emission without spending again; a tightened tier (cached text over the current cap) misses and re-cuts.
 				const spanKey = `${path}|${start}|${end}|${skimContentHashOf(path) ?? ""}`;
@@ -2860,7 +2879,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const emitted = sanitizeFlagOff(
 							errTextOff,
 							cap,
-							errEmissionOff ? errEmissionOff.omitted : genuineMarkedOmittedFor(errTextOff, b.length),
+							errEmissionOff ? errEmissionOff.omitted : genuineMarkerIndexFor(errTextOff, b.length) >= 0 ? genuineMarkedOmittedFor(errTextOff, b.length) : -1,
+							errEmissionOff ? -1 : genuineMarkerIndexFor(errTextOff, b.length),
 						);
 						const errBaseline = Math.ceil(b.length / 4);
 						bookTelescoped(errBaseline, errBaseline, emitted);
@@ -2888,7 +2908,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 							const emittedE = sanitizeFlagOff(
 								errTextE,
 								capE,
-								errEmissionE ? errEmissionE.omitted : genuineMarkedOmittedFor(errTextE, be.length),
+								errEmissionE ? errEmissionE.omitted : genuineMarkerIndexFor(errTextE, be.length) >= 0 ? genuineMarkedOmittedFor(errTextE, be.length) : -1,
+								errEmissionE ? -1 : genuineMarkerIndexFor(errTextE, be.length),
 							);
 							const beBaseline = Math.ceil(be.length / 4);
 							bookTelescoped(beBaseline, beBaseline, emittedE);
@@ -2916,7 +2937,18 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return { text: emitted };
 				}
 				try {
-					spendBudget(b.text);
+					// F-5: session-persistent dedupe for under-cap flag-off errors too: a repeat spends/books nothing instead of cumulatively tightening capNow() tiers.
+					const sessionId = activeSession();
+					let seen = seenResults.get(sessionId);
+					if (!seen) {
+						seen = new BoundedSet(SEEN_MAX_ENTRIES);
+						seenResults.set(sessionId, seen);
+					}
+					const digest = createHash("sha256").update(sessionId).update("\0").update(event.toolName ?? "tool").update("\0").update(b.text).digest("hex");
+					if (!seen.has(digest)) {
+						seen.add(digest);
+						bookTelescoped(Math.ceil(b.length / 4), Math.ceil(b.length / 4), b.text);
+					}
 				} catch {
 					// fail open on bookkeeping
 				}
@@ -2932,13 +2964,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// file content and reaches the same terminal transcript as bash output.
 			// F-2: already-normalized text (main/rtk/skim outputs) must not be re-normalized: a second
 			// preCap/normalize pass can re-cut shrinkToolText output and unbalance/drop inserted isolates.
-			const rewrite = (text: string, alreadyNormalized = false, priorOmitted?: number) => ({
+			const rewrite = (text: string, alreadyNormalized = false, priorOmitted?: number, genuineMarkerIndex = -1) => ({
 				// F-1/F-2: raw text closes with the final normalize pass; already-normalized
 				// main/rtk/skim output closes balance-only, never re-normalized (its balanced
 				// isolates would be stripped and re-wrapped, expanding past cap).
 				text: flags.normalizeOutput
 					? alreadyNormalized
-						? finalizeAlreadyNormalized(text, capNow(), priorOmitted)
+						? finalizeAlreadyNormalized(text, capNow(), priorOmitted, genuineMarkerIndex)
 						: (() => {
 								const checkedRaw = normalizeCheckedBounded(text, capNow());
 								return finalizeNormalized(checkedRaw.text, capNow(), checkedRaw.priorOmitted);
@@ -2950,10 +2982,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						// F-8: already-shrunk marked text must not be re-sanitized/recut as raw
 						// (TAB/Cf in retained head/tail only); re-cut preserving its omission.
 						(hasFlagOffControl(text) || FLAG_OFF_CONTROL_RE.test(text))
-							? sanitizeFlagOff(text, capNow(), alreadyNormalized ? (priorOmitted ?? -1) : -1)
+							? sanitizeFlagOff(text, capNow(), alreadyNormalized ? (priorOmitted ?? -1) : -1, genuineMarkerIndex)
 							: text.length > capNow()
 								? alreadyNormalized
-									? recutMarkedOmitted(text, capNow(), priorOmitted ?? -1)
+									? recutMarkedOmitted(text, capNow(), priorOmitted ?? -1, genuineMarkerIndex)
 									: headTailWithin(text, capNow())
 								: text,
 			});
@@ -2994,7 +3026,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 			// Oversize repeats skip raw-hash dedupe (F-1/F-5): hashing every segment of a
 			// multi-megabyte result is unbounded work before any pre-cap.
-			if (joinedLength > DEDUPE_MIN_CHARS && joinedLength <= DEDUPE_HASH_MAX_CHARS) {
+			if (joinedLength > DEDUPE_MIN_CHARS) {
 				const sessionId = activeSession();
 				let seen = seenResults.get(sessionId);
 				if (!seen) {
@@ -3008,7 +3040,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// F-5: the tool-input subject is part of the dedupe key: identical output produced for a different path/command/url/query is not a repeat for the new subject (and must not be elided under the first subject's framing).
 				const dedupeSubject = str(event.input?.path) || str(event.input?.command) || str(event.input?.url) || str(event.input?.query) || "";
 				hash.update(dedupeSubject).update("\0");
-				if (bounded) {
+				if (bounded && bounded.truncated) {
+					// F-5: oversize dedupe without unbounded hashing: length + bounded head/tail + 16 sampled windows across the whole join (middle differences at any 1/16th land in a window).
+					hash.update(String(joinedLength)).update("\0").update(bounded.prefix).update("\0").update(bounded.tail).update("\0");
+					for (let si = 0; si < 16; si += 1) {
+						const p = Math.floor((joinedLength * si) / 16);
+						hash.update(joinedSlice(texts as string[], p, Math.min(joinedLength, p + 4096))).update("\0");
+					}
+				} else if (bounded) {
 					for (const t of texts as string[]) hash.update(String(t.length)).update("\0").update(t).update("\0");
 				} else {
 					hash.update(joined);
@@ -3052,6 +3091,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						sanitized,
 						preCapped,
 						priorOmitted: rtkPriorOmitted,
+						preCapMarkerIndex: rtkPreCapMarkerIndex,
 					// Normalize the emissionFromBounded view like the main path (F-3), never the spliced prefix+tail `joined` whose length understates omission.
 					} = normalizeCheckedBounded(
 						rtkSource,
@@ -3068,7 +3108,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 									: shrinkToolText(normalized, rtkCap, flags.normalizeOutput)
 								: null;
 						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
-						const emitted = rewrite(out, true, rtkPriorOmitted);
+						const emitted = rewrite(out, true, rtkPriorOmitted, rtkPreCapMarkerIndex);
 						bookTelescoped(baseline, sanitized && !preCapped ? baseline - Math.max(0, estimateTokens(rtkSource) - normalizedTokens) : baseline, emitted.text);
 						return emitted;
 					}
@@ -3136,7 +3176,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 								}
 							: shrinkToolText(skimBase, capNow(), true);
 					const baseline = baselineTokens;
-					const emitted = rewrite(shrunkSkim.text, true, skimPrior ?? (shrunkSkim.saved > 0 ? genuineMarkedOmittedFor(shrunkSkim.text, skimmedRaw.length) : -1));
+					const emitted = rewrite(shrunkSkim.text, true, skimPrior ?? (shrunkSkim.saved > 0 ? genuineMarkedOmittedFor(shrunkSkim.text, skimmedRaw.length) : -1), skimChecked ? skimChecked.preCapMarkerIndex : genuineMarkerIndexFor(shrunkSkim.text, skimmedRaw.length));
 					bookTelescoped(
 						baseline,
 						skimChecked?.sanitized && !skimChecked.preCapped ? baseline - Math.max(0, estimateTokens(skimmedRaw) - estimateTokens(skimBase)) : baseline,
@@ -3174,7 +3214,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const baseline = baselineTokens;
 			// F-3: thread the known prior omission (checked.priorOmitted already includes boundedEmission.omitted) so a balance-expansion recut in finalizeAlreadyNormalized ignores any forged in-text marker claim instead of trusting the marker closest to the 60/40 split.
 			// F-5: shrinkToolText already marked `out` when it saved, so its genuine omission is the known prior; -1 (recompute, never trust a claim) only when shrink returned the raw text unchanged.
-			const emitted = rewrite(out, true, checked ? checked.priorOmitted : boundedEmission ? boundedEmission.omitted : flags.normalizeOutput ? 0 : shrunk.saved > 0 ? genuineMarkedOmittedFor(out, text.length) : -1);
+			const emitted = rewrite(out, true, checked ? checked.priorOmitted : boundedEmission ? boundedEmission.omitted : flags.normalizeOutput ? 0 : shrunk.saved > 0 ? genuineMarkedOmittedFor(out, text.length) : -1, checked ? checked.preCapMarkerIndex : boundedEmission ? -1 : genuineMarkerIndexFor(out, text.length));
 			// Returning undefined makes the host emit the FULL original, so this is allowed only when
 			// the true joined length fits the cap and the bounded view is the whole text (F-1);
 			// spendBudget(text) then charges exactly the emitted original.
@@ -3264,7 +3304,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const emitted = sanitizeFlagOff(
 						rbText,
 						cap,
-						rbEmission ? rbEmission.omitted : genuineMarkedOmittedFor(rbText, rb.length),
+						rbEmission ? rbEmission.omitted : genuineMarkerIndexFor(rbText, rb.length) >= 0 ? genuineMarkedOmittedFor(rbText, rb.length) : -1,
+						rbEmission ? -1 : genuineMarkerIndexFor(rbText, rb.length),
 					);
 					const rbBaseline = Math.ceil(rb.length / 4);
 					bookTelescoped(rbBaseline, rbBaseline, emitted);

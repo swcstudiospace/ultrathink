@@ -108,6 +108,11 @@ export function skimArchiveSize(): number {
 	return skimArchive.size;
 }
 
+/** True when `path` canonicalizes (via the bounded token cache, no fresh realpath per call) to an archived key (F-10). */
+export function isSkimArchived(path: string): boolean {
+	return skimArchive.has(cachedCanonicalSkimPath(path));
+}
+
 /** Keep the original body for a path that was actually shortened. Oldest path drops at 8. */
 export function rememberSkim(
 	path: string,
@@ -179,7 +184,7 @@ export function rememberSkim(
 
 /** Evict one archived path (F-2/F-7): a later non-skimmed read or a mutating tool superseded it. Lookup is by canonical path, so alias spellings evict the one shared entry. */
 export function forgetSkim(path: string): void {
-	const key = canonicalSkimPath(path);
+	const key = cachedCanonicalSkimPath(path);
 	skimArchive.delete(key);
 	skimMemo.delete(key);
 	skimPinCache.delete(key);
