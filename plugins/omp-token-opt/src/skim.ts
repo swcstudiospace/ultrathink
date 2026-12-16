@@ -350,7 +350,7 @@ export function skimSource(
 		// fragment-local scan of the joined lines would ship it as plain text.
 		// Bail to the full body so the caller's full-text normalize scan judges
 		// every sequence in context.
-		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(retained)) return body;
+		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(body)) return body;
 		const kept: string[] = [];
 		const scanLimit = retained.length;
 		for (let pos = 0; pos <= scanLimit && kept.length < SKIM_MAX_LINES; ) {

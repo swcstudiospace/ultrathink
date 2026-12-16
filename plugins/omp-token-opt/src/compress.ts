@@ -107,6 +107,7 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 			// `out` (mark, selector, skin tone, keycap mark) the trim would cut off.
 			const nextCp = i < out.length ? (out.codePointAt(i) ?? -1) : -1;
 			const nextExtend =
+				!inEsc &&
 				nextCp >= 0 &&
 				nextCp !== 0x200d &&
 				(nextCp === 0x20e3 ||
@@ -114,12 +115,12 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 					(nextCp >= 0xe0100 && nextCp <= 0xe01ef) ||
 					(nextCp >= 0x1f3fb && nextCp <= 0x1f3ff) ||
 					/\p{M}/u.test(String.fromCodePoint(nextCp)));
-			if (i + depth <= maxLen && cp !== 0x200d && riRun % 2 === 0 && !nextExtend) {
+			if (i + depth <= maxLen && (inEsc || cp !== 0x200d) && riRun % 2 === 0 && !nextExtend) {
 				bestPos = i;
 				bestDepth = depth;
 				bestBoundary = boundary;
 			}
-			prevCp = cp;
+			prevCp = inEsc ? -1 : cp;
 		}
 		let kept = out.slice(0, bestPos);
 		let bestInput = boundInput[bestBoundary] ?? bestPos;
@@ -166,6 +167,22 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 				cps += 1;
 			}
 			bestInput = boundInput[cps] ?? kept.length;
+		}
+		// Escape-aware depth recomputed unconditionally on the final kept prefix (clamp and/or escape trim may have shortened it): isolates inside terminated escape payloads are opaque, never counted.
+		{
+			let d = 0;
+			let escEnd = -1;
+			for (let i = 0; i < kept.length; ) {
+				const cp = kept.codePointAt(i) ?? 0;
+				const l = cp > 0xffff ? 2 : 1;
+				if (i < escEnd) { i += l; continue; }
+				if (cp === 0x1b || cp === 0x9b || cp === 0x9d || cp === 0x90 || cp === 0x98 || cp === 0x9e || cp === 0x9f)
+					escEnd = Math.max(escapeSequenceEndAt(kept, i), i + l);
+				else if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) d += 1;
+				else if (cp === 0x2069 && d > 0) d -= 1;
+				i += l;
+			}
+			bestDepth = d;
 		}
 		return {
 			text: kept + "\u2069".repeat(bestDepth),
@@ -225,7 +242,17 @@ export function copiedPrefixCoverage(text: string, outLen: number): number {
 		coverage = i;
 	}
 	if (depth === 0) {
-		while (i < text.length && i >= escapeEnd && text.codePointAt(i) === 0x2069) i += 1;
+		// Escape-aware stray-PDI extension: PDIs inside an escape payload (or after an introducer at the stop point) are payload, not stray balance PDIs, and never extend coverage.
+		while (i < text.length) {
+			if (i < escapeEnd) break;
+			const cp = text.codePointAt(i) ?? 0;
+			if (isIntroCp(cp)) {
+				escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + 1);
+				break;
+			}
+			if (cp !== 0x2069) break;
+			i += 1;
+		}
 		coverage = i;
 	}
 	return coverage;
@@ -249,8 +276,11 @@ function isolateOpenersBeforeInfo(
 			i += len;
 			continue;
 		}
-		if (cp === 0x1b || cp === 0x9b || cp === 0x9d || cp === 0x90 || cp === 0x98 || cp === 0x9e || cp === 0x9f)
+		if (cp === 0x1b || cp === 0x9b || cp === 0x9d || cp === 0x90 || cp === 0x98 || cp === 0x9e || cp === 0x9f) {
 			escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len);
+			i += len;
+			continue;
+		}
 		if (cp === 0x2069) {
 			if (overflow > 0) overflow -= 1;
 			else stack.pop();

@@ -362,6 +362,8 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 			for (const x of Object.values(v as Record<string, unknown>)) walk(x, d + 1);
 	};
 	walk(input, 0);
+	// Any mutating tool (not only bash/script paths) can supersede a stat-less entry via a dynamically constructed path evading mention scans; stat-pinned entries re-validate on disk at span time.
+	forgetStatLessSkim();
 	if (overflow || strs.some((s) => s.length > 1024)) clearSkimArchive();
 	for (const s of strs) if (s.includes("/") || s.includes("\\") || s.includes(".")) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"));
@@ -1364,6 +1366,22 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number): s
 		const headInfo = graphemeSafeSliceInfo(head, hl);
 		const h = headInfo.text;
 		let tOff = Math.max(0, tail.length - tl);
+		// Cross-stage (F-5): a sequence whose introducer sits in the head fragment (before the marker) may span into the tail; judge the tail cut in full-text coordinates over `text`, not tail-locally, so its payload suffix never ships as plain text.
+		{
+			const tailAbs = lastM.index + lastM[0].length;
+			const cutAbs = tailAbs + tOff;
+			ESCAPE_INTRO_RE.lastIndex = 0;
+			let m: RegExpExecArray | null;
+			while ((m = ESCAPE_INTRO_RE.exec(text)) !== null && m.index < cutAbs) {
+				const seqEnd = escapeSequenceEndAt(text, m.index);
+				if (seqEnd > cutAbs) {
+					tOff = seqEnd - tailAbs;
+					break;
+				}
+				ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
+			}
+			ESCAPE_INTRO_RE.lastIndex = 0;
+		}
 		// Escape-aware re-cut (F-5/F-9): advance past any sequence spanning the cut
 		// in the full tail so a payload suffix never ships as plain text.
 		{
@@ -2002,7 +2020,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// F-4/F-9: balance-only closure is sound only for genuinely escape-free text. Any live introducer (recombined by a shrink/emission cut of raw archived text, e.g. read_span flag-off) closes through the checked normalize loop instead of shipping a payload suffix as trusted plain text.
 		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap, priorOmitted);
 		// F-5: marked text is evidence of a prior fragment-local cut whose introducer may live in a discarded fragment (payload suffix now looks plain); without a known prior proving full-context escape adjustment, close through a fresh checked scan instead of balance-only trust.
-		if (priorOmitted === undefined) return finalizeChecked(text, cap, priorOmitted);
+		if (priorOmitted === undefined || priorOmitted < 0) return finalizeChecked(text, cap, priorOmitted);
 		// Flag-off: the full control set (bare CR, VT/FF, NEL, U+2028/U+2029, bidi/format)
 		// must also escalate - balance-only closure would ship it raw (F-1/F-6). Flag-on
 		// already-normalized text legitimately carries balanced isolates, so it keeps
@@ -2027,7 +2045,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 		const done = cur.length <= cap ? cur : balanceDirectionalIsolates(recutMarkedOmitted(cur, cap, priorOmitted), cap);
 		const repairedDone = repairGraphemeBoundaries(done);
-		if (repairedDone !== done || hasLoneSurrogateIn(done)) return finalizeChecked(repairedDone, cap);
+		if (repairedDone !== done || hasLoneSurrogateIn(done)) return finalizeChecked(repairedDone, cap, priorOmitted);
 		// F-3: a balance trim to cap cuts the text end (not a marker-adjacent end,
 		// so repairGraphemeBoundaries never sees it): a dangling ZWJ or lone RI
 		// just before the appended PDIs must close through the checked loop.
@@ -2049,7 +2067,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						adjusted.slice(0, last.index) +
 						`\n… omitted ${Number(last[1]) + dropped} chars …\n` +
 						adjusted.slice(last.index + last[0].length);
-				return finalizeChecked(adjusted, cap);
+				return finalizeChecked(adjusted, cap, priorOmitted);
 			}
 		}
 		return done;
@@ -2347,7 +2365,22 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const markerIdx = checkedSpan?.preCapped
 						? lines.findLastIndex((l) => l === `… omitted ${checkedSpan.priorOmitted} chars …`)
 						: flagOffPreCapped
-							? lines.findLastIndex((l) => /^… omitted \d+ chars …$/.test(l.trim()))
+							? ((): number => {
+									let best = -1;
+									let bestDev = Infinity;
+									let headChars = 0;
+									const totalChars = lines.reduce((n, l) => n + l.length + 1, 0);
+									for (let li = 0; li < lines.length; li += 1) {
+										const line = lines[li] ?? "";
+										if (/^… omitted \d+ chars …$/.test(line.trim())) {
+											const tailChars = Math.max(0, totalChars - headChars - line.length - 1);
+											const dev = Math.abs(headChars - totalChars * 0.6) + Math.abs(tailChars - totalChars * 0.4);
+											if (dev < bestDev) { bestDev = dev; best = li; }
+										}
+										headChars += line.length + 1;
+									}
+									return best;
+								})()
 							: -1;
 					const markerLine = markerIdx >= 0 ? (lines[markerIdx] ?? "") : null;
 					const headAvail = markerIdx >= 0 ? lines.slice(0, markerIdx) : lines;
@@ -2363,7 +2396,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					let omitted: number;
 					if (markerLine !== null) {
 						const claimed = Number(/^… omitted (\d+) chars …$/.exec(markerLine)?.[1] ?? 0);
-						omitted = (Number.isSafeInteger(claimed) ? claimed : 0) + droppedChars;
+						omitted = Math.max(Number.isSafeInteger(claimed) ? claimed : 0, flagOffPreCapped ? flagOffPreOmitted : 0) + droppedChars;
 						lineCapDropped = droppedChars;
 						insertedOmitted = omitted;
 					} else {
@@ -2393,8 +2426,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 							: lineCapDropped
 						: flagOffPreOmitted > 0
 							? ((): number => {
-									const m = /\n… omitted (\d+) chars …\n/.exec(normalized);
-									const claimed = m ? Number(m[1]) : NaN;
+									const mre = /\n… omitted (\d+) chars …\n/g;
+									let best: RegExpExecArray | null = null;
+									let bestDev = Infinity;
+									let mm2: RegExpExecArray | null;
+									while ((mm2 = mre.exec(normalized)) !== null) {
+										const h = mm2.index;
+										const t = normalized.length - mm2.index - mm2[0].length;
+										const dev = Math.abs(h - (h + t) * 0.6) + Math.abs(t - (h + t) * 0.4);
+										if (dev < bestDev) { bestDev = dev; best = mm2; }
+									}
+									const claimed = best ? Number(best[1]) : NaN;
 									return Number.isSafeInteger(claimed) && claimed >= flagOffPreOmitted ? claimed : flagOffPreOmitted;
 								})()
 							: -1;
@@ -2743,10 +2785,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						// F-8: already-shrunk marked text must not be re-sanitized/recut as raw
 						// (TAB/Cf in retained head/tail only); re-cut preserving its omission.
 						(hasFlagOffControl(text) || FLAG_OFF_CONTROL_RE.test(text))
-							? sanitizeFlagOff(text, capNow(), alreadyNormalized ? priorOmitted : -1)
+							? sanitizeFlagOff(text, capNow(), alreadyNormalized ? (priorOmitted ?? -1) : -1)
 							: text.length > capNow()
 								? alreadyNormalized
-									? recutMarkedOmitted(text, capNow(), priorOmitted)
+									? recutMarkedOmitted(text, capNow(), priorOmitted ?? -1)
 									: headTailWithin(text, capNow())
 								: text,
 			});
@@ -2957,7 +2999,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = baselineTokens;
 			// F-3: thread the known prior omission (checked.priorOmitted already includes boundedEmission.omitted) so a balance-expansion recut in finalizeAlreadyNormalized ignores any forged in-text marker claim instead of trusting the marker closest to the 60/40 split.
-			const emitted = rewrite(out, true, checked ? checked.priorOmitted : boundedEmission?.omitted);
+			const emitted = rewrite(out, true, checked ? checked.priorOmitted : boundedEmission ? boundedEmission.omitted : flags.normalizeOutput ? undefined : -1);
 			// Returning undefined makes the host emit the FULL original, so this is allowed only when
 			// the true joined length fits the cap and the bounded view is the whole text (F-1);
 			// spendBudget(text) then charges exactly the emitted original.
