@@ -532,6 +532,11 @@ function isWriteLikeTool(name: string): boolean {
 		tokens.some((t) => t === "patch" || t === "save" || t === "overwrite" || t === "append")
 	)
 		return true;
+	// Destination-bearing copy/move/rename/insert tools (`copy_file`, `move_file`, `rename`, `insert_file`, `cp`/`mv`-style hosts): the destination field must be checked like any write path, or a copy onto this tree executes unchecked.
+	if (
+		tokens.some((t) => t === "copy" || t === "move" || t === "rename" || t === "insert")
+	)
+		return true;
 	// Single-token compounds with no separator to tokenise.
 	return (
 		joined.startsWith("write") ||
@@ -541,10 +546,18 @@ function isWriteLikeTool(name: string): boolean {
 		joined.startsWith("save") ||
 		joined.startsWith("overwrite") ||
 		joined.startsWith("append") ||
+		joined.startsWith("copy") ||
+		joined.startsWith("move") ||
+		joined.startsWith("rename") ||
+		joined.startsWith("insert") ||
 		joined.endsWith("write") ||
 		joined.endsWith("edit") ||
 		joined.endsWith("patch") ||
-		joined.endsWith("save")
+		joined.endsWith("save") ||
+		joined.endsWith("copy") ||
+		joined.endsWith("move") ||
+		joined.endsWith("rename") ||
+		joined.endsWith("insert")
 	);
 }
 
@@ -1299,7 +1312,7 @@ export function targetsPluginSource(
 	]);
 	// Fail-closed marker for the depth/budget guards: when recursion stops, flag only when the unexamined remainder still carries an interpreter/dispatcher/script marker (incl. sh, make, awk, tar, xargs, find), never silently pass it.
 	const SCRIPT_MARKER =
-		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\btsx\b|\bts-node\b|\bdotnet\b|\bcargo\b|\bpwsh\b|\bpowershell\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.go\b|\.java\b|\.jar\b|\.class\b|\.csx\b|\$\()/;
+		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\btsx\b|\bts-node\b|\bdotnet\b|\bcargo\b|\bpwsh\b|\bpowershell\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bssh\b|\bnpm\b|\bpnpm\b|\byarn\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.go\b|\.java\b|\.jar\b|\.class\b|\.csx\b|\$\()/;
 	const isScriptExecution = (
 		text: string,
 		depth = 0,
@@ -1872,6 +1885,55 @@ export function targetsPluginSource(
 					if (unwrapped !== trimmed && isScriptExecution(unwrapped, depth + 1, budget))
 						return true;
 					if (isScriptExecution(trimmed, depth + 1, budget)) return true;
+				}
+			} else if (dispBase === "ssh") {
+				// ssh -o ProxyCommand=CMD (and LocalCommand with PermitLocalCommand) runs CMD locally before connecting: the launched command is an option value, never the first token, so unwrap it and recurse (`ssh -o ProxyCommand='python3 /tmp/p.py' host`).
+				for (let k = dispIdx + 1; k < toks.length; k++) {
+					const raw = toks[k] ?? "";
+					const m = /^(?:proxycommand|localcommand)\s*=\s*(.*)$/i.exec(raw);
+					let val = m ? (m[1] ?? "") : "";
+					let valAt = k + 1;
+					if (!m && /^(?:proxycommand|localcommand)$/i.test(raw)) {
+						val = toks[k + 1] ?? "";
+						valAt = k + 2;
+					} else if (!m && (raw.toLowerCase() === "-o" || (raw.toLowerCase().startsWith("-o") && raw.length > 2))) {
+						const opt = raw.toLowerCase() === "-o" ? (toks[k + 1] ?? "") : raw.slice(2);
+						const om = /^(?:proxycommand|localcommand)\s*=\s*(.*)$/i.exec(opt);
+						if (om) {
+							val = om[1] ?? "";
+							valAt = raw.toLowerCase() === "-o" ? k + 2 : k + 1;
+						}
+					}
+					if (val.length === 0) continue;
+					// shellTokens emits the =value as its own token and splits the quoted value on whitespace: reassemble value plus following words and recurse on that launched command.
+					const cand = [val.replace(/^['"]+/, ""), ...toks.slice(valAt)].join(" ").trim();
+					if (cand.length > 0 && isScriptExecution(cand, depth + 1, budget)) return true;
+				}
+			} else if (dispBase === "npm" || dispBase === "pnpm" || dispBase === "yarn") {
+				// Package-runner dispatchers launch a command after an ordinary subcommand word: `npm exec tsx file`, `npm x python3 file`, `pnpm exec/dlx CMD`, `yarn dlx/exec CMD`. Unwrap the suffix after exec/dlx/x (skipping runner flags/`--`) and recurse, like npx/bunx wrappers.
+				const rest = toks.slice(dispIdx + 1);
+				const subAt = rest.findIndex((t) => {
+					const l = (t ?? "").toLowerCase();
+					return l === "exec" || l === "dlx" || l === "x";
+				});
+				if (subAt >= 0) {
+					let s = subAt + 1;
+					while (s < rest.length) {
+						const t = rest[s] ?? "";
+						if (t === "--") {
+							s++;
+							break;
+						}
+						if (t.length > 1 && t.startsWith("-")) {
+							const eq = t.indexOf("=");
+							const fl = eq >= 0 ? t.slice(0, eq).toLowerCase() : t.toLowerCase();
+							s += eq < 0 && (fl === "-p" || fl === "--package" || fl === "--shell" || fl === "--entry" || fl === "-c" || fl === "--call") ? 2 : 1;
+							continue;
+						}
+						break;
+					}
+					const suffix = rest.slice(s).join(" ").trim();
+					if (suffix.length > 0 && isScriptExecution(suffix, depth + 1, budget)) return true;
 				}
 			} else if (dispBase === "dotnet" || dispBase === "cargo" || dispBase === "cargo-script") {
 				// Project/script runners execute code without an interpreter or script-extension token in command position: `dotnet run`/`dotnet script FILE`, `cargo run`, `cargo-script FILE`. Flag the launching subcommand (or a script/assembly operand for dotnet); version/help probes and other subcommands stay benign.

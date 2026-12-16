@@ -250,11 +250,9 @@ while read -r _h _p _r; do
 	[ "$_got" = "$_h" ] || { printf '%s' "$ask"; exit 0; }
 	_seen="$_seen|$_p"; _any=1
 done < "$root/hooks/integrity.sha256"
-# Required pins are enforced once pins are populated (_any): the hooks, manifest, and every executed TypeScript module (all non-test src/*.ts and src/host/*.ts except test harnesses) must be pinned. The shipped comment-only file (zero entries, _any empty) runs out of the box with this defence-in-depth inactive; populate every entry in the same commit as any source change.
-if [ -n "$_any" ]; then
+# Required pins are enforced unconditionally: the hooks, manifest, and every executed TypeScript module (all non-test src/*.ts and src/host/*.ts except test harnesses) must be pinned. An empty/comment-only pin file fails closed here (ask, no spawn) instead of silently disabling this defence; populate every entry in the same commit as any source change.
 for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do case "$_seen|" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
 for _f in "$root/src"/*.ts "$root/src/host"/*.ts; do case "$_f" in *.test.ts|*index-test-helpers.ts|*host/contract.ts|*host/fake-host.ts) continue ;; esac; _req=${_f#$root/}; case "$_seen|" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
-fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim: only an empty pass-through or a hookSpecificOutput object is protocol output; anything else asks on the original.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac

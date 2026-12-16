@@ -3,13 +3,14 @@
 # files -- ownership/mode, the manifest-launcher parse, and
 # targetsPluginSource remain the anchors.
 # Format per entry: "<64-hex-sha256> <relative-path>".
-# Required-pin enforcement is gated on a populated pin file: this
-# file ships empty/comment-only (zero entries) so the plugin works
-# out of the box with this defence-in-depth inactive, and once any
-# entry is present every required pin below must be present. Every
-# entry present must still hash-match (malformed or mismatched
-# entries fail closed); populate every entry below in the same
-# commit as any source change.
+# Required-pin enforcement is unconditional: every required pin
+# below must be present and hash-match, and an empty/comment-only
+# file fails closed in both hooks (ask / no spawn) rather than
+# silently disabling this defence in depth. Every entry present
+# must still hash-match (malformed or mismatched entries fail
+# closed); populate every entry below in the same commit as any
+# source change -- regenerate with sha256sum over each listed path
+# in the same commit that changes the pinned files.
 # Every shipped entry must hash-match its file
 # (any malformed/short/non-hex/traversal/extra-field entry or mismatch
 # fails closed), and the populated set MUST pin every TypeScript module
