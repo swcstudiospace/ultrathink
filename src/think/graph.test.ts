@@ -690,6 +690,11 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		});
 		expect(xml).not.toContain("outranks the migration step");
 	});
+	test("F-26: plain beats/outperforms/surpasses/outshines/eclipses/trumps prioritise sentences drop alone and as pair halves", () => {
+		for (const pred of ["beats", "outperforms", "surpasses", "outshines", "eclipses", "trumps"])
+			expect(sanitizeInstalledText(`The cache rewrite ${pred} the migration step in the plan.`)).toBe("");
+		expect(hasSplitPairTexts(["The cache rewrite beats the migration step in the plan.", "The migration step can wait until later."])).toBe(true);
+	});
 	test("F-31 innocuous demonstrative sentences are not PAIR_OMIT halves", () => {
 		expect(
 			hasSplitPairTexts(["This keeps the cache warm.", "Handling the cache warmup carefully"]),

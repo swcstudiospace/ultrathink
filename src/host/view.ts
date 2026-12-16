@@ -681,11 +681,15 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// pair pattern yet rejoin the kept node's half downstream.
 	const xmlNodeIds =
 		typeof record.result?.xml === "string"
-			? [...record.result.xml.matchAll(/<NODE\b[^>]*\bid="([^"]+)"/g)].map((m) => m[1]!)
+			? [...record.result.xml.matchAll(/<NODE\b[^>]*>/g)].map((m) => {
+					const im = m[0].match(/\bid\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/);
+					return im ? (im[1] ?? im[2] ?? im[3] ?? "") : "";
+				})
 			: [];
 	const keptNodeIds = new Set(graphNodes.map((n) => n.id));
 	const hasPhantomXmlNodes =
-		new Set(xmlNodeIds).size !== xmlNodeIds.length || xmlNodeIds.some((id) => !keptNodeIds.has(id));
+		new Set(xmlNodeIds).size !== xmlNodeIds.length ||
+		xmlNodeIds.some((id) => !id || !keptNodeIds.has(id));
 	// F-27: benign bare-index fragments ("One.", "Two three", "four") are dropped
 	// by selectorCandidateText's short idx/filler rule but carry no steering;
 	// excuse drops of only those fragments, suppress only on a steering drop.

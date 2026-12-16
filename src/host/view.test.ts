@@ -199,6 +199,16 @@ describe("buildPlanView", () => {
 		clean.result.xml = xml;
 		expect(buildPlanView(clean, 0).fullPromptXml).toBe(xml);
 	});
+	test("F-29: NODE sections with empty or single-quoted ids are phantom and suppress fullPromptXml", () => {
+		for (const xml of [`<NODE id="">x</NODE>`, `<NODE id='n9'>x</NODE>`, `<NODE>x</NODE>`]) {
+			const r = record();
+			r.result.xml = xml;
+			expect(buildPlanView(r, 0).fullPromptXml).toBeUndefined();
+		}
+		const ok = record();
+		ok.result.xml = `<NODE id="n1">x</NODE>`;
+		expect(buildPlanView(ok, 0).fullPromptXml).toBe(ok.result.xml);
+	});
 	test("F-26: a persisted record exposes its result.xml as fullPromptXml; empty xml exposes none", () => {
 		expect(buildPlanView(record(), 0).fullPromptXml).toBe("<x/>");
 		expect(
