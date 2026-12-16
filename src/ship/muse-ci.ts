@@ -272,14 +272,7 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 			else if (ch === '"') inString = false;
 			continue;
 		}
-		if (
-			depth === 0 &&
-			ch !== "{" &&
-			ch !== "[" &&
-			ch !== "]" &&
-			ch !== "," &&
-			!/\s/.test(ch)
-		)
+		if (depth === 0 && ch !== "{" && ch !== "[" && ch !== "]" && ch !== "," && !/\s/.test(ch))
 			polluted = true;
 		if (depth === 0 && ch === "[" && !polluted) inTopArray = true;
 		if (depth === 0 && ch === "]") inTopArray = false;
@@ -1176,7 +1169,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// touched-then-reverted file gains no clearance from the sweep.
 				// F-10: ranges swept from per-commit patches, used below only
 				// for wanted paths lacking net-diff ranges.
-				const sweptRanges: Record<string, TouchedRange[]> = {};
+				const sweptRanges: Record<
+					string,
+					{ lineStart: number; lineEnd: number; side: "LEFT" | "RIGHT" }[]
+				> = {};
 				if (listingSaturated && !localDiffOk) {
 					try {
 						const commits = run(
@@ -1203,14 +1199,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 										const rec = o as { filename?: unknown; patch?: unknown };
 										if (typeof rec.filename !== "string") continue;
 										// F-10: actually supplement the truncated
-										// listing — swept paths join touched, and
+										// listing - swept paths join touched, and
 										// swept patch ranges are kept for wanted
 										// paths with no net-diff range below.
 										touched.add(rec.filename);
 										if (typeof rec.patch === "string") {
 											const r = touchedRangesFromPatch(rec.patch);
-											if (r.length > 0)
-												(sweptRanges[rec.filename] ??= []).push(...r);
+											if (r.length > 0) (sweptRanges[rec.filename] ??= []).push(...r);
 										}
 									}
 								} catch {
@@ -1315,11 +1310,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 										// Fail closed: no range entry for this path.
 									}
 								}
-								// F-10: local diff unavailable — supplement wanted
+								// F-10: local diff unavailable - supplement wanted
 								// paths still lacking ranges from the sweep.
 								for (const p of wanted) {
-									if (!ranges[p]?.length && sweptRanges[p]?.length)
-										ranges[p] = [...sweptRanges[p]];
+									if (!ranges[p]?.length && sweptRanges[p]?.length) ranges[p] = [...sweptRanges[p]];
 								}
 							}
 							// F-10: swept ranges merged above only where the
@@ -1475,8 +1469,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				),
 		);
 		if (candidates.length === 0) return false;
-		// F-9: fold each candidate at ITS OWN roundRaised+1 — the exact
-		// round it was eligibility-checked at — one reconcileRound per
+		// F-9: fold each candidate at ITS OWN roundRaised+1 - the exact
+		// round it was eligibility-checked at - one reconcileRound per
 		// distinct round, never a single max-round fold.
 		const groups = new Map<number, typeof candidates>();
 		for (const f of candidates) {
@@ -1561,8 +1555,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				else f.location = prior.location;
 			}
 		}
-		const refoldRound =
-			addressedRound || Math.max(...candidates.map((f) => f.roundRaised + 1));
+		const refoldRound = addressedRound || Math.max(...candidates.map((f) => f.roundRaised + 1));
 		verificationAddressed = boundedAddressed.length;
 		verificationRound = refoldRound;
 		initial.driverScore = computeDriverScore(ledger.findings, [
@@ -1881,7 +1874,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			return armAndReport("gate passed; GitHub auto-merge armed");
 		// Owner ruling (2026-12-08): the driver itself verifies CI before any
 		// merge. No repo has required checks configured, so GitHub auto-merge
-		// does NOT hold a merge for pending or failing checks — swarm PR #117
+		// does NOT hold a merge for pending or failing checks - swarm PR #117
 		// and OmpOS PR #75 merged at 5/5 over red/unfinished CI that way. When
 		// the review side has passed, wait for the checks to conclude and arm
 		// only on green; on red, hold the merge and name the failed checks.
