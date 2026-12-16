@@ -624,20 +624,27 @@ function trexQuarantineSecret(create: boolean): Buffer | null {
 	// AND a per-cwd corroborating copy (all written together only at
 	// real issuance); otherwise no secret authenticates from primary.
 	if (!create) {
-		if (!existing || !mirrorSecret || !existing.equals(mirrorSecret)) return null;
-		let corroborated = false;
-		try {
-			for (const n of readdirSync(dir)) {
-				if (!n.startsWith(".host-secret-")) continue;
-				try {
-					const st = lstatSync(join(dir, n));
-					if (st.isSymbolicLink() || !st.isFile() || (st.mode & 0o777) !== 0o600) continue;
-					const b = Buffer.from(readFileSync(join(dir, n), "utf8").trim(), "hex");
-					if (b.length >= 32 && b.equals(existing)) { corroborated = true; break; }
-				} catch { /* skip unreadable */ }
-			}
-		} catch { /* no corroboration */ }
-		return corroborated ? existing : null;
+		// F-46: any >=2-copy corroboration authenticates (primary+mirror,
+		// primary+any per-cwd, or mirror+any per-cwd). Deleting only the
+		// mirror or only a per-cwd copy must not destroy MAC validation
+		// while journal/.git-config/keyring anchors survive.
+		const perCwdEqual = (target: Buffer): boolean => {
+			try {
+				for (const n of readdirSync(dir)) {
+					if (!n.startsWith(".host-secret-")) continue;
+					try {
+						const st = lstatSync(join(dir, n));
+						if (st.isSymbolicLink() || !st.isFile() || (st.mode & 0o777) !== 0o600) continue;
+						const b = Buffer.from(readFileSync(join(dir, n), "utf8").trim(), "hex");
+						if (b.length >= 32 && b.equals(target)) return true;
+					} catch { /* skip unreadable */ }
+				}
+			} catch { /* no corroboration */ }
+			return false;
+		};
+		if (existing && ((mirrorSecret !== null && existing.equals(mirrorSecret)) || perCwdEqual(existing))) return existing;
+		if (!existing && mirrorSecret && perCwdEqual(mirrorSecret)) return mirrorSecret;
+		return null;
 	}
 	if (existing && !mirrorSecret) {
 		try { rmSync(path, { force: true }); } catch { /* recreate below may fail closed */ }
@@ -1040,6 +1047,31 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 			trexQuarantineParentPath(cwd),
 		];
 		if (anchors.some(freshFile)) return true;
+		// F-46: no corroborated secret survives -- fail closed on ANY
+		// surviving anchor presence (backdating mtimes must not clear
+		// quarantine), plus journal/.git-config/keyring anchors that
+		// live outside the marker-file set.
+		const anchorPresent = (p: string): boolean => {
+			try {
+				if (!lstatSync(p).isFile()) return false;
+				try {
+					const parsed = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
+					if (typeof parsed.at === "string") {
+						const age = Date.now() - Date.parse(parsed.at);
+						if (Number.isFinite(age) && (age < -300_000 || age > TREX_QUARANTINE_TTL_MS)) return false;
+					}
+				} catch { /* unparseable content still counts as present */ }
+				return true;
+			} catch { return false; }
+		};
+		if (anchors.some(anchorPresent)) return true;
+		const qHash = trexQuarantineCwdHash(cwd);
+		try {
+			const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
+			if (readFileSync(journal, "utf8").split("\n").some((l) => { try { return (JSON.parse(l) as { cwdHash?: unknown }).cwdHash === qHash; } catch { return false; } })) return true;
+		} catch { /* absent */ }
+		try { if (readFileSync(join(cwd, ".git", "config"), "utf8").includes(`trex-quarantine-${qHash}`)) return true; } catch { /* absent */ }
+		try { if (readTrexKeyringAnchor(cwd)) return true; } catch { /* absent */ }
 	}
 	// F-45/F-46: per-cwd secret, journal and .git/config anchors are honoured only via MAC validation in trexQuarantineMarkerIsValid (journal/git-config mac fields checked there); bare presence/freshness from a same-uid helper must never forge quarantine.
 	// F-49: cache/config/data/.git-file anchors require MAC validation
@@ -1163,6 +1195,15 @@ function isOwnDescendant(pid: number): boolean {
 const fixerOwnedPids = new Map<number, string>();
 /** F-47: cwd of the fixer window; a new same-uid pid whose /proc cwd is inside it is fixer-owned even after double-fork reparenting to init (ppid chain gone within one poll). */
 let fixerWindowCwd: string | undefined;
+/** F-47/F-48: cwd of the last fixer window ever recorded in this process (never cleared by a no-fixer finish), so patch collection can fail closed when a window ran but no finish baseline survives. */
+let fixerWindowSeenCwd: string | undefined;
+export function trexFixerWindowSeenFor(cwd: string): boolean {
+	if (!fixerWindowSeenCwd) return false;
+	try { return fixerWindowSeenCwd === cwd || fixerWindowSeenCwd === realpathSync(cwd); }
+	catch { return fixerWindowSeenCwd === cwd; }
+}
+/** F-47: new-in-window same-uid pids seen by the during-session poll that are neither recorded-owned nor own descendants (e.g. spawned via a pre-existing supervisor). Persisted evidence: a helper that exits before the post-fixer sweep still fails closed. */
+const fixerUnattributedSeen = new Set<string>();
 function pidPpid(pid: number): number | null {
 	try {
 		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -1176,6 +1217,24 @@ function pidCwdInside(pid: number, root: string): boolean {
 		const rootReal = realpathSync(root);
 		return cwd === rootReal || cwd.startsWith(`${rootReal}/`);
 	} catch { return false; }
+}
+/** F-47: widen the during-session poll beyond our descendant tree -- a helper spawned via a pre-existing supervisor (or double-forked before the descendant poll) is invisible to recordOwnDescendantPids and may exit before the post-fixer sweep. Record every new-in-window same-uid pid: own descendants and cwd-inside-checkout pids become fixer-owned (killable), the rest are persisted unattributed evidence that fails the sweep closed even after they exit. */
+function recordNewWindowPids(before: Map<number, string>): void {
+	const live = snapshotLivePids();
+	const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+	for (const [pid, start] of live) {
+		if (pid === process.pid || before.get(pid) === start) continue;
+		if (fixerOwnedPids.get(pid) === start) continue;
+		if (euid !== undefined) {
+			try {
+				const m = /^Uid:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
+				if (!m || Number(m[1]) !== euid) continue;
+			} catch { continue; }
+		}
+		if (isOwnDescendant(pid)) { fixerOwnedPids.set(pid, start); continue; }
+		if (fixerWindowCwd && pidCwdInside(pid, fixerWindowCwd)) { fixerOwnedPids.set(pid, start); continue; }
+		fixerUnattributedSeen.add(`${pid}:${start}`);
+	}
 }
 /** F-52/F-47: cheap poll -- BFS only OUR descendant tree via per-pid
  * task/children files (never a full /proc scan), recording new-in-window
@@ -1319,7 +1378,7 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 			.filter(([pid, start]) => fixerOwnedPids.get(pid) === start || before.get(pid) !== start)
 			.map(([pid]) => pid)
 			.filter(isVictim);
-		if (victims.length === 0) return killedAnyVictim || hasUnattributedNewProcess(liveNow);
+		if (victims.length === 0) return killedAnyVictim || fixerUnattributedSeen.size > 0 || hasUnattributedNewProcess(liveNow);
 		killedAnyVictim = true;
 		for (const pid of victims) { try { process.kill(pid, "SIGSTOP"); } catch { /* gone */ } }
 		for (const pid of victims) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
@@ -1334,7 +1393,7 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 	const unattributedNewProcess = hasUnattributedNewProcess(lastLiveNow ?? snapshotLivePids());
 	// F-48: survivors remain -- caller must fail closed (quarantine).
 	// F-51: reuse the last pass snapshot instead of a fresh full scan.
-	return killedAnyVictim || unattributedNewProcess || [...(lastLiveNow ?? snapshotLivePids()).keys()].some(isVictim);
+	return killedAnyVictim || fixerUnattributedSeen.size > 0 || unattributedNewProcess || [...(lastLiveNow ?? snapshotLivePids()).keys()].some(isVictim);
 }
 function pinSpoolDir(dir: string): void {
 	spoolDirPins.set(dir, (spoolDirPins.get(dir) ?? 0) + 1);
@@ -3551,6 +3610,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			lastFixerPidsBefore = undefined;
 			fixerWindowCwd = undefined;
 			fixerOwnedPids.clear();
+			fixerUnattributedSeen.clear();
 			lastFinishTreeDigest = undefined;
 			lastFinishDigestUnavailable = undefined;
 		}
@@ -4039,6 +4099,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// F-47: a new run's window starts with no owned records -- stale
 			// pid records from an earlier run in this process never carry over.
 			fixerOwnedPids.clear();
+			fixerUnattributedSeen.clear();
+			fixerWindowSeenCwd = input.cwd;
 			fixerWindowCwd = input.cwd;
 		}
 		const fixerPidsBefore = firstFixerPidsBefore;
@@ -4051,7 +4113,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// full-/proc synchronous scan, no event-loop starvation of the
 		// worktree heartbeat timers); killing happens at settle below.
 		const fixerPoll = setInterval(() => {
-			try { recordOwnDescendantPids(fixerPidsBefore); } catch { /* next poll */ }
+			try { recordOwnDescendantPids(fixerPidsBefore); recordNewWindowPids(fixerPidsBefore); } catch { /* next poll */ }
 		}, 50);
 		(fixerPoll as { unref?: () => void }).unref?.();
 		try {
@@ -4079,7 +4141,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			);
 			return finish("UNRESOLVED", unresolved);
 		}
-		fixerResults.push(fixerResult);
+		// F-45: never store the fixer summary verbatim in the published artefact -- whole-secret forms are redacted at capture (fragment audits below still run on the redacted text plus patch texts).
+		try { fixerResults.push({ ...fixerResult, summary: redactSecrets(fixerResult.summary ?? "", ...trexHostSecretValues()) }); } catch { fixerResults.push(fixerResult); }
 		if (input.signal?.aborted) {
 			const audit = await auditFixerThrow();
 			transition(
@@ -4174,6 +4237,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			return [
 				[...s].map((ch) => `&#${ch.codePointAt(0)};`).join(""),
 				[...s].map((ch) => `&#x${(ch.codePointAt(0) as number).toString(16)};`).join(""),
+				[...s].map((ch) => `&#X${(ch.codePointAt(0) as number).toString(16)};`).join(""),
+				[...s].map((ch) => `&#x${(ch.codePointAt(0) as number).toString(16).toUpperCase()};`).join(""),
 				[...s].map((ch) => `&#X${(ch.codePointAt(0) as number).toString(16).toUpperCase()};`).join(""),
 				pct(false), pct(true), fullwidth,
 			];
@@ -4293,6 +4358,29 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// fragments there tile together with fragments in the retained
 		// patch -- audit summaries as extra after-texts (before = empty).
 		const summaryTexts = fixerResults.map((r) => r.summary ?? "");
+		// F-45: decode-then-tile -- a credential whose fragments are each
+		// entity/percent/fullwidth-encoded (mixed encodings per fragment,
+		// matching the ci-suites encodedLeak check) tiles no single
+		// uniform form above; decode every audit text first, then tile
+		// the raw secrets over the decoded texts.
+		const decodeAuditText = (t: string | null): string | null => {
+			if (t === null) return null;
+			const fromCp = (m: string, cp: number): string => Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+			let out = t
+				.replace(/&#(\d+);/g, (m, n) => fromCp(m, Number(n)))
+				.replace(/&#x([0-9a-fA-F]+);/gi, (m, n) => fromCp(m, Number.parseInt(n, 16)));
+			out = out.replace(/[\uFF01-\uFF5E\u3000]/g, (ch) => ch === "\u3000" ? " " : String.fromCodePoint((ch.codePointAt(0) as number) - 0xfee0));
+			if (out.includes("%")) {
+				const bytes: number[] = [];
+				for (let i = 0; i < out.length; i += 1) {
+					const h = out.slice(i + 1, i + 3);
+					if (out[i] === "%" && /^[0-9a-fA-F]{2}$/.test(h)) { bytes.push(Number.parseInt(h, 16)); i += 2; }
+					else for (const b of Buffer.from(out[i] as string, "utf8")) bytes.push(b);
+				}
+				out = Buffer.from(bytes).toString("utf8");
+			}
+			return out;
+		};
 		const auditAfterTexts: (string | null)[] = [...afterTexts, ...summaryTexts];
 		const auditBeforeTexts: (string | null)[] = [...beforeTexts, ...summaryTexts.map(() => "")];
 		// F-50: async loop yielding between forms so heartbeat timers run.
@@ -4316,6 +4404,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			try { base32Form = Buffer.from(s, "utf8").toString("base32" as BufferEncoding); } catch { /* unsupported */ }
 			const forms = [
 				s,
+				s.toUpperCase(),
+				s.toLowerCase(),
 				Buffer.from(s, "utf8").toString("base64").replace(/=+$/, ""),
 				Buffer.from(s, "utf8").toString("base64url"),
 				Buffer.from(s, "utf8").toString("hex"),
@@ -4345,6 +4435,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				}
 				if (tilesAcrossFiles(f, auditAfterTexts) && !tilesAcrossFiles(f, auditBeforeTexts)) { fragmentedSecret = true; break fragLoop; }
 			}
+			if (tilesAcrossFiles(s, auditAfterTexts.map(decodeAuditText)) && !tilesAcrossFiles(s, auditBeforeTexts.map(decodeAuditText))) { fragmentedSecret = true; break fragLoop; }
 		}
 		}
 		const allCaptured = afterTexts.every((t) => t !== null);

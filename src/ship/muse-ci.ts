@@ -66,7 +66,7 @@ import {
 	type CiSuitesSession,
 	type CiSuitesVerdictInfo,
 } from "./ci-suites.ts";
-import { killSurvivingTrexFixerProcesses, trexFinishDigestUnavailableFor, trexFinishTreeDigestFor, trexTreeDigest } from "./trex/loop/loop.ts";
+import { killSurvivingTrexFixerProcesses, trexFinishDigestUnavailableFor, trexFinishTreeDigestFor, trexFixerWindowSeenFor, trexTreeDigest } from "./trex/loop/loop.ts";
 import {
 	anyHierarchyLegCredentialed,
 	createHierarchySession,
@@ -871,6 +871,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// surviving helper could write in the gap). No recorded TREX
 		// finish at all (no fixer window) is the only safe absence.
 		try { if (trexFinishDigestUnavailableFor(input.cwd)) return false; } catch { return false; }
+		// F-48: a TREX fixer window ran for this cwd but no finish baseline survives -- a helper write during fixMuseFindings collection would be committed as the shared-cwd diff with nothing to differ from. Fail closed; absence is safe only when no window ever ran.
+		try { if (trexFixerWindowSeenFor(input.cwd)) return false; } catch { return false; }
 		return true;
 	};
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
@@ -919,6 +921,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					cwd: input.cwd,
 					timeoutMs,
 				});
+			}
+			// F-48: re-validate immediately before push -- HEAD must still be the commit fixMuseFindings produced (a helper committing in the post-check gap moves HEAD and would be pushed).
+			{
+				const headNow = run(["git", "rev-parse", "HEAD"], { cwd: input.cwd, timeoutMs });
+				if (headNow.exitCode !== 0 || headNow.stdout.trim() !== fixed.headSha || !(await trexSafeToCollectPatch())) {
+					ciSuitesBlocked = true;
+					return { ok: false, error: "trex quarantine: HEAD/tree changed after fix window; refusing to push" };
+				}
 			}
 			const push = run(["git", "push", "origin", `HEAD:${headRef}`], {
 				cwd: input.cwd,
