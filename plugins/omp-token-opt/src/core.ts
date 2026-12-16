@@ -420,7 +420,13 @@ function graphemeSafeSlice(text: string, limit: number): string {
 	for (let j = 0; j < escEnd; ) {
 		const c = text.charCodeAt(j);
 		const isIntro =
-			c === 0x1b || c === 0x9b || c === 0x9d || c === 0x90 || c === 0x98 || c === 0x9e || c === 0x9f;
+			c === 0x1b ||
+			c === 0x9b ||
+			c === 0x9d ||
+			c === 0x90 ||
+			c === 0x98 ||
+			c === 0x9e ||
+			c === 0x9f;
 		if (isIntro) {
 			const seqEnd = escapeSequenceEndAt(text, j, escEnd + 1);
 			if (seqEnd > escEnd) {
@@ -901,8 +907,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// shrinkToolText can return its input unchanged oversize (saved<=0 once the
 			// omitted marker is counted, or editable-source no-op): force a headTail cut
 			// then (F-2), so TAB/isolate expansion is bounded at every budget tier.
-			let sized =
-				normalized.length > cap ? shrinkToolText(normalized, cap).text : normalized;
+			let sized = normalized.length > cap ? shrinkToolText(normalized, cap).text : normalized;
 			if (sized.length > cap) sized = hardCapFinal(sized, cap);
 			if (sized === cur) return hardCapFinal(sized, cap);
 			cur = sized;

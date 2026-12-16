@@ -173,6 +173,8 @@ function isStrongRtl(cp: number): boolean {
 function neutralizeMixedDirection(text: string): { text: string; runs: number } {
 	let runs = 0;
 	const lines = text.split("\n").map((line) => {
+		// ASCII lines hold no strong RTL point, so the pass below returns them unchanged; skip its per-point work.
+		if (!/[\u0080-\uffff]/.test(line)) return line;
 		const toks: { s: string; dir: "ltr" | "rtl" | "mark" | "digit" | "other" }[] = [];
 		for (let i = 0; i < line.length; ) {
 			const d = codePointAt(line, i);
