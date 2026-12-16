@@ -338,6 +338,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		const stdout = result.text;
 		const line = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
 		if (line.length === 0 || line.includes("\n") || !line.startsWith("rtk ")) return null;
+		// A host that cannot ask must not be handed an approval-deferred rewrite: it would apply it silently.
+		if (result.exitCode === 3 && !caps.askOnToolInputRewrite) return null;
 		return { command: line, requiresApproval: result.exitCode === 3 };
 	}
 
@@ -710,8 +712,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 	});
 
-	// The rtk rewrite spawns a local program and replaces the call's input.
-	if (caps.rewriteToolInput && caps.inProcess) {
+	// The rtk rewrite spawns a local program and replaces the call's input. Gated on spawning, not on sharing the host process: a hook process can rewrite without the in-process-only features (graph tools, `rtk gain`) running.
+	if (caps.rewriteToolInput && caps.spawnLocalPrograms) {
 		host.on("toolCall", async (event) => {
 			try {
 				if (event.toolName !== "bash") return undefined;

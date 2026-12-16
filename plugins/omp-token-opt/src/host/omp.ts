@@ -192,13 +192,15 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 			pi.on("turn_start", () => handler());
 		},
 		toolCall(handler) {
-			pi.on("tool_call", (event) =>
-				handler({
+			pi.on("tool_call", async (event) => {
+				const reply = await handler({
 					toolName: event.toolName,
 					cwd: typeof event.cwd === "string" ? event.cwd : undefined,
 					input: event.input,
-				}),
-			);
+				});
+				// omp cannot ask before applying a rewritten input: never apply an approval-deferred rewrite silently.
+				return reply?.requiresApproval ? undefined : reply;
+			});
 		},
 		toolResult(handler) {
 			pi.on("tool_result", (event) => {
@@ -243,7 +245,8 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 	};
 
 	return {
-		capabilities: { ...FULL_CAPABILITIES, ...capabilities },
+		// omp's tool_call reply has no way to ask before applying a rewritten input, so approval-deferred (rtk exit 3) rewrites are suppressed by the core.
+		capabilities: { ...FULL_CAPABILITIES, askOnToolInputRewrite: false, ...capabilities },
 		setLabel: (label) => pi.setLabel(label),
 		emitSavings: (snapshot) => {
 			pi.events?.emit(SAVINGS_EVENT, snapshot);

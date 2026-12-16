@@ -20,8 +20,12 @@ export interface HostCapabilities {
 	rewriteSystemPrompt: boolean;
 	/** The host reports each outgoing provider request. False: payload size and prefix-stability measurements are skipped. */
 	providerRequestHook: boolean;
-	/** The plugin shares the host's process and filesystem. False: no local programs are spawned, so the rtk rewrite and the graph tools are skipped. */
+	/** The plugin shares the host's process and filesystem. False: the graph tools and the `rtk gain` total-saved read are skipped. */
 	inProcess: boolean;
+	/** The binding's process may spawn local programs. False: the shell-command rewrite is skipped. Distinct from `inProcess`, which a hook process spawning `rtk` does not satisfy. */
+	spawnLocalPrograms: boolean;
+	/** The host can ask before running a rewritten tool call whose approval was deferred (rtk exit 3). False: such a rewrite is suppressed and the original call is left to the host's own approval flow. */
+	askOnToolInputRewrite: boolean;
 }
 
 /** Every capability on. A binding starts from this and clears what its host lacks. */
@@ -31,6 +35,8 @@ export const FULL_CAPABILITIES: Readonly<HostCapabilities> = Object.freeze({
 	rewriteSystemPrompt: true,
 	providerRequestHook: true,
 	inProcess: true,
+	spawnLocalPrograms: true,
+	askOnToolInputRewrite: true,
 });
 
 export type NotifyLevel = "info" | "warning" | "error";

@@ -95,10 +95,14 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			expect(h.isRegistered("shutdown")).toBe(false);
 		});
 
-		test("a host outside the plugin's process is offered no graph tools and no rtk rewrite", () => {
-			const h = mount({ inProcess: false });
+		test("a host outside the plugin's process is offered no graph tools and no rtk rewrite unless it can spawn", () => {
+			const h = mount({ inProcess: false, spawnLocalPrograms: false });
 			expect(h.toolNames()).toEqual(["read_span"]);
 			expect(h.isRegistered("toolCall")).toBe(false);
+			// Spawning without sharing the host process (a hook process) still rewrites, but gets no graph tools.
+			const hook = mount({ inProcess: false, spawnLocalPrograms: true });
+			expect(hook.toolNames()).toEqual(["read_span"]);
+			expect(hook.isRegistered("toolCall")).toBe(true);
 		});
 
 		test("a valid host session id names the session; a missing or unsafe one uses the default", async () => {
@@ -186,10 +190,17 @@ export function runHostContract(name: string, make: MakeHarness): void {
 				input: { command: "rtk fake git status" },
 			});
 			const deferred = mount({}, { rtkBinary: () => script(3, true) });
-			expect(await deferred.emit("toolCall", event)).toEqual({
-				input: { command: "rtk fake git status" },
-				requiresApproval: true,
-			});
+			// Only a host that can ask is handed the approval-deferred rewrite; one that cannot gets the original call left alone.
+			expect(await deferred.emit("toolCall", event)).toEqual(
+				deferred.host.capabilities.askOnToolInputRewrite
+					? { input: { command: "rtk fake git status" }, requiresApproval: true }
+					: undefined,
+			);
+			const cannotAsk = mount(
+				{ askOnToolInputRewrite: false },
+				{ rtkBinary: () => script(3, true) },
+			);
+			expect(await cannotAsk.emit("toolCall", event)).toBeUndefined();
 			for (const code of [1, 2]) {
 				const h = mount({}, { rtkBinary: () => script(code, code === 2) });
 				expect(await h.emit("toolCall", event)).toBeUndefined();

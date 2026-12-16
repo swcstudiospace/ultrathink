@@ -14,7 +14,6 @@ import type {
 	HostCommand,
 	HostEventMap,
 	HostTool,
-	SessionStartEvent,
 	SystemPromptRewrite,
 	ToolInputRewrite,
 } from "./types.ts";
@@ -25,6 +24,9 @@ export const MUSE_CAPABILITIES: Readonly<HostCapabilities> = Object.freeze({
 	rewriteSystemPrompt: true,
 	providerRequestHook: false,
 	inProcess: false,
+	// The hook process spawns rtk locally even though Muse is not in-process for the core's other features.
+	spawnLocalPrograms: true,
+	askOnToolInputRewrite: true,
 });
 
 /** The fields of Muse's Claude-shaped hook payload that the binding reads. */
@@ -51,8 +53,7 @@ export type MuseHookOutput =
 type Handlers = { [K in keyof HostEventMap]?: HostEventMap[K] };
 
 class CaptureHost implements Host {
-	// The hook process itself spawns rtk locally, so the rewrite path runs here even though Muse is not in-process for the core's other features.
-	readonly capabilities = { ...MUSE_CAPABILITIES, inProcess: true };
+	readonly capabilities = MUSE_CAPABILITIES;
 	readonly handlers: Handlers = {};
 	registerTool(_tool: HostTool): void {
 		// Muse hooks cannot register tools.
@@ -81,8 +82,7 @@ export async function runMuseHook(
 		const event = str(payload.hook_event_name);
 		const host = new CaptureHost();
 		createTokenOpt(host, deps);
-		const start: SessionStartEvent = { sessionId: str(payload.session_id) || undefined };
-		await host.handlers.sessionStart?.(start);
+		// No sessionStart: this is a fresh one-shot process per event and neither handler below needs session state. Driving the once-per-session handler here would repeat its ledger reads and `rtk gain` spawn on every tool call.
 		const cwd = str(payload.cwd) || undefined;
 
 		if (event === "PreToolUse") {
