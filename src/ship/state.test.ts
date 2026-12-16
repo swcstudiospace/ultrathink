@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
 	existsSync,
+	lstatSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -427,6 +428,18 @@ describe("bindShip", () => {
 				100,
 			).outcome,
 		).toBe("mismatch");
+	});
+
+	test("expectedDev/expectedIno from the caller's snapshot are rechecked under lock (F-6)", () => {
+		seed();
+		const st = lstatSync(statePath);
+		expect(bindShip(statePath, PR7, { expectedDev: st.dev, expectedIno: st.ino + 1 }, 100).outcome).toBe(
+			"mismatch",
+		);
+		expect(readShip(statePath)?.pr).toBeUndefined();
+		expect(bindShip(statePath, PR7, { expectedDev: st.dev, expectedIno: st.ino }, 100).outcome).toBe(
+			"bound",
+		);
 	});
 
 	test("re-binding the same PR with a new head resets review/merge state (attempts log kept)", () => {

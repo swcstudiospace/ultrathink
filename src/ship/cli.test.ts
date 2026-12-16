@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultStateDir, type SessionRecord } from "../claude/state.ts";
@@ -4068,6 +4068,91 @@ describe("session↔PR binding commands", () => {
 		);
 		expect(unprovenBase.output).toMatchObject({ ok: false });
 		expect(readShip(bindPath())?.pr?.base).toBe("");
+	});
+
+	test("F-4/F-7: a deleted-and-recreated sessions dir re-pins in-process and the persistent anchor tracks it", async () => {
+		seedSession();
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true });
+		const anchor = JSON.parse(readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8"));
+		const dirStat = lstatSync(sessionsDir());
+		expect(anchor).toMatchObject({ dev: dirStat.dev, ino: dirStat.ino });
+		// seedSession deletes and recreates the sessions dir (new inode): the pinned
+		// fd proves the old dir deleted without /proc, so the anchor may be replaced.
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" },
+			updatedAt: 1,
+		});
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+			ok: true,
+			done: true,
+			pr: { number: 7 },
+		});
+	});
+
+	test("F-6: a file-level swap inside the sessions dir during the GitHub check mismatches the locked bind", async () => {
+		seedSession();
+		const base = deps();
+		const racing: ShipDeps = {
+			...base,
+			github: (cwd) => {
+				const inner = base.github(cwd);
+				return {
+					...inner,
+					prStatus: (n, repo) => {
+						const attacker = join(sessionsDir(), "attacker.json");
+						writeFileSync(
+							attacker,
+							JSON.stringify({ sessionId: "attacker", at: 1, result: { original: "x" }, workRepos: ["o/r"] }),
+						);
+						renameSync(attacker, bindPath());
+						return inner.prStatus(n, repo);
+					},
+				};
+			},
+		};
+		const out = await runShip(bindArgv(), racing);
+		expect(out.output).toMatchObject({ ok: false });
+		expect(String(out.output.reason)).toContain("changed before the bind");
+		const saved = JSON.parse(readFileSync(bindPath(), "utf8"));
+		expect(saved.sessionId).toBe("attacker");
+		expect(saved.ship?.pr).toBeUndefined();
+	});
+
+	test("F-9: the trusted path under a legitimate symlink ancestor is accepted", async () => {
+		const realBase = mkdtempSync(join(homedir(), ".ultrathink-bind-f9-real-"));
+		const linkBase = join(homedir(), `.ultrathink-bind-f9-link-${process.pid}`);
+		try {
+			symlinkSync(realBase, linkBase, "dir");
+			process.env.ULTRATHINK_STATE_DIR = join(linkBase, "state");
+			const sDir = join(realBase, "state", "sessions");
+			mkdirSync(sDir, { recursive: true });
+			writeFileSync(
+				join(sDir, "s.json"),
+				JSON.stringify({
+					sessionId: "s",
+					at: 1,
+					result: { original: "ship it" },
+					workRepos: ["o/r"],
+					ship: {
+						phase: "pr-open",
+						rounds: [],
+						pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" },
+						updatedAt: 1,
+					},
+				}),
+			);
+			const out = await runShip(
+				["bound", "--state", join(linkBase, "state", "sessions", "s.json")],
+				deps(),
+			);
+			expect(out.output).toMatchObject({ ok: true, done: true, pr: { number: 7 } });
+		} finally {
+			process.env.ULTRATHINK_STATE_DIR = bindStateDir;
+			rmSync(linkBase, { force: true });
+			rmSync(realBase, { recursive: true, force: true });
+		}
 	});
 
 	test("bound on a missing file and find on a missing directory are data errors at exit 0", async () => {

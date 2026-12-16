@@ -5,7 +5,7 @@
  * Prints one JSON object; always exits 0 except usage errors (2). Fails open; the merge gate on the phase record fails closed.
  * `phase verify` is read-only: it checks the phase record and never writes.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, realpathSync } from "node:fs";
+import { closeSync, constants, fsyncSync, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, realpathSync, writeSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import type { ClaudeCompleter } from "../claude/complete.ts";
@@ -2010,29 +2010,126 @@ async function stepRun(ctx: Ctx): Promise<Output> {
 // A pinned dir that was deleted (not renamed — /proc fd link shows "(deleted)")
 // may be legitimately recreated and re-pinned.
 interface SessionsPin { real: string; dev: number; ino: number; fd: number }
+interface SessionsAnchor { dev: number; ino: number; real: string }
 const sessionsPins = new Map<string, SessionsPin>();
+/** Anchors (dev/ino) this process proved deleted via its fd; only these may be replaced in the persistent anchor. */
+const provenDeletedPins = new Map<string, { dev: number; ino: number }>();
+function anchorPath(lexical: string): string {
+	return join(dirname(lexical), ".sessions-anchor.json");
+}
+/** Persistent anchor (F-7): null = absent, undefined = corrupt/unreadable (fail closed, never overwrite). */
+function readAnchor(lexical: string): SessionsAnchor | null | undefined {
+	if (constants.O_NOFOLLOW === undefined) return undefined;
+	let fd: number | undefined;
+	try {
+		fd = openSync(anchorPath(lexical), (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
+		const st = fstatSync(fd);
+		if (!st.isFile() || st.size > 4096) return undefined;
+		const buf = Buffer.alloc(st.size);
+		let off = 0;
+		while (off < st.size) {
+			const n = readSync(fd, buf, off, st.size - off, off);
+			if (n <= 0) return undefined;
+			off += n;
+		}
+		const parsed: unknown = JSON.parse(buf.toString("utf8", 0, off));
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+		const { dev, ino, real } = parsed as SessionsAnchor;
+		if (typeof dev !== "number" || typeof ino !== "number" || typeof real !== "string" || !real) return undefined;
+		return { dev, ino, real };
+	} catch (error) {
+		return (error as { code?: string })?.code === "ENOENT" ? null : undefined;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean): boolean {
+	try {
+		if (replace) {
+			writeFileAtomic(anchorPath(lexical), `${JSON.stringify(anchor)}\n`);
+			return true;
+		}
+		let fd: number | undefined;
+		try {
+			fd = openSync(
+				anchorPath(lexical),
+				(constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+				0o600,
+			);
+			writeSync(fd, `${JSON.stringify(anchor)}\n`);
+			fsyncSync(fd);
+			return true;
+		} catch (error) {
+			if ((error as { code?: string })?.code !== "EEXIST") return false;
+			const existing = readAnchor(lexical);
+			return existing !== null && existing !== undefined && existing.dev === anchor.dev && existing.ino === anchor.ino && existing.real === anchor.real;
+		} finally {
+			if (fd !== undefined) closeSync(fd);
+		}
+	} catch {
+		return false;
+	}
+}
+/** Portable deleted-dir proof (F-4): an unlinked dir's open fd has nlink 0 on Linux and macOS alike (no /proc needed). */
+function pinWasDeleted(pin: SessionsPin): boolean {
+	try {
+		if (fstatSync(pin.fd).nlink === 0) return true;
+	} catch { /* fall through to the /proc probe */ }
+	try {
+		return readlinkSync(`/proc/self/fd/${pin.fd}`).endsWith("(deleted)");
+	} catch {
+		return false;
+	}
+}
 function sessionsPin(): SessionsPin | undefined {
 	const lexical = resolve(join(defaultStateDir(), "sessions"));
-	const cached = sessionsPins.get(lexical);
+	let cached = sessionsPins.get(lexical);
+	if (cached && pinWasDeleted(cached)) {
+		provenDeletedPins.set(lexical, { dev: cached.dev, ino: cached.ino });
+		try { closeSync(cached.fd); } catch { /* already closed */ }
+		sessionsPins.delete(lexical);
+		cached = undefined;
+	}
+	let lst: ReturnType<typeof lstatSync>;
 	try {
-		const lst = lstatSync(lexical);
-		if (cached) {
-			if (!lst.isSymbolicLink() && lst.isDirectory() && lst.dev === cached.dev && lst.ino === cached.ino)
-				return cached;
-			let deleted = false;
-			try { deleted = readlinkSync(`/proc/self/fd/${cached.fd}`).endsWith("(deleted)"); } catch { deleted = false; }
-			if (!deleted) return undefined;
-			closeSync(cached.fd);
-			sessionsPins.delete(lexical);
-		} else if (lst.isSymbolicLink() || !lst.isDirectory()) return undefined;
+		lst = lstatSync(lexical);
+	} catch {
+		return undefined;
+	}
+	if (cached) {
+		return !lst.isSymbolicLink() && lst.isDirectory() && lst.dev === cached.dev && lst.ino === cached.ino
+			? cached
+			: undefined;
+	}
+	if (lst.isSymbolicLink() || !lst.isDirectory()) return undefined;
+	let fd: number | undefined;
+	try {
 		const real = realpathSync(lexical);
-		const fd = openSync(lexical, constants.O_RDONLY ?? 0);
+		fd = openSync(lexical, constants.O_RDONLY ?? 0);
 		const st = fstatSync(fd);
-		if (!st.isDirectory() || st.dev !== lst.dev || st.ino !== lst.ino) { closeSync(fd); return undefined; }
+		if (!st.isDirectory() || st.dev !== lst.dev || st.ino !== lst.ino) { closeSync(fd); fd = undefined; return undefined; }
+		const candidate: SessionsAnchor = { dev: st.dev, ino: st.ino, real };
+		const anchor = readAnchor(lexical);
+		if (anchor === undefined) { closeSync(fd); fd = undefined; return undefined; }
+		if (anchor) {
+			// A whole-call swap completed before this process started mismatches the
+			// persistent anchor and fails closed (F-7); only an anchor this process
+			// proved deleted via its fd (legit delete/recreate, F-4) may be replaced.
+			if (!(anchor.dev === candidate.dev && anchor.ino === candidate.ino && anchor.real === candidate.real)) {
+				const proven = provenDeletedPins.get(lexical);
+				const mayReplace = proven !== undefined && proven.dev === anchor.dev && proven.ino === anchor.ino;
+				if (!mayReplace || !writeAnchor(lexical, candidate, true)) { closeSync(fd); fd = undefined; return undefined; }
+			}
+		} else if (!writeAnchor(lexical, candidate, false)) {
+			closeSync(fd); fd = undefined; return undefined;
+		}
 		const pin: SessionsPin = { real, dev: st.dev, ino: st.ino, fd };
+		fd = undefined;
 		sessionsPins.set(lexical, pin);
+		provenDeletedPins.delete(lexical);
 		return pin;
 	} catch {
+		if (fd !== undefined) closeSync(fd);
 		return undefined;
 	}
 }
@@ -2076,12 +2173,23 @@ function hasSymlinkComponent(resolved: string): boolean {
 			return false;
 		}
 	};
+	// Legitimate symlink ancestors above the trusted root (F-9, e.g. /home -> /data/home)
+	// do not reject the trusted path itself: ancestors of the trusted sessions dir
+	// (lexical or real) are exempt — realpath + pinned-inode + anchor checks above bind
+	// the target — while the trusted dir itself and everything below it are still walked.
+	const trustedLexical = resolve(join(defaultStateDir(), "sessions"));
+	const trustedReal = sessionsPin()?.real;
+	const isProperAncestorOfTrusted = (prefix: string) => {
+		const covers = (root: string) =>
+			root.length > prefix.length && root.startsWith(prefix.endsWith(sep) ? prefix : prefix + sep);
+		return covers(trustedLexical) || (trustedReal !== undefined && covers(trustedReal));
+	};
 	const parts = resolved.split(sep).filter((part) => part !== "");
 	let current = resolved.startsWith(sep) ? sep : "";
 	for (const part of parts) {
 		current = current === sep || current === "" ? join(current, part) : join(current, part);
 		try {
-			if (lstatSync(current).isSymbolicLink() && !isExempt(current)) return true;
+			if (lstatSync(current).isSymbolicLink() && !isExempt(current) && !isProperAncestorOfTrusted(current)) return true;
 		} catch {
 			// Missing component (dir/file not created yet): no symlink at/below it
 			// can exist; callers fail closed via their realpath/containment checks.
@@ -2156,7 +2264,8 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	// archived into history, or used to evict the legitimate entry. The prior-PR snapshot is always
 	// handed to bindShip as the locked re-check (null when the snapshot had none), so a bind landing
 	// between this read and the locked write mismatches instead of being silently displaced/upated.
-	const record = readRecordNoFollow(resolve(ctx.statePath));
+	const snapshot = readBoundSnapshot(ctx.statePath);
+	const record = snapshot?.record;
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
 	// A corrupt/partial ship section can carry `pr: null` (or any non-object): normalize
@@ -2230,6 +2339,7 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		expectedPriorPr: priorPr ?? null,
 		expectedOrigins: sessionOriginRepos(record),
 		confine: (p) => inSessionsDir(p),
+		...(snapshot ? { expectedDev: snapshot.dev, expectedIno: snapshot.ino } : {}),
 	}, ctx.deps.now());
 	switch (result.outcome) {
 		case "bound":
@@ -2277,16 +2387,10 @@ function readRecordNoFollowBound(
 	path: string,
 ): { record: ShipRecord; dev: number; ino: number } | undefined {
 	if (constants.O_NOFOLLOW === undefined) {
-		// Degraded fallback (as in state.ts readRecord): plain read where
-		// O_NOFOLLOW is unavailable, instead of failing every command.
-		try {
-			const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-			const lst = lstatSync(path);
-			return { record: parsed as ShipRecord, dev: lst.dev, ino: lst.ino };
-		} catch {
-			return undefined;
-		}
+		// Fail closed (F-8): a plain pathname read cannot be bound to the lstat
+		// inode (swap between read and lstat, or a symlink's own inode), so no
+		// record may be attributed to an inode on degraded platforms.
+		return undefined;
 	}
 	let fd: number | undefined;
 	try {
@@ -2346,8 +2450,34 @@ function readRecordNoFollowBound(
 	}
 }
 
-function readRecordNoFollow(path: string): ShipRecord | undefined {
-	return readRecordNoFollowBound(path)?.record;
+/**
+ * Snapshot read tied to its inode (F-5): lstat before and after the O_NOFOLLOW
+ * read must name the same non-symlink file the bytes came from, so a replacement
+ * of the state file inside the pinned dir between confinement and read cannot
+ * substitute an attacker-chosen record. Callers thread dev/ino into the locked
+ * writers (F-6) so the lock-time read must be this same inode.
+ */
+function readBoundSnapshot(
+	statePath: string,
+): { record: ShipRecord; dev: number; ino: number } | undefined {
+	const resolved = resolve(statePath);
+	let pre: ReturnType<typeof lstatSync>;
+	try {
+		pre = lstatSync(resolved);
+		if (pre.isSymbolicLink() || !pre.isFile()) return undefined;
+	} catch {
+		return undefined;
+	}
+	const bound = readRecordNoFollowBound(resolved);
+	if (!bound || bound.dev !== pre.dev || bound.ino !== pre.ino) return undefined;
+	try {
+		const post = lstatSync(resolved);
+		if (post.isSymbolicLink() || !post.isFile() || post.dev !== bound.dev || post.ino !== bound.ino)
+			return undefined;
+	} catch {
+		return undefined;
+	}
+	return bound;
 }
 
 /** The session → PR direction of the binding: the PR recorded in the session's ship section, or null. */
@@ -2359,7 +2489,8 @@ function stepBound(ctx: Ctx): Output {
 	}
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
-	const record = readRecordNoFollow(resolve(ctx.statePath));
+	const snapshot = readBoundSnapshot(ctx.statePath);
+	const record = snapshot?.record;
 	if (!record) return { ok: false, done: false, reason: "state file missing or unreadable" };
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
@@ -2464,7 +2595,8 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }): Output {
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
-	const boundRecord = readRecordNoFollow(resolve(ctx.statePath));
+	const snapshot = readBoundSnapshot(ctx.statePath);
+	const boundRecord = snapshot?.record;
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
 	const boundShip = boundRecord?.ship;
@@ -2557,6 +2689,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		...(pr ? { expectedPr: pr } : {}),
 		expectedOrigins: sessionOriginRepos(boundRecord),
 		confine: (p) => inSessionsDir(p),
+		...(snapshot ? { expectedDev: snapshot.dev, expectedIno: snapshot.ino } : {}),
 	}, ctx.deps.now());
 	switch (result.outcome) {
 		case "merged":

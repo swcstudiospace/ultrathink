@@ -10,7 +10,6 @@ import {
 	fsyncSync,
 	lstatSync,
 	openSync,
-	readFileSync,
 	readSync,
 	renameSync,
 	unlinkSync,
@@ -97,12 +96,10 @@ interface BoundRecord {
 function readRecordBound(statePath: string): BoundRecord | undefined {
 	try {
 		if (constants.O_NOFOLLOW === undefined) {
-			const lst = lstatSync(statePath);
-			if (lst.isSymbolicLink() || !lst.isFile()) return undefined;
-			const parsed: unknown = JSON.parse(readFileSync(statePath, "utf8"));
-			return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-				? { record: parsed as Record<string, unknown>, dev: lst.dev, ino: lst.ino }
-				: undefined;
+			// Fail closed (F-8): without O_NOFOLLOW a pathname read cannot be bound to
+			// the lstat inode — a swap between lstat and read (or a symlink, whose
+			// lstat inode is the link's) would attribute another file's bytes to it.
+			return undefined;
 		}
 		let fd: number | undefined;
 		try {
@@ -145,7 +142,16 @@ function writeRecordConfined(
 	} catch {
 		return false;
 	}
-	return writeRecord(statePath, record);
+	if (!writeRecord(statePath, record)) return false;
+	// Revalidate after the write (F-6): a swap during the pathname write must not
+	// be reported as a confined success — the caller writes nothing further and
+	// reports unavailable instead of bound/merged.
+	try {
+		if (confine && !confine(statePath)) return false;
+	} catch {
+		return false;
+	}
+	return true;
 }
 
 function priorShip(record: Record<string, unknown>): Partial<ShipState> {
@@ -416,6 +422,10 @@ export function bindShip(
 		expectedOrigins?: string[];
 		/** Revalidated under the lock before any read/write (parent-swap TOCTOU confinement). */
 		confine?: (statePath: string) => boolean;
+		/** Dev/ino of the file the caller verified before the lock (F-6); the locked
+		 * record must be that exact inode, not whatever a file swap put at the path. */
+		expectedDev?: number;
+		expectedIno?: number;
 	} = {},
 	now: number = Date.now(),
 	lock: LockOptions = HOOK_LOCK,
@@ -427,6 +437,11 @@ export function bindShip(
 			const bound = readRecordBound(statePath);
 			const record = bound?.record;
 			if (!record) return { outcome: "missing" };
+			if (
+				(opts.expectedDev !== undefined && bound.dev !== opts.expectedDev) ||
+				(opts.expectedIno !== undefined && bound.ino !== opts.expectedIno)
+			)
+				return { outcome: "mismatch" };
 			const prior = priorShip(record);
 			// A corrupt stored `pr: null` (or any non-object) is no prior PR, not a dereference:
 			// normalize it to undefined so the expectedPriorPr/samePr checks below treat it
@@ -583,6 +598,9 @@ export function markShipMerged(
 		expectedOrigins?: string[];
 		/** Revalidated under the lock before any read/write (parent-swap TOCTOU confinement). */
 		confine?: (statePath: string) => boolean;
+		/** Dev/ino of the file the caller verified on GitHub before the lock (F-6). */
+		expectedDev?: number;
+		expectedIno?: number;
 	} = {},
 	now: number = Date.now(),
 	lock: LockOptions = HOOK_LOCK,
@@ -601,6 +619,11 @@ export function markShipMerged(
 			const bound = readRecordBound(statePath);
 			const record = bound?.record;
 			if (!record) return { outcome: "unavailable" };
+			if (
+				(opts.expectedDev !== undefined && bound.dev !== opts.expectedDev) ||
+				(opts.expectedIno !== undefined && bound.ino !== opts.expectedIno)
+			)
+				return { outcome: "mismatch" };
 			const prior = priorShip(record);
 			const pr = prior.pr;
 			if (!pr) return { outcome: "unbound" };
