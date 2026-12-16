@@ -64,6 +64,10 @@ function capText(v: string, max: number): string {
 		"\ufffd",
 	);
 	let cut = cleaned.slice(0, max);
+	// F-29: never split an escaped entity (&amp;/&lt;/&gt;/&quot;) at the cut;
+	// backtrack past a dangling partial entity (mirrors sanitizeDetail), so
+	// the base64 decoded value is never left with a partial entity.
+	cut = cut.replace(/&(?:a(?:m(?:p)?)?|l(?:t)?|g(?:t)?|q(?:u(?:o(?:t)?)?)?)?$/, "");
 	while (cut.length) {
 		const last = cut.charCodeAt(cut.length - 1);
 		const prev = cut.length > 1 ? cut.charCodeAt(cut.length - 2) : 0;

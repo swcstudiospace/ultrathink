@@ -839,6 +839,65 @@ describe("offline assembly proof: all three legs", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+	test("F-27/F-28(r5): pre-open binding is to the lexical open path (final symlink via subdir rejected; in-base symlinked intermediate still reads)", () => {
+		const dir = mkdtempSync(join(tmpdir(), "boot-f2728-"));
+		try {
+			const { mkdirSync } = require("node:fs") as typeof import("node:fs");
+			mkdirSync(join(dir, "sub"));
+			writeFileSync(join(dir, "sub", "snap.json"), '{"ok":true}');
+			writeFileSync(join(dir, "other.json"), '{"other":true}');
+			symlinkSync(join(dir, "other.json"), join(dir, "sub", "link.json"));
+			expect(() => readResolvedSnapshotFile(join(dir, "sub", "link.json"), dir)).toThrow(
+				/snapshotPath/,
+			);
+			expect(() => readContainedSnapshotFile("sub/link.json", dir)).toThrow(/snapshotPath/);
+			symlinkSync(join(dir, "sub"), join(dir, "linkdir"));
+			expect(readResolvedSnapshotFile(join(dir, "linkdir", "snap.json"), dir)).toContain('"ok"');
+			expect(readContainedSnapshotFile("linkdir/snap.json", dir)).toContain('"ok"');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+	test("F-30(r5): kb chunk with empty-string path is malformed, never an empty KB source", async () => {
+		const result = await runBootPipeline({
+			config: fixtureConfig(),
+			leg: "muse",
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [],
+			diff: "",
+			now: NOW,
+			kbPack: (async () => ({
+				pack: { chunks: [{ path: "", score: 1 }], buildSha: "abc" },
+				truncated: 0,
+				cause: null,
+			})) as never,
+			spawn: async () => "ok",
+		});
+		expect(result.manifest.kb.mode).toBe("index-unavailable");
+		expect(result.manifest.kb.sources).toEqual([]);
+		expect(result.prompt).not.toContain("- base64: (score");
+		expect(result.manifest.stages.find((s) => s.name === "kb")!.detail).toContain("malformed");
+	});
+	test("F-31(r5): substrate JSON parse error is sanitized, raw snapshot text never echoed", async () => {
+		const result = await runBootPipeline({
+			config: fixtureConfig(),
+			leg: "muse",
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [],
+			now: NOW,
+			readSnapshot: () => "{oops SECRET-SNAPSHOT-TEXT",
+			spawn: async () => "ok",
+		});
+		expect(result.manifest.substrate.mode).toBe("snapshot-unavailable");
+		const detail = result.manifest.stages.find((s) => s.name === "substrate")!.detail;
+		expect(detail).toContain("snapshot is not valid JSON");
+		expect(detail).not.toContain("SECRET-SNAPSHOT-TEXT");
+		expect(result.prompt).not.toContain("SECRET-SNAPSHOT-TEXT");
+	});
 	test("F-29: kb diff/kbPack/kbDeps cached exactly once and diff type validated before invocation", async () => {
 		const seen: unknown[] = [];
 		let diffReads = 0;

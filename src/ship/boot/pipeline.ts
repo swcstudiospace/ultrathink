@@ -745,6 +745,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 					}
 					if (
 						typeof path !== "string" ||
+						path.length === 0 ||
 						path.length > 1024 ||
 						typeof score !== "number" ||
 						!Number.isFinite(score)
@@ -862,7 +863,14 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				throw new Error("snapshot seam must return a string (fail-closed)");
 			if (text.length > MAX_SNAPSHOT_BYTES || Buffer.byteLength(text, "utf8") > MAX_SNAPSHOT_BYTES)
 				throw new Error("snapshot exceeds size limit");
-			const snapshot = JSON.parse(text) as SnapshotShape;
+			// F-31: discard the raw SyntaxError (it echoes attacker-influenceable
+			// snapshot text) like parseBootConfig; record only a fixed reason.
+			let snapshot: SnapshotShape;
+			try {
+				snapshot = JSON.parse(text) as SnapshotShape;
+			} catch {
+				throw new Error("snapshot is not valid JSON (parse failed; fail-closed)");
+			}
 			if (typeof snapshot !== "object" || snapshot === null || Array.isArray(snapshot))
 				throw new Error("snapshot must be a JSON object");
 			// F-30: own-property names (not only enumerable Object.keys) so a

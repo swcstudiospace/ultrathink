@@ -170,6 +170,21 @@ describe("buildCiUpliftPrefix", () => {
 		expect(prefix.split("\n")).not.toContain("-   ");
 	});
 
+	test("F-29: cap never splits an escaped entity in goal/file data labels", () => {
+		const goal = `${"a".repeat(498)}<tail`;
+		const file = `${"b".repeat(298)}&tail`;
+		const prefix = buildCiUpliftPrefix({ ...INPUT, goal, changedFiles: [file] });
+		const lines = prefix.split("\n");
+		const goalLine = lines.find((l) => l.startsWith("Goal: base64:"))!;
+		const fileLine = lines.find((l) => l.startsWith("- base64:"))!;
+		const decode = (l: string) =>
+			Buffer.from(l.slice(l.indexOf("base64:") + "base64:".length), "base64").toString("utf8");
+		expect(decode(goalLine)).toBe("a".repeat(498));
+		expect(decode(fileLine)).toBe("b".repeat(298));
+		expect(decode(goalLine)).not.toMatch(/&(?!amp;|lt;|gt;|quot;)/);
+		expect(decode(fileLine)).not.toMatch(/&(?!amp;|lt;|gt;|quot;)/);
+	});
+
 	test("summarises files past the listing cap instead of listing them all", () => {
 		const files = Array.from({ length: 60 }, (_, i) => `src/f${i}.ts`);
 		const prefix = buildCiUpliftPrefix({ ...INPUT, changedFiles: files });

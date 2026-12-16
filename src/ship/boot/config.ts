@@ -16,7 +16,6 @@ import {
 	openSync,
 	readSync,
 	realpathSync,
-	statSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -176,11 +175,25 @@ function readResolvedSnapshotFd(
 	let preOpenDev: bigint;
 	let preOpenIno: bigint;
 	try {
-		const pre = statSync(resolved, { bigint: true });
-		if (!pre.isFile())
+		// F-27/F-28: bind the pre-open inode to the path actually opened
+		// (openPath, the caller/lexical path), not to `resolved`. A final
+		// symlink swapped in after any entry lstat (pointing at another
+		// in-base .json) is rejected here by lstat, and an intermediate
+		// swap between resolve and this capture is rejected because the
+		// lexical path must still realpath to exactly `resolved`; a swap
+		// after this capture changes the opened inode and fails the
+		// fd binding below. statSync(resolved) here captured the target
+		// inode after such a swap and bound nothing to the named path.
+		const pre = lstatSync(openPath, { bigint: true });
+		if (pre.isSymbolicLink() || !pre.isFile())
 			throw new BootConfigError(
 				"tools.substrate.snapshotPath",
-				"must be a readable regular file inside the allowed snapshot directory",
+				"must resolve inside the allowed snapshot directory",
+			);
+		if (realpathSync(openPath) !== resolved)
+			throw new BootConfigError(
+				"tools.substrate.snapshotPath",
+				"must resolve inside the allowed snapshot directory",
 			);
 		preOpenDev = pre.dev;
 		preOpenIno = pre.ino;
