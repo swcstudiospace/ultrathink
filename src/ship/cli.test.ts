@@ -3297,7 +3297,8 @@ describe("session↔PR binding commands", () => {
 				const m = String(p.url).match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/\d+\/?$/);
 				return m ? `${m[1]}/${m[2]}`.toLowerCase() : "";
 			};
-			const bindMac = (p: Record<string, unknown>): string =>
+			const coreStr = `${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`;
+			const bindMac = (p: Record<string, unknown>, phase = "pr-open", slot = "live"): string =>
 				createHmac("sha256", key)
 					.update(
 						JSON.stringify([
@@ -3309,8 +3310,9 @@ describe("session↔PR binding commands", () => {
 							p.base,
 							String(p.author ?? "").toLowerCase(),
 							origins,
-							"pr-open",
-							"live",
+							phase,
+							slot,
+							coreStr,
 						]),
 					)
 					.digest("hex");
@@ -3335,6 +3337,7 @@ describe("session↔PR binding commands", () => {
 							String(tok ?? "").toLowerCase(),
 							"merged",
 							"live",
+							coreStr,
 						]),
 					)
 					.digest("hex");
@@ -3342,15 +3345,18 @@ describe("session↔PR binding commands", () => {
 			const rec = JSON.parse(readFileSync(bindPath(), "utf8")) as {
 				ship?: Record<string, unknown>;
 			};
-			const stamp = (e: Record<string, unknown>) => {
+			const stamp = (e: Record<string, unknown>, history = false) => {
 				const p = e.pr as Record<string, unknown> | undefined;
-				if (p && typeof p === "object") p.bindingProof = bindMac(p);
+				// F-6: history blocked entries stamp the phase/slot the verifier requires; others keep pr-open/live.
+				if (p && typeof p === "object")
+					p.bindingProof =
+						history && e.phase === "blocked" ? bindMac(p, "blocked", "history") : bindMac(p);
 				if (e.phase === "merged" && p) e.mergeProof = mergeMac(e, p);
 			};
 			if (rec.ship) {
 				stamp(rec.ship);
 				if (Array.isArray(rec.ship.history))
-					for (const h of rec.ship.history as Record<string, unknown>[]) stamp(h);
+					for (const h of rec.ship.history as Record<string, unknown>[]) stamp(h, true);
 			}
 			writeFileSync(bindPath(), JSON.stringify(rec));
 		}
@@ -4762,7 +4768,7 @@ describe("session↔PR binding commands", () => {
 				...(livePr ? { pr: livePr } : {}),
 				history: [
 					{
-						phase: "merged",
+						phase: "pr-open",
 						rounds: [],
 						pr: {
 							number: 7,
@@ -4808,7 +4814,7 @@ describe("session↔PR binding commands", () => {
 			rounds: [],
 			history: [
 				{
-					phase: "merged",
+					phase: "pr-open",
 					rounds: [],
 					pr: {
 						number: 7,
@@ -4909,7 +4915,7 @@ describe("session↔PR binding commands", () => {
 			rounds: [],
 			history: [
 				{
-					phase: "merged",
+					phase: "pr-open",
 					rounds: [],
 					pr: {
 						number: 7,
@@ -4921,7 +4927,7 @@ describe("session↔PR binding commands", () => {
 					updatedAt: 1,
 				},
 				{
-					phase: "merged",
+					phase: "pr-open",
 					rounds: [],
 					pr: {
 						number: 7,

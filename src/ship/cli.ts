@@ -401,7 +401,18 @@ function proofOrigins(record: ShipRecord | undefined): string[] {
 		.map((r) => r.toLowerCase())
 		.sort();
 }
-/** Canonical binding-proof inputs: session stem + PR tuple (incl. full head/author) + origins. */
+/** Sessions-dir identity (dev/ino/real/parent) bound into proofs (F-7): a cloned mirror in a different directory inode fails even after a re-anchor under the genuine key. */
+function sessionsCoreString(): string {
+	try {
+		const lexical = sessionsLexical();
+		const st = lstatSync(lexical);
+		const pst = lstatSync(dirname(lexical));
+		return `${st.dev}:${st.ino}:${realpathSync(lexical)}:${pst.dev}:${pst.ino}`;
+	} catch {
+		return "";
+	}
+}
+/** Canonical binding-proof inputs: session stem + PR tuple (incl. full head/author) + origins + sessions-dir identity. */
 function bindingMacHex(
 	key: Buffer,
 	session: string,
@@ -423,6 +434,7 @@ function bindingMacHex(
 				origins,
 				phase,
 				slot,
+				sessionsCoreString(),
 			]),
 		)
 		.digest("hex");
@@ -453,6 +465,7 @@ function mergeMacHex(
 				(mergeSha ?? "").toLowerCase(),
 				phase,
 				slot,
+				sessionsCoreString(),
 			]),
 		)
 		.digest("hex");
@@ -558,7 +571,7 @@ function missingAnchorRecoverable(lexical: string, candidate: SessionsAnchor): b
 		if (!sessionsDirEmpty(lexical) || !ensureAnchorKey(lexical, true)) return false;
 	}
 	// F-7: with a VALID genuine key (bound !== undefined) the operator-armed reset
-	// re-anchors even a non-empty sessions dir - that is the genuine recovery:
+	// re-anchors even a non-empty sessions dir - proofs are sessions-dir-bound, so a swapped mirror's cloned proofs fail after re-anchor. That is the genuine recovery:
 	// removing only .sessions-anchor.json, keeping the key, and re-running with
 	// ULTRATHINK_SESSIONS_ANCHOR_RESET=1 must restore the anchor while existing
 	// binding/merge proofs (keyed by the kept key) stay valid. Deleting the valid
@@ -2923,13 +2936,12 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	// verified status author (and, on a same-PR rebind, recorded-author continuity).
 	const priorAuthorForBind =
 		priorPr && typeof priorPr.author === "string" ? priorPr.author : undefined;
+	// F-4: fail closed without an authenticated identity unless a recorded prior author continues.
 	const bindAuthorOk =
 		!!status?.author &&
-		(priorAuthorForBind !== undefined && status.author.toLowerCase() === priorAuthorForBind.toLowerCase()
-			? true
-			: authUser === undefined
-				? true
-				: status.author.toLowerCase() === authUser.toLowerCase());
+		((priorAuthorForBind !== undefined &&
+			status.author.toLowerCase() === priorAuthorForBind.toLowerCase()) ||
+			(authUser !== undefined && status.author.toLowerCase() === authUser.toLowerCase()));
 	if (
 		pr.repo === undefined ||
 		originMismatch(record, pr.repo) ||
@@ -3377,11 +3389,11 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				// a current-state claim: a displaced in-flight (pr-open) entry stays
 				// findable after its PR later merges, and blocked does not reject
 				// MERGED. Only a merged claim is checked against current GitHub state.
-				// Legacy abbreviated-head entries (F-6) predate merge provenance and
-				// verify on the (already proof-checked) ref alone.
-				const legacyHead = h.pr.head.length < 40;
-				// A blocked (finished) claim never verifies on a MERGED PR; a flipped phase on a never-finished PR fails closed here and via the phase-bound proof checks above.
+				// F-5: no abbreviated-head exemption - a merged claim always needs GitHub corroboration below.
+				// F-6: a blocked (finished) claim has no GitHub corroboration (the PR may be OPEN), so it requires a phase/slot-bound proof for blocked/history; a live pr-open/live proof edited to blocked fails.
 				if (e.phase === "blocked" && status?.state === "MERGED") return false;
+				if (e.phase === "blocked" && !verifyPrProof(record, session, h.pr, "blocked", "history"))
+					return false;
 				if (
 					e.phase !== "merged" &&
 					e.phase !== "blocked" &&
@@ -3391,7 +3403,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					e.phase !== "ready"
 				)
 					return false;
-				if (e.phase === "merged" && !legacyHead) {
+				if (e.phase === "merged") {
 					if (status?.state !== "MERGED") return false;
 					if (
 						!verifyMergeProof(

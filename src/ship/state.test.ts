@@ -312,14 +312,21 @@ describe("bindShip", () => {
 		expect(result.outcome).toBe("bound");
 		expect(result.archivedPr).toEqual(PR7);
 		expect(result.displaced).toBeUndefined();
-		// F-4: archived entries carry no unauthenticated review provenance (rounds reset, attempts/waiver/pending/waiting/mergedAt stripped).
+		// F-4/F-8: archived entries carry no review provenance (rounds/waiver/pending/waiting stripped); mergedAt and merge attempts are preserved for stepFind's GitHub checks.
 		expect(result.ship).toEqual({
 			phase: "pr-open",
 			rounds: [],
 			pr: PR8,
 			history: [
-				{ phase: "merged", rounds: [], pr: PR7, updatedAt: 2 },
-				{ phase: "merged", rounds: [], pr: PR7, blockedReason: "stale", updatedAt: 5 },
+				{
+					phase: "merged",
+					rounds: [],
+					pr: PR7,
+					mergedAt: 3,
+					attempts: [{ at: 1, step: "merge", headSha: PR7.head, outcome: "passed" }],
+					updatedAt: 2,
+				},
+				{ phase: "merged", rounds: [], pr: PR7, blockedReason: "stale", mergedAt: 9, attempts: [], updatedAt: 5 },
 			],
 			updatedAt: 100,
 		});
