@@ -197,6 +197,41 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
 	});
 
+	// F-16: a line moved UP (insertion precedes the deletion, incl. a
+	// --unified=0 supplement in a later hunk) token-compares like move-down.
+	test("line moved up emits no LEFT ranges (F-16)", () => {
+		const sameHunk = "@@ -12,3 +12,3 @@\n+const x = arr[i];\n ctx\n-const x = arr[i];\n";
+		expect(touchedRangesFromPatch(sameHunk).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
+		const split = "@@ -12,0 +12,1 @@\n+const x = arr[i];\n@@ -20,1 +21,0 @@\n-const x = arr[i];\n";
+		expect(touchedRangesFromPatch(split).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
+	});
+
+	// F-17: changing only an interior word before */ (opener above the
+	// hunk) is neutral; the code after */ is unchanged.
+	test("block-comment closing-line interior edit emits no LEFT ranges (F-17)", () => {
+		const patch = "@@ -12,1 +12,1 @@\n-interior */ vulnerable();\n+changed */ vulnerable();\n";
+		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
+	});
+
+	// F-18: a "\ No newline" marker between '-' and '+' must not split
+	// the change block of a comment-only final-line edit.
+	test("no-newline marker does not split a neutral final-line edit (F-18)", () => {
+		const patch =
+			"@@ -12,1 +12,1 @@\n-x = arr[i]; // old\n\\ No newline at end of file\n+x = arr[i]; // new\n\\ No newline at end of file\n";
+		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
+	});
+
+	// F-19: a no-space trailing # comment is neutral, but a #define
+	// value change is code and keeps LEFT evidence.
+	test("no-space hash comment neutral; #define value change keeps LEFT (F-19)", () => {
+		const hash = "@@ -12,1 +12,1 @@\n-token=secret#old\n+token=secret#new\n";
+		expect(touchedRangesFromPatch(hash).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
+		const define = "@@ -12,1 +12,1 @@\n-#define MAX 3\n+#define MAX 4\n";
+		expect(touchedRangesFromPatch(define).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
+		]);
+	});
+
 	// F-21: interior lines of a multi-line block-comment insertion are
 	// not code; code after */ on the closing line is.
 	test("multi-line block-comment insertion does not anchor (F-21)", () => {

@@ -417,25 +417,45 @@ function collapseWhitespaceOutsideStrings(text: string): string {
  * preserving string contents (so a URL's `//` or `'a b'` -> `'ab'`
  * changes the key and is never suppressed as cosmetic).
  */
-function scanNeutral(text: string, startsInBlock = false): { key: string; inBlock: boolean } {
+function scanNeutral(
+	text: string,
+	startsInBlock = false,
+): { key: string; inBlock: boolean; strayClose: boolean } {
 	let out = "";
 	let quote: string | null = null;
 	let escaped = false;
 	let inBlock = startsInBlock;
-	// F-16: line comments end at newline (not end of text) so a joined
-	// multi-line block keeps block-comment state across lines while
-	// code on following lines still contributes to the key.
 	let inLineComment = false;
+	// F-17: a `*/` seen while not in a block (and not in a string/line
+	// comment) can only close a comment opened before this text began
+	// (opener above the hunk / no context under --unified=0); the text
+	// before it on this line is comment interior, not code.
+	let strayClose = false;
+	let lineStartOut = 0;
+	let atLineStart = true;
+	const directives = new Set([
+		"define", "undef", "include", "include_next", "import", "if", "ifdef",
+		"ifndef", "elif", "else", "endif", "error", "warning", "pragma", "line",
+		"ident", "sccs", "assert", "region", "endregion",
+	]);
 	for (let i = 0; i < text.length; i++) {
 		const ch = text[i] as string;
 		if (inLineComment) {
-			if (ch === "\n") inLineComment = false;
+			if (ch === "\n") {
+				inLineComment = false;
+				lineStartOut = out.length;
+				atLineStart = true;
+			}
 			continue;
 		}
 		if (inBlock) {
 			if (ch === "*" && text[i + 1] === "/") {
 				inBlock = false;
 				i++;
+				// Code after */ on this line is code; interior before it is not.
+				atLineStart = false;
+			} else if (ch === "\n") {
+				lineStartOut = out.length;
 			}
 			continue;
 		}
@@ -444,6 +464,13 @@ function scanNeutral(text: string, startsInBlock = false): { key: string; inBloc
 			if (escaped) escaped = false;
 			else if (ch === "\\") escaped = true;
 			else if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === "*" && text[i + 1] === "/") {
+			strayClose = true;
+			out = out.slice(0, lineStartOut);
+			atLineStart = false;
+			i++;
 			continue;
 		}
 		if (ch === "/" && text[i + 1] === "/") {
@@ -455,22 +482,51 @@ function scanNeutral(text: string, startsInBlock = false): { key: string; inBloc
 			i++;
 			continue;
 		}
-		if (ch === "#" && !/[A-Za-z0-9_]/.test(out[out.length - 1] ?? "")) {
-			inLineComment = true;
+		if (ch === "#") {
+			// F-19: '#' after code (even with no preceding space, e.g.
+			// `token=secret#old`) starts a trailing comment. At line
+			// start it is a comment UNLESS it heads a preprocessor
+			// directive / attribute / line marker, which is code:
+			// `#define MAX 4` must never key to empty.
+			let isCode = false;
+			if (atLineStart) {
+				const rest = text.slice(i + 1).split("\n")[0] ?? "";
+				const word = /^\s*([A-Za-z_][A-Za-z0-9_]*)?/.exec(rest)?.[1] ?? "";
+				const lead = rest.trimStart();
+				isCode =
+					directives.has(word) ||
+					lead.startsWith("[") ||
+					/^\d/.test(lead);
+			}
+			if (!isCode) {
+				inLineComment = true;
+				continue;
+			}
+		}
+		if (ch === "\n") {
+			lineStartOut = out.length;
+			atLineStart = true;
 			continue;
 		}
 		if (ch === '"' || ch === "'" || ch === "`") {
 			quote = ch;
 			out += ch;
+			atLineStart = false;
 			continue;
 		}
 		if (/\s/.test(ch)) continue;
 		out += ch;
+		atLineStart = false;
 	}
-	return { key: out, inBlock };
+	return { key: out, inBlock, strayClose };
 }
 function neutralBlockKeyText(text: string, startsInBlock = false): string {
-	return scanNeutral(text, startsInBlock).key;
+	const first = scanNeutral(text, startsInBlock);
+	// F-17: a stray close proves the block began inside a comment whose
+	// opener is above the hunk, so earlier interior lines of the joined
+	// block are comment too; rescan seeded in-block.
+	if (!startsInBlock && first.strayClose) return scanNeutral(text, true).key;
+	return first.key;
 }
 
 export function touchedRangesFromPatch(patch: string): {
@@ -732,7 +788,11 @@ export function touchedRangesFromPatch(patch: string): {
 			// after '+' lines starts a new change block. Flushing here
 			// would compare earlier deletions against no adds yet and
 			// keep their LEFT range for a cosmetic multi-line reformat.
-			if (pendingAdds.length > 0) flushChangeBlock();
+			// F-16: a '-' after '+' lines with NO pending deletions is a
+			// move-up (insertion hunk precedes the deletion hunk, incl.
+			// --unified=0 supplements): keep the adds so the deletion
+			// token-compares against them instead of discarding them.
+			if (pendingAdds.length > 0 && pendingDeletes.length > 0) flushChangeBlock();
 			if (!blockStarted) {
 				blockStarted = true;
 				blockStartOld = oldCommentState;
@@ -755,8 +815,12 @@ export function touchedRangesFromPatch(patch: string): {
 			newCommentState = scanNeutral(line.slice(1), newCommentState).inBlock;
 			oldLine++;
 			newLine++;
+		} else if (line.startsWith("\\")) {
+			// F-18: "\ No newline at end of file" touches no line and must
+			// not flush the change block between a '-' and its '+'.
+			continue;
 		} else {
-			// F-11: "\\ No newline..." and any other non-'+' line ends the block.
+			// F-11: any other non-'+' line ends the block.
 			flushChangeBlock();
 			flushBlockAnchor();
 		}
@@ -2127,13 +2191,22 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					const armedOid =
 						(typeof req?.commitOid === "string" ? req.commitOid : undefined) ??
 						(typeof req?.commit?.oid === "string" ? req.commit.oid : undefined);
-					// F-19: only a REPORTED armed commit that differs from
-					// the reviewed head disables the arm. Absent commit
-					// (older gh omits commitOid/commit.oid, or a null
-					// request) trusts the server-side --match-head-commit
-					// pin and falls through to the head re-read below,
-					// which disables only on an observed different head.
-					if (armedOid && armedOid.toLowerCase() !== finalHead.toLowerCase()) {
+					// F-20: an absent armed commit is unverified, exactly as
+					// armAutoMergeWithGh fails closed on it; never trust the
+					// pin or an unchanged head re-read alone as proof the
+					// server-side arm is pinned to the reviewed head.
+					if (!armedOid) {
+						const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
+						return {
+							status: disabled ? "blocked" : "failed",
+							headSha: finalHead,
+							rounds,
+							reason: disabled
+								? "review passed; merge held: auto-merge arm could not be verified: no armed commit reported; auto-merge disable attempted, not armed on the unreviewed head"
+								: "review passed; merge held: auto-merge arm could not be verified: no armed commit reported; UNSAFE: auto-merge disable FAILED after retries - auto-merge may still be armed on the unreviewed head, manual intervention required",
+						};
+					}
+					if (armedOid.toLowerCase() !== finalHead.toLowerCase()) {
 						const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 						return {
 							// F-11: a failed disable is NOT a safe hold - report
