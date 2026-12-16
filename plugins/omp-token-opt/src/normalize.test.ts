@@ -111,7 +111,10 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("\u0915\u094d\u0915\tb")).toBe("\u0915\u094d\u0915       b");
 	});
 	test("format code points and stray variation selectors are stripped; ZWJ/VS16 survive only in emoji (F-2)", () => {
-		for (const code of [0x200b, 0x200c, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0xfeff, 0x180e, 0xfff9, 0xfffa, 0xfffb, 0x00ad]) {
+		for (const code of [
+			0x200b, 0x200c, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0xfeff, 0x180e, 0xfff9, 0xfffa,
+			0xfffb, 0x00ad,
+		]) {
 			expect(normalizeOutput(`a${String.fromCharCode(code)}b`)).toBe("ab");
 		}
 		expect(normalizeOutput("a\u{e0001}b\u{e0067}c")).toBe("abc");
@@ -150,7 +153,9 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("\x1b[31 \x1b[0mok")).toBe("ok");
 	});
 	test("unterminated or CAN/SUB/LF-aborted strings swallow at most their own line", () => {
-		expect(normalizeOutput("\x1b]8;;https://e.test\nline two\nline three")).toBe("\nline two\nline three");
+		expect(normalizeOutput("\x1b]8;;https://e.test\nline two\nline three")).toBe(
+			"\nline two\nline three",
+		);
 		expect(normalizeOutput("\x1b]8;;https://e.test\x18rest")).toBe("rest");
 		expect(normalizeOutput("\x1b]8;;https://e.test\x1arest")).toBe("rest");
 		expect(normalizeOutput("\x1bPpayload\nok")).toBe("\nok");
@@ -288,7 +293,10 @@ describe("normalizeOutput through the core", () => {
 		const host = mount(true);
 		await host.emit("sessionStart", { sessionId: "norm-gate" });
 		// Same length/tokens after folding: CR must still not reach the transcript.
-		const cr = await host.emit("toolResult", { toolName: "bash", texts: ["FAIL hidden\rPASS shown"] });
+		const cr = await host.emit("toolResult", {
+			toolName: "bash",
+			texts: ["FAIL hidden\rPASS shown"],
+		});
 		expect(cr?.text).toBe("FAIL hidden\nPASS shown");
 		// 12 chars -> 11 chars both estimate to 3 tokens; the lone ESC must still be stripped.
 		const esc = await host.emit("toolResult", { toolName: "bash", texts: ["0123456789a\x1b"] });
@@ -365,9 +373,15 @@ describe("normalizeOutput through the core", () => {
 	test("on: TAB expansion (with or without CRLF) alone rewrites but books no saving (F-1/F-2)", async () => {
 		const host = mount(true);
 		await host.emit("sessionStart", { sessionId: "norm-tab" });
-		const tabOnly = await host.emit("toolResult", { toolName: "bash", texts: ["col\tvalue\n".repeat(20)] });
+		const tabOnly = await host.emit("toolResult", {
+			toolName: "bash",
+			texts: ["col\tvalue\n".repeat(20)],
+		});
 		expect(tabOnly?.text).toBe("col     value\n".repeat(20));
-		const tabCrlf = await host.emit("toolResult", { toolName: "bash", texts: ["a\tb\r\n".repeat(20)] });
+		const tabCrlf = await host.emit("toolResult", {
+			toolName: "bash",
+			texts: ["a\tb\r\n".repeat(20)],
+		});
 		expect(tabCrlf?.text).toBe("a       b\n".repeat(20));
 		expect(host.savings().at(-1)?.points ?? []).toEqual([]);
 		const rtk = await host.emit("toolResult", {
@@ -378,7 +392,10 @@ describe("normalizeOutput through the core", () => {
 		expect(rtk?.text).toBe("col     value\n".repeat(20));
 		expect(host.savings().at(-1)?.points ?? []).toEqual([]);
 		// Cf-only payloads also rewrite with the format code point stripped (F-3).
-		const cfOnly = await host.emit("toolResult", { toolName: "bash", texts: ["FAIL\u200b hidden"] });
+		const cfOnly = await host.emit("toolResult", {
+			toolName: "bash",
+			texts: ["FAIL\u200b hidden"],
+		});
 		expect(cfOnly?.text).toBe("FAIL hidden");
 	});
 
@@ -398,7 +415,12 @@ describe("normalizeOutput through the core", () => {
 			texts: ["\x1b[32mok\x1b[0m ".repeat(20)],
 		});
 		expect(reply?.text.includes("\x1b")).toBe(false);
-		expect(host.savings().at(-1)?.points?.some((p) => p.source === "normalize")).toBe(true);
+		expect(
+			host
+				.savings()
+				.at(-1)
+				?.points?.some((p) => p.source === "normalize"),
+		).toBe(true);
 	});
 
 	test("on: the read/skim path has escapes stripped (F-1)", async () => {
@@ -523,7 +545,10 @@ describe("normalizeOutput through the core", () => {
 	test("on: dedupe pointer subject cut is grapheme-safe (F-6)", async () => {
 		const cases: { path: string; ok: (text: string) => boolean }[] = [
 			{ path: `${"a".repeat(79)}e\u0301${"b".repeat(20)}`, ok: (t) => t.endsWith("a".repeat(79)) },
-			{ path: `${"a".repeat(77)}\u{1f468}\u200d\u{1f469}${"b".repeat(20)}`, ok: (t) => t.endsWith("\u{1f468}") },
+			{
+				path: `${"a".repeat(77)}\u{1f468}\u200d\u{1f469}${"b".repeat(20)}`,
+				ok: (t) => t.endsWith("\u{1f468}"),
+			},
 			{
 				path: `${"a".repeat(74)}\u{1f1e6}\u{1f1e7}\u{1f1e8}${"b".repeat(20)}`,
 				ok: (t) => t.endsWith("\u{1f1e6}\u{1f1e7}"),
@@ -534,8 +559,16 @@ describe("normalizeOutput through the core", () => {
 			n += 1;
 			const host = mount(true);
 			await host.emit("sessionStart", { sessionId: `norm-f6-${n}` });
-			await host.emit("toolResult", { toolName: "grep", input: { path: c.path }, texts: [coloured] });
-			const again = await host.emit("toolResult", { toolName: "grep", input: { path: c.path }, texts: [coloured] });
+			await host.emit("toolResult", {
+				toolName: "grep",
+				input: { path: c.path },
+				texts: [coloured],
+			});
+			const again = await host.emit("toolResult", {
+				toolName: "grep",
+				input: { path: c.path },
+				texts: [coloured],
+			});
 			expect(c.ok(again?.text ?? "")).toBe(true);
 		}
 	});
@@ -568,7 +601,9 @@ describe("normalizeOutput through the core", () => {
 	});
 	test("mixed strong RTL/LTR runs are isolated (F-1)", () => {
 		const he = "\u05e9\u05dc\u05d5\u05dd";
-		expect(normalizeOutput(`PASS ${he} file`)).toBe(`\u2066PASS\u2069 \u2067${he}\u2069 \u2066file\u2069`);
+		expect(normalizeOutput(`PASS ${he} file`)).toBe(
+			`\u2066PASS\u2069 \u2067${he}\u2069 \u2066file\u2069`,
+		);
 		expect(normalizeCheckedOutput(he)).toEqual({ text: he, sanitized: false });
 	});
 	test("unassigned astral points do not preserve ZWJ/FE0F as emoji (F-6)", () => {
@@ -590,13 +625,21 @@ describe("normalizeOutput through the core", () => {
 		await host.emit("sessionStart", { sessionId: "norm-f4-zwj" });
 		const path = `${"a".repeat(75)}\u{1f1e6}\u200d\u{1f1e7}${"b".repeat(20)}`;
 		await host.emit("toolResult", { toolName: "grep", input: { path }, texts: [coloured] });
-		const again = await host.emit("toolResult", { toolName: "grep", input: { path }, texts: [coloured] });
+		const again = await host.emit("toolResult", {
+			toolName: "grep",
+			input: { path },
+			texts: [coloured],
+		});
 		expect((again?.text ?? "").endsWith("\u{1f1e7}")).toBe(true);
 	});
 	test("on: a toolResult handler failure fails closed, never raw (F-2)", async () => {
 		const host = mount(true);
 		await host.emit("sessionStart", { sessionId: "norm-f2-failclosed" });
-		const bad = { toString() { throw new Error("boom"); } } as unknown as string;
+		const bad = {
+			toString() {
+				throw new Error("boom");
+			},
+		} as unknown as string;
 		const reply = await host.emit("toolResult", { toolName: "bash", texts: [bad] });
 		expect(reply?.text).toBe("token-opt: tool result omitted (normalization failed)");
 	});
@@ -612,9 +655,14 @@ describe("normalizeOutput through the core", () => {
 			});
 			await host.emit("sessionStart", { sessionId: "norm-f5-budget" });
 			delete process.env.TOKEN_OPT_SESSION_TOKEN_BUDGET;
-			const reply = await host.emit("toolResult", { toolName: "bash", texts: ["\x1b[32mok\x1b[0m ".repeat(20)] });
+			const reply = await host.emit("toolResult", {
+				toolName: "bash",
+				texts: ["\x1b[32mok\x1b[0m ".repeat(20)],
+			});
 			const notes = await host.runCommand("token-status", "");
-			expect(notes[0]?.message).toContain(`budget normal used ${estimateTokens(reply?.text ?? "")} limit 100000`);
+			expect(notes[0]?.message).toContain(
+				`budget normal used ${estimateTokens(reply?.text ?? "")} limit 100000`,
+			);
 		} finally {
 			delete process.env.TOKEN_OPT_SESSION_TOKEN_BUDGET;
 		}
@@ -624,7 +672,11 @@ describe("normalizeOutput through the core", () => {
 		await host.emit("sessionStart", { sessionId: "norm-f4-zwj-ri" });
 		const path = `${"a".repeat(76)}\u{1f1e6}\u200d\u{1f1e7}${"b".repeat(20)}`;
 		await host.emit("toolResult", { toolName: "grep", input: { path }, texts: [coloured] });
-		const again = await host.emit("toolResult", { toolName: "grep", input: { path }, texts: [coloured] });
+		const again = await host.emit("toolResult", {
+			toolName: "grep",
+			input: { path },
+			texts: [coloured],
+		});
 		expect((again?.text ?? "").endsWith("a".repeat(76))).toBe(true);
 	});
 	test("on: pre-cap cut inside an OSC payload leaks no payload and keeps the tail line (F-1)", async () => {
@@ -683,7 +735,9 @@ describe("normalizeOutput through the core", () => {
 		const he = "\u05e9\u05dc\u05d5\u05dd";
 		const reply = await host.emit("toolResult", {
 			toolName: "bash",
-			texts: [`\x1b[31m${Array.from({ length: 3000 }, (_, i) => `PASS ${he} file ${i}\n`).join("")}`],
+			texts: [
+				`\x1b[31m${Array.from({ length: 3000 }, (_, i) => `PASS ${he} file ${i}\n`).join("")}`,
+			],
 		});
 		const text = reply?.text ?? "";
 		expect(text.length).toBeLessThanOrEqual(6000 + 64);
@@ -708,7 +762,10 @@ describe("normalizeOutput through the core", () => {
 	test("on: pre-cap truncation of plain text books compress, not normalize (F-3)", async () => {
 		const host = mount(true);
 		await host.emit("sessionStart", { sessionId: "norm-f3-precaps" });
-		const reply = await host.emit("toolResult", { toolName: "bash", texts: ["word ".repeat(15_000)] });
+		const reply = await host.emit("toolResult", {
+			toolName: "bash",
+			texts: ["word ".repeat(15_000)],
+		});
 		expect((reply?.text ?? "").length).toBeGreaterThan(0);
 		const points = host.savings().at(-1)?.points ?? [];
 		expect(points.some((p) => p.source === "normalize")).toBe(false);

@@ -38,13 +38,14 @@ interface BalanceInfo {
  * returned only when no non-empty prefix fits (e.g. `maxLen < 2` starting with an opener).
  */
 function balanceInfo(text: string, maxLen?: number): BalanceInfo {
-	if (typeof text !== "string") return { text: "", retainedOut: "", trimmed: false, retainedInput: 0 };
+	if (typeof text !== "string")
+		return { text: "", retainedOut: "", trimmed: false, retainedInput: 0 };
 	let out = "";
 	const stack: number[] = [];
 	const boundPos: number[] = [0];
 	const boundDepth: number[] = [0];
 	const boundInput: number[] = [0];
-	for (let i = 0; i < text.length;) {
+	for (let i = 0; i < text.length; ) {
 		const cp = text.codePointAt(i) ?? 0;
 		const len = cp > 0xffff ? 2 : 1;
 		const s = text.slice(i, i + len);
@@ -113,7 +114,7 @@ export function balanceDirectionalIsolates(text: string, maxLen?: number): strin
 /** Openers of isolates still open at `end` in `text`, outermost first (F-5 tail re-openers). */
 function isolateOpenersBefore(text: string, end: number): string {
 	const stack: string[] = [];
-	for (let i = 0; i < end && i < text.length;) {
+	for (let i = 0; i < end && i < text.length; ) {
 		const cp = text.codePointAt(i) ?? 0;
 		const len = cp > 0xffff ? 2 : 1;
 		if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) stack.push(text.slice(i, i + len));
@@ -196,7 +197,7 @@ export function headTail(text: string, cap: number): string {
 		// tail starting on a pair boundary keeps its pairs, and a leftover lone RI at the run's end drops.
 		if (tailStart < text.length && isRI(text.codePointAt(tailStart) ?? 0)) {
 			let offset = 0;
-			for (let end = tailStart; end > 0;) {
+			for (let end = tailStart; end > 0; ) {
 				const d = decodeLast(end);
 				if (!d || !isRI(d.cp)) break;
 				const before = decodeLast(d.start);
@@ -206,7 +207,11 @@ export function headTail(text: string, cap: number): string {
 			}
 			if (offset % 2 === 1) tailStart += 2;
 			let lead = 0;
-			while (tailStart + lead * 2 < text.length && isRI(text.codePointAt(tailStart + lead * 2) ?? 0)) lead += 1;
+			while (
+				tailStart + lead * 2 < text.length &&
+				isRI(text.codePointAt(tailStart + lead * 2) ?? 0)
+			)
+				lead += 1;
 			// Odd run: drop the whole run incl. its trailing lone RI (F-9); landing on the last RI kept a half-flag.
 			if (lead % 2 === 1) tailStart += lead * 2;
 		}
@@ -217,7 +222,7 @@ export function headTail(text: string, cap: number): string {
 	const headDepthAt: number[] = new Array<number>(headEnd + 1).fill(0);
 	{
 		let depth = 0;
-		for (let i = 0; i < headEnd;) {
+		for (let i = 0; i < headEnd; ) {
 			const cp = text.codePointAt(i) ?? 0;
 			const len = cp > 0xffff ? 2 : 1;
 			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
@@ -231,7 +236,7 @@ export function headTail(text: string, cap: number): string {
 	for (;;) {
 		while (headEnd > 0 && text.charCodeAt(headEnd - 1) === 0x200d) headEnd -= 1;
 		let trailingRi = 0;
-		for (let end = headEnd; end > 0;) {
+		for (let end = headEnd; end > 0; ) {
 			const d = decodeLast(end);
 			if (!d || !isRI(d.cp)) break;
 			const before = decodeLast(d.start);
@@ -248,7 +253,8 @@ export function headTail(text: string, cap: number): string {
 		}
 		headEnd -= 2;
 		const exposed = decodeLast(headEnd);
-		if (exposed && isRI(exposed.cp) && decodeLast(exposed.start)?.cp === 0x200d) headEnd = exposed.start;
+		if (exposed && isRI(exposed.cp) && decodeLast(exposed.start)?.cp === 0x200d)
+			headEnd = exposed.start;
 	}
 	// Balance isolates across the cuts (F-5): close any opener still open at the head cut, and re-open
 	// on the tail any isolate the cut landed inside (even when leadingOrphan dropped its opener there).
@@ -275,7 +281,7 @@ export function headTail(text: string, cap: number): string {
 		for (;;) {
 			while (retained.endsWith("\u200d")) retained = retained.slice(0, -1);
 			let trailingRi = 0;
-			for (let e = retained.length; e > 0;) {
+			for (let e = retained.length; e > 0; ) {
 				const d = decodeLastIn(retained, e);
 				if (!d || !isRI(d.cp)) break;
 				if (decodeLastIn(retained, d.start)?.cp === 0x200d) break;

@@ -352,7 +352,7 @@ function graphemeSafeSlice(text: string, limit: number): string {
 	const depthAt: number[] = new Array<number>(limit + 3).fill(0);
 	{
 		let depth = 0;
-		for (let i = 0; i < limit && i < text.length;) {
+		for (let i = 0; i < limit && i < text.length; ) {
 			const cp = text.codePointAt(i) ?? 0;
 			const len = cp > 0xffff ? 2 : 1;
 			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
@@ -370,7 +370,7 @@ function graphemeSafeSlice(text: string, limit: number): string {
 		// Count only the contiguous RI run at the very end, by code point, excluding any RI joined
 		// to the run by ZWJ (those are not flag pairs and must not affect parity).
 		let trailingRi = 0;
-		for (let e = end; e > 0;) {
+		for (let e = end; e > 0; ) {
 			const d = decodeLast(e);
 			if (!d || d.cp < 0x1f1e6 || d.cp > 0x1f1ff) break;
 			if (decodeLast(d.start)?.cp === 0x200d) break;
@@ -646,10 +646,16 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		let head = graphemeSafeSlice(text, headLen);
 		{
 			let cut = head.length;
-			for (let j = 0; j < cut && j < headLen;) {
+			for (let j = 0; j < cut && j < headLen; ) {
 				const c = text.charCodeAt(j);
 				const isIntro =
-					c === 0x1b || c === 0x9b || c === 0x9d || c === 0x90 || c === 0x98 || c === 0x9e || c === 0x9f;
+					c === 0x1b ||
+					c === 0x9b ||
+					c === 0x9d ||
+					c === 0x90 ||
+					c === 0x98 ||
+					c === 0x9e ||
+					c === 0x9f;
 				if (isIntro) {
 					const seqEnd = escapeSequenceEndAt(text, j);
 					if (seqEnd > headLen) {
@@ -678,7 +684,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			let lastIntro = -1;
 			for (let j = win.length - 1; j >= 0; j -= 1) {
 				const c = win.charCodeAt(j);
-				if (c === 0x1b || c === 0x9b || c === 0x9d || c === 0x90 || c === 0x98 || c === 0x9e || c === 0x9f) {
+				if (
+					c === 0x1b ||
+					c === 0x9b ||
+					c === 0x9d ||
+					c === 0x90 ||
+					c === 0x98 ||
+					c === 0x9e ||
+					c === 0x9f
+				) {
 					lastIntro = j;
 					break;
 				}
@@ -730,7 +744,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				}
 				if (tailStart < text.length && isRI(text.codePointAt(tailStart) ?? 0)) {
 					let offset = 0;
-					for (let e = tailStart; e > 0;) {
+					for (let e = tailStart; e > 0; ) {
 						const d = decodePrev(e);
 						if (!d || !isRI(d.cp)) break;
 						if (decodePrev(d.start)?.cp === 0x200d) break;
@@ -739,18 +753,25 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					}
 					if (offset % 2 === 1) tailStart += 2;
 					let lead = 0;
-					while (tailStart + lead * 2 < text.length && isRI(text.codePointAt(tailStart + lead * 2) ?? 0)) lead += 1;
+					while (
+						tailStart + lead * 2 < text.length &&
+						isRI(text.codePointAt(tailStart + lead * 2) ?? 0)
+					)
+						lead += 1;
 					if (lead % 2 === 1) tailStart += lead * 2;
 				}
 				if (tailStart === before) break;
 			}
 		}
-		let tail = dropTail ? "" : text.slice(tailStart);
+		const tail = dropTail ? "" : text.slice(tailStart);
 		const omitted = text.length - head.length - tail.length;
 		return `${head}\n… omitted ${omitted} chars …\n${tail}`;
 	}
 
-	function normalizeCheckedBounded(text: string, cap: number): {
+	function normalizeCheckedBounded(
+		text: string,
+		cap: number,
+	): {
 		text: string;
 		sanitized: boolean;
 		preCapped: boolean;
@@ -778,7 +799,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		let cur = text;
 		for (let i = 0; i < 4; i += 1) {
 			const normalized = normalizeCheckedOutput(cur).text;
-			const sized = normalized.length > cap + 64 ? shrinkToolText(normalized, cap).text : normalized;
+			const sized =
+				normalized.length > cap + 64 ? shrinkToolText(normalized, cap).text : normalized;
 			if (sized === cur) return sized;
 			cur = sized;
 		}
@@ -1149,7 +1171,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (seen.has(hash)) {
 					// Name the call so the model can re-run it after the original result left its context.
 					const rawSubject = str(event.input?.path) || str(event.input?.command);
-					const subject = flags.normalizeOutput ? normalizeBounded(rawSubject, capNow()) : rawSubject;
+					const subject = flags.normalizeOutput
+						? normalizeBounded(rawSubject, capNow())
+						: rawSubject;
 					const subjectSlice = graphemeSafeSlice(subject, 80);
 					const pointer = `token-opt: repeated ${toolName} result omitted (${joined.length} chars)${subject.length > 0 ? ` for ${subjectSlice}` : ""}`;
 					const gated = rewrite(pointer);
@@ -1170,7 +1194,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// output. A CRLF/TAB-only difference is left verbatim, as on the main path below.
 				if (flags.normalizeOutput) {
 					const rtkCap = capNow();
-					const { text: normalized, sanitized, preCapped } = normalizeCheckedBounded(joined, rtkCap);
+					const {
+						text: normalized,
+						sanitized,
+						preCapped,
+					} = normalizeCheckedBounded(joined, rtkCap);
 					if (sanitized || preCapped) {
 						const baseline = estimateTokens(joined);
 						const normalizedTokens = estimateTokens(normalized);
@@ -1196,7 +1224,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const skimmedRaw = skimSource(joined, event.input.path);
 				if (skimmedRaw.length < joined.length) {
 					rememberSkim(event.input.path, joined);
-					const skimChecked = flags.normalizeOutput ? normalizeCheckedBounded(skimmedRaw, capNow()) : null;
+					const skimChecked = flags.normalizeOutput
+						? normalizeCheckedBounded(skimmedRaw, capNow())
+						: null;
 					const skimBase = skimChecked ? skimChecked.text : skimmedRaw;
 					const shrunkSkim = shrinkToolText(skimBase, capNow());
 					const baseline = estimateTokens(joined);

@@ -75,7 +75,8 @@ describe("shrinkToolText", () => {
 		expect(omitted).toBeGreaterThanOrEqual(0);
 		const head = out.split("\n… omitted")[0] ?? "";
 		const tail = out.slice(out.lastIndexOf("\n") + 1);
-		const bal = (s: string) => (s.match(/[\u2066\u2067\u2068]/g) ?? []).length === (s.match(/\u2069/g) ?? []).length;
+		const bal = (s: string) =>
+			(s.match(/[\u2066\u2067\u2068]/g) ?? []).length === (s.match(/\u2069/g) ?? []).length;
 		expect(bal(head)).toBe(true);
 		expect(bal(tail)).toBe(true);
 	});

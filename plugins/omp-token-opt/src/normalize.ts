@@ -97,7 +97,8 @@ function isEmojiCodePoint(cp: number): boolean {
 			hasProperty(EMOJI_PRESENTATION_RE, cp) ||
 			(EMOJI_RE === null && EMOJI_PRESENTATION_RE === null && cp >= 0x1f300)
 		);
-	if (cp >= 0x2000 && cp <= 0x2bff) return hasProperty(EMOJI_RE, cp) || cp === 0x203c || cp === 0x2049;
+	if (cp >= 0x2000 && cp <= 0x2bff)
+		return hasProperty(EMOJI_RE, cp) || cp === 0x203c || cp === 0x2049;
 	if (cp === 0x3030 || cp === 0x303d || cp === 0x3297 || cp === 0x3299) return true;
 	return hasProperty(EMOJI_RE, cp);
 }
@@ -108,7 +109,8 @@ function codePointAt(text: string, index: number): { cp: number; len: number } |
 	const code = text.charCodeAt(index);
 	if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
 		const lo = text.charCodeAt(index + 1);
-		if (lo >= 0xdc00 && lo <= 0xdfff) return { cp: 0x10000 + ((code - 0xd800) << 10) + (lo - 0xdc00), len: 2 };
+		if (lo >= 0xdc00 && lo <= 0xdfff)
+			return { cp: 0x10000 + ((code - 0xd800) << 10) + (lo - 0xdc00), len: 2 };
 	}
 	return { cp: code, len: 1 };
 }
@@ -143,20 +145,27 @@ function neutralizeMixedDirection(text: string): { text: string; runs: number } 
 	let runs = 0;
 	const lines = text.split("\n").map((line) => {
 		const toks: { s: string; dir: "ltr" | "rtl" | "mark" | "digit" | "other" }[] = [];
-		for (let i = 0; i < line.length;) {
+		for (let i = 0; i < line.length; ) {
 			const d = codePointAt(line, i);
 			if (!d) break;
 			let dir: "ltr" | "rtl" | "mark" | "digit" | "other" = "other";
 			if (isStrongRtl(d.cp)) dir = "rtl";
 			else if (hasProperty(LETTER_RE, d.cp)) dir = "ltr";
-			else if (d.cp === 0x200d || hasProperty(MARK_RE, d.cp) || hasProperty(SPACE_MARK_RE, d.cp)) dir = "mark";
-			else if ((d.cp >= 0x30 && d.cp <= 0x39) || (d.cp >= 0x660 && d.cp <= 0x669) || (d.cp >= 0x6f0 && d.cp <= 0x6f9) || hasProperty(DIGIT_RE, d.cp)) dir = "digit";
+			else if (d.cp === 0x200d || hasProperty(MARK_RE, d.cp) || hasProperty(SPACE_MARK_RE, d.cp))
+				dir = "mark";
+			else if (
+				(d.cp >= 0x30 && d.cp <= 0x39) ||
+				(d.cp >= 0x660 && d.cp <= 0x669) ||
+				(d.cp >= 0x6f0 && d.cp <= 0x6f9) ||
+				hasProperty(DIGIT_RE, d.cp)
+			)
+				dir = "digit";
 			toks.push({ s: line.slice(i, i + d.len), dir });
 			i += d.len;
 		}
 		if (!toks.some((t) => t.dir === "ltr") || !toks.some((t) => t.dir === "rtl")) return line;
 		let res = "";
-		for (let idx = 0; idx < toks.length;) {
+		for (let idx = 0; idx < toks.length; ) {
 			const t = toks[idx] as (typeof toks)[number];
 			if (t.dir !== "ltr" && t.dir !== "rtl") {
 				res += t.s;
@@ -166,7 +175,10 @@ function neutralizeMixedDirection(text: string): { text: string; runs: number } 
 			let run = t.s;
 			idx += 1;
 			// Digits continue a strong run (F-5): leaving them outside lets bidi reorder them against the RTL text.
-			while (idx < toks.length && (toks[idx]?.dir === t.dir || toks[idx]?.dir === "mark" || toks[idx]?.dir === "digit")) {
+			while (
+				idx < toks.length &&
+				(toks[idx]?.dir === t.dir || toks[idx]?.dir === "mark" || toks[idx]?.dir === "digit")
+			) {
 				run += toks[idx]?.s;
 				idx += 1;
 			}
@@ -242,7 +254,8 @@ function scanOtherEsc(text: string, start: number): number {
  * East_Asian_Width=Wide/Fullwidth cover the symbols (U+2600-U+27BF and friends) and planes they miss.
  */
 function isWideCodePoint(cp: number): boolean {
-	if (cp >= 0x1100 && (hasProperty(WIDE_RE, cp) || hasProperty(EMOJI_PRESENTATION_RE, cp))) return true;
+	if (cp >= 0x1100 && (hasProperty(WIDE_RE, cp) || hasProperty(EMOJI_PRESENTATION_RE, cp)))
+		return true;
 	return (
 		(cp >= 0x1100 && cp <= 0x115f) ||
 		(cp >= 0xa960 && cp <= 0xa97f) ||
@@ -442,9 +455,20 @@ function isZeroWidthCodePoint(cp: number): boolean {
 /** Virama/link signs: the following consonant joins the previous base into one conjunct glyph (no extra cell). */
 function isVirama(cp: number): boolean {
 	return (
-		cp === 0x094d || cp === 0x09cd || cp === 0x0acd || cp === 0x0b4d || cp === 0x0bcd ||
-		cp === 0x0c4d || cp === 0x0ccd || cp === 0x0d4d || cp === 0x17d2 || cp === 0x1baa ||
-		cp === 0x1039 || cp === 0xa986 || cp === 0x110b9 || cp === 0x11133
+		cp === 0x094d ||
+		cp === 0x09cd ||
+		cp === 0x0acd ||
+		cp === 0x0b4d ||
+		cp === 0x0bcd ||
+		cp === 0x0c4d ||
+		cp === 0x0ccd ||
+		cp === 0x0d4d ||
+		cp === 0x17d2 ||
+		cp === 0x1baa ||
+		cp === 0x1039 ||
+		cp === 0xa986 ||
+		cp === 0x110b9 ||
+		cp === 0x11133
 	);
 }
 
@@ -492,7 +516,8 @@ function charWidth(
 	}
 	if (isZeroWidthCodePoint(cp)) return 0;
 	if (isRegionalIndicator(cp)) return unpairedRegionalIndicator ? 0 : 2;
-	if (isKeycapBase(cp) && (nextCp === 0x20e3 || (nextCp === 0xfe0f && nextNextCp === 0x20e3))) return 2;
+	if (isKeycapBase(cp) && (nextCp === 0x20e3 || (nextCp === 0xfe0f && nextNextCp === 0x20e3)))
+		return 2;
 	if (nextCp === 0xfe0f && isEmojiCodePoint(cp)) return 2;
 	return isWideCodePoint(cp) ? 2 : 1;
 }
@@ -654,7 +679,14 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			i = scanString(text, i + 1);
 			continue;
 		}
-		if (code === CR || code === 0x2028 || code === 0x2029 || code === 0x85 || code === 0x0b || code === 0x0c) {
+		if (
+			code === CR ||
+			code === 0x2028 ||
+			code === 0x2029 ||
+			code === 0x85 ||
+			code === 0x0b ||
+			code === 0x0c
+		) {
 			const crlf = code === CR && i + 1 < text.length && text.charCodeAt(i + 1) === LF;
 			// Any fold changes the emitted text (CRLF included): it must rewrite, not pass verbatim.
 			sanitized = true;
@@ -697,7 +729,10 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 		if (code === 0x200d) {
 			const next = codePointAt(text, i + 1);
 			const preserved =
-				!afterZwj && isEmojiCodePoint(prevSignificantCp) && next !== null && isEmojiCodePoint(next.cp);
+				!afterZwj &&
+				isEmojiCodePoint(prevSignificantCp) &&
+				next !== null &&
+				isEmojiCodePoint(next.cp);
 			if (!preserved) {
 				sanitized = true;
 				i += 1;
@@ -720,7 +755,12 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			i += 1;
 			continue;
 		}
-		if (isBidiControl(code) || isC1(code) || code === 0x7f || (code < 0x20 && code !== TAB && code !== LF)) {
+		if (
+			isBidiControl(code) ||
+			isC1(code) ||
+			code === 0x7f ||
+			(code < 0x20 && code !== TAB && code !== LF)
+		) {
 			sanitized = true;
 			i += 1;
 			continue;
