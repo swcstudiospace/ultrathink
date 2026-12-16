@@ -258,6 +258,10 @@ export function buildVerdictComment(input: {
 	 * the verdict then carries no five-suite section at all.
 	 */
 	ciSuites?: CiSuitesVerdictInfo;
+	/** Findings closed by re-adjudication this run (DESIGN §3.3), rendered human-visibly. */
+	readjudicated?: readonly Finding[];
+	/** Disposition markers ignored this run (DESIGN §4), rendered human-visibly. */
+	ignoredMarkers?: readonly { findingId: string; reason: string }[];
 }): string {
 	const rounds = input.rounds;
 	const last = rounds.at(-1);
@@ -294,12 +298,33 @@ export function buildVerdictComment(input: {
 		lines.push("", securityStagesLine(input.stages, ledger));
 	if (input.kb) lines.push("", kbContextLine(input.kb));
 	if (input.ciSuites) lines.push("", ...ciSuitesLines(input.ciSuites));
+	if (input.readjudicated && input.readjudicated.length > 0) {
+		lines.push("", "Re-adjudicated this run:");
+		for (const finding of input.readjudicated) {
+			lines.push(
+				`- **[${finding.id}]** ${finding.disposition.status} - ${finding.disposition.evidence ?? finding.title}`,
+			);
+		}
+	}
+	if (input.ignoredMarkers && input.ignoredMarkers.length > 0) {
+		for (const marker of input.ignoredMarkers) {
+			lines.push("", `Disposition marker ignored: ${marker.findingId}: ${marker.reason}`);
+		}
+	}
 	if (ledger) {
 		if (openFindings.length > 0) {
-			lines.push("", "Outstanding findings:");
-			for (const finding of openFindings.slice(0, 50)) lines.push(ledgerFindingLine(finding));
-			if (openFindings.length > 50) {
-				lines.push(`- … and ${openFindings.length - 50} more (full text in the ledger below)`);
+			const located = openFindings.filter((f) => f.location?.path);
+			const unlocated = openFindings.filter((f) => !f.location?.path);
+			if (located.length > 0) {
+				lines.push("", "Outstanding findings:");
+				for (const finding of located.slice(0, 50)) lines.push(ledgerFindingLine(finding));
+				if (located.length > 50) {
+					lines.push(`- … and ${located.length - 50} more (full text in the ledger below)`);
+				}
+			}
+			if (unlocated.length > 0) {
+				lines.push("", "Outstanding findings — needs human disposition:");
+				for (const finding of unlocated.slice(0, 50)) lines.push(ledgerFindingLine(finding));
 			}
 		}
 	} else if (finalFindings.length > 0) {

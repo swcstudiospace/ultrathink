@@ -55,10 +55,11 @@ export const DEFAULT_FINDING_KIND: FindingKind = "correctness";
 /** Provenance of the incumbent single-reviewer stage (the only stage in Phase 2). */
 export const INCUMBENT_PROVENANCE = "incumbent";
 
-/** Disposition lifecycle: open -> addressed / disputed / waived / false-positive. */
+/** Disposition lifecycle: open -> addressed / superseded / disputed / waived / false-positive. */
 export type FindingDispositionStatus =
 	| "open"
 	| "addressed"
+	| "superseded"
 	| "disputed"
 	| "waived"
 	| "false-positive";
@@ -73,6 +74,10 @@ export interface FindingDisposition {
 	by?: string;
 	/** Why; a waived or false-positive disposition without a reason does not resolve the finding for scoring. */
 	reason?: string;
+	/** Machine-written closure evidence (re-adjudication) or marker provenance (comment id/author). */
+	evidence?: string;
+	/** Head against which the closure was decided. */
+	headSha?: string;
 }
 
 export interface FindingLocation {
@@ -186,7 +191,7 @@ export function isOpenForScoring(finding: Finding): boolean {
 	// recorded reason; without one it is an assertion, not a disposition.
 	if (d.status === "waived" || d.status === "false-positive")
 		return !(d.reason && d.reason.trim().length > 0);
-	return false; // addressed
+	return false; // addressed / superseded resolve the finding
 }
 
 /**
@@ -281,11 +286,13 @@ export interface FindingLedger {
 	rubricVersion: string;
 	/** Next id number to allocate; ids are never reused within the PR. */
 	nextId: number;
+	/** Highest round ever reconciled into this ledger, across all runs (DESIGN §5). Legacy ledgers lack it; treated as 0. */
+	lastRound: number;
 	findings: Finding[];
 }
 
 export function createLedger(repo: string, pr: number): FindingLedger {
-	return { repo, pr, rubricVersion: RUBRIC_VERSION, nextId: 1, findings: [] };
+	return { repo, pr, rubricVersion: RUBRIC_VERSION, nextId: 1, lastRound: 0, findings: [] };
 }
 
 export interface ReconcileResult {
@@ -412,7 +419,160 @@ export function reconcileRound(
 		finding.roundResolved = input.round;
 		addressed.push(finding);
 	}
+	ledger.lastRound = Math.max(ledger.lastRound ?? 0, input.round);
 	return { raised, addressed };
+}
+
+/** Snapshot of the current head used by re-adjudication (DESIGN §3). */
+export interface ReAdjudicationSnapshot {
+	changedFiles: readonly string[];
+	/** Files present in the head tree; undefined = listing unavailable (fail-open: no §3 closures). */
+	treeFiles?: ReadonlySet<string>;
+	/** Lazy content read from the local checkout, for the §3.2 line-range check. */
+	fileContent?: (path: string) => string | undefined;
+}
+
+export interface ReAdjudicationResult {
+	closed: Finding[];
+}
+
+/**
+ * Re-adjudicates incumbent open findings against the current head (DESIGN §3),
+ * before reconcile/score on every round. Pure function of (ledger, snapshot).
+ * §3.1: anchor path absent from the head tree -> superseded.
+ * §3.2: cited line range out of bounds for the shrunk file -> superseded.
+ * Disputed and already-closed findings are exempt; unlocated findings skip.
+ * Every closure records evidence + headSha + roundResolved; records are never deleted.
+ */
+export function readjudicateLedger(
+	ledger: FindingLedger,
+	snapshot: ReAdjudicationSnapshot,
+	input: { round: number; headSha: string },
+): ReAdjudicationResult {
+	const closed: Finding[] = [];
+	if (!snapshot.treeFiles) return { closed };
+	const changed = new Set(snapshot.changedFiles);
+	for (const finding of ledger.findings) {
+		if (finding.disposition.status !== "open") continue;
+		const path = finding.location?.path;
+		if (!path) continue;
+		if (!snapshot.treeFiles.has(path)) {
+			const inDiff = changed.has(path);
+			finding.disposition = {
+				status: "superseded",
+				round: input.round,
+				headSha: input.headSha,
+				evidence: `readjudicated: path ${path} absent from head tree (git ls-tree) and PR diff (${snapshot.changedFiles.length} files${inDiff ? ", path present in diff as a deletion/change" : ""}) at ${input.headSha}`,
+			};
+			finding.roundResolved = input.round;
+			closed.push(finding);
+			continue;
+		}
+		// §3.2 narrow check: only for findings raised against an older head.
+		if (finding.headSha !== input.headSha && finding.location) {
+			const lineEnd = finding.location.lineEnd ?? finding.location.lineStart;
+			if (lineEnd !== undefined && snapshot.fileContent) {
+				const content = snapshot.fileContent(path);
+				if (content !== undefined) {
+					const lineCount = content.length === 0 ? 0 : content.split("\n").length;
+					if (lineEnd > lineCount) {
+						finding.disposition = {
+							status: "superseded",
+							round: input.round,
+							headSha: input.headSha,
+							evidence: `readjudicated: cited line range ending at ${lineEnd} is out of bounds for ${path} (${lineCount} lines) at ${input.headSha}`,
+						};
+						finding.roundResolved = input.round;
+						closed.push(finding);
+					}
+				}
+			}
+		}
+	}
+	return { closed };
+}
+
+/** One PR issue comment as consumed for disposition markers (DESIGN §4). */
+export interface DispositionComment {
+	id: number;
+	author: string;
+	body: string;
+}
+
+export interface IgnoredMarker {
+	findingId: string;
+	reason: string;
+	commentId: number;
+	author: string;
+}
+
+const MARKER_PATTERN = /^muse-disposition:\s+(F-\d+)\s+(false-positive|waived|disputed)\s*(.*)$/;
+
+/**
+ * Applies `muse-disposition:` markers from PR comments to the ledger (DESIGN §4).
+ * Only allowlisted authors are honoured; waived/false-positive require a reason.
+ * Latest marker wins per finding. Disputed stays scored-open until a later
+ * waived/false-positive marker resolves it.
+ */
+export function applyDispositionMarkers(
+	ledger: FindingLedger,
+	comments: readonly DispositionComment[],
+	input: { round: number; headSha: string; allowedAuthors: readonly string[] },
+): { applied: Finding[]; ignored: IgnoredMarker[] } {
+	const applied: Finding[] = [];
+	const ignored: IgnoredMarker[] = [];
+	const allowed = new Set(input.allowedAuthors);
+	for (const comment of comments) {
+		for (const line of comment.body.split("\n")) {
+			const m = MARKER_PATTERN.exec(line.trim());
+			if (!m) continue;
+			const findingId = m[1] as string;
+			const status = m[2] as "false-positive" | "waived" | "disputed";
+			const reason = (m[3] ?? "").trim();
+			if (!allowed.has(comment.author)) {
+				ignored.push({
+					findingId,
+					reason: "author not allowlisted",
+					commentId: comment.id,
+					author: comment.author,
+				});
+				continue;
+			}
+			if ((status === "waived" || status === "false-positive") && reason.length === 0) {
+				ignored.push({
+					findingId,
+					reason: "no reason",
+					commentId: comment.id,
+					author: comment.author,
+				});
+				continue;
+			}
+			const finding = ledger.findings.find((f) => f.id === findingId);
+			if (!finding) {
+				ignored.push({
+					findingId,
+					reason: "unknown finding id",
+					commentId: comment.id,
+					author: comment.author,
+				});
+				continue;
+			}
+			if (finding.disposition.status === "addressed" || finding.disposition.status === "superseded")
+				continue;
+			finding.disposition = {
+				status,
+				round: input.round,
+				by: comment.author,
+				...(reason ? { reason } : {}),
+				headSha: input.headSha,
+				evidence: `disposition marker in comment ${comment.id} by ${comment.author}`,
+			};
+			if (status === "disputed") delete finding.roundResolved;
+			else finding.roundResolved = input.round;
+			if (!applied.includes(finding)) applied.push(finding);
+		}
+	}
+	return { applied, ignored };
 }
 
 /** HTML-comment marker carrying the serialised ledger inside the verdict comment. */
@@ -462,6 +622,7 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 			rubricVersion:
 				typeof ledger.rubricVersion === "string" ? ledger.rubricVersion : RUBRIC_VERSION,
 			nextId: ledger.nextId,
+			lastRound: typeof ledger.lastRound === "number" ? ledger.lastRound : 0,
 			findings: ledger.findings as Finding[],
 		};
 	} catch {

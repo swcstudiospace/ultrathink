@@ -21,6 +21,7 @@
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import { postFindingLineComments } from "./finding-comments.ts";
 import {
+	applyDispositionMarkers,
 	computeDriverScore,
 	createLedger,
 	findingMatchKey,
@@ -28,11 +29,18 @@ import {
 	normaliseKind,
 	normaliseSeverity,
 	parseLedgerFromComment,
+	readjudicateLedger,
 	reconcileRound,
+	type DispositionComment,
+	type Finding,
 	type FindingLedger,
+	type IgnoredMarker,
 	type RawFinding,
+	type ReAdjudicationSnapshot,
 	type StageRun,
 } from "./findings.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { type ChangedRanges, changedRangesFromDiff } from "./finding-evidence.ts";
 import { createGithub, type Github } from "./github.ts";
 import {
@@ -125,6 +133,10 @@ export interface MuseCiInput {
 	 * Returning undefined starts a fresh ledger.
 	 */
 	readVerdict?: () => string | undefined;
+	/** Reads PR issue comments for `muse-disposition:` markers (DESIGN §4); default shells out to `gh`. */
+	readDispositionComments?: () => DispositionComment[];
+	/** Builds the re-adjudication snapshot (DESIGN §3); default reads the local checkout. */
+	readjudicationSnapshot?: () => ReAdjudicationSnapshot;
 	/**
 	 * Reads the KB context pack header on record for the PR (Greptile-Parity
 	 * Phase 3), to record in the verdict and stamp onto findings raised this
@@ -408,6 +420,48 @@ async function waitForCiGreen(input: {
 	}
 }
 
+/** Default disposition-comment reader: PR issue comments via `gh`, fail-open to []. */
+function readDispositionCommentsWithGh(input: {
+	run: Run;
+	cwd: string;
+	repo: string;
+	prNumber: number;
+	timeoutMs?: number;
+}): DispositionComment[] {
+	try {
+		const found = input.run(
+			[
+				"gh",
+				"api",
+				`repos/${input.repo}/issues/${input.prNumber}/comments`,
+				"--paginate",
+				"--jq",
+				".[] | {id, author: .user.login, body} | @json",
+			],
+			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
+		);
+		if (found.exitCode !== 0) return [];
+		const comments: DispositionComment[] = [];
+		for (const line of found.stdout.split("\n")) {
+			if (!line.trim()) continue;
+			try {
+				const parsed = JSON.parse(line) as { id?: unknown; author?: unknown; body?: unknown };
+				if (
+					typeof parsed.id === "number" &&
+					typeof parsed.author === "string" &&
+					typeof parsed.body === "string"
+				)
+					comments.push({ id: parsed.id, author: parsed.author, body: parsed.body });
+			} catch {
+				/* skip unparseable line */
+			}
+		}
+		return comments;
+	} catch {
+		return [];
+	}
+}
+
 /**
  * Reviews the PR and drives it to a terminal outcome. The verdict check run is
  * posted before any merge step; when posting fails the outcome is `failed`
@@ -523,6 +577,39 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const prior = parseLedgerFromComment(priorVerdict);
 		if (prior && prior.repo === input.repo && prior.pr === input.prNumber) ledger = prior;
 	}
+	// Round persistence (DESIGN §5): this run continues the ledger's global sequence.
+	const startRound = (ledger.lastRound ?? 0) + 1;
+	// Human disposition markers (DESIGN §4): honoured only from the repo owner
+	// (derived from the repo slug, verified live: owner of swcstudiospace/ultrathink
+	// is "swcstudiospace") or the muse-code-review[bot] App identity.
+	const repoOwner = input.repo.split("/")[0] ?? "";
+	const allowedMarkerAuthors = [repoOwner, "muse-code-review[bot]"].filter((a) => a.length > 0);
+	let ignoredMarkers: IgnoredMarker[] = [];
+	try {
+		const comments = (
+			input.readDispositionComments ??
+			(() =>
+				readDispositionCommentsWithGh({
+					run,
+					cwd: input.cwd,
+					repo: input.repo,
+					prNumber: input.prNumber,
+					timeoutMs,
+				}))
+		)();
+		const applied = applyDispositionMarkers(ledger, comments, {
+			round: startRound,
+			headSha: head,
+			allowedAuthors: allowedMarkerAuthors,
+		});
+		ignoredMarkers = applied.ignored;
+		for (const marker of ignoredMarkers)
+			console.error(`muse-ci: disposition marker ignored: ${marker.findingId}: ${marker.reason}`);
+	} catch {
+		// Fail-open: marker reading never blocks a review.
+	}
+	// Re-adjudication closures this run, for the verdict (DESIGN §3.3).
+	const readjudicatedThisRun: Finding[] = [];
 	// KB context pack (Greptile-Parity Phase 3): the pack the review host
 	// assembled from Substrate for an earlier head of this PR, read back
 	// from its living comment. Record-only in this phase: the pack is never
@@ -571,6 +658,46 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			prFilesCache = [];
 		}
 		return prFilesCache;
+	};
+	// Re-adjudication snapshot (DESIGN §3): PR diff files (already fetched) +
+	// head-tree files from the local checkout via git ls-tree. Fail-open: an
+	// empty/failed listing marks the snapshot unavailable and §3 does not fire.
+	const buildSnapshot = (): ReAdjudicationSnapshot => {
+		if (input.readjudicationSnapshot) {
+			try {
+				return input.readjudicationSnapshot();
+			} catch {
+				return { changedFiles: getPrFiles() };
+			}
+		}
+		let treeFiles: Set<string> | undefined;
+		try {
+			const listed = run(["git", "ls-tree", "-r", "--name-only", "HEAD"], {
+				cwd: input.cwd,
+				timeoutMs,
+			});
+			if (listed.exitCode === 0) {
+				const files = listed.stdout
+					.split("\n")
+					.map((l) => l.trim())
+					.filter((l) => l.length > 0);
+				if (files.length > 0) treeFiles = new Set(files);
+			}
+		} catch {
+			treeFiles = undefined;
+		}
+		return {
+			changedFiles: getPrFiles(),
+			...(treeFiles ? { treeFiles } : {}),
+			fileContent: (path: string) => {
+				if (path.includes("..")) return undefined;
+				try {
+					return readFileSync(join(input.cwd, path), "utf8");
+				} catch {
+					return undefined;
+				}
+			},
+		};
 	};
 	// The most recent round's security-stage run records, for the verdict's
 	// stage line (Greptile-Parity Phase 4). Empty until a round reconciles.
@@ -672,6 +799,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		lastStageRuns = security.stageRuns;
 		const reviewedHead = result.headSha ?? head;
 		priorHeads.add(reviewedHead);
+		// Re-adjudication (DESIGN §3): before reconcile/score, on every round.
+		try {
+			const reAdj = readjudicateLedger(ledger, buildSnapshot(), { round, headSha: reviewedHead });
+			for (const f of reAdj.closed)
+				if (!readjudicatedThisRun.includes(f)) readjudicatedThisRun.push(f);
+		} catch {
+			// Fail-open: re-adjudication never blocks a round.
+		}
+		ledger.lastRound = Math.max(ledger.lastRound ?? 0, round);
 		const { raised } = reconcileRound(ledger, raws, {
 			round,
 			headSha: reviewedHead,
@@ -744,7 +880,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	let kbRequestedParts: string[] = [];
 	const initial = await review(head);
 	rounds.push(initial);
-	await reconcile(initial, 1);
+	await reconcile(initial, startRound);
 
 	// Terminal publication + merge hand-off for the loop's (or the single
 	// review's) final round. Defined once so every path publishes exactly once.
@@ -941,6 +1077,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					driverScoreGate: driverScoreGateMode(config),
 					...(lastStageRuns.length > 0 ? { stages: lastStageRuns } : {}),
 					...(lastCiSuitesInfo ? { ciSuites: lastCiSuitesInfo } : {}),
+					...(readjudicatedThisRun.length > 0 ? { readjudicated: readjudicatedThisRun } : {}),
+					...(ignoredMarkers.length > 0 ? { ignoredMarkers } : {}),
 					kb: {
 						requestedParts: kbRequestedParts,
 						...(kbPack ? { pack: kbPack } : {}),
@@ -1041,7 +1179,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		review: async (headSha) => {
 			const result = await review(headSha);
 			rounds.push(result);
-			await reconcile(result, rounds.length);
+			await reconcile(result, startRound + rounds.length - 1);
 			return result;
 		},
 		fix: async (findings, headSha, round) => {

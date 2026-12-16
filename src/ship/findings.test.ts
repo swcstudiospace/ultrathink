@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ChangedRanges } from "./finding-evidence.ts";
 import {
+	applyDispositionMarkers,
 	computeDriverScore,
 	createLedger,
 	DEFAULT_FINDING_KIND,
@@ -18,6 +19,7 @@ import {
 	normaliseKind,
 	normaliseSeverity,
 	parseLedgerFromComment,
+	readjudicateLedger,
 	reconcileRound,
 	RUBRIC_V2,
 	RUBRIC_VERSION,
@@ -385,5 +387,210 @@ describe("findingTitle / isOpenForScoring", () => {
 		const location: FindingLocation = { path: "src/a.ts", lineStart: 3, lineEnd: 9, side: "RIGHT" };
 		const located = finding({ location });
 		expect(located.location).toEqual(location);
+	});
+});
+
+describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
+	const HEAD_B = "b".repeat(40);
+	function seeded(over: Partial<Finding> = {}): ReturnType<typeof createLedger> {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		if (Object.keys(over).length > 0) Object.assign(ledger.findings[0] as Finding, over);
+		return ledger;
+	}
+	// §8.1 / task (1): resolved by later commit closes on next run's first round; rounds continue
+	test("case1: later-commit resolution closes in the new run's first (continued) round", () => {
+		const ledger = seeded();
+		ledger.lastRound = 3;
+		const nextRound = ledger.lastRound + 1;
+		expect(nextRound).toBe(4);
+		const { addressed } = reconcileRound(ledger, [], {
+			round: nextRound,
+			headSha: HEAD_B,
+			changedSince: () => changed("src/a.ts", 12, 12),
+		});
+		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(ledger.lastRound).toBe(4);
+	});
+	// §8.2 / task (2)
+	test("case2: deleted-file finding closes as superseded with evidence", () => {
+		const ledger = seeded();
+		const { closed } = readjudicateLedger(
+			ledger,
+			{ changedFiles: ["src/other.ts"], treeFiles: new Set(["src/other.ts"]) },
+			{ round: 2, headSha: HEAD_B },
+		);
+		expect(closed.map((f) => f.id)).toEqual(["F-1"]);
+		const f = ledger.findings[0] as Finding;
+		expect(f.disposition.status).toBe("superseded");
+		expect(f.disposition.evidence).toContain("absent from head tree");
+		expect(f.disposition.headSha).toBe(HEAD_B);
+		expect(f.roundResolved).toBe(2);
+		expect(isOpenForScoring(f)).toBe(false);
+	});
+	// task (3) + §8.3
+	test("case3: still-present defect stays open when re-raised", () => {
+		const ledger = seeded();
+		const snap = {
+			changedFiles: ["src/a.ts"],
+			treeFiles: new Set(["src/a.ts"]),
+			fileContent: () => Array(100).fill("x").join("\n"),
+		};
+		expect(readjudicateLedger(ledger, snap, { round: 2, headSha: HEAD_B }).closed).toEqual([]);
+		const { raised } = reconcileRound(ledger, [raw({})], { round: 2, headSha: HEAD_B });
+		expect(raised.map((f) => f.id)).toEqual(["F-1"]);
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+	});
+	// §8.4
+	test("case4: still-present, reviewer silent: §3 does not over-close; addressed only in a later round with changed-line evidence", () => {
+		const ledger = seeded();
+		const snap = {
+			changedFiles: [],
+			treeFiles: new Set(["src/a.ts"]),
+			fileContent: () => Array(100).fill("x").join("\n"),
+		};
+		readjudicateLedger(ledger, snap, { round: 2, headSha: HEAD_B });
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+		const noEvidence = reconcileRound(ledger, [], { round: 2, headSha: HEAD_B });
+		expect(noEvidence.addressed).toEqual([]);
+		const withEvidence = reconcileRound(ledger, [], {
+			round: 3,
+			headSha: "c".repeat(40),
+			changedSince: () => changed("src/a.ts", 12, 12),
+		});
+		expect(withEvidence.addressed.map((f) => f.id)).toEqual(["F-1"]);
+	});
+	// §8.5 / task (4)
+	test("case5: rounds continue across runs; legacy ledger without lastRound seeds as 0", () => {
+		const ledger = createLedger("acme/app", 7);
+		ledger.lastRound = 7;
+		expect(ledger.lastRound + 1).toBe(8);
+		const legacy = parseLedgerFromComment(
+			`<!-- ${FINDINGS_LEDGER_MARKER}:v2 ${Buffer.from(JSON.stringify({ repo: "acme/app", pr: 7, rubricVersion: "v2", nextId: 2, findings: [] }), "utf8").toString("base64")} -->`,
+		);
+		expect(legacy?.lastRound).toBe(0);
+	});
+	// §8.6 / task (5)
+	test("case6: audit trail round-trips: closures keep evidence/headSha/roundResolved, ids unchanged", () => {
+		const ledger = seeded();
+		readjudicateLedger(
+			ledger,
+			{ changedFiles: [], treeFiles: new Set(["x.ts"]) },
+			{ round: 5, headSha: HEAD_B },
+		);
+		ledger.lastRound = 5;
+		const parsed = parseLedgerFromComment(ledgerCommentBlock(ledger));
+		expect(parsed?.findings).toHaveLength(1);
+		expect(parsed?.findings[0]?.id).toBe("F-1");
+		expect(parsed?.findings[0]?.disposition.evidence).toBeTruthy();
+		expect(parsed?.findings[0]?.disposition.headSha).toBe(HEAD_B);
+		expect(parsed?.findings[0]?.roundResolved).toBe(5);
+		expect(parsed?.lastRound).toBe(5);
+	});
+	// §8.7 / task (6)(7)
+	test("case7: disposition markers: author gate, reason gate, disputed semantics", () => {
+		const mk = () => seeded();
+		const owner = [
+			{
+				id: 99,
+				author: "acme",
+				body: "muse-disposition: F-1 false-positive not a defect, verified by probe",
+			},
+		];
+		const l1 = mk();
+		const r1 = applyDispositionMarkers(l1, owner, {
+			round: 2,
+			headSha: HEAD_B,
+			allowedAuthors: ["acme", "muse-code-review[bot]"],
+		});
+		expect(r1.applied).toHaveLength(1);
+		expect(l1.findings[0]?.disposition.status).toBe("false-positive");
+		expect(l1.findings[0]?.disposition.by).toBe("acme");
+		expect(l1.findings[0]?.disposition.evidence).toContain("99");
+		expect(isOpenForScoring(l1.findings[0] as Finding)).toBe(false);
+		const l2 = mk();
+		const r2 = applyDispositionMarkers(
+			l2,
+			[{ id: 100, author: "acme", body: "muse-disposition: F-1 waived" }],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(r2.applied).toEqual([]);
+		expect(r2.ignored[0]?.reason).toBe("no reason");
+		expect(l2.findings[0]?.disposition.status).toBe("open");
+		const l3 = mk();
+		const r3 = applyDispositionMarkers(
+			l3,
+			[{ id: 101, author: "stranger", body: "muse-disposition: F-1 waived some reason" }],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(r3.applied).toEqual([]);
+		expect(r3.ignored[0]?.reason).toContain("allowlisted");
+		const l4 = mk();
+		applyDispositionMarkers(
+			l4,
+			[
+				{
+					id: 102,
+					author: "acme",
+					body: "muse-disposition: F-1 disputed I disagree because reasons",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(l4.findings[0]?.disposition.status).toBe("disputed");
+		expect(isOpenForScoring(l4.findings[0] as Finding)).toBe(true);
+		// disputed exempt from §3
+		expect(
+			readjudicateLedger(
+				l4,
+				{ changedFiles: [], treeFiles: new Set(["x.ts"]) },
+				{ round: 3, headSha: HEAD_B },
+			).closed,
+		).toEqual([]);
+		// second owner marker resolves the dispute
+		applyDispositionMarkers(
+			l4,
+			[{ id: 103, author: "acme", body: "muse-disposition: F-1 waived accepted after review" }],
+			{ round: 3, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(l4.findings[0]?.disposition.status).toBe("waived");
+		expect(isOpenForScoring(l4.findings[0] as Finding)).toBe(false);
+	});
+	// §8.8 / task (8)
+	test("case8: score interaction: superseded major not scored; one open minor = 4.5; all-stale = 5", () => {
+		const sup = finding({
+			disposition: { status: "superseded", round: 2, evidence: "e", headSha: HEAD_B },
+		});
+		const minor = finding({ id: "F-2", severity: "minor" });
+		expect(computeDriverScore([sup, minor], RAN).score).toBe(4.5);
+		expect(computeDriverScore([sup], RAN).score).toBe(5);
+	});
+	// §8.9 / task (9)
+	test("case9: idempotence on a fixed head", () => {
+		const ledger = seeded();
+		const snap = { changedFiles: [], treeFiles: new Set(["x.ts"]) };
+		readjudicateLedger(ledger, snap, { round: 2, headSha: HEAD_B });
+		const once = serialiseLedger(ledger);
+		readjudicateLedger(ledger, snap, { round: 2, headSha: HEAD_B });
+		expect(serialiseLedger(ledger)).toBe(once);
+	});
+	// §8.10 / task (10)
+	test("case10: fail-open when snapshot unavailable", () => {
+		const ledger = seeded();
+		expect(
+			readjudicateLedger(ledger, { changedFiles: [] }, { round: 2, headSha: HEAD_B }).closed,
+		).toEqual([]);
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+	});
+	test("case2b: line range out of bounds for a shrunk file closes as superseded (§3.2)", () => {
+		const ledger = seeded();
+		const snap = {
+			changedFiles: ["src/a.ts"],
+			treeFiles: new Set(["src/a.ts"]),
+			fileContent: () => "only\nthree\nlines",
+		};
+		const { closed } = readjudicateLedger(ledger, snap, { round: 2, headSha: HEAD_B });
+		expect(closed).toHaveLength(1);
+		expect(ledger.findings[0]?.disposition.evidence).toContain("out of bounds");
 	});
 });

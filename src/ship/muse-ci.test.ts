@@ -1288,3 +1288,50 @@ describe("five-suite shadow wiring (panel/TREX/enforcement/calibration/KB)", () 
 		expect(body).toContain("injected");
 	});
 });
+
+describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
+	test("seeded ledger with deleted-file finding and lastRound=3: one run supersedes it at round 4 and rescores", async () => {
+		const prior = createLedger("acme/app", 7);
+		prior.lastRound = 3;
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "stale finding on a deleted artifact",
+					path: ".muse-review-artifacts/shadow-1.json",
+					line: 4,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 3, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const h = harness({ reviews: [pass], priorVerdict });
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			...h,
+			readDispositionComments: () => [],
+			readjudicationSnapshot: () => ({
+				changedFiles: ["src/f.ts"],
+				treeFiles: new Set(["src/f.ts"]),
+			}),
+		});
+		expect(out.status).toBe("armed");
+		const body = h.verdicts.at(-1)?.body ?? "";
+		expect(body).toContain("Re-adjudicated this run:");
+		expect(body).toContain("F-1");
+		const parsed = parseLedgerFromComment(body);
+		expect(parsed?.findings[0]?.disposition.status).toBe("superseded");
+		expect(parsed?.findings[0]?.roundResolved).toBe(4);
+		expect(parsed?.lastRound).toBe(4);
+		const lastRoundResult = out.rounds.at(-1);
+		expect(lastRoundResult?.driverScore?.score).toBe(5);
+	});
+});
