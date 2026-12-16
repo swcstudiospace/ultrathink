@@ -13,8 +13,9 @@
  *     the G-1 binding shape re-affirms it at continuations). The one
  *     exception is upstream's: budget-exceeded still downgrades a sticky
  *     high to medium. A changed pin breaks stickiness.
- *  4. A pin stands (the classifier is not consulted, as upstream).
- *  5. A matched custom rule stands.
+ *  4. A pin stands; a high pin is not exempt from the Wonder gate — it lands
+ *     on Wonder only with the two signals, carrying the escalation record.
+ *  5. A matched custom rule stands, subject to the same gate at high.
  *  6. Total classifier failure degrades to Default — never a failed turn,
  *     never an escalation.
  *  7. Otherwise heuristics and the classifier outcome combine under the
@@ -100,13 +101,21 @@ export function routeTurn(
 	}
 
 	// 2. Direct requests pin to previous/medium; no classifier, no heuristics.
+	// A direct turn pinned to a Wonder decision inherits its escalation trace,
+	// exactly like a sticky continuation, so it never lands untraceable.
 	if (input.reason === "direct") {
-		const tier = input.previousDecision?.tier ?? "medium";
+		const previous = input.previousDecision;
+		const tier = previous?.tier ?? "medium";
+		const inherited =
+			tier === "high" && previous?.escalationId
+				? { escalationId: previous.escalationId, inheritedFromId: previous.id }
+				: {};
 		return build(
 			tier,
 			"direct-rule",
 			"Direct request (e.g. compaction summary): pinned to the previous tier or Default; no classifier run.",
 			noSignals,
+			inherited,
 		);
 	}
 
@@ -179,15 +188,59 @@ export function routeTurn(
 	): RoutingDecision =>
 		build("medium", decidingClassifier, reasoning, signals, { ...extra, isBudgetForced: true });
 
-	// 4. A pin stands.
+	const adverse = confidenceScore !== null && confidenceScore <= config.adverseConfidenceAt;
+	const favourable = confidenceScore !== null && confidenceScore > config.favourableConfidenceAbove;
+	// The two signals, as one predicate: only this may produce an untraced-by-
+	// inheritance Wonder turn, and it always creates the escalation record.
+	const twoSignalWonder =
+		classifier.status === "ok" && classifier.tier === "high" && adverse;
+	const makeEscalation = (): EscalationRecord => ({
+		id: `esc-${id}`,
+		classifierTier: "high",
+		confidenceScore: confidenceScore as number,
+		decisionId: id,
+		at: now,
+	});
+	const gatedHigh = (
+		decidingClassifier: DecidingClassifier,
+		source: string,
+		extra: Partial<RoutingDecision> = {},
+	): RoutingDecision => {
+		if (twoSignalWonder) {
+			const escalation = makeEscalation();
+			return build(
+				"high",
+				decidingClassifier,
+				`${source} Two-signal agreement (classifier high AND adverse confidence) earns Wonder, with an escalation record.`,
+				signals,
+				{
+					...extra,
+					escalation,
+					escalationId: escalation.id,
+				},
+			);
+		}
+		return build(
+			"medium",
+			"two-signal-gate",
+			`${source} Wonder requires the classifier's high tier AND an adverse confidence score; without both signals the turn lands on Default.`,
+			signals,
+			extra,
+		);
+	};
+
+	// 4. A pin stands — except a high pin, which must earn Wonder at the gate.
 	if (heuristic.rule === "pin" && input.pinnedTier) {
 		if (input.budgetExceeded && input.pinnedTier === "high") {
 			return budgetDowngrade("pin", "Pinned to high, but budget exceeded: downgraded to Default.");
 		}
+		if (input.pinnedTier === "high") {
+			return gatedHigh("pin", "Explicitly pinned to Wonder.");
+		}
 		return build(input.pinnedTier, "pin", heuristic.reasoning, signals);
 	}
 
-	// 5. A matched custom rule stands.
+	// 5. A matched custom rule stands — except a high rule, gated as above.
 	if (heuristic.isRuleMatched) {
 		if (input.budgetExceeded && heuristic.tier === "high") {
 			return budgetDowngrade(
@@ -197,6 +250,9 @@ export function routeTurn(
 					isRuleMatched: true,
 				},
 			);
+		}
+		if (heuristic.tier === "high") {
+			return gatedHigh("rule", "Custom rule matched Wonder.", { isRuleMatched: true });
 		}
 		return build(heuristic.tier, "rule", heuristic.reasoning, signals, { isRuleMatched: true });
 	}
@@ -210,9 +266,6 @@ export function routeTurn(
 			signals,
 		);
 	}
-
-	const adverse = confidenceScore !== null && confidenceScore <= config.adverseConfidenceAt;
-	const favourable = confidenceScore !== null && confidenceScore > config.favourableConfidenceAbove;
 
 	// 7a. Classifier answered.
 	if (classifier.status === "ok") {
@@ -345,7 +398,7 @@ export async function routeTurnWithClassifier(
 		input.requestClass === "subagent" ||
 		input.requestClass === "background" ||
 		input.reason === "direct" ||
-		input.pinnedTier !== undefined ||
+		(input.pinnedTier !== undefined && input.pinnedTier !== "high") ||
 		((input.trailingToolResult === true ||
 			input.reason === "continuation" ||
 			input.reason === "retry") &&
