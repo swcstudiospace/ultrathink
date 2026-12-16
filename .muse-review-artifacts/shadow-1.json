@@ -1,10 +1,10 @@
 {
-  "briefHash": "e55663b4b01f8228cb667597800f08e4bf1eb16ccb12f14ee3a8dcf451024fe9",
+  "briefHash": "2028da41dcd55219bcdcbb3c7019c3e4db151d1354343d10d945803fedfb7eb5",
   "verdict": {
-    "briefHash": "e55663b4b01f8228cb667597800f08e4bf1eb16ccb12f14ee3a8dcf451024fe9",
+    "briefHash": "2028da41dcd55219bcdcbb3c7019c3e4db151d1354343d10d945803fedfb7eb5",
     "repo": "swcstudiospace/ultrathink",
     "pr": 521,
-    "headSha": "e619f6cf182ee4da95b2650dd03a6a05a593d6ee",
+    "headSha": "231b5b312848d937d4bd6ef24f60d07465f17a7f",
     "round": 1,
     "score": {
       "score": 3.5,
@@ -25,16 +25,18 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "e619f6cf182ee4da95b2650dd03a6a05a593d6ee",
+        "headSha": "231b5b312848d937d4bd6ef24f60d07465f17a7f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/muse-ci.ts"
+          "path": "src/ship/muse-ci.ts",
+          "lineStart": 1344,
+          "side": "RIGHT"
         },
-        "title": "Per-commit sweep ranges from intermediate commits are merged as net-diff evidence when the compare listing saturates, so a touched-then-reverted flagged line still supplies the LEFT overlap that clear",
-        "body": "Per-commit sweep ranges from intermediate commits are merged as net-diff evidence when the compare listing saturates, so a touched-then-reverted flagged line still supplies the LEFT overlap that clears the finding even though the reviewed head is byte-identical vulnerable code.\n\nChain: 1) Attacker force-pushes a history where the seeded head A is unreachable from the new head B and the A..B net diff changes >=300 files (filler files), so the compare filename listing saturates/truncates and, in a shallow CI clone missing object A, the local git diff supplement fails (localDiffOk=false). 2) Intermediate commit C1 edits the flagged line (emitting a '-' LEFT range at that line in A coordinates); C2 reverts C1 exactly, so net code at B is the original vulnerable code and B's net patch contains no hunk for the file. 3) The saturation sweep runs per-commit compare calls, adds the file to touchedPaths and stores C1's patch ranges in sweptRanges; because the truncated net patch listing lacks ranges for the file, sweptRanges are merged into touchedRangesByHead[A]. 4) A reviewer miss (round 1 for minor/nit via the verification refold, or a later real round for higher severities) plus this forged own-head path + LEFT overlap marks the finding addressed, lifts the driver score to 5/5, and auto-merge is armed on head B, merging the unpatched code.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: the sweptRanges merge (listingSaturated && !localDiffOk) fills ranges[p] from per-commit patches when the net listing lacks them, contradicting the adjacent F-16 comment claiming a touched-then-reverted file gains no clearance from the sweep.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Verification refold double-counts a single round-1 miss for minor/nit non-security findings, and the only evidence gate is a syntactic LEFT-overlap: a cosmetic same-line edit preserves a misclassified",
+        "body": "Verification refold double-counts a single round-1 miss for minor/nit non-security findings, and the only evidence gate is a syntactic LEFT-overlap: a cosmetic same-line edit preserves a misclassified security defect yet produces the overlapping '-' range and own-head touched path that findingEvidenceEligible and reconcileRound require. Repeated triggers until the stochastic reviewer misses therefore launder the defect to addressed, recompute 5/5, and arm --match-head-commit auto-merge on the unpatched head; no later independent review ever occurs.\n\nChain: 1) Prior verdict seeds an open minor/correctness (non-security) line-located finding at L whose defect is security-relevant but misclassified. 2) Attacker pushes a cosmetic edit to line L only (whitespace/comment/rename preserving the flaw); head moves A->B and the net A..B patch yields a LEFT '-' range overlapping L plus touchedPathsByHead[A] containing the file. 3) Fresh run round 1 reviewer stochastically misses it (attacker re-triggers/pushes or adds a misleading nearby comment until a miss); same-round clearing is blocked. 4) verificationRefold re-folds the identical captured round-1 raws/evidence at roundRaised+1 with excludeInsertionAnchors=true, but a real '-' cosmetic overlap passes findingEvidenceEligible (minor/nit non-security), so that one miss is counted as a fictive later-round non-reproduction. 5) reconcileRound marks it addressed, driverScore recomputes to 5/5, reviewPasses succeeds and armAutoMerge arms on head B, merging the unchanged vulnerable code.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: findingEvidenceEligible in findings.ts admits minor/nit non-security on LEFT overlap alone while muse-ci.ts verificationRefold reuses the same round-1 inputs at a synthetic later round with no extra review call, and docs/review-rubric.md explicitly permits this refold only for that class\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +48,18 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "e619f6cf182ee4da95b2650dd03a6a05a593d6ee",
+        "headSha": "231b5b312848d937d4bd6ef24f60d07465f17a7f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/muse-ci.ts"
+          "path": "src/ship/findings.ts",
+          "lineStart": 560,
+          "side": "RIGHT"
         },
-        "title": "The bounded verification refold counts one stochastic round-1 reviewer miss as a fictive later round for minor/nit findings, and a cosmetic same-line edit satisfies the hunk-overlap gate, so an unchan",
-        "body": "The bounded verification refold counts one stochastic round-1 reviewer miss as a fictive later round for minor/nit findings, and a cosmetic same-line edit satisfies the hunk-overlap gate, so an unchanged security-relevant defect classified minor/correctness can be laundered to 5/5 and armed for merge.\n\nChain: 1) A prior run seeds an open minor, non-security finding at line L whose underlying defect is security-relevant but misclassified (e.g. missing validation). 2) Attacker pushes a commit editing line L cosmetically only (whitespace/comment/rename) preserving the defect; this moves the head and yields a net '-' LEFT range overlapping L plus own-head touched-path evidence. 3) A fresh run's reviewer stochastically misses the finding at round 1 (attacker can re-trigger runs/pushes until a miss occurs, or add a misleading nearby comment). 4) Same-round clearing is correctly blocked, but verificationRefold re-folds the identical round-1 raws and evidence at roundRaised+1; findingEvidenceEligible passes for minor/nit non-security with a non-anchor LEFT overlap, so reconcileRound addresses the finding without any independent later review. 5) Driver score recomputes to 5/5, reviewPasses succeeds, and auto-merge arms on the vulnerable head.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: findingEvidenceEligible in findings.ts admits minor/nit non-security findings on LEFT overlap while muse-ci.ts verificationRefold reuses the same captured round-1 inputs at a synthetic later round with no extra review call.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Path-only minor/nit findings can clear on any comparable hunk in the same file, so combining that weak evidence rule with the saturation supplement lets an unrelated or touched-then-reverted edit supp",
+        "body": "Path-only minor/nit findings can clear on any comparable hunk in the same file, so combining that weak evidence rule with the saturation supplement lets an unrelated or touched-then-reverted edit supply clearance for a located path-only defect that was never touched in the net diff at the flagged code.\n\nChain: 1) A defect is seeded path-only (path, no lineStart/lineEnd), minor/nit non-security, so rangesOverlapFinding returns !highStakes for any comparable hunk and findingEvidenceEligible's line-overlap check is the only path-only guard (refold excludes path-only, but a real later round does not). 2) Attacker moves the head with an unrelated '-' edit anywhere in that file (or, when the compare listing saturates at >=300 and the shallow local diff fails, a per-commit sweep touch that is later reverted in the net diff supplements touchedPathsByHead). 3) A later real round stochastically does not re-raise the path-only finding. 4) reconcileRound treats touched-path + any comparable hunk in the file + non-reproduction as addressed even though no flagged line exists to have changed. 5) With no other open findings the score reaches 5/5 and auto-merge arms on the still-defective file.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: rangesOverlapFinding returns !highStakes when fStart/fEnd are undefined regardless of hunk position, and muse-ci.ts saturation sweep unions touched paths from intermediate commits when listingSaturated && !localDiffOk\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +71,18 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "e619f6cf182ee4da95b2650dd03a6a05a593d6ee",
+        "headSha": "231b5b312848d937d4bd6ef24f60d07465f17a7f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/findings.ts"
+          "path": "src/ship/muse-ci.ts",
+          "lineStart": 1060,
+          "side": "RIGHT"
         },
-        "title": "Path-only minor/nit findings clear on any comparable hunk anywhere in the same file, so an unrelated edit plus a reviewer non-reproduction in a later round addresses a located path-only defect with no",
-        "body": "Path-only minor/nit findings clear on any comparable hunk anywhere in the same file, so an unrelated edit plus a reviewer non-reproduction in a later round addresses a located path-only defect with no evidence the flagged code changed.\n\nChain: 1) A defect is raised path-only (no lineStart/lineEnd) and classified minor/nit non-security. 2) Attacker moves the head with an unrelated '-' edit anywhere else in the same file, satisfying touched-path and the path-only branch of rangesOverlapFinding (returns true for non-high-stakes when no flagged line exists to overlap). 3) A later real round does not re-raise the finding (stochastic miss, or fix-loop round 2 focused on other comments), so reconcileRound marks it addressed. 4) With no open findings the driver score reaches 5/5 and auto-merge arms on the still-defective file.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: rangesOverlapFinding returns !highStakes for path-only findings regardless of hunk position, and docs/review-rubric.md explicitly permits minor/nit path-only clearing on any comparable hunk in its file.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The saturation-sweep path union combines with the ranges-required gate's fallback structure: when the net compare patch listing is truncated past 300 files, per-commit swept paths enter touchedPathsBy",
+        "body": "The saturation-sweep path union combines with the ranges-required gate's fallback structure: when the net compare patch listing is truncated past 300 files, per-commit swept paths enter touchedPathsByHead while net ranges for the finding file may be absent, and a subsequent reviewer miss in a real later round can clear a minor/nit finding on touched-path evidence that originated only from an intermediate, reverted commit.\n\nChain: 1) Attacker force-pushes history A(unreachable in shallow CI)->B with >=300 filler files so the compare filename listing saturates and git diff supplement fails (localDiffOk=false). 2) Intermediate commit C1 touches the flagged file/line, C2 reverts it exactly, so net B code is byte-identical vulnerable code and the net patch has no hunk for the file. 3) The F-16 sweep runs per-commit compares and unions C1's path into touchedPathsByHead[A]; the truncated net patch listing lacks ranges for that file. 4) A reviewer miss in a later round (or the verification refold for eligible minor/nit line-located findings if a stray overlapping range is present from C1-era evidence in other channels) plus the forged own-head touched-path entry marks the finding addressed. 5) Score lifts to 5/5 and auto-merge is armed on head B, merging the unpatched code.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: the sweep comment claims touched-then-reverted gains no clearance, yet swept paths are added to the same touched set used for own-head evidence, and the ranges supplement for saturated listings is best-effort local git diff that fails closed only for ranges, not for the path entry\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -223,8 +229,8 @@
         }
       ]
     },
-    "synthesisAt": 1797389089398,
-    "signature": "4d99a667f9aeb2f34753c149a668028c0a7f2019d2dfc74f8bacbb07a6663860"
+    "synthesisAt": 1797390360779,
+    "signature": "450faf0a39c8d39cd3d56039462fe4bf806ffcc44e1b7f3665df29c43a952c2a"
   },
   "panelScore": {
     "score": 3.5,
@@ -241,11 +247,11 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
-    "openMinors": 6,
+    "openMajors": 1,
+    "openMinors": 8,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -270,30 +276,26 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/findings.ts|security|Path-only minor/nit findings clear on any comparable hunk anywhere in the same file, so an unrelated edit plus a reviewe",
-      "src/ship/muse-ci.ts|security|Per-commit sweep ranges from intermediate commits are merged as net-diff evidence when the compare listing saturates, so",
-      "src/ship/muse-ci.ts|security|The bounded verification refold counts one stochastic round-1 reviewer miss as a fictive later round for minor/nit findi"
+      "src/ship/findings.ts|security|Path-only minor/nit findings can clear on any comparable hunk in the same file, so combining that weak evidence rule wit",
+      "src/ship/muse-ci.ts|security|The saturation-sweep path union combines with the ranges-required gate's fallback structure: when the net compare patch ",
+      "src/ship/muse-ci.ts|security|Verification refold double-counts a single round-1 miss for minor/nit non-security findings, and the only evidence gate "
     ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-1.json|correctness|Empty {} committed for .muse-review-artifacts/shadow-1.json replaces a tracked artifact while .gitignore now ignores the",
-      "docs/review-rubric.md|pattern-consistency|Rubric documentation now states verification fold only for minor/nit and majors require real later round, contradicting ",
-      "src/ship/findings.ts|correctness|Verification fold can never clear high-stakes findings despite tests and driver comments claiming it does: findingEviden",
-      "src/ship/findings.ts|correctness|reconcileRound ignores the excludeInsertionAnchors input: rangesOverlapFinding always filters !r.anchor regardless of th",
-      "src/ship/muse-check.ts|correctness|isCheckAuthFailure whole-text restriction breaks legitimate gh failures that include warning/context lines before the Ba",
-      "src/ship/muse-check.ts|correctness|postMuseCheck now derives error display only from stderr and drops stdout fallback. On gh failures that write the useful",
-      "src/ship/muse-ci.ts|correctness|Per-commit sweep unions touched paths from intermediate commits, including files touched then reverted. Comment claims p",
-      "src/ship/muse-ci.ts|correctness|finish() holds armed outcome on verdict-comment auth loss by disabling auto-merge, but finishOutcome may have already re",
-      "src/ship/muse-ci.ts|correctness|touchedRangesFromPatch anchor suppression is per contiguous '+' block via inInsertBlock, but a block whose first inserte",
-      "src/ship/muse-ci.ts|correctness|verificationRefold snapshots dispositions and restores non-candidates, but reconcileRound also mutates finding location/",
-      "src/ship/muse-ci.ts|security|Arm verification treats headRefOid equality as proof the armed commit is the reviewed head when autoMergeRequest reports",
-      "src/ship/muse-ci.ts|security|Saturated-compare sweep can clear a stale finding on touch-then-revert history: when the compare listing truncates at 30",
-      "src/ship/muse-ci.ts|security|parseGhJsonObjects opens a top-level object at any token boundary including after ',' or '}' inside echoed text and afte"
+      ".gitignore|pattern-consistency|.gitignore now ignores .muse-review-artifacts/ as transient CI output that must never be committed, but this PR modifies",
+      "src/ship/findings.ts|correctness|LEFT-side findings with a line can auto-address contrary to the stated manual-only rule when no ranges channel is suppli",
+      "src/ship/findings.ts|security|All high-stakes protections key off reviewer-supplied severity/kind from reviewing untrusted PR content; a security-rele",
+      "src/ship/findings.ts|security|Path-only minor/nit non-security findings clear on any comparable hunk anywhere in the same file: rangesOverlapFinding r",
+      "src/ship/muse-check.ts|security|Echoable auth-failure shapes within gh's first three output lines, shared across compare/post/arm/push replay sites with",
+      "src/ship/muse-ci.ts|security|Dead-code insertions can manufacture insertion anchors: the isNoOp check in touchedRangesFromPatch matches 'if (false)',",
+      "src/ship/muse-ci.ts|security|The insertion-anchor code heuristic in touchedRangesFromPatch can be satisfied by dead/no-op code inserted immediately b",
+      "src/ship/muse-ci.ts|security|The local ranges supplement passes the ledger-derived finding path to 'git diff --unified=0 old..current -- p' as a path",
+      "src/ship/muse-ci.ts|security|Verification refold can launder a persisting defect classified minor/non-security to 5/5 and arm auto-merge: it re-folds"
     ]
   },
   "perLens": [
@@ -334,7 +336,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-521-e619f6cf182e",
+    "runId": "ci-swcstudiospace/ultrathink-521-231b5b312848",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

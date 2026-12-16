@@ -30,5 +30,3 @@ kb/**/node_modules/
 kb/**/TestResults/
 kb/**/.vs/
 .ultrathink/kb/
-# Generated review artifacts: transient CI output, never committed (F-18).
-.muse-review-artifacts/

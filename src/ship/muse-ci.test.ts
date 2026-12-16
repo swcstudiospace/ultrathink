@@ -78,6 +78,31 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		}
 	});
 
+	// F-11: dead guards never manufacture an insertion anchor, in any
+	// form: same-line, braced same-line, or multi-line dead body.
+	test("dead-guard insertions do not anchor (F-11)", () => {
+		for (const code of [
+			"if (false) return;",
+			"if (false) { return; }",
+			"if (false) throw new Error('x');",
+			"while (false) doThing();",
+		]) {
+			const ranges = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+${code}\n ctx\n`);
+			expect(ranges.filter((r) => r.anchor)).toEqual([]);
+		}
+		const multi = touchedRangesFromPatch(
+			"@@ -12,1 +12,4 @@\n+if (false) {\n+return;\n+}\n ctx\n",
+		);
+		expect(multi.filter((r) => r.anchor)).toEqual([]);
+		const bare = touchedRangesFromPatch(
+			"@@ -12,1 +12,3 @@\n+if (false)\n+return;\n ctx\n",
+		);
+		expect(bare.filter((r) => r.anchor)).toEqual([]);
+		// A live guard in the same shape still anchors.
+		const live = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+if (!ok) return;\n ctx\n`);
+		expect(live).toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true });
+	});
+
 	test("parseGhJsonObjects recovers a '[{' pretty array with trailing logs (F-17)", () => {
 		const stdout = '[{\n  "filename": "src/a.ts",\n  "patch": "x"\n}]\nlog line after\n';
 		expect(parseGhJsonObjects(stdout)).toEqual([{ filename: "src/a.ts", patch: "x" }]);
@@ -966,15 +991,17 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 			securityStages: ALL_SECURITY_RAN,
 			...h,
 		});
-		// F-9: round 1 (same round as raised) never clears on touch alone;
-		// the driver's single verification re-fold at round 2 clears it.
+		// F-8: the synthetic verification refold never addresses any
+		// finding; a seeded minor needs a real later round, so it stays
+		// open (score 4.5) and nothing arms on this single review.
 		expect(out.rounds).toHaveLength(1);
-		expect(out.rounds[0]?.driverScore?.score).toBe(5);
-		expect(out.status).toBe("armed");
-		expect(h.verdicts[0]?.body).toContain("**Verification fold:** 1 seeded stale finding(s)");
+		expect(out.rounds[0]?.driverScore?.score).toBe(4.5);
+		expect(out.status).toBe("blocked");
+		expect(h.armed).toEqual([]);
+		expect(h.verdicts[0]?.body).not.toContain("**Verification fold:**");
 		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
 		expect(ledger?.findings.map((f) => [f.id, f.disposition.status])).toEqual([
-			["F-1", "addressed"],
+			["F-1", "open"],
 		]);
 	});
 
@@ -1601,14 +1628,15 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 			return fr.run(argv);
 		};
 		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
-		// F-9: same round does not clear; the verification re-fold does,
-		// because the local diff supplement put src/c.ts in the evidence,
-		// with no per-commit sweep (F-10).
+		// F-8: same round does not clear, and the synthetic verification
+		// refold never addresses any finding either; the local-diff
+		// supplement evidence alone (no per-commit sweep, F-10) is not
+		// a real later round, so the seeded minor stays open.
 		expect(out.rounds).toHaveLength(1);
-		expect(out.rounds[0]?.driverScore?.score).toBe(5);
+		expect(out.rounds[0]?.driverScore?.score).toBe(4.5);
 		expect(sweepCalls).toBe(0);
 		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
-		expect(ledger?.findings.map((f) => f.disposition.status)).toEqual(["addressed"]);
+		expect(ledger?.findings.map((f) => f.disposition.status)).toEqual(["open"]);
 	});
 
 	test("F-13: a persistent non-auth compare failure never remints or retries the compare", async () => {

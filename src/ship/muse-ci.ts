@@ -350,12 +350,19 @@ export function touchedRangesFromPatch(patch: string): {
 	let blockHasCode = false;
 	let oldAnchorMax = 0;
 	let hasOldSide = false;
+	// F-11: dead-guard block tracking: a statically-false guard's body
+	// (same-line, braced block, or single following statement) is dead
+	// code and must not set blockHasCode.
+	let deadDepth = 0;
+	let pendingDeadBody = false;
 	const flushBlockAnchor = () => {
 		if (blockHasCode && blockAnchorLine >= 1)
 			out.push({ lineStart: blockAnchorLine, lineEnd: blockAnchorLine, side: "LEFT", anchor: true });
 		blockHasCode = false;
 		blockAnchorLine = 0;
 		inInsertBlock = false;
+		deadDepth = 0;
+		pendingDeadBody = false;
 	};
 	for (const line of patch.split("\n")) {
 		const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
@@ -389,10 +396,41 @@ export function touchedRangesFromPatch(patch: string): {
 			// F-10: obvious no-op insertions never anchor.
 			const isNoOp =
 				/^void\s+[\w$.]+\s*;?$/.test(inserted) ||
-				/^if\s*\(\s*false\s*\)\s*(\{\s*\}|;)?$/.test(inserted) ||
+				// F-11: any statically-false guard is dead whatever follows
+				// on the line: `if (false) return;`, `if (false) { return; }`,
+				// `if (false) throw ...`, `while (false) ...`.
+				/^(?:if|while)\s*\(\s*(?:false|!true|!1|0)\s*\)/.test(inserted) ||
+				/^for\s*\(\s*;\s*(?:false|0)\s*;/.test(inserted) ||
+				/^(?:false|0)\s*&&/.test(inserted) ||
 				/^(0|true|false|null|undefined)\s*;$/.test(inserted) ||
 				inserted === ";";
+			// F-11: dead bodies of a multi-line statically-false guard
+			// (`if (false) {` ... `}` or a bare `if (false)` + one
+			// statement) never count as code either.
+			const braceNet = (s: string): number =>
+				(s.match(/\{/g)?.length ?? 0) - (s.match(/\}/g)?.length ?? 0);
+			const deadGuard =
+				/^(?:if|while)\s*\(\s*(?:false|!true|!1|0)\s*\)/.test(inserted) ||
+				/^for\s*\(\s*;\s*(?:false|0)\s*;/.test(inserted);
+			let inDeadBody = false;
+			if (deadDepth > 0) {
+				inDeadBody = true;
+				deadDepth = Math.max(0, deadDepth + braceNet(inserted));
+			} else if (pendingDeadBody) {
+				inDeadBody = true;
+				pendingDeadBody = false;
+				if (braceNet(inserted) > 0) deadDepth = braceNet(inserted);
+			} else if (deadGuard) {
+				inDeadBody = true;
+				const rest = inserted
+					.replace(/^(?:if|while)\s*\(\s*(?:false|!true|!1|0)\s*\)/, "")
+					.replace(/^for\s*\(\s*;\s*(?:false|0)\s*;/, "")
+					.trim();
+				if (rest.length === 0) pendingDeadBody = true;
+				else if (braceNet(inserted) > 0) deadDepth = braceNet(inserted);
+			}
 			const isCode =
+				!inDeadBody &&
 				!isNoOp &&
 				inserted.length > 0 &&
 				!inserted.startsWith("//") &&
@@ -1220,7 +1258,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 									if (ranges[p]?.length) continue;
 									try {
 										const local = run(
-											["git", "diff", "--unified=0", `${oldHead}..${currentHead}`, "--", p],
+											// F-12: literal pathspec - a ledger path
+											// containing glob characters (e.g. `[1]`)
+											// must match only that file, never a pattern.
+											["git", "diff", "--unified=0", `${oldHead}..${currentHead}`, "--", `:(literal)${p}`],
 											{ cwd: input.cwd, timeoutMs },
 										);
 										if (local.exitCode === 0) {

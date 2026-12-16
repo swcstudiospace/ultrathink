@@ -470,6 +470,7 @@ describe("reconcileRound", () => {
 			],
 			{ round: 1, headSha: "a".repeat(40) },
 		);
+		// F-9: path-only never auto-addresses on any comparable hunk.
 		expect(
 			reconcileRound(pathOnly, [], {
 				round: 2,
@@ -479,7 +480,7 @@ describe("reconcileRound", () => {
 					["a".repeat(40)]: { "src/a.ts": [{ lineStart: 3, lineEnd: 3, side: "LEFT" }] },
 				},
 			}).addressed.map((f) => f.id),
-		).toEqual(["F-1"]);
+		).toEqual([]);
 	});
 
 	// F-9: an insertion anchor alone never clears a high-stakes finding
@@ -556,6 +557,38 @@ describe("reconcileRound", () => {
 		});
 		expect(out.addressed).toEqual([]);
 		expect(leftLined.disposition.status).toBe("open");
+		// F-10: LEFT lined also fails closed with NO ranges channel
+		// (touched-path alone, and even the legacy opt-in).
+		const leftNoRanges = createLedger("acme/app", 7);
+		const leftLined2 = finding({
+			severity: "minor",
+			location: { path: "src/a.ts", lineStart: 12, side: "LEFT" },
+		});
+		leftNoRanges.findings.push(leftLined2);
+		leftNoRanges.nextId = 2;
+		expect(
+			reconcileRound(leftNoRanges, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+			}).addressed,
+		).toEqual([]);
+		const leftLegacy = createLedger("acme/app", 7);
+		const leftLined3 = finding({
+			severity: "minor",
+			location: { path: "src/a.ts", lineStart: 12, side: "LEFT" },
+		});
+		leftLegacy.findings.push(leftLined3);
+		leftLegacy.nextId = 2;
+		expect(
+			reconcileRound(leftLegacy, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				allowLegacyLaterRoundWithoutEvidence: true,
+			}).addressed,
+		).toEqual([]);
+		expect(leftLined2.disposition.status).toBe("open");
+		expect(leftLined3.disposition.status).toBe("open");
 		// Path-only LEFT (minor): no base line to map, clears on any
 		// comparable hunk in a real later round; the refold filter (F-9)
 		// fails closed for path-only findings.
@@ -569,6 +602,7 @@ describe("reconcileRound", () => {
 		const ledger2 = createLedger("acme/app", 7);
 		ledger2.findings.push(leftPathOnly);
 		ledger2.nextId = 2;
+		// F-9: path-only LEFT also never auto-addresses.
 		expect(
 			reconcileRound(ledger2, [], {
 				round: 2,
@@ -576,7 +610,7 @@ describe("reconcileRound", () => {
 				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
 				touchedRangesByHead: rangesByHead,
 			}).addressed.map((f) => f.id),
-		).toEqual(["F-1"]);
+		).toEqual([]);
 	});
 
 	// F-8: findingEvidenceEligible requires the finding's path in its own
@@ -596,7 +630,9 @@ describe("reconcileRound", () => {
 		expect(
 			findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "a".repeat(40)),
 		).toBe(false);
-		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges)).toBe(true);
+		// F-8: the synthetic refold never addresses any finding, even a
+		// minor non-security lined one with an overlapping '-' range.
+		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges)).toBe(false);
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
 		expect(

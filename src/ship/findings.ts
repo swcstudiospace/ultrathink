@@ -398,16 +398,17 @@ export function findingEvidenceEligible(
 	currentHeadSha?: string,
 	round?: number,
 ): boolean {
-	// F-13: mirror reconcileRound's predicate for the refold round: only an
-	// OPEN finding, strictly earlier than the fold round, on a moved head.
-	if (finding.disposition.status !== "open") return false;
-	if (round !== undefined && !(finding.roundRaised < round)) return false;
-	// F-8: the synthetic refold reuses the round-1 reviewer miss, so it must
-	// never address high-stakes findings (blocker/major/security) - that
-	// would count one stochastic miss twice and arm on an unpatched head.
-	const highStakes =
-		finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security";
-	if (highStakes) return false;
+	// F-8: the synthetic verification refold never addresses ANY finding.
+	// It re-folds the round-1 raws at a fictive later round with no new
+	// review, so the single round-1 miss would be counted twice; and a
+	// cosmetic (whitespace/comment-only) edit to the flagged line still
+	// yields an overlapping '-' range, so no syntactic range gate can
+	// distinguish a real fix from a persisting defect. Clearing requires
+	// a real later round (reconcileRound on fresh raws) or a manual
+	// waived/false-positive disposition.
+	return false;
+	// eslint-disable-next-line no-unreachable
+	if (false) {
 	const rawPath = finding.location?.path;
 	if (typeof rawPath !== "string" || !finding.headSha) return false;
 	const path = rawPath.trim();
@@ -449,6 +450,7 @@ export function findingEvidenceEligible(
 	// F-8: no ranges entry for this head - fail closed, never fall back
 	// to touched-path evidence alone (see doc above).
 	return false;
+	}
 }
 
 export function reconcileRound(
@@ -630,12 +632,11 @@ export function reconcileRound(
 		if (comparable.length === 0) return false;
 		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
 		const fEnd = finding.location?.lineEnd ?? finding.location?.lineStart;
-		// F-9: a path-only high-stakes finding has no flagged line, so any
-		// comparable hunk in its file (an unrelated edit plus one reviewer
-		// miss) must not clear it; minor/nit non-security path-only
-		// findings may still clear on any comparable hunk in a real
-		// later round.
-		if (fStart === undefined || fEnd === undefined) return !highStakes;
+		// F-9: a path-only finding has no flagged line, so any comparable
+		// hunk in its file (an unrelated edit plus one reviewer miss) is
+		// not evidence the flagged code changed: never overlaps, at any
+		// severity (reconcileRound likewise never auto-addresses it).
+		if (fStart === undefined || fEnd === undefined) return false;
 		if (finding.location?.side === "LEFT") return false;
 		return comparable.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
 	};
@@ -690,7 +691,16 @@ export function reconcileRound(
 		// bypass the hunk-overlap gate. This matches findingEvidenceEligible.
 		const rangesSuppliedForFinding =
 			input.touchedRangesByHead !== undefined ? true : input.touchedRanges !== undefined;
-		const eligible = located
+		// F-10: a LEFT-side finding with a line never auto-addresses in any
+		// channel (ranges, touched-path-only, or legacy opt-in): its line
+		// is in base coordinates, incomparable to raised-head evidence.
+		// F-9: a path-only finding likewise never auto-addresses: with no
+		// flagged line there is no hunk whose overlap could evidence a fix.
+		const hasLine =
+			finding.location?.lineStart !== undefined || finding.location?.lineEnd !== undefined;
+		const leftLined = located && finding.location?.side === "LEFT" && hasLine;
+		const pathOnlyLocated = located && !hasLine;
+		const eligible = located && !leftLined && !pathOnlyLocated
 			? evidenceSupplied
 				? // F-9: ranges are required for EVERY located severity when
 					// supplied for this head, not only high-stakes.
@@ -701,6 +711,9 @@ export function reconcileRound(
 			: // F-9: unlocated findings have no file/hunk evidence; when an
 				// evidence channel is supplied they fail closed. Only the
 				// explicit legacy opt-in (no evidence) may clear minor/nit.
+				// (!located also excludes the leftLined/pathOnlyLocated
+				// located findings diverted here by the guard above.)
+				!located &&
 				!highStakes &&
 				laterRound &&
 				headMoved &&
