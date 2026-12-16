@@ -567,7 +567,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				}
 				// Defense in depth: recovery must never serve terminal control
 				// sequences the visible shaping stripped, whatever archived it.
-				const visible = flags.normalizeOutput ? normalizeOutput(text) : text;
+				const visible = normalizeOutput(text);
 				const capped = visible.split("\n").slice(0, 200).join("\n");
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
@@ -787,8 +787,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Skim from the normalized text so escapes never reach the visible view, matching the archive.
 				const sourceText = flags.normalizeOutput ? normalizeOutput(joined) : joined;
 				let skimmed = skimSource(sourceText, event.input.path);
-				if (skimmed.length < sourceText.length)
-					rememberSkim(event.input.path, sourceText, archiveOwner());
+				if (skimmed.length < sourceText.length) {
+					// Bind recovery to this result: archive under a random token emitted
+					// only here, never the predictable file path. Archive normalized text.
+					const skimKey = `skim:${randomBytes(16).toString("hex")}`;
+					rememberSkim(skimKey, normalizeOutput(sourceText), archiveOwner());
+					skimmed = `${skimmed}\nfull text: read_span path=${skimKey}`;
+				}
 				if (budget) {
 					skimmed = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP)).text;
 				}
@@ -799,13 +804,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return rewrite(skimmed);
 				}
 			}
-			const sessionNamespace = createHash("sha256")
-				.update(activeSession())
-				.digest("hex")
-				.slice(0, 12);
 			const safeToolName = toolName.replace(/[^A-Za-z0-9_-]/g, "-") || "tool";
-			// Per-result random token: adjacent keys must not be derivable from a marker already in context.
-			const recoveryKey = `result:${instanceNamespace}:${sessionNamespace}:${safeToolName}:${randomBytes(16).toString("hex")}`;
+			// Per-result random token only: namespace/session stay in the internal
+			// archive owner and are never emitted in the marker.
+			const recoveryKey = `result:${safeToolName}:${randomBytes(16).toString("hex")}`;
 			const cap = budget ? capFor(budget.handle.tier(), DEFAULT_CAP) : DEFAULT_CAP;
 			const shaped = shapeAndShrink(joined, flags, cap, recoveryKey);
 			if (shaped.current >= shaped.baseline) {

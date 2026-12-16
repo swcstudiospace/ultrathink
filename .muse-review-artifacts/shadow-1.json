@@ -1,20 +1,22 @@
 {
-  "briefHash": "06c70a5aaafeaec626421dcf9956c8b20850a701c02837eb691d5fec4adc8c27",
+  "briefHash": "009ddfa776a5821af8b48e6f0799bf4f0d0e3a763f1bf32d004a4a999f173c7c",
   "verdict": {
-    "briefHash": "06c70a5aaafeaec626421dcf9956c8b20850a701c02837eb691d5fec4adc8c27",
+    "briefHash": "009ddfa776a5821af8b48e6f0799bf4f0d0e3a763f1bf32d004a4a999f173c7c",
     "repo": "swcstudiospace/ultrathink",
     "pr": 528,
-    "headSha": "cefb05efb2b7180bf507b10a60f65e12a0b04742",
+    "headSha": "4418a36d0c004ffcb1cb252c447b07421e91e202",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 3,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1.5,
-      "caps": [],
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
@@ -25,58 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 528,
-        "headSha": "cefb05efb2b7180bf507b10a60f65e12a0b04742",
+        "headSha": "4418a36d0c004ffcb1cb252c447b07421e91e202",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "With blobElision enabled but normalizeOutput disabled, the recovery archive stores the raw tool text and read_span returns it raw, so content removed by the visible cap re-enters the model/terminal un",
-        "body": "With blobElision enabled but normalizeOutput disabled, the recovery archive stores the raw tool text and read_span returns it raw, so content removed by the visible cap re-enters the model/terminal unchecked.\n\nChain: 1) Attacker-controlled tool output contains a >=400-char base64/hex run to trigger elision, prompt-injection text and/or ANSI/OSC sequences in middle lines, and benign retained tail text. 2) shapeAndShrink elides the blob and emits the read_span marker; shrinkToolText caps the visible text so the hidden middle, including the payload, is absent from the audited transcript. 3) core archives archivableText, which is the un-normalized original when normalizeOutput is off, via rememberSkim(recoveryKey, shaped.archivableText, archiveOwner()). 4) The retained tail or marker induces the agent to call read_span. 5) The read_span handler re-normalizes only when flags.normalizeOutput is on (`visible = flags.normalizeOutput ? normalizeOutput(text) : text`), so with blobElision alone it returns the archived raw span (up to 200 lines) verbatim, reintroducing the capped-away instructions/escapes to the model and any terminal rendering, unseen in the visible transcript.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: shape.ts sets archivableText to the raw text when normalizeOutput is off, and core.ts gates the read_span re-normalization on the same flag\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 528,
-        "headSha": "cefb05efb2b7180bf507b10a60f65e12a0b04742",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/shape.ts"
-        },
-        "title": "normalizeOutput only strips ESC-prefixed sequences, leaving C1 controls (U+009B/U+009D) and C0 controls such as BS/BEL intact; applying the same function again at recovery does not close the gap, so e",
-        "body": "normalizeOutput only strips ESC-prefixed sequences, leaving C1 controls (U+009B/U+009D) and C0 controls such as BS/BEL intact; applying the same function again at recovery does not close the gap, so elided/capped payloads survive both gates and reach the terminal.\n\nChain: 1) Attacker tool output hides a payload using single-byte C1 CSI/OSC equivalents or BS/BEL overwrite characters (none are ESC-prefixed, so the ANSI regex in normalizeOutput does not match them) in lines that blob elision/capping remove from the visible text, alongside a >=400-char blob to trigger archiving and a benign tail. 2) Archiving stores the post-normalize text, which still contains the C1/C0 payload verbatim. 3) The tail induces a read_span call; core's defense-in-depth re-normalization re-applies the same ESC-only normalizeOutput, so the payload survives again. 4) read_span returns it to the agent/terminal: a C1-honouring terminal can interpret CSI/OSC effects (title, hyperlink, clipboard) or BS overwrite can spoof what the user sees on screen, while the model simultaneously receives the hidden instruction text that the visible, capped transcript never showed.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: shape.ts ANSI regex is anchored solely on \\x1b sequences (no C1/C0 handling), while core.ts read_span relies on that same normalizeOutput as its recovery safeguard\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 528,
-        "headSha": "cefb05efb2b7180bf507b10a60f65e12a0b04742",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "The skim archive is a same-session bearer store: recovery keys are leaked in plaintext markers with sequential numbering, skim entries are keyed by predictable file paths, and read_span authorizes any",
-        "body": "The skim archive is a same-session bearer store: recovery keys are leaked in plaintext markers with sequential numbering, skim entries are keyed by predictable file paths, and read_span authorizes any call from the same instance+session, so one later injected tool result can harvest earlier withheld content in bulk.\n\nChain: 1) A read tool skims a sensitive file; core archives its full body under the predictable file path (owner+path key), or a blob result is archived under result:<instanceNamespace>:<hash(sessionId)>:<tool>:<seq> with resultSeq incrementing by 1 per result. 2) The elision marker emits that key in plaintext to the model, leaking the random instance namespace and session hash needed to construct neighbouring keys. 3) Entries persist in the module-global archive for the whole session (per-owner cap of 8; sessionStart clears only that owner's entries). 4) A later attacker-controlled tool result prompt-injects the agent to enumerate read_span over seq 1..N and common skim paths (e.g. .env, credential/config files); each call passes because readSkimSpan checks only instance+session owner equality, which the host computes itself, with no binding to the originating tool result and no user confirmation. 5) The agent receives the earlier full archived bodies, including lines deliberately withheld by skimming/capping, and the injected instruction directs exfiltration through another tool.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: shape.ts elisionMarker prints the recovery key in plaintext while core.ts mints keys with an incrementing resultSeq and skim.ts keys read-skim entries by file path under a shared owner token\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Two-stage harvest: a later prompt injection enumerates predictable skim paths, the host supplies the owner token, and read_span returns raw (normalize-off) or C1/C0-bearing (normalize-on) archived bod",
+        "body": "Two-stage harvest: a later prompt injection enumerates predictable skim paths, the host supplies the owner token, and read_span returns raw (normalize-off) or C1/C0-bearing (normalize-on) archived bodies whose hidden payload then re-injects the agent for exfiltration — an impact neither the bearer-store weakness nor the normalization gap alone reaches.\n\nChain: 1) Victim reads an attacker-controlled file (e.g. a repo source/config file with escapes in comments); skimSource shortens it and core archives the full body under owner+path (event.input.path, e.g. src/kept.ts or .env) via rememberSkim(..., archiveOwner()) — I0: skimmed lines, including any payload, are withheld from the visible transcript but retained whole-session in the module-global archive (per-owner cap 8, global 64). 2) A separate, later attacker-controlled tool result (grep/bash/web content) prompt-injects the agent to call read_span over guessed skim paths and/or pagination; readSkimSpan authorizes on instance+session owner equality which the host itself computes (archiveOwner()), with no binding to the originating read and no user confirmation, so enumeration succeeds without the attacker knowing instanceNamespace. 3) On recovery, normalizeOutput is re-applied only when flags.normalizeOutput is on, and that same ESC-only regex leaves C1 controls (U+009B CSI, U+009D OSC) and C0 BS/BEL intact — so with normalizeOutput off the archived raw span returns verbatim, and with it on C1/C0 payloads still survive both archiving and the defense-in-depth re-normalization. 4) The returned span (up to 200 lines/call, paginable) both hands the withheld sensitive body to the injected agent context AND delivers the pre-planted hidden instruction/terminal payload freshly to model and terminal, unseen in the audited visible transcript. 5) The pre-planted instruction directs exfiltration (e.g. via bash/curl or a write tool), completing a cross-tool chain: late injection harvests early skimmed content, and that content's own second-stage payload executes the theft — neither the predictable-path bearer store alone nor the normalization bypass alone gives both bulk harvest and unseen re-injection.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: core.ts archives skim bodies by predictable file path under a host-supplied archiveOwner() and gates read_span re-normalization on flags.normalizeOutput, while shape.ts normalizeOutput strips only ESC-prefixed sequences (C1/C0 intact) and skim.ts serves any same-owner caller for the whole session\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -104,7 +64,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -119,7 +79,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -223,29 +183,31 @@
         }
       ]
     },
-    "synthesisAt": 1797421270277,
-    "signature": "f22c0330ebfb8f141a276158e6e1ffee3625f98e553fb92c79df95e07fd9f58b"
+    "synthesisAt": 1797421592449,
+    "signature": "4fa8f5c1d7646fadb94490f3ef26ebec1358b7ac0c4249a60264a303dcef6ae8"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 3,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1.5,
-    "caps": [],
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 6,
+    "openMajors": 2,
+    "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -270,23 +232,21 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|The skim archive is a same-session bearer store: recovery keys are leaked in plaintext markers with sequential numbering",
-      "plugins/omp-token-opt/src/core.ts|security|With blobElision enabled but normalizeOutput disabled, the recovery archive stores the raw tool text and read_span retur",
-      "plugins/omp-token-opt/src/shape.ts|security|normalizeOutput only strips ESC-prefixed sequences, leaving C1 controls (U+009B/U+009D) and C0 controls such as BS/BEL i"
+      "plugins/omp-token-opt/src/core.ts|security|Two-stage harvest: a later prompt injection enumerates predictable skim paths, the host supplies the owner token, and re"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/record-flags-off.ts|test-quality|Each fixture creates a fresh directory with mkdtempSync(join(home, \"fixture-\")) under the real HOME, but nothing in the ",
-      "plugins/omp-token-opt/src/core.ts|security|When skimSource shortens a read file and normalizeOutput is enabled, this path stores normalizeOutput(joined) in the arc",
-      "plugins/omp-token-opt/src/core.ts|security|read_span recovery remains a same-session bearer capability with enumerable keys: the elision marker emits result:<insta",
-      "plugins/omp-token-opt/src/shape.ts|security|Blob elision with normalizeOutput off archives and later returns the raw pre-cap text, so payloads hidden by the cap in ",
-      "plugins/omp-token-opt/src/shape.ts|security|The ANSI regex ends OSC/DCS/APC/PM/SOS string sequences at BEL as well as ST, but BEL terminates only OSC; in DCS/APC pa",
-      "plugins/omp-token-opt/src/skim.ts|runtime|The entry cap is enforced per owner, but the module-global skimArchive has no total bound: owners that never emit anothe"
+      "plugins/omp-token-opt/bench/record-flags-off.ts|test-quality|record-flags-off.ts creates each fixture home with mkdtempSync(join(home, \"fixture-\")) under the real HOME and only remo",
+      "plugins/omp-token-opt/src/core.ts|security|Blob-elision recovery reintroduces the raw payload when normalizeOutput is off: shapeAndShrink sets archivableText to th",
+      "plugins/omp-token-opt/src/core.ts|security|Chained covert instruction recovery plus skim-archive bearer harvest: blob elision creates a legitimized read_span path ",
+      "plugins/omp-token-opt/src/core.ts|security|The skim archive remains a same-session bearer store: skim entries are keyed by predictable file paths (e.g. a skimmed .",
+      "plugins/omp-token-opt/src/shape.ts|security|Common-mode terminal-control bypass chained through archiving and recovery: the same ESC-only normalizeOutput is relied ",
+      "plugins/omp-token-opt/src/shape.ts|security|normalizeOutput only strips ESC-prefixed sequences, leaving single-byte C1 controls (U+009B CSI, U+009D OSC) and C0 cont"
     ]
   },
   "perLens": [
@@ -313,7 +273,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -327,7 +287,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-528-cefb05efb2b7",
+    "runId": "ci-swcstudiospace/ultrathink-528-4418a36d0c00",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

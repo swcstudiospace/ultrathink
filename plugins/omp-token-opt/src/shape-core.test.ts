@@ -60,6 +60,18 @@ describe("blobElision through the core", () => {
 		expect(span.content[0]?.text).toBe(`visible\n${BLOB}\nend`);
 	});
 
+	test("on: recovery stays normalized when normalizeOutput is off", async () => {
+		const host = mount({ blobElision: true });
+		await host.emit("sessionStart", { sessionId: "shape-norm-off" });
+		const text = `\x1b_Gsecret instruction\x1b\\visible\n${BLOB}\nend`;
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [text] });
+		const key = /read_span path=(\S+)/.exec(reply?.text ?? "")?.[1];
+		expect(key).toBeDefined();
+		expect(key).not.toContain("shape-norm-off");
+		const span = await host.callTool("read_span", { path: key, start: 1, end: 3 });
+		expect(span.content[0]?.text).toBe(`visible\n${BLOB}\nend`);
+	});
+
 	test("two instances mint distinct recovery keys that do not overwrite each other", async () => {
 		const first = mount({ blobElision: true });
 		await first.emit("sessionStart", { sessionId: "shape-first" });
@@ -105,7 +117,11 @@ describe("skim and recovery keys through the core", () => {
 		expect(reply?.text).not.toContain("\x1b");
 		expect(reply?.text).not.toContain("secret instruction");
 		expect(reply?.text).not.toContain("const hidden");
-		const span = await host.callTool("read_span", { path: "src/kept.ts", start: 1, end: 200 });
+		const key = /read_span path=(\S+)/.exec(reply?.text ?? "")?.[1];
+		expect(key).toBeDefined();
+		const byPath = await host.callTool("read_span", { path: "src/kept.ts", start: 1, end: 200 });
+		expect(byPath.isError).toBe(true);
+		const span = await host.callTool("read_span", { path: key, start: 1, end: 200 });
 		expect(span.content[0]?.text).not.toContain("\x1b");
 		expect(span.content[0]?.text).not.toContain("secret instruction");
 	});

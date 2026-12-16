@@ -15,6 +15,13 @@ import { estimateTokens } from "./estimate.ts";
 // final 0x40-0x7E.
 const ANSI =
 	/\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|(?=\x1b)|$)|\x1b[PX^_][^\x1b]*(?:\x1b\\|(?=\x1b)|$)|\x1b(?:\[[0-?]*[ -/]*|[ -/]*)$|\x1b[ -/]*[0-~]/g;
+// Single-byte C1 equivalents (CSI U+009B, OSC U+009D, DCS/SOS/PM/APC
+// U+0090/U+0098/U+009E/U+009F), terminated by BEL, C1 ST (U+009C) or ESC ST.
+const C1_ANSI =
+	/\u009b[0-?]*[ -/]*[@-~]|\u009d[^\x07\u009c\x1b]*(?:\x07|\u009c|\x1b\\|(?=\x1b)|(?=\u009c)|$)|\u0090[^\x1b\u009c]*(?:\u009c|\x1b\\|(?=\x1b)|(?=\u009c)|$)|\u0098[^\x1b\u009c]*(?:\u009c|\x1b\\|(?=\x1b)|(?=\u009c)|$)|\u009e[^\x1b\u009c]*(?:\u009c|\x1b\\|(?=\x1b)|(?=\u009c)|$)|\u009f[^\x1b\u009c]*(?:\u009c|\x1b\\|(?=\x1b)|(?=\u009c)|$)|\u009b[0-?]*[ -/]*$/g;
+// Remaining C0 controls (BS/BEL/...), DEL and stray C1 controls, except tab,
+// LF and CR (CR becomes LF below). ESC is gone by this pass except strays.
+const CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0080-\u009f]/g;
 // Standard and base64url alphabets on a single line.
 const BASE64_RUN = /[A-Za-z0-9+/_-]{400,}={0,2}/g;
 const HEX_RUN = /\b[0-9a-fA-F]{400,}\b/g;
@@ -57,9 +64,9 @@ export interface Shaped {
 	elided: number;
 }
 
-/** Strips ANSI sequences and turns carriage returns into newlines. Nothing else is touched, and no frame is dropped. */
+/** Strips ANSI/C1 sequences and C0 controls, and turns carriage returns into newlines. No frame is dropped. */
 export function normalizeOutput(text: string): string {
-	return text.replace(ANSI, "").replace(/\r\n?/g, "\n");
+	return text.replace(ANSI, "").replace(C1_ANSI, "").replace(CONTROLS, "").replace(/\r\n?/g, "\n");
 }
 
 /**
@@ -148,7 +155,9 @@ export function shapeAndShrink(
 	cap: number,
 	recoveryKey: string,
 ): ShapedShrink {
-	const archivableText = flags.normalizeOutput ? normalizeOutput(text) : text;
+	// Always normalized: recovery must never reintroduce controls the visible
+	// shaping stripped, whatever the normalizeOutput flag says.
+	const archivableText = normalizeOutput(text);
 	const shaped = shapeToolText(text, flags, recoveryKey);
 	const shrunk = shrinkToolText(shaped.text, cap);
 	let out = shrunk.saved > 0 ? shrunk.text : shaped.text;

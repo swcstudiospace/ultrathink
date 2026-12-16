@@ -195,9 +195,11 @@ function hermeticEnv(
 export async function replayFixtures(
 	overrides: Readonly<Record<string, string>> = {},
 ): Promise<FixtureReplay[]> {
-	const home = mkdtempSync(join(tmpdir(), "flags-off-home-"));
-	const emptyPath = mkdtempSync(join(tmpdir(), "flags-off-path-"));
+	let home = "";
+	let emptyPath = "";
 	try {
+		home = mkdtempSync(join(tmpdir(), "flags-off-home-"));
+		emptyPath = mkdtempSync(join(tmpdir(), "flags-off-path-"));
 		const proc = Bun.spawn([process.execPath, fileURLToPath(import.meta.url), REPLAY_CHILD_ARG], {
 			cwd: home,
 			env: hermeticEnv(home, emptyPath, overrides),
@@ -212,8 +214,8 @@ export async function replayFixtures(
 		if (code !== 0) throw new Error(`flags-off replay child exited ${code}: ${err}`);
 		return JSON.parse(out) as FixtureReplay[];
 	} finally {
-		rmSync(home, { recursive: true, force: true });
-		rmSync(emptyPath, { recursive: true, force: true });
+		if (home) rmSync(home, { recursive: true, force: true });
+		if (emptyPath) rmSync(emptyPath, { recursive: true, force: true });
 	}
 }
 
@@ -228,17 +230,16 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 		// isolation, with no savings points or provider totals carried over
 		// from earlier fixtures on the shared host/session ledger.
 		clearSkimArchive();
-		const fixtureHome = mkdtempSync(join(home, "fixture-"));
+		let fixtureHome = "";
+		let previousHome: string | undefined;
+		let homeAssigned = false;
 		try {
-			const previousHome = process.env.HOME;
+			fixtureHome = mkdtempSync(join(tmpdir(), "flags-off-fixture-"));
+			previousHome = process.env.HOME;
 			process.env.HOME = fixtureHome;
+			homeAssigned = true;
 			const emitted: EmittedEvent[] = [];
-			let hooks: Hooks;
-			try {
-				hooks = instantiate(emitted, fixtureHome);
-			} finally {
-				process.env.HOME = previousHome;
-			}
+			const hooks = instantiate(emitted, fixtureHome);
 			emitted.length = 0;
 			const fixture = loadFixture(file);
 			const before = textOf(fixture.content);
@@ -273,7 +274,11 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 				events: [...emitted],
 			});
 		} finally {
-			rmSync(fixtureHome, { recursive: true, force: true });
+			if (homeAssigned) {
+				if (previousHome === undefined) delete process.env.HOME;
+				else process.env.HOME = previousHome;
+			}
+			if (fixtureHome) rmSync(fixtureHome, { recursive: true, force: true });
 		}
 	}
 	return replays;
@@ -284,7 +289,16 @@ export function serializeGolden(replay: FixtureReplay): string {
 	return `${JSON.stringify(sortKeys(replay), null, 2)}\n`;
 }
 
+/** Per-result recovery tokens are random; mask the hex so goldens stay deterministic. */
+function maskRecoveryTokens(text: string): string {
+	return text.replace(
+		/((?:skim|result(?::[A-Za-z0-9_-]+)*):)([0-9a-f]{16,})/g,
+		(_match, prefix: string, hex: string) => `${prefix}${"0".repeat(hex.length)}`,
+	);
+}
+
 function sortKeys(value: unknown): unknown {
+	if (typeof value === "string") return maskRecoveryTokens(value);
 	if (Array.isArray(value)) return value.map(sortKeys);
 	if (typeof value === "object" && value !== null) {
 		const source = value as Record<string, unknown>;

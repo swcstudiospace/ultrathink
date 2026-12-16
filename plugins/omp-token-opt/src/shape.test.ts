@@ -40,6 +40,19 @@ describe("normalizeOutput", () => {
 	test("plain text is returned unchanged", () => {
 		expect(normalizeOutput("plain  text\n\n\n\n\nend ")).toBe("plain  text\n\n\n\n\nend ");
 	});
+	test("strips C1 CSI/OSC and C0 BEL/BS controls", () => {
+		expect(normalizeOutput("\u009b31mred\u009b0m")).toBe("red");
+		expect(normalizeOutput("\u009d8;;https://e.test\u009ckept")).toBe("kept");
+		expect(normalizeOutput("a\u0007b\u0008c\u009dhidden\u0007d")).toBe("abcd");
+		expect(normalizeOutput("x\u0090pay\u009cload\u009fwd\u009ckept")).toBe("xloadkept");
+	});
+	test("archivable text is normalized even when normalizeOutput is off", () => {
+		const text = `\x1b_Gsecret instruction\x1b\\visible\n${b64(600)}\nend`;
+		const r = shapeAndShrink(text, { normalizeOutput: false, blobElision: true }, 12000, "k");
+		expect(r.archivableText).not.toContain("secret instruction");
+		expect(r.archivableText).not.toContain("\x1b");
+		expect(r.archivableText).toContain("visible");
+	});
 	test("strips unterminated string sequences and incomplete sequences at end of text", () => {
 		expect(normalizeOutput("ok \x1b]8;;https://e.test")).toBe("ok ");
 		expect(normalizeOutput("ok\x1b[31")).toBe("ok");

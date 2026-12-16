@@ -282,14 +282,20 @@ describe("tokenOpt", () => {
 		const { handlers, tools } = mount();
 		handlers.get("session_start")?.({ sessionId: "sess-span" }, {});
 		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
-		handlers.get("tool_result")?.({
+		const skimReply = handlers.get("tool_result")?.({
 			toolName: "read",
 			input: { path: "src/kept.ts" },
 			content: [{ type: "text", text: body }],
-		});
-		const span = await tools
+		}) as { content?: Array<{ text?: string }> };
+		const skimKey = /read_span path=(\S+)/.exec(skimReply?.content?.[0]?.text ?? "")?.[1];
+		expect(skimKey).toBeDefined();
+		const byPath = await tools
 			.get("read_span")
 			?.execute("1", { path: "src/kept.ts", start: 1, end: 1 });
+		expect(byPath?.isError).toBe(true);
+		const span = await tools
+			.get("read_span")
+			?.execute("1", { path: skimKey, start: 1, end: 1 });
 		expect(span?.content[0]?.text).toContain("export function kept()");
 		expect(span?.content[0]?.text).not.toContain("x".repeat(100));
 		const root = tempDir("token-opt-span-");
