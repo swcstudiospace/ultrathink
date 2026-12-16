@@ -1649,6 +1649,24 @@ PRAGMA user_version = 1;
 		expect(readGenerationPointer(dir)?.currentGeneration).toBe(1);
 	});
 
+	test("F-20/F-21: non-gen trailing `--` is a usage error; short --base/--head rejected", async () => {
+		let errOut = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => { errOut += t; },
+			stderr: (t: string) => { errOut += t; },
+			cwd: "/tmp",
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		};
+		expect(await runKbCli(["status", "--"], deps)).toBe(2);
+		expect(errOut).toContain("unknown argument --");
+		errOut = "";
+		expect(await runKbCli(["gen", "apply", "--base", "abc1234", "--head", "a".repeat(40)], deps)).toBe(2);
+		expect(errOut).toContain("--base needs a full commit sha (40 or 64 hex)");
+	});
+
 	test("F-18: unknown --flag=value after gen action reports unknown argument", async () => {
 		let errOut = "";
 		const code = await runKbCli(["gen", "apply", "--bogus=1", "--base", "x"], {

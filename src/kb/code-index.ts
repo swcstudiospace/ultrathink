@@ -1035,7 +1035,7 @@ export function walkRepoSource(
 					// to one dedup key. `realRelSegs` comes from
 					// relative(rootReal, realDir) for a contained dir, so
 					// it cannot climb out of the tree here.
-					const linkRel = logicalOwnRel;
+					const linkRel = ownRel;
 					out.push({ path: linkRel.join("/"), bytes: st.size });
 				}
 				continue;
@@ -1095,7 +1095,7 @@ export function walkRepoSource(
 				// F-17: under a canonical dir report real parent segments +
 				// the on-disk entry name, not realpath's final-component
 				// casing, so the path matches the git (pinned) spelling.
-				const rel = [...logicalRel, entry.name].join("/");
+				const rel = [...realRelSegs, entry.name].join("/");
 				let bytes: number;
 				try {
 					bytes = statSync(full).size;
@@ -1668,14 +1668,17 @@ const AMBIENT_GIT_ENV_KEYS = [
 ] as const;
 
 function resolveBuildSha(repoRoot: string, override?: string): string {
-	if (/[\0-\x1f\x7f]/.test(repoRoot)) return "";
+	// No repoRoot lexical rejection: spaces (and other legal filename
+	// characters) are handled safely by resolve()/execFileSync cwd, and
+	// a NUL-bearing root simply fails there and is caught below as "".
 	// Legacy contract: a planted override is stamped verbatim (daemon/local
 	// callers and tests plant short SHAs like "abc123"); generation builds
 	// pass a normalised 40-hex head, which is lowercased as before.
-	// F-32: a planted override with control/space chars must never be
+	// F-32: a planted override with control chars must never be
 	// stamped verbatim into meta/digests (log injection); refuse it as "".
+	// Space alone is not a control char and does not reject the override.
 	if (override !== undefined) {
-		if (/[\0-\x20\x7f]/.test(override)) return "";
+		if (/[\0-\x1f\x7f]/.test(override)) return "";
 		return /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(override)
 			? override.toLowerCase()
 			: override;

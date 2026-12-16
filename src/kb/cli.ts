@@ -260,11 +260,15 @@ function parseArgs(argv: string[]): ParseOutcome {
 		// F-19: `--` terminator with nothing after it is a no-op; a token
 		// after it is an unexpected bare token (unknown gen action path).
 		if (arg === "--") {
+			// Trailing `--` is a no-op only under `gen` (whose pre-action
+			// scan consumes the terminator); for non-gen commands it is an
+			// unknown argument, as before, so malformed invocations exit 2.
+			if (args.command !== "gen") return { ok: false, error: `unknown argument ${arg}` };
 			const nxt = flags[i + 1];
 			if (nxt !== undefined)
 				return {
 					ok: false,
-					error: args.command === "gen" ? `unknown gen action ${nxt}` : `unknown argument ${nxt}`,
+					error: `unknown gen action ${nxt}`,
 				};
 			continue;
 		}
@@ -366,11 +370,11 @@ function parseArgs(argv: string[]): ParseOutcome {
 	)
 		return { ok: false, error: "--base and --head only apply to `gen apply`" };
 	if (args.command === "gen" && args.genAction === "apply") {
-		if (args.base === undefined || !/^(?:[0-9a-fA-F]{4,40}|[0-9a-fA-F]{64})$/.test(args.base))
-			return { ok: false, error: "--base needs a commit sha (4-40 hex)" };
+		if (args.base === undefined || !/^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(args.base))
+			return { ok: false, error: "--base needs a full commit sha (40 or 64 hex)" };
 		args.base = args.base.toLowerCase();
-		if (args.head === undefined || !/^(?:[0-9a-fA-F]{4,40}|[0-9a-fA-F]{64})$/.test(args.head))
-			return { ok: false, error: "--head needs a commit sha (4-40 hex)" };
+		if (args.head === undefined || !/^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(args.head))
+			return { ok: false, error: "--head needs a full commit sha (40 or 64 hex)" };
 		args.head = args.head.toLowerCase();
 	}
 	const daemonStart = args.command === "daemon" && args.daemonAction === "start";
@@ -522,8 +526,13 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 			id: `${p}:${hashing ? hash.digest("hex") : createHash("sha256").update(Buffer.concat(chunks)).digest("hex")}`,
 			blocked: false,
 		};
-	} catch {
-		return { id: `${p}:missing`, blocked: false };
+	} catch (error) {
+		// Only ENOENT is a missing file. Permission/ELOOP/other failures
+		// are blocked (loadConfig skipped this call) with an error-coded
+		// identity, never the constant `:missing` cache key.
+		const code = (error as { code?: string })?.code;
+		if (code === "ENOENT") return { id: `${p}:missing`, blocked: false };
+		return { id: `${p}:error-${code ?? "unknown"}`, blocked: true };
 	} finally {
 		if (fd !== undefined) {
 			try { closeSync(fd); } catch { /* already closed */ }

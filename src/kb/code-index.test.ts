@@ -227,6 +227,20 @@ describe("walkRepoSource", () => {
 		expect(walkRepoSource(root).map((file) => file.path)).toEqual(["a/b.ts", "a.ts"]);
 	});
 
+	test("F-16/F-17: files under an in-tree dir alias report canonical path (alias visited first)", () => {
+		if (sep !== "/") return;
+		const root = mkdtempSync(join(tmpdir(), "code-index-alias-"));
+		try {
+			writeTree(root, { "src/real/file.ts": "export const x = 1;\n" });
+			symlinkSync(join(root, "src", "real", "file.ts"), join(root, "src", "real", "link.ts"));
+			// "aaa-alias" sorts before "src", so the alias is walked first.
+			symlinkSync(join(root, "src", "real"), join(root, "aaa-alias"));
+			expect(walkRepoSource(root).map((f) => f.path)).toEqual(["src/real/file.ts", "src/real/link.ts"]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	test("a regular file named kb is walked and large whitespace-only files yield zero chunks", () => {
 		const root = mkdtempSync(join(tmpdir(), "code-index-kbfile-"));
 		writeTree(root, { kb: "plain text\n", "src/app.ts": "export const x = 1;\n" });
