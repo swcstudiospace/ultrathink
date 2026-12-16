@@ -48,6 +48,62 @@ export function museCheckSummary(review: Pick<ReviewResult, "score" | "comments"
 	return `Muse review: ${score}, ${n} finding${n === 1 ? "" : "s"}`;
 }
 
+/** Check title for a review skipped before it ran because no reviewer leg was credentialed. */
+export const MUSE_SKIPPED_TITLE = "Muse review skipped - manual review required";
+
+/**
+ * One-line degraded summary: names why the review was skipped and states the
+ * absence of a score, so the outcome can never be read as a pass. `action_required`
+ * is the only honest conclusion here: the repo's own check classifier counts it as
+ * failing (github.ts FAILED_CONCLUSIONS) and branch protection never satisfies a
+ * required check with it, so a skipped review blocks the merge exactly like a
+ * failed one - it just says why.
+ */
+export function museSkippedSummary(reason: string): string {
+	return `review skipped: ${reason} - no score was produced and this check is not a passing review. Manual review required.`;
+}
+
+/**
+ * Posts the degraded verdict for a run that refused to review for missing
+ * credentials, as a completed `action_required` check run on `headSha`. Same
+ * fail-closed contract as postMuseCheck: a non-zero `gh api` exit returns
+ * ok:false with the first line of stderr; no score is ever fabricated.
+ */
+export function postMuseSkippedCheck(input: {
+	run?: Run;
+	cwd: string;
+	/** owner/repo */
+	repo: string;
+	headSha: string;
+	reason: string;
+	timeoutMs?: number;
+}): { ok: true } | { ok: false; error: string } {
+	const run = input.run ?? defaultRun;
+	const payload = JSON.stringify({
+		name: MUSE_CHECK_NAME,
+		head_sha: input.headSha,
+		status: "completed",
+		conclusion: "action_required",
+		output: {
+			title: MUSE_SKIPPED_TITLE,
+			summary: museSkippedSummary(input.reason),
+		},
+	});
+	const result = run(
+		["gh", "api", `repos/${input.repo}/check-runs`, "--method", "POST", "--input", "-"],
+		{
+			cwd: input.cwd,
+			timeoutMs: input.timeoutMs,
+			stdin: payload,
+		},
+	);
+	if (result.exitCode !== 0) {
+		const line = (result.stderr || result.stdout).replace(/\s+/g, " ").trim().slice(0, 200);
+		return { ok: false, error: line || "gh api check-runs failed" };
+	}
+	return { ok: true };
+}
+
 /**
  * Posts the review verdict as a completed check run on `headSha`. Fails closed:
  * a non-zero `gh api` exit returns ok:false with the first line of stderr.
