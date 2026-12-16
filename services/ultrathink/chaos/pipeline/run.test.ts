@@ -223,7 +223,10 @@ describe("pressure", () => {
 		expect(stub.stopped()).toBe(true);
 		expect(asked).toMatchObject({ duty: 1 });
 		expect((asked as { workers: number }).workers).toBeGreaterThan(0);
-	});
+		// Explicit budget: each pressure test below drives a real tiny pipeline run
+		// that outruns the 5 s default under full-suite load on the Bun 1.2 leg
+		// (passes alone in ~4 s there).
+	}, 30000);
 
 	test("pressure below the floor fails the run with pressure-not-applied", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -246,7 +249,7 @@ describe("pressure", () => {
 		expect(result.passed).toBe(false);
 		expect(result.score).toBeLessThan(100);
 		expect(stub.stopped()).toBe(true);
-	});
+	}, 30000);
 
 	test("the scenario's own pressure settings are what is asked for", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -266,7 +269,7 @@ describe("pressure", () => {
 		});
 
 		expect(asked).toMatchObject({ workers: 3, duty: 0.25, memMB: 8 });
-	});
+	}, 30000);
 
 	test("no pressure is started unless it is asked for", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -285,7 +288,7 @@ describe("pressure", () => {
 
 		expect(started).toBe(false);
 		expect(result.hypotheses.some((hypothesis) => hypothesis.id === "pressure")).toBe(false);
-	});
+	}, 30000);
 });
 
 describe("the real-provider guard", () => {
@@ -634,7 +637,9 @@ describe("the stall watchdog and the run's figures", () => {
 		expect(terminal?.observed).toBe(
 			"3/3 terminal: 1 planned, 1 skipped (by design), 1 aborted (1 allowed), stall aborts 0, ceiling aborts 1",
 		);
-	});
+		// Explicit budget: a real tiny pipeline run that outruns the 5 s default
+		// under full-suite load on the Bun 1.2 leg (passes alone in ~3.5 s there).
+	}, 30000);
 
 	test("the recovery probe is compared on the real clock against a recorded real baseline", async () => {
 		const { historyPath, stateRoot } = paths();

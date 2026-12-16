@@ -1248,7 +1248,9 @@ describe("headless planner: upstream breaker", () => {
 			expect(fake.stages).toHaveLength(1);
 			expect(h.planner.upstream()).toEqual({ state: "open", failures: 1 });
 		}
-	});
+		// Explicit budget: three real planner starts outrun the 5 s default under
+		// load on the Bun 1.2 leg (passes alone in ~1.5 s there).
+	}, 30000);
 
 	test("a reply, an auth failure and an unclassified error never count against the breaker", async () => {
 		const options = COUNT_BREAKER;
@@ -1287,7 +1289,9 @@ describe("headless planner: upstream breaker", () => {
 		);
 		await boom.planner.start({ prompt: PROMPT });
 		expect(boom.planner.upstream()).toEqual({ state: "closed", failures: 0 });
-	});
+		// Explicit budget: three real planner starts outrun the 5 s default under
+		// full-suite load on the Bun 1.2 leg (passes alone in ~3.5 s there).
+	}, 30000);
 
 	test("refused calls leave the daily budget untouched, so planning works again once the breaker closes", async () => {
 		let clock = 1_000_000;

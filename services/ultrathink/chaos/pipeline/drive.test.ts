@@ -284,7 +284,9 @@ describe("the generated corpus", () => {
 			/[\ud800-\udbff](?![\udc00-\udfff])/.test(outcome.expected),
 		);
 		expect(surrogate?.record?.result.original).toBe(surrogate?.expected);
-	});
+		// Explicit budget: sixteen real plan-driving prompts outrun the 5 s
+		// default on the Bun 1.2 leg (passes alone in ~8 s there).
+	}, 30000);
 
 	test("the same scenario and seed give the same outcomes", async () => {
 		const scenario = tiny({ prompts: { count: 8, concurrency: 3 }, faults: [] });
@@ -295,7 +297,9 @@ describe("the generated corpus", () => {
 		const shape = (report: typeof a) =>
 			report.outcomes.map((outcome) => [outcome.terminal, outcome.degraded, outcome.calls]);
 		expect(shape(a)).toEqual(shape(b));
-	});
+		// Explicit budget: two eight-prompt runs outrun the 5 s default on the
+		// Bun 1.2 leg (passes alone in ~6 s there).
+	}, 30000);
 });
 
 describe("the Omp planner path", () => {

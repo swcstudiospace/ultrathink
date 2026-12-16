@@ -1824,7 +1824,9 @@ describe("grok-bot answers", () => {
 		recordAnswers(statePath, { answers: { q1: "JSON lines" } }, 201);
 		expect(JSON.parse(readFileSync(join(stateDir, "last.json"), "utf8"))).toEqual(saved);
 		expect(existsSync(`${statePath}.lock`)).toBe(false);
-	}, 15_000);
+		// Explicit budget: the drive plus five spawned lock-waiting workers outrun
+		// 15 s under full-suite load on the Bun 1.2 leg (passes alone in ~9 s).
+	}, 30000);
 
 	test("answers outlast a 3 s hold of the session lock: both the holder's mutation and the answer survive", async () => {
 		const root = tmp();
