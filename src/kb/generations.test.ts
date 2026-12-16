@@ -2352,6 +2352,90 @@ PRAGMA user_version = 1;
 		expect(out).toContain("bare end");
 	});
 
+	test("F-28: retargeting a link to form a symlink cycle drops cycle members and inbound links", async () => {
+		const { root } = makeRepo({ "src/real.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		symlinkSync(join(root, "src", "real.ts"), join(root, "src", "b.ts"));
+		symlinkSync(join(root, "src", "b.ts"), join(root, "src", "a.ts"));
+		symlinkSync(join(root, "src", "a.ts"), join(root, "src", "c.ts"));
+		const base = commitAll(root, "add chained cycle links");
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		expect(fileRows(bundlePath(dir), "src/a.ts").kbFile).not.toBeNull();
+		expect(fileRows(bundlePath(dir), "src/c.ts").kbFile).not.toBeNull();
+		rmSync(join(root, "src", "b.ts"));
+		symlinkSync(join(root, "src", "a.ts"), join(root, "src", "b.ts"));
+		const head = commitAll(root, "retarget b to close a->b->a cycle");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
+		for (const p of ["src/a.ts", "src/b.ts", "src/c.ts"]) {
+			expect(fileRows(bundlePath(dir), p).chunks).toHaveLength(0);
+			expect(fileRows(bundlePath(dir), p).kbFile).toBeNull();
+		}
+		expect(fileRows(bundlePath(dir), "src/util.ts").kbFile).not.toBeNull();
+	});
+
+	test("F-30: acquireLock sweeps dead-pid generation scratch bundles but keeps live-pid ones", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		const genDir = join(dir, "generations");
+		mkdirSync(genDir, { recursive: true });
+		const dead = 2147483647;
+		for (const name of [
+			`gen-1.scratch-${dead}-orphan.db`,
+			`gen-1.scratch-${dead}-orphan.db-wal`,
+			`gen-0.scratch-${dead}-orphan.db`,
+			`gen-2.escalated-scratch-${dead}-orphan.db`,
+			`gen-2.escalated-scratch-${dead}-orphan.db.state.json`,
+		])
+			writeFileSync(join(genDir, name), "orphan");
+		const liveName = `gen-1.scratch-${process.pid}-live.db`;
+		writeFileSync(join(genDir, liveName), "live");
+		await bootstrap(root, dir);
+		expect(existsSync(join(genDir, `gen-1.scratch-${dead}-orphan.db`))).toBe(false);
+		expect(existsSync(join(genDir, `gen-1.scratch-${dead}-orphan.db-wal`))).toBe(false);
+		expect(existsSync(join(genDir, `gen-0.scratch-${dead}-orphan.db`))).toBe(false);
+		expect(existsSync(join(genDir, `gen-2.escalated-scratch-${dead}-orphan.db`))).toBe(false);
+		expect(existsSync(join(genDir, liveName))).toBe(true);
+	});
+
+	test("F-29: errorLine still harvests blocked config when readable loadConfig throws", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		const home = mkdtempSync(join(tmpdir(), "kb-gen-home-"));
+		writeFiles(home, { ".config/ultrathink/config.json": "{not json" });
+		const big = `{"apiKey":"blockedsecretvalue123","pad":"${"x".repeat(17 * 1024 * 1024)}"}`;
+		writeFiles(root, { ".claude/ultrathink.json": big });
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: root,
+			env: {
+				XDG_CONFIG_HOME: join(home, ".config"),
+				CLAUDE_CONFIG_DIR: join(home, ".claude"),
+			},
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error("failed blockedsecretvalue123 bare end");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain("blockedsecretvalue123");
+		expect(out).toContain("bare end");
+	});
+
 	test("F-19/F-21: blocked numeric creds mirror string path; oversize identity is cacheable but rotation re-harvests", async () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });
 		const dir = kbDir();

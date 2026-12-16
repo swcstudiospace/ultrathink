@@ -1158,16 +1158,24 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			// sources (loadConfig would hang/risk on the blocked one, so
 			// load only the unblocked subset).
 			const readableSources = configSources.filter((_, i) => !identities[i]?.blocked);
-			if (cfg === undefined && readableSources.length > 0) {
-				cfg = loadConfig(readableSources);
-				configCredCache.set(cacheKey, cfg);
-				while (configCredCache.size > CONFIG_CRED_CACHE_MAX) {
-					const oldest = configCredCache.keys().next().value;
-					if (oldest === undefined) break;
-					configCredCache.delete(oldest);
+			// F-29: isolate the readable-config load/walk in its own try so
+			// a throw there cannot skip the blocked-source harvest below
+			// (a credential defined only in a blocked source would otherwise
+			// survive bare into the error line).
+			try {
+				if (cfg === undefined && readableSources.length > 0) {
+					cfg = loadConfig(readableSources);
+					configCredCache.set(cacheKey, cfg);
+					while (configCredCache.size > CONFIG_CRED_CACHE_MAX) {
+						const oldest = configCredCache.keys().next().value;
+						if (oldest === undefined) break;
+						configCredCache.delete(oldest);
+					}
 				}
+				if (cfg !== undefined) walkCred(cfg);
+			} catch {
+				// Unreadable readable-config: blocked harvest below still runs.
 			}
-			if (cfg !== undefined) walkCred(cfg);
 			// F-17: harvest blocked sources too (bounded, above): excluding
 			// them from loadConfig must not leave their bare echoed tokens
 			// out of secretValues.

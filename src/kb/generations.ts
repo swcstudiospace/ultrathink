@@ -2156,14 +2156,19 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 			return osAbs ?? null;
 		}
 	};
-	const resolveCanonical = (rel: string, seen: ReadonlySet<string>): string => {
+	const resolveCanonical = (
+		rel: string,
+		seen: ReadonlySet<string>,
+		firstTarget?: string,
+	): { path: string; cyclic: boolean; firstTarget?: string } => {
 		const entry = tree.get(rel);
 		if (entry !== undefined) {
-			if (entry.mode !== "120000" || seen.has(rel)) return rel;
+			if (entry.mode !== "120000" || seen.has(rel))
+				return { path: rel, cyclic: entry.mode === "120000" && seen.has(rel), firstTarget };
 			const text = blobText(entry);
 			const targetRel = text === null ? null : lexicalTarget(rel, text);
-			if (targetRel === null) return rel;
-			return resolveCanonical(targetRel, new Set([...seen, rel]));
+			if (targetRel === null) return { path: rel, cyclic: false, firstTarget };
+			return resolveCanonical(targetRel, new Set([...seen, rel]), firstTarget ?? targetRel);
 		}
 		// F-19: longest symlink ancestor via segment lookups against the
 		// tree map (the precomputed index), not a whole-tree scan.
@@ -2175,24 +2180,41 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 				if (tree.get(p)?.mode === "120000" && !seen.has(p)) bestPath = p;
 			}
 		}
-		if (bestPath === "") return rel;
+		if (bestPath === "") return { path: rel, cyclic: false, firstTarget };
 		const bestEntry = tree.get(bestPath) as SymEntry;
 		const text = blobText(bestEntry);
 		const targetRel = text === null ? null : lexicalTarget(bestPath, text);
-		if (targetRel === null) return rel;
-		const resolvedDir = resolveCanonical(targetRel, new Set([...seen, bestPath]));
-		return `${resolvedDir}/${rel.slice(bestPath.length + 1)}`;
+		if (targetRel === null) return { path: rel, cyclic: false, firstTarget };
+		const resolvedDir = resolveCanonical(
+			targetRel,
+			new Set([...seen, bestPath]),
+			firstTarget ?? targetRel,
+		);
+		return {
+			path: `${resolvedDir.path}/${rel.slice(bestPath.length + 1)}`,
+			cyclic: resolvedDir.cyclic,
+			firstTarget: resolvedDir.firstTarget,
+		};
 	};
 	const out = new Map<string, string>();
 	for (const [p, entry] of tree) {
 		if (entry.mode !== "120000") continue;
-		const resolved = resolveCanonical(p, new Set());
+		const info = resolveCanonical(p, new Set());
+		// F-28: a link in a resolution cycle (a->b->a) resolves back to
+		// itself, so it was excluded from the map and a retarget creating
+		// the cycle found no dependents for its fellow cycle members (or
+		// links into them, e.g. c->a), leaving their stale rows stamped
+		// with the new headSha while a full build walks none of them.
+		// Map each cycle member to its immediate target instead, which
+		// connects the whole cycle (and inbound links) in dependents.
+		const resolved =
+			info.cyclic && info.path === p ? (info.firstTarget ?? p) : info.path;
 		// Keep dangling resolutions too: if the target was deleted/renamed
 		// away in this range, the link blob is unchanged (absent from the
 		// changed set) yet now dangling at HEAD. Callers expand a changed
 		// target to a D entry for the link, matching a full build (which
 		// never walks a dangling link), instead of carrying stale rows.
-		if (resolved !== p) out.set(p, resolved);
+		if (info.cyclic || resolved !== p) out.set(p, resolved);
 	}
 	return out;
 }
@@ -2406,6 +2428,39 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 			// process (dead pid) sweeps it via the isAlive check above.
 			if (owner === pid) continue;
 			rmSync(join(dirCanon, name), { recursive: true, force: true });
+		}
+		// F-30: sweep generation scratch bundles orphaned by a killed
+		// holder (SIGINT/SIGKILL/power loss during the embed phase leaves
+		// a full copy no catch/finally can remove). Only a provably dead
+		// non-self pid is swept, like the lock orphans above; a live (or
+		// same-pid concurrent) owner's in-flight scratch is untouched.
+		try {
+			const genDir = join(dirCanon, "generations");
+			for (const name of readdirSync(genDir)) {
+				const scratch = /^gen-\d+\.(?:scratch|escalated-scratch)-(\d+)-/.exec(name);
+				if (scratch === null) continue;
+				const owner = Number(scratch[1]);
+				if (owner === pid || isAlive(owner)) continue;
+				const base = name.replace(
+					/(\.db)(?:-wal|-shm|-journal|-wal\.old|-shm\.old|-journal\.old|\.old|\.state\.json|\.lock)$/,
+					"$1",
+				);
+				for (const suffix of [
+					"",
+					"-wal",
+					"-shm",
+					"-journal",
+					".old",
+					"-wal.old",
+					"-shm.old",
+					"-journal.old",
+					".state.json",
+					".lock",
+				])
+					rmSync(join(genDir, `${base}${suffix}`), { force: true });
+			}
+		} catch {
+			// No generations dir yet / unreadable: nothing to sweep.
 		}
 	} catch {
 		// Best-effort sweep; the reclaim path below still works without it.
