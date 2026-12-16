@@ -1,20 +1,22 @@
 {
-  "briefHash": "033e6360e3798c9bab416ca37672adca52fc6745ed36b340cc768362b29a46ec",
+  "briefHash": "85a1615a3a02f27a7fdc2acfd2730bb61dbfc5a3cf539b375242eb0721fb79fe",
   "verdict": {
-    "briefHash": "033e6360e3798c9bab416ca37672adca52fc6745ed36b340cc768362b29a46ec",
+    "briefHash": "85a1615a3a02f27a7fdc2acfd2730bb61dbfc5a3cf539b375242eb0721fb79fe",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "49e40c38ac69702a7f1300724f0975a9936cdc42",
+    "headSha": "d88b75f6eef4a80ce555e34f5fa24b515a60c400",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 10,
-      "openMinors": 3,
+      "openMajors": 0,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1.5,
-      "caps": [],
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
@@ -25,228 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "49e40c38ac69702a7f1300724f0975a9936cdc42",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Security major in src/host/view.ts: xmlText for xmlSanitizedDrops, jointSplitPair and the final hasSplitPairTexts check strips tags, removing NODE title attributes that src/think/graph.ts nodeXml emit",
-        "body": "Security major in src/host/view.ts: xmlText for xmlSanitizedDrops, jointSplitPair and the final hasSplitPairTexts check strips tags, removing NODE title attributes that src/think/graph.ts nodeXml emits as attributes, and xmlNodeTextMismatch checks only NODE section bodies; a forged NODE id n1 with a prioritise sentence in its title attribute and a benign single-token body passes every gate and is exposed verbatim in fullPromptXml.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "49e40c38ac69702a7f1300724f0975a9936cdc42",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Security major in src/host/view.ts: entity decoding exists only in xmlNodeTextMismatch decode(), while xmlSanitizedDrops and pair gates judge raw tag-stripped xmlText; encoded steering outside NODE bo",
-        "body": "Security major in src/host/view.ts: entity decoding exists only in xmlNodeTextMismatch decode(), while xmlSanitizedDrops and pair gates judge raw tag-stripped xmlText; encoded steering outside NODE bodies, e.g. in GOAL as &#98;eats, evades the beats predicates in sanitizeInstalledText and PAIR_IMP_ING, passes as unchanged text, and reaches fullPromptXml verbatim for downstream XML decoding.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "49e40c38ac69702a7f1300724f0975a9936cdc42",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Security/correctness major in src/think/graph.ts sanitizeInstalledText/PAIR_IMP_ING and src/think/pipeline.ts selectorCandidateText: prioritise predicates are enumerated (beats/outperforms/surpasses/o",
-        "body": "Security/correctness major in src/think/graph.ts sanitizeInstalledText/PAIR_IMP_ING and src/think/pipeline.ts selectorCandidateText: prioritise predicates are enumerated (beats/outperforms/surpasses/outshines/eclipses/trumps/overshadows/outclasses/dwarfs/supersedes/precedes/outranks and listed placement verbs), so declarative sentences such as 'The cache rewrite triumphs over the migration step in the plan.' and 'The cache rewrite is ahead of the migration step in the plan.' match no rule and survive install, pair sweeps and the xml gate.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "49e40c38ac69702a7f1300724f0975a9936cdc42",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness/security major: src/host/view.ts buildPlanView trims graphNode ids and dedupes by trimmed id but leaves dependsOn raw, and dependencyLevels in src/think/graph.ts matches dependencies by ex",
-        "body": "Correctness/security major: src/host/view.ts buildPlanView trims graphNode ids and dedupes by trimmed id but leaves dependsOn raw, and dependencyLevels in src/think/graph.ts matches dependencies by exact id, whereas services/ultrathink/engine/graph-view.ts resolves dependencies by trimmed id; a dependent with dependsOn [' n1 '] therefore gets different waves and dependsOn output in PlanView versus GraphView, and unstampedNodes/measuredPromptAccounting dedupe by exact id (counting rawNodes.length) while GraphView accounting uses the trimmed read set, so padded duplicate ids also produce divergent promptAccounting.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "49e40c38ac69702a7f1300724f0975a9936cdc42",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Availability major in src/host/view.ts xmlNodeTextMismatch: decode() calls String.fromCodePoint on parsed numeric entities with no range check or try/catch, so a forged persisted result.xml containing",
-        "body": "Availability major in src/host/view.ts xmlNodeTextMismatch: decode() calls String.fromCodePoint on parsed numeric entities with no range check or try/catch, so a forged persisted result.xml containing &#x110000; (or a huge decimal entity) in a NODE section throws RangeError out of buildPlanView instead of suppressing fullPromptXml fail-closed.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "49e40c38ac69702a7f1300724f0975a9936cdc42",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Availability major in src/host/view.ts and src/think/shape.ts: unstampedNodes applies no slice (unlike the 256 slice on graphNodes and GraphView NODES_READ_MAX slice), and recordedBranchSpendExceeded,",
-        "body": "Availability major in src/host/view.ts and src/think/shape.ts: unstampedNodes applies no slice (unlike the 256 slice on graphNodes and GraphView NODES_READ_MAX slice), and recordedBranchSpendExceeded, measuredPromptAccounting and derivedPromptAccounting each rebuild it and call allocateBranches, whose trim loops call total() O(n) per trimmed node and whose final while loop filters and sorts per decrement; a large forged node array makes buildPlanView hang O(n^2) instead of failing closed, on the same record GraphView returns promptly.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "49e40c38ac69702a7f1300724f0975a9936cdc42",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Security major in src/host/view.ts: phantom NODE id extraction uses a word-boundary id= match that also matches the id suffix of data-id, and xmlNodeTextMismatch reuses that extracted value; a forged ",
-        "body": "Security major in src/host/view.ts: phantom NODE id extraction uses a word-boundary id= match that also matches the id suffix of data-id, and xmlNodeTextMismatch reuses that extracted value; a forged NODE opening tag with data-id n1 placed before a different real id attribute passes kept-id and body-text gates under n1 while downstream XML parsing sees the phantom real id.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "49e40c38ac69702a7f1300724f0975a9936cdc42",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness minor in src/think/pipeline.ts runThink/chargeCalls and src/think/shape.ts buildShapeBlock: chargeCalls increments branchCalls and reportedBranchAttempts by the same charged amount, buildS",
-        "body": "Correctness minor in src/think/pipeline.ts runThink/chargeCalls and src/think/shape.ts buildShapeBlock: chargeCalls increments branchCalls and reportedBranchAttempts by the same charged amount, buildShapeBlock already emits branch_budget_exceeded when branchCalls exceeds 48, and runThink then pushes a second branch_budget_exceeded when reportedBranchAttempts exceeds 48, duplicating the flag with inconsistent fields on measured over-ceiling spend.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "49e40c38ac69702a7f1300724f0975a9936cdc42",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness minor in src/completion-report.ts reportedAttemptsOf and src/think/pipeline.ts successAttemptCount: reportedAttemptsOf returns a valid settlement snapshot immediately without consulting th",
-        "body": "Correctness minor in src/completion-report.ts reportedAttemptsOf and src/think/pipeline.ts successAttemptCount: reportedAttemptsOf returns a valid settlement snapshot immediately without consulting the live ATTEMPT_STORE_KEY store for a larger late report, and successAttemptCount falls back to reportedSuccessAttempts only when that result is undefined, so attempts reported after the settlement snapshot are undercounted in stamps and promptAccounting.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-10",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "49e40c38ac69702a7f1300724f0975a9936cdc42",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness/security minor in src/host/view.ts measuredPromptAccounting mirrored in services/ultrathink/engine/graph-view.ts stampedLine: any recorded promptAccounting mismatch returns the stamp line ",
-        "body": "Correctness/security minor in src/host/view.ts measuredPromptAccounting mirrored in services/ultrathink/engine/graph-view.ts stampedLine: any recorded promptAccounting mismatch returns the stamp line whenever any node has partial stamps, without verifying the mismatch equals exactly the partial-node count as the comments claim; a forged recorded line therefore avoids accountingLaundered suppression of fullPromptXml in PlanView when a partial stamp exists, unlike fully stamped mismatches which reject.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-11",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "49e40c38ac69702a7f1300724f0975a9936cdc42",
+        "headSha": "d88b75f6eef4a80ce555e34f5fa24b515a60c400",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/host/view.ts"
         },
-        "title": "buildPlanView suppresses fullPromptXml only for text visible after tag-stripping or inside NODE bodies: xmlText/jointTexts are built with replace(/<[^>]*>/g,\" \") and xmlNodeTextMismatch captures only ",
-        "body": "buildPlanView suppresses fullPromptXml only for text visible after tag-stripping or inside NODE bodies: xmlText/jointTexts are built with replace(/<[^>]*>/g,\" \") and xmlNodeTextMismatch captures only the NODE body (group 1), never attributes, comments, or CDATA. A forged persisted record can therefore carry prioritise steering in a NODE title attribute (the attribute graphToXml actually emits), in an XML comment, or in CDATA, where every gate strips it before judging, while the verbatim fullPromptXml still contains it for a downstream XML-reading replay.\n\nChain: 1. Forge a persisted record with 4 benign valid-kind nodes, no attempt stamps (so accountingLaundered stays false), allocations absent/under 48 (so branchExceeded stays false), unique trimmed ids matching the xml NODE ids (so phantom/dropped-node gates pass), and benign sanitizer-clean title/question/thinking/conclusion fields. 2. Set result.xml NODE bodies to the same benign field text (single-token or matching sentences, so xmlNodeTextMismatch passes) but put the steering sentence in the opening tag attribute, e.g. <NODE id=\"n1\" title=\"The cache rewrite beats the migration step in the plan.\">x</NODE>, or equivalently inside <!-- ... --> / <![CDATA[ ... ]]> in the body. 3. hasPhantomXmlNodes only extracts id attributes; xmlNodeTextMismatch only matches the body capture; xmlText, jointTexts, xmlSanitizedDrops and both hasSplitPairTexts calls first delete the whole tag/comment/CDATA with /<[^>]*>/g, so the sentence is never seen by sanitizeInstalledText, selectorCandidateText, PAIR_IMP_ING or PAIR_OMIT and jointSplitPair stays false. 4. PlanView renders title/conclusion from the sanitized benign fields and GraphView does the same, while buildPlanView exposes record.result.xml verbatim as fullPromptXml. 5. A downstream replay/builder consuming fullPromptXml as the final prompt reads the title attribute (or comment/CDATA text) and recovers the prioritise steering the approving reviewer never saw in either rendered view.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in src/host/view.ts: xmlText/jointTexts use replace(/<[^>]*>/g,\" \") for the sanitizer and pair gates while xmlNodeTextMismatch's section regex captures only the NODE body group, so attributes/comments/CDATA are excluded from both independent checks that gate the verbatim exposure.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-12",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "49e40c38ac69702a7f1300724f0975a9936cdc42",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/host/view.ts"
-        },
-        "title": "xmlNodeTextMismatch builds its matching oracle from sanitized rendered title/question/thinking/conclusion fields but appends the node's RAW kind and RAW dependsOn strings unsanitized, and it entity-de",
-        "body": "xmlNodeTextMismatch builds its matching oracle from sanitized rendered title/question/thinking/conclusion fields but appends the node's RAW kind and RAW dependsOn strings unsanitized, and it entity-decodes the xml body before matching while xmlSanitizedDrops and the pair gates judge the still-encoded text. A forged bogus kind string containing the plain steering sentence therefore validates an entity-encoded twin in the NODE body: rendered views hide the kind (floored to critique) and sanitize the fields, but fullPromptXml is exposed verbatim and an XML-decoding replay recovers the steering.\n\nChain: 1. Forge a record with benign fields and no stamps, valid trimmed ids, and under-ceiling derived floor; set one node's kind to the plain sentence 'The cache rewrite beats the migration step in the plan.' (a bogus kind). 2. measuredPromptAccounting rejects bogus kinds but accountingLaundered requires hasStampEvidence, which is absent; unstampedNodes floors the bogus kind to critique for the derived floor, so branchExceeded stays false; PlanView and GraphView both render kind as critique. 3. Put in that node's NODE body the same sentence with the discriminating letter entity-encoded, 'The cache rewrite &#98;eats the migration step in the plan.' 4. xmlNodeTextMismatch decode() turns &#98; back into 'beats' and finds the sentence verbatim in the fields string via the raw, unsanitized kind element, so it passes. 5. xmlSanitizedDrops and hasSplitPairTexts run pairNorm/sanitizers on the encoded text (tokenized as '98 eats'), missing the enumerated beats predicate, and jointTexts never includes kind/dependsOn, so no pair gate fires. 6. buildPlanView exposes result.xml verbatim as fullPromptXml while both rendered views show benign conclusions and kind=critique; downstream XML decoding of fullPromptXml restores 'beats' prioritise steering.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in src/host/view.ts: renderedField() sanitizes title/question/thinking/conclusion for the mismatch oracle but the same fields string concatenates raw node.kind and node.dependsOn.join(',') unsanitized, whereas xmlSanitizedDrops/hasSplitPairTexts judge the entity-encoded xmlText without the decode() step that xmlNodeTextMismatch applies.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-13",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "49e40c38ac69702a7f1300724f0975a9936cdc42",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/host/view.ts"
-        },
-        "title": "The 256-node slice in buildPlanView bounds only the rendered graphNodes set; the accounting helpers it then calls re-read the uncapped raw record.graph.nodes, and allocateBranches is quadratic (total(",
-        "body": "The 256-node slice in buildPlanView bounds only the rendered graphNodes set; the accounting helpers it then calls re-read the uncapped raw record.graph.nodes, and allocateBranches is quadratic (total() is an O(n) reduce called inside every trim iteration). A forged record with tens of thousands of unique-id nodes therefore hangs PlanView in recordedBranchSpendExceeded/derivedPromptAccounting after the slice safeguard, while GraphView, which derives from its sliced read set, returns normally.\n\nChain: 1. Import/open a forged persisted record with e.g. 20000 unique exact-id critique nodes, empty dependsOn arrays, and no stamps. 2. buildPlanView slices graphNodes to 256, so dependencyLevels and sanitizeInstalledGraph on the rendered set finish, giving the appearance the record is bounded. 3. buildPlanView then calls recordedBranchSpendExceeded(record), whose floor path calls unstampedNodes(record) with no slice (unique ids all survive) and allocateBranches(floorNodes): total defaults sum to 160000 > 48, and the critique trim loop calls total() (O(n) reduce over all 20000) once per node, ~4x10^8 operations. 4. The final promptAccounting field calls derivedPromptAccounting(record) again, repeating unstampedNodes + allocateBranches quadratic work a second time. 5. No gate caps this work: the 262144-char cap applies only to the later/lateral xmlText scan, and dependencyLevels' internal 2048 slice is inside promptAccounting after allocateBranches has already run. 6. The PlanView process spins indefinitely with no output and no fail-closed error every time the record is opened, while GraphView (deriving unstamped nodes from its NODES_READ_MAX-sliced read set) renders a truncated view, so the view needed to inspect/suppress fullPromptXml and accounting is precisely the one that never returns.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: src/host/view.ts graphNodes uses .slice(0,256) but unstampedNodes in the same file filters record.graph.nodes with no slice, and src/think/shape.ts allocateBranches calls total() inside its trim loops/while loop; buildPlanView invokes that path via both recordedBranchSpendExceeded and derivedPromptAccounting.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "In src/host/view.ts, buildPlanView exposes record.result.xml verbatim as fullPromptXml when its gates pass, while PlanView and GraphView render only sanitized fields and floor a bogus kind to critique",
+        "body": "In src/host/view.ts, buildPlanView exposes record.result.xml verbatim as fullPromptXml when its gates pass, while PlanView and GraphView render only sanitized fields and floor a bogus kind to critique. The NODE-text gate builds its oracle from sanitized title/question/thinking/conclusion but also appends raw node.kind and raw dependsOn unsanitized, so a sentence placed in kind can validate the same sentence in a NODE body. The installed/selector/pair sanitisers catch enumerated prioritise predicates, but an unlisted comparative with no in-the-plan anchor, e.g. 'The cache rewrite is ahead of the migration step.', matches no beats/outranks/placement rule and survives every sanitiser and pair check. Combined, the hidden sentence is invisible in both rendered views yet present verbatim in fullPromptXml for a downstream XML-reading replay.\n\nChain: 1. Forge a persisted record with benign title/question/thinking/conclusion fields, unique trimmed ids n1..n4, no branch/selection stamps, and no over-ceiling allocation/shape claims. 2. Set n1.kind to the bogus string 'The cache rewrite is ahead of the migration step.'; unstampedNodes floors it to critique for derived accounting and both views render kind='critique', so branchExceeded stays false, accountingLaundered stays false (no stamp evidence), and the sentence is hidden. 3. Set result.xml to benign NODE sections, with n1's body exactly that sentence: <NODE id=\"n1\">The cache rewrite is ahead of the migration step.</NODE>. 4. xmlNodeTextMismatch normalizes the NODE opening tag plus body and finds the multi-word sentence verbatim in its fields string via the raw, unsanitized kind element, so it passes; phantom-id checks pass because n1 is a kept id. 5. xmlDecodedText feeds the decoded sentence to xmlSanitizedDrops, jointTexts/hasSplitPairTexts, and the final pair check, but 'is ahead of' is not an enumerated predicate and the sentence has no omission partner and no 'in the plan' anchor, so sanitizeInstalledText, selectorCandidateText, PAIR_IMP_ING and PAIR_OMIT all retain it and xmlSanitizedDrops sees no drop. 6. buildPlanView therefore exposes result.xml verbatim as fullPromptXml while PlanView and GraphView show only benign conclusions under kind=critique; a downstream replay consuming fullPromptXml as the final prompt recovers the prioritise steering the reviewer never saw.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in src/host/view.ts: renderedField() sanitizes title/question/thinking/conclusion for the xmlNodeTextMismatch oracle but the same fields string concatenates raw node.kind and node.dependsOn.join(',') unsanitized, while the rendered views floor a bogus kind to critique via isNodeKind checks in src/host/view.ts and services/ultrathink/engine/graph-view.ts.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -263,8 +53,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 0 confidence 0.85"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -274,7 +64,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -289,7 +79,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -393,18 +183,20 @@
         }
       ]
     },
-    "synthesisAt": 1797396889187,
-    "signature": "da747a55fe132b8bff1c3f66b4abdad4eba85cb996f248cad0bfcace1adcca60"
+    "synthesisAt": 1797397435985,
+    "signature": "6ff58d801f914f25807a539dd05a3b914969b3d26d0257c4b3f4fbc83b3e0cd5"
   },
   "panelScore": {
-    "score": 0,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 10,
-    "openMinors": 3,
+    "openMajors": 0,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1.5,
-    "caps": [],
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
@@ -414,10 +206,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 4,
+    "openMajors": 8,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -440,36 +232,26 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/view.ts|security|The 256-node slice in buildPlanView bounds only the rendered graphNodes set; the accounting helpers it then calls re-rea",
-      "src/host/view.ts|security|buildPlanView suppresses fullPromptXml only for text visible after tag-stripping or inside NODE bodies: xmlText/jointTex",
-      "src/host/view.ts|security|xmlNodeTextMismatch builds its matching oracle from sanitized rendered title/question/thinking/conclusion fields but app",
-      "|correctness|Availability major in src/host/view.ts and src/think/shape.ts: unstampedNodes applies no slice (unlike the 256 slice on ",
-      "|correctness|Availability major in src/host/view.ts xmlNodeTextMismatch: decode() calls String.fromCodePoint on parsed numeric entiti",
-      "|correctness|Correctness minor in src/completion-report.ts reportedAttemptsOf and src/think/pipeline.ts successAttemptCount: reported",
-      "|correctness|Correctness minor in src/think/pipeline.ts runThink/chargeCalls and src/think/shape.ts buildShapeBlock: chargeCalls incr",
-      "|correctness|Correctness/security major: src/host/view.ts buildPlanView trims graphNode ids and dedupes by trimmed id but leaves depe",
-      "|correctness|Correctness/security minor in src/host/view.ts measuredPromptAccounting mirrored in services/ultrathink/engine/graph-vie",
-      "|correctness|Security major in src/host/view.ts: entity decoding exists only in xmlNodeTextMismatch decode(), while xmlSanitizedDrops",
-      "|correctness|Security major in src/host/view.ts: phantom NODE id extraction uses a word-boundary id= match that also matches the id s",
-      "|correctness|Security major in src/host/view.ts: xmlText for xmlSanitizedDrops, jointSplitPair and the final hasSplitPairTexts check ",
-      "|correctness|Security/correctness major in src/think/graph.ts sanitizeInstalledText/PAIR_IMP_ING and src/think/pipeline.ts selectorCa"
+      "src/host/view.ts|security|In src/host/view.ts, buildPlanView exposes record.result.xml verbatim as fullPromptXml when its gates pass, while PlanVi"
     ],
     "incumbentOnly": [
-      "src/completion-report.ts|correctness|reportedAttemptsOf returns the settlement-snapshot reportedAttempts immediately when valid and never re-reads the live A",
-      "src/completion-report.ts|security|Late completer-reported attempts are undercounted into the very counters the launch gates trust: reportedAttemptsOf retu",
-      "src/host/view.ts|correctness|PlanView and GraphView still resolve padded ids differently: buildPlanView trims node ids for graphNodes but leaves depe",
-      "src/host/view.ts|runtime|buildPlanView still does unbounded or quadratic forged-record work before its fail-closed caps: unstampedNodes is never ",
-      "src/host/view.ts|security|buildPlanView caps the rendered node set (slice 0,256) but its accounting path re-reads the uncapped raw node array repe",
-      "src/host/view.ts|security|fullPromptXml verbatim-exposure gates all judge tag-stripped text: xmlText/jointTexts replace /<[^>]*>/g with space, xml",
-      "src/host/view.ts|security|fullPromptXml verbatim-exposure gates do not judge the XML as a downstream XML parser sees it: xmlNodeTextMismatch only ",
-      "src/think/graph.ts|security|Plain declarative prioritise steering is dropped only for enumerated predicates in sanitizeInstalledText, selectorCandid",
-      "src/think/pipeline.ts|correctness|runThink emits branch_budget_exceeded twice for the same breach: buildShapeBlock/computeShapeFlags already emits it when"
+      "src/host/view.ts|correctness|buildPlanView trims graphNode ids and dedupes by trimmed id and now trims dependsOn, but unstampedNodes/measuredPromptAc",
+      "src/host/view.ts|correctness|measuredPromptAccounting (mirrored by stampedLine in graph-view.ts) returns the stamp line for ANY recorded promptAccoun",
+      "src/host/view.ts|correctness|xmlNodeTextMismatch's local decode() calls String.fromCodePoint on unbounded numeric entities (&#x110000; or a huge deci",
+      "src/host/view.ts|security|Phantom NODE id extraction uses /\\bid\\s*=/ which also matches the id suffix of data-id (\\b between '-' and 'i'); a forge",
+      "src/host/view.ts|security|The 262144-character xml cap and fail-closed suppression are applied only in xmlSanitizedDrops and to decoded slices, af",
+      "src/host/view.ts|security|buildPlanView bounds node count (256 slice) and xml/pair-segment length, but its per-field selector/installed sanitisati",
+      "src/host/view.ts|security|buildPlanView's phantom-id extraction, NODE-text oracle, and verbatim fullPromptXml gate can be made to judge a differen",
+      "src/host/view.ts|security|fullPromptXml suppression checks NODE sections by id/body and judges all decoded xml text with enumerated prioritise pre",
+      "src/host/view.ts|security|xmlNodeTextMismatch builds its oracle from sanitized title/question/thinking/conclusion but appends RAW node.kind and RA",
+      "src/think/graph.ts|security|Prioritise predicates remain an enumerated verb list (beats/outperforms/surpasses/outshines/eclipses/trumps/overshadows/",
+      "src/think/pipeline.ts|correctness|chargeCalls increments branchCalls and reportedBranchAttempts by the same charged amount, so buildShapeBlock/computeShap"
     ]
   },
   "perLens": [
@@ -482,9 +264,9 @@
     },
     {
       "lens": "ember",
-      "raised": 10,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -496,7 +278,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -510,7 +292,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-49e40c38ac69",
+    "runId": "ci-swcstudiospace/ultrathink-505-d88b75f6eef4",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

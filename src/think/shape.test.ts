@@ -295,6 +295,14 @@ describe("SHAPE §7 shape block and flags", () => {
 		// F-28: measured spend (100) over the 48 ceiling flags exceeded even though allocation fits.
 		expect(shape.flags.map((f) => f.code)).toContain("branch_budget_exceeded");
 	});
+	test("F-31: over-ceiling actual emits exactly one branch_budget_exceeded flag with allocated set", () => {
+		const n = node("n1", "generate");
+		n.allocatedBranches = 6;
+		const shape = buildShapeBlock(graphOf([n]), undefined, 100);
+		const flags = shape.flags.filter((f) => f.code === "branch_budget_exceeded");
+		expect(flags).toHaveLength(1);
+		expect(flags[0]).toMatchObject({ actual: 100, allocated: 6 });
+	});
 	test("F-25: a verdict-less node beside a per-node sibling still counts its selection", () => {
 		const perNode = node("n1", "generate");
 		perNode.allocatedBranches = 7;

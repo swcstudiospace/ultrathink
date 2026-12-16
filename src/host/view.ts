@@ -462,13 +462,14 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 	// F-28: stamp sums below the trim-aware derived floor are laundered low spend.
 	const floorM = ACCOUNTING_RE.exec(derivedPromptAccounting(record));
 	if (floorM && branches < Number(floorM[2])) return undefined;
-	const line = `1 graph + ${rawNodes.length} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
+	const nodeCount = seenStampIds.size;
+	const line = `1 graph + ${nodeCount} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	const recorded = record.promptAccounting;
 	if (typeof recorded === "string") {
 		const m = ACCOUNTING_RE.exec(recorded);
 		if (
 			m &&
-			Number(m[1]) === rawNodes.length &&
+			Number(m[1]) === nodeCount &&
 			Number(m[2]) === branches &&
 			Number(m[3]) === selections &&
 			Number(m[4]) === branches + selections + 3
@@ -479,12 +480,20 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 			// buildGraphView.
 			return `${line} (derived)`;
 		// F-29: a genuine branch-phase degraded node stamps branchAttempts only (selection never ran), so a recorded line counting that node's derived selection mismatches the stamp sums by exactly the partial nodes -- yield the stamp line (derived) instead of falling back and suppressing fullPromptXml via accountingLaundered. Fully-stamped mismatches (forged lines) still reject.
-		const partialStamp = rawNodes.some(
-			(raw) =>
-				isRecord(raw) &&
-				(raw.branchAttempts === undefined) !== (raw.selectionAttempts === undefined),
-		);
-		return partialStamp ? `${line} (derived)` : undefined;
+		let missingBranch = 0;
+		let missingSelection = 0;
+		for (const raw of rawNodes) {
+			if (!isRecord(raw)) continue;
+			if (raw.branchAttempts === undefined && raw.selectionAttempts !== undefined) missingBranch++;
+			if (raw.selectionAttempts === undefined && raw.branchAttempts !== undefined) missingSelection++;
+		}
+		return m &&
+			Number(m[1]) === nodeCount &&
+			Number(m[2]) === branches + missingBranch &&
+			Number(m[3]) === selections + missingSelection &&
+			Number(m[4]) === branches + missingBranch + selections + missingSelection + 3
+			? `${line} (derived)`
+			: undefined;
 	}
 	return `${line} (derived)`;
 }
@@ -728,8 +737,17 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	const xmlNodeIds =
 		typeof record.result?.xml === "string"
 			? [...record.result.xml.matchAll(/<NODE\b[^>]*>/g)].map((m) => {
-					const im = m[0].match(/\bid\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/);
-					return im ? (im[1] ?? im[2] ?? im[3] ?? "") : "";
+					// Tokenise attributes (quoted values consumed whole) so only a real
+					// `id` attribute counts -- never data-id nor id= inside a quoted value.
+					let id = "";
+					let idCount = 0;
+					for (const a of m[0].matchAll(/([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g)) {
+						if (a[1] === "id") {
+							idCount++;
+							id = a[2] ?? a[3] ?? a[4] ?? "";
+						}
+					}
+					return idCount === 1 ? id : "";
 				})
 			: [];
 	const keptNodeIds = new Set(graphNodes.map((n) => n.id));
@@ -753,8 +771,14 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		if (sections.length !== xmlNodeIds.length) return true;
 		const decode = (s: string): string =>
 			s
-				.replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(Number.parseInt(h, 16)))
-				.replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+				.replace(/&#x([0-9a-fA-F]+);/g, (m, h: string) => {
+					const cp = Number.parseInt(h, 16);
+					return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+				})
+				.replace(/&#(\d+);/g, (m, d: string) => {
+					const cp = Number(d);
+					return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+				})
 				.replace(/&quot;/g, '"')
 				.replace(/&apos;/g, "'")
 				.replace(/&lt;/g, "<")
@@ -779,8 +803,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					renderedField(cleanNode.question),
 					renderedField(cleanNode.thinking),
 					renderedField(cleanNode.conclusion),
-					Array.isArray(node.dependsOn) ? node.dependsOn.join(",") : "",
-					typeof node.kind === "string" ? node.kind : "",
+					(Array.isArray(node.dependsOn) ? node.dependsOn : [])
+						.map((d) => renderedField(typeof d === "string" ? d : ""))
+						.filter(Boolean)
+						.join(" "),
+					renderedField(isNodeKind(node.kind) ? node.kind : "critique"),
 				].join(" "),
 			);
 			// F-26: judge the NODE opening tag too (title/other attributes decoded via norm), not only the body.

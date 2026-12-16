@@ -416,6 +416,8 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	const stampedLine = ((): string | undefined => {
 		let branches = 0;
 		let selections = 0;
+		let missingBranch = 0;
+		let missingSelection = 0;
 		let stampedAny = false;
 		const seenStampIds = new Set<string>();
 		for (const item of readAll) {
@@ -435,6 +437,8 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				(!Number.isInteger(item.selectionAttempts) || item.selectionAttempts < 0)
 			)
 				return undefined;
+			if (item.branchAttempts === undefined && item.selectionAttempts !== undefined) missingBranch++;
+			if (item.selectionAttempts === undefined && item.branchAttempts !== undefined) missingSelection++;
 			if (item.branchAttempts === undefined && item.selectionAttempts === undefined) continue;
 			stampedAny = true;
 			branches += item.branchAttempts ?? 0;
@@ -453,20 +457,16 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 					recorded,
 				);
 			// F-29: partial stamps (branch-phase degraded node: branchAttempts only) mismatch a recorded line counting its derived selection by exactly the partial nodes -- yield the stamp line instead of falling back to derived accounting, matching src/host/view.ts. Fully-stamped mismatches still reject.
-			const partialStamp = read.some(
-				(item) => (item.branchAttempts === undefined) !== (item.selectionAttempts === undefined),
-			);
 			if (
-				!partialStamp &&
-				(!m ||
-					Number(m[1]) !== read.length ||
-					Number(m[2]) !== branches ||
-					Number(m[3]) !== selections ||
-					Number(m[4]) !== branches + selections + 3)
+				!m ||
+				Number(m[1]) !== seenStampIds.size ||
+				Number(m[2]) !== branches + missingBranch ||
+				Number(m[3]) !== selections + missingSelection ||
+				Number(m[4]) !== branches + missingBranch + selections + missingSelection + 3
 			)
 				return undefined;
 		}
-		return `1 graph + ${read.length} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
+		return `1 graph + ${seenStampIds.size} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	})();
 	// F-27: dedupe by raw id first-wins (dropping empty/non-string/array entries), matching host/view.ts unstampedNodes, so a duplicate-id stamped record derives the same totals in both views even though rendered duplicates carry generated view ids.
 	const seenRawIds = new Set<string>();
@@ -477,10 +477,10 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				Array.isArray(item) ||
 				typeof item.id !== "string" ||
 				item.id.trim() === "" ||
-				seenRawIds.has(item.id)
+				seenRawIds.has(item.id.trim())
 			)
 				return false;
-			seenRawIds.add(item.id);
+			seenRawIds.add(item.id.trim());
 			return true;
 		})
 		.map(({ item, i }) => {

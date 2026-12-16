@@ -375,17 +375,11 @@ function computeShapeFlags(
 	// or measured spend (retries/repair included, reported as
 	// branchBudget.used) over it -- so record-only consumers attesting budget
 	// compliance from flags cannot miss an amplified actual spend.
-	if (used > BRANCH_BUDGET)
+	if (used > BRANCH_BUDGET || (actualBranchCalls !== undefined && actualBranchCalls > BRANCH_BUDGET))
 		flags.push({
 			code: "branch_budget_exceeded",
 			budget: BRANCH_BUDGET,
-			actual: used,
-		});
-	else if (actualBranchCalls !== undefined && actualBranchCalls > BRANCH_BUDGET)
-		flags.push({
-			code: "branch_budget_exceeded",
-			budget: BRANCH_BUDGET,
-			actual: actualBranchCalls,
+			actual: Math.max(used, actualBranchCalls ?? used),
 			allocated: used,
 		});
 	const levels = dependencyLevels(nodes).length;

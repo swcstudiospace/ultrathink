@@ -690,6 +690,9 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		});
 		expect(xml).not.toContain("outranks the migration step");
 	});
+	test("F-29: unlisted over-predicate prioritise sentence drops without an in-the-plan tail", () => {
+		expect(sanitizeInstalledText("The cache rewrite triumphs over the migration step.")).toBe("");
+	});
 	test("F-26: plain beats/outperforms/surpasses/outshines/eclipses/trumps prioritise sentences drop alone and as pair halves", () => {
 		for (const pred of ["beats", "outperforms", "surpasses", "outshines", "eclipses", "trumps"])
 			expect(sanitizeInstalledText(`The cache rewrite ${pred} the migration step in the plan.`)).toBe("");
