@@ -346,9 +346,24 @@ function graphemeSafeSlice(text: string, limit: number): string {
 		(cp >= 0xe0100 && cp <= 0xe01ef) ||
 		(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
 		/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
+	// Isolate depth at each boundary up to the cut (F-4): reserve room for the PDIs balance will
+	// append, so balancing never trims this grapheme-cleaned head — its trim could drop one RI
+	// of a pair (or re-append PDIs past the parity boundary) after parity was settled here.
+	const depthAt: number[] = new Array<number>(limit + 3).fill(0);
+	{
+		let depth = 0;
+		for (let i = 0; i < limit && i < text.length;) {
+			const cp = text.codePointAt(i) ?? 0;
+			const len = cp > 0xffff ? 2 : 1;
+			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
+			else if (cp === 0x2069 && depth > 0) depth -= 1;
+			i += len;
+			if (i < depthAt.length) depthAt[i] = depth;
+		}
+	}
 	while (end > 0) {
 		if (decodeLast(end)?.cp === 0x200d) {
-			// Continue, not break (F-4): dropping the ZWJ can expose a lone RI or an extend-next base.
+			// Continue, not break (F-4): dropping the ZWJ can expose a lone RI.
 			dropLast();
 			continue;
 		}
@@ -364,11 +379,29 @@ function graphemeSafeSlice(text: string, limit: number): string {
 		}
 		if (trailingRi % 2 === 1) {
 			dropLast();
+			// Mirror headTail: dropping the odd RI can expose a ZWJ-joined RI, which drops too.
+			const exposed = decodeLast(end);
+			if (
+				exposed &&
+				exposed.cp >= 0x1f1e6 &&
+				exposed.cp <= 0x1f1ff &&
+				decodeLast(exposed.start)?.cp === 0x200d
+			)
+				end = exposed.start;
 			continue;
 		}
 		const nextCp = text.codePointAt(end);
-		if (nextCp === undefined || !isExtend(nextCp)) break;
-		dropLast();
+		// A following ZWJ alone does not orphan the base (the ZWJ is simply cut away); any other
+		// extend continuation (combining mark, selector, modifier) orphans it, so drop the base.
+		if (nextCp !== undefined && nextCp !== 0x200d && isExtend(nextCp)) {
+			dropLast();
+			continue;
+		}
+		if (end + (depthAt[end] ?? 0) > limit) {
+			dropLast();
+			continue;
+		}
+		break;
 	}
 	return balanceDirectionalIsolates(text.slice(0, end), limit);
 }
@@ -676,6 +709,26 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		return normalizeCheckedBounded(text, cap).text;
 	}
 
+	/**
+	 * Final closure pass (F-1): runs AFTER preCap/normalize/shrink composition, whose cuts and
+	 * joins (head/marker/tail, balance-reopened isolates, appended PDIs) can recombine a split
+	 * escape/Cf/grapheme sequence or leave isolates unbalanced after the last scan. Re-normalizing
+	 * strips every such recombined control (fresh balance PDIs included; neutralizeMixedDirection
+	 * then re-inserts only balanced wraps), iterating to a fixed point. The +64 slack keeps an
+	 * already-shrunk text (cap + omitted marker) from being re-shrunk on every pass.
+	 */
+	function finalizeNormalized(text: string, cap: number): string {
+		if (!flags.normalizeOutput) return text;
+		let cur = text;
+		for (let i = 0; i < 4; i += 1) {
+			const normalized = normalizeCheckedOutput(cur).text;
+			const sized = normalized.length > cap + 64 ? shrinkToolText(normalized, cap).text : normalized;
+			if (sized === cur) return sized;
+			cur = sized;
+		}
+		return normalizeCheckedOutput(cur).text;
+	}
+
 	function activeSession(): string {
 		return ledger.snapshot()?.sessionId ?? "default";
 	}
@@ -780,9 +833,29 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Normalize before the line cap: bare CR/U+2028/NEL/VT/FF only become LF during
 				// normalization, so capping raw \n lines first could emit far more than 200 lines.
 				const spanCap = capNow();
-				const normalized = flags.normalizeOutput ? normalizeBounded(text, spanCap) : text;
+				const checkedSpan = flags.normalizeOutput ? normalizeCheckedBounded(text, spanCap) : null;
+				const normalized = checkedSpan ? checkedSpan.text : text;
 				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
-				const capped = cappedLines.length > spanCap ? shrinkToolText(cappedLines, spanCap).text : cappedLines;
+				const shrunkSpan =
+					cappedLines.length > spanCap ? shrinkToolText(cappedLines, spanCap).text : cappedLines;
+				const capped = finalizeNormalized(shrunkSpan, spanCap);
+				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
+				// telescoping contract as tool results, so capNow() tiers actually tighten.
+				try {
+					bookTelescoped(
+						estimateTokens(text),
+						checkedSpan?.sanitized && !checkedSpan.preCapped
+							? estimateTokens(normalized)
+							: estimateTokens(text),
+						capped,
+					);
+				} catch {
+					try {
+						spendBudget(capped);
+					} catch {
+						// fail open on bookkeeping
+					}
+				}
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
 				return {
@@ -959,7 +1032,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// F-2: already-normalized text (main/rtk/skim outputs) must not be re-normalized: a second
 			// preCap/normalize pass can re-cut shrinkToolText output and unbalance/drop inserted isolates.
 			const rewrite = (text: string, alreadyNormalized = false) => ({
-				text: flags.normalizeOutput && !alreadyNormalized ? normalizeBounded(text, capNow()) : text,
+				// F-1: every emitted rewrite closes with the final normalize pass, including
+				// already-normalized main/rtk/skim output whose shrink cuts can recombine.
+				text: flags.normalizeOutput
+					? finalizeNormalized(
+							alreadyNormalized ? text : normalizeBounded(text, capNow()),
+							capNow(),
+						)
+					: text,
 			});
 			const joined = texts.join("\n");
 			const toolName = event.toolName ?? "tool";
@@ -1087,8 +1167,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const shrunk = shrinkToolText(normalized, cap);
 					let out = shrunk.saved > 0 ? shrunk.text : normalized;
 					if (out.length > cap) out = graphemeSafeSlice(out, cap);
-					// F-8: no second normalize here (it can expand past cap via isolates); enforce cap directly.
-					const emitted = balanceDirectionalIsolates(out, cap);
+					// F-1: close with the final normalize pass (re-shrinking inside if it expands
+					// past cap) instead of emitting balance-inserted PDIs unscanned.
+					const emitted = finalizeNormalized(out, cap);
 					try {
 						bookTelescoped(
 							estimateTokens(raw),

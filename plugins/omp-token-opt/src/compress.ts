@@ -20,54 +20,67 @@ function unchanged(text: string): ShrinkResult {
  * LRI/RLI/FSI opener, and when `maxLen` is given trims code points from the end first so the result
  * stays within it. A slice ending inside an isolate therefore never emits an unbalanced opener.
  */
+interface BalanceInfo {
+	text: string;
+	/** Length of the retained prefix of `out` (copied input code units only; stray PDIs are dropped from `out`). */
+	retainedOut: string;
+	/** True when the `maxLen` trim dropped a suffix of `out`. */
+	trimmed: boolean;
+}
+
+/**
+ * Balances isolates, recording the depth at every copied-prefix boundary during the scan (F-3).
+ * The `maxLen` trim picks the longest copied prefix whose own depth fits (`pos + depth <= maxLen`),
+ * with depth recomputed per prefix from the scan — never mutated live while trimming from the end,
+ * where dropping a trailing PDI would push a closer and dropping an opener would pop one. Empty is
+ * returned only when no non-empty prefix fits (e.g. `maxLen < 2` starting with an opener).
+ */
+function balanceInfo(text: string, maxLen?: number): BalanceInfo {
+	if (typeof text !== "string") return { text: "", retainedOut: "", trimmed: false };
+	let out = "";
+	const stack: number[] = [];
+	const boundPos: number[] = [0];
+	const boundDepth: number[] = [0];
+	for (let i = 0; i < text.length;) {
+		const cp = text.codePointAt(i) ?? 0;
+		const len = cp > 0xffff ? 2 : 1;
+		const s = text.slice(i, i + len);
+		if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) {
+			stack.push(cp);
+			out += s;
+			boundPos.push(out.length);
+			boundDepth.push(stack.length);
+		} else if (cp === 0x2069) {
+			if (stack.length > 0) {
+				stack.pop();
+				out += s;
+				boundPos.push(out.length);
+				boundDepth.push(stack.length);
+			}
+		} else {
+			out += s;
+			boundPos.push(out.length);
+			boundDepth.push(stack.length);
+		}
+		i += len;
+	}
+	const bounded = maxLen !== undefined && Number.isSafeInteger(maxLen) && maxLen >= 0;
+	if (bounded && maxLen !== undefined && out.length + stack.length > maxLen) {
+		let best = 0;
+		for (let b = 0; b < boundPos.length; b += 1) {
+			if ((boundPos[b] ?? 0) + (boundDepth[b] ?? 0) <= maxLen) best = b;
+		}
+		const pos = boundPos[best] ?? 0;
+		const depth = boundDepth[best] ?? 0;
+		const retained = out.slice(0, pos);
+		return { text: retained + "\u2069".repeat(depth), retainedOut: retained, trimmed: pos < out.length };
+	}
+	return { text: out + "\u2069".repeat(stack.length), retainedOut: out, trimmed: false };
+}
+
 export function balanceDirectionalIsolates(text: string, maxLen?: number): string {
 	try {
-		if (typeof text !== "string") return "";
-		let out = "";
-		const stack: number[] = [];
-		for (let i = 0; i < text.length;) {
-			const cp = text.codePointAt(i) ?? 0;
-			const len = cp > 0xffff ? 2 : 1;
-			const s = text.slice(i, i + len);
-			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) {
-				stack.push(cp);
-				out += s;
-			} else if (cp === 0x2069) {
-				if (stack.length > 0) {
-					stack.pop();
-					out += s;
-				}
-			} else {
-				out += s;
-			}
-			i += len;
-		}
-		const append = "\u2069".repeat(stack.length);
-		if (maxLen !== undefined && Number.isSafeInteger(maxLen) && maxLen >= 0 && out.length + append.length > maxLen) {
-			// Index-based trim (F-4/F-5): dropping a trailing PDI pushes a needed closer, so the
-			// condition must use the live stack depth, not the initial append length; advance an
-			// end index instead of re-slicing the retained prefix per dropped code point.
-			let end = out.length;
-			const depth = [...stack];
-			while (end > 0 && end + depth.length > maxLen) {
-				let cp = out.charCodeAt(end - 1);
-				let start = end - 1;
-				if (cp >= 0xdc00 && cp <= 0xdfff && end > 1) {
-					const hi = out.charCodeAt(end - 2);
-					if (hi >= 0xd800 && hi <= 0xdbff) {
-						cp = 0x10000 + ((hi - 0xd800) << 10) + (cp - 0xdc00);
-						start = end - 2;
-					}
-				}
-				end = start;
-				if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth.pop();
-				else if (cp === 0x2069) depth.push(cp);
-			}
-			if (end === 0) return "";
-			const res = out.slice(0, end) + "\u2069".repeat(depth.length);
-			return res.length <= maxLen ? res : "";
-		}
-		return out + append;
+		return balanceInfo(text, maxLen).text;
 	} catch {
 		return typeof text === "string" ? text : "";
 	}
@@ -175,6 +188,20 @@ function headTail(text: string, cap: number): string {
 		}
 		if (tailStart === beforeTail) break;
 	}
+	// Isolate depth at each head boundary (F-3/F-4): reserve room for the PDIs balance will append,
+	// so balancing never trims this grapheme-cleaned head (trimming could drop one RI of a pair).
+	const headDepthAt: number[] = new Array<number>(headEnd + 1).fill(0);
+	{
+		let depth = 0;
+		for (let i = 0; i < headEnd;) {
+			const cp = text.codePointAt(i) ?? 0;
+			const len = cp > 0xffff ? 2 : 1;
+			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
+			else if (cp === 0x2069 && depth > 0) depth -= 1;
+			i += len;
+			if (i <= headEnd) headDepthAt[i] = depth;
+		}
+	}
 	// Loop head cleanup until stable: dropping an odd trailing RI can expose a dangling ZWJ (or a
 	// ZWJ-joined RI whose pair-mate was just dropped), so re-run the ZWJ strip after each RI drop.
 	for (;;) {
@@ -188,7 +215,13 @@ function headTail(text: string, cap: number): string {
 			trailingRi += 1;
 			end = d.start;
 		}
-		if (trailingRi % 2 === 0) break;
+		if (trailingRi % 2 === 0) {
+			if (headEnd + (headDepthAt[headEnd] ?? 0) <= headLen) break;
+			const dl = decodeLast(headEnd);
+			if (!dl) break;
+			headEnd = dl.start;
+			continue;
+		}
 		headEnd -= 2;
 		const exposed = decodeLast(headEnd);
 		if (exposed && isRI(exposed.cp) && decodeLast(exposed.start)?.cp === 0x200d) headEnd = exposed.start;
@@ -198,10 +231,48 @@ function headTail(text: string, cap: number): string {
 	// Bound each side to its own slice budget (F-1): raw isolate-heavy text would otherwise emit
 	// one PDI per unclosed head opener and duplicate every pre-tail opener plus its PDI, blowing
 	// past cap and making the omitted count negative. Omitted counts original chars between cuts.
-	let head = balanceDirectionalIsolates(text.slice(0, headEnd), headLen);
-	let tail = balanceDirectionalIsolates(isolateOpenersBefore(text, tailStart) + text.slice(tailStart), tailLen);
-	const omitted = tailStart - headEnd;
-	return `${head}\n… omitted ${omitted} chars …\n${tail}`;
+	const headInfo = balanceInfo(text.slice(0, headEnd), headLen);
+	const tailOpeners = isolateOpenersBefore(text, tailStart);
+	let tailInfo = balanceInfo(tailOpeners + text.slice(tailStart), tailLen);
+	if (tailInfo.trimmed) {
+		// The trim cut the tail end after grapheme cleanup ran: re-clean the retained end
+		// (dangling ZWJ / odd RI run) and re-balance, so no half-flag or dangling joiner ships (F-3/F-4).
+		let retained = tailInfo.retainedOut;
+		const decodeLastIn = (s: string, e: number): { cp: number; start: number } | null => {
+			if (e <= 0) return null;
+			const last = s.charCodeAt(e - 1);
+			if (last >= 0xdc00 && last <= 0xdfff && e > 1) {
+				const hi = s.charCodeAt(e - 2);
+				if (hi >= 0xd800 && hi <= 0xdbff)
+					return { cp: 0x10000 + ((hi - 0xd800) << 10) + (last - 0xdc00), start: e - 2 };
+			}
+			return { cp: last, start: e - 1 };
+		};
+		for (;;) {
+			while (retained.endsWith("\u200d")) retained = retained.slice(0, -1);
+			let trailingRi = 0;
+			for (let e = retained.length; e > 0;) {
+				const d = decodeLastIn(retained, e);
+				if (!d || !isRI(d.cp)) break;
+				if (decodeLastIn(retained, d.start)?.cp === 0x200d) break;
+				trailingRi += 1;
+				e = d.start;
+			}
+			if (trailingRi % 2 === 0) break;
+			const dl = decodeLastIn(retained, retained.length);
+			if (!dl) break;
+			retained = retained.slice(0, dl.start);
+			const exposed = decodeLastIn(retained, retained.length);
+			if (exposed && isRI(exposed.cp) && decodeLastIn(retained, exposed.start)?.cp === 0x200d)
+				retained = retained.slice(0, exposed.start);
+		}
+		if (retained !== tailInfo.retainedOut) tailInfo = balanceInfo(retained, tailLen);
+	}
+	// Omitted counts original chars neither retained side copied (F-3): balance may have
+	// trimmed retained slices further (or dropped stray PDIs), which the cut indices alone miss.
+	const tailRetained = Math.max(0, tailInfo.retainedOut.length - tailOpeners.length);
+	const omitted = Math.max(0, text.length - headInfo.retainedOut.length - tailRetained);
+	return `${headInfo.text}\n… omitted ${omitted} chars …\n${tailInfo.text}`;
 }
 
 /** Shrink tool text. Never throws. saved === baseline - current, or the original text. */

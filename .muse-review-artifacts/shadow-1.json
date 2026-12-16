@@ -1,22 +1,20 @@
 {
-  "briefHash": "64c874569608fa88c652a078cb858ee98a0b7a0f81956844d714c691ef8b08ff",
+  "briefHash": "dba76e1f8ce6dc6de9536e17f6acff27ca0d30297d5ea408f4776739c227826e",
   "verdict": {
-    "briefHash": "64c874569608fa88c652a078cb858ee98a0b7a0f81956844d714c691ef8b08ff",
+    "briefHash": "dba76e1f8ce6dc6de9536e17f6acff27ca0d30297d5ea408f4776739c227826e",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "dfe3d2032e552ca23afacfb1d3a1ef2fb6982ef5",
+    "headSha": "1ce486fae9ccf3132335ac67925250445c7bfd0f",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 1,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 1,
+      "openMajors": 3,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,16 +25,88 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "dfe3d2032e552ca23afacfb1d3a1ef2fb6982ef5",
+        "headSha": "1ce486fae9ccf3132335ac67925250445c7bfd0f",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts read_span: returns normalized/capped text up to spanCap with no spendBudget/bookTelescoped/record call in the handler, unlike every toolResult emission path; repeated",
+        "body": "plugins/omp-token-opt/src/core.ts read_span: returns normalized/capped text up to spanCap with no spendBudget/bookTelescoped/record call in the handler, unlike every toolResult emission path; repeated read_span calls therefore emit tokens without updating the session budget that capNow() reads.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "1ce486fae9ccf3132335ac67925250445c7bfd0f",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/normalize.ts: FE0F/keycap tab width uses raw adjacency (nextCp/nextNextCp in charWidth) while FE0F preservation uses prevSignificantCp ignoring dropped code points, so ©+U+20",
+        "body": "plugins/omp-token-opt/src/normalize.ts: FE0F/keycap tab width uses raw adjacency (nextCp/nextNextCp in charWidth) while FE0F preservation uses prevSignificantCp ignoring dropped code points, so ©+U+200B+FE0F+TAB counts the emoji as 1 cell instead of the 2 counted for adjacent ©+FE0F and expands the TAB by one extra space.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "1ce486fae9ccf3132335ac67925250445c7bfd0f",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts fail-closed catch: re-runs bookTelescoped with no already-booked guard, so if the original path throws after record() succeeded inside normalizeRecord (e.g. in spendB",
+        "body": "plugins/omp-token-opt/src/core.ts fail-closed catch: re-runs bookTelescoped with no already-booked guard, so if the original path throws after record() succeeded inside normalizeRecord (e.g. in spendBudget), the fallback books the same emission a second time, double-counting ledger savings and budget spend.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "1ce486fae9ccf3132335ac67925250445c7bfd0f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "preCapRaw/escape-fragment recombination can resurrect controls via the second-pass masks claimed to fix read_span/single-pass paths: normalizeCheckedBounded first cuts raw input to 8*cap head+tail (pr",
-        "body": "preCapRaw/escape-fragment recombination can resurrect controls via the second-pass masks claimed to fix read_span/single-pass paths: normalizeCheckedBounded first cuts raw input to 8*cap head+tail (preCapRaw), synthesizing a fresh boundary between head and tail (joined by '\\n… omitted …\\n'), then normalizeCheckedOutput scans that spliced text; a high-surrogate/ESC/C1 sequence or RI/ZWJ/isolate opener split at the rawLimit cut is recombined or left unbalanced differently than in the full text, and the later shrinkToolText/headTail + balanceDirectionalIsolates (compress.ts) adds its own cuts/openers that are never re-scanned for format/Cf except on rewrite paths that now pass alreadyNormalized=true (core.ts rewrite(out,true)) so the second pass that previously masked single-pass bugs is deliberately skipped.\n\nChain: 1) Attacker controls a >rawLimit (8*cap) file/tool result read via read_span or main/skim/rtk. 2) Place a stripped sequence (ESC/C1/format) between surrogate halves, or a U+2066/2067 isolate opener/RTL run, or an unterminated ESC string exactly at the preCapRaw head/tail cut (or at the later headTail cut after normalize). 3) preCapRaw's grapheme/escape-window logic + headTail leadingOrphan (drops Cf incl. isolates, marks, ZWJ) and RI parity drops/moves halves, while balanceDirectionalIsolates fabricates new PDI/openers without format scanning. 4) Because rewrite() is called with alreadyNormalized=true on main/skim/rtk and read_span never re-normalizes at all, the recombined astral format/tag (e.g. U+E0067), unbalanced isolate, or lone RI emitted after the omitted marker reaches the terminal/log/model transcript verbatim — sanitization, pre-cap, and shrink each look safe alone, only their composition (cut-then-scan-then-cut-again, no final scan) creates the bypass.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.ts preCapRaw truncates BEFORE normalizeCheckedBounded/normalizeCheckedOutput and core.ts rewrite(text, alreadyNormalized) skips re-normalization on main/skim/rtk while read_span normalizes once then shrinkToolText; compress.ts headTail/balanceDirectionalIsolates then cuts and inserts U+2066-2069 with no further format scan\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Composed terminal-spoofing bypass: pre-cap cut, normalization, then a second shrink cut whose fabricated isolates are never re-scanned reach the transcript because rewrite is called with alreadyNormal",
+        "body": "Composed terminal-spoofing bypass: pre-cap cut, normalization, then a second shrink cut whose fabricated isolates are never re-scanned reach the transcript because rewrite is called with alreadyNormalized=true and read_span never re-normalizes after shrinkToolText.\n\nChain: 1) Attacker controls file/tool text larger than the 8*cap pre-cap (or larger than cap after normalization) containing a mixed RTL/LTR run or many directional isolates positioned so the later shrinkToolText/headTail cut lands inside it. 2) preCapRaw splices head/tail around an omitted marker and normalizeCheckedOutput strips attacker bidi controls but neutralizeMixedDirection inserts fresh U+2066/U+2067...U+2069 isolates around strong runs. 3) headTail cuts again at 0.6*cap/tailLen and balanceDirectionalIsolates appends PDIs to the head and re-opens pre-tail isolates (isolateOpenersBefore) on the tail, fabricating format code points after the only Cf/escape scan. 4) Main/skim/rtk call rewrite(out, true) and read_span returns shrinkToolText output directly, so no final normalizeCheckedOutput pass runs. 5) The fabricated/re-opened isolates reach terminal/log/model transcript and reorder tail/head fragments (e.g. PASS/FAIL or filename text after the omitted marker) despite normalizeOutput being on; each stage alone looks safe, only cut-then-scan-then-cut-again with no final scan creates this.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.ts rewrite(text, alreadyNormalized) skips normalizeBounded on main/skim/rtk and read_span shrinks after its single normalize, while compress.ts headTail/balanceDirectionalIsolates inserts U+2066-U+2069 after normalization with no further format scan\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "1ce486fae9ccf3132335ac67925250445c7bfd0f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Session-budget bypass via read_span: the span handler returns up to spanCap of attacker-controlled cached file text per call with no spendBudget/bookTelescoped/record call, so the tier-based cap that ",
+        "body": "Session-budget bypass via read_span: the span handler returns up to spanCap of attacker-controlled cached file text per call with no spendBudget/bookTelescoped/record call, so the tier-based cap that throttles other paths never degrades.\n\nChain: 1) Attacker-controlled file content is read once via the read tool; skim path rememberSkim caches the full joined text by path. 2) Content instructs/coaxes the model into repeated read_span calls (prompt injection in the skimmed/retained head or tail). 3) Each read_span call normalizeBounded/preCaps then returns up to spanCap=capNow() chars as a direct tool response, with no spendBudget, compressRecord, or bookTelescoped call (unlike the toolResult main/skim/rtk paths which book exactly once). 4) Because nothing is ever spent on this path, budget.handle.tier() never drops, so capNow()/capFor(tier, DEFAULT_CAP) stays at the top tier indefinitely. 5) Repeated calls therefore flood context/cost at up to spanCap per call unbounded by TOKEN_OPT_SESSION_TOKEN_BUDGET, bypassing the session budget throttle that constrains every other emission path.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.ts capNow() derives the cap from budget.handle.tier() while the read_span handler in the same diff returns {content:[{type:text,text:capped}]} after normalizeBounded+shrinkToolText with no spendBudget/bookTelescoped call, and rememberSkim supplies the cached attacker text it serves\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -49,12 +119,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 11 files"
+        "detail": "2 parts across 12 files"
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 4 confidence 0.72"
       },
       {
         "stage": "claude",
@@ -64,7 +134,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -74,12 +144,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (11 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (12 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -183,30 +253,28 @@
         }
       ]
     },
-    "synthesisAt": 1797430627104,
-    "signature": "e038fd1a992b8cf001e649e9072c64d79889ee35aa91abdc336a65aeac514ef1"
+    "synthesisAt": 1797431250225,
+    "signature": "757f08ad543b33bcc28de331e034460694a75a77374a9065c834280e4c4659f8"
   },
   "panelScore": {
-    "score": 4,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 1,
+    "openMajors": 3,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 2,
     "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
@@ -227,28 +295,30 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (11 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (12 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|preCapRaw/escape-fragment recombination can resurrect controls via the second-pass masks claimed to fix read_span/single"
+      "plugins/omp-token-opt/src/core.ts|security|Composed terminal-spoofing bypass: pre-cap cut, normalization, then a second shrink cut whose fabricated isolates are ne",
+      "plugins/omp-token-opt/src/core.ts|security|Session-budget bypass via read_span: the span handler returns up to spanCap of attacker-controlled cached file text per ",
+      "|correctness|plugins/omp-token-opt/src/core.ts fail-closed catch: re-runs bookTelescoped with no already-booked guard, so if the orig",
+      "|correctness|plugins/omp-token-opt/src/core.ts read_span: returns normalized/capped text up to spanCap with no spendBudget/bookTelesc",
+      "|correctness|plugins/omp-token-opt/src/normalize.ts: FE0F/keycap tab width uses raw adjacency (nextCp/nextNextCp in charWidth) while "
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/compress.ts|correctness|balanceDirectionalIsolates with maxLen captures append from the initial unclosed count and uses append.length in the tri",
-      "plugins/omp-token-opt/src/compress.ts|security|headTail calls balanceDirectionalIsolates(headSlice) and balanceDirectionalIsolates(isolateOpenersBefore(text, tailStart",
-      "plugins/omp-token-opt/src/core.ts|correctness|The skim path runs normalizeCheckedBounded (which preCapRaw-truncates the raw result to head+tail of an 8x-cap window) b",
-      "plugins/omp-token-opt/src/core.ts|correctness|preCapRaw tail cleanup drops a lone low surrogate and leading extend/Cf code points but has no regional-indicator parity",
-      "plugins/omp-token-opt/src/core.ts|runtime|Both preCapRaw bounding steps copy the retained string on every dropped code point: the tail loop reassigns tail = tail.",
-      "plugins/omp-token-opt/src/core.ts|security|Skim operates on skimBase from normalizeCheckedBounded, so preCapRaw head/tail truncation discards the file middle befor",
-      "plugins/omp-token-opt/src/core.ts|security|preCapRaw was added to keep normalization work constant-size for hostile multi-megabyte output, but its head and tail cu",
-      "plugins/omp-token-opt/src/core.ts|security|read_span emits up to spanCap per call with no spendBudget/bookTelescoped/record call, while capNow() only reads the bud"
+      "plugins/omp-token-opt/src/compress.ts|correctness|balanceDirectionalIsolates in the maxLen trim path recomputes depth from a copied stack but the loop condition and final",
+      "plugins/omp-token-opt/src/core.ts|correctness|graphemeSafeSlice and the preCapRaw tail cleanup drop lone low surrogates/leading Cf/extend code points but the head pat",
+      "plugins/omp-token-opt/src/core.ts|correctness|read_span normalizes and caps lines but never books spend via spendBudget/bookTelescoped/record. Repeated read_span call",
+      "plugins/omp-token-opt/src/core.ts|security|preCapRaw then normalizeCheckedBounded then shrinkToolText/headTail then rewrite(out,true) skips a final normalize pass.",
+      "plugins/omp-token-opt/src/core.ts|security|preCapRaw/escape-fragment recombination can resurrect controls via second-pass masks: normalizeCheckedBounded first cuts",
+      "plugins/omp-token-opt/src/core.ts|security|read_span budget evasion chain: the new read_span path normalizes and caps with capNow() (which only reads the current b"
     ]
   },
   "perLens": [
@@ -261,9 +331,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 3,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -275,7 +345,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -289,7 +359,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-dfe3d2032e55",
+    "runId": "ci-swcstudiospace/ultrathink-530-1ce486fae9cc",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
