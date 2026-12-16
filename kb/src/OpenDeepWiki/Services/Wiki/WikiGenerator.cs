@@ -1073,7 +1073,27 @@ Execute the workflow now. The runtime context already contains the directory tre
                 && r.MergeCommitSha == workspace.CommitId)
             .Select(r => r.CatalogPath)
             .ToListAsync(cancellationToken);
-        pageImpacts = ExcludeAlreadyWritten(pageImpacts, writtenPaths);
+        // F-3: a scout leaf recreated at a different corresponding path for an
+        // orphan already retired for this tip must not re-enter generation.
+        var retiredRecreatedPathList = leavesAfterScout
+            .Where(l => IsRetiredRecreatedLeaf(l, writtenPaths, orphanAdditions, changedPaths))
+            .Select(l => l.Path).ToList();
+        if (retiredRecreatedPathList.Count > 0)
+        {
+            var staleCatalogs = await _context.DocCatalogs
+                .Where(c => c.BranchLanguageId == branchLanguage.Id && !c.IsDeleted && retiredRecreatedPathList.Contains(c.Path))
+                .ToListAsync(cancellationToken);
+            foreach (var stale in staleCatalogs) { stale.IsDeleted = true; stale.DeletedAt = DateTime.UtcNow; stale.UpdateTimestamp(); }
+            var staleMarkers = await _context.WikiPageGenerationRecords
+                .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
+                            && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending"
+                            && retiredRecreatedPathList.Contains(r.CatalogPath))
+                .ToListAsync(cancellationToken);
+            foreach (var marker in staleMarkers) { marker.IsDeleted = true; marker.DeletedAt = DateTime.UtcNow; marker.UpdateTimestamp(); }
+            await _context.SaveChangesAsync(cancellationToken);
+            _logger.LogInformation("Removed {Count} scout-recreated leaves already retired for this tip; orphans are handled.", retiredRecreatedPathList.Count);
+        }
+        pageImpacts = ExcludeAlreadyWritten(pageImpacts, writtenPaths.Concat(retiredRecreatedPathList));
 
         if (pageImpacts.Count == 0)
         {
@@ -1087,8 +1107,7 @@ Execute the workflow now. The runtime context already contains the directory tre
             // advancing the baseline past it stranded.
             var writtenPathSet = new HashSet<string>(writtenPaths, StringComparer.OrdinalIgnoreCase);
             var retiredRecreatedPaths = leavesAfterScout
-                .Where(l => string.IsNullOrEmpty(l.DocFileId) && writtenPathSet.Contains(l.Path)
-                            && ScoutLeafCorresponds(l, orphanAdditions, changedPaths))
+                .Where(l => IsRetiredRecreatedLeaf(l, writtenPaths, orphanAdditions, changedPaths))
                 .Select(l => l.Path).ToList();
             if (retiredRecreatedPaths.Count > 0)
             {
@@ -1116,7 +1135,7 @@ Execute the workflow now. The runtime context already contains the directory tre
                 _logger.LogInformation("Removed {Count} scout-recreated leaves already retired for this tip; orphans are handled.", retiredRecreatedPaths.Count);
                 return new IncrementalPageUpdateResult { ScoutRan = scoutRan, HasUnhandledOrphans = false, NeedsFollowUp = false };
             }
-            var unhandledAtZero = HasUnrepresentedOrphan(leavesAfterScout, orphanAdditions);
+            var unhandledAtZero = HasUnhandledOrphans(leavesAfterScout, orphanAdditions, writtenPaths);
             return new IncrementalPageUpdateResult { ScoutRan = scoutRan, HasUnhandledOrphans = unhandledAtZero, NeedsFollowUp = unhandledAtZero };
         }
 
@@ -1127,6 +1146,7 @@ Execute the workflow now. The runtime context already contains the directory tre
 
         var toolSnapshot = await CreateToolSnapshotAsync(cancellationToken);
         var pagesWritten = 0;
+        var retiredThisRunPaths = new List<string>();
 
         if (needsFollowUp)
         {
@@ -1220,6 +1240,7 @@ Execute the workflow now. The runtime context already contains the directory tre
             }
             var retireUnreadable = HasNoReadableAttributedSource(allowedReadPaths, ExistsLexically, p => probeTool.IsReadAllowed(p));
             var retireDeleted = IsFullyDeletedSourcePage(leaf, impact.Reason, changedPaths);
+            var isEstablishedPage = IsEstablishedPage(beforeDocFileId, leaf, impact.DocFileId);
 
             try
             {
@@ -1227,6 +1248,10 @@ Execute the workflow now. The runtime context already contains the directory tre
                 // scoped generation can never satisfy the attributed-read
                 // check. Retire it deterministically instead of failing into
                 // an escalation that advances the baseline past the stale page.
+                if (ShouldRetireForUnreadableSource(retireUnreadable, retireDeleted, isEstablishedPage) == false && retireUnreadable && !retireDeleted && isEstablishedPage)
+                {
+                    throw new InvalidOperationException($"Scoped page generation for '{impact.CatalogPath}' has no readable attributed source (symlink target outside attributed set); refusing to retire an established page.");
+                }
                 if (retireDeleted || retireUnreadable)
                 {
                     var retireCatalogs = await _context.DocCatalogs
@@ -1289,7 +1314,10 @@ Execute the workflow now. The runtime context already contains the directory tre
                         retireStaleSkipped.UpdateTimestamp();
                     }
                     await _context.SaveChangesAsync(cancellationToken);
-                    pagesWritten++;
+                    retiredThisRunPaths.Add(impact.CatalogPath);
+                    // F-3: an unreadable-source retire is not a written page; counting
+                    // it reset the follow-up stall counter every run and livelocked.
+                    if (retireDeleted) pagesWritten++;
                     continue;
                 }
 
@@ -1459,7 +1487,7 @@ Execute the workflow now. The runtime context already contains the directory tre
             workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode, runId, pagesWritten, beyondCap.Count, scoutRan, stopwatch.ElapsedMilliseconds);
 
         var leavesFinal = await WikiPageGenerationRecordService.LoadLeavesAsync(_context, branchLanguage.Id, cancellationToken);
-        var hasUnhandledOrphans = HasUnrepresentedOrphan(leavesFinal, orphanAdditions);
+        var hasUnhandledOrphans = HasUnhandledOrphans(leavesFinal, orphanAdditions, writtenPaths.Concat(retiredThisRunPaths).ToList());
         return new IncrementalPageUpdateResult
         {
             PagesConsidered = pageImpacts.Count,
@@ -1625,6 +1653,47 @@ Execute the workflow now. The runtime context already contains the directory tre
         IReadOnlyList<WikiCatalogLeaf> leaves, IReadOnlyList<string> orphanAdditions)
         => HasUnrepresentedOrphan(leaves, orphanAdditions);
 
+    /// <summary>True when an orphan addition is represented by no leaf and by no
+    /// catalog path already retired (Written) for this tip — a retired orphan
+    /// (e.g. an unreadable-symlink scout leaf) is handled, at whatever path the
+    /// scout originally placed it.</summary>
+    internal static bool HasUnhandledOrphans(
+        IReadOnlyList<WikiCatalogLeaf> leaves, IReadOnlyList<string> orphanAdditions,
+        IReadOnlyList<string> retiredCatalogPaths)
+    {
+        return orphanAdditions.Any(o =>
+            !leaves.Any(l => ScoutLeafCorresponds(l, [o], Array.Empty<ChangedPath>()))
+            && !retiredCatalogPaths.Any(w => RetiredPathCorrespondsToOrphan(w, o)));
+    }
+
+    internal static bool RetiredPathCorrespondsToOrphan(string retiredCatalogPath, string orphanAddition)
+        => ScoutLeafCorresponds(new WikiCatalogLeaf(retiredCatalogPath, string.Empty, 0, null, null), [orphanAddition], Array.Empty<ChangedPath>());
+
+    /// <summary>True for an ungenerated scout leaf this run recreated for an orphan
+    /// already retired (Written) for this tip — at the retired path itself or at any
+    /// other corresponding path for the same orphan.</summary>
+    internal static bool IsRetiredRecreatedLeaf(
+        WikiCatalogLeaf leaf, IReadOnlyList<string> writtenCatalogPaths,
+        IReadOnlyList<string> orphanAdditions, IReadOnlyList<ChangedPath> changedPaths)
+    {
+        if (!string.IsNullOrEmpty(leaf.DocFileId)) return false;
+        if (!ScoutLeafCorresponds(leaf, orphanAdditions, changedPaths)) return false;
+        if (writtenCatalogPaths.Contains(leaf.Path, StringComparer.OrdinalIgnoreCase)) return true;
+        return orphanAdditions.Any(o =>
+            ScoutLeafCorresponds(leaf, [o], Array.Empty<ChangedPath>())
+            && writtenCatalogPaths.Any(w => RetiredPathCorrespondsToOrphan(w, o)));
+    }
+
+    /// <summary>An established page has published content (a DocFile); an unreadable
+    /// attributed source must fail its run rather than retire the published page.</summary>
+    internal static bool IsEstablishedPage(string? beforeDocFileId, WikiCatalogLeaf? leaf, string? impactDocFileId)
+        => !string.IsNullOrEmpty(beforeDocFileId) || !string.IsNullOrEmpty(leaf?.DocFileId) || !string.IsNullOrEmpty(impactDocFileId);
+
+    /// <summary>Unreadable-source retirement applies only to pages with no published
+    /// content (scout-created leaves). Fully-deleted pages retire regardless.</summary>
+    internal static bool ShouldRetireForUnreadableSource(bool hasNoReadableSource, bool isFullyDeleted, bool isEstablishedPage)
+        => hasNoReadableSource && !isFullyDeleted && !isEstablishedPage;
+
     /// <summary>
     /// Scout trigger decision (DESIGN §1.4): orphan additions above the threshold,
     /// or a rename that moved a whole top-level directory. Delegates to the mapper
@@ -1784,10 +1853,10 @@ Execute the workflow now. The runtime context already contains the directory tre
 
         var lines = pagePaths.Select(path => path.Status switch
         {
-            ChangedPathStatus.Renamed => $"- {SanitizeUntrustedPath(path.Path)} (Renamed from {SanitizeUntrustedPath(path.OldPath ?? "unknown")})",
-            ChangedPathStatus.Deleted => $"- {SanitizeUntrustedPath(path.Path)} (Deleted)",
-            ChangedPathStatus.Added => $"- {SanitizeUntrustedPath(path.Path)} (Added)",
-            _ => $"- {SanitizeUntrustedPath(path.Path)} (Modified)"
+            ChangedPathStatus.Renamed => $"- {SanitizeUntrustedPath(path.Path, 4096)} (Renamed from {SanitizeUntrustedPath(path.OldPath ?? "unknown", 4096)})",
+            ChangedPathStatus.Deleted => $"- {SanitizeUntrustedPath(path.Path, 4096)} (Deleted)",
+            ChangedPathStatus.Added => $"- {SanitizeUntrustedPath(path.Path, 4096)} (Added)",
+            _ => $"- {SanitizeUntrustedPath(path.Path, 4096)} (Modified)"
         });
 
         return $@"

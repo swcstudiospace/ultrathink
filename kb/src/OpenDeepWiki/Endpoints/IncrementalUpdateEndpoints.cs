@@ -211,7 +211,6 @@ public static class IncrementalUpdateEndpoints
         }
 
         var accessDecision = await CheckRepositoryAccessAsync(context, userContext, task.RepositoryId, cancellationToken);
-        if (accessDecision == RepositoryAccessDecision.NotFound) return RepositoryNotFound();
         if (accessDecision != RepositoryAccessDecision.Allowed) return TaskNotFound();
 
         try
@@ -566,7 +565,6 @@ public static class IncrementalUpdateEndpoints
             // repository is a distinct REPOSITORY_NOT_FOUND, never conflated
             // with forbidden access to an existing repository (F-4).
             var accessDecision = await CheckRepositoryAccessAsync(context, userContext, task.RepositoryId, cancellationToken);
-            if (accessDecision == RepositoryAccessDecision.NotFound) return RepositoryNotFound();
             if (accessDecision != RepositoryAccessDecision.Allowed) return TaskNotFound();
 
             return Results.Ok(new IncrementalUpdateTaskResponse
@@ -653,7 +651,6 @@ public static class IncrementalUpdateEndpoints
         }
 
         var accessDecision = await CheckRepositoryAccessAsync(context, userContext, taskRepositoryId, cancellationToken);
-        if (accessDecision == RepositoryAccessDecision.NotFound) return RepositoryNotFound();
         if (accessDecision != RepositoryAccessDecision.Allowed) return TaskNotFound();
 
         try

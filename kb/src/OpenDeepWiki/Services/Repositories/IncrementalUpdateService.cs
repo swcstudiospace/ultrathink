@@ -682,28 +682,38 @@ public class IncrementalUpdateService : IIncrementalUpdateService
 
         if (existing != null)
         {
-            // A duplicate ping for a capped merge whose task already finished
-            // must requeue it, or the Skipped pages are stranded (F-3).
+            // F-5: never discard a richer incoming payload — union it into the
+            // existing task whether it is finished or still Pending/Processing.
+            string? mergedJson = null;
+            var payloadChanged = false;
+            if (changedPaths is { Count: > 0 })
+            {
+                var existingPaths = WikiImpactMapper.DeserializeChangedPaths(existing.ChangedPathsJson);
+                var merged = MergeChangedPathSets(existingPaths, changedPaths);
+                mergedJson = WikiImpactMapper.SerializeChangedPaths(merged);
+                payloadChanged = !ChangedPathSetsEqual(existingPaths, merged);
+            }
+
             if (existing.Status is IncrementalUpdateStatus.Completed or IncrementalUpdateStatus.Failed)
             {
                 existing.Status = IncrementalUpdateStatus.Pending;
                 existing.CompletedAt = null;
                 existing.ErrorMessage = null;
                 existing.UpdatedAt = DateTime.UtcNow;
-                if (changedPaths is { Count: > 0 })
-                {
-                    existing.ChangedPathsJson = WikiImpactMapper.SerializeChangedPaths(changedPaths);
-                }
-
+                if (payloadChanged) existing.ChangedPathsJson = mergedJson;
                 await _context.SaveChangesAsync(cancellationToken);
-                _logger.LogInformation(
-                    "Duplicate merge ping requeued finished task. TaskId: {TaskId}", existing.Id);
+                _logger.LogInformation("Duplicate merge ping requeued finished task. TaskId: {TaskId}", existing.Id);
+            }
+            else if (payloadChanged)
+            {
+                existing.ChangedPathsJson = mergedJson;
+                existing.UpdatedAt = DateTime.UtcNow;
+                await _context.SaveChangesAsync(cancellationToken);
+                _logger.LogInformation("Duplicate merge ping enriched pending task. TaskId: {TaskId}, Status: {Status}", existing.Id, existing.Status);
             }
             else
             {
-                _logger.LogInformation(
-                    "Duplicate merge ping; reusing task. TaskId: {TaskId}, Status: {Status}",
-                    existing.Id, existing.Status);
+                _logger.LogInformation("Duplicate merge ping; reusing task. TaskId: {TaskId}, Status: {Status}", existing.Id, existing.Status);
             }
 
             return existing.Id;
@@ -1197,6 +1207,20 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             result.AddRange(WikiImpactMapper.DeserializeChangedPaths(json));
         }
 
+        return result;
+    }
+
+    internal static IReadOnlyList<ChangedPath> MergeChangedPathSets(
+        IReadOnlyList<ChangedPath> existing, IReadOnlyList<ChangedPath> incoming)
+    {
+        static string Key(ChangedPath p) =>
+            $"{WikiCatalogLeaf.NormalizePath(p.Path)}|{p.Status}|{(p.OldPath is null ? null : WikiCatalogLeaf.NormalizePath(p.OldPath))}";
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<ChangedPath>();
+        foreach (var p in existing.Concat(incoming))
+        {
+            if (p is not null && seen.Add(Key(p))) result.Add(p);
+        }
         return result;
     }
 
