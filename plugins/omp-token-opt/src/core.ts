@@ -5,6 +5,8 @@ import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import {
 	balanceDirectionalIsolates,
+	balanceInfo,
+	copiedPrefixCoverage,
 	DEFAULT_CAP,
 	headTailWithin,
 	shrinkToolText,
@@ -332,9 +334,15 @@ function isEmptyToolResult(text: string): boolean {
 }
 
 /** Prefix of `text` within `limit` code units, cut at a grapheme-safe point: no lone surrogate, dangling ZWJ, half flag pair, or base whose combining/selector/modifier continuation was cut off. */
-function graphemeSafeSlice(text: string, limit: number): string {
-	if (text.length <= limit) return text;
-	if (limit <= 0) return "";
+function graphemeSafeSliceInfo(text: string, limit: number): {
+	text: string;
+	retainedInput: number;
+	retainedOutLength: number;
+	fragment: string;
+} {
+	if (text.length <= limit)
+		return { text, retainedInput: text.length, retainedOutLength: text.length, fragment: text };
+	if (limit <= 0) return { text: "", retainedInput: 0, retainedOutLength: 0, fragment: "" };
 	// Index-based (F-4): advance `end` and slice once at the end, instead of re-slicing the
 	// retained prefix per dropped code point (O(n^2) on a long combining-mark run at the cut).
 	let end = limit;
@@ -440,7 +448,27 @@ function graphemeSafeSlice(text: string, limit: number): string {
 		}
 		ESCAPE_INTRO_RE.lastIndex = 0;
 	}
-	return balanceDirectionalIsolates(text.slice(0, escEnd), limit);
+	const fragment = text.slice(0, escEnd);
+	const balanced = balanceInfo(fragment, limit);
+	return {
+		text: balanced.text,
+		retainedInput: balanced.retainedInput,
+		retainedOutLength: balanced.retainedOut.length,
+		fragment,
+	};
+}
+
+function graphemeSafeSlice(text: string, limit: number): string {
+	return graphemeSafeSliceInfo(text, limit).text;
+}
+
+/** Retained input coverage of a head after trimUnterminatedEscape (F-2): balanced lengths count appended PDIs and drop stray PDIs, so coverage comes from balanceInfo/copiedPrefixCoverage, never head.length. */
+function headRetainedInput(
+	info: ReturnType<typeof graphemeSafeSliceInfo>,
+	head: string,
+): number {
+	if (head.length >= info.retainedOutLength) return info.retainedInput;
+	return copiedPrefixCoverage(info.fragment, head.length);
 }
 
 /** Length of `texts.join("\n")` without building it (F-3). */
@@ -568,7 +596,9 @@ function emissionFromBounded(
 		const budget = Math.max(0, effective - markerLen);
 		const headLen = Math.floor(budget * 0.6);
 		const tailLen = budget - headLen;
-		const head = trimUnterminatedEscape(graphemeSafeSlice(bounded.prefix, headLen));
+		const headInfo = graphemeSafeSliceInfo(bounded.prefix, headLen);
+		const head = trimUnterminatedEscape(headInfo.text);
+		const headRetained = headRetainedInput(headInfo, head);
 		// F-1: the re-cut can land inside a sequence whose introducer is earlier in bounded.tail; advance past that sequence (bounded.tail is tailLen-bounded by construction) so its payload suffix is never emitted as plain text.
 		let tailOff = bounded.tail.length > tailLen ? bounded.tail.length - tailLen : 0;
 		if (tailOff > 0) {
@@ -600,8 +630,9 @@ function emissionFromBounded(
 			drop += cp > 0xffff ? 2 : 1;
 		}
 		rawTail = rawTail.slice(drop);
-		const tail = balanceDirectionalIsolates(rawTail, tailLen);
-		const omitted = Math.max(0, bounded.length - head.length - rawTail.length);
+		const tailInfo = balanceInfo(rawTail, tailLen);
+		const tail = tailInfo.text;
+		const omitted = Math.max(0, bounded.length - headRetained - tailInfo.retainedInput);
 		const out = `${head}\n… omitted ${omitted} chars …\n${tail}`;
 		if (out.length <= limit) return out;
 		effective -= out.length - limit;
@@ -910,7 +941,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 			ESCAPE_INTRO_RE.lastIndex = 0;
 		}
-		const head = trimUnterminatedEscape(graphemeSafeSlice(text, headBound));
+		const headInfo = graphemeSafeSliceInfo(text, headBound);
+		const head = trimUnterminatedEscape(headInfo.text);
+		const headRetained = headRetainedInput(headInfo, head);
 		let tailStart = text.length - tailLen;
 		if (tailStart < text.length) {
 			const first = text.charCodeAt(tailStart);
@@ -1042,7 +1075,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					text.slice(tailStart, tailStart + (lead - 1) * 2) +
 					text.slice(tailStart + lead * 2);
 		}
-		const omitted = text.length - head.length - tail.length;
+		const omitted = Math.max(0, text.length - headRetained - tail.length);
 		return `${head}\n… omitted ${omitted} chars …\n${tail}`;
 	}
 
@@ -1466,18 +1499,54 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				clearSkimArchive();
 			}
 			if (event.isError) {
+				// Flag-on errors go through the same normalize/cap closure as successes (F-1): never
+				// return emissionFromBounded/headTailWithin output raw, and never return undefined
+				// (the host would emit the raw original with its ESC/C1/CR payloads intact).
 				try {
 					const errTexts = event.texts;
-					if (errTexts.length > 0 && errTexts.every((t) => typeof t === "string")) {
-						const b = boundedJoined(errTexts as string[], capNow(), capNow());
-						if (b.length > capNow())
-							return {
-								text: b.truncated
-									? emissionFromBounded(b, capNow())
-									: headTailWithin(b.text, capNow()),
-							};
+					const valid = errTexts.length > 0 && errTexts.every((t) => typeof t === "string");
+					if (!valid) {
+						if (flags.normalizeOutput && errTexts.length > 0) {
+							try {
+								spendBudget(FAIL_CLOSED_TEXT);
+							} catch {
+								// fail open on bookkeeping
+							}
+							return { text: FAIL_CLOSED_TEXT };
+						}
+						return undefined;
 					}
-				} catch {
+					const cap = capNow();
+					const b = boundedJoined(errTexts as string[], cap, cap);
+					if (flags.normalizeOutput) {
+						const source = b.truncated ? emissionFromBounded(b, cap) : b.text;
+						const checked = normalizeCheckedBounded(source, cap);
+						const shrunkErr =
+							checked.text.length > cap ? shrinkToolText(checked.text, cap, true) : null;
+						const outErr = shrunkErr && shrunkErr.saved > 0 ? shrunkErr.text : checked.text;
+						const emitted = finalizeAlreadyNormalized(outErr, cap);
+						const errBaseline = Math.ceil(b.length / 4);
+						bookTelescoped(
+							errBaseline,
+							checked.sanitized && !checked.preCapped ? estimateTokens(checked.text) : errBaseline,
+							emitted,
+						);
+						return { text: emitted };
+					}
+					if (b.length > cap)
+						return {
+							text: b.truncated ? emissionFromBounded(b, cap) : headTailWithin(b.text, cap),
+						};
+				} catch (err) {
+					if (flags.normalizeOutput) {
+						reportFailure(FAIL_CLOSED_WARNING_CODE, "toolResult normalization", err);
+						try {
+							spendBudget(FAIL_CLOSED_TEXT);
+						} catch {
+							// fail open on bookkeeping
+						}
+						return { text: FAIL_CLOSED_TEXT };
+					}
 					return undefined;
 				}
 				return undefined;
@@ -1519,11 +1588,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const joined = bounded ? bounded.text : texts.join("\n");
 			const joinedLength = bounded ? bounded.length : joined.length;
 			const baselineTokens = Math.ceil(joinedLength / 4);
-			// Skim/archive subject is skim's own cap-independent bound (F-4), never the tier-collapsed
-			// joined prefix: declarations after headBound are seen and later archived lines returnable.
-			const skimSubject = bounded
-				? joinedSlice(texts as string[], 0, SKIM_SCAN_MAX)
-				: joined;
+			// Skim subject (skim's own cap-independent bound, F-4) is built lazily in the read branch only (F-5): non-read results never pay the SKIM_SCAN_MAX slice copy.
 			const toolName = event.toolName ?? "tool";
 			// F-2: mutating/non-read tools supersede any archived skim for their path; bash may rewrite mentioned paths.
 			if (toolName !== "read" && toolName !== "read_span" && typeof event.input?.path === "string")
@@ -1560,7 +1625,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const hash = createHash("sha256");
 				hash.update(sessionId).update("\0").update(toolName).update("\0");
 				if (bounded) {
-					for (const t of texts as string[]) hash.update(t).update("\0");
+					for (const t of texts as string[]) hash.update(String(t.length)).update("\0").update(t).update("\0");
 				} else {
 					hash.update(joined);
 				}
@@ -1595,7 +1660,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						text: normalized,
 						sanitized,
 						preCapped,
-					} = normalizeCheckedBounded(joined, rtkCap);
+					// Normalize the emissionFromBounded view like the main path (F-3), never the spliced prefix+tail `joined` whose length understates omission.
+					} = normalizeCheckedBounded(
+						bounded?.truncated ? emissionFromBounded(bounded, rtkCap) : joined,
+						rtkCap,
+					);
 					if (sanitized || preCapped || joinedLength > rtkCap) {
 						const baseline = baselineTokens;
 						const normalizedTokens = estimateTokens(normalized);
@@ -1628,11 +1697,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// per-code-point work, so it stays bounded, whereas normalizing first would
 				// preCapRaw-truncate the middle and lose kept lines there. Normalize only the
 				// skimmed result, then shrink to cap so estimates match the emitted text.
+				const skimSubject = bounded ? joinedSlice(texts as string[], 0, SKIM_SCAN_MAX) : joined;
 				const skimmedRaw = skimSource(skimSubject, event.input.path);
 				// F-2: a read that skim no longer shortens is a superseding version; evict the stale archive (rememberSkim below re-adds when skimmed).
 				forgetSkim(event.input.path);
 				if (skimmedRaw.length < skimSubject.length) {
-					rememberSkim(event.input.path, skimSubject);
+					// Reuse the skim marker hash (F-5) so archiving does not re-hash the same subject.
+					const skimHashMatch = skimmedRaw.match(/ hash (\d+:[0-9a-f]+)$/);
+					rememberSkim(event.input.path, skimSubject, undefined, skimHashMatch?.[1]);
 					const skimChecked = flags.normalizeOutput
 						? normalizeCheckedBounded(skimmedRaw, capNow())
 						: null;

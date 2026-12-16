@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	clearSkimArchive,
 	readSkimSpan,
@@ -44,6 +47,29 @@ describe("skimSource", () => {
 		expect(readSkimSpan("src/f0.ts", 1, 1)).toBeNull();
 		expect(readSkimSpan("src/f8.ts", 1, 1)).toBe("export const n8 = 1;");
 		expect(readSkimSpan("src/f8.ts", 1, 400)?.split("\n").length).toBeLessThanOrEqual(200);
+		clearSkimArchive();
+	});
+
+	test("a stat-less entry stales when the path appears on disk (F-4)", () => {
+		clearSkimArchive();
+		const dir = mkdtempSync(join(tmpdir(), "token-opt-skim-"));
+		try {
+			const p = join(dir, "later.ts");
+			rememberSkim(p, "export const a = 1;\nbody\n");
+			expect(readSkimSpan(p, 1, 1)).toBe("export const a = 1;");
+			writeFileSync(p, "export const changed = 2;\n");
+			expect(readSkimSpan(p, 1, 1)).toBeNull();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			clearSkimArchive();
+		}
+	});
+
+	test("rememberSkim reuses a precomputed hash (F-5)", () => {
+		clearSkimArchive();
+		rememberSkim("src/prehash.ts", "export const a = 1;\nbody\n", undefined, "35:abc123");
+		expect(readSkimSpan("src/prehash.ts", 1, 1, "35:abc123")).toBe("export const a = 1;");
+		expect(readSkimSpan("src/prehash.ts", 1, 1, "35:other")).toBeNull();
 		clearSkimArchive();
 	});
 

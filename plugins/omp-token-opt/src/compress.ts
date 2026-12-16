@@ -40,7 +40,7 @@ interface BalanceInfo {
  * code point in the chosen prefix. Empty is returned only when no non-empty prefix fits
  * (e.g. `maxLen < 2` starting with an opener), which the empty prefix always satisfies.
  */
-function balanceInfo(text: string, maxLen?: number): BalanceInfo {
+export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 	if (typeof text !== "string")
 		return { text: "", retainedOut: "", trimmed: false, retainedInput: 0 };
 	let out = "";
@@ -143,7 +143,7 @@ const ISOLATE_RE = /[\u2066-\u2069]/g;
  * prefix is exact whenever the true depth at `end` is at most the cap.
  */
 /** Input coverage of the first `outLen` copied code units of `text` under balanceInfo's mapping (stray PDIs dropped from out, covered at depth 0): exact replacement for out-length arithmetic, which overstates coverage when re-clean drops copied points past interleaved stray PDIs (F-5). */
-function copiedPrefixCoverage(text: string, outLen: number): number {
+export function copiedPrefixCoverage(text: string, outLen: number): number {
 	let copied = 0;
 	let depth = 0;
 	let i = 0;

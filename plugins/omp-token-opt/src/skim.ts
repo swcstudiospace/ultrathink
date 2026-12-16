@@ -20,6 +20,8 @@ interface SkimEntry {
 	stat: { mtimeMs: number; size: number } | null;
 }
 const skimArchive = new Map<string, SkimEntry>();
+/** Last skim result per path keyed by body hash (F-5): a re-read of the same oversize body reuses it after one hash pass instead of repaying the line scan. */
+const skimMemo = new Map<string, { hash: string; result: string }>();
 
 function skimHash(body: string): string {
 	let h = 5381;
@@ -44,6 +46,7 @@ export function skimHashOf(path: string): string | null {
 /** Drop in-memory skim bodies. Does not touch the ledger or disk. */
 export function clearSkimArchive(): void {
 	skimArchive.clear();
+	skimMemo.clear();
 }
 
 export function skimArchiveSize(): number {
@@ -51,7 +54,12 @@ export function skimArchiveSize(): number {
 }
 
 /** Keep the original body for a path that was actually shortened. Oldest path drops at 8. */
-export function rememberSkim(path: string, original: string, maxBody: number = SKIM_ARCHIVE_MAX_BODY): void {
+export function rememberSkim(
+	path: string,
+	original: string,
+	maxBody: number = SKIM_ARCHIVE_MAX_BODY,
+	precomputedHash?: string,
+): void {
 	if (typeof path !== "string" || path.length === 0 || typeof original !== "string") return;
 	// Retention collapses with the caller's cap-scaled bound (F-7), never above SKIM_ARCHIVE_MAX_BODY.
 	const bound =
@@ -60,7 +68,12 @@ export function rememberSkim(path: string, original: string, maxBody: number = S
 			: SKIM_ARCHIVE_MAX_BODY;
 	const body = original.length > bound ? original.slice(0, bound) : original;
 	if (skimArchive.has(path)) skimArchive.delete(path);
-	skimArchive.set(path, { body, hash: skimHash(original), stat: skimStat(path) });
+	// Reuse the caller's already-computed skim hash (F-5) instead of re-hashing the same subject.
+	const hash =
+		typeof precomputedHash === "string" && precomputedHash.length > 0
+			? precomputedHash
+			: skimHash(original);
+	skimArchive.set(path, { body, hash, stat: skimStat(path) });
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
 		const oldest = skimArchive.keys().next().value;
 		if (oldest === undefined) break;
@@ -96,6 +109,12 @@ export function readSkimSpan(
 			skimArchive.delete(path);
 			return null;
 		}
+	} else if (skimStat(path) !== null) {
+		// Stat-less at archive time (F-4): the path now resolves to a real file, so the archived
+		// body can no longer be proven current (no stat, and the stored hash is unchecked unless
+		// the caller pinned it). Stale the entry instead of serving it as current content.
+		skimArchive.delete(path);
+		return null;
 	}
 	const body = entry.body;
 	const from = start - 1;
@@ -139,6 +158,10 @@ export function skimSource(text: string, path: string, maxScan: number = SKIM_SC
 		const scanCap =
 			Number.isSafeInteger(maxScan) && maxScan > 0 ? Math.min(maxScan, SKIM_SCAN_MAX) : SKIM_SCAN_MAX;
 		if (body.length <= SKIM_MIN_CHARS || skipBody(body.slice(0, scanCap))) return body;
+		// One hash pass serves the memo check and the marker (F-5); a re-read of the same body reuses the memoized skim instead of rescanning.
+		const bodyHash = skimHash(body);
+		const memoHit = skimMemo.get(path);
+		if (memoHit && memoHit.hash === bodyHash) return memoHit.result;
 		const kept: string[] = [];
 		const scanLimit = Math.min(body.length, scanCap);
 		for (let pos = 0; pos <= scanLimit && kept.length < SKIM_MAX_LINES; ) {
@@ -155,8 +178,15 @@ export function skimSource(text: string, path: string, maxScan: number = SKIM_SC
 		const selected = kept.join("\n");
 		const omitted = body.length - selected.length;
 		if (!Number.isSafeInteger(omitted) || omitted < 0) return body;
-		const skimmed = `${selected}\ntoken-opt: skimmed ${omitted} chars hash ${skimHash(body)}`;
+		const skimmed = `${selected}\ntoken-opt: skimmed ${omitted} chars hash ${bodyHash}`;
 		if (skimmed.length >= body.length) return body;
+		if (skimMemo.has(path)) skimMemo.delete(path);
+		skimMemo.set(path, { hash: bodyHash, result: skimmed });
+		while (skimMemo.size > SKIM_ARCHIVE_CAP) {
+			const oldest = skimMemo.keys().next().value;
+			if (oldest === undefined) break;
+			skimMemo.delete(oldest);
+		}
 		return skimmed;
 	} catch {
 		return typeof text === "string" ? text : "";

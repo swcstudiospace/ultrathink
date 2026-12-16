@@ -570,6 +570,55 @@ describe("normalizeOutput through the core", () => {
 		expect(text.includes("\t")).toBe(false);
 	});
 
+	test("on: error results are normalized even when they fit the cap (F-1)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-err" });
+		const reply = await host.emit("toolResult", {
+			toolName: "bash",
+			isError: true,
+			texts: ["\x1b[31mboom\rnext"],
+		});
+		expect(reply).toBeDefined();
+		expect(reply?.text).toContain("boom");
+		expect(reply?.text.includes("\x1b")).toBe(false);
+		expect(reply?.text.includes("\r")).toBe(false);
+	});
+
+	test("on: rtk oversize omitted count reflects the true joined length (F-3)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-rtk3" });
+		const joined = `\x1b[31m${"x".repeat(100_000)}`;
+		const reply = await host.emit("toolResult", {
+			toolName: "bash",
+			input: { command: "rtk ls" },
+			texts: [joined],
+		});
+		const omitted = Number(reply?.text.match(/… omitted (\d+) chars …/)?.[1] ?? -1);
+		expect(omitted).toBeGreaterThanOrEqual(joined.length - 6000);
+	});
+
+	test("flag-off: omitted count equals input minus retained copied chars (F-2)", async () => {
+		const host = mount(false);
+		await host.emit("sessionStart", { sessionId: "norm-f2omit" });
+		const text = `${"a".repeat(3000)}${("\u2066" + "b".repeat(100)).repeat(770)}`;
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [text] });
+		const marker = reply?.text.match(/\n… omitted (\d+) chars …\n/);
+		expect(marker).not.toBeNull();
+		const omitted = Number(marker?.[1] ?? -1);
+		const appendedPdis = (reply?.text ?? "").split("\u2069").length - 1;
+		const retainedCopied = (reply?.text.length ?? 0) - (marker?.[0].length ?? 0) - appendedPdis;
+		expect(omitted).toBe(text.length - retainedCopied);
+	});
+
+	test("flag-off: dedupe segments are length-prefixed so embedded NUL cannot collide (F-6)", async () => {
+		const host = mount(false);
+		await host.emit("sessionStart", { sessionId: "norm-dedupe6" });
+		const pad = "x".repeat(300);
+		await host.emit("toolResult", { toolName: "bash", texts: [`a\u0000b${pad}`] });
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: ["a", `b${pad}`] });
+		expect(reply?.text ?? "").not.toContain("repeated");
+	});
+
 	test("on: dedupe pointer subject cut is grapheme-safe (F-6)", async () => {
 		const cases: { path: string; ok: (text: string) => boolean }[] = [
 			{ path: `${"a".repeat(79)}e\u0301${"b".repeat(20)}`, ok: (t) => t.endsWith("a".repeat(79)) },
