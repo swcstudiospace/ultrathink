@@ -201,6 +201,21 @@ describe("ensureOriginal", () => {
 		expect(scUnminted).not.toContain(` corr="`);
 	});
 
+	test("F-9: unterminated/non-initial root never returns a model corr verbatim", () => {
+		const minted = "corr_0abcdef12_3x7q";
+		for (const bad of [
+			`<BUILD_PROMPT corr="forged"`,
+			`<BUILD_PROMPT corr="forged" data-x="unterminated`,
+			`prose <BUILD_PROMPT corr="forged"><SCOPE>s</SCOPE></BUILD_PROMPT>`,
+		]) {
+			expect(ensureOriginal(bad, "orig")).not.toContain("forged");
+			expect(ensureOriginal(bad, "orig")).not.toContain(`corr="`);
+			const mintedOut = ensureOriginal(bad, "orig", minted);
+			expect(mintedOut).not.toContain("forged");
+			expect(mintedOut).toContain(`corr="${minted}"`);
+		}
+	});
+
 	test("replaces an existing model-written ORIGINAL instead of keeping it", () => {
 		const xml = "<BUILD_PROMPT><ORIGINAL>keep</ORIGINAL><SCOPE>a</SCOPE></BUILD_PROMPT>";
 		const out = ensureOriginal(xml, "other");

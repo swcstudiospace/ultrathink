@@ -229,9 +229,12 @@ function hasElementAfterClose(tail: string): boolean {
  * Uppercase raw qnames of the top-level elements after the first uplift
  * root's matching close (staged-tail seam, F-5): inert regions are skipped
  * whole and quoted attribute values never tokenise, a stray close at tail
- * depth counts as an element, and an unterminated inert region yields a ""
- * sentinel (fail closed: never an allowed sibling). Null when no closed
- * uplift root precedes the tail.
+ * depth counts as an element, and an unterminated inert region ends the
+ * scan: at tail top level the tags collected so far stand (droppable
+ * trailing prose, parity with hasElementAfterClose), while inside an open
+ * sibling the unclosed-stack check below still yields a "" sentinel (fail
+ * closed: never an allowed sibling). Null when no closed uplift root
+ * precedes the tail.
  */
 export function trailingStagedSiblingTags(raw: string): string[] | null {
 	const stripped = stripFences(stripInvalid(raw));
@@ -598,6 +601,7 @@ function hasRootSpawnChild(inner: string): boolean {
 			}
 			let quote = "";
 			let nested = -1;
+			let stopAtGt = false;
 			for (let j = i + 1; j < inner.length; j++) {
 				const ch = inner[j]!;
 				if (quote) {
@@ -606,9 +610,32 @@ function hasRootSpawnChild(inner: string): boolean {
 				else if (ch === "<") {
 					nested = j;
 					break;
-				} else if (ch === ">") break;
+				} else if (ch === ">") {
+					stopAtGt = true;
+					break;
+				}
 			}
-			if (nested === -1) return seenSpawn;
+			if (nested === -1 && stopAtGt) {
+				// F-8: a '>' ended the malformed tag before any nested '<';
+				// keep scanning so later sibling spawns still fail closed
+				// (malformed is already set) instead of abandoning the check.
+				i++;
+				continue;
+			}
+			if (nested === -1) {
+				if (quote === "") return seenSpawn;
+				// F-8: unterminated quote to inner EOF - later '<' tokens exist
+				// only inside the quote. Scan them once (linear) so a spawn
+				// opener there fails closed instead of being abandoned.
+				for (let at = inner.indexOf("<", i + 1); at !== -1; at = inner.indexOf("<", at + 1)) {
+					if (!/[A-Za-z_]/.test(inner[at + 1] ?? "")) continue;
+					let ne = at + 1;
+					while (ne < inner.length && QNAME_CHAR_RE.test(inner[ne]!)) ne++;
+					if (inner.slice(at + 1, ne).split(":").some((p) => ROOT_SPAWN_TAGS.has(p.toUpperCase())))
+						return true;
+				}
+				return seenSpawn;
+			}
 			i = nested;
 			continue;
 		}
@@ -1276,10 +1303,30 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 	// Legacy fallback for a non-strict (bare/unquoted-attribute or `<`-bearing)
 	// root open tag: quote-aware (lenient only on a nested `<`) placement.
 	const openMatch = /^<([A-Za-z_][\w:.-]*)\b/.exec(trimmed);
-	if (!openMatch) return trimmed;
+	if (!openMatch) {
+		// F-9: root not at string start - still strip a model corr from the
+		// first root tag (quote-aware) instead of returning it verbatim.
+		const rootAt = findRootOpen(trimmed);
+		if (!rootAt) return trimmed;
+		let rEnd = tagEndAt(trimmed, rootAt.index);
+		if (rEnd === -1) rEnd = tagEndAtLenient(trimmed, rootAt.index);
+		const rTag = trimmed.slice(rootAt.index + 1, rootAt.index + 1 + rootAt.name.length);
+		if (rEnd === -1)
+			return `${trimmed.slice(0, rootAt.index)}<${rTag}${stripCorrAttributes(trimmed.slice(rootAt.index + 1 + rootAt.name.length))}${mintCorr()}`;
+		const rInner = stripCorrAttributes(trimmed.slice(rootAt.index + 1 + rootAt.name.length, rEnd));
+		const rSlash = selfClosingSlashAt(trimmed, rootAt.index, rEnd) !== -1;
+		const synthetic = `<${rTag}${rInner}`;
+		const innerSlashAt = selfClosingSlashAt(synthetic, 0, synthetic.length) - (1 + rTag.length);
+		const rAttrs =
+			rSlash && innerSlashAt !== -1 ? rInner.slice(0, innerSlashAt) + rInner.slice(innerSlashAt + 1) : rInner;
+		return `${trimmed.slice(0, rootAt.index)}<${rTag}${rAttrs}${mintCorr()}${rSlash ? "/" : ""}>${trimmed.slice(rEnd + 1)}`;
+	}
 	let openEnd = tagEndAt(trimmed, 0);
 	if (openEnd === -1) openEnd = tagEndAtLenient(trimmed, 0);
-	if (openEnd === -1) return trimmed;
+	// F-9: unterminated root tag - strip model corr (quote-aware to EOF) and
+	// mint only a valid caller id, never return the forged corr verbatim.
+	if (openEnd === -1)
+		return `<${openMatch[1]!}${stripCorrAttributes(trimmed.slice(1 + openMatch[1]!.length))}${mintCorr()}`;
 	const tag = openMatch[1]!;
 	const inner = stripCorrAttributes(trimmed.slice(1 + tag.length, openEnd));
 	const corrAttr = mintCorr();
