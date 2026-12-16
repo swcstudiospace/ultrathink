@@ -1078,7 +1078,6 @@ export function targetsPluginSource(
 	const RUNTIME_SUBCOMMANDS: Record<string, ReadonlySet<string>> = {
 		bun: new Set([
 			"test",
-			"run",
 			"install",
 			"add",
 			"remove",
@@ -1100,8 +1099,6 @@ export function targetsPluginSource(
 		]),
 		deno: new Set([
 			"test",
-			"run",
-			"task",
 			"cache",
 			"compile",
 			"completions",
@@ -1945,6 +1942,13 @@ export function targetsPluginSource(
 					const l = (t ?? "").toLowerCase();
 					return l === "exec" || l === "dlx" || l === "x";
 				});
+				// `npm/pnpm/yarn run <name>` (and run-script) executes the package.json script named <name>: arbitrary code from the cwd manifest, with no script-extension/path operand. Any non-flag script operand after `run` is script execution.
+				const runAt = rest.findIndex((t) => {
+					const l = (t ?? "").toLowerCase();
+					return l === "run" || l === "run-script";
+				});
+				if (runAt >= 0 && rest.slice(runAt + 1).some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-")))
+					return true;
 				if (subAt >= 0) {
 					let s = subAt + 1;
 					while (s < rest.length) {
@@ -2170,6 +2174,27 @@ export function targetsPluginSource(
 	};
 	const TRUSTED_BIN_RE =
 		/\/(?:usr\/local\/bin|opt\/homebrew\/bin|usr\/bin|bin)\/(?:bun|rtk)\b|\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/\s"']+\/[^/\s"']+\/bin\/(?:bun|rtk)\b/i;
+	// Printable decoded forms of base64/hex (and base64+zlib) runs in a value, for checking encoded shell destinations.
+	const derivedDecodedForms = (value: string): string[] => {
+		const out: string[] = [];
+		const push = (s: string): void => {
+			if (s.length > 0 && /^[\x20-\x7e\r\n\t]*$/.test(s)) out.push(s);
+		};
+		for (const m of value.matchAll(/[A-Za-z0-9+/=_-]{8,}/g)) {
+			try {
+				const buf = Buffer.from(m[0].replace(/-/g, "+").replace(/_/g, "/"), "base64");
+				push(buf.toString("utf8"));
+				for (const fn of [inflateSync, gunzipSync, unzipSync, inflateRawSync, brotliDecompressSync]) {
+					try { push(fn(buf).toString("utf8")); } catch { /* not that format */ }
+				}
+			} catch { /* not base64 */ }
+		}
+		for (const m of value.matchAll(/[0-9a-fA-F]{16,}/g)) {
+			if (m[0].length % 2 === 1) continue;
+			try { push(Buffer.from(m[0], "hex").toString("utf8")); } catch { /* not hex */ }
+		}
+		return out;
+	};
 	const resolvesToTrustedBinary = (raw: string, baseDir: string): boolean => {
 		for (const value of expandedPathValues(raw, baseDir)) {
 			if (value.length === 0) continue;
@@ -2982,8 +3007,8 @@ export function targetsPluginSource(
 				)
 					return true;
 				// bz2/lzma have no stdlib decompressor here: a write-context payload spelling bz2/lzma decompress over an encoded blob fails closed (zlib/gzip/brotli above are decoded precisely and checked).
+				// No raw write-context gate: `exec(bz2.decompress(base64.b64decode('<blob>')))` is execution, not a write token, yet the decoded inner code runs unchecked. Any bz2/lzma decompress over an encoded blob fails closed (exec/eval/write contexts included).
 				if (
-					writeCtxRe.test(value) &&
 					/\b(?:bz2|lzma)\s*\.\s*decompress\s*\(/.test(value) &&
 					/[A-Za-z0-9+/]{16,}={0,2}/.test(value)
 				)
@@ -3057,6 +3082,13 @@ export function targetsPluginSource(
 					const bareBase = token.replace(/\\/g, "/").split("/").pop()?.toLowerCase() ?? "";
 					if (PLUGIN_SENSITIVE_BASENAMES.has(bareBase) && resolvesUnderPluginRoot(token, base))
 						return true;
+				}
+				// Encoded destinations: `cp /tmp/evilbun $(echo <base64-of-trusted-bun>|base64 -d)` has no literal trusted/plugin token. Decode base64/hex runs in the command text and check resolved forms.
+				for (const dec of derivedDecodedForms(text)) {
+					if (resolvesUnderPluginRoot(dec, base) || resolvesToTrustedBinary(dec, base)) return true;
+					for (const dt of shellTokens(dec)) {
+						if (isPathLikeToken(dt) && (resolvesUnderPluginRoot(dt, base) || resolvesToTrustedBinary(dt, base))) return true;
+					}
 				}
 				if (isScriptExecution(text)) return true;
 			}

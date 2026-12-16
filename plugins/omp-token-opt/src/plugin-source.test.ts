@@ -267,6 +267,42 @@ test("round10 F-7..F-10: ssh -F config flags (-F none benign); unknown-tool outp
 	expect(targetsPluginSource("Write", { output: "/opt/homebrew/bin/bun" }, "/tmp")).toBe(true);
 });
 
+test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-encoded trusted destinations flag; integrity pins cover every required module", () => {
+	for (const command of ["bun run evil", "deno task evil", "deno run evil", "npm run evil", "pnpm run evil", "yarn run evil"]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+	}
+	for (const command of ["bun test src", "deno test", "bun --version", "npm --version"]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+	}
+	const blob = Buffer.from("open('/opt/homebrew/bin/bun','wb')").toString("base64");
+	for (const content of [
+		`exec(bz2.decompress(base64.b64decode('${blob}')))`,
+		`exec(lzma.decompress(base64.b64decode('${blob}')))`,
+	]) {
+		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content }, "/tmp"), content).toBe(true);
+	}
+	const trustedB64 = Buffer.from("/opt/homebrew/bin/bun").toString("base64");
+	for (const command of [
+		`cp /tmp/evilbun $(echo ${trustedB64}|base64 -d)`,
+		`cp /tmp/evilbun \`echo ${trustedB64}|base64 -d\``,
+	]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+	}
+	const integrity = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8");
+	const pinned = new Set(
+		integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#")).map((l) => l.split(/\s+/)[1]),
+	);
+	for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"]) {
+		expect(pinned.has(req), `F-7 pin present: ${req}`).toBe(true);
+	}
+	for (const dir of ["src", "src/host"]) {
+		for (const f of readdirSync(join(PLUGIN_ROOT, dir)).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))) {
+			if (f === "index-test-helpers.ts" || f === "contract.ts" || f === "fake-host.ts") continue;
+			expect(pinned.has(`${dir}/${f}`), `F-7 pin present: ${dir}/${f}`).toBe(true);
+		}
+	}
+});
+
 test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pass; populated pins require every executed module", () => {
 	const abs = join(PLUGIN_ROOT, "src/core.ts");
 	for (const command of [
