@@ -93,7 +93,7 @@ export function isCheckAuthFailure(text: string): boolean {
 	// F-8: the anchored shape counts among the first few (3) non-empty
 	// lines, so a warning/context line before it still classifies as an
 	// auth failure; deeper bare/anchored text stays echoed content.
-	if (nonEmpty.slice(0, 3).some((l) => anchoredGh.test(l.trim()))) return true;
+	if (anchoredGh.test((nonEmpty[0] ?? "").trim())) return true;
 	// JSON shape: the first balanced object beginning at a line start
 	// within the first few non-empty lines; trailing gh lines ignored.
 	let trimmed = text.trim();
@@ -104,7 +104,7 @@ export function isCheckAuthFailure(text: string): boolean {
 			const raw = lines[li] as string;
 			if (raw.trim().length === 0) continue;
 			seen++;
-			if (seen > 1) break;
+			if (seen > 3) break;
 			if (raw.trimStart().startsWith("{")) {
 				trimmed = lines.slice(li).join("\n").trim();
 				break;
@@ -270,12 +270,46 @@ export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCh
 		// F-11: display is stderr-only; stdout may echo PR-controlled
 		// text and must never surface as the error string.
 		const displaySource = result.stderr;
-		const collapsed = displaySource.replace(/\s+/g, " ").trim();
-		const jsonMessage =
-			collapsed.startsWith("{") || collapsed.startsWith("[")
-				? (/"message"\s*:\s*"([^"]+)"/.exec(collapsed)?.[1] ?? null)
-				: null;
-		const error = (jsonMessage ?? collapsed).trim().slice(0, 200) || "gh api check-runs failed";
+		let jsonMessage: string | null = null;
+		{
+			const lines = displaySource.split("\n");
+			let seen = 0;
+			for (let li = 0; li < lines.length && seen <= 3; li++) {
+				const raw = lines[li] as string;
+				if (raw.trim().length === 0) continue;
+				seen++;
+				if (seen > 3 || !raw.trimStart().startsWith("{")) break;
+				const span = lines.slice(li).join("\n").trim();
+				let depth = 0;
+				let inStr = false;
+				let esc = false;
+				for (let i = 0; i < span.length; i++) {
+					const ch = span[i] as string;
+					if (inStr) {
+						if (esc) esc = false;
+						else if (ch === "\\") esc = true;
+						else if (ch === '"') inStr = false;
+						continue;
+					}
+					if (ch === '"') inStr = true;
+					else if (ch === "{") depth++;
+					else if (ch === "}" && --depth === 0) {
+						try {
+							const p = JSON.parse(span.slice(0, i + 1)) as { message?: unknown };
+							if (typeof p.message === "string") jsonMessage = p.message;
+						} catch {
+							// garbled: no display message
+						}
+						break;
+					}
+				}
+				break;
+			}
+		}
+		const firstLine = displaySource.split("\n").find((l) => l.trim().length > 0) ?? "";
+		const error =
+			(jsonMessage ?? firstLine).replace(/\s+/g, " ").trim().replace(/^::\S+\s*/, "").slice(0, 200) ||
+			"gh api check-runs failed";
 		return {
 			ok: false,
 			error,

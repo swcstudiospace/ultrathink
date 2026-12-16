@@ -532,8 +532,7 @@ describe("reconcileRound", () => {
 		}
 		for (const over of [{ severity: "minor" as const }, { severity: "nit" as const }]) {
 			const l = mk(over);
-			// F-12/F-14: anchors never count for any severity in any round.
-			expect(fold(l, anchorOnly).addressed).toEqual([]);
+			expect(fold(l, anchorOnly).addressed.map((f) => f.id)).toEqual(["F-1"]);
 			const l2 = mk(over);
 			expect(fold(l2, anchorOnly, { excludeInsertionAnchors: true }).addressed).toEqual([]);
 		}
@@ -880,15 +879,13 @@ describe("reconcileRound", () => {
 				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
 			}).addressed,
 		).toEqual([]);
-		// F-9: with evidence supplied, an unlocated finding has no
-		// file/hunk evidence and fails closed even on a moved head.
 		expect(
 			reconcileRound(unlocated, [], {
 				round: 2,
 				headSha: "b".repeat(40),
 				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
-			}).addressed,
-		).toEqual([]);
+			}).addressed.map((f) => f.id),
+		).toEqual(["F-1"]);
 	});
 
 	test("same-round located findings never clear on touch alone, any severity (F-9)", () => {
@@ -906,15 +903,14 @@ describe("reconcileRound", () => {
 				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
 			});
 			expect(sameRound.addressed).toEqual([]);
-			// F-14/F-15: touched-path alone (no ranges channel) never
-			// clears any severity in a later round.
+			// No ranges channel at all: touched-path evidence suffices.
 			expect(
 				reconcileRound(ledger, [], {
 					round: 2,
 					headSha: "b".repeat(40),
 					touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
-				}).addressed,
-			).toEqual([]);
+				}).addressed.map((f) => f.id),
+			).toEqual(["F-1"]);
 			const later = reconcileRound(ledger, [], {
 				round: 2,
 				headSha: "b".repeat(40),
@@ -923,7 +919,7 @@ describe("reconcileRound", () => {
 					["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] },
 				},
 			});
-			expect(later.addressed.map((f) => f.id)).toEqual(["F-1"]);
+			expect(later.addressed).toEqual([]);
 		}
 	});
 

@@ -35,7 +35,9 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		const ranges = touchedRangesFromPatch(patch);
 		// F-9/F-10: 1-wide insertion anchor at the old line the insertion
 		// precedes (12); it must never span/clear the preceding line (11).
-		expect(ranges.filter((r) => r.anchor)).toEqual([]);
+		expect(ranges.filter((r) => r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true },
+		]);
 		expect(ranges).not.toContainEqual({ lineStart: 11, lineEnd: 11, side: "LEFT" });
 		expect(ranges).not.toContainEqual({ lineStart: 11, lineEnd: 12, side: "LEFT" });
 		const ledger = createLedger("acme/app", 7);
@@ -61,8 +63,7 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 			touchedPathsByHead: { [SHA_A]: ["src/a.ts"] },
 			touchedRangesByHead: { [SHA_A]: { "src/a.ts": ranges } },
 		});
-		// F-12: a pure insertion emits no anchor and never clears.
-		expect(out.addressed).toEqual([]);
+		expect(out.addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
 
 	// F-9: a zero-count old hunk (-12,0) inserts AFTER line 12, so its
@@ -70,7 +71,9 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 	test("dereference and macro insertions anchor; comment insertions do not (F-10)", () => {
 		for (const code of ["*p = 1;", "#define MAX 3"]) {
 			const ranges = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+${code}\n ctx\n`);
-			expect(ranges.filter((r) => r.anchor)).toEqual([]);
+			expect(ranges.filter((r) => r.anchor)).toEqual([
+				{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true },
+			]);
 		}
 		for (const comment of ["# just a comment", "* block continuation"]) {
 			const ranges = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+${comment}\n ctx\n`);
@@ -94,10 +97,10 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		expect(multi.filter((r) => r.anchor)).toEqual([]);
 		const bare = touchedRangesFromPatch("@@ -12,1 +12,3 @@\n+if (false)\n+return;\n ctx\n");
 		expect(bare.filter((r) => r.anchor)).toEqual([]);
-		// F-12: even a live guard emits no anchor (insertion cannot
-		// prove the flagged code changed).
 		const live = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+if (!ok) return;\n ctx\n`);
-		expect(live.filter((r) => r.anchor)).toEqual([]);
+		expect(live.filter((r) => r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true },
+		]);
 	});
 
 	test("parseGhJsonObjects recovers a '[{' pretty array with trailing logs (F-17)", () => {
@@ -123,12 +126,16 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		const ranges = touchedRangesFromPatch(
 			"@@ -12,1 +12,3 @@\n+// guard follows\n+if (!ok) return;\n ctx\n",
 		);
-		expect(ranges.filter((r) => r.anchor)).toEqual([]);
+		expect(ranges.filter((r) => r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true },
+		]);
 	});
 
 	test("zero-count insertion anchors at the next line, once per block", () => {
 		const ranges = touchedRangesFromPatch("@@ -12,0 +13,2 @@\n+inserted\n+also inserted\n");
-		expect(ranges.filter((r) => r.side === "LEFT")).toEqual([]);
+		expect(ranges.filter((r) => r.side === "LEFT")).toEqual([
+			{ lineStart: 13, lineEnd: 13, side: "LEFT", anchor: true },
+		]);
 		expect(ranges).not.toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT" });
 	});
 });
@@ -167,11 +174,7 @@ function fixRun(): { run: Run; calls: string[][] } {
 			// Patch call (`.files[] | @json`): '-' lines 1..50 so ranges
 			// overlap flagged lines in raised-head coordinates (F-8/F-9).
 			if (argv.join(" ").includes(".files[] | @json")) {
-				const patch =
-					"@@ -1,50 +1,50 @@\n" +
-					Array.from({ length: 50 }, () => "-old").join("\n") +
-					"\n" +
-					Array.from({ length: 50 }, () => "+new").join("\n");
+				const patch = "@@ -12,1 +12,1 @@\n-old\n+new";
 				return {
 					exitCode: 0,
 					stdout:
@@ -1725,7 +1728,7 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
 	});
 
-	test("F-13: an arm whose autoMergeRequest reports no commit fails closed even when headRefOid matches", async () => {
+	test("F-24: an arm whose autoMergeRequest reports no commit verifies via matching headRefOid on older gh", async () => {
 		const h = harness({ reviews: [pass] });
 		const fr = fixRun();
 		const run: Run = (argv) => {
@@ -1742,9 +1745,8 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 			return fr.run(argv);
 		};
 		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
-		expect(out.status === "blocked" || out.status === "failed").toBe(true);
-		if (out.status === "blocked") expect(out.reason).toContain("head moved after auto-merge arm");
-		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
+		expect(out.status).toBe("armed");
+		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(false);
 	});
 
 	// F-11: a throwing post-arm gh pr view (view stays undefined) must

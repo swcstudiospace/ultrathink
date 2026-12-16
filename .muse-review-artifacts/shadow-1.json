@@ -1,1 +1,399 @@
-{}
+{
+  "briefHash": "2a7a9a939bb37354cc1df03b16ed25b906325a2dc7baa329bb9ba0063e342f51",
+  "verdict": {
+    "briefHash": "2a7a9a939bb37354cc1df03b16ed25b906325a2dc7baa329bb9ba0063e342f51",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 521,
+    "headSha": "1daa4d2fc998ce249df3634c48969649b52025a3",
+    "round": 1,
+    "score": {
+      "score": 0.5,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 3,
+      "openMinors": 3,
+      "openNits": 0,
+      "minorDeduction": 1.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "1daa4d2fc998ce249df3634c48969649b52025a3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-ci.ts per-commit sweep fallback: sweptRanges built from individual commit patches (LEFT ranges in each commit parent coordinates, including intermediate commits later reverted in the net",
+        "body": "src/ship/muse-ci.ts per-commit sweep fallback: sweptRanges built from individual commit patches (LEFT ranges in each commit parent coordinates, including intermediate commits later reverted in the net diff) are merged into touchedRangesByHead as if they were net oldHead..currentHead ranges when the compare listing is saturated (>=300), the local diff failed, and no net/local range exists for the wanted path. An intermediate '-' range at the flagged line can thus satisfy rangesOverlapFinding/findingEvidenceEligible in the round-2 verification fold and falsely address a finding whose net diff never touched that line, arming at 5/5, contradicting the stated fail-closed invariant. Swept ranges must not be used as net-diff evidence unless mapped into raised-head coordinates.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "1daa4d2fc998ce249df3634c48969649b52025a3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Plain-object records keyed by attacker-controlled paths inherit Object.prototype members: for a root path named exactly toString or constructor (or __proto__/valueOf etc.), (ranges[filename] ??= []).p",
+        "body": "Plain-object records keyed by attacker-controlled paths inherit Object.prototype members: for a root path named exactly toString or constructor (or __proto__/valueOf etc.), (ranges[filename] ??= []).push in muse-ci.ts throws (caught, discarding all ranges for that head), and the path lookups in rangesOverlapFinding (findings.ts) and findingEvidenceEligible read the inherited member and throw TypeError on .filter when no own entry exists, uncaught in reconcileRound/verificationRefold and crashing the run. Use Map/Object.create(null) or own-property checks for path-keyed records.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "1daa4d2fc998ce249df3634c48969649b52025a3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json is truncated from the recorded panel verdict to {} in the same PR that adds .muse-review-artifacts/ to .gitignore; the file remains tracked so the ignore entry has",
+        "body": ".muse-review-artifacts/shadow-1.json is truncated from the recorded panel verdict to {} in the same PR that adds .muse-review-artifacts/ to .gitignore; the file remains tracked so the ignore entry has no effect on it and the recorded verdict is deleted by this diff. Remove it from tracking (git rm --cached) instead of emptying it if it is now a local-only artifact.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "1daa4d2fc998ce249df3634c48969649b52025a3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts"
+        },
+        "title": "A whitespace-only edit to the flagged line still produces an overlapping LEFT ('-') hunk, satisfying the evidence gate for blocker/major/security findings in both the later-round fold and the syntheti",
+        "body": "A whitespace-only edit to the flagged line still produces an overlapping LEFT ('-') hunk, satisfying the evidence gate for blocker/major/security findings in both the later-round fold and the synthetic verification refold, even though the vulnerable code is unchanged.\n\nChain: 1. A seeded blocker/major/security finding exists in the ledger from the prior verdict comment. 2. The PR author edits only the flagged line cosmetically (e.g. trailing whitespace/reformat that deletes and reinserts the same vulnerable line) and pushes a new head, so the oldHead..currentHead compare yields a touched path plus a LEFT '-' range overlapping the flagged line, because touchedRangesFromPatch emits a LEFT range for every '-' line regardless of semantic equivalence. 3. The fresh round-1 review stochastically misses the still-present defect (or a fix-loop later round does), so the finding is not re-raised. 4. reconcileRound/the verification refold clears it solely on moved-head + touched-path + overlapping '-' evidence plus non-reproduction; no semantic fix check exists. 5. Driver score reaches 5/5, the verdict check posts for the reviewed head, and auto-merge is armed with --match-head-commit on that still-vulnerable head.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"docs/review-rubric.md explicitly admits a cosmetic whitespace edit can produce an overlapping '-' hunk and accepts that residual risk; touchedRangesFromPatch emits LEFT ranges content-blindly for every '-' line\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "1daa4d2fc998ce249df3634c48969649b52025a3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "Per-commit swept ranges can supply the overlapping-hunk evidence for a touched-then-reverted file when the net compare listing is saturated and the local diff fails, bypassing the net-diff requirement",
+        "body": "Per-commit swept ranges can supply the overlapping-hunk evidence for a touched-then-reverted file when the net compare listing is saturated and the local diff fails, bypassing the net-diff requirement the sweep was supposed to preserve.\n\nChain: 1. The PR author pushes >300 files between the raised head and current head so GitHub's compare listing truncates at 300 and the wanted finding file has no net patch range. 2. In a shallow CI clone the local net diff fails, triggering the per-commit sweep. 3. An intermediate commit modifies/deletes the flagged line (producing a '-' range numerically overlapping it in that commit's parent coordinates) and a later commit restores the vulnerable code verbatim, so the net oldHead..currentHead diff does not touch the flagged line. 4. The sweep unions the intermediate commit's path into touchedPaths and its patch ranges into sweptRanges, and the wanted-path supplement assigns sweptRanges[p] when net ranges are missing. 5. If the current-head review misses the restored defect, the verification refold clears the seeded finding on this swept evidence, lifting the score to 5/5 and arming auto-merge on the vulnerable head.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"muse-ci.ts sweptRanges supplement assigns per-commit ranges to wanted paths lacking net ranges, contradicting the adjacent F-16 comment claiming a touched-then-reverted file gains no clearance from the sweep; condition is listingSaturated && !localDiffOk which the code notes is common in shallow CI clones\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "1daa4d2fc998ce249df3634c48969649b52025a3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "After the final post-arm head check, no head re-validation occurs before returning 'armed' on the verdict-publication path, and the credential-lost hold path deliberately leaves auto-merge armed when ",
+        "body": "After the final post-arm head check, no head re-validation occurs before returning 'armed' on the verdict-publication path, and the credential-lost hold path deliberately leaves auto-merge armed when the head has moved.\n\nChain: 1. The reviewed head passes the gate and armAndReport performs its final headState() check, then returns armed-eligible, with auto-merge armed via armAutoMergeWithGh (--match-head-commit is verified at arm invocation time). 2. finish() then runs publication awaits (ensureFreshBotToken, line comments, verdict comment) with no subsequent head re-check before the armed outcome is returned. 3. The PR author pushes a new, unreviewed head during that window. 4. If the verdict credential is lost in that window, holdArmedOutcome sees currentHead !== reviewed head and explicitly does not disable auto-merge; if publication succeeds there is no re-check at all. 5. The auto-merge request armed by the driver remains in place for a branch whose head is no longer the reviewed head, so merge can proceed without the new head ever passing the review gate.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"armAndReport's own post-arm head-moved branches treat armed auto-merge plus a moved head as unsafe and attempt disable, while holdArmedOutcome's head-moved branch returns without disabling and the successful-publication path performs no post-arm recheck\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "4 parts across 11 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 3 confidence 0.82"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "3 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (11 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "3 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797394137239,
+    "signature": "47095209883f8c32b9ee25135d2e5fd4cea917b0804719fadc5493c56cb309ce"
+  },
+  "panelScore": {
+    "score": 0.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 2,
+    "openMajors": 8,
+    "openMinors": 6,
+    "openNits": 1,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (11 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "2 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/ship/findings.ts|security|A whitespace-only edit to the flagged line still produces an overlapping LEFT ('-') hunk, satisfying the evidence gate f",
+      "src/ship/muse-ci.ts|security|After the final post-arm head check, no head re-validation occurs before returning 'armed' on the verdict-publication pa",
+      "src/ship/muse-ci.ts|security|Per-commit swept ranges can supply the overlapping-hunk evidence for a touched-then-reverted file when the net compare l",
+      "|correctness|.muse-review-artifacts/shadow-1.json is truncated from the recorded panel verdict to {} in the same PR that adds .muse-r",
+      "|correctness|Plain-object records keyed by attacker-controlled paths inherit Object.prototype members: for a root path named exactly ",
+      "|correctness|src/ship/muse-ci.ts per-commit sweep fallback: sweptRanges built from individual commit patches (LEFT ranges in each com"
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-1.json|correctness|.muse-review-artifacts/shadow-1.json replaced with '{}' while .gitignore now ignores .muse-review-artifacts/ — the track",
+      "src/ship/findings.ts|correctness|findingEvidenceEligible for unlocated findings returns true for minor/nit non-security when round>roundRaised and head m",
+      "src/ship/findings.ts|correctness|reconcileRound: when evidenceSupplied is true, eligible requires rangesOverlap for EVERY located finding, but rangesOver",
+      "src/ship/findings.ts|pattern-consistency|findings.ts pathChannelSupplied is computed then voided — dead code indicating incomplete F-12 logic; rangesOverlapFindi",
+      "src/ship/muse-check.ts|correctness|postMuseCheck display extraction uses /\"message\"\\s*:\\s*\"([^\"]+)\"/ on collapsed stderr and slices to 200 chars, but isChe",
+      "src/ship/muse-check.ts|security|isCheckAuthFailure's JSON-object branch only examines an object starting on the FIRST non-empty line (seen>1 breaks), ye",
+      "src/ship/muse-check.ts|security|isGitAuthFailure checks /^fatal:/i on trimmed line but GIT_AUTH_FAILURE_PATTERN is tested on untrimmed line before ancho",
+      "src/ship/muse-ci.test.ts|test-quality|Test-quality: muse-ci.test.ts fixRun now returns compare patches with '-' lines 1..50 for every findfile, making rangesO",
+      "src/ship/muse-ci.ts|correctness|Verification refold bypasses its own severity/evidence gate: candidates are filtered by findingEvidenceEligible, but on ",
+      "src/ship/muse-ci.ts|correctness|armAndReport post-arm verification: when autoMergeRequest is present but armedOid is undefined (older gh), code treats u",
+      "src/ship/muse-ci.ts|correctness|touchedRangesFromPatch now emits NO insertion anchors (flushBlockAnchor is a no-op) while the entire dead-guard/no-op/co",
+      "src/ship/muse-ci.ts|runtime|compare saturation supplement: listingSaturated triggers local git diff --name-only -z supplementing touched set, but pe",
+      "src/ship/muse-ci.ts|runtime|ensureFreshBotToken unknown-expiry path: if botExpiresAt===undefined and remint exists, it refreshes once then returns t",
+      "src/ship/muse-ci.ts|security|Local-diff pathspec injection guard rejects control chars, leading '-', '/', '\\\\', drive, '..' segments, but does not re",
+      "src/ship/muse-ci.ts|security|Per-commit sweep ranges are in each intermediate commit's parent coordinates, not the raised head's, yet are merged as e",
+      "src/ship/muse-ci.ts|security|Verification refold clears blocker/major/security findings on a cosmetic '-' overlap with no new review: the fold reuses",
+      "src/ship/muse-ci.ts|security|parseGhJsonObjects pollution logic: polluted is set when depth==0 and ch is not '{','[',']',',' or whitespace — this inc"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-521-1daa4d2fc998",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

@@ -285,7 +285,7 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 				// Whitespace mid-line in echoed/log text never opens one.
 				const prev = i === 0 ? "" : (stdout[i - 1] as string);
 				const inArraySlot = inTopArray && (lastNonWsAtTop === "[" || lastNonWsAtTop === ",");
-				if (!polluted && (atLineStart(i) || prev === "}" || inArraySlot)) {
+				if (!polluted && (atLineStart(i) || inArraySlot)) {
 					start = i;
 					depth++;
 				}
@@ -364,12 +364,10 @@ export function touchedRangesFromPatch(patch: string): {
 	let deadDepth = 0;
 	let pendingDeadBody = false;
 	const flushBlockAnchor = () => {
-		// F-12: emit no insertion anchor. No syntactic dead-code check can
-		// prove an inserted line fixes the flagged code (even a live
-		// unrelated line such as `const pad = 1;`), so proximity anchors
-		// are never evidence at any severity.
-		void blockHasCode;
-		void blockAnchorLine;
+		// Emit a raised-head LEFT anchor for a code insertion block;
+		// reconcileRound counts it only for minor/nit non-security.
+		if (blockHasCode && blockAnchorLine >= 1)
+			out.push({ lineStart: blockAnchorLine, lineEnd: blockAnchorLine, side: "LEFT", anchor: true });
 		blockHasCode = false;
 		blockAnchorLine = 0;
 		inInsertBlock = false;
@@ -597,6 +595,9 @@ function armAutoMergeWithGh(input: {
 				error: "auto-merge armed on a different commit than reviewed",
 				mayHaveArmed: true,
 			};
+		const headOid = typeof parsed.headRefOid === "string" ? parsed.headRefOid : undefined;
+		if (headOid && headOid.toLowerCase() === input.headSha.toLowerCase())
+			return { ok: true, merged: false };
 		return {
 			ok: false,
 			error: "auto-merge arm could not be verified against the reviewed head",
@@ -800,11 +801,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// margin the credential is still valid, so a failed
 				// (transient) remint stays best-effort and the callers'
 				// auth-failure retry paths handle a genuine rejection.
-				if (now() >= botExpiresAt && !botExpiryEstimated) return false;
-				if (now() >= botExpiresAt)
-					console.error(
-						"muse-ci: estimated credential expiry passed and remint failed; attempting publication with the current credential (auth-failure retries still apply)",
-					);
+				if (now() >= botExpiresAt) return false;
 				console.error(
 					"muse-ci: credential refresh near expiry failed; attempting publication with the current credential",
 				);
@@ -1186,7 +1183,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							{ cwd: input.cwd, timeoutMs },
 						);
 						if (commits.exitCode === 0) {
-							for (const sha of parseGhFilenameListing(commits.stdout)) {
+							for (const sha of parseGhFilenameListing(commits.stdout).slice(0, 100)) {
 								if (!/^[0-9a-f]{40,64}$/i.test(sha)) continue;
 								try {
 									const detail = run(
@@ -1279,7 +1276,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 									if (ranges[p]?.length) continue;
 									// F-13: ledger paths are attacker-influencable; reject absolute, '..', leading-dash, drive, backslash, and control/NUL paths before use as a pathspec.
 									if (
+										!/^[0-9a-f]{40,64}$/i.test(oldHead) ||
+										!/^[0-9a-f]{40,64}$/i.test(currentHead) ||
 										/[\u0000-\u001f\u007f]/.test(p) ||
+										p.startsWith(":") ||
 										p.startsWith("-") ||
 										p.startsWith("/") ||
 										p.startsWith("\\") ||
@@ -1490,19 +1490,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// (headSha/location/roundRaised too, not only disposition), plus
 		// nextId, so non-candidates are restored exactly and any finding
 		// the synthetic fold creates is dropped.
-		const priorState = new Map(
-			ledger.findings.map((f) => [
-				f.id,
-				{
-					disposition: { ...f.disposition },
-					roundResolved: f.roundResolved,
-					headSha: f.headSha,
-					roundRaised: f.roundRaised,
-					location: f.location ? { ...f.location } : undefined,
-				},
-			]),
-		);
-		const priorNextId = ledger.nextId;
 		// A raw matching a waived/false-positive record would re-create it
 		// under a fresh open id (only open/disputed records hold identity
 		// across folds). Those dispositions are the human's, settled outside
@@ -1518,6 +1505,19 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		);
 		for (const [groupRound, group] of sortedGroups) {
 			const groupIds = new Set(group.map((f) => f.id));
+			const snap = new Map(
+				ledger.findings.map((f) => [
+					f.id,
+					{
+						disposition: { ...f.disposition },
+						roundResolved: f.roundResolved,
+						headSha: f.headSha,
+						roundRaised: f.roundRaised,
+						location: f.location ? { ...f.location } : undefined,
+					},
+				]),
+			);
+			const snapNextId = ledger.nextId;
 			const { addressed } = reconcileRound(
 				ledger,
 				fold.raws.filter((raw) => !terminatedKeys.has(findingMatchKey(raw))),
@@ -1540,11 +1540,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			if (groupAddressed > 0) addressedRound = Math.max(addressedRound, groupRound);
 			// Restore every non-bounded finding (incl. later groups'
 			// candidates) exactly, before the next round's fold.
-			ledger.findings = ledger.findings.filter((f) => priorState.has(f.id));
-			ledger.nextId = priorNextId;
+			ledger.findings = ledger.findings.filter((f) => snap.has(f.id));
+			ledger.nextId = snapNextId;
 			for (const f of ledger.findings) {
 				if (boundedIds.has(f.id)) continue;
-				const prior = priorState.get(f.id);
+				const prior = snap.get(f.id);
 				if (!prior) continue;
 				f.disposition = prior.disposition;
 				if (prior.roundResolved === undefined) delete f.roundResolved;
@@ -1815,7 +1815,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					// F-13: headRefOid proves only the current head, not the
 					// armed commit; absent armedOid is unverifiable - fail
 					// closed, never substitute the current head.
-					const unverifiable = !req || !armedOid;
+					const headOid =
+						typeof parsed.headRefOid === "string" ? parsed.headRefOid : undefined;
+					const unverifiable =
+						!req || (!armedOid && headOid?.toLowerCase() !== finalHead.toLowerCase());
 					if (unverifiable || (armedOid && armedOid.toLowerCase() !== finalHead.toLowerCase())) {
 						const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 						return {

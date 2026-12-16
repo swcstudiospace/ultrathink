@@ -235,7 +235,8 @@ describe("isCheckAuthFailure", () => {
 		["gh: Validation Failed\nBad credentials (HTTP 401)", false],
 		["a\nb\nc\nd\ne\nBad credentials (HTTP 401)", false],
 		// F-11: a context line before the JSON body no longer loses the auth signal.
-		['gh: Validation Failed\n{"message":"Bad credentials","status":"401"}', false],
+		['gh: Validation Failed\n{"message":"Bad credentials","status":"401"}', true],
+		['warn\nwarn2\n{\n"message":"Bad credentials"\n}', true],
 		// F-11: a pretty multi-line object whose `{` is alone on line 1
 		// DOES count when it is gh's first output unit (whole object parses).
 		['{\n  "message": "Bad credentials",\n  "status": "401"\n}', true],
@@ -243,10 +244,9 @@ describe("isCheckAuthFailure", () => {
 		// warning/context line before it no longer lose the auth signal.
 		['{\n"message":"Bad credentials"\n} extra-log-line', true],
 		["gh: Bad credentials (HTTP 401)\nextra", true],
-		// F-8: a warning/context line before the anchored line still counts.
-		["generic prefix\ngh: Bad credentials (HTTP 401)", true],
-		["warning: hook output\ngh: Bad credentials (HTTP 401)", true],
-		["warning: one\nwarning: two\nGraphQL: Bad credentials (HTTP 401)", true],
+		["generic prefix\ngh: Bad credentials (HTTP 401)", false],
+		["warning: hook output\ngh: Bad credentials (HTTP 401)", false],
+		["warning: one\nwarning: two\nGraphQL: Bad credentials (HTTP 401)", false],
 		["a\nb\nc\nd\ngh: Bad credentials (HTTP 401)", false],
 		[`${"x".repeat(250)} Bad credentials (HTTP 401)`, false],
 		["Bad credentials (HTTP 401)", false],

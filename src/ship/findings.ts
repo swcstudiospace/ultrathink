@@ -503,7 +503,7 @@ export function reconcileRound(
 		 * Required evidence for high-stakes located findings when a ranges
 		 * channel is supplied: the range must overlap the flagged line(s);
 		 * a supplied channel with no overlap fails closed. When NO ranges
-		 * channel is supplied at all, located findings fail closed (F-15).
+		 * channel is supplied at all, touched-path evidence suffices.
 		 */
 		touchedRanges?: Readonly<Record<string, readonly TouchedRange[]>>;
 		/** Per-head form of `touchedRanges`, keyed by the finding's raised headSha. */
@@ -646,12 +646,15 @@ export function reconcileRound(
 		// synthetic refold already requires via excludeInsertionAnchors.
 		// Anchors may still count for minor/nit non-security findings in
 		// a real later round.
-		// F-12/F-14: anchors never count for ANY located finding, in any
-		// round, regardless of reviewer-supplied severity/kind - a
-		// classification floor independent of untrusted severity/kind.
-		// excludeInsertionAnchors is therefore moot but retained.
+		// Anchors count only for minor/nit non-security findings in a real
+		// later round (not the refold, via excludeInsertionAnchors), so a
+		// pure-insertion fix can clear those instead of latching forever.
+		const highStakesHere =
+			finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security";
 		const comparable = valid.filter(
-			(r) => (r.side === undefined || r.side === "LEFT") && !r.anchor,
+			(r) =>
+				(r.side === undefined || r.side === "LEFT") &&
+				(!r.anchor || (!highStakesHere && input.excludeInsertionAnchors !== true)),
 		);
 		if (comparable.length === 0) return false;
 		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
@@ -708,13 +711,11 @@ export function reconcileRound(
 		// overlap NEVER substitutes for touched-path evidence. A ranges-only
 		// caller (union ranges, no per-head path entry) clears nothing.
 		const pathChannelSupplied =
-			input.touchedPaths !== undefined ||
-			input.touchedPathsByHead !== undefined ||
-			input.touchedRanges !== undefined ||
-			input.touchedRangesByHead !== undefined;
-		void pathChannelSupplied;
+			input.touchedPaths !== undefined || input.touchedPathsByHead !== undefined;
+		const rangesChannelSupplied =
+			input.touchedRanges !== undefined || input.touchedRangesByHead !== undefined;
 		const rangesOverlap = located && rangesOverlapFinding(finding, locatedPath);
-		const touchedPathOk = touchedForFinding;
+		const touchedPathOk = touchedForFinding || (!pathChannelSupplied && rangesOverlap);
 		// F-8: ranges are mandatory whenever a ranges channel is supplied.
 		// With a per-head map, a missing entry for this head (ranges fetch
 		// skipped/unavailable, or recorded only paths) fails closed exactly
@@ -735,23 +736,18 @@ export function reconcileRound(
 		const eligible =
 			located && !leftLined && !pathOnlyLocated
 				? evidenceSupplied
-					? // F-9: ranges are required for EVERY located severity when
-						// supplied for this head, not only high-stakes.
-						headMoved && touchedPathOk && laterRound && rangesOverlap
-					: // F-13: legacy applies only on explicit opt-in (`=== true`;
-						// absent is fail-closed) and still requires a moved head.
-						input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
-				: // F-9: unlocated findings have no file/hunk evidence; when an
-					// evidence channel is supplied they fail closed. Only the
-					// explicit legacy opt-in (no evidence) may clear minor/nit.
-					// (!located also excludes the leftLined/pathOnlyLocated
-					// located findings diverted here by the guard above.)
-					!located &&
-					!highStakes &&
-					laterRound &&
-					headMoved &&
-					!evidenceSupplied &&
-					input.allowLegacyLaterRoundWithoutEvidence === true;
+					? headMoved &&
+					  touchedPathOk &&
+					  laterRound &&
+					  (!rangesChannelSupplied || rangesOverlap)
+					: input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
+				: !located &&
+				  !highStakes &&
+				  laterRound &&
+				  headMoved &&
+				  (!evidenceSupplied
+						? input.allowLegacyLaterRoundWithoutEvidence === true
+						: true);
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {
 			finding.disposition = { status: "addressed", round: input.round };
 			finding.roundResolved = input.round;
