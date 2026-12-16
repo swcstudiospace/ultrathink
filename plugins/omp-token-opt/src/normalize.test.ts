@@ -63,6 +63,38 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("e\u0301\tb")).toBe("e\u0301       b");
 		expect(normalizeOutput("👨\u200d👩\tb")).toBe("👨\u200d👩      b");
 	});
+	test("tab stops count clusters the old tables missed: Indic/Khmer marks, lone flag, symbols, keycaps (F-1)", () => {
+		expect(normalizeOutput("a\u2060\tb")).toBe("a       b");
+		expect(normalizeOutput("\u0915\u094d\tb")).toBe("\u0915\u094d       b");
+		expect(normalizeOutput("\u0915\u093e\tb")).toBe("\u0915\u093e       b");
+		expect(normalizeOutput("\u1780\u17d2\tb")).toBe("\u1780\u17d2       b");
+		expect(normalizeOutput("\u{1f1e6}\tb")).toBe("\u{1f1e6}      b");
+		expect(normalizeOutput("\u{1f1e6}\u{1f1e7}\tb")).toBe("\u{1f1e6}\u{1f1e7}      b");
+		expect(normalizeOutput("\u2600\tb")).toBe("\u2600      b");
+		expect(normalizeOutput("\u2605\ufe0f\tb")).toBe("\u2605\ufe0f      b");
+		expect(normalizeOutput("1\ufe0f\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
+	});
+	test("format code points and stray variation selectors are stripped; ZWJ/VS16 survive only in emoji (F-2)", () => {
+		for (const code of [0x200b, 0x200c, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0xfeff, 0x180e, 0xfff9, 0xfffa, 0xfffb, 0x00ad]) {
+			expect(normalizeOutput(`a${String.fromCharCode(code)}b`)).toBe("ab");
+		}
+		expect(normalizeOutput("a\u{e0001}b\u{e0067}c")).toBe("abc");
+		expect(normalizeOutput("a\ufe00b")).toBe("ab");
+		expect(normalizeOutput("a\u{e0100}b")).toBe("ab");
+		expect(normalizeOutput("a\u200db")).toBe("ab");
+		expect(normalizeOutput("\u{1f600}\u200da")).toBe("\u{1f600}a");
+		expect(normalizeOutput("a\u200d\u{1f600}")).toBe("a\u{1f600}");
+		expect(normalizeOutput("👨\u200d👩")).toBe("👨\u200d👩");
+		expect(normalizeOutput("\u2764\ufe0f")).toBe("\u2764\ufe0f");
+		expect(normalizeOutput("a\ufe0fb")).toBe("ab");
+		expect(normalizeCheckedOutput("a\u2060b").sanitized).toBe(true);
+	});
+	test("NEL, VT and FF fold to LF instead of merging lines (F-2)", () => {
+		expect(normalizeOutput("a\u0085b")).toBe("a\nb");
+		expect(normalizeOutput("a\u000bb")).toBe("a\nb");
+		expect(normalizeOutput("a\u000cb")).toBe("a\nb");
+		expect(normalizeCheckedOutput("a\u0085b")).toEqual({ text: "a\nb", sanitized: true });
+	});
 	test("only escape/C1/CR stripping counts as sanitized; CRLF and TAB folding do not (F-1)", () => {
 		expect(normalizeCheckedOutput("a\r\nb\tc")).toEqual({ text: "a\nb       c", sanitized: false });
 		expect(normalizeCheckedOutput("a\rb")).toEqual({ text: "a\nb", sanitized: true });
@@ -90,7 +122,7 @@ describe("normalizeOutput", () => {
 	test("C1 introducers and controls are stripped", () => {
 		expect(normalizeOutput("a\u009b31mb\u009b0mc")).toBe("abc");
 		expect(normalizeOutput("\u009d8;;https://e.test\u009clink")).toBe("link");
-		expect(normalizeOutput("a\u0085b\u009cc")).toBe("abc");
+		expect(normalizeOutput("a\u0085b\u009cc")).toBe("a\nbc");
 	});
 	test("aborted sequences cannot recombine with a following ESC/C1 escape", () => {
 		const cases: [string, string][] = [
@@ -139,7 +171,8 @@ describe("normalizeOutput", () => {
 		const intros = new Set([0x90, 0x98, 0x9b, 0x9d, 0x9e, 0x9f]);
 		for (let code = 0x80; code <= 0x9f; code += 1) {
 			if (intros.has(code)) continue;
-			expect(normalizeOutput(`a${String.fromCharCode(code)}b`)).toBe("ab");
+			// NEL (U+0085) folds to LF like CR; every other stray C1 control is dropped.
+			expect(normalizeOutput(`a${String.fromCharCode(code)}b`)).toBe(code === 0x85 ? "a\nb" : "ab");
 		}
 	});
 });

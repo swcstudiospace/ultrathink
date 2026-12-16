@@ -1,9 +1,11 @@
 /**
  * normalizeOutput (default off, TOKEN_OPT_FF_NORMALIZE_OUTPUT): strips terminal control sequences from a tool result before the length cap.
- * Colour, cursor and hyperlink sequences carry nothing the model reads but cost tokens. CRLF, a bare CR and the
- * Unicode line/paragraph separators (U+2028/U+2029) all become LF: a bare CR is a line separator (classic-Mac/CSV),
- * and folding it to LF keeps every frame on its own line instead of letting CR (like BS, already dropped as a C0
- * control) overwrite earlier output in a terminal or log renderer.
+ * Colour, cursor and hyperlink sequences carry nothing the model reads but cost tokens. CRLF, a bare CR, the
+ * Unicode line/paragraph separators (U+2028/U+2029), NEL (U+0085), VT and FF all become LF, so no line break can
+ * merge or overwrite lines in a terminal or log renderer. Format code points (the Cf class beyond the bidi
+ * controls above, e.g. U+200B/U+200C, U+2060-U+2064, U+FEFF, U+180E, U+FFF9-U+FFFB, U+00AD, tag characters) and
+ * variation selectors are stripped, except U+200D only between two emoji-capable code points and U+FE0F only
+ * after an emoji-capable code point, which are part of an emoji sequence a terminal renders as one glyph.
  * Nothing else is changed apart from the control bytes removed by the scanner below.
  */
 
@@ -26,6 +28,80 @@ function isBidiControl(code: number): boolean {
 		code === 0x200f ||
 		code === 0x061c
 	);
+}
+
+// Unicode property classes (Mark/format/emoji) cover code points no hand-listed table enumerates (most Indic and
+// Khmer combining signs, supplementary format characters, emoji presentations). A runtime without a property
+// falls back to the explicit ranges below; compiling one must never break the scanner.
+function unicodeRegExp(pattern: string): RegExp | null {
+	try {
+		return new RegExp(pattern, "u");
+	} catch {
+		return null;
+	}
+}
+const MARK_RE = unicodeRegExp("\\p{Mn}|\\p{Me}");
+const SPACE_MARK_RE = unicodeRegExp("\\p{Mc}");
+const FORMAT_RE = unicodeRegExp("\\p{Cf}");
+const EMOJI_RE = unicodeRegExp("\\p{Emoji}");
+const EMOJI_PRESENTATION_RE = unicodeRegExp("\\p{Emoji_Presentation}");
+const WIDE_RE = unicodeRegExp("\\p{East_Asian_Width=Wide}|\\p{East_Asian_Width=Fullwidth}");
+
+function hasProperty(re: RegExp | null, cp: number): boolean {
+	if (re === null || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return false;
+	return re.test(String.fromCodePoint(cp));
+}
+
+/** Format code points (Cf), incl. the bidi controls: invisible shapers/joiners a renderer can act on. U+200D is decided by the caller. */
+function isFormatCodePoint(cp: number): boolean {
+	return (
+		cp === 0x00ad ||
+		(cp >= 0x0600 && cp <= 0x0605) ||
+		cp === 0x061c ||
+		cp === 0x06dd ||
+		cp === 0x070f ||
+		(cp >= 0x0890 && cp <= 0x0891) ||
+		cp === 0x08e2 ||
+		cp === 0x180e ||
+		(cp >= 0x200b && cp <= 0x200f) ||
+		(cp >= 0x202a && cp <= 0x202e) ||
+		(cp >= 0x2060 && cp <= 0x2064) ||
+		(cp >= 0x2066 && cp <= 0x206f) ||
+		cp === 0xfeff ||
+		(cp >= 0xfff9 && cp <= 0xfffb) ||
+		cp === 0x110bd ||
+		cp === 0x110cd ||
+		(cp >= 0x13430 && cp <= 0x13438) ||
+		(cp >= 0x1bca0 && cp <= 0x1bca3) ||
+		(cp >= 0x1d173 && cp <= 0x1d17a) ||
+		cp === 0xe0001 ||
+		(cp >= 0xe0020 && cp <= 0xe007f) ||
+		hasProperty(FORMAT_RE, cp)
+	);
+}
+
+function isSupplementaryVariationSelector(cp: number): boolean {
+	return cp >= 0xe0100 && cp <= 0xe01ef;
+}
+
+/** A code point that can be one side of an emoji sequence (pictograph, flag component, skin tone, symbol, keycap base). */
+function isEmojiCodePoint(cp: number): boolean {
+	if (cp < 0x2000 && !(cp >= 0x1f000)) return false;
+	if (cp >= 0x1f000 && cp <= 0x1faff) return true;
+	if (cp >= 0x2000 && cp <= 0x2bff) return hasProperty(EMOJI_RE, cp) || cp === 0x203c || cp === 0x2049;
+	if (cp === 0x3030 || cp === 0x303d || cp === 0x3297 || cp === 0x3299) return true;
+	return hasProperty(EMOJI_RE, cp);
+}
+
+/** Decodes the code point at a UTF-16 index (a lone surrogate decodes as itself), or null at EOF. */
+function codePointAt(text: string, index: number): { cp: number; len: number } | null {
+	if (index >= text.length) return null;
+	const code = text.charCodeAt(index);
+	if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+		const lo = text.charCodeAt(index + 1);
+		if (lo >= 0xdc00 && lo <= 0xdfff) return { cp: 0x10000 + ((code - 0xd800) << 10) + (lo - 0xdc00), len: 2 };
+	}
+	return { cp: code, len: 1 };
 }
 
 // CSI body after ESC[ or U+009B: parameter bytes (0x30-0x3F), intermediates (0x20-0x2F), one final byte (0x40-0x7E).
@@ -86,10 +162,102 @@ function scanOtherEsc(text: string, start: number): number {
 	return code >= 0x30 && code <= 0x7e ? i + 1 : i;
 }
 
-/** Terminal-cell width of one code point: East Asian Wide/Fullwidth and emoji pictographs occupy two cells. */
+/**
+ * Terminal-cell width of one code point: East Asian Wide/Fullwidth and emoji presentations occupy two cells.
+ * The explicit ranges are the fallback for a runtime without the Unicode properties; Emoji_Presentation and
+ * East_Asian_Width=Wide/Fullwidth cover the symbols (U+2600-U+27BF and friends) and planes they miss.
+ */
 function isWideCodePoint(cp: number): boolean {
+	if (cp >= 0x1100 && (hasProperty(WIDE_RE, cp) || hasProperty(EMOJI_PRESENTATION_RE, cp))) return true;
 	return (
 		(cp >= 0x1100 && cp <= 0x115f) ||
+		(cp >= 0xa960 && cp <= 0xa97f) ||
+		(cp >= 0x1f1e6 && cp <= 0x1f1ff) ||
+		cp === 0x203c ||
+		cp === 0x2049 ||
+		cp === 0x2122 ||
+		cp === 0x2139 ||
+		(cp >= 0x2194 && cp <= 0x2199) ||
+		(cp >= 0x21a9 && cp <= 0x21aa) ||
+		(cp >= 0x231a && cp <= 0x231b) ||
+		cp === 0x2328 ||
+		cp === 0x2388 ||
+		cp === 0x23cf ||
+		(cp >= 0x23e9 && cp <= 0x23f3) ||
+		(cp >= 0x23f8 && cp <= 0x23fa) ||
+		cp === 0x24c2 ||
+		(cp >= 0x25aa && cp <= 0x25ab) ||
+		cp === 0x25b6 ||
+		cp === 0x25c0 ||
+		(cp >= 0x25fb && cp <= 0x25fe) ||
+		(cp >= 0x2600 && cp <= 0x2604) ||
+		cp === 0x260e ||
+		cp === 0x2611 ||
+		(cp >= 0x2614 && cp <= 0x2615) ||
+		cp === 0x2618 ||
+		cp === 0x261d ||
+		cp === 0x2620 ||
+		(cp >= 0x2622 && cp <= 0x2623) ||
+		cp === 0x2626 ||
+		cp === 0x262a ||
+		(cp >= 0x262e && cp <= 0x262f) ||
+		(cp >= 0x2638 && cp <= 0x263a) ||
+		cp === 0x2640 ||
+		cp === 0x2642 ||
+		(cp >= 0x2648 && cp <= 0x2653) ||
+		(cp >= 0x265f && cp <= 0x2660) ||
+		cp === 0x2663 ||
+		(cp >= 0x2665 && cp <= 0x2666) ||
+		cp === 0x2668 ||
+		cp === 0x267b ||
+		(cp >= 0x267e && cp <= 0x267f) ||
+		(cp >= 0x2692 && cp <= 0x2697) ||
+		cp === 0x2699 ||
+		(cp >= 0x269b && cp <= 0x269c) ||
+		(cp >= 0x269e && cp <= 0x269f) ||
+		(cp >= 0x26a0 && cp <= 0x26a1) ||
+		(cp >= 0x26aa && cp <= 0x26ab) ||
+		(cp >= 0x26b0 && cp <= 0x26b1) ||
+		(cp >= 0x26bd && cp <= 0x26be) ||
+		(cp >= 0x26c4 && cp <= 0x26c5) ||
+		cp === 0x26c8 ||
+		(cp >= 0x26ce && cp <= 0x26cf) ||
+		cp === 0x26d1 ||
+		(cp >= 0x26d3 && cp <= 0x26d4) ||
+		(cp >= 0x26e9 && cp <= 0x26ea) ||
+		(cp >= 0x26f0 && cp <= 0x26f5) ||
+		(cp >= 0x26f7 && cp <= 0x26fa) ||
+		cp === 0x26fd ||
+		cp === 0x2702 ||
+		(cp >= 0x2708 && cp <= 0x270d) ||
+		cp === 0x270f ||
+		cp === 0x2712 ||
+		cp === 0x2714 ||
+		cp === 0x2716 ||
+		cp === 0x271d ||
+		cp === 0x2721 ||
+		cp === 0x2728 ||
+		(cp >= 0x2733 && cp <= 0x2734) ||
+		cp === 0x2744 ||
+		cp === 0x2747 ||
+		cp === 0x274c ||
+		cp === 0x274e ||
+		(cp >= 0x2753 && cp <= 0x2755) ||
+		cp === 0x2757 ||
+		(cp >= 0x2763 && cp <= 0x2764) ||
+		(cp >= 0x2795 && cp <= 0x2797) ||
+		cp === 0x27a1 ||
+		cp === 0x27b0 ||
+		cp === 0x27bf ||
+		(cp >= 0x2934 && cp <= 0x2935) ||
+		(cp >= 0x2b05 && cp <= 0x2b07) ||
+		(cp >= 0x2b1b && cp <= 0x2b1c) ||
+		cp === 0x2b50 ||
+		cp === 0x2b55 ||
+		cp === 0x3030 ||
+		cp === 0x303d ||
+		cp === 0x3297 ||
+		cp === 0x3299 ||
 		cp === 0x2329 ||
 		cp === 0x232a ||
 		(cp >= 0x2e80 && cp <= 0x303e) ||
@@ -162,31 +330,79 @@ function isZeroWidthCodePoint(cp: number): boolean {
 		(cp >= 0xfe00 && cp <= 0xfe0f) ||
 		(cp >= 0xfe20 && cp <= 0xfe2f) ||
 		(cp >= 0xff9e && cp <= 0xff9f) ||
+		cp === 0x00ad ||
 		cp === 0x200b ||
 		cp === 0x200c ||
 		cp === 0x200d ||
 		cp === 0xfeff ||
-		(cp >= 0xe0100 && cp <= 0xe01ef)
+		(cp >= 0xd7b0 && cp <= 0xd7c6) ||
+		(cp >= 0xd7cb && cp <= 0xd7fb) ||
+		(cp >= 0xe0100 && cp <= 0xe01ef) ||
+		hasProperty(MARK_RE, cp) ||
+		hasProperty(FORMAT_RE, cp)
 	);
 }
 
-function charWidth(cp: number, prevCp: number, afterZwj: boolean): number {
-	if (afterZwj || isZeroWidthCodePoint(cp)) return 0;
+function isRegionalIndicator(cp: number): boolean {
+	return cp >= 0x1f1e6 && cp <= 0x1f1ff;
+}
+
+function isKeycapBase(cp: number): boolean {
+	return cp === 0x23 || cp === 0x2a || (cp >= 0x30 && cp <= 0x39);
+}
+
+/**
+ * Terminal cells for one code point, given its neighbours. A point joined by U+200D, a combining/format mark and a
+ * skin tone extending an emoji occupy no cell; a spacing mark (Mc) occupies one only standalone (at a line start or
+ * after whitespace), otherwise it extends its base. A regional-indicator pair is one flag of two cells (a lone
+ * indicator is also two); the caller owns the unpaired-indicator state. A keycap base, and any emoji-capable base
+ * followed by U+FE0F, render two cells wide even when the base alone is one.
+ */
+function charWidth(
+	cp: number,
+	prevCp: number,
+	prevSignificantCp: number,
+	afterZwj: boolean,
+	nextCp: number | null,
+	nextNextCp: number | null,
+	unpairedRegionalIndicator: boolean,
+): number {
+	if (afterZwj) return 0;
 	// A skin-tone modifier extends the preceding emoji's single grapheme instead of adding a cell.
-	if (cp >= 0x1f3fb && cp <= 0x1f3ff && prevCp >= 0x1f000) return 0;
+	if (cp >= 0x1f3fb && cp <= 0x1f3ff && isEmojiCodePoint(prevSignificantCp)) return 0;
+	if (hasProperty(SPACE_MARK_RE, cp)) {
+		const standalone =
+			prevCp === 0 ||
+			prevCp === TAB ||
+			prevCp === LF ||
+			prevCp === CR ||
+			prevCp === 0x20 ||
+			prevCp === 0x85 ||
+			prevCp === 0x0b ||
+			prevCp === 0x0c ||
+			prevCp === 0x2028 ||
+			prevCp === 0x2029;
+		return standalone ? 1 : 0;
+	}
+	if (isZeroWidthCodePoint(cp)) return 0;
+	if (isRegionalIndicator(cp)) return unpairedRegionalIndicator ? 0 : 2;
+	if (isKeycapBase(cp) && (nextCp === 0x20e3 || (nextCp === 0xfe0f && nextNextCp === 0x20e3))) return 2;
+	if (nextCp === 0xfe0f && isEmojiCodePoint(cp)) return 2;
 	return isWideCodePoint(cp) ? 2 : 1;
 }
 
 /**
  * Stateful scanner (not a regex) so aborted sequences cannot recombine with following text into a live escape: every
  * ESC and C1 introducer is consumed with its sequence, stray C1 controls and C0 controls other than TAB/LF are
- * dropped, LF aborting a sequence is preserved as ordinary text, CR (bare or in CRLF) folds to LF, and TAB expands
- * to spaces up to the next 8-column stop so it cannot visually displace/hide following text in a renderer.
- * The column is tracked in terminal cells (wide CJK/fullwidth/emoji count 2, combining/zero-width marks and a code
- * point joined by U+200D count 0), so a TAB after such characters still lands on the next 8-cell stop.
+ * dropped, LF aborting a sequence is preserved as ordinary text, CR (bare or in CRLF), U+2028/U+2029, NEL, VT and
+ * FF fold to LF, format code points and variation selectors are stripped (U+200D/U+FE0F kept only inside an emoji
+ * sequence), and TAB expands to spaces up to the next 8-column stop so it cannot visually displace/hide following
+ * text in a renderer. The column is tracked in terminal cells of the emitted text (wide CJK/fullwidth/emoji count
+ * 2, combining/format marks, a flag pair and a code point joined by U+200D count as a terminal renders them), so a
+ * TAB after such characters still lands on the next 8-cell stop.
  * `sanitized` reports whether anything beyond the neutral CRLF-to-LF fold and TAB expansion was stripped or folded
- * (an escape/C1 sequence, a dropped C0/C1/DEL/bidi control, a bare CR, or U+2028/U+2029): callers use it to leave
- * CRLF/TAB-only differences verbatim instead of rewriting and booking them as normalization.
+ * (an escape/C1 sequence, a dropped or folded control/format/variation selector, a bare CR, or a line separator):
+ * callers use it to leave CRLF/TAB-only differences verbatim instead of rewriting and booking them as normalization.
  * A scanner abort returns the aborting ESC/C1 unconsumed only so the main loop re-scans it as its own sequence and
  * strips it there; that index is never copied to the output, so no live escape can survive via recombination.
  */
@@ -196,7 +412,9 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 	let col = 0;
 	let sanitized = false;
 	let prevCp = 0;
+	let prevSignificantCp = 0;
 	let afterZwj = false;
+	let unpairedRegionalIndicator = false;
 	while (i < text.length) {
 		const code = text.charCodeAt(i);
 		if (code === ESC) {
@@ -222,14 +440,16 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			i = scanString(text, i + 1);
 			continue;
 		}
-		if (code === CR || code === 0x2028 || code === 0x2029) {
+		if (code === CR || code === 0x2028 || code === 0x2029 || code === 0x85 || code === 0x0b || code === 0x0c) {
 			const crlf = code === CR && i + 1 < text.length && text.charCodeAt(i + 1) === LF;
-			// Folding a CRLF pair is neutral; folding a bare CR or U+2028/U+2029 changes line structure.
+			// Folding a CRLF pair is neutral; folding any other line break changes line structure.
 			if (!crlf) sanitized = true;
 			out += "\n";
 			col = 0;
 			prevCp = code;
+			prevSignificantCp = code;
 			afterZwj = false;
+			unpairedRegionalIndicator = false;
 			i += crlf ? 2 : 1;
 			continue;
 		}
@@ -238,7 +458,43 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			out += " ".repeat(width);
 			col += width;
 			prevCp = TAB;
+			prevSignificantCp = TAB;
 			afterZwj = false;
+			unpairedRegionalIndicator = false;
+			i += 1;
+			continue;
+		}
+		if (code >= 0xd800 && code <= 0xdbff) {
+			const decoded = codePointAt(text, i);
+			if (
+				decoded !== null &&
+				decoded.len === 2 &&
+				(isFormatCodePoint(decoded.cp) || isSupplementaryVariationSelector(decoded.cp))
+			) {
+				sanitized = true;
+				i += 2;
+				continue;
+			}
+		}
+		if (code === 0x200d) {
+			const next = codePointAt(text, i + 1);
+			const preserved =
+				!afterZwj && isEmojiCodePoint(prevSignificantCp) && next !== null && isEmojiCodePoint(next.cp);
+			if (!preserved) {
+				sanitized = true;
+				i += 1;
+				continue;
+			}
+			// Preserved: fall through to the output branch, which counts it zero-width and joins the next point.
+		} else if (code >= 0xfe00 && code <= 0xfe0f) {
+			if (!(code === 0xfe0f && isEmojiCodePoint(prevSignificantCp))) {
+				sanitized = true;
+				i += 1;
+				continue;
+			}
+			// Preserved U+FE0F: fall through (zero-width, and the base already counted two cells).
+		} else if (isFormatCodePoint(code)) {
+			sanitized = true;
 			i += 1;
 			continue;
 		}
@@ -251,18 +507,47 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 		if (code === LF) {
 			col = 0;
 			prevCp = code;
+			prevSignificantCp = code;
 			afterZwj = false;
+			unpairedRegionalIndicator = false;
 		} else if (code >= 0xdc00 && code <= 0xdfff) {
 			// Low surrogate: the pair's width was already counted with its high surrogate.
 		} else {
 			let cp = code;
+			let len = 1;
 			if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
 				const lo = text.charCodeAt(i + 1);
-				if (lo >= 0xdc00 && lo <= 0xdfff) cp = 0x10000 + ((code - 0xd800) << 10) + (lo - 0xdc00);
+				if (lo >= 0xdc00 && lo <= 0xdfff) {
+					cp = 0x10000 + ((code - 0xd800) << 10) + (lo - 0xdc00);
+					len = 2;
+				}
 			}
-			col += charWidth(cp, prevCp, afterZwj);
+			const next = codePointAt(text, i + len);
+			const nextNext = next === null ? null : codePointAt(text, i + len + next.len);
+			col += charWidth(
+				cp,
+				prevCp,
+				prevSignificantCp,
+				afterZwj,
+				next?.cp ?? null,
+				nextNext?.cp ?? null,
+				unpairedRegionalIndicator,
+			);
+			if (isRegionalIndicator(cp)) {
+				unpairedRegionalIndicator = !afterZwj && !unpairedRegionalIndicator;
+			}
 			afterZwj = cp === 0x200d;
 			prevCp = cp;
+			const isMarkOrSelector =
+				cp === 0x200d ||
+				(cp >= 0xfe00 && cp <= 0xfe0f) ||
+				isSupplementaryVariationSelector(cp) ||
+				hasProperty(MARK_RE, cp) ||
+				hasProperty(SPACE_MARK_RE, cp);
+			if (!isMarkOrSelector) {
+				prevSignificantCp = cp;
+				if (!isRegionalIndicator(cp)) unpairedRegionalIndicator = false;
+			}
 		}
 		i += 1;
 	}

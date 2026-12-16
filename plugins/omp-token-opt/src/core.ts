@@ -817,17 +817,38 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// sanitized-but-not-shorter read result still rewrites instead of returning undefined (F-2).
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
 				let skimmed = skimSource(joined, event.input.path);
-				if (skimmed.length < joined.length) rememberSkim(event.input.path, joined);
+				const skimSaved = skimmed.length < joined.length;
+				if (skimSaved) rememberSkim(event.input.path, joined);
 				if (flags.normalizeOutput) skimmed = normalizeOutput(skimmed);
+				let skimShrinkSaved = false;
 				if (budget) {
-					skimmed = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP)).text;
+					const shrunkSkim = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP));
+					skimShrinkSaved = shrunkSkim.saved > 0;
+					skimmed = shrunkSkim.text;
 					if (flags.normalizeOutput) skimmed = normalizeOutput(skimmed);
 				}
 				const baseline = estimateTokens(joined);
-				const current = estimateTokens(skimmed);
-				if (baseline > current) {
-					compressRecord(baseline, current, skimmed);
-					return rewrite(skimmed);
+				const emitted = rewrite(skimmed);
+				const current = estimateTokens(emitted.text);
+				const skimChecked = flags.normalizeOutput ? normalizeCheckedOutput(joined) : null;
+				const skimSanitized = skimChecked?.sanitized ?? false;
+				if (baseline > current && (skimSaved || skimShrinkSaved || skimSanitized)) {
+					// Book normalize (joined -> normalized joined) and compress (normalized joined -> emitted)
+					// separately, mirroring the main path: a skim that saved nothing must not book the strip
+					// saving as compress. The compress point owns the single budget spend on the emitted text.
+					const compressBaseline = skimSanitized ? estimateTokens(skimChecked?.text ?? joined) : baseline;
+					if (skimSanitized && compressBaseline < baseline) {
+						record({
+							at: Date.now(),
+							source: "normalize",
+							baseline,
+							current: compressBaseline,
+							saved: baseline - compressBaseline,
+						});
+					}
+					if (compressBaseline > current) compressRecord(compressBaseline, current, emitted.text);
+					else spendBudget(emitted.text);
+					return emitted;
 				}
 			}
 			// normalizeOutput applies to every tool result (F-1): read/grep file content can carry the same
@@ -854,8 +875,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// Book normalization and compression as separate points, so the compress saving stays
 			// shrunk.baseline/current (relative to the normalized text) and never absorbs the strip saving.
 			const normalized = estimateTokens(text);
+			// Book and spend against the text rewrite() actually emits: it re-runs normalizeOutput, expanding
+			// any TABs shrink kept verbatim, so shrunk.current/out can understate the emitted tokens.
+			const emitted = rewrite(out);
+			const emittedTokens = estimateTokens(emitted.text);
 			if (shrunk.saved > 0) {
-				// Ledger-only normalize point here: compressRecord below owns the single budget spend on `out`.
+				// Ledger-only normalize point here: the single budget spend below owns `emitted.text`.
 				if (normalized < baseline) {
 					record({
 						at: Date.now(),
@@ -865,10 +890,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						saved: baseline - normalized,
 					});
 				}
-				compressRecord(shrunk.baseline, shrunk.current, out);
-			} else if (normalized < baseline) normalizeRecord(baseline, normalized, out);
-			else spendBudget(out);
-			return rewrite(out);
+				if (emittedTokens < shrunk.baseline) compressRecord(shrunk.baseline, emittedTokens, emitted.text);
+				else spendBudget(emitted.text);
+			} else if (normalized < baseline) normalizeRecord(baseline, normalized, emitted.text);
+			else spendBudget(emitted.text);
+			return emitted;
 		} catch {
 			return undefined;
 		}
