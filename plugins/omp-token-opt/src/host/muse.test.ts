@@ -32,7 +32,7 @@ describe("muse binding", () => {
 		expect(
 			await runMuseHook({ hook_event_name: "PreToolUse", tool_input: "ls" }, deps()),
 		).toEqual({
-			hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: {}, permissionDecision: "ask" as const },
+			hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" as const },
 		});
 		expect(
 			await runMuseHook(
@@ -40,7 +40,7 @@ describe("muse binding", () => {
 				deps(),
 			),
 		).toEqual({
-			hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: {}, permissionDecision: "ask" as const },
+			hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" as const },
 		});
 		expect(await runMuseHook({}, deps())).toBeNull();
 	});

@@ -23,11 +23,12 @@ function shouldAskOnOriginal(
 	return isLikelyShellCall(name, input) || !isKnownNonShellTool(name);
 }
 
-function askOutput(input: Record<string, unknown>): MuseHookOutput {
+function askOutput(input?: Record<string, unknown>): MuseHookOutput {
+	// No updatedInput when the original tool_input was not an object: echoing {} would corrupt/replace it. A bare ask fails closed without rewriting the input.
 	return {
 		hookSpecificOutput: {
 			hookEventName: "PreToolUse",
-			updatedInput: input,
+			...(input !== undefined ? { updatedInput: input } : {}),
 			permissionDecision: "ask" as const,
 		},
 	};
@@ -68,7 +69,7 @@ export type MuseHookOutput =
 	| {
 			hookSpecificOutput: {
 				hookEventName: "PreToolUse";
-				updatedInput: Record<string, unknown>;
+				updatedInput?: Record<string, unknown>;
 				permissionDecision?: "ask";
 			};
 	  }
@@ -114,7 +115,7 @@ export async function runMuseHook(
 			const input = payload.tool_input;
 			if (typeof input !== "object" || input === null || Array.isArray(input)) {
 				// Malformed tool_input on a shell-like (or unknown) PreToolUse fails closed, never silent allow.
-				return shouldAskOnOriginal(payload, {}) ? askOutput({}) : null;
+				return shouldAskOnOriginal(payload, {}) ? askOutput() : null;
 			}
 			const reply: ToolInputRewrite | undefined = await host.handlers.toolCall?.({
 				toolName: coreToolName(str(payload.tool_name)),
@@ -159,7 +160,7 @@ export async function runMuseHook(
 		const isObj = typeof input === "object" && input !== null && !Array.isArray(input);
 		const rec = isObj ? (input as Record<string, unknown>) : {};
 		if (str(p.hook_event_name) === "PreToolUse" && shouldAskOnOriginal(p, rec))
-			return askOutput(rec);
+			return isObj ? askOutput(rec) : askOutput();
 		return null;
 	}
 }

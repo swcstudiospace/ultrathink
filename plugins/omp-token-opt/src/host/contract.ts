@@ -248,6 +248,10 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			expect(
 				await full.emit("toolCall", { toolName: "read", cwd, input: { path: "a.ts" } }),
 			).toBeUndefined();
+			// Unknown tool with no listed command field (e.g. `execute`/`cmdline`) fails closed in the core, not only in the Muse binding.
+			expect(
+				await full.emit("toolCall", { toolName: "execute", cwd, input: { cmdline: "git status" } }),
+			).toEqual({ input: { cmdline: "git status" }, requiresApproval: true });
 			// Already-rtk-prefixed and host-extension cases fail closed (ask on original), never pass through under an `rtk *` allow rule.
 			expect(
 				await full.emit("toolCall", {

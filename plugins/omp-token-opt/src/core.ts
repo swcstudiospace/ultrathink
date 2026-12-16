@@ -385,38 +385,41 @@ function canonicalPath(path: string): string {
 	}
 }
 
-function isPathInside(child: string, parent: string): boolean {
-	const rel = relative(parent, child);
-	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-}
-
-/** Sanitised env for pre-approval spawns: trusted PATH only, no loader/interpreter injection vars, no cwd-derived config. HOME is passed only when absolute and outside both the process cwd and the call cwd: a relative, workspace-contained, or attacker-set HOME must not redirect config lookup into workspace files. */
-function sanitizedEnv(cwd?: string): Record<string, string> {
+/** Sanitised env for pre-approval spawns: trusted PATH only, no loader/interpreter injection vars, no cwd-derived config. HOME is dropped entirely: any attacker-set HOME (workspace-contained or not) must not redirect config lookup for the pre-approval spawn. */
+function sanitizedEnv(_cwd?: string): Record<string, string> {
 	const env: Record<string, string> = { PATH: trustedPathEnv() };
-	for (const key of ["HOME", "LANG", "LC_ALL", "TZ", "TERM", "USER"]) {
+	for (const key of ["LANG", "LC_ALL", "TZ", "TERM", "USER"]) {
 		const value = process.env[key];
 		if (typeof value !== "string" || value.length === 0) continue;
-		if (key === "HOME") {
-			if (!isAbsolute(value)) continue;
-			const home = canonicalPath(value);
-			const roots = [process.cwd(), ...(typeof cwd === "string" && cwd.length > 0 ? [cwd] : [])];
-			if (roots.some((root) => isPathInside(home, canonicalPath(resolve(root))))) continue;
-		}
 		env[key] = value;
 	}
 	return env;
 }
 
-/** Absolute rtk from a trusted dir or TOKEN_OPT_RTK inside a trusted dir; never a relative PATH entry, user-writable home bin, or the process cwd. */
+/** Canonical (realpath) form of `path` when its canonical dirname is a trusted dir; a lexical dirname check accepts traversal/symlink escapes to workspace binaries. */
+function canonicalInTrustedDir(path: string): string | null {
+	if (!isAbsolute(path)) return null;
+	let real: string;
+	try {
+		real = realpathSync(path);
+	} catch {
+		return null;
+	}
+	const dirs = TRUSTED_BIN_DIRS.map((dir) => canonicalPath(dir));
+	return dirs.includes(dirname(real)) && isExecutableFile(real) ? real : null;
+}
+
+/** Absolute rtk from a trusted dir or TOKEN_OPT_RTK inside a trusted dir (canonical dirname membership, symlinks resolved); never a relative PATH entry, user-writable home bin, or the process cwd. */
 export function defaultRtkBinary(): string | null {
 	const override = process.env.TOKEN_OPT_RTK || "";
 	const candidates: string[] = [];
-	if (override.startsWith("/") && (TRUSTED_BIN_DIRS as readonly string[]).includes(dirname(override)))
-		candidates.push(override);
+	const canonicalOverride = canonicalInTrustedDir(override);
+	if (canonicalOverride) candidates.push(canonicalOverride);
 	for (const dir of TRUSTED_BIN_DIRS) candidates.push(`${dir}/rtk`);
 	// No PATH or $HOME/.local|bun|cargo fallback: those are user-writable and must not be spawned pre-approval.
 	for (const candidate of candidates) {
-		if (isExecutableFile(candidate)) return candidate;
+		const canonical = canonicalInTrustedDir(candidate);
+		if (canonical) return canonical;
 	}
 	return null;
 }
@@ -462,7 +465,12 @@ async function runRtk(
 	return { text: run.text, exitCode: run.exitCode };
 }
 
-/** True when a rewrite tries to break out of its single `rtk ...` command (quote-aware for `;|&<>`; expansion anywhere outside single quotes). */
+/** True when `next` starts a shell expansion (`$VAR`, `${...}`, `$(...)`, `$'...'`, `$"..."`, positional/special params) — any expansion outside single quotes can alter the command's semantics, so a breakout check that allows it does not prove the rewrite equals the original. */
+function isExpansionStart(next: string | undefined): boolean {
+	return next !== undefined && /[A-Za-z0-9_{(*@#?$!'"-]/.test(next);
+}
+
+/** True when a rewrite tries to break out of its single `rtk ...` command (quote-aware for `;|&<>`; any expansion anywhere outside single quotes). */
 export function hasShellBreakout(line: string): boolean {
 	let single = false;
 	let double = false;
@@ -485,14 +493,16 @@ export function hasShellBreakout(line: string): boolean {
 				continue;
 			}
 			if (ch === "`") return true;
-			if (ch === "$" && (line[i + 1] === "(" || line[i + 1] === "{" || line[i + 1] === "'")) return true;
+			if (ch === "$" && isExpansionStart(line[i + 1])) return true;
 			continue;
 		}
 		if (ch === "\\") {
+			const escaped = line[i + 1] ?? "";
+			if (escaped.length > 0 && escaped.charCodeAt(0) < 0x20) return true;
 			i++;
 			continue;
 		}
-		if (ch === "$" && line[i + 1] === "'") return true;
+		if (ch === "$" && isExpansionStart(line[i + 1])) return true;
 		if (ch === "'") {
 			single = true;
 			continue;
@@ -549,7 +559,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		cwd: string,
 	): Promise<{ command: string; requiresApproval: boolean } | { failed: true } | null> {
 		// Already-rtk-prefixed and host-extension cases are failures, not pass-throughs: returning null here would let the original call run under an `rtk *` allow rule with no ask. Fail closed so the handler asks on the original input.
-		if (command.trimStart().startsWith("rtk ")) return { failed: true };
+		if (command.trimStart().startsWith("rtk ")) {
+			// Breakout-validate the already-prefixed original too; either way it fails closed (ask/block on the original), never passes through under an `rtk *` allow rule.
+			void hasShellBreakout(command);
+			return { failed: true };
+		}
 		if (rtkExtensionPresent(cwd)) return { failed: true };
 		const bin = rtkBinary();
 		if (!bin) return { failed: true };
@@ -950,7 +964,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			try {
 				// Every shell-like spelling and command field gets the rewrite, not just `bash`/`command`.
 				field = shellCommandField(event.toolName, input);
-				if (!field) return undefined;
+				// Unknown-tool fail-closed lives in the core, not only the Muse binding: finite shell-like/field lists cannot cover arbitrary shell-capable tools (e.g. `execute` with `cmdline`), so a tool not known to be non-shell asks/blocks on the original input instead of passing through silently on hosts without a binding fallback.
+				if (!field)
+					return isKnownNonShellTool(event.toolName)
+						? undefined
+						: { input: { ...input }, requiresApproval: true };
 				const command = input[field];
 				// Fail closed for every host: a shell-like call with no usable command string asks on the original input.
 				if (typeof command !== "string")
@@ -964,7 +982,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					requiresApproval: true,
 				};
 			} catch {
-				return field ? { input: { ...input }, requiresApproval: true } : undefined;
+				return field || !isKnownNonShellTool(event.toolName)
+					? { input: { ...input }, requiresApproval: true }
+					: undefined;
 			}
 		});
 	}

@@ -56,7 +56,7 @@ export interface ToolCallEvent {
 /** Replacement input for a tool call. */
 export interface ToolInputRewrite {
 	input: Record<string, unknown>;
-	/** True when the rewrite must not run without the user's approval of the rewritten call (rtk exit 3: defer approval to the host). A host that cannot ask must leave the original call for its own approval flow. */
+	/** True when the rewrite must not run without the user's approval of the rewritten call (rtk exit 3: defer approval to the host). A host that cannot ask must block/deny the call (omp binding) — forwarding the original input would run it under the host's normal allow rules with approval silently dropped. */
 	requiresApproval?: boolean;
 }
 

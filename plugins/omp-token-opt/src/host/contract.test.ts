@@ -98,6 +98,13 @@ function makeOmpHarness(capabilities?: Partial<HostCapabilities>): HostHarness {
 			case "turnStart":
 			case "shutdown":
 				return handler({});
+			case "toolCall": {
+				const reply = await handler(payload);
+				// omp blocks a requiresApproval reply natively; translate that native block back to the core-level requiresApproval-on-original outcome.
+				if (reply && typeof reply === "object" && (reply as { block?: unknown }).block === true)
+					return { input: (payload as { input: unknown }).input, requiresApproval: true };
+				return reply;
+			}
 			default:
 				return handler(payload);
 		}

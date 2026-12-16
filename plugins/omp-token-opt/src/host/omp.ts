@@ -198,7 +198,9 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 					cwd: typeof event.cwd === "string" ? event.cwd : undefined,
 					input: event.input,
 				});
-				// omp cannot ask before applying a rewritten input. The core never hands a host that cannot ask a rewritten command — its requiresApproval replies carry the original input — so applying the reply cannot silently apply a rewrite; omp's own approval flow decides on that original input.
+				// omp cannot ask before applying a rewritten input and drops requiresApproval, so forwarding a requiresApproval reply verbatim would run the original (possibly dangerous) command under omp's normal allow rules with no plugin-forced approval. Block instead: a host that cannot ask must not be handed the original unchecked.
+				if (reply?.requiresApproval)
+					return { block: true, reason: "token-opt: command requires approval, unavailable on this host" };
 				return reply;
 			});
 		},

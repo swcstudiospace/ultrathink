@@ -7,21 +7,19 @@ function shouldAsk(p: Record<string, unknown>, input: Record<string, unknown>): 
 	return isLikelyShellCall(name, input) || !isKnownNonShellTool(name);
 }
 
-/** Fail-closed reply for a PreToolUse shell call: ask on the original input, never silently allow. Malformed (non-object) tool_input still asks with an empty updatedInput; only a non-object payload (unparseable JSON) returns null so the shell hook's ask fallback fires. */
+/** Fail-closed reply for a PreToolUse shell call: ask on the original input, never silently allow. Malformed (non-object) tool_input asks without updatedInput (echoing {} would corrupt it); only a non-object payload (unparseable JSON) returns null so the shell hook's ask fallback fires. */
 function askOnOriginal(payload: unknown): MuseHookOutput | null {
 	if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
 	const p = payload as Record<string, unknown>;
 	if (p.hook_event_name !== "PreToolUse") return null;
 	const input = p.tool_input;
-	const rec =
-		typeof input === "object" && input !== null && !Array.isArray(input)
-			? (input as Record<string, unknown>)
-			: {};
+	const isObj = typeof input === "object" && input !== null && !Array.isArray(input);
+	const rec = isObj ? (input as Record<string, unknown>) : {};
 	if (!shouldAsk(p, rec)) return null;
 	return {
 		hookSpecificOutput: {
 			hookEventName: "PreToolUse",
-			updatedInput: rec,
+			...(isObj ? { updatedInput: rec } : {}),
 			permissionDecision: "ask" as const,
 		},
 	};
