@@ -720,6 +720,25 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 	// the following consonant joins that base regardless of intervening zero-width/dropped points.
 	let afterVirama = false;
 	let unpairedRegionalIndicator = false;
+	// Grapheme-spoof bases (F-4): a combining mark needs a letter/digit/mark/emoji
+	// base (a ZWJ defers to the significant predecessor), and a skin tone needs
+	// an emoji base (skipping a preserved FE0F), mirroring hasFlagOffControl.
+	const hasMarkBase = (): boolean => {
+		const b = prevCp === 0x200d ? prevSignificantCp : prevCp;
+		return (
+			b > 0 &&
+			(hasProperty(LETTER_RE, b) ||
+				hasProperty(DIGIT_RE, b) ||
+				hasProperty(MARK_RE, b) ||
+				hasProperty(SPACE_MARK_RE, b) ||
+				isEmojiCodePoint(b) ||
+				isKeycapBase(b))
+		);
+	};
+	const hasSkinBase = (): boolean => {
+		const b = prevCp === 0xfe0f ? prevSignificantCp : prevCp;
+		return b > 0 && !(b >= 0x1f3fb && b <= 0x1f3ff) && isEmojiCodePoint(b);
+	};
 	while (i < text.length) {
 		const code = text.charCodeAt(i);
 		if (code === ESC) {
@@ -785,7 +804,11 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			if (
 				decoded !== null &&
 				decoded.len === 2 &&
-				(isFormatCodePoint(decoded.cp) || isSupplementaryVariationSelector(decoded.cp))
+				(isFormatCodePoint(decoded.cp) ||
+					isSupplementaryVariationSelector(decoded.cp) ||
+					((decoded.cp >= 0x1f3fb && decoded.cp <= 0x1f3ff) && !hasSkinBase()) ||
+					((hasProperty(MARK_RE, decoded.cp) || hasProperty(SPACE_MARK_RE, decoded.cp)) &&
+						!hasMarkBase()))
 			) {
 				sanitized = true;
 				i += 2;
@@ -822,6 +845,28 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 				continue;
 			}
 			// Preserved U+FE0F: fall through (zero-width, and the base already counted two cells).
+		} else if (code === 0x20e3) {
+			// Stray keycap mark (F-4): kept only on a keycap base (FE0F-skipping).
+			const keycapOk =
+				isKeycapBase(prevCp) || (prevCp === 0xfe0f && isKeycapBase(prevSignificantCp));
+			if (!keycapOk) {
+				sanitized = true;
+				i += 1;
+				continue;
+			}
+		} else if (code >= 0x20d0 && code <= 0x20ff) {
+			// Enclosing marks other than a valid keycap mark (F-4).
+			sanitized = true;
+			i += 1;
+			continue;
+		} else if (
+			(hasProperty(MARK_RE, code) || hasProperty(SPACE_MARK_RE, code)) &&
+			!hasMarkBase()
+		) {
+			// Combining/spacing mark with no grapheme base (F-4).
+			sanitized = true;
+			i += 1;
+			continue;
 		} else if (isFormatCodePoint(code)) {
 			sanitized = true;
 			i += 1;

@@ -153,7 +153,16 @@ export function forgetSkimMentioned(text: string): void {
 		canonical.add(canonicalSkimPath(t));
 	}
 	for (const p of [...skimArchive.keys()]) {
-		if (text.includes(p) || scanText.includes(p) || canonical.has(p)) {
+		// F-3: basename substring over the FULL text catches relative/non-canonical
+		// spellings past the bounded token scan (or in an over-long token, or after
+		// the distinct-token cap); a false-positive eviction fails closed.
+		const base = p.slice(p.lastIndexOf("/") + 1);
+		if (
+			text.includes(p) ||
+			scanText.includes(p) ||
+			canonical.has(p) ||
+			(base.length > 0 && text.includes(base))
+		) {
 			skimArchive.delete(p);
 			skimMemo.delete(p);
 		}
@@ -234,7 +243,12 @@ export function readSkimSpan(
 		// Stat-less at archive time but the path has since appeared on disk (F-4):
 		// the archived body cannot be proven to be that version, so it stales for
 		// this call without destroying the entry (F-5). While the path remains
-		// unresolved the archived body is served below.
+		// unresolved the archived body is served below, but only under an exact
+		// hash pin (F-3): without the archived hash an omitted expectedHash must
+		// not serve a stat-less entry as current, since no stat/content check
+		// can prove it unmutated (bash/indirect writes evade mention eviction).
+		return null;
+	} else if (expectedHash === undefined || expectedHash !== entry.hash) {
 		return null;
 	}
 	const body = entry.body;

@@ -1,19 +1,19 @@
 {
-  "briefHash": "c41ba51c5c09e714e66f6b629373e0f19a0a863cd11fe90b3305cfb9242252f0",
+  "briefHash": "5b7c2ad06dc748cfdddbe866cb321c2bbe77f615fd47513fe0795ff7ddfb88a8",
   "verdict": {
-    "briefHash": "c41ba51c5c09e714e66f6b629373e0f19a0a863cd11fe90b3305cfb9242252f0",
+    "briefHash": "5b7c2ad06dc748cfdddbe866cb321c2bbe77f615fd47513fe0795ff7ddfb88a8",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "a3a8aa8d77f3a9858639113f10e86f90746ae9e7",
+    "headSha": "99eded47d293fb8b46a77c09fc99385c403229e3",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 3,
+      "openMajors": 4,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,16 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a3a8aa8d77f3a9858639113f10e86f90746ae9e7",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/skim.ts"
-        },
-        "title": "Stat-less skim entries can serve superseded content after an indirect or evasion-shaped mutation: serving does not require the optional hash pin, and the mutation-eviction paths do not reliably remove",
-        "body": "Stat-less skim entries can serve superseded content after an indirect or evasion-shaped mutation: serving does not require the optional hash pin, and the mutation-eviction paths do not reliably remove the entry.\n\nChain: 1) A read result for a path that skimStat cannot resolve from the plugin cwd is archived by rememberSkim with stat=null, pinning only the archived hash. 2) The file is later changed through a path the eviction logic misses: a bash/script/indirect write with no input.path, a command mentioning the path only after 262144 chars of padding, in an over-1024-char token, after 1024 distinct tokens, or via a symlink/alias spelling not canonicalized within the bounded scan. 3) Non-mutating-looking tool results and failed calls deliberately do not blanket-evict, so the stale entry survives. 4) read_span is called without expectedHash (the parameter is optional and normally omitted); for a real file the stat+SHA-256 pin would fail closed, but the stat-less branch serves the archived body while the path remains unresolved from the plugin cwd. 5) bookTelescoped books the re-emission as a legitimate span, so the agent treats the superseded PASS version as current verified file content and misses the FAIL/security change on disk.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: skim.ts readSkimSpan serves stat-less entries without a mandatory expectedHash, while core.ts/skim.ts eviction is limited to input.path mentions and forgetSkimMentioned's bounded first-262144-char/token scan\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "99eded47d293fb8b46a77c09fc99385c403229e3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "skim.ts readSkimSpan: stat-less entries are served without a mandatory expectedHash while the path remains unresolved from the plugin cwd, and forgetSkimMentioned only scans the first 262144 chars/102",
+        "body": "skim.ts readSkimSpan: stat-less entries are served without a mandatory expectedHash while the path remains unresolved from the plugin cwd, and forgetSkimMentioned only scans the first 262144 chars/1024 tokens (relative aliases past that bound are missed), so an indirect/evasion-shaped mutation can leave a superseded archived body served as current; deleting a later-appearing file also makes the stat-less branch serve the stale entry again.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a3a8aa8d77f3a9858639113f10e86f90746ae9e7",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Repeated trusted read_span re-emissions spend session budget until capNow() collapses, at which point the marker-preserving re-cut falls back to a bare head slice with no omitted marker; a forged mark",
-        "body": "Repeated trusted read_span re-emissions spend session budget until capNow() collapses, at which point the marker-preserving re-cut falls back to a bare head slice with no omitted marker; a forged marker preserved in the archive can first understate omission and disable grapheme repair, making the final silent drop persistent and trusted.\n\nChain: 1) Attacker-controlled read content contains a FAIL section in the middle, a forged omitted-marker sized near the genuine 60/40 split, and a grapheme pair straddling a cut; rememberSkim archives the raw subject including the forged marker. 2) The first capped emission contains both markers; on a later re-cap recutMarkedOmitted trusts the plausible forged marker closest to 60/40, understating true omission, and repairGraphemeBoundaries refuses repair because markerCount!==1. 3) Repeated read_span calls each bookTelescoped-spend the emitted tokens, tightening capNow() tiers for the session. 4) Once the tier is too small for head+marker+tail, recutMarkedOmitted's fit loop fails and returns graphemeSafeSlice(text,cap), emissionFromBounded returns a bare grapheme-safe prefix slice, and headTailWithin with budget===0 returns text.slice(0,end) with no marker. 5) finalizeAlreadyNormalized/finalizeChecked accept these balanced, escape-free slices as clean, so the reader receives only the reassuring head, with no omitted-count signal that the FAIL middle/tail was dropped, on both the original emission and archive-backed re-emissions.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: recutMarkedOmitted plausible() has no claimed upper bound or marker authentication and repairGraphemeBoundaries returns text unchanged on markerCount!==1, while its fallback and headTailWithin budget===0 emit markerless slices reachable as capNow() tightens from bookTelescoped spending\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "99eded47d293fb8b46a77c09fc99385c403229e3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "core.ts recutMarkedOmitted: the last plausible omitted-marker wins with only claimed>=marker-length, claimed<=100000000 and a 15% 60/40 slack check and no marker authentication, so a forged marker pla",
+        "body": "core.ts recutMarkedOmitted: the last plausible omitted-marker wins with only claimed>=marker-length, claimed<=100000000 and a 15% 60/40 slack check and no marker authentication, so a forged marker placed in the tail segment can understate true omission on re-cap; repairGraphemeBoundaries also returns text unchanged whenever markerCount!==1, so a forged second marker disables grapheme-boundary repair.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +59,71 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a3a8aa8d77f3a9858639113f10e86f90746ae9e7",
+        "headSha": "99eded47d293fb8b46a77c09fc99385c403229e3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "compress.ts headTailWithin budget===0 returns marker.slice(0,cap) and core.ts markedHeadFallback returns a truncated marker when headLen===0, cutting the omitted-count digits and understating omission",
+        "body": "compress.ts headTailWithin budget===0 returns marker.slice(0,cap) and core.ts markedHeadFallback returns a truncated marker when headLen===0, cutting the omitted-count digits and understating omission when capNow() collapses after repeated read_span spends via bookTelescoped.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "99eded47d293fb8b46a77c09fc99385c403229e3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "core.ts finalizeAlreadyNormalized and compress.ts balanceInfo: the defensive balance clamp slices kept.slice(0,target) fixing only a lone high surrogate, and the balance-only closure can therefore emi",
+        "body": "core.ts finalizeAlreadyNormalized and compress.ts balanceInfo: the defensive balance clamp slices kept.slice(0,target) fixing only a lone high surrogate, and the balance-only closure can therefore emit a grapheme/RI/ZWJ-split tail that repairGraphemeBoundaries (marker-adjacent only) does not re-judge at the text end except for the narrow stripUnsafeTail check.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "99eded47d293fb8b46a77c09fc99385c403229e3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/skim.ts"
+        },
+        "title": "Stat-less skim entries survive structural eviction misses (mutating tools without input.path,/indirect bash mutations) and are then served by read_span without a mandatory expectedHash, laundering sup",
+        "body": "Stat-less skim entries survive structural eviction misses (mutating tools without input.path,/indirect bash mutations) and are then served by read_span without a mandatory expectedHash, laundering superseded content as a trusted current span.\n\nChain: 1) A read result for a path skimStat cannot resolve from the plugin cwd (host/workspace cwd differs, as in the virtual/resolver-blind test paths) is archived by rememberSkim with stat=null, pinning only the archived hash. 2) The file is mutated through a route eviction does not reliably hit: a mutating tool naming the file in a non-path field or patch text, a bash script/indirect command (e.g. an interpreter/script argument or shell variable) with no archived-path token, or a relative mention after 262144 chars, after 1024 tokens, or inside a >1024-char token (forgetSkimMentioned's full-text check only matches the absolute canonical key; its token scan is bounded). Read-only intervening results deliberately do not blanket-evict. 3) read_span is called without expectedHash (optional, normally omitted); the stat-less branch in readSkimSpan serves the archived body while skimStat(key) is still null, so no on-disk stat/content pin can fail closed. 4) The span is normalized/sanitized and booked via bookTelescoped like a legitimate re-emission, so the agent treats the superseded PASS version as current verified content and can overwrite or miss the FAIL/security fix actually on disk.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.ts eviction checks only input.path plus forgetSkimMentioned's bounded 262144-char/1024-token/>1024-char-token scan, while skim.ts readSkimSpan serves stat-null entries when expectedHash is undefined and the path remains unresolved\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "99eded47d293fb8b46a77c09fc99385c403229e3",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "The flag-off rtk branch uses a narrower gate than the main path, so a carefully sized rtk-prefixed bash result that the main gate would sanitize is returned undefined and the host emits it raw.",
-        "body": "The flag-off rtk branch uses a narrower gate than the main path, so a carefully sized rtk-prefixed bash result that the main gate would sanitize is returned undefined and the host emits it raw.\n\nChain: 1) Attacker-controlled bash output (e.g. a crafted filename/test line in rtk git/ls output) contains strong LTR PASS/FAIL text mixed with a strong RTL run, or stray FE00-FE0F/E0100-E01EF/non-emoji ZWJ points, but no code point matched by FLAG_OFF_CONTROL_RE. 2) The payload is sized at or under capNow() and not truncated, so the oversize emissionFromBounded/rewrite path - which does check hasFlagOffControl - is not taken. 3) The rtk branch tests only FLAG_OFF_CONTROL_RE on joined, misses hasMixedStrongDirection/stray-selector/non-emoji-ZWJ, calls spendBudget(joined), and returns undefined. 4) Returning undefined makes the host emit the original joined text verbatim, so terminal bidi/grapheme rendering can displace the FAIL attribution relative to PASS even though the identical non-rtk result would have been routed through sanitizeFlagOff.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: the main/rewrite and sanitizeFlagOff gates use hasFlagOffControl (FLAG_OFF_CONTROL_RE plus hasMixedStrongDirection, stray selectors and non-emoji ZWJ), while the rtk undefined-return branch tests only FLAG_OFF_CONTROL_RE\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A forged omitted-marker planted in the tail segment hijacks the last-plausible-wins re-cap after repeated trusted re-emissions collapse the session budget, understating the genuine omission and suppre",
+        "body": "A forged omitted-marker planted in the tail segment hijacks the last-plausible-wins re-cap after repeated trusted re-emissions collapse the session budget, understating the genuine omission and suppressing grapheme repair, so the FAIL middle is silently dropped behind a reassuring PASS head.\n\nChain: 1) Attacker-controlled read content places a PASS head, a FAIL middle, and a forged marker (e.g. omitted 30 chars) roughly 100 chars into the tail segment, so in the first capped emission both the genuine marker and the forged marker are present and the forged split is within 15% of the genuine 60/40 split. 2) Repeated read_span/tool re-emissions each bookTelescoped-spend their emitted tokens, tightening capNow() tiers for the session. 3) At the smaller cap, recutMarkedOmitted filters plausible markers (claimed >= marker length, <=100M, total <= max(cap,DEFAULT_CAP)+128, split within slack) and takes the LAST plausible one: the forged tail marker wins over the genuine marker, replacing the true large omission with claimed=30 plus only segment-local drops. 4) repairGraphemeBoundaries returns text unchanged when markerCount!==1, so a grapheme-unsafe (split RI/ZWJ) boundary at the genuine cut is not repaired, and finalizeAlreadyNormalized's balance-only closure accepts the balanced, escape-free result. 5) The agent receives PASS head plus 'omitted 30 chars' plus tail, treating the dropped FAIL middle as negligible instead of undelivered.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: recutMarkedOmitted plausible()/last-candidate selection has no marker authentication, repairGraphemeBoundaries no-ops on markerCount!==1, and read_span bookTelescoped spending is the mechanism that tightens capNow() into the re-cap range\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,8 +140,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 3 confidence 0.72"
       },
       {
         "stage": "claude",
@@ -104,7 +151,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -119,7 +166,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -223,17 +270,17 @@
         }
       ]
     },
-    "synthesisAt": 1797447616127,
-    "signature": "415b6ada1eb0ef9fe8663227f1bacf7ce8ebc4646bb1e361c38b376805dcc3cd"
+    "synthesisAt": 1797448124768,
+    "signature": "b9f4744325f3c052ae0b0001590c49d0a9fd249c37f1849a9dba280619d5e8db"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 3,
+    "openMajors": 4,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -241,13 +288,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 9,
-    "openMinors": 3,
+    "openMajors": 1,
+    "openMinors": 6,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -270,29 +317,27 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "5 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Repeated trusted read_span re-emissions spend session budget until capNow() collapses, at which point the marker-preserv",
-      "plugins/omp-token-opt/src/core.ts|security|The flag-off rtk branch uses a narrower gate than the main path, so a carefully sized rtk-prefixed bash result that the ",
-      "plugins/omp-token-opt/src/skim.ts|security|Stat-less skim entries can serve superseded content after an indirect or evasion-shaped mutation: serving does not requi"
+      "plugins/omp-token-opt/src/core.ts|security|A forged omitted-marker planted in the tail segment hijacks the last-plausible-wins re-cap after repeated trusted re-emi",
+      "plugins/omp-token-opt/src/skim.ts|security|Stat-less skim entries survive structural eviction misses (mutating tools without input.path,/indirect bash mutations) a",
+      "|correctness|compress.ts headTailWithin budget===0 returns marker.slice(0,cap) and core.ts markedHeadFallback returns a truncated mar",
+      "|correctness|core.ts finalizeAlreadyNormalized and compress.ts balanceInfo: the defensive balance clamp slices kept.slice(0,target) f",
+      "|correctness|core.ts recutMarkedOmitted: the last plausible omitted-marker wins with only claimed>=marker-length, claimed<=100000000 ",
+      "|correctness|skim.ts readSkimSpan: stat-less entries are served without a mandatory expectedHash while the path remains unresolved fr"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|finalizeAlreadyNormalized balance-only path: `balanceDirectionalIsolates(text,cap)` balanced text trimmed to cap can end",
-      "plugins/omp-token-opt/src/core.ts|correctness|graphemeSafeSliceInfo declares `let escEnd` inside the for(;;) loop but references it after loop exit path via text.slic",
-      "plugins/omp-token-opt/src/core.ts|correctness|spliceLeadingOddRI and compress headTail tailLead count RI runs in 2-code-unit steps stopping at U+200D, so RI+ZWJ+RI co",
-      "plugins/omp-token-opt/src/core.ts|security|Budget-collapse silent truncation: when a re-cap cannot fit head+marker+tail, recutMarkedOmitted returns a bare grapheme",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off gate misses interior grapheme spoofs that are neither Cf nor listed controls: stray U+20E3, skin-tone modifiers",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off interior grapheme spoofs laundered by skim provenance: hasFlagOffControl catches Cf, listed controls, stray sel",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-on mixed-direction protection defeated by split-and-balance plus skim re-emission: finalizeAlreadyNormalized only b",
-      "plugins/omp-token-opt/src/core.ts|security|Forged omitted-marker count-laundering combined with repair suppression: recutMarkedOmitted trusts any plausible marker ",
-      "plugins/omp-token-opt/src/core.ts|security|RTK branch flag-off gate bypass: unlike the main gate, sanitizeFlagOff and finalizeAlreadyNormalized which use hasFlagOf",
-      "plugins/omp-token-opt/src/core.ts|security|RTK flag-off path returns undefined (host emits raw original) when joined is clean under FLAG_OFF_CONTROL_RE but contain",
-      "plugins/omp-token-opt/src/core.ts|security|Re-cap fallbacks emit truncated text with no omitted marker: recutMarkedOmitted returns graphemeSafeSlice(text,cap), emi",
-      "plugins/omp-token-opt/src/core.ts|security|recutMarkedOmitted trusts any marker with claimed>=marker length and head/tail within 15% of 60/40, picking closest to 6"
+      "plugins/omp-token-opt/src/core.ts|correctness|In emissionFromBounded (and the same pattern in recutMarkedOmitted), after a balance trim the retained suffix is re-clea",
+      "plugins/omp-token-opt/src/core.ts|correctness|preCapRaw splices an odd leading regional-indicator run by removing only the lone RI (lead*2 chars) with no ZWJ handling",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off RTK bypass launders through skim provenance into a durable trusted span: a payload that would be sanitized on t",
+      "plugins/omp-token-opt/src/core.ts|security|hasFlagOffControl flags stray U+20E3 keycap marks, skin-tone modifiers not on an emoji base, U+20D0-U+20FF enclosing mar",
+      "plugins/omp-token-opt/src/core.ts|security|recutMarkedOmitted trusts the last plausible omitted marker, requiring only claimed >= marker length, claimed <= 1000000",
+      "plugins/omp-token-opt/src/core.ts|security|repairGraphemeBoundaries returns text unchanged whenever markerCount !== 1. A second marker-like line in retained head/t",
+      "plugins/omp-token-opt/src/skim.ts|security|Stat-less skim entries are served from the archive while the path remains unresolved from the plugin cwd, and read_span "
     ]
   },
   "perLens": [
@@ -305,9 +350,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 4,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -319,7 +364,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -333,7 +378,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-a3a8aa8d77f3",
+    "runId": "ci-swcstudiospace/ultrathink-530-99eded47d293",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

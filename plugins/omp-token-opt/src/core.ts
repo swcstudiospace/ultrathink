@@ -298,22 +298,39 @@ function repairGraphemeBoundaries(text: string): string {
 	// the marker. The text start and tail end were never cut, so a leading mark
 	// or a trailing lone RI/ZWJ there is complete legitimate content.
 	const re = /\n… omitted (\d+) chars …\n/g;
-	let last: RegExpExecArray | null = null;
-	let m: RegExpExecArray | null;
-	let markerCount = 0;
-	while ((m = re.exec(text)) !== null) {
-		last = m;
-		markerCount += 1;
+	const markers = [...text.matchAll(re)];
+	if (markers.length === 0) return text;
+	// A second marker-like line in retained content must not disable repair of
+	// the genuine marker-adjacent boundary (F-2): repair the cut-adjacent ends
+	// at every marker, adjusting each marker's count by its adjacent drops.
+	const segs: string[] = [];
+	let prevEnd = 0;
+	for (let i = 0; i < markers.length; i += 1) {
+		const mk = markers[i] as RegExpExecArray;
+		segs.push(text.slice(prevEnd, mk.index));
+		prevEnd = mk.index + mk[0].length;
 	}
-	if (!last || markerCount !== 1) return text;
-	const head = text.slice(0, last.index);
-	const tail = text.slice(last.index + last[0].length);
-	const newHead = stripUnsafeTail(head);
-	const newTail = stripUnsafeHead(tail);
-	const dropped = head.length - newHead.length + (tail.length - newTail.length);
-	if (dropped === 0) return text;
-	const omitted = Number(last[1]) + dropped;
-	return `${newHead}\n… omitted ${omitted} chars …\n${newTail}`;
+	segs.push(text.slice(prevEnd));
+	const newSegs = segs.map((s, i) => {
+		let out = s;
+		if (i > 0) out = stripUnsafeHead(out);
+		if (i < markers.length) out = stripUnsafeTail(out);
+		return out;
+	});
+	let droppedTotal = 0;
+	for (let i = 0; i < segs.length; i += 1)
+		droppedTotal += (segs[i] as string).length - (newSegs[i] as string).length;
+	if (droppedTotal === 0) return text;
+	let rebuilt = newSegs[0] as string;
+	for (let i = 0; i < markers.length; i += 1) {
+		const mk = markers[i] as RegExpExecArray;
+		const dropped =
+			(segs[i] as string).length -
+			(newSegs[i] as string).length +
+			((segs[i + 1] as string).length - (newSegs[i + 1] as string).length);
+		rebuilt += `\n… omitted ${Number(mk[1]) + dropped} chars …\n${newSegs[i + 1] as string}`;
+	}
+	return rebuilt;
 }
 /** Read-only tools whose results cannot supersede an archived skim body (F-2): only mutating tools (or bash mentioning the path) evict. */
 const READONLY_SKIM_TOOLS = new Set(["read", "read_span", "grep", "glob", "ls", "list", "search", "find", "stat"]);
@@ -1007,9 +1024,10 @@ function emissionFromBounded(
 				retained = retained.slice(0, start);
 			}
 			if (retained !== tailInfo.retainedOut) {
+				const rebalanced = balanceInfo(retained, tailLen);
 				tailInfo = {
-					...balanceInfo(retained, tailLen),
-					retainedInput: copiedPrefixCoverage(rawTail, retained.length),
+					...rebalanced,
+					retainedInput: copiedPrefixCoverage(rawTail, rebalanced.retainedOut.length),
 				};
 			}
 		}
@@ -1070,10 +1088,22 @@ function recutMarkedOmitted(text: string, cap: number): string {
 	};
 	const candidates = matches.filter(plausible);
 	if (candidates.length === 0) return headTailWithin(text, cap);
-	// F-2: the genuine marker follows the head, so a forged marker inside the head
-	// content always precedes it; the LAST plausible marker wins instead of the
-	// one closest to 60%, which a head-sized forgery could beat.
-	const lastM = candidates[candidates.length - 1] as RegExpExecArray;
+	// F-1: neither first- nor last-plausible wins (a forgery can sit in the head
+	// or just after the genuine marker in the tail). A forgery that hides
+	// omission claims a tiny count, so among plausible candidates the largest
+	// claimed omission wins (fail-closed: never understate), tie-broken by
+	// closest to the genuine 60/40 split.
+	const lastM = candidates.reduce((best, cand) => {
+		const candClaim = Number(cand[1]);
+		const bestClaim = Number(best[1]);
+		if (candClaim !== bestClaim) return candClaim > bestClaim ? cand : best;
+		const dev = (x: RegExpExecArray): number => {
+			const h = text.slice(0, x.index).length;
+			const t = text.slice(x.index + x[0].length).length;
+			return Math.abs(h - (h + t) * 0.6);
+		};
+		return dev(cand) < dev(best) ? cand : best;
+	}, candidates[0] as RegExpExecArray);
 	const head = text.slice(0, lastM.index);
 	const tail = text.slice(lastM.index + lastM[0].length);
 	const claimedOmitted = Number(lastM[1]);
@@ -1120,7 +1150,8 @@ function recutMarkedOmitted(text: string, cap: number): string {
 		if (tInfo.trimmed) {
 			const retained = stripUnsafeTail(trimUnterminatedEscape(tInfo.retainedOut));
 			if (retained !== tInfo.retainedOut) {
-				tInfo = { ...balanceInfo(retained, tl), retainedInput: copiedPrefixCoverage(t0, retained.length) };
+				const rebalanced = balanceInfo(retained, tl);
+				tInfo = { ...rebalanced, retainedInput: copiedPrefixCoverage(t0, rebalanced.retainedOut.length) };
 			}
 		}
 		const t = tInfo.text;
@@ -1574,10 +1605,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (cp < 0x1f1e6 || cp > 0x1f1ff) break;
 				lead += 1;
 			}
-			if (lead % 2 === 1)
-				tail =
-					text.slice(tailStart, tailStart + (lead - 1) * 2) +
-					text.slice(tailStart + lead * 2);
+			if (lead % 2 === 1) {
+				// F-5: splice a following ZWJ (+ its joined RI) with the lone RI, as
+				// spliceLeadingOddRI/headTailWithin do, so no leading ZWJ+RI ships
+				// and the dropped ZWJ is counted in the omitted total via tail.length.
+				let rest = tailStart + lead * 2;
+				if (text.codePointAt(rest) === 0x200d) {
+					const joined = text.codePointAt(rest + 1) ?? 0;
+					rest += joined >= 0x1f1e6 && joined <= 0x1f1ff ? 3 : 1;
+				}
+				tail = text.slice(tailStart, tailStart + (lead - 1) * 2) + text.slice(rest);
+			}
 		}
 		const omitted = Math.max(0, text.length - headRetained - tail.length);
 		return `${head}\n… omitted ${omitted} chars …\n${tail}`;
