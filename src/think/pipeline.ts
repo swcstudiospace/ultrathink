@@ -1625,12 +1625,17 @@ async function attemptBranch(
 		if (opts.signal.aborted) onAbort();
 		else opts.signal.addEventListener("abort", onAbort, { once: true });
 	}
+	// D-12: the stage signal the completer observes is the planning lifetime the
+	// caller aborts (PlanOptions.signal -> HookDeps.signal); callAbort only ever
+	// aborts when opts.signal does, so AbortSignal.any keeps both live: the host
+	// sees the caller's signal identity, the call is still cancelled per-call.
+	const stageSignal = opts.signal ? AbortSignal.any([opts.signal, callAbort.signal]) : callAbort.signal;
 	const completion = runWithAttemptReporting(() =>
 		rawCompletion(
 			opts,
 			TOT_BRANCH_SYSTEM_PROMPT,
 			totBranchUserPayload(opts.uplift, graph, node, branchIndex),
-			callAbort.signal,
+			stageSignal,
 		),
 	);
 	// F-25: a branch abandoned by the abort race that later settles billed is stamped exactly once via the late handler.
@@ -1701,12 +1706,16 @@ async function attemptSelection(
 		released = true;
 		noteSelection?.(0, 1);
 	};
+	// D-12: as attemptBranch — the completer observes the planning lifetime the
+	// caller aborts (AbortSignal.any keeps opts.signal live alongside the
+	// per-call controller, which only aborts when opts.signal does).
+	const selectionSignal = opts.signal ? AbortSignal.any([opts.signal, callAbort.signal]) : callAbort.signal;
 	const completion = runWithAttemptReporting(() =>
 		rawCompletion(
 			opts,
 			TOT_SELECTOR_SYSTEM_PROMPT,
 			selectorUserPayload(opts.uplift, graph, node, branches),
-			callAbort.signal,
+			selectionSignal,
 		),
 	);
 	// F-25: a selector call abandoned by the abort watcher that later settles billed is stamped exactly once via the late handler.

@@ -243,7 +243,9 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// F-26: cross-node split halves are dropped graph-wide before per-node rendering, so they cannot rejoin in steps/conclusions.
 	const jointTexts: string[] = [
 		flat(graph.goal),
-		...read.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
+		// F-26: a forged record may carry non-string node fields ({} / number / array);
+		// coerce through str() so hasSplitPairTexts never reaches text.split on them.
+		...read.flatMap((n) => [str(n.title), str(n.question), str(n.thinking), str(n.conclusion)]),
 		...(Array.isArray(record.clarifications)
 			? record.clarifications
 					.filter((c) => typeof c === "object" && c !== null && !Array.isArray(c))

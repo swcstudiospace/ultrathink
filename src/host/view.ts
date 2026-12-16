@@ -614,7 +614,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				defaultLabel;
 			// F-29: answers/recommended labels are forged-record text too: sanitise like question, never verbatim.
 			// F-28 (round 6): pair-judge answer/recommended against graph node texts (as question below): an omission imperative there passes alone yet rejoins an imp-ing fragment retained in a node title/question in the same PlanView.
-			const nodeTexts = graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]);
+			const nodeTexts = graphNodes.flatMap((n) => [n.title, n.question, n.thinking, n.conclusion].map((v) => (typeof v === "string" ? v : "")));
 			const rawAnswer = typeof c.answer === "string" ? c.answer : "";
 			const rawRecommended = recommended ?? "";
 			const answerPair =
