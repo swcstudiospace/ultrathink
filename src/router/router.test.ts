@@ -113,6 +113,21 @@ describe("stickiness", () => {
 		expect(d.decidingClassifier).toBe("pin");
 	});
 
+	test("a sticky continuation after an untraced Wonder decision downgrades to Default", () => {
+		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "rogue-prev");
+		const rogue = { ...wonder, escalation: undefined, escalationId: undefined };
+		for (const d of [
+			turn({ prompt: "tool output", trailingToolResult: true, previousDecision: rogue }, "s1"),
+			turn({ prompt: "retry", reason: "retry", previousDecision: rogue }, "s2"),
+			turn({ prompt: "cont", reason: "continuation", previousDecision: rogue }, "s3"),
+		]) {
+			expect(d.tier).toBe("medium");
+			expect(d.decidingClassifier).toBe("sticky");
+			expect(d.escalationId).toBeUndefined();
+			expect(d.escalation).toBeUndefined();
+		}
+	});
+
 	test("budget-exceeded downgrades even a sticky Wonder continuation", () => {
 		const previous = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "prev");
 		const d = turn(
