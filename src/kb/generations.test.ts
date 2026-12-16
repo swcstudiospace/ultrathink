@@ -2376,7 +2376,7 @@ PRAGMA user_version = 1;
 		const first = mkDeps("failed 987650001 987650002 987650004 987650003 blockedsecretvalue123 bare end");
 		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], first.deps);
 		expect(first.out()).toContain("987650001");
-		expect(first.out()).toContain("987650002");
+		expect(first.out()).not.toContain("987650002");
 		expect(first.out()).toContain("987650004");
 		expect(first.out()).not.toContain("987650003");
 		expect(first.out()).not.toContain("blockedsecretvalue123");
