@@ -221,6 +221,19 @@ describe("trex sandbox env scrub", () => {
 		expect(Object.keys(env)).toEqual(["PATH"]);
 		expect(stripped).toBe(3);
 	});
+
+	test("F-45: symbol-bearing bare credentials under innocuous names are stripped at any length", () => {
+		const { env, stripped } = buildSandboxEnv(
+			{
+				PATH: "/usr/bin",
+				APP_DATA: "S3cure!pw",
+				APP_CONFIG: "L0ngSymbolPassword!WithMoreSymbols#2026",
+			},
+			["PATH", "APP_DATA", "APP_CONFIG"],
+		);
+		expect(Object.keys(env)).toEqual(["PATH"]);
+		expect(stripped).toBe(2);
+	});
 });
 
 describe("trex sandbox runner (real child processes)", () => {

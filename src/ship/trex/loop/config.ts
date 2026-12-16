@@ -376,7 +376,12 @@ export function isForbiddenRequiredArtifact(path: string): boolean {
 	const base = (segs[segs.length - 1] ?? "").toLowerCase();
 	if (segs.some((s) => s === ".git" || s === ".github" || s === "node_modules")) return true;
 	if (/^(?:\.env(?:\.|$)|.*\.envrc?$)/i.test(base) || /\.(pem|key|p12|pfx|keystore)$/i.test(base)) return true;
-	if (["package.json", "bunfig.toml", "pyproject.toml", "cargo.toml", "uv.toml", "uv.lock", "deno.lock", "poetry.lock", "pipfile.lock", "cargo.lock", "gemfile.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "go.mod", "deno.json", "deno.jsonc"].includes(base)) return true;
+	if (["package.json", "bunfig.toml", "pyproject.toml", "cargo.toml", "uv.toml", "uv.lock", "deno.lock", "poetry.lock", "pipfile.lock", "cargo.lock", "gemfile.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "go.mod", "deno.json", "deno.jsonc", "pixi.lock", "npm-shrinkwrap.json", "conda-lock.yml", "conda-lock.yaml", "conda-lock.lock"].includes(base)) return true;
+	// F-51: generic lockfile rule -- any *lock*/*shrinkwrap* basename directs
+	// the next install at resolved package sources/hashes, so it must never
+	// be a writable required artifact (pixi.lock, npm-shrinkwrap.json,
+	// conda-lock.yml, and every future lockfile shape alike).
+	if (/\.lock$/i.test(base) || /(?:^|[-_.])lock(?:file)?(?:\.|$)/i.test(base) || /shrinkwrap/i.test(base)) return true;
 	// F-46 (round 5): executable build wiring isForbiddenFixerFile forbids
 	// for fixers must never be a writable required artifact either.
 	if (["build.sbt", "pom.xml", "build.gradle", "build.gradle.kts", ".gitmodules", "pnpm-workspace.yaml", "pnpm-workspace.yml"].includes(base)) return true;

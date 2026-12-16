@@ -134,7 +134,22 @@ export function isCredentialEnvValue(value: string, name?: string): boolean {
 		/^[A-Za-z0-9+/=_-]+$/.test(trimmed) &&
 		/[A-Za-z]/.test(trimmed) &&
 		/[0-9]/.test(trimmed);
+	// F-45: symbol-bearing bare credentials (S3cure!pw, or a >=24-char
+	// symbol password) under an innocuous name are credentials at ANY
+	// length -- the digit-stripped alnum check and the charset-bounded
+	// blob check both miss them. Only recognisably benign shapes survive
+	// (absolute/relative paths, versions, numbers, booleans/levels above).
+	const symbolCredential =
+		trimmed.length >= 8 &&
+		!/\s/.test(trimmed) &&
+		!trimmed.startsWith("/") &&
+		!trimmed.startsWith("./") &&
+		!trimmed.startsWith("../") &&
+		!/^\d+(?:\.\d+)*$/.test(trimmed) &&
+		/[A-Za-z]/.test(trimmed) &&
+		/[^A-Za-z0-9_.\-]/.test(trimmed);
 	return (
+		symbolCredential ||
 		blob ||
 		shortOrAlphaOrSpaced ||
 		shortCredential ||

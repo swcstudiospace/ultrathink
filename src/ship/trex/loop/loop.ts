@@ -585,7 +585,28 @@ function trexQuarantineSecret(create: boolean): Buffer | null {
 	// together with the first quarantine marker); if mirror and primary differ
 	// the mirror wins and the planted primary is replaced below. With no
 	// mirror, an existing file is unprovenanced -- discard and mint fresh.
-	const mirrorSecret = readTrexQuarantineMirrorSecret();
+	let mirrorSecret = readTrexQuarantineMirrorSecret();
+	// F-50: a pre-planted primary+mirror pair with the same value must not
+	// be adopted as existing==mirror -- a legitimately issued secret also
+	// has a per-cwd .host-secret-<hash> copy written at issuance. With no
+	// per-cwd corroboration, discard both planted copies and mint fresh.
+	if (create && existing && mirrorSecret && existing.equals(mirrorSecret)) {
+		let corroborated = false;
+		try {
+			for (const n of readdirSync(dir)) {
+				if (!n.startsWith(".host-secret-")) continue;
+				try {
+					const b = Buffer.from(readFileSync(join(dir, n), "utf8").trim(), "hex");
+					if (b.length >= 32 && b.equals(existing)) { corroborated = true; break; }
+				} catch { /* skip unreadable */ }
+			}
+		} catch { /* no corroboration */ }
+		if (!corroborated) {
+			try { rmSync(path, { force: true }); } catch { /* recreate below */ }
+			try { rmSync(trexQuarantineMirrorSecretPath(), { force: true }); } catch { /* recreate at write */ }
+			mirrorSecret = null;
+		}
+	}
 	if (create && mirrorSecret && (!existing || !existing.equals(mirrorSecret))) {
 		try { rmSync(path, { force: true }); } catch { /* fall through */ }
 		try {
@@ -675,12 +696,10 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 			writeFileNoFollow(trexQuarantineMirrorPath(cwd), content);
 			// F-47: mirror the SAME secret so deleting the primary secret
 			// alone cannot invalidate every marker copy.
-			try {
-				const sp = trexQuarantineMirrorSecretPath();
-				lstatSync(sp);
-			} catch {
-				writeFileNoFollow(sp, Buffer.from(`${secret.toString("hex")}\n`));
-			}
+			// F-50: always overwrite the mirror secret with the issuance
+			// secret -- a pre-planted mirror copy must never survive as a
+			// validation source for a forged marker.
+			writeFileNoFollow(trexQuarantineMirrorSecretPath(), Buffer.from(`${secret.toString("hex")}\n`));
 		} catch {
 			/* best-effort mirror; primary marker above still quarantines */
 		}
@@ -835,9 +854,19 @@ export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 		// only to mirror/per-cwd anchors) must validate, and deleting the one
 		// primary secret must not clear quarantine while copies survive. A
 		// forged marker only ever *adds* fail-closed quarantine.
-		const secretsList = [trexQuarantineSecret(false), perCwdSecret, readTrexQuarantineMirrorSecret()].filter(
-			(s): s is Buffer => s !== null,
-		);
+		// F-50: no secret authenticates alone -- a same-uid helper can plant
+		// any one predictable secret file (primary, per-cwd, or mirror) plus
+		// a marker MACed under it. Only the per-cwd secret corroborated by
+		// an equal primary or mirror copy (all written together at real
+		// issuance) validates; a lone planted copy never does.
+		const primarySecret = trexQuarantineSecret(false);
+		const mirrorSecretForValidation = readTrexQuarantineMirrorSecret();
+		const secretsList: Buffer[] =
+			perCwdSecret !== null &&
+			((primarySecret !== null && primarySecret.equals(perCwdSecret)) ||
+				(mirrorSecretForValidation !== null && mirrorSecretForValidation.equals(perCwdSecret)))
+				? [perCwdSecret]
+				: [];
 		if (secretsList.length === 0) return false;
 		const cwdHash = trexQuarantineCwdHash(cwd);
 		const validAt = (abs: string, secret: Buffer): boolean => {
@@ -1013,8 +1042,16 @@ export function trexFinishTreeDigestFor(cwd: string): string | undefined {
 }
 export function killSurvivingTrexFixerProcesses(): boolean {
 	if (!lastFixerPidsBefore) return false;
-	try { return killFixerSpawnedProcesses(lastFixerPidsBefore); }
-	finally { fixerOwnedPids.clear(); }
+	// F-49: this is the final sweep -- clear ALL module state (snapshot,
+	// window cwd, owned records) so repeated post-redact/late sweeps and a
+	// later no-fixer round never re-sweep against a stale snapshot/cwd.
+	const before = lastFixerPidsBefore;
+	try { return killFixerSpawnedProcesses(before); }
+	finally {
+		fixerOwnedPids.clear();
+		lastFixerPidsBefore = undefined;
+		fixerWindowCwd = undefined;
+	}
 }
 /** F-46: fingerprint-only tree digest (path+fp, sorted) so the outer driver
  * can detect any file written during its redact/write gap, even by a
@@ -1070,6 +1107,32 @@ function pidCwdInside(pid: number, root: string): boolean {
 		return cwd === rootReal || cwd.startsWith(`${rootReal}/`);
 	} catch { return false; }
 }
+/** F-52/F-47: cheap poll -- BFS only OUR descendant tree via per-pid
+ * task/children files (never a full /proc scan), recording new-in-window
+ * descendants (pid+start) while their ppid chain still reaches us, so a
+ * later double-fork/reparent cannot erase ownership. Recording only:
+ * killing happens at settle/finish sweeps, off the timer. */
+function recordOwnDescendantPids(before: Map<number, string>): void {
+	const queue: number[] = [process.pid];
+	const seen = new Set<number>(queue);
+	while (queue.length > 0) {
+		const pid = queue.shift() as number;
+		let tids: string[] = [];
+		try { tids = readdirSync(`/proc/${pid}/task`); } catch { continue; }
+		for (const tid of tids) {
+			let text = "";
+			try { text = readFileSync(`/proc/${pid}/task/${tid}/children`, "utf8"); } catch { continue; }
+			for (const tok of text.split(/\s+/)) {
+				const child = Number(tok);
+				if (!Number.isInteger(child) || child <= 0 || seen.has(child)) continue;
+				seen.add(child);
+				queue.push(child);
+				const st = pidStartTime(child);
+				if (st && before.get(child) !== st) fixerOwnedPids.set(child, st);
+			}
+		}
+	}
+}
 function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 	if (before.size === 0) return false;
 	for (const [pid, start] of fixerOwnedPids)
@@ -1123,29 +1186,24 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 		// same-uid processes are spared.
 		// F-47: reparenting race -- a helper that double-forks to init within one poll has no ppid chain to us, but a pid first seen in the fixer window with its cwd inside the checkout is fixer-owned (unrelated concurrent sessions work in other cwds).
 		// F-47: a helper that double-forked/setsid'd and chdir'd outside before the first poll is reparented to init (ppid 1) while new in the window -- owned despite cwd/descendant loss; pre-existing processes (before match) are spared.
-		const cwdOwned = before.get(pid) !== start && fixerWindowCwd !== undefined && pidCwdInside(pid, fixerWindowCwd);
-		// F-48 (round 6): a pid new in the fixer window reparented to init
-		// (ppid 1: double-fork/setsid within one poll, cwd now elsewhere) is
-		// fixer-owned; likewise any new pid holding/inspecting paths inside
-		// the checkout (fd links, exe/cmdline) even when spawned through a
-		// pre-existing supervisor whose ppid chain never reaches us.
-		const ppid1Owned = before.get(pid) !== start && pidPpid(pid) === 1;
-		const referencesCheckout = before.get(pid) !== start && fixerWindowCwd !== undefined && (() => {
-			try {
-				const rootReal = realpathSync(fixerWindowCwd);
-				try { if (readdirSync(`/proc/${pid}/fd`).some((fd) => { try { const t = realpathSync(`/proc/${pid}/fd/${fd}`); return t === rootReal || t.startsWith(`${rootReal}/`); } catch { return false; } })) return true; } catch { /* no fd access */ }
-				try { const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8"); if (cmd.includes(rootReal)) return true; } catch { /* absent */ }
-				return false;
-			} catch { return false; }
-		})();
-		if (before.get(pid) === start && !owned && !cwdOwned && !ppid1Owned && !referencesCheckout) return false;
-		if (before.get(pid) !== start && !owned && !cwdOwned && !ppid1Owned && !referencesCheckout && !isOwnDescendant(pid)) return false;
+		// F-49: cwd-inside-checkout and ppid==1 are NOT ownership evidence --
+		// an unrelated concurrent session in the same checkout, or a daemon
+		// orphaned to init during the window, would match both. Only
+		// positive origin (recorded owned / descendant of owned / own
+		// descendant first seen in the window) makes a victim. New pids
+		// with no positive origin -- incl. helpers spawned through a
+		// pre-existing supervisor (F-47) -- are never killed here; the
+		// unattributed-new-process check after the kill passes fails
+		// closed (blocks patch collection) instead.
+		const newInWindow = before.get(pid) !== start;
+		if (before.get(pid) === start && !owned) return false;
+		if (newInWindow && !owned && !isOwnDescendant(pid)) return false;
 		try {
 			const status = readFileSync(`/proc/${pid}/status`, "utf8");
 			const m = /^Uid:\s+(\d+)/m.exec(status);
 			if (euid !== undefined && m && Number(m[1]) !== euid) return false;
 		} catch { return false; }
-		if (recorded !== start && (isOwnDescendant(pid) || cwdOwned || ppid1Owned || referencesCheckout)) fixerOwnedPids.set(pid, start);
+		if (recorded !== start && isOwnDescendant(pid)) fixerOwnedPids.set(pid, start);
 		return true;
 	};
 	// F-48: freeze (SIGSTOP) before SIGKILL so a forking helper cannot
@@ -1155,15 +1213,43 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 	// redact/write gap was killed, since it may have written files in the gap.
 	let killedAnyVictim = false;
 	for (let pass = 0; pass < 25; pass += 1) {
-		const victims = [...snapshotLivePids().keys()].filter(isVictim);
+		// F-52: prefilter to recorded-owned or new-in-window pids before the
+		// per-pid synchronous stat/status/fd/cmdline reads -- pre-existing
+		// unrelated processes are never inspected, let alone killed.
+		const liveNow = snapshotLivePids();
+		const victims = [...liveNow.entries()]
+			.filter(([pid, start]) => fixerOwnedPids.get(pid) === start || before.get(pid) !== start)
+			.map(([pid]) => pid)
+			.filter(isVictim);
 		if (victims.length === 0) return killedAnyVictim;
 		killedAnyVictim = true;
 		for (const pid of victims) { try { process.kill(pid, "SIGSTOP"); } catch { /* gone */ } }
 		for (const pid of victims) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
 		try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); } catch { /* no-wait */ }
 	}
+	// F-47/F-49: unattributed new same-uid pids spawned through a
+	// pre-existing supervisor (ppid existed in `before` with same start,
+	// ppid != 1) are NOT killed -- origin cannot be proven -- but a sweep
+	// finding one still fails closed (caller blocks/quarantines), so a
+	// surviving helper's writes can never be collected as a legit change.
+	// Orphans reparented to init (ppid 1) are spared entirely.
+	let unattributedNewProcess = false;
+	try {
+		for (const [pid, start] of snapshotLivePids()) {
+			if (pid === process.pid || ancestors.has(pid) || before.get(pid) === start) continue;
+			const supervisor = pidPpid(pid);
+			if (supervisor === null || supervisor === 1 || supervisor === process.pid) continue;
+			if (before.get(supervisor) === undefined || before.get(supervisor) !== pidStartTime(supervisor)) continue;
+			try {
+				const m = /^Uid:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
+				if (euid !== undefined && m && Number(m[1]) !== euid) continue;
+			} catch { continue; }
+			unattributedNewProcess = true;
+			break;
+		}
+	} catch { /* no /proc: unattributed check unavailable */ }
 	// F-48: survivors remain -- caller must fail closed (quarantine).
-	return killedAnyVictim || [...snapshotLivePids().keys()].some(isVictim);
+	return killedAnyVictim || unattributedNewProcess || [...snapshotLivePids().keys()].some(isVictim);
 }
 function pinSpoolDir(dir: string): void {
 	spoolDirPins.set(dir, (spoolDirPins.get(dir) ?? 0) + 1);
@@ -2826,6 +2912,11 @@ const FORBIDDEN_FIXER_BASENAMES = new Set([
 	"go.sum",
 	"Gemfile.lock",
 	"flake.lock",
+	"pixi.lock",
+	"npm-shrinkwrap.json",
+	"conda-lock.yml",
+	"conda-lock.yaml",
+	"conda-lock.lock",
 	// F-39: common test-wiring/build manifests a fixer must never weaken.
 	"pom.xml",
 	"build.gradle",
@@ -2874,6 +2965,11 @@ function isForbiddenFixerFile(path: string): boolean {
 	const segments = normalized.split("/").filter((segment) => segment.length > 0);
 	const base = segments[segments.length - 1] ?? normalized;
 	if (segments.includes("node_modules") || segments.includes(".git")) return true;
+	// F-51: generic lockfile rule (pixi.lock, npm-shrinkwrap.json,
+	// conda-lock.yml, any future *lock* shape) -- a fixer edit to a
+	// lockfile directs the next install at attacker sources/hashes and
+	// must never finish RESOLVED into the collected patch.
+	if (/\.lock$/i.test(base) || /(?:^|[-_.])lock(?:file)?(?:\.|$)/i.test(base) || /shrinkwrap/i.test(base)) return true;
 	// F-45: .cargo/config.toml sets rustc wrapper/runner executed on build;
 	// any .cargo config under the checkout is build wiring, never a fix.
 	if (segments.includes(".cargo")) return true;
@@ -3357,6 +3453,13 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// no fixer descendant may outlive artefact resolution into the
 			// caller's redact/write gap; survivors quarantine fail-closed.
 			try { killSurvivors = killFixerSpawnedProcesses(firstFixerPidsBefore); } catch { killSurvivors = true; }
+		} else {
+			// F-49: a no-fixer round clears stale snapshot/cwd/owned/digest
+			// state from an earlier round in this process.
+			lastFixerPidsBefore = undefined;
+			fixerWindowCwd = undefined;
+			fixerOwnedPids.clear();
+			lastFinishTreeDigest = undefined;
 		}
 		if (killSurvivors) unrestoredRestoreRoots.add(input.cwd);
 		const runHasUnrestored =
@@ -3847,9 +3950,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// the first post-session sweep would reparent it to init, where
 		// isOwnDescendant can no longer see it. Recorded ownership (start-
 		// time validated) keeps reparented helpers killable in later sweeps.
+		// F-52: record-only targeted descendant BFS on a 50ms timer (no
+		// full-/proc synchronous scan, no event-loop starvation of the
+		// worktree heartbeat timers); killing happens at settle below.
 		const fixerPoll = setInterval(() => {
-			try { killFixerSpawnedProcesses(fixerPidsBefore); } catch { /* next poll */ }
-		}, 5);
+			try { recordOwnDescendantPids(fixerPidsBefore); } catch { /* next poll */ }
+		}, 50);
 		(fixerPoll as { unref?: () => void }).unref?.();
 		try {
 			fixerResult = await input.fixer(fixerInput, { signal: input.signal });
@@ -4044,19 +4150,50 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			}
 			return reachable.has(form.length);
 		};
+		// F-46: fixerResults summaries are published in the artefact, so
+		// fragments there tile together with fragments in the retained
+		// patch -- audit summaries as extra after-texts (before = empty).
+		const summaryTexts = fixerResults.map((r) => r.summary ?? "");
+		const auditAfterTexts: (string | null)[] = [...afterTexts, ...summaryTexts];
+		const auditBeforeTexts: (string | null)[] = [...beforeTexts, ...summaryTexts.map(() => "")];
 		const fragmentedSecret = hostSecretValues.some((s) => {
+			const bytes = [...Buffer.from(s, "utf8")];
+			const rot13 = s.replace(/[a-zA-Z]/g, (c) => String.fromCharCode((c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26)));
+			// F-46: every encoding containsSecret checks as a whole form
+			// must also tile fragmented across files/summaries: rot13,
+			// raw-reversed (symbols kept), char-code and \x/\u/base32
+			// forms, and single-byte-xor decimal sequences (all keys).
+			const xorForms: string[] = [];
+			if (s.length >= 8) {
+				for (let key = 0; key < 256; key += 1) {
+					xorForms.push(bytes.map((b) => String(b ^ key)).join(" "));
+					xorForms.push(bytes.map((b) => String(b ^ key)).join(","));
+				}
+			}
+			let base32Form = "";
+			try { base32Form = Buffer.from(s, "utf8").toString("base32" as BufferEncoding); } catch { /* unsupported */ }
 			const forms = [
 				s,
 				Buffer.from(s, "utf8").toString("base64").replace(/=+$/, ""),
+				Buffer.from(s, "utf8").toString("base64url"),
 				Buffer.from(s, "utf8").toString("hex"),
 				alnum(s),
 				[...alnum(s)].reverse().join(""),
+				[...s].reverse().join(""),
+				rot13,
+				base32Form,
+				bytes.join(" "),
+				bytes.join(","),
+				bytes.join(";"),
+				bytes.map((b) => `\\x${b.toString(16).padStart(2, "0")}`).join(""),
+				bytes.map((b) => `\\u00${b.toString(16).padStart(2, "0")}`).join(""),
+				...xorForms,
 			];
-			return forms.some((f) => f.length >= 8 && tilesAcrossFiles(f, afterTexts) && !tilesAcrossFiles(f, beforeTexts));
+			return forms.some((f) => f.length >= 8 && tilesAcrossFiles(f, auditAfterTexts) && !tilesAcrossFiles(f, auditBeforeTexts));
 		});
 		const allCaptured = afterTexts.every((t) => t !== null);
-		const joinedAfter = allCaptured ? (afterTexts as string[]).join("") : "";
-		const joinedBefore = beforeTexts.map((t) => t ?? "").join("");
+		const joinedAfter = allCaptured ? auditAfterTexts.map((t) => t ?? "").join("") : "";
+		const joinedBefore = auditBeforeTexts.map((t) => t ?? "").join("");
 		const aggregateSecret =
 			allCaptured &&
 			(containSecretAggregate(joinedAfter, joinedBefore) ||

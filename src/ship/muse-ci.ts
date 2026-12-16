@@ -66,6 +66,7 @@ import {
 	type CiSuitesSession,
 	type CiSuitesVerdictInfo,
 } from "./ci-suites.ts";
+import { killSurvivingTrexFixerProcesses, trexFinishTreeDigestFor, trexTreeDigest } from "./trex/loop/loop.ts";
 import {
 	anyHierarchyLegCredentialed,
 	createHierarchySession,
@@ -854,6 +855,19 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		});
 		return finish(initial);
 	}
+	// F-48: fresh digest at patch collection -- a surviving helper writing
+	// between ci-suites' late digest check and this collection must differ
+	// from the finish-time baseline and refuse collection, not be committed
+	// as a legitimate change. Unavailable baseline + blocked flag fail closed.
+	const trexSafeToCollectPatch = async (): Promise<boolean> => {
+		if (ciSuitesBlocked || lastCiSuitesInfo?.blocked === true) return false;
+		try { if (killSurvivingTrexFixerProcesses()) return false; } catch { return false; }
+		const baseline = trexFinishTreeDigestFor(input.cwd);
+		if (baseline !== undefined) {
+			try { return (await trexTreeDigest(input.cwd)) === baseline; } catch { return false; }
+		}
+		return true;
+	};
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
 		run,
 		cwd: input.cwd,
@@ -867,6 +881,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			return result;
 		},
 		fix: async (findings, headSha, round) => {
+			if (!(await trexSafeToCollectPatch())) {
+				ciSuitesBlocked = true;
+				return { ok: false, error: "trex quarantine: tree changed or fixer survivors present at patch collection; refusing to collect/push" };
+			}
 			const promptPrefix = await ciSuites.prefixFor({ headSha, changedFiles: getPrFiles() });
 			const fixed = await fixMuseFindings({
 				run,

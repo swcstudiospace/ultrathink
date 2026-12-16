@@ -1547,9 +1547,21 @@ export async function createCiSuitesSession(
 					// and a post-loop digest must differ from baseline, not
 					// become it. Fallback: kill survivors first, then digest.
 					try { treeDigestBeforeRedact = trexFinishTreeDigestFor(cwd); } catch { treeDigestBeforeRedact = undefined; }
+					// F-48: an unavailable baseline fails closed (blocks) -- it
+					// never skips the comparisons below. The post-finish
+					// fallback requires TWO identical consecutive digests
+					// after the kill sweep, so a write during the walk is
+					// detected as instability instead of absorbed.
+					let treeDigestUnavailable = !treeDigestBeforeRedact;
 					if (!treeDigestBeforeRedact) {
-						try { killSurvivingTrexFixerProcesses(); } catch { /* digest comparison still runs */ }
-						try { treeDigestBeforeRedact = await trexTreeDigest(cwd); } catch { treeDigestBeforeRedact = undefined; }
+						let fallbackSurvivors = false;
+						try { fallbackSurvivors = killSurvivingTrexFixerProcesses(); } catch { fallbackSurvivors = true; }
+						try {
+							const d1 = await trexTreeDigest(cwd);
+							const d2 = await trexTreeDigest(cwd);
+							if (d1 && d1 === d2) { treeDigestBeforeRedact = d1; treeDigestUnavailable = false; }
+						} catch { /* unavailable stays fail-closed */ }
+						if (fallbackSurvivors) treeDigestUnavailable = true;
 					}
 					const redactedArtefact = await redactArtefact(loopArtefact, secrets);
 					// F-51: post-redact stability audit -- during the redact
@@ -1560,8 +1572,8 @@ export async function createCiSuitesSession(
 					// quarantine marker block this round and quarantine the cwd.
 					let postRedactSurvivors = false;
 					try { postRedactSurvivors = killSurvivingTrexFixerProcesses(); } catch { postRedactSurvivors = true; }
-					let treeChangedDuringRedact = false;
-					if (treeDigestBeforeRedact !== undefined) {
+					let treeChangedDuringRedact = treeDigestUnavailable;
+					if (treeDigestBeforeRedact !== undefined && !treeDigestUnavailable) {
 						try { treeChangedDuringRedact = (await trexTreeDigest(cwd)) !== treeDigestBeforeRedact; }
 						catch { treeChangedDuringRedact = true; }
 					}
@@ -1587,8 +1599,8 @@ export async function createCiSuitesSession(
 					{
 						let lateSurvivors = false;
 						try { lateSurvivors = killSurvivingTrexFixerProcesses(); } catch { lateSurvivors = true; }
-						let lateChanged = false;
-						if (treeDigestBeforeRedact !== undefined) {
+						let lateChanged = treeDigestUnavailable;
+						if (treeDigestBeforeRedact !== undefined && !treeDigestUnavailable) {
 							try { lateChanged = (await trexTreeDigest(cwd)) !== treeDigestBeforeRedact; } catch { lateChanged = true; }
 						}
 						if (lateSurvivors || lateChanged) {
