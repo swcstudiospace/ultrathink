@@ -94,7 +94,7 @@ const traceFingerprint = (d: RoutingDecision): string =>
 		d.signals?.heuristicTier ?? "", d.signals?.heuristicRule ?? "",
 	]);
 
-/** Hard bound on retained traces (F-4): enforced FIFO at registration. */
+/** Retained for compatibility; traces are NOT FIFO-evicted (F-6): eviction would retroactively untrace genuine Wonder turns recorded earlier in the process. */
 export const MAX_ISSUED_WONDER_TRACES = 1024;
 /** Maximum sticky/direct hops one escalation may be inherited through (F-4). */
 export const MAX_WONDER_INHERITANCE_HOPS = 32;
@@ -137,13 +137,9 @@ const registerIssuedWonderTrace = (d: RoutingDecision): void => {
 	if (typeof d.timestamp === "number" && Number.isFinite(d.timestamp) && Number.isFinite(escalationAt) && d.timestamp - escalationAt > WONDER_INHERITANCE_TTL_MS) return;
 	issuedWonderTraces.delete(d.id);
 	issuedWonderTraces.set(d.id, { fingerprint: traceFingerprint(d), depth, escalationAt });
-	// F-4: bounded growth. Evict oldest first; an evicted trace can no
-	// longer be inherited from, and fails the guardrail fingerprint check.
-	while (issuedWonderTraces.size > MAX_ISSUED_WONDER_TRACES) {
-		const oldest = issuedWonderTraces.keys().next().value;
-		if (oldest === undefined) break;
-		issuedWonderTraces.delete(oldest);
-	}
+	// F-6: no FIFO eviction. Guardrail traceability is for the process
+	// lifetime, so a bounded ledger that evicts creators would
+	// retroactively make genuine recorded Wonder turns untraceable.
 };
 
 /** True iff this module minted this exact Wonder trace in this process (accounting guardrail consumes this). */
@@ -269,7 +265,9 @@ export function routeTurn(
 		// issued trace; one escalation cannot fund Wonder indefinitely.
 		const issuedEntry = issuedWonderTraces.get(prev.id);
 		if (issuedEntry) {
-			if (issuedEntry.depth > MAX_WONDER_INHERITANCE_HOPS) return false;
+			// F-5: the heir built from this trace would be depth+1, so a
+			// previous heir already at the cap cannot fund another hop.
+			if (issuedEntry.depth >= MAX_WONDER_INHERITANCE_HOPS) return false;
 			if (Number.isFinite(now) && Number.isFinite(issuedEntry.escalationAt) && now - issuedEntry.escalationAt > WONDER_INHERITANCE_TTL_MS) return false;
 		}
 		const esc = prev.escalation;

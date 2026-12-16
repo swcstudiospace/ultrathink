@@ -319,18 +319,19 @@ describe("tier config", () => {
 });
 
 describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () => {
-	test("F-4: trace ledger is bounded; the earliest trace is evicted past MAX", () => {
+	test("F-6: trace ledger retains the earliest trace past MAX (no retroactive untraceability)", () => {
 		const first = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "early-wonder");
 		for (let i = 0; i < MAX_ISSUED_WONDER_TRACES + 2; i++) {
 			turn({ prompt: "hard", classifier: ok("high", 0.2) }, `later-wonder-${i}`);
 		}
-		expect(hasIssuedWonderTrace(first)).toBe(false);
+		expect(hasIssuedWonderTrace(first)).toBe(true);
 		const cont = turn(
 			{ prompt: "log", trailingToolResult: true, previousDecision: first },
 			"early-cont",
 		);
-		expect(cont.tier).toBe("medium");
-		expect(cont.escalationId).toBeUndefined();
+		expect(cont.tier).toBe("high");
+		expect(cont.escalationId).toBe(first.escalationId);
+		expect(hasIssuedWonderTrace(cont)).toBe(true);
 	});
 
 	test("F-4: one escalation cannot be perpetuated past the hop cap or TTL", () => {

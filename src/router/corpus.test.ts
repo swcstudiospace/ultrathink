@@ -75,6 +75,8 @@ describe("pre-recorded corpus (27 cases, expectations fixed before any run)", ()
 		expect(() => validateCorpusCases([{ ...cases[0]!, previousCaseId: cases[1]!.id }, cases[1]])).toThrow();
 		expect(() => validateCorpusCases([{ ...cases[0]!, previousCaseId: cases[0]!.id }])).toThrow();
 		expect(validateCorpusCases([cases[0]!, { ...cases[1]!, previousCaseId: cases[0]!.id }])).toHaveLength(2);
+		// F-9: previousCaseId + previousPhase together are rejected, not silently overwritten.
+		expect(() => validateCorpusCases([cases[0]!, { ...cases[1]!, previousCaseId: cases[0]!.id, previousPhase: "planning" }])).toThrow();
 	});
 
 	test("C13 adjudication (R-4): classifier low + adverse confidence lands on Default, never Budget", () => {

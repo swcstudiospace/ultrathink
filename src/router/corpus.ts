@@ -72,6 +72,9 @@ export function validateCorpusCases(value: unknown): CorpusCase[] {
 		if (c.previousCaseId !== undefined && typeof c.previousCaseId !== "string") bad("previousCaseId");
 		if (typeof c.previousCaseId === "string" && hasReportBreakout(c.previousCaseId)) bad("previousCaseId");
 		if (c.previousPhase !== undefined && !["planning", "implementation", "lightweight"].includes(c.previousPhase as string)) bad("previousPhase");
+		// F-9: both links would let previousPhase silently overwrite the
+		// previousCaseId seed in runCorpus; reject the combination.
+		if (c.previousCaseId !== undefined && c.previousPhase !== undefined) bad("previousCaseId/previousPhase");
 		// Duplicate ids would silently overwrite in runCorpus' Map, and a
 		// previousCaseId must reference an earlier case (not self, forward,
 		// or dangling) or the continuation silently loses its seed decision.

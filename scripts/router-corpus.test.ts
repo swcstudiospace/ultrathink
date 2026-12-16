@@ -63,6 +63,20 @@ describe("router-corpus report path (F-2)", () => {
 		}
 	});
 
+	test("F-8: a FIFO at the report path is rejected promptly, never blocks on open", () => {
+		const inTreeDir = mkdtempSync(join(repoRoot, ".corpus-link-test-"));
+		scratch = inTreeDir;
+		try {
+			const fifo = join(inTreeDir, "report.md");
+			expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, fifo)], { cwd: repoRoot, timeout: 5000 });
+			expect(proc.exitCode).not.toBe(0);
+		} finally {
+			scratch = undefined;
+			rmSync(inTreeDir, { recursive: true, force: true });
+		}
+	});
+
 	test("a hardlink to a trusted in-tree document is rejected and left unchanged", () => {
 		const inTreeDir = mkdtempSync(join(repoRoot, ".corpus-link-test-"));
 		scratch = inTreeDir;

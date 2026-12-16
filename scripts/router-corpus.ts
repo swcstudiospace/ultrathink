@@ -59,6 +59,11 @@ function validatedOutPath(arg: string): string {
 		if (i === relParts.length - 1 && stat.isFile() && stat.nlink > 1) {
 			throw new Error(`report path must not be a hardlink: ${arg}`);
 		}
+		// F-8: a FIFO/non-regular file at the destination must be rejected
+		// here, before any blocking open can hang on it.
+		if (i === relParts.length - 1 && !stat.isFile()) {
+			throw new Error(`report path must be a regular file: ${arg}`);
+		}
 	}
 	return out;
 }
@@ -92,7 +97,7 @@ function writeReport(dest: string, report: string): void {
 			closeSync(dirFd);
 			dirFd = next;
 		}
-		const fd = openSync(`/proc/self/fd/${dirFd}/${relParts[relParts.length - 1] as string}`, constants.O_WRONLY | constants.O_CREAT | nofollow, 0o666);
+		const fd = openSync(`/proc/self/fd/${dirFd}/${relParts[relParts.length - 1] as string}`, constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK | nofollow, 0o666);
 		try {
 			writeChecked(fd);
 		} finally {
@@ -105,8 +110,12 @@ function writeReport(dest: string, report: string): void {
 			// Only fall back when the fd-relative walk itself is
 			// unavailable; a check failure on an opened file (symlink,
 			// hardlink, not regular) must fail closed, not retry by path.
-			if (error instanceof Error && /regular single-link/.test(error.message)) throw error;
-			const fd = openSync(dest, constants.O_WRONLY | constants.O_CREAT | nofollow, 0o666);
+			// F-7: ELOOP/symlink failures from the fd-relative walk fail
+			// closed; a by-path retry would follow a swapped intermediate
+			// symlink outside the work tree.
+			const code = (error as NodeJS.ErrnoException | undefined)?.code;
+			if (code === "ELOOP" || (error instanceof Error && (/regular single-link/.test(error.message) || /ELOOP|too many levels of symbolic links|symlink/i.test(error.message)))) throw error;
+			const fd = openSync(dest, constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK | nofollow, 0o666);
 			try {
 				writeChecked(fd);
 			} finally {

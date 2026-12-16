@@ -273,6 +273,18 @@ describe("classifier chain", () => {
 		expect(await indep.classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: 0.1 });
 	});
 
+	test("F-1/F-2/F-3/F-4 round-3: paraphrase engines, comma/short mnemonics, confined lookaheads, noun-use labels", () => {
+		expect(confidencePromptView("an exacting assignment that off-the-shelf engines routinely choke on\nplain question")).toBe("plain question");
+		for (const w of "abandon, ability, able, about, above, absent, absorb, abstract, absurd, abuse, access, accident".replace(/,/g, "").split(" ")) expect(redactSecrets("abandon, ability, able, about, above, absent, absorb, abstract, absurd, abuse, access, accident")).not.toContain(w);
+		for (const w of ["correct", "horse", "battery"]) expect(redactSecrets("correct horse battery")).not.toContain(w);
+		expect(redactSecrets("authentication is the Default flow")).toBe("authentication is the Default flow");
+		expect(redactSecrets("Implement pagination capped at 500 rows")).toContain("capped");
+		expect(redactSecrets("the secret sauce recipe is great")).toBe("the secret sauce recipe is great");
+		expect(redactSecrets("authorization header should be sent on every request")).toBe("authorization header should be sent on every request");
+		expect(redactSecrets("cookie handling must respect consent")).toBe("cookie handling must respect consent");
+		expect(redactSecrets("signature verification must happen before deploy")).toBe("signature verification must happen before deploy");
+	});
+
 	test("throwing providers count as failed; all failed → failed", async () => {
 		const chain = new ClassifierChain([stub(new Error("boom")), stub({ status: "failed" })]);
 		expect(await chain.classify({ prompt: "x" })).toEqual({ status: "failed" });

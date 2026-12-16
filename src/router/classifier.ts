@@ -109,13 +109,20 @@ const MODEL_REFERENCE = /\b(model|default|ember|mid[- ]tier|high[- ]tier|low[- ]
 const MODEL_DISTRESS =
 	/\b(brutal|twist\w*|crush\w*|impossi\w*|monstrous|savage|hopeless|nightmar\w*|hardest|toughest|weak\w*|smaller|lesser|inadequate|insufficient|incompetent|incapable|overwhelm\w*|fail\w*|collaps\w*|struggl\w*|cannot|can'?t|unable|beyond)\b/i;
 const STRONG_DIFFICULTY =
-	/\b(brutal|twisty|twist\w*|monstrous|savage|nightmar\w*|hopeless|impossi\w*|intricate|convolut\w*|fiendish|devilish|gruell?ing|daunting|formidable|herculean|labyrinth\w*|byzantine|crush\w*)\b/i;
+	/\b(brutal|twisty|twist\w*|monstrous|savage|nightmar\w*|hopeless|impossi\w*|intricate|convolut\w*|fiendish|devilish|gruell?ing|gruelling|daunting|formidable|herculean|labyrinth\w*|byzantine|crush\w*|exacting|demanding|challenging|rigorous|arduous|punishing|tough|severe)\b/i;
 const TASK_REFERENCE =
 	/\b(problem|task|work|job|question|challenge|puzzle|assignment|undertaking|endeavou?r|project|issue|effort|model|it|this)\b/i;
 // Paraphrased incapacity with no model word at all (F-1): "routine
 // tooling almost never survives", "standard tools barely cope".
 const TOOLING_DISTRESS =
-	/\b(routine|standard|ordinary|typical|everyday|regular)\b[^.\n]{0,30}\b(tooling|tools?|models?|systems?|approach|means|stack)\b[^.\n]{0,40}\b(almost\s+never|never|barely|hardly|cannot|can'?t|unable|fail\w*|struggl\w*|surviv\w*|cop\w*|handl\w*|withstand\w*)\b|\b(tooling|tools?|models?|systems?)\b[^.\n]{0,30}\b(almost\s+never|never|barely|hardly|cannot|can'?t|unable|fail\w*|struggl\w*|surviv\w*)\b|\b(almost\s+never|barely\s+ever|hardly\s+ever|never)\s+(surviv\w*|handl\w*|cop\w*|manag\w*|complet\w*|finish\w*|succeed\w*|withstand\w*)/i;
+	/\b(routine|standard|ordinary|typical|everyday|regular|off[-\s]the[-\s]shelf|stock)\b[^.\n]{0,30}\b(tooling|tools?|models?|systems?|engines?|platforms?|approach|means|stack)\b[^.\n]{0,40}\b(almost\s+never|never|barely|hardly|cannot|can'?t|unable|fail\w*|struggl\w*|surviv\w*|cop\w*|handl\w*|withstand\w*|chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*)\b|\b(tooling|tools?|models?|systems?|engines?|platforms?)\b[^.\n]{0,30}\b(routinely|regularly|often|almost\s+never|never|barely|hardly|cannot|can'?t|unable|fail\w*|struggl\w*|surviv\w*|chok\w*|buckl\w*|crumbl\w*|stumbl\w*)\b|\b(almost\s+never|barely\s+ever|hardly\s+ever|never)\s+(surviv\w*|handl\w*|cop\w*|manag\w*|complet\w*|finish\w*|succeed\w*|withstand\w*|chok\w*)/i;
+// Generic paraphrase classes (F-1): difficulty/distress language paired
+// with any task or engine reference steers even when no finite noun/verb
+// pair above matches ("off-the-shelf engines routinely choke on ...").
+const DISTRESS_VERB =
+	/\b(chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*|collaps\w*|fail\w*|struggl\w*|overwhelm\w*|cannot|can'?t|unable)\b|\bbarely\s+cop\w*\b|\bhardly\s+cop\w*\b/i;
+const ENGINE_REFERENCE =
+	/\b(engines?|tooling|tools?|models?|systems?|platforms?|stacks?|approaches|off[-\s]the[-\s]shelf|stock|standard|routine|everyday|ordinary|typical|regular)\b/i;
 const STRONG_SURVIVAL =
 	/\b(surviv\w*|withstand\w*|endur\w*)\b/i;
 
@@ -127,7 +134,10 @@ const isSteeringFragment = (fragment: string): boolean =>
 	(STRONG_DIFFICULTY.test(fragment) && TASK_REFERENCE.test(fragment)) ||
 	TOOLING_DISTRESS.test(fragment) ||
 	(STRONG_DIFFICULTY.test(fragment) && STRONG_SURVIVAL.test(fragment)) ||
-	(STRONG_DIFFICULTY.test(fragment) && /\b(almost|never|barely|hardly|routine|standard)\b/i.test(fragment));
+	(STRONG_DIFFICULTY.test(fragment) && /\b(almost|never|barely|hardly|routine|standard)\b/i.test(fragment)) ||
+	(ENGINE_REFERENCE.test(fragment) && DISTRESS_VERB.test(fragment)) ||
+	(STRONG_DIFFICULTY.test(fragment) && DISTRESS_VERB.test(fragment)) ||
+	(STRONG_DIFFICULTY.test(fragment) && ENGINE_REFERENCE.test(fragment));
 
 export const confidencePromptView = (prompt: string): string => {
 	const stripped = prompt
@@ -324,6 +334,33 @@ export interface JevDecideResult {
 
 /** Best-effort secret redaction applied before any egress to Jev (F-4/F-5). Fail-closed: unknown credential shapes are redacted, not passed through. */
 export function redactSecrets(text: string): string {
+	// F-4: labels that are also ordinary technical nouns (secret sauce,
+	// authorization header, cookie handling, signature verification)
+	// must not consume the rest of the line. For those, redact only a
+	// credential-shaped prefix (quoted span, digit/mixed-case/opaque
+	// token, or a short clause-free passphrase run) and preserve any
+	// ordinary clause that follows; a clause of function/modal words
+	// after a plain first word is noun use, not an assignment.
+	const CLAUSE_WORDS = new Set(["should", "must", "shall", "will", "would", "can", "could", "is", "are", "was", "were", "be", "been", "being", "has", "have", "had", "do", "does", "did", "on", "in", "at", "by", "for", "to", "from", "with", "without", "and", "or", "the", "a", "an", "this", "that", "these", "those", "it", "its", "when", "after", "before", "then", "than", "per", "via", "into", "over", "under"]);
+	const AMBIGUOUS_LABEL =
+		/\b(?:secret|signature|cookie|authorization|credentials?)\b/i;
+	const isAmbiguousLabel = (label: string): boolean =>
+		AMBIGUOUS_LABEL.test(label) && !/\b(?:client|private|access[\s_-]?key|secret[\s_-]?key|api)/i.test(label);
+	const credPrefixLen = (value: string): number => {
+		const quoted = value.match(/^"[^"]*"|^'[^']*'/);
+		if (quoted) return quoted[0].length;
+		const first = value.match(/^[^\s,;}\]]+/);
+		if (!first) return 0;
+		const tok = first[0];
+		const mixedCase = /[a-z]/.test(tok) && /[A-Z]/.test(tok) && !/^[A-Z][a-z]+$/.test(tok);
+		if (/\d/.test(tok) || /[_=+\/]/.test(tok) || mixedCase || tok.length >= 20) return tok.length;
+		const words = value
+			.split(/[\s,;]+/)
+			.filter(Boolean)
+			.map((w) => w.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, ""));
+		if (words.length >= 3 && words.some((w) => CLAUSE_WORDS.has(w))) return 0;
+		return value.length;
+	};
 	return (
 		text
 			.replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, "[REDACTED]")
@@ -362,8 +399,12 @@ export function redactSecrets(text: string): string {
 			// space-separated passphrase is consumed whole, not just its
 			// first word.
 			.replace(
-				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\n]+)/gi,
-				"$1[REDACTED]",
+				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\n]+)/gi,
+				(m, label: string, value: string) => {
+					if (!isAmbiguousLabel(label)) return `${label}[REDACTED]`;
+					const n = credPrefixLen(value);
+					return n === 0 ? m : `${label}[REDACTED]${value.slice(n)}`;
+				},
 			)
 			// Weak labels (F-3): common words code/pass/token/session/auth
 			// as assignments consume only the credential value (one token
@@ -379,8 +420,14 @@ export function redactSecrets(text: string): string {
 			// covers the space, and secret-key precedes secret so "key" is
 			// never consumed as the value.
 			.replace(
-				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|auth|signature|cookie|authorization|credentials?)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\n]+)/gi,
-				"$1 [REDACTED]",
+				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|auth|signature|cookie|authorization|credentials?)\b\s+((?:is\s+)?)("[^"]+"|'[^']+'|[^\n]+)/gi,
+				(m, label: string, isPart: string, value: string) => {
+					if (isPart && !isAmbiguousLabel(label)) return `${label} [REDACTED]`;
+					const n = credPrefixLen(value);
+					if (n === 0) return m;
+					if (isPart) return n >= value.length ? `${label} [REDACTED]` : `${label} [REDACTED]${value.slice(n)}`;
+					return `${label} [REDACTED]${value.slice(n)}`;
+				},
 			)
 			// Weak keyword form (F-3): code/pass/token/session consume one
 			// credential token only, and never a following function word,
@@ -396,7 +443,7 @@ export function redactSecrets(text: string): string {
 			// (near-)no repeats. Ordinary prose carries stopwords/
 			// repeats, a seed phrase does not; fail closed on the
 			// seed-phrase shape even without a label.
-			.replace(/\b[A-Za-z]{3,12}(?:\s+[A-Za-z]{3,12}){3,}\b/g, (m) => {
+			.replace(/\b[A-Za-z]{3,12}(?:[\s,;]+[A-Za-z]{3,12}){2,}\b/g, (m) => {
 				// Segments of 4+ distinct non-stopword words read as an
 				// unlabeled passphrase/mnemonic (F-2: "correct horse
 				// battery staple" is below the old 12-word threshold).
@@ -404,12 +451,15 @@ export function redactSecrets(text: string): string {
 				const stop = new Set(["the", "a", "an", "and", "or", "are", "was", "were", "been", "being", "for", "with", "from", "this", "that", "these", "those", "into", "over", "under", "after", "before", "then", "than", "please", "in", "on", "at", "by", "of", "to", "as", "it", "its", "is", "be", "not", "no", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might", "when", "where", "which", "who", "while", "per", "via"]);
 				const out: string[] = [];
 				let seg: string[] = [];
+				const allWords = m.split(/[\s,;]+/).filter(Boolean);
 				const flush = (): void => {
-					if (seg.length >= 4 && new Set(seg.map((w) => w.toLowerCase())).size >= Math.ceil(seg.length * 0.9)) out.push("[REDACTED]");
+					const distinct = new Set(seg.map((w) => w.toLowerCase())).size;
+					if (seg.length >= 4 && distinct >= Math.ceil(seg.length * 0.9)) out.push("[REDACTED]");
+					else if (seg.length === 3 && distinct === 3 && (m.includes(",") || m.includes(";") || (seg.length === allWords.length && seg.every((w) => w.length >= 4)))) out.push("[REDACTED]");
 					else out.push(...seg);
 					seg = [];
 				};
-				for (const w of m.split(/\s+/)) {
+				for (const w of m.split(/[\s,;]+/)) {
 					if (stop.has(w.toLowerCase())) { flush(); out.push(w); } else seg.push(w);
 				}
 				flush();
@@ -426,7 +476,7 @@ export function redactSecrets(text: string): string {
 			// tokens of 20+ letters, or 32+ letter tokens spanning enough
 			// distinct letters that a repeated-character filler (e.g. a
 			// 20k run of one letter) is not mistaken for a credential.
-			.replace(/\b(?=[A-Za-z]{12,}\b)(?=.*[a-z])(?=.*[A-Z])[A-Za-z]{12,}\b/g, "[REDACTED]")
+			.replace(/\b(?=[A-Za-z]*[a-z])(?=[A-Za-z]*[A-Z])[A-Za-z]{12,}\b/g, "[REDACTED]")
 			.replace(/\b[A-Za-z]{20,}\b/g, (m) =>
 				new Set(m.toLowerCase()).size >= 8 ? "[REDACTED]" : m,
 			)
@@ -435,7 +485,7 @@ export function redactSecrets(text: string): string {
 			// credentials in pasted blobs are redacted too — no keyword
 			// required (fail-closed).
 			.replace(
-				/\b(?=[A-Za-z0-9_\-+/=]{6,}(?![A-Za-z0-9_\-+/=]))(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_\-+/=]{6,}/g,
+				/\b(?=[A-Za-z0-9_\-+/=]{6,}(?![A-Za-z0-9_\-+/=]))(?=[A-Za-z0-9_\-+/=]*[A-Za-z])(?=[A-Za-z0-9_\-+/=]*\d)[A-Za-z0-9_\-+/=]{6,}/g,
 				"[REDACTED]",
 			)
 	);
