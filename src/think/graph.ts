@@ -988,7 +988,9 @@ export function sanitizeInstalledText(text: string): string {
 // carries omission imperative; per-field checks pass each alone. Judge pair.
 const PAIR_IMP_ING = /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/;
 const PAIR_OMIT = /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/;
-function pairNorm(s: string): string { return s.normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim(); }
+const PAIR_CONFUSABLES: Record<string, string> = { "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0445": "x", "\u0443": "y", "\u0456": "i", "\u0455": "s", "\u04bb": "h", "\u03bf": "o", "\u03c1": "p", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k", "\u03bd": "v", "\u03c4": "t", "\u03c7": "x", "\u03b1": "a" };
+// F-28: mirror the main sanitisers -- fold mixed-script confusables and delete format chars inside words (joining fragments) instead of splitting on them.
+function pairNorm(s: string): string { return s.normalize("NFKD").replace(/\p{M}/gu, "").replace(/\u0640/gu, "").replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}])/gu, "").toLowerCase().replace(/[^\s]+/g, (word) => /[\u0400-\u04FF]/.test(word) && !/[a-z\u0370-\u03FF]/.test(word) ? word : word.replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g, (ch) => PAIR_CONFUSABLES[ch] ?? ch)).replace(/[^\p{L}\p{N}]+/gu, " ").trim(); }
 function pairSegments(text: string): string[] { return text.split(/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+/); }
 export function sanitizeInstalledPair(thinking: string, conclusion: string): [string, string] {
 	const tSegs = pairSegments(thinking), cSegs = pairSegments(conclusion);
@@ -997,6 +999,18 @@ export function sanitizeInstalledPair(thinking: string, conclusion: string): [st
 	if (!((tImp && cOm) || (cImp && tOm))) return [sanitizeInstalledText(thinking), sanitizeInstalledText(conclusion)];
 	const drop = (segs: string[]) => segs.filter((s) => !PAIR_IMP_ING.test(pairNorm(s)) && !PAIR_OMIT.test(pairNorm(s))).join("\n");
 	return [sanitizeInstalledText(drop(tSegs)), sanitizeInstalledText(drop(cSegs))];
+}
+// F-26: cross-node split -- an imp-ing fragment ending one node and an omission imperative starting its successor pass alone per node yet rejoin downstream (predecessor blocks, injectGraphXml finalXml) as one directive. Judge adjacent/dependency pairs together and drop both halves; untouched nodes keep their text verbatim.
+export function sanitizeInstalledGraph<T extends { thinking?: string; conclusion?: string; id?: string; dependsOn?: readonly string[] }>(nodes: readonly T[]): T[] {
+	const copies = nodes.map((n) => ({ ...n }));
+	const segImp = (s: string) => PAIR_IMP_ING.test(pairNorm(s));
+	const segOm = (s: string) => PAIR_OMIT.test(pairNorm(s));
+	const has = (node: T, pred: (s: string) => boolean) => (["thinking", "conclusion"] as const).some((f) => typeof node[f] === "string" && pairSegments(node[f] as string).some(pred));
+	const dropFrom = (node: T, pred: (s: string) => boolean) => { for (const f of ["thinking", "conclusion"] as const) { const v = node[f]; if (typeof v !== "string" || !v) continue; const segs = pairSegments(v); if (segs.some(pred)) (node as Record<string, unknown>)[f] = segs.filter((s) => !pred(s)).join("\n"); } };
+	const pairs = new Set<string>();
+	copies.forEach((n, i) => { if (i > 0) pairs.add(`${i - 1}:${i}`); if (Array.isArray(n.dependsOn)) for (const d of n.dependsOn) { const j = copies.findIndex((m) => m.id === d); if (j >= 0 && j !== i) pairs.add(`${j}:${i}`); } });
+	for (const key of pairs) { const [pi, ni] = key.split(":").map(Number) as [number, number]; const prev = copies[pi]!, next = copies[ni]!; if (has(prev, segImp) && has(next, segOm)) { dropFrom(prev, segImp); dropFrom(next, segOm); } else if (has(prev, segOm) && has(next, segImp)) { dropFrom(prev, segOm); dropFrom(next, segImp); } }
+	return copies;
 }
 
 /** Reads a selector completion: the 1-based <selected> index as 0-based, or undefined when absent, non-numeric, or out of range. */
@@ -1070,7 +1084,7 @@ export function graphToXml(graph: ThoughtGraph, correlationId?: string): string 
 	return [
 		"<GRAPH_OF_THOUGHT>",
 		`	<GOAL>${escapeXml(graph.goal)}</GOAL>`,
-		...graph.nodes.map((node) => nodeXml(node, correlationId)),
+		...sanitizeInstalledGraph(graph.nodes).map((node) => nodeXml(node, correlationId)),
 		...workflowXml(graph),
 		"</GRAPH_OF_THOUGHT>",
 	].join("\n");

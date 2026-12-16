@@ -13,7 +13,7 @@ import {
 	OPAQUE_MODEL,
 	OPAQUE_PROVIDER,
 } from "../claude/output.ts";
-import { dependencyLevels, sanitizeInstalledText } from "../think/graph.ts";
+import { dependencyLevels, sanitizeInstalledGraph, sanitizeInstalledText } from "../think/graph.ts";
 import { sanitizeNodePair, selectorCandidateText } from "../think/pipeline.ts";
 import { promptAccounting } from "../think/double-uplift.ts";
 import { allocateBranches } from "../think/shape.ts";
@@ -304,6 +304,12 @@ function unstampedNodes(record: SessionRecord): never[] {
 		.filter((n) => typeof n === "object" && n !== null && !Array.isArray(n))
 		.map((n) => {
 			const copy = { ...(n as unknown as Record<string, unknown>) };
+			// F-27: judge degraded on the ORIGINAL node: a forged degraded stamp on a filled/evidenced node is stripped (kind default counts), only a genuinely empty degraded node keeps the zero exemption in promptAccounting.
+			const origHasFill =
+				(typeof copy.conclusion === "string" && copy.conclusion.trim() !== "") ||
+				(typeof copy.thinking === "string" && copy.thinking.trim() !== "") ||
+				(Array.isArray(copy.branches) && copy.branches.length > 0) ||
+				(typeof copy.totEvidence === "object" && copy.totEvidence !== null);
 			delete copy.branchAttempts;
 			delete copy.selectionAttempts;
 			delete copy.allocatedBranches;
@@ -333,7 +339,7 @@ function unstampedNodes(record: SessionRecord): never[] {
 				// at the maximum kind default instead.
 				copy.kind = "critique";
 			delete copy.selectedBranch;
-			delete copy.degraded;
+			if (origHasFill) delete copy.degraded;
 			return copy;
 		}) as never[];
 }
@@ -425,13 +431,8 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 		if (typeof raw.kind !== "string" || !VALID_KINDS.includes(raw.kind)) return undefined;
 		if (!isNonNegativeInt(raw.branchAttempts) || !isNonNegativeInt(raw.selectionAttempts))
 			return undefined;
-		// F-29: zero branch stamps on a node carrying a present fill are forged laundering, not measured spend.
-		const hasFill =
-			(typeof raw.conclusion === "string" && raw.conclusion.trim() !== "") ||
-			(typeof raw.thinking === "string" && raw.thinking.trim() !== "") ||
-			(Array.isArray(raw.branches) && raw.branches.length > 0) ||
-			(typeof raw.totEvidence === "object" && raw.totEvidence !== null);
-		if (raw.branchAttempts === 0 && hasFill) return undefined;
+		// F-27: a zero branch stamp in a persisted record is never measured spend (a genuine attempt stamps >=1 before the call; graph-failure skips carry no stamp) -- self-consistent zero stamps + a matching forged line must not present as a (derived) zero-spend line. Fall back to the derived line.
+		if (raw.branchAttempts === 0) return undefined;
 		stamped = true;
 		branches += raw.branchAttempts;
 		selections += raw.selectionAttempts;
@@ -470,7 +471,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	levels.forEach((level, index) => {
 		for (const node of level) waveOf.set(node.id, index);
 	});
-	const nodes: PlanView["nodes"] = graphNodes.map((node) => {
+	// F-26: judge node texts graph-wide first -- a split directive across a node boundary (imp-ing ending one node, omission imperative starting its successor) passes per-node sanitisation alone yet rejoins in the rendered plan.
+	const crossCleanedNodes = sanitizeInstalledGraph(graphNodes);
+	const nodes: PlanView["nodes"] = graphNodes.map((node, nodeIndex) => {
 		const issue = tracking?.linear?.nodes?.[node.id];
 		const planSteps = (Array.isArray(plan?.subIssues) ? plan.subIssues : [])
 			.filter((row) => typeof row === "object" && row !== null && row.nodeId === node.id)
@@ -491,29 +494,30 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// F-24: without tracking rows, steps derive from persisted thinking only
 		// after the same selector+installed sanitisation as graph-view.ts --
 		// never raw node.thinking via nodeStepTitles/splitRationaleSteps.
-		const sanitizedThinking = node.degraded
-			? ""
+		const cleanNode = crossCleanedNodes[nodeIndex] ?? node;
+		const [sanitizedThinking, sanitizedConclusion] = node.degraded
+			? (["", ""] as const)
 			: sanitizeNodePair(
-					typeof node.thinking === "string" ? node.thinking : "",
-					typeof node.conclusion === "string" ? node.conclusion : "",
-				)[0];
+					typeof cleanNode.thinking === "string" ? cleanNode.thinking : "",
+					typeof cleanNode.conclusion === "string" ? cleanNode.conclusion : "",
+				);
+		// F-29: pass the SANITISED conclusion (and question) into nodeStepTitles too -- its fallback uses conclusion/question when thinking is empty, so leaving them raw on the spread copy let unsanitised persisted steering re-enter the rendered steps.
 		const derivedSteps = planSteps.length
 			? planSteps
-			: nodeStepTitles({ ...node, thinking: sanitizedThinking }).map((title, i) => ({
+			: nodeStepTitles({
+					...node,
+					thinking: sanitizedThinking,
+					conclusion: sanitizedConclusion,
+					question: sanitizeInstalledText(
+						selectorCandidateText(typeof node.question === "string" ? node.question : ""),
+					),
+				}).map((title, i) => ({
 					step: i + 1,
 					title,
 				}));
 		const steps = derivedSteps;
 		const notionUrl = tracking?.notion?.nodes?.[node.id];
-		// Persisted conclusion text is unauthenticated: render it only after
-		// the independent installed-text sanitisation, never verbatim steering.
-		const conclusion =
-			typeof node.conclusion === "string" && node.conclusion && !node.degraded
-				? sanitizeNodePair(
-						typeof node.thinking === "string" ? node.thinking : "",
-						node.conclusion,
-					)[1]
-				: "";
+		const conclusion = sanitizedConclusion;
 		return {
 			id: node.id,
 			// F-29: persisted titles carry the same steering risk as conclusions: sanitise through the selector+installed pair, never verbatim.
@@ -558,6 +562,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			};
 		});
 	const modelResolution = projectResolution(record.modelResolution);
+	// F-27: a forgery-laundered accounting record (stamps present but no stamp-derived line survives, or spend over ceiling) must not expose its result.xml as replayable fullPromptXml.
+	const branchExceeded = recordedBranchSpendExceeded(record);
+	const hasStampEvidence = (Array.isArray(record.graph?.nodes) ? record.graph.nodes : []).some(
+		(raw) => isRecord(raw) && (isNonNegativeInt(raw.branchAttempts) || isNonNegativeInt(raw.selectionAttempts)),
+	);
+	const accountingLaundered = hasStampEvidence && measuredPromptAccounting(record) === undefined;
 	return {
 		root: record.result.root,
 		source: record.result.source,
@@ -578,11 +588,14 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// full-prompt renderer work for persisted views exactly as for live
 		// PlanViews, instead of returning no rows until an artificial landed
 		// view is constructed in tests.
-		...(typeof record.result?.xml === "string" && record.result.xml !== ""
+		...(typeof record.result?.xml === "string" &&
+		record.result.xml !== "" &&
+		!branchExceeded &&
+		!accountingLaundered
 			? { fullPromptXml: sanitizeInstalledText(selectorCandidateText(record.result.xml)) }
 			: {}),
 		elapsedMs,
-		...(recordedBranchSpendExceeded(record) ? { branchBudgetExceeded: true } : {}),
+		...(branchExceeded ? { branchBudgetExceeded: true } : {}),
 		nodes,
 		waves: levels.map((level) => level.map((node) => node.id)),
 		clarifications,

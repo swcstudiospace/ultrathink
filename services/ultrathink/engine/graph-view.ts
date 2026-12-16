@@ -9,6 +9,7 @@
 import type { SessionRecord } from "../../../src/claude/state.ts";
 import {
 	isFallbackGraph,
+	sanitizeInstalledGraph,
 	sanitizeInstalledText,
 	topoSort,
 	workflowWaves,
@@ -237,7 +238,9 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	}
 
 	const sourceById = new Map<string, ThoughtNode>();
-	for (const [i, item] of read.entries()) sourceById.set(ids[i]!, item);
+	// F-26: cross-node split halves are dropped graph-wide before per-node rendering, so they cannot rejoin in steps/conclusions.
+	const cleanRead = sanitizeInstalledGraph(read);
+	for (const [i, item] of cleanRead.entries()) sourceById.set(ids[i]!, item);
 	const dependsById = new Map(acyclic.map((node) => [node.id, node.dependsOn] as const));
 	const waveOf = new Map<string, number>();
 	for (const wave of waves) for (const id of wave.ids) waveOf.set(id, wave.wave);
@@ -361,8 +364,8 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				return undefined;
 			if (!Number.isInteger(item.selectionAttempts) || (item.selectionAttempts ?? -1) < 0)
 				return undefined;
-			const hasFill = (typeof item.conclusion === "string" && item.conclusion.trim() !== "") || (typeof item.thinking === "string" && item.thinking.trim() !== "") || (Array.isArray(item.branches) && item.branches.length > 0) || (typeof item.totEvidence === "object" && item.totEvidence !== null);
-			if (item.branchAttempts === 0 && hasFill) return undefined;
+			// F-27: zero branch stamps in a persisted record are never measured spend (genuine attempts stamp >=1; skips carry no stamp) -- self-consistent zero stamps + matching forged line must not present as zero-spend.
+			if (item.branchAttempts === 0) return undefined;
 			branches += item.branchAttempts!;
 			selections += item.selectionAttempts!;
 		}
@@ -388,13 +391,19 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	})();
 	const unstamped = read.map((item) => {
 		const copy = { ...(item as unknown as Record<string, unknown>) };
+		// F-27: judge degraded on the ORIGINAL node (see src/host/view.ts): forged degraded on a filled/evidenced node is stripped so its kind default counts; only genuinely empty degraded keeps promptAccounting's zero exemption.
+		const origHasFill =
+			(typeof copy.conclusion === "string" && copy.conclusion.trim() !== "") ||
+			(typeof copy.thinking === "string" && copy.thinking.trim() !== "") ||
+			(Array.isArray(copy.branches) && copy.branches.length > 0) ||
+			(typeof copy.totEvidence === "object" && copy.totEvidence !== null);
 		delete copy.branchAttempts;
 		delete copy.selectionAttempts;
 		delete copy.allocatedBranches;
 		delete copy.branches;
 		delete copy.totEvidence;
 		delete copy.selectedBranch;
-		delete copy.degraded;
+		if (origHasFill) delete copy.degraded;
 		// F-29: strip degraded (see src/host/view.ts unstampedNodes):
 		// promptAccounting counts a genuinely empty degraded node as zero
 		// (branches/evidence stripped above, so no fill resurrects it), while
