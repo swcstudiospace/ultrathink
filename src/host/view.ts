@@ -306,8 +306,16 @@ function unstampedNodes(record: SessionRecord): never[] {
 	// F-28: drop null/non-object entries entirely (matching view.nodes filtering); a placeholder inflated derived accounting vs shown nodes.
 	// A `n is Record<string, unknown>` predicate is ill-typed against ThoughtNode
 	// (no index signature), so filter on the plain boolean and cast per copy.
+	// F-30: match buildPlanView's graphNodes filter exactly (object, non-array, non-empty string id, first occurrence wins) so derived accounting/floor counts the same nodes the view renders -- a duplicate/empty-id forged node must not inflate or vanish from accounting while carrying steering text.
+	const seenUnstampedIds = new Set<string>();
 	return rawNodes
-		.filter((n) => typeof n === "object" && n !== null && !Array.isArray(n))
+		.filter((n) => {
+			if (typeof n !== "object" || n === null || Array.isArray(n)) return false;
+			const id = (n as unknown as Record<string, unknown>).id;
+			if (typeof id !== "string" || id === "" || seenUnstampedIds.has(id)) return false;
+			seenUnstampedIds.add(id);
+			return true;
+		})
 		.map((n) => {
 			const copy = { ...(n as unknown as Record<string, unknown>) };
 			// F-27: judge degraded on the ORIGINAL node: a forged degraded stamp on a filled/evidenced node is stripped (kind default counts), only a genuinely empty degraded node keeps the zero exemption in promptAccounting.
@@ -468,7 +476,12 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 			// it (measured) -- present the stamp sums as (derived), matching
 			// buildGraphView.
 			return `${line} (derived)`;
-		return undefined;
+		// F-29: a genuine branch-phase degraded node stamps branchAttempts only (selection never ran), so a recorded line counting that node's derived selection mismatches the stamp sums by exactly the partial nodes -- yield the stamp line (derived) instead of falling back and suppressing fullPromptXml via accountingLaundered. Fully-stamped mismatches (forged lines) still reject.
+		const partialStamp = rawNodes.some(
+			(raw) =>
+				isRecord(raw) && (raw.branchAttempts === undefined) !== (raw.selectionAttempts === undefined),
+		);
+		return partialStamp ? `${line} (derived)` : undefined;
 	}
 	return `${line} (derived)`;
 }
@@ -643,6 +656,13 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			(isNonNegativeInt(raw.branchAttempts) || isNonNegativeInt(raw.selectionAttempts)),
 	);
 	const accountingLaundered = hasStampEvidence && measuredPromptAccounting(record) === undefined;
+	// F-26/F-31: stamp/budget/pair gates all derive from the same unauthenticated persisted record, so they cannot authenticate result.xml -- a lone imperative-ing steering sentence (no omission partner, passing jointSplitPair) must fail the same installed-text sanitisation every other field passes. Suppress fullPromptXml entirely when that sanitiser would drop any sentence from the stripped xml (whitespace-normalised comparison, so clean multi-sentence xml still exposes verbatim); this gate is independent of forged stamps at the derived floor.
+	const xmlText =
+		typeof record.result?.xml === "string" ? record.result.xml.replace(/<[^>]*>/g, " ") : "";
+	const xmlSanitizedDrops =
+		xmlText.trim() !== "" &&
+		sanitizeInstalledText(selectorCandidateText(xmlText)).replace(/\s+/g, " ").trim() !==
+			xmlText.replace(/\s+/g, " ").trim();
 	return {
 		root: record.result.root,
 		source: record.result.source,
@@ -673,6 +693,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		record.result.xml !== "" &&
 		!branchExceeded &&
 		!accountingLaundered &&
+		!xmlSanitizedDrops &&
 		!jointSplitPair &&
 		!hasPairHalfTexts([record.result.xml.replace(/<[^>]*>/g, " ")]) &&
 		!hasSplitPairTexts([

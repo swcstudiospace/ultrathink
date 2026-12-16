@@ -543,7 +543,9 @@ function presentedCandidateIndices(user: string): number[] {
 		new Set(indices).size === indices.length
 	)
 		return indices;
-	return [];
+	// F-28: index-less, out-of-range (only index 9) and duplicate payloads fall back to the contiguous 1..openings bound (the documented legacy contract downstream parseSelectionReply uses), never an empty presented set -- otherwise the journal stamp at describeRequest time (candidateIndices=[]) fails closed against a reply the unstamped fallback would accept.
+	const openings = section.match(/<candidate(?=[\s>])/g)?.length ?? 0;
+	return Array.from({ length: Math.min(openings, MAX_BRANCHES) }, (_, i) => i + 1);
 }
 
 export function validateBranchSelection(

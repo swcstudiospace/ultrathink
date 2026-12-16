@@ -8,6 +8,7 @@
  */
 import type { SessionRecord } from "../../../src/claude/state.ts";
 import {
+	hasPairHalfTexts,
 	hasSplitPairTexts,
 	isFallbackGraph,
 	sanitizeInstalledGraph,
@@ -269,7 +270,20 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// used to gate it are not read at all here -- a forged flags value (null
 	// entries, non-iterable) cannot throw and needs no evidence omission.
 
-	const goalJoint = hasSplitPairTexts(jointTexts);
+	// F-27: align with buildPlanView, which additionally pair-judges clarification answers/recommended and step titles against node texts and blanks the node half -- judge those extra texts against the node fields here too (including a sanitiser-dropped extra half paired with any pair half in the nodes), so the same record never attests a conclusion in GraphView that PlanView blanks.
+	const nodeFieldTexts = read.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]);
+	const extraPairTexts = jointTexts.slice(1 + nodeFieldTexts.length);
+	const extraDropsPairHalf = extraPairTexts.some(
+		(t) =>
+			typeof t === "string" &&
+			t.trim() !== "" &&
+			sanitizeInstalledText(t).replace(/\s+/g, " ").trim() !== t.replace(/\s+/g, " ").trim(),
+	);
+	const goalJoint =
+		hasSplitPairTexts(jointTexts) ||
+		hasSplitPairTexts([...extraPairTexts, ...nodeFieldTexts]) ||
+		(extraDropsPairHalf &&
+			nodeFieldTexts.some((t) => typeof t === "string" && hasPairHalfTexts([t])));
 	const built = new Map<string, GraphViewNode>();
 	for (const id of position.keys()) {
 		const source = sourceById.get(id)!;
@@ -415,19 +429,26 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				/^1 graph \+ (\d+) node trees \((\d+) branches \+ (\d+) selections\) \+ 2 uplifts = (\d+)$/.exec(
 					recorded,
 				);
+			// F-29: partial stamps (branch-phase degraded node: branchAttempts only) mismatch a recorded line counting its derived selection by exactly the partial nodes -- yield the stamp line instead of falling back to derived accounting, matching src/host/view.ts. Fully-stamped mismatches still reject.
+			const partialStamp = read.some(
+				(item) =>
+					(item.branchAttempts === undefined) !== (item.selectionAttempts === undefined),
+			);
 			if (
-				!m ||
-				Number(m[1]) !== read.length ||
-				Number(m[2]) !== branches ||
-				Number(m[3]) !== selections ||
-				Number(m[4]) !== branches + selections + 3
+				!partialStamp &&
+				(!m ||
+					Number(m[1]) !== read.length ||
+					Number(m[2]) !== branches ||
+					Number(m[3]) !== selections ||
+					Number(m[4]) !== branches + selections + 3)
 			)
 				return undefined;
 		}
 		return `1 graph + ${read.length} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	})();
-	const unstamped = read.map((item) => {
-		const copy = { ...(item as unknown as Record<string, unknown>) };
+	// F-30: stamp each unstamped copy with its rendered view id (generated for duplicate/empty raw ids) so promptAccounting's first-wins dedupe counts exactly the nodes this view renders, neither dropping a rendered duplicate nor counting an unrendered one.
+	const unstamped = read.map((item, i) => {
+		const copy = { ...(item as unknown as Record<string, unknown>), id: ids[i] };
 		// F-27: judge degraded on the ORIGINAL node (see src/host/view.ts): forged degraded on a filled/evidenced node is stripped so its kind default counts; only genuinely empty degraded keeps promptAccounting's zero exemption.
 		const origHasFill =
 			(typeof copy.conclusion === "string" && copy.conclusion.trim() !== "") ||
