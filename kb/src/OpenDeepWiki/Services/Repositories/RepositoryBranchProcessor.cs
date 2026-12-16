@@ -176,26 +176,13 @@ public sealed class RepositoryBranchProcessor(
             var anyNeedsFollowUp = false;
             var followUpLanguageIds = new List<string>();
             var outcomeByLanguage = new Dictionary<string, (bool NeedsFollowUp, int PagesWritten, bool HasUnhandledOrphans)>();
-            if (!isIncremental)
-            {
-                // F-4: drop scout-review-pending markers before ANY full pass
-                // (forced, drift-escalated, or scheduled non-incremental —
-                // e.g. PreviousCommitId==CommitId after the baseline already
-                // advanced past a deferred leaf) so GenerateDocumentsAsync
-                // does not exclude those leaves; gating on force/drift alone
-                // stranded them once the baseline advanced outside the
-                // deferred re-add window (ClearDriftAsync runs too late).
-                var languageIdsForMarkers = languages.Select(l => l.Id).ToList();
-                var pendingMarkers = await context.WikiPageGenerationRecords
-                    .Where(r => !r.IsDeleted && languageIdsForMarkers.Contains(r.BranchLanguageId)
-                                && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending")
-                    .ToListAsync(cancellationToken);
-                if (pendingMarkers.Count > 0)
-                {
-                    context.WikiPageGenerationRecords.RemoveRange(pendingMarkers);
-                    await context.SaveChangesAsync(cancellationToken);
-                }
-            }
+            // F-2: scout-review-pending markers are deliberately retained
+            // through non-incremental passes. GenerateDocumentsAsync excludes
+            // those leaves from the unrestricted pass and generates them
+            // scoped (fences/allowlist/provenance repair) from the marker's
+            // stored changed-path set; deleting the markers here previously
+            // fed them into unrestricted generation with empty SourceFiles,
+            // after which the mapper skipped them permanently.
             foreach (var language in languages)
             {
                 cancellationToken.ThrowIfCancellationRequested();

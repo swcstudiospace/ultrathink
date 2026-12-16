@@ -201,9 +201,13 @@ public sealed class WikiPageGenerationRecordService
             // state row is created afterwards; a crash in between leaves
             // Written rows with no state. Still drop this language's ledger
             // so stale AfterContentSha256 rows are not flagged as drift.
-            var orphanLedger = await _context.WikiPageGenerationRecords
+            var orphanLedger = (await _context.WikiPageGenerationRecords
                 .Where(r => r.BranchLanguageId == branchLanguageId)
-                .ToListAsync(cancellationToken);
+                .ToListAsync(cancellationToken))
+                // F-2: preserve scout-review-pending markers across the epoch
+                // reset; dropping them would legitimize the leaf for
+                // unrestricted generation on the next full pass.
+                .Where(r => !(r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending")).ToList();
             _context.WikiPageGenerationRecords.RemoveRange(orphanLedger);
             await _context.SaveChangesAsync(cancellationToken);
             return;
@@ -231,9 +235,14 @@ public sealed class WikiPageGenerationRecordService
         // Drop scout-review-pending markers too: preserving them strands the
         // leaf (full generation excludes it, and the deferred re-add window
         // no longer matches after the baseline advances to the tip).
-        var staleLedger = await _context.WikiPageGenerationRecords
+        var staleLedger = (await _context.WikiPageGenerationRecords
             .Where(r => r.BranchLanguageId == branchLanguageId)
-            .ToListAsync(cancellationToken);
+            .ToListAsync(cancellationToken))
+            // F-2: preserve scout-review-pending markers (see above) so a
+            // drift-escalated full regeneration cannot silently legitimize a
+            // still-pending scout leaf; it stays scoped-only until written
+            // with attributed provenance.
+            .Where(r => !(r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending")).ToList();
         _context.WikiPageGenerationRecords.RemoveRange(staleLedger);
         state.UpdateTimestamp();
         await _context.SaveChangesAsync(cancellationToken);

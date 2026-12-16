@@ -643,8 +643,10 @@ Glob Examples:
                 .Take(maxResults)
                 // F-3: scoped (restricted) listings reach the model as raw
                 // tool output; sanitize attacker-chosen names (controls,
-                // format chars, markup) like prompt-embedded paths.
-                .Select(f => _allowedReadFiles is null ? f : SanitizeScopedListEntry(f))
+                // format chars, markup) like prompt-embedded paths and fence
+                // each entry as untrusted data, so plain instruction prose in
+                // a filename cannot pose as trusted tool output.
+                .Select(f => _allowedReadFiles is null ? f : $"<untrusted_paths>{SanitizeScopedListEntry(f)}</untrusted_paths>")
                 .ToArray();
         }, cancellationToken);
     }

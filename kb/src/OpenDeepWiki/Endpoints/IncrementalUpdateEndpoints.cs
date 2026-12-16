@@ -210,10 +210,9 @@ public static class IncrementalUpdateEndpoints
             });
         }
 
-        if (!await IsOwnerOrAdminAsync(context, userContext, task.RepositoryId, cancellationToken))
-        {
-            return TaskNotFound();
-        }
+        var accessDecision = await CheckRepositoryAccessAsync(context, userContext, task.RepositoryId, cancellationToken);
+        if (accessDecision == RepositoryAccessDecision.NotFound) return RepositoryNotFound();
+        if (accessDecision != RepositoryAccessDecision.Allowed) return TaskNotFound();
 
         try
         {
@@ -355,11 +354,30 @@ public static class IncrementalUpdateEndpoints
     /// Owner-or-Admin authorization predicate shared by the Phase 192 endpoints
     /// (replicates BranchGenerationEndpoints.AuthorizeRepositoryMutationAsync).
     /// </summary>
+    /// <summary>F-4: tri-state repository access. A missing/deleted repository
+    /// (NotFound) must not be conflated with an existing repository the caller
+    /// may not access (Forbidden); callers map them to distinct responses.</summary>
+    internal enum RepositoryAccessDecision { Allowed, Forbidden, NotFound }
+
+    internal static RepositoryAccessDecision DecideRepositoryAccess(bool isAuthenticated, bool repositoryExists, bool isOwnerOrAdmin)
+    {
+        if (!repositoryExists) return RepositoryAccessDecision.NotFound;
+        return isAuthenticated && isOwnerOrAdmin ? RepositoryAccessDecision.Allowed : RepositoryAccessDecision.Forbidden;
+    }
+
+    private static async Task<RepositoryAccessDecision> CheckRepositoryAccessAsync(IContext context, IUserContext userContext, string repositoryId, CancellationToken cancellationToken)
+    {
+        var access = await context.Repositories.AsNoTracking().Where(r => r.Id == repositoryId && !r.IsDeleted).Select(r => new { r.OwnerUserId }).FirstOrDefaultAsync(cancellationToken);
+        var isOwnerOrAdmin = access is not null
+                             && userContext.IsAuthenticated
+                             && !string.IsNullOrWhiteSpace(userContext.UserId)
+                             && (access.OwnerUserId == userContext.UserId || userContext.User?.IsInRole("Admin") == true);
+        return DecideRepositoryAccess(userContext.IsAuthenticated, access is not null, isOwnerOrAdmin);
+    }
+
     private static async Task<bool> IsOwnerOrAdminAsync(IContext context, IUserContext userContext, string repositoryId, CancellationToken cancellationToken)
     {
-        if (!userContext.IsAuthenticated || string.IsNullOrWhiteSpace(userContext.UserId)) return false;
-        var access = await context.Repositories.AsNoTracking().Where(r => r.Id == repositoryId && !r.IsDeleted).Select(r => new { r.OwnerUserId }).FirstOrDefaultAsync(cancellationToken);
-        return access is not null && (access.OwnerUserId == userContext.UserId || userContext.User?.IsInRole("Admin") == true);
+        return await CheckRepositoryAccessAsync(context, userContext, repositoryId, cancellationToken) == RepositoryAccessDecision.Allowed;
     }
 
     // Synthetic scout-attempted rows are ledger markers, not pages; a scout
@@ -542,27 +560,14 @@ public static class IncrementalUpdateEndpoints
                 });
             }
 
-            // F-4: decide ownership/publicity from a direct projection, never
-            // from the Repository navigation (its loading depends on the
-            // include fixup behaviour of the query above).
-            var repositoryAccess = await context.Repositories
-                .AsNoTracking()
-                .Where(r => r.Id == task.RepositoryId)
-                .Select(r => new { r.IsPublic, r.OwnerUserId })
-                .FirstOrDefaultAsync(cancellationToken);
-            var isOwnerOrAdmin = userContext.IsAuthenticated
-                                 && !string.IsNullOrWhiteSpace(userContext.UserId)
-                                 && (repositoryAccess?.OwnerUserId == userContext.UserId
-                                     || userContext.User?.IsInRole("Admin") == true);
-            // F-8: task status (incl. timestamps/retry/priority) is visible to
-            // owner/admin only. Everyone else — public-repo callers included —
-            // gets the same uniform 404 as a missing task, so a guessed GUID
-            // reveals neither existence nor activity, and not-found is never
-            // conflated with forbidden.
-            if (!isOwnerOrAdmin)
-            {
-                return TaskNotFound();
-            }
+            // F-4/F-8: task status is visible to owner/admin only; everyone
+            // else gets the uniform task 404 so a guessed GUID reveals
+            // neither existence nor activity. A missing/deleted parent
+            // repository is a distinct REPOSITORY_NOT_FOUND, never conflated
+            // with forbidden access to an existing repository (F-4).
+            var accessDecision = await CheckRepositoryAccessAsync(context, userContext, task.RepositoryId, cancellationToken);
+            if (accessDecision == RepositoryAccessDecision.NotFound) return RepositoryNotFound();
+            if (accessDecision != RepositoryAccessDecision.Allowed) return TaskNotFound();
 
             return Results.Ok(new IncrementalUpdateTaskResponse
             {
@@ -647,10 +652,9 @@ public static class IncrementalUpdateEndpoints
             });
         }
 
-        if (!await IsOwnerOrAdminAsync(context, userContext, taskRepositoryId, cancellationToken))
-        {
-            return TaskNotFound();
-        }
+        var accessDecision = await CheckRepositoryAccessAsync(context, userContext, taskRepositoryId, cancellationToken);
+        if (accessDecision == RepositoryAccessDecision.NotFound) return RepositoryNotFound();
+        if (accessDecision != RepositoryAccessDecision.Allowed) return TaskNotFound();
 
         try
         {
