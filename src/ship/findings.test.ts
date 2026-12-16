@@ -214,7 +214,9 @@ describe("reconcileRound", () => {
 			round: 2,
 			headSha: "b".repeat(40),
 			touchedPathsByHead: { ["a".repeat(40)]: ["src/b.ts"] },
-			touchedRangesByHead: { ["a".repeat(40)]: { "src/b.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] } },
+			touchedRangesByHead: {
+				["a".repeat(40)]: { "src/b.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] },
+			},
 		});
 		expect(second.raised.map((f) => f.id)).toEqual(["F-1"]);
 		expect(second.raised[0]?.location?.lineStart).toBe(30);
@@ -623,11 +625,15 @@ describe("reconcileRound", () => {
 	// head's touched paths (and a moved head when supplied); ranges alone
 	// do not make a candidate. F-9: union ranges never supply per-head
 	// evidence alongside a per-head touched-path channel.
+	// SPE-47514 arbitration: the refold gate is the evidence gate, not a
+	// severity ban - a MAJOR clears as a candidate on moved-head own-path
+	// overlapping '-' evidence, and a cosmetic/no-evidence, same-head or
+	// same-round fold makes nothing a candidate.
 	test("evidence eligibility requires own-head touched path; union ranges cannot leak (F-8/F-9)", () => {
 		const f = finding({
-		severity: "minor",
-		location: { path: "src/a.ts", lineStart: 12, side: "RIGHT" },
-	});
+			severity: "major",
+			location: { path: "src/a.ts", lineStart: 12, side: "RIGHT" },
+		});
 		const ranges = {
 			["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" as const }] },
 		};
@@ -636,9 +642,37 @@ describe("reconcileRound", () => {
 		expect(
 			findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "a".repeat(40)),
 		).toBe(false);
-		// F-8: the synthetic refold addresses a minor non-security lined
-		// finding with an overlapping '-' range (revived predicate).
+		// Arbitration: a located MAJOR is a candidate exactly when the
+		// evidence is there - own-head touched path + overlapping '-' hunk.
 		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges)).toBe(true);
+		// A cosmetic head move (own-head ranges present, no overlapping
+		// hunk) makes nothing a candidate, at any severity.
+		expect(
+			findingEvidenceEligible(
+				f,
+				{ ["a".repeat(40)]: ["src/a.ts"] },
+				{
+					["a".repeat(40)]: {
+						"src/a.ts": [{ lineStart: 99, lineEnd: 99, side: "LEFT" as const }],
+					},
+				},
+			),
+		).toBe(false);
+		// A same-head refold clears nothing: raised head == fold head.
+		expect(
+			findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "a".repeat(40), 2),
+		).toBe(false);
+		// laterRound binds every severity: a fold at the finding's own
+		// round is never eligible, even with full evidence.
+		expect(
+			findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "b".repeat(40), 1),
+		).toBe(false);
+		// Non-security minors keep the same evidence gate.
+		const minorF = finding({
+			severity: "minor",
+			location: { path: "src/a.ts", lineStart: 12, side: "RIGHT" },
+		});
+		expect(findingEvidenceEligible(minorF, { ["a".repeat(40)]: ["src/a.ts"] }, ranges)).toBe(true);
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
 		expect(
@@ -649,6 +683,34 @@ describe("reconcileRound", () => {
 				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
 			}).addressed,
 		).toEqual([]);
+	});
+
+	// SPE-47514 arbitration: unlocated findings have no file/hunk evidence
+	// to fold on, so the candidate filter mirrors reconcileRound's
+	// unlocated rule - minor/nit non-security only, strictly later on a
+	// verifiably moved head; unlocated blocker/major/security never.
+	test("unlocated refold eligibility follows the laterRound+headMoved rule by severity (arbitration)", () => {
+		const ranges = {
+			["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" as const }] },
+		};
+		const touched = { ["a".repeat(40)]: ["src/a.ts"] };
+		const unlocatedSecurity = finding({ severity: "major", kind: "security", location: undefined });
+		expect(findingEvidenceEligible(unlocatedSecurity, touched, ranges, "b".repeat(40), 2)).toBe(
+			false,
+		);
+		const unlocatedBlocker = finding({ severity: "blocker", location: undefined });
+		expect(findingEvidenceEligible(unlocatedBlocker, touched, ranges, "b".repeat(40), 2)).toBe(
+			false,
+		);
+		const unlocatedMinor = finding({ severity: "minor", location: undefined });
+		// Later round + moved head: candidate.
+		expect(findingEvidenceEligible(unlocatedMinor, touched, ranges, "b".repeat(40), 2)).toBe(true);
+		// Same head: not a candidate.
+		expect(findingEvidenceEligible(unlocatedMinor, touched, ranges, "a".repeat(40), 2)).toBe(false);
+		// Same round: not a candidate.
+		expect(findingEvidenceEligible(unlocatedMinor, touched, ranges, "b".repeat(40), 1)).toBe(false);
+		// No fold-head/round supplied: fail closed.
+		expect(findingEvidenceEligible(unlocatedMinor, touched, ranges)).toBe(false);
 	});
 
 	test("per-head touched evidence cannot clear a finding raised on another head (F-2)", () => {
@@ -675,7 +737,9 @@ describe("reconcileRound", () => {
 			round: 2,
 			headSha: "c".repeat(40),
 			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
-			touchedRangesByHead: { ["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] } },
+			touchedRangesByHead: {
+				["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] },
+			},
 		});
 		expect(laterRound.addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
@@ -714,7 +778,9 @@ describe("reconcileRound", () => {
 			round: 2,
 			headSha: "b".repeat(40),
 			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
-			touchedRangesByHead: { ["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] } },
+			touchedRangesByHead: {
+				["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] },
+			},
 		});
 		// Head already moved to b... above without addressing; the finding's
 		// headSha is still a... (same-head fold clears nothing), so the
@@ -737,7 +803,9 @@ describe("reconcileRound", () => {
 			round: 2,
 			headSha: "b".repeat(40),
 			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
-			touchedRangesByHead: { ["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] } },
+			touchedRangesByHead: {
+				["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] },
+			},
 		});
 		expect(fixed.addressed.map((f) => f.id)).toEqual(["F-1"]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
@@ -784,7 +852,9 @@ describe("reconcileRound", () => {
 			round: 2,
 			headSha: "b".repeat(40),
 			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
-			touchedRangesByHead: { ["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] } },
+			touchedRangesByHead: {
+				["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] },
+			},
 		});
 		expect(moved.addressed.map((f) => f.id)).toEqual(["F-1"]);
 		const unlocated = createLedger("acme/app", 7);
@@ -838,7 +908,9 @@ describe("reconcileRound", () => {
 				round: 2,
 				headSha: "b".repeat(40),
 				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
-				touchedRangesByHead: { ["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] } },
+				touchedRangesByHead: {
+					["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] },
+				},
 			});
 			expect(later.addressed.map((f) => f.id)).toEqual(["F-1"]);
 		}

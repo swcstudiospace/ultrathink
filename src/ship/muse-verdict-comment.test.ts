@@ -105,8 +105,17 @@ describe("buildVerdictComment", () => {
 				},
 			],
 			// New contract (SPE-47514 latch fix): a later round clears a located
-			// finding only on a MOVED head whose diff touched the finding's file.
-			{ round: 2, headSha: SHA2, touchedPaths: ["src/c.ts"] },
+			// finding only on a MOVED head whose diff touched the finding's file
+			// (F-14/F-15: with an overlapping '-' hunk once any evidence channel
+			// is supplied).
+			{
+				round: 2,
+				headSha: SHA2,
+				touchedPaths: ["src/c.ts"],
+				touchedRangesByHead: {
+					[SHA]: { "src/c.ts": [{ lineStart: 9, lineEnd: 9, side: "LEFT" as const }] },
+				},
+			},
 		);
 		const driverScore = computeDriverScore(ledger.findings, [
 			{ stage: "incumbent", status: "ran" },

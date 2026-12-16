@@ -275,8 +275,7 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 				// or inside a top-level array started at a line start.
 				// Whitespace mid-line in echoed/log text never opens one.
 				const prev = i === 0 ? "" : (stdout[i - 1] as string);
-				const inArraySlot =
-					inTopArray && (lastNonWsAtTop === "[" || lastNonWsAtTop === ",");
+				const inArraySlot = inTopArray && (lastNonWsAtTop === "[" || lastNonWsAtTop === ",");
 				if (atLineStart(i) || prev === "}" || inArraySlot) {
 					start = i;
 					depth++;
@@ -1264,13 +1263,28 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 								for (const p of wanted) {
 									if (ranges[p]?.length) continue;
 									// F-13: ledger paths are attacker-influencable; reject absolute, '..', leading-dash, drive, backslash, and control/NUL paths before use as a pathspec.
-									if (/[\u0000-\u001f\u007f]/.test(p) || p.startsWith("-") || p.startsWith("/") || p.startsWith("\\") || /^[a-zA-Z]:/.test(p) || p.split("/").includes("..")) continue;
+									if (
+										/[\u0000-\u001f\u007f]/.test(p) ||
+										p.startsWith("-") ||
+										p.startsWith("/") ||
+										p.startsWith("\\") ||
+										/^[a-zA-Z]:/.test(p) ||
+										p.split("/").includes("..")
+									)
+										continue;
 									try {
 										const local = run(
 											// F-12: literal pathspec - a ledger path
 											// containing glob characters (e.g. `[1]`)
 											// must match only that file, never a pattern.
-											["git", "diff", "--unified=0", `${oldHead}..${currentHead}`, "--", `:(literal)${p}`],
+											[
+												"git",
+												"diff",
+												"--unified=0",
+												`${oldHead}..${currentHead}`,
+												"--",
+												`:(literal)${p}`,
+											],
 											{ cwd: input.cwd, timeoutMs },
 										);
 										if (local.exitCode === 0) {
@@ -1396,12 +1410,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	await reconcile(initial, 1);
 	// Bounded in-run verification fold (SPE-47514, #506 arbitration): the
 	// widened severity gate keeps seeded findings open at the cross-run
-	// round-1 fold. The fold clears ONLY minor/nit non-security
-	// line-located findings with an overlapping '-' hunk (findingEvidenceEligible
-	// excludes blocker/major/security and path-only) - reusing one round-1
-	// reviewer miss as a fictive later round for high-stakes findings would
-	// count one stochastic miss twice and could arm on an unpatched head;
-	// those require a real later review or human disposition (F-8/F-19).
+	// round-1 fold. Per the SPE-47514 arbitration the fold clears
+	// line-located findings of ANY severity on the evidence contract
+	// (findingEvidenceEligible: moved head + own-head touched path +
+	// overlapping '-' hunk); unlocated findings only minor/nit
+	// non-security, strictly later on a moved head; path-only fails
+	// closed. Barring high stakes outright re-arms the latch through the
+	// back door - the refold is the only path seeded majors get in a
+	// fresh run.
 	// One single re-fold of the captured round-1 inputs, same raws/head/
 	// evidence, no extra model call, never a loop.
 	// Returns true when it addressed at least one finding.
@@ -1415,9 +1431,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// F-14: each candidate refolds at ITS OWN roundRaised+1 (no floor, no
 		// max over all candidates inflating unrelated findings); F-13: the
 		// candidate predicate mirrors reconcileRound at that exact round.
-		// F-8: findingEvidenceEligible excludes high-stakes and path-only
-		// findings, so the refold never double-counts a reviewer miss to
-		// clear a blocker/major/security finding.
+		// SPE-47514 arbitration: findingEvidenceEligible mirrors the main
+		// fold's evidence gate (moved head + own-head touched path +
+		// overlapping '-' hunk for located findings; laterRound + headMoved
+		// restricted to minor/nit non-security for unlocated ones) and
+		// fails closed for path-only findings - the refold clears nothing
+		// without evidence that the flagged code actually changed.
 		const candidates = ledger.findings.filter(
 			(f) =>
 				f.disposition.status === "open" &&
@@ -2046,10 +2065,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	if (initial.status !== "completed") return finish(initial);
 	if (initial.comments.length === 0) {
 		// Before declaring the convergence stop, try the bounded verification
-		// fold: only a seeded minor/nit non-security line-located finding
-		// whose flagged lines an overlapping '-' hunk touched (never
-		// blocker/major/security or path-only; F-8/F-19). One fold of the
-		// captured round-1 inputs; if it lifts the gating score, the review
+		// fold: only a seeded line-located finding whose flagged lines an
+		// overlapping '-' hunk touched on a moved head (evidence contract;
+		// unlocated minor/nit non-security on a real later moved-head
+		// round; path-only fails closed). One fold of the captured
+		// round-1 inputs; if it lifts the gating score, the review
 		// passes on its merits.
 		if (verificationRefold() && reviewPasses(config, initial)) return finish(initial);
 		// A completed sub-5/5 review with no findings leaves the loop nothing

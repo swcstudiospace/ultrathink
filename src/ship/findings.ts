@@ -390,6 +390,22 @@ export interface ReconcileResult {
  * Insertion anchors never suffice here (see findingEvidenceEligible's
  * comparable filter), matching the high-stakes '-' requirement in
  * reconcileRound.
+ *
+ * Severity (SPE-47514 arbitration): the synthetic refold gate is the main
+ * fold's evidence gate, severity-blind for located findings. A
+ * blocker/major/security finding raised on an earlier round clears as a
+ * refold candidate exactly when the fold's head has moved and its own-head
+ * evidence shows the flagged lines touched - barring high stakes outright
+ * re-arms the cross-run latch through the back door: the refold round is
+ * by design strictly later than every open seeded finding's roundRaised,
+ * so the evidence gate is the ONLY path those findings get in a fresh
+ * run, and a blanket ban latches seeded majors forever. A cosmetic edit
+ * can still yield an overlapping '-' hunk; the arbitration accepts that
+ * residual risk because the identical evidence already clears majors in
+ * real later rounds. Unlocated findings have no file evidence to fold
+ * on: only minor/nit non-security ones qualify (mirroring
+ * reconcileRound's unlocated rule), strictly later on a verifiably moved
+ * head; the main fold remains the authority that actually clears them.
  */
 export function findingEvidenceEligible(
 	finding: Finding,
@@ -398,18 +414,35 @@ export function findingEvidenceEligible(
 	currentHeadSha?: string,
 	round?: number,
 ): boolean {
-	// F-8: the synthetic verification refold may address only
-	// minor/nit non-security findings with an actual '-' overlap (the
-	// comparable filter below excludes anchors); blocker/major/security
-	// findings require a real later round or a manual disposition, so
-	// one stochastic miss is never counted twice for high-stakes.
-	if (finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security")
-		return false;
+	// F-13: mirror reconcileRound's predicate for the refold round: only an
+	// OPEN finding, strictly earlier than the fold round, on a moved head.
+	// SPE-47514 arbitration: the laterRound guard binds every severity,
+	// including blockers; there is NO blanket high-stakes ban - located
+	// findings clear on exactly the main fold's evidence (moved head +
+	// own-head touched path + overlapping '-' hunk, no anchors), which is
+	// what distinguishes a patched defect from a merely-missed one.
+	if (finding.disposition.status !== "open") return false;
 	if (round !== undefined && round <= finding.roundRaised) return false;
+	if (!finding.headSha) return false;
 	const rawPath = finding.location?.path;
-	if (typeof rawPath !== "string" || !finding.headSha) return false;
-	const path = rawPath.trim();
-	if (path.length === 0) return false;
+	const path = typeof rawPath === "string" ? rawPath.trim() : "";
+	if (path.length === 0) {
+		// Arbitration: unlocated - no file/hunk evidence exists, so only
+		// minor/nit non-security findings qualify as candidates, and only
+		// with both a strictly later fold round and a verifiably moved
+		// head ("unlocated: laterRound && headMoved"; the guard above
+		// binds laterRound). reconcileRound's unlocated rule then governs
+		// whether evidence-supplied folds actually clear them.
+		if (round === undefined || currentHeadSha === undefined) return false;
+		if (
+			finding.severity === "blocker" ||
+			finding.severity === "major" ||
+			finding.kind === "security"
+		)
+			return false;
+		return finding.headSha !== currentHeadSha;
+	}
+	if (typeof rawPath !== "string") return false;
 	// F-8: the candidate predicate must match reconcileRound's eligible
 	// predicate: the finding's own head must appear in the per-head touched
 	// paths (exact or trimmed) and, when a current head is supplied, it must
@@ -692,25 +725,26 @@ export function reconcileRound(
 			finding.location?.lineStart !== undefined || finding.location?.lineEnd !== undefined;
 		const leftLined = located && finding.location?.side === "LEFT" && hasLine;
 		const pathOnlyLocated = located && !hasLine;
-		const eligible = located && !leftLined && !pathOnlyLocated
-			? evidenceSupplied
-				? // F-9: ranges are required for EVERY located severity when
-					// supplied for this head, not only high-stakes.
-					headMoved && touchedPathOk && laterRound && rangesOverlap
-				: // F-13: legacy applies only on explicit opt-in (`=== true`;
-					// absent is fail-closed) and still requires a moved head.
-					input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
-			: // F-9: unlocated findings have no file/hunk evidence; when an
-				// evidence channel is supplied they fail closed. Only the
-				// explicit legacy opt-in (no evidence) may clear minor/nit.
-				// (!located also excludes the leftLined/pathOnlyLocated
-				// located findings diverted here by the guard above.)
-				!located &&
-				!highStakes &&
-				laterRound &&
-				headMoved &&
-				!evidenceSupplied &&
-				input.allowLegacyLaterRoundWithoutEvidence === true;
+		const eligible =
+			located && !leftLined && !pathOnlyLocated
+				? evidenceSupplied
+					? // F-9: ranges are required for EVERY located severity when
+						// supplied for this head, not only high-stakes.
+						headMoved && touchedPathOk && laterRound && rangesOverlap
+					: // F-13: legacy applies only on explicit opt-in (`=== true`;
+						// absent is fail-closed) and still requires a moved head.
+						input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
+				: // F-9: unlocated findings have no file/hunk evidence; when an
+					// evidence channel is supplied they fail closed. Only the
+					// explicit legacy opt-in (no evidence) may clear minor/nit.
+					// (!located also excludes the leftLined/pathOnlyLocated
+					// located findings diverted here by the guard above.)
+					!located &&
+					!highStakes &&
+					laterRound &&
+					headMoved &&
+					!evidenceSupplied &&
+					input.allowLegacyLaterRoundWithoutEvidence === true;
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {
 			finding.disposition = { status: "addressed", round: input.round };
 			finding.roundResolved = input.round;

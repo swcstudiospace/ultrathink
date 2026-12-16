@@ -89,8 +89,7 @@ export function isCheckAuthFailure(text: string): boolean {
 	// Bad-credentials line and diagnostics after it, so the anchored
 	// shape counts among the first few non-empty lines (never a bare
 	// phrase deeper in echoed text), and trailing lines are ignored.
-	const anchoredGh =
-		/^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i;
+	const anchoredGh = /^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i;
 	if (anchoredGh.test((nonEmpty[0] ?? "").trim())) return true;
 	// JSON shape: the first balanced object beginning at a line start
 	// within the first few non-empty lines; trailing gh lines ignored.

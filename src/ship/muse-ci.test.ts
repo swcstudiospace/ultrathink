@@ -90,13 +90,9 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 			const ranges = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+${code}\n ctx\n`);
 			expect(ranges.filter((r) => r.anchor)).toEqual([]);
 		}
-		const multi = touchedRangesFromPatch(
-			"@@ -12,1 +12,4 @@\n+if (false) {\n+return;\n+}\n ctx\n",
-		);
+		const multi = touchedRangesFromPatch("@@ -12,1 +12,4 @@\n+if (false) {\n+return;\n+}\n ctx\n");
 		expect(multi.filter((r) => r.anchor)).toEqual([]);
-		const bare = touchedRangesFromPatch(
-			"@@ -12,1 +12,3 @@\n+if (false)\n+return;\n ctx\n",
-		);
+		const bare = touchedRangesFromPatch("@@ -12,1 +12,3 @@\n+if (false)\n+return;\n ctx\n");
 		expect(bare.filter((r) => r.anchor)).toEqual([]);
 		// F-12: even a live guard emits no anchor (insertion cannot
 		// prove the flagged code changed).
@@ -1003,10 +999,13 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		]);
 	});
 
-	// F-8/F-19: the verification fold never clears blocker/major/security
-	// findings (one stochastic miss must not count twice); a seeded major
-	// requires a real later round or a human disposition.
-	test("a seeded stale major is NOT cleared by the verification fold", async () => {
+	// SPE-47514 arbitration: the verification fold's gate is the EVIDENCE
+	// gate, not a severity ban - a seeded major clears via the fold when
+	// the moved head's own-head evidence shows the flagged lines touched
+	// (head moved + touched path + overlapping '-' hunk). Without that
+	// evidence the fold clears nothing (see the untouched-file, same-head
+	// and unlocated tests); barring severity would latch majors forever.
+	test("a seeded stale major clears via the one-shot verification fold, with no extra review", async () => {
 		const priorLedger = createLedger("acme/app", 7);
 		reconcileRound(
 			priorLedger,
@@ -1068,15 +1067,14 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 			securityStages: ALL_SECURITY_RAN,
 			...h,
 		});
-		// One review only, and the major stays open: no fold, no arm.
+		// One review only: the fold reuses round 1's inputs, never a model call.
 		expect(out.rounds).toHaveLength(1);
-		expect(out.rounds[0]?.driverScore?.score).toBe(4);
-		expect(out.status).toBe("blocked");
-		expect(h.armed).toEqual([]);
-		expect(h.verdicts[0]?.body).not.toContain("**Verification fold:**");
+		expect(out.rounds[0]?.driverScore?.score).toBe(5);
+		expect(out.status).toBe("armed");
+		expect(h.verdicts[0]?.body).toContain("**Verification fold:** 1 seeded stale finding(s)");
 		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
-		expect(ledger?.findings.map((f) => [f.id, f.disposition.status])).toEqual([
-			["F-1", "open"],
+		expect(ledger?.findings.map((f) => [f.id, f.disposition.status, f.roundResolved])).toEqual([
+			["F-1", "addressed", 2],
 		]);
 	});
 
@@ -1626,15 +1624,14 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 			return fr.run(argv);
 		};
 		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
-		// F-8: same round does not clear, and the synthetic verification
-		// refold never addresses any finding either; the local-diff
-		// supplement evidence alone (no per-commit sweep, F-10) is not
-		// a real later round, so the seeded minor stays open.
+		// SPE-47514 arbitration: same round does not clear; the synthetic
+		// verification refold does, on the local-diff supplement's
+		// overlapping '-' evidence, with no per-commit sweep (F-10).
 		expect(out.rounds).toHaveLength(1);
-		expect(out.rounds[0]?.driverScore?.score).toBe(4.5);
+		expect(out.rounds[0]?.driverScore?.score).toBe(5);
 		expect(sweepCalls).toBe(0);
 		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
-		expect(ledger?.findings.map((f) => f.disposition.status)).toEqual(["open"]);
+		expect(ledger?.findings.map((f) => f.disposition.status)).toEqual(["addressed"]);
 	});
 
 	test("F-13: a persistent non-auth compare failure never remints or retries the compare", async () => {
@@ -1758,9 +1755,11 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
 	});
 
-	// F-13/F-8: a seeded round-3 MAJOR likewise never clears via the
-	// synthetic refold; it requires a real later round.
-	test("F-13: a seeded round-3 major does not clear via refold", async () => {
+	// F-13 + SPE-47514 arbitration: a seeded round-3 MAJOR clears via the
+	// synthetic refold at round 4 - the refold round is strictly later by
+	// design, and the moved-head touched-hunk evidence gates it, not a
+	// severity ban.
+	test("F-13: a seeded round-3 finding clears via refold at round 4", async () => {
 		const priorLedger = createLedger("acme/app", 7);
 		reconcileRound(
 			priorLedger,
@@ -1816,11 +1815,11 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 			securityStages: ALL_SECURITY_RAN,
 			...h,
 		});
-		expect(out.rounds[0]?.driverScore?.score).toBe(4);
-		expect(out.status).toBe("blocked");
+		expect(out.rounds[0]?.driverScore?.score).toBe(5);
+		expect(out.status).toBe("armed");
 		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
-		expect(ledger?.findings.map((f) => [f.id, f.disposition.status])).toEqual([
-			["F-1", "open"],
+		expect(ledger?.findings.map((f) => [f.id, f.disposition.status, f.roundResolved])).toEqual([
+			["F-1", "addressed", 4],
 		]);
 	});
 });
