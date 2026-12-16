@@ -460,27 +460,16 @@ export function shrinkToolText(
 		if (typeof text !== "string" || text.length === 0) return unchanged("");
 		// A tighter session-budget cap must also apply to results shorter than NOOP_UNDER.
 		if (text.length < Math.min(NOOP_UNDER, limit)) return unchanged(text);
-		// Editable-source no-op only within cap (F-5): oversize editable/diff text must still be capped.
-		if (looksLikeEditableSource(text) && text.length <= limit) return unchanged(text);
+		// Editable-source no-op at any size (F-3): never collapse or re-cut diff/hashline source here; a caller that must cap oversize editable text cuts the full original via headTailWithin, so omission is counted against its true length.
+		if (looksLikeEditableSource(text)) return unchanged(text);
 		let next = collapseDuplicateLines(text);
 		if (next.length > limit)
 			next = capInclusive ? headTailWithin(next, limit) : headTail(next, limit);
 		const baseline = estimateTokens(text);
 		const current = estimateTokens(next);
 		const saved = baseline - current;
-		if (saved <= 0 || next === text) {
-			// Oversize fallback: return the cap-inclusive cut only when it actually
-			// saves (F-4); a non-saving cut (incl. editable-source oversize) must
-			// return the original text with saved 0, per the saved contract.
-			if (text.length > limit) {
-				const cut = headTailWithin(text, limit);
-				const cutCurrent = estimateTokens(cut);
-				const cutSaved = baseline - cutCurrent;
-				if (cutSaved > 0 && cut.length < text.length)
-					return { text: cut, baseline, current: cutCurrent, saved: cutSaved };
-			}
-			return unchanged(text);
-		}
+		// Saved<=0 (or no change) returns the original unchanged (F-3): no oversize fallback cut. Callers that must cap return-to-original oversize text cut it themselves from the full text, so a marker is counted exactly once against the true length.
+		if (saved <= 0 || next === text) return unchanged(text);
 		return { text: next, baseline, current, saved };
 	} catch {
 		return unchanged(typeof text === "string" ? text : "");

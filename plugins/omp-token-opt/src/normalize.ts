@@ -736,15 +736,8 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 		);
 	};
 	const hasSkinBase = (): boolean => {
-		// Skip a preserved FE0F and any emitted combining/spacing marks (F-2):
-		// the significant predecessor is the emoji base they extend.
-		const skipMark =
-			prevCp === 0x200d ||
-			(prevCp >= 0xfe00 && prevCp <= 0xfe0f) ||
-			isSupplementaryVariationSelector(prevCp) ||
-			hasProperty(MARK_RE, prevCp) ||
-			hasProperty(SPACE_MARK_RE, prevCp);
-		const b = skipMark ? prevSignificantCp : prevCp;
+		// Emitted-grapheme adjacency (F-6): a skin tone extends only an immediately preceding emoji, or a preserved FE0F that immediately followed that emoji. An intervening emitted mark/selector breaks adjacency (prevCp is that mark), so the significant predecessor must not be skipped to.
+		const b = prevCp === 0xfe0f ? prevSignificantCp : prevCp;
 		return b > 0 && !(b >= 0x1f3fb && b <= 0x1f3ff) && isEmojiCodePoint(b);
 	};
 	while (i < text.length) {
@@ -845,18 +838,12 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 		} else if (code >= 0xfe00 && code <= 0xfe0f) {
 			// F-5: significant predecessor (skipping emitted marks) matches width
 			// lookahead, so '1'+mark+FE0F+20E3 preserves FE0F as the keycap does.
-			const fe0fBase =
-				prevCp === 0xfe0f ||
-				(prevCp >= 0xfe00 && prevCp <= 0xfe0f) ||
-				isSupplementaryVariationSelector(prevCp) ||
-				hasProperty(MARK_RE, prevCp) ||
-				hasProperty(SPACE_MARK_RE, prevCp)
-					? prevSignificantCp
-					: prevCp;
+			// Emitted adjacency (F-6): FE0F is preserved only directly after its emoji/keycap base (prevCp, the last emitted point). A mark between base and FE0F breaks the sequence, exactly as a terminal renders it; lookahead likewise skips only dropped points (false), not emitted marks.
+			const fe0fBase = prevCp;
 			const keycapFe0f =
 				code === 0xfe0f &&
 				isKeycapBase(fe0fBase) &&
-				nextSignificantCp(text, i + 1, true)?.cp === 0x20e3;
+				nextSignificantCp(text, i + 1, false)?.cp === 0x20e3;
 			if (!(code === 0xfe0f && (isEmojiCodePoint(fe0fBase) || keycapFe0f))) {
 				sanitized = true;
 				i += 1;
@@ -867,11 +854,10 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			// Stray keycap mark (F-4): kept only on a keycap base (FE0F-skipping).
 			// Skip a preserved FE0F and any emitted combining/spacing mark (F-3):
 			// the significant predecessor is the keycap base they extend.
+			// Emitted adjacency (F-6): only a directly preceding keycap base, or a preserved FE0F that directly followed it (prevSignificantCp then is that base, since FE0F itself does not update it), keeps U+20E3. A mark before FE0F/U+20E3 breaks the keycap sequence.
 			const keycapOk =
 				isKeycapBase(prevCp) ||
-				(prevCp === 0xfe0f && isKeycapBase(prevSignificantCp)) ||
-				((hasProperty(MARK_RE, prevCp) || hasProperty(SPACE_MARK_RE, prevCp)) &&
-					isKeycapBase(prevSignificantCp));
+				(prevCp === 0xfe0f && isKeycapBase(prevSignificantCp));
 			if (!keycapOk) {
 				sanitized = true;
 				i += 1;
@@ -952,8 +938,8 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			// shifting every later argument) so a skin tone after an intervening
 			// mark zero-widths exactly as hasSkinBase preserves it; F-5: lookahead
 			// skips emitted marks so keycap/emoji FE0F width matches preservation.
-			const nextSig = nextSignificantCp(text, i + len, true);
-			const nextNextSig = nextSig === null ? null : nextSignificantCp(text, nextSig.end, true);
+			const nextSig = nextSignificantCp(text, i + len, false);
+			const nextNextSig = nextSig === null ? null : nextSignificantCp(text, nextSig.end, false);
 			col += charWidth(
 				cp,
 				prevCp,

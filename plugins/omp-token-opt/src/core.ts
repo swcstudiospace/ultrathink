@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
@@ -348,6 +348,33 @@ function repairGraphemeBoundaries(text: string): string {
 		rebuilt += `\n… omitted ${Number(mk[1]) + dropped} chars …\n${newSegs[i + 1] as string}`;
 	}
 	return rebuilt;
+}
+/** Evict skim entries for every string value nested anywhere in a mutating tool's input (F-4: alternate/nested path fields), plus mentioned paths, plus targets named inside a script a bash command runs. Fails closed: a mention or unreadable script evicts by basename/content mention. */
+function evictSkimForInput(input: unknown, toolName?: string): void {
+	const strs: string[] = [];
+	const walk = (v: unknown, d: number): void => {
+		if (d > 4 || strs.length > 64) return;
+		if (typeof v === "string") strs.push(v);
+		else if (Array.isArray(v)) for (const x of v) walk(x, d + 1);
+		else if (v !== null && typeof v === "object")
+			for (const x of Object.values(v as Record<string, unknown>)) walk(x, d + 1);
+	};
+	walk(input, 0);
+	for (const s of strs) if (s.includes("/") || s.includes("\\") || s.includes(".")) forgetSkim(s);
+	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"));
+	if (toolName === "bash") {
+		for (const s of strs) {
+			for (const tok of s.split(/[\s"'`;<>()[\]{}|&]+/)) {
+				if (!/\.(sh|py|js|jsx|ts|tsx|mjs|cjs)$/.test(tok) || tok.length > 1024) continue;
+				try {
+					forgetSkimMentioned(readFileSync(tok, "utf8").slice(0, 65_536));
+				} catch {
+					// Unreadable script: its targets cannot be inspected, so evict everything it might have written (F-4).
+					clearSkimArchive();
+				}
+			}
+		}
+	}
 }
 /** Read-only tools whose results cannot supersede an archived skim body (F-2): only mutating tools (or bash mentioning the path) evict. */
 const READONLY_SKIM_TOOLS = new Set(["read", "read_span", "grep", "glob", "ls", "list", "search", "find", "stat"]);
@@ -1074,7 +1101,8 @@ function emissionFromBounded(
 }
 
 /** Re-cut an already-marked emission to a smaller cap preserving the true omitted count (F-2): the old marker's omission is added back instead of being recomputed from truncated text. */
-function recutMarkedOmitted(text: string, cap: number): string {
+function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number): string {
+	// priorOmitted: undefined = trust the selected marker's claim (internal emissions only); >=0 = add-back supplied by a caller that knows the true prior omission (the claim in text is ignored); -1 = untrusted raw text, recompute omission from text.length (oldOmitted = marker length, so the forged claim contributes nothing) (F-1/F-2/F-5).
 	// F-6: parse the LAST marker (a fake marker line in the head must not win);
 	// reject implausible splits (legit head/tail budgets are 60/40).
 	const markerRe = /\n… omitted (\d+) chars …\n/g;
@@ -1092,6 +1120,13 @@ function recutMarkedOmitted(text: string, cap: number): string {
 		const h = text.slice(0, m.index);
 		const t = text.slice(m.index + m[0].length);
 		const claimed = Number(m[1]);
+		// Explicit/untrusted prior (F-5): the claim is never trusted, so its size must not gate selection; only a non-empty 60/40-ish split is needed to locate the cut. Trusted internal markers keep the claim/size gates below.
+		if (priorOmitted !== undefined) {
+			if (h.length === 0 || t.length === 0) return false;
+			const total0 = h.length + t.length;
+			const slack0 = Math.max(256, total0 * 0.15);
+			return Math.abs(h.length - total0 * 0.6) <= slack0 && Math.abs(t.length - total0 * 0.4) <= slack0;
+		}
 		if (!Number.isSafeInteger(claimed) || claimed < m[0].length) return false;
 		// F-2: bound the claim and the marked emission. A genuine marked emission
 		// was produced at a cap no larger than the largest cap this session issues
@@ -1119,7 +1154,8 @@ function recutMarkedOmitted(text: string, cap: number): string {
 	const head = text.slice(0, lastM.index);
 	const tail = text.slice(lastM.index + lastM[0].length);
 	const claimedOmitted = Number(lastM[1]);
-	const oldOmitted = claimedOmitted;
+	const oldOmitted =
+		priorOmitted === undefined ? claimedOmitted : priorOmitted === -1 ? lastM[0].length : priorOmitted;
 	// F-5: copied-input coverage of the emitted segments (excludes appended PDIs
 	// and, for the tail, synthesized re-openers) is the increment baseline.
 	const headOrigCopied = copiedPrefixCoverage(head, balanceInfo(head).retainedOut.length);
@@ -1645,11 +1681,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		text: string;
 		sanitized: boolean;
 		preCapped: boolean;
+		priorOmitted: number;
 	} {
 		const bounded = preCapRaw(text, cap);
 		const result = normalizeCheckedOutput(bounded);
+		// Prior omission from the marker preCapRaw just generated (trusted, internal): callers that re-cut the normalized (possibly TAB-expanded) text add this back instead of recomputing from truncated text (F-1/F-2).
+		const preCapped = bounded !== text;
+		const priorOmitted = preCapped
+			? Number(bounded.match(/\n… omitted (\d+) chars …\n/)?.[1] ?? 0)
+			: 0;
 		// F-3: pre-cap truncation is not sanitization; callers book it as compress, never normalize.
-		return { text: result.text, sanitized: result.sanitized, preCapped: bounded !== text };
+		return { text: result.text, sanitized: result.sanitized, preCapped, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0 };
 	}
 
 	function normalizeBounded(text: string, cap: number): string {
@@ -1670,7 +1712,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (text.length <= limit) return balanceDirectionalIsolates(text, limit);
 		// headTail emits budget + omitted marker (F-5): shrink its budget by the marker
 		// length (re-measured as the omitted count shifts) so the total never exceeds cap.
-		let cut = headTailWithin(text, cap);
+		let cut = /\n… omitted \d+ chars …\n/.test(text) ? recutMarkedOmitted(text, cap) : headTailWithin(text, cap);
 		for (let i = 0; i < 3 && cut.length > limit; i += 1) {
 			const markers = cut.match(/\n… omitted \d+ chars …\n/g);
 			const marker = markers?.[markers.length - 1] ?? "";
@@ -1722,7 +1764,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// then (F-2), so TAB/isolate expansion is bounded at every budget tier.
 			let sized =
 				normalized.length > cap
-					? shrinkToolText(normalized, cap, flags.normalizeOutput).text
+					? /\n… omitted \d+ chars …\n/.test(normalized)
+						? recutMarkedOmitted(normalized, cap)
+						: shrinkToolText(normalized, cap, flags.normalizeOutput).text
 					: normalized;
 			if (sized.length > cap) sized = hardCapFinal(sized, cap);
 			if (sized === cur) return finalizeChecked(sized, cap);
@@ -1740,7 +1784,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * and oscillating to the iteration fallback. Shrink cuts of escape-free text cannot
 	 * recombine an escape, so balancing is the only closure these paths need.
 	 */
-	function finalizeAlreadyNormalized(text: string, cap: number): string {
+	function finalizeAlreadyNormalized(text: string, cap: number, priorOmitted?: number): string {
 		// F-4/F-9: balance-only closure is sound only for genuinely escape-free text. Any live introducer (recombined by a shrink/emission cut of raw archived text, e.g. read_span flag-off) closes through the checked normalize loop instead of shipping a payload suffix as trusted plain text.
 		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap);
 		// Flag-off: the full control set (bare CR, VT/FF, NEL, U+2028/U+2029, bidi/format)
@@ -1757,13 +1801,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// recombine an escape, so balancing plus a cap-inclusive shrink is the only closure.
 		let cur = balanceDirectionalIsolates(text);
 		for (let i = 0; i < 3 && cur.length > cap; i += 1) {
-			const shrunk = shrinkToolText(cur, cap, true).text;
+			const shrunk = /\n… omitted \d+ chars …\n/.test(cur)
+				? recutMarkedOmitted(cur, cap, priorOmitted)
+				: shrinkToolText(cur, cap, true).text;
 			cur = balanceDirectionalIsolates(
-				shrunk.length < cur.length ? shrunk : recutMarkedOmitted(cur, cap),
+				shrunk.length < cur.length ? shrunk : recutMarkedOmitted(cur, cap, priorOmitted),
 				cap,
 			);
 		}
-		const done = cur.length <= cap ? cur : balanceDirectionalIsolates(recutMarkedOmitted(cur, cap), cap);
+		const done = cur.length <= cap ? cur : balanceDirectionalIsolates(recutMarkedOmitted(cur, cap, priorOmitted), cap);
 		const repairedDone = repairGraphemeBoundaries(done);
 		if (repairedDone !== done || hasLoneSurrogateIn(done)) return finalizeChecked(repairedDone, cap);
 		// F-3: a balance trim to cap cuts the text end (not a marker-adjacent end,
@@ -1798,7 +1844,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (flags.normalizeOutput || !hasFlagOffControl(text)) return text;
 		const normalized = normalizeCheckedOutput(text).text;
 		if (normalized.length > cap && /\n… omitted \d+ chars …\n/.test(normalized)) {
-			const recut = recutMarkedOmitted(normalized, cap);
+			// Raw-derived text (F-5): any marker here is attacker content, never a trusted add-back; recompute from the true normalized length.
+			const recut = recutMarkedOmitted(normalized, cap, -1);
 			if (!/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(recut)) return recut;
 		}
 		return finalizeChecked(normalized, cap);
@@ -1948,11 +1995,21 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const tail = tailLines.join("\n");
 					return `${head}${head.length > 0 ? "\n" : ""}… omitted ${omitted} chars …${tail.length > 0 ? "\n" : ""}${tail}`;
 				})();
+				// Re-cut preserving the true prior omission (F-1): when preCapRaw truncated the span or cappedLines inserted/adjusted the marker, its claim is ours (parsed here at generation); otherwise any marker in the normalized span is content and must be recomputed (-1), never trusted. shrinkToolText would recompute from the already-capped text and understate (and could discard marker/tail).
+				const cappedClaim = Number(cappedLines.match(/\n… omitted (\d+) chars …\n/)?.[1] ?? cappedLines.match(/^… omitted (\d+) chars …$/)?.[1] ?? -1);
+				const spanPrior =
+					checkedSpan?.preCapped || cappedLines !== normalized
+						? Number.isSafeInteger(cappedClaim) && cappedClaim >= 0
+							? cappedClaim
+							: -1
+						: -1;
 				const shrunkSpan =
-					cappedLines.length > spanCap
-						? shrinkToolText(cappedLines, spanCap, true).text
-						: cappedLines;
-				const capped = finalizeAlreadyNormalized(shrunkSpan, spanCap);
+					cappedLines.length > spanCap ? recutMarkedOmitted(cappedLines, spanCap, spanPrior) : cappedLines;
+				const capped = finalizeAlreadyNormalized(
+					shrunkSpan,
+					spanCap,
+					shrunkSpan === cappedLines ? spanPrior : undefined,
+				);
 				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
 				// telescoping contract as tool results, so capNow() tiers actually tighten.
 				try {
@@ -2139,9 +2196,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				(event.toolName ?? "") !== "read_span" &&
 				!READONLY_SKIM_TOOLS.has(event.toolName ?? "")
 			) {
-				if (typeof event.input?.path === "string") forgetSkim(event.input.path);
-				if (event.toolName === "bash" && typeof event.input?.command === "string")
-					forgetSkimMentioned(event.input.command);
+				evictSkimForInput(event.input, event.toolName ?? undefined);
 				// No blanket eviction (F-6): read-only intervening results (grep/glob/bash
 				// listings) and failed calls must not destroy the archive a later
 				// read_span depends on; only path-specific evictions for mutating
@@ -2150,9 +2205,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (event.isError) {
 				// A mutating tool may have partially written before erroring (F-4): evict its path (and bash-mentioned paths) even on error.
 				if (!READONLY_SKIM_TOOLS.has(event.toolName ?? "") && (event.toolName ?? "") !== "read_span") {
-					if (typeof event.input?.path === "string") forgetSkim(event.input.path);
-					if (event.toolName === "bash" && typeof event.input?.command === "string")
-						forgetSkimMentioned(event.input.command);
+					evictSkimForInput(event.input, event.toolName ?? undefined);
 				}
 				// No replacement may be returned (or booked) when the host cannot apply one (F-6).
 				if (!caps.rewriteToolResult) return undefined;
@@ -2180,7 +2233,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const source = b.truncated ? emissionFromBounded(b, cap) : b.text;
 						const checked = normalizeCheckedBounded(source, cap);
 						const shrunkErr =
-							checked.text.length > cap ? shrinkToolText(checked.text, cap, true) : null;
+							checked.text.length > cap
+								? /\n… omitted \d+ chars …\n/.test(checked.text)
+									? { text: recutMarkedOmitted(checked.text, cap), saved: 1 }
+									: shrinkToolText(checked.text, cap, true)
+								: null;
 						const outErr = shrunkErr && shrunkErr.saved > 0 ? shrunkErr.text : checked.text;
 						// Central gate (F-1): close through the checked normalize loop, never the
 						// balance-only pass — preCapRaw/emission re-cuts inside
@@ -2311,15 +2368,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// Skim subject (skim's own cap-independent bound, F-4) is built lazily in the read branch only (F-5): non-read results never pay the SKIM_SCAN_MAX slice copy.
 			const toolName = event.toolName ?? "tool";
 			// F-2: mutating/non-read tools supersede any archived skim for their path; bash may rewrite mentioned paths.
-			if (
-				toolName !== "read" &&
-				toolName !== "read_span" &&
-				!READONLY_SKIM_TOOLS.has(toolName) &&
-				typeof event.input?.path === "string"
-			)
-				forgetSkim(event.input.path);
-			if (toolName === "bash" && typeof event.input?.command === "string")
-				forgetSkimMentioned(event.input.command);
+			if (toolName !== "read" && toolName !== "read_span" && !READONLY_SKIM_TOOLS.has(toolName))
+				evictSkimForInput(event.input, toolName);
 			if (
 				toolName === "read" &&
 				typeof event.input?.path === "string" &&
@@ -2396,7 +2446,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const normalizedTokens = estimateTokens(normalized);
 						const shrunk =
 							normalized.length > rtkCap
-								? shrinkToolText(normalized, rtkCap, flags.normalizeOutput)
+								? /\n… omitted \d+ chars …\n/.test(normalized)
+									? { text: recutMarkedOmitted(normalized, rtkCap), saved: 1 }
+									: shrinkToolText(normalized, rtkCap, flags.normalizeOutput)
 								: null;
 						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
 						const emitted = rewrite(out, true);
@@ -2475,9 +2527,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// (cap+marker) re-cut by rewrite() would recompute omission from the
 			// already-truncated length and understate it; inclusive output fits
 			// cap so rewrite()'s flag-off pass is a no-op and omission is counted once.
-			const shrunk = budget
-				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP), true)
-				: shrinkToolText(text, DEFAULT_CAP, true);
+			const shrinkCap = budget ? capFor(budget.handle.tier(), DEFAULT_CAP) : DEFAULT_CAP;
+			// Already-truncated text (bounded emission or preCapRaw, possibly TAB-expanded past cap): re-cut adding back the true prior omission instead of shrinkToolText recomputing from truncated text (F-1/F-2). Full text keeps shrinkToolText (duplicate-collapse) exactly once.
+			const alreadyMarked =
+				(bounded?.truncated || checked?.preCapped) && text.length > shrinkCap && /\n… omitted \d+ chars …\n/.test(text);
+			const shrunk = alreadyMarked
+				? { text: recutMarkedOmitted(text, shrinkCap), baseline: estimateTokens(text), current: 0, saved: 1 }
+				: shrinkToolText(text, shrinkCap, true);
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = baselineTokens;
 			const emitted = rewrite(out, true);
@@ -2522,7 +2578,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const rawBaseline = Math.ceil((rawBounded ? rawBounded.length : raw.length) / 4);
 					const checkedNorm = normalizeCheckedBounded(raw, cap);
 					const normalized = checkedNorm.text;
-					const shrunk = shrinkToolText(normalized, cap, flags.normalizeOutput);
+					const shrunk = /\n… omitted \d+ chars …\n/.test(normalized) && normalized.length > cap
+						? { text: recutMarkedOmitted(normalized, cap), saved: 1 }
+						: shrinkToolText(normalized, cap, flags.normalizeOutput);
 					const out = shrunk.saved > 0 ? shrunk.text : normalized;
 					// F-7: never emit a balance-only hardCapFinal result: close through the checked
 					// normalize/hard-cap loop, which re-scans after every recombining cut/join.
