@@ -99,7 +99,9 @@ describe("jev adapter (behind config, on the Decisions path)", () => {
 	test("F-3: enabled Jev supplies the tier signal only, never confidence", async () => {
 		const decide: JevDecide = async (request: JevDecideRequest): Promise<JevDecideResult> => {
 			expect(request.questions.tier.type).toBe("choice");
-			expect((request.questions as unknown as Record<string, unknown>).defaultCompletesWell).toBeUndefined();
+			expect(
+				(request.questions as unknown as Record<string, unknown>).defaultCompletesWell,
+			).toBeUndefined();
 			return { answers: { tier: { choice: "high", confidence: 0.8 } } };
 		};
 		const classifier = createJevTierClassifier({ enabled: true, decide, canSendToJev: consent });

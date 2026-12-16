@@ -91,8 +91,14 @@ export function redactSecrets(text: string): string {
 	return text
 		.replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, "[REDACTED]")
 		.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [REDACTED]")
-		.replace(/\b(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16})\b/g, "[REDACTED]")
-		.replace(/\b(api[_-]?key|apikey|secret|password|passwd|token|authorization)\b(\s*[:=]\s*)\S+/gi, "$1$2[REDACTED]");
+		.replace(
+			/\b(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16})\b/g,
+			"[REDACTED]",
+		)
+		.replace(
+			/\b(api[_-]?key|apikey|secret|password|passwd|token|authorization)\b(\s*[:=]\s*)\S+/gi,
+			"$1$2[REDACTED]",
+		);
 }
 
 export type JevDecide = (request: JevDecideRequest) => Promise<JevDecideResult>;

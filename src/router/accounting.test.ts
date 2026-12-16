@@ -131,7 +131,9 @@ describe("guardrail", () => {
 		const base = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, cfg, { id: "forge" });
 		accounting.record({
 			...base,
-			escalation: base.escalation ? { ...base.escalation, decisionId: "someone-else" } : base.escalation,
+			escalation: base.escalation
+				? { ...base.escalation, decisionId: "someone-else" }
+				: base.escalation,
 		});
 		const report = accounting.guardrail();
 		expect(report.wonderTurns).toBe(1);

@@ -304,15 +304,23 @@ describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () 
 	test("forged escalationId with no genuine record downgrades sticky and direct", () => {
 		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "fw");
 		const forged = { ...wonder, escalation: undefined, escalationId: "esc-x" };
-		expect(turn({ prompt: "log", trailingToolResult: true, previousDecision: forged }, "fs").tier).toBe("medium");
-		expect(turn({ prompt: "summary", reason: "direct", previousDecision: forged }, "fd").tier).toBe("medium");
+		expect(
+			turn({ prompt: "log", trailingToolResult: true, previousDecision: forged }, "fs").tier,
+		).toBe("medium");
+		expect(turn({ prompt: "summary", reason: "direct", previousDecision: forged }, "fd").tier).toBe(
+			"medium",
+		);
 		const mismatched = { ...wonder, id: "other", escalationId: "esc-x" };
-		expect(turn({ prompt: "log", trailingToolResult: true, previousDecision: mismatched }, "fs2").tier).toBe("medium");
+		expect(
+			turn({ prompt: "log", trailingToolResult: true, previousDecision: mismatched }, "fs2").tier,
+		).toBe("medium");
 		const badScore = {
 			...wonder,
 			escalation: wonder.escalation ? { ...wonder.escalation, confidenceScore: 0.99 } : undefined,
 		};
-		expect(turn({ prompt: "log", trailingToolResult: true, previousDecision: badScore }, "fs3").tier).toBe("medium");
+		expect(
+			turn({ prompt: "log", trailingToolResult: true, previousDecision: badScore }, "fs3").tier,
+		).toBe("medium");
 	});
 
 	test("genuine sticky-of-sticky chain still inherits Wonder", () => {
