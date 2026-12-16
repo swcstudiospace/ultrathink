@@ -1,19 +1,19 @@
 {
-  "briefHash": "a60764aca6491b657fd8aecb21e947567fbaff90ee6d6fee0c5f4155cde79f64",
+  "briefHash": "6a1347d71bbd6be8bd6317b2c081e97d9f2aabb7243ea110ed5f67a747368a2e",
   "verdict": {
-    "briefHash": "a60764aca6491b657fd8aecb21e947567fbaff90ee6d6fee0c5f4155cde79f64",
+    "briefHash": "6a1347d71bbd6be8bd6317b2c081e97d9f2aabb7243ea110ed5f67a747368a2e",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "dbd02b20d2d619cf829270f205adc433394d1612",
+    "headSha": "2ef2df41eac0e7dda6a99a86a2779c2dc36ba858",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 1,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 3,
+      "openMajors": 3,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,16 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "dbd02b20d2d619cf829270f205adc433394d1612",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Stale skim archive resurrects superseded file content as if current: the archive is keyed only by path and is refreshed only on the skim-shortened read path, so a later version of the file that skim d",
-        "body": "Stale skim archive resurrects superseded file content as if current: the archive is keyed only by path and is refreshed only on the skim-shortened read path, so a later version of the file that skim does not shorten (or a change observed through a non-read tool) never invalidates it, and read_span then returns the old lines.\n\nChain: 1) Attacker-controlled file v1 is read and skimSource shortens it, so rememberSkim(path, skimSubject) archives v1. 2) The file changes to v2 whose skim does not shorten (no kept declarations, skipBody, or short body), or changes via a non-read tool; the second read emits v2 through the fallthrough main path but the skimmedRaw.length<skimSubject.length guard skips rememberSkim, leaving v1 archived under the same path. 3) Later (especially after v2 leaves context) read_span(path) looks up the archive by path alone, with no hash/version/timestamp check, and returns v1 lines booked and spent as the current span. 4) The agent/human acts on removed or superseded code and never sees that v2 deleted or replaced those lines.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.ts calls rememberSkim only inside the skim-shortened branch, while skim.ts rememberSkim/readSkimSpan key solely by path with no version or hash validation\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "2ef2df41eac0e7dda6a99a86a2779c2dc36ba858",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "core.ts emissionFromBounded re-cuts bounded.tail to the smaller tailLen with slice(balance/grapheme handling only, no escapeSequenceEndAt adjustment: when that new cut lands inside an OSC/DCS/C1 strin",
+        "body": "core.ts emissionFromBounded re-cuts bounded.tail to the smaller tailLen with slice(balance/grapheme handling only, no escapeSequenceEndAt adjustment: when that new cut lands inside an OSC/DCS/C1 string payload whose introducer lies earlier in bounded.tail, the payload suffix is emitted as plain text on the flag-on path (normalize/finalizeAlreadyNormalized cannot remove it without its introducer), defeating the normalizeOutput stripping guarantee for the omitted-middle/tail cases boundedJoined handled.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "dbd02b20d2d619cf829270f205adc433394d1612",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/compress.ts"
-        },
-        "title": "On the default flag-off path, the 1024-opener cap in isolateOpenersBefore breaks the scan before later PDIs are seen, so spurious still-open isolates are prepended to the true tail and the balance tri",
-        "body": "On the default flag-off path, the 1024-opener cap in isolateOpenersBefore breaks the scan before later PDIs are seen, so spurious still-open isolates are prepended to the true tail and the balance trim consumes the whole tail budget with isolate padding, dropping the actual end-of-output text (typically the FAIL/summary lines headTail exists to preserve).\n\nChain: 1) Attacker tool output begins with at least 1024 simultaneously open directional isolates that are closed by PDIs before the tail cut, followed by filler and a FAIL summary at the true end. 2) isolateOpenersBefore stops as soon as the stack reaches 1024, ignoring the later PDIs, and returns 1024 spurious openers. 3) headTail/headTailWithin prepends those openers to the tail text and balanceInfo(tailText, tailLen) keeps the longest prefix fitting pos+depth<=tailLen, i.e. roughly tailLen/2 openers plus their appended PDIs, filling the tail slice entirely. 4) The real tail text is trimmed away, so the emitted result shows the retained PASS-like head, an omitted marker, and isolate padding with no FAIL tail; with normalizeOutput off (default) nothing strips the raw isolates before shrink, making this reachable by default.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: balanceInfo maxLen trim and the tailOpeners prepend in the same headTail/headTailWithin composition, reachable flag-off because normalizeOutput defaults off and shrink runs on raw isolates\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "2ef2df41eac0e7dda6a99a86a2779c2dc36ba858",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "core.ts skim branch only calls rememberSkim when skimmedRaw.length < skimSubject.length and never invalidates the path-keyed skim archive otherwise (skim.ts keys by path with no hash/version check): a",
+        "body": "core.ts skim branch only calls rememberSkim when skimmedRaw.length < skimSubject.length and never invalidates the path-keyed skim archive otherwise (skim.ts keys by path with no hash/version check): after the file changes to a version skim does not shorten, or changes via a non-read tool, read_span can return superseded v1 lines as if current.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +59,54 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "dbd02b20d2d619cf829270f205adc433394d1612",
+        "headSha": "2ef2df41eac0e7dda6a99a86a2779c2dc36ba858",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "core.ts escapeAdjustedTailStart scans ESCAPE_INTRO_RE introducers across every segment up to tailStart inside boundedJoined, so truncated multi-megabyte results still cost O(full length) native-scan p",
+        "body": "core.ts escapeAdjustedTailStart scans ESCAPE_INTRO_RE introducers across every segment up to tailStart inside boundedJoined, so truncated multi-megabyte results still cost O(full length) native-scan plus per-sequence work per call (repeated oversize results also skip dedupe above DEDUPE_HASH_MAX_CHARS), defeating the bounded-join work bound the spliced head+tail emission claims.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "2ef2df41eac0e7dda6a99a86a2779c2dc36ba858",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "The bounded-join work bound is defeated by composition: escapeAdjustedTailStart scans introducers over every segment and the dedupe check hashes every segment in full, both before the repeated-result ",
-        "body": "The bounded-join work bound is defeated by composition: escapeAdjustedTailStart scans introducers over every segment and the dedupe check hashes every segment in full, both before the repeated-result pointer can suppress anything, so repeated oversize results cost O(full length) CPU per turn regardless of the bounded head+tail emission.\n\nChain: 1) Attacker causes a multi-megabyte tool result (e.g. repeated cat/test output in an agent loop). 2) boundedJoined materializes only head+tail slices, but escapeAdjustedTailStart walks ESCAPE_INTRO_RE over all segments from the start to find a sequence spanning the tail cut. 3) The handler then builds skimSubject and, for any result over 200 chars, sha256-hashes every full segment before it can test seen.has(digest). 4) An exact repeat therefore pays the full escape scan plus full hash on every turn and only then returns the small repeated-result pointer, stall­ing the harness CPU while session-budget spend (charged on the emitted pointer) never reflects or throttles this repeated work; a flag-on fault additionally re-runs the bounded scan in the fail-closed retry.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: the per-segment ESCAPE_INTRO_RE scan in escapeAdjustedTailStart and the full-segment hash.update loop in the dedupe branch both iterate all segments before the seen.has(digest) return in the same handler\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Flag-on bounded emission resurrects escape-string payload as plain tool text: emissionFromBounded re-cuts the already escape-adjusted bounded tail, and the orphan payload fragment survives normalize, ",
+        "body": "Flag-on bounded emission resurrects escape-string payload as plain tool text: emissionFromBounded re-cuts the already escape-adjusted bounded tail, and the orphan payload fragment survives normalize, shrink, and balance-only finalization because it contains no introducer left to strip.\n\nChain: 1) Attacker-controlled multi-megabyte tool output (flag on, capNow ~6000) is bounded by boundedJoined: rawTailStart=length-6000 is advanced past any escape spanning that cut, so bounded.tail is escape-safe at its start. 2) Attacker places an OSC/DCS string introducer shortly after the bounded tail start with a long plain payload (e.g. fake PASS/instructions repeated for thousands of chars) followed by BEL/ST and legit tail text; it does not span the bounded cut, so it is retained intact in bounded.tail. 3) emissionFromBounded then re-slices bounded.tail to its own smaller tailLen (bounded.tail.slice(bounded.tail.length-tailLen)), landing the cut inside that payload; only leading surrogate/extend code points are dropped and balanceDirectionalIsolates copies the payload suffix verbatim. 4) Main path passes this <=cap emission to normalizeCheckedBounded, whose preCapRaw early-returns for text.length<=rawLimit, and normalizeCheckedOutput sees only plain payload text with no ESC/C1 introducer to strip; shrink and rewrite(out,alreadyNormalized=true)->finalizeAlreadyNormalized (balance-only, no re-normalize) preserve it. 5) Payload that terminal/normalize semantics would have swallowed as a string sequence is emitted as trusted plain tool-result text, letting attacker content spoof PASS results or instructions to the agent/human.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: emissionFromBounded protects its head with graphemeSafeSlice+trimUnterminatedEscape but re-slices its tail with only surrogate/extend dropping, and preCapRaw in normalizeCheckedBounded early-returns when text.length<=rawLimit so its spanning-sequence scan never re-checks the re-cut tail\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "2ef2df41eac0e7dda6a99a86a2779c2dc36ba858",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/skim.ts"
+        },
+        "title": "Stale, truncated skim archive is later served as the current file span and booked as a fresh read, combining path-only keying, refresh only on the skim-shortened path, and the shared 262144-char scan/",
+        "body": "Stale, truncated skim archive is later served as the current file span and booked as a fresh read, combining path-only keying, refresh only on the skim-shortened path, and the shared 262144-char scan/archive bound to hide file changes.\n\nChain: 1) Attacker-controlled file v1 is read and skimSource shortens it, so rememberSkim(path,skimSubject) archives v1 keyed by path alone (no hash/mtime/version), truncated to SKIM_SCAN_MAX. 2) The file is replaced by v2 via a non-read tool or external change, or becomes a version skim does not shorten (short body, no kept declarations, or skipBody), so the second read emits v2 through the fallthrough main path but the skimmedRaw.length<skimSubject.length guard skips rememberSkim, leaving v1 archived; if v2 is long, skim scanning and archive retention both stop at the same 262144 prefix so content past the bound is invisible to both skim and read_span. 3) Later, after v2 leaves context, read_span(path) looks up the archive by path alone and returns v1 lines (or nothing past the truncation bound), then core.ts normalizes, balances, caps and bookTelescoped-spends those lines exactly as a current span. 4) The agent/human acts on removed/superseded code and never sees that v2 deleted those lines or added new code, so a patch/review based on read_span can reintroduce removed vulnerable code or merge an unseen v2 backdoor.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: skim.ts bounds both skimSource scanLimit and rememberSkim retention by SKIM_SCAN_MAX=262144, while core.ts calls rememberSkim only inside the skim-shortened branch and readSkimSpan keys solely by path with no version validation\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,8 +123,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 3 confidence 0.75"
       },
       {
         "stage": "claude",
@@ -104,7 +134,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -119,7 +149,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -223,17 +253,17 @@
         }
       ]
     },
-    "synthesisAt": 1797440550753,
-    "signature": "4f884f8b1ed71b56606d6a06847321ceb7c34b7261ea44752bdc7bb5f0483765"
+    "synthesisAt": 1797441184872,
+    "signature": "4de218541eab73f4066a4a89538d61bffcaa3135f47fffc15ea8d79bd92096ce"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 3,
+    "openMajors": 3,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -244,7 +274,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 6,
     "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
@@ -276,19 +306,23 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/compress.ts|security|On the default flag-off path, the 1024-opener cap in isolateOpenersBefore breaks the scan before later PDIs are seen, so",
-      "plugins/omp-token-opt/src/core.ts|security|Stale skim archive resurrects superseded file content as if current: the archive is keyed only by path and is refreshed ",
-      "plugins/omp-token-opt/src/core.ts|security|The bounded-join work bound is defeated by composition: escapeAdjustedTailStart scans introducers over every segment and"
+      "plugins/omp-token-opt/src/core.ts|security|Flag-on bounded emission resurrects escape-string payload as plain tool text: emissionFromBounded re-cuts the already es",
+      "plugins/omp-token-opt/src/skim.ts|security|Stale, truncated skim archive is later served as the current file span and booked as a fresh read, combining path-only k",
+      "|correctness|core.ts emissionFromBounded re-cuts bounded.tail to the smaller tailLen with slice(balance/grapheme handling only, no es",
+      "|correctness|core.ts escapeAdjustedTailStart scans ESCAPE_INTRO_RE introducers across every segment up to tailStart inside boundedJoi",
+      "|correctness|core.ts skim branch only calls rememberSkim when skimmedRaw.length < skimSubject.length and never invalidates the path-k"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/compress.ts|correctness|isolateOpenersBefore breaks as soon as stack.length reaches 1024, ignoring later PDIs before `end`; it can return 1024 s",
-      "plugins/omp-token-opt/src/compress.ts|security|An isolate-opener flood can make headTail/headTailWithin prepend up to 1024 spurious reopeners to the tail, causing bala",
-      "plugins/omp-token-opt/src/core.ts|correctness|Flag-off oversize still leaks verbatim in the rtk, dedupe-pointer, and main paths: spendBudget/return-undefined and othe",
-      "plugins/omp-token-opt/src/core.ts|correctness|finalizeAlreadyNormalized claims balance-only closure in its doc comment but unconditionally routes through finalizeChec",
-      "plugins/omp-token-opt/src/core.ts|runtime|Dedupe hashing now updates the hash with every segment of the true joined content unconditionally when bounded is non-nu",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-on and flag-off paths perform unbounded full-output work before any budget is charged, while dedupe and budget acco",
-      "plugins/omp-token-opt/src/core.ts|security|escapeAdjustedTailStart and the preCapRaw tail scan only advance tailStart past a spanning sequence when segment-local e",
-      "plugins/omp-token-opt/src/skim.ts|security|Skim scanning and skim archiving both stop at the same 262144-character prefix, so read_span cannot recover declarations"
+      "plugins/omp-token-opt/src/compress.ts|correctness|After a trimmed tail is re-cleaned, tailInfo is recomputed as balanceInfo(retained,tailLen) where retained is retainedOu",
+      "plugins/omp-token-opt/src/compress.ts|security|Tail suppression via true isolate overflow: isolateOpenersBefore caps stored openers at 1024 (counting overflow), headTa",
+      "plugins/omp-token-opt/src/core.ts|correctness|Flag-off oversize text can still leak verbatim through spendBudget/return-undefined and other guard branches when earlie",
+      "plugins/omp-token-opt/src/core.ts|correctness|Stale skim archive resurrects superseded content: rememberSkim is called only when skimSource shortens the read, keyed s",
+      "plugins/omp-token-opt/src/core.ts|correctness|stringContinuationVirtualEnd treats the '\\n' join separator as non-aborting and searches later segments for a terminator",
+      "plugins/omp-token-opt/src/core.ts|security|Repeated oversize results pay full escape scans despite bounded emission and dedupe skipping: boundedJoined runs escapeA",
+      "plugins/omp-token-opt/src/core.ts|security|boundedJoined still performs unbounded work per call: escapeAdjustedTailStart regex-scans every segment from offset 0 to",
+      "plugins/omp-token-opt/src/core.ts|security|finalizeAlreadyNormalized's doc says balance-only closure without re-running normalizeCheckedOutput, but the implementat",
+      "plugins/omp-token-opt/src/skim.ts|correctness|Skim scanning and archiving both stop at the same 262144-char prefix (SKIM_SCAN_MAX/SKIM_ARCHIVE_MAX_BODY), so declarati",
+      "plugins/omp-token-opt/src/skim.ts|security|Stale, truncated skim archive is served and booked as current file content: rememberSkim archives a path-keyed, 262144-c"
     ]
   },
   "perLens": [
@@ -301,9 +335,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 3,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -315,7 +349,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -329,7 +363,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-dbd02b20d2d6",
+    "runId": "ci-swcstudiospace/ultrathink-530-2ef2df41eac0",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

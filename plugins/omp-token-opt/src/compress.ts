@@ -346,7 +346,19 @@ export function headTail(text: string, cap: number): string {
 			if (exposed && isRI(exposed.cp) && decodeLastIn(retained, exposed.start)?.cp === 0x200d)
 				retained = retained.slice(0, exposed.start);
 		}
-		if (retained !== tailInfo.retainedOut) tailInfo = balanceInfo(retained, tailLen);
+		if (retained !== tailInfo.retainedOut) {
+			const prevInput = tailInfo.retainedInput;
+			const prevOutLen = tailInfo.retainedOut.length;
+			tailInfo = balanceInfo(retained, tailLen);
+			// F-6: retained had stray PDIs already dropped; preserve their input coverage so omitted does not count them.
+			tailInfo = {
+				...tailInfo,
+				retainedInput: Math.max(
+					tailInfo.retainedInput,
+					prevInput - (prevOutLen - retained.length),
+				),
+			};
+		}
 	}
 	// Omitted counts original chars between the cuts and any copied suffix balance trimmed
 	// (F-3): retainedInput includes stray PDIs balance dropped from the output, so they are
@@ -366,15 +378,24 @@ export function shrinkToolText(
 	try {
 		if (typeof text !== "string" || text.length === 0) return unchanged("");
 		// A tighter session-budget cap must also apply to results shorter than NOOP_UNDER.
-		if (text.length < Math.min(NOOP_UNDER, limit) || looksLikeEditableSource(text))
-			return unchanged(text);
+		if (text.length < Math.min(NOOP_UNDER, limit)) return unchanged(text);
+		// Editable-source no-op only within cap (F-5): oversize editable/diff text must still be capped.
+		if (looksLikeEditableSource(text) && text.length <= limit) return unchanged(text);
 		let next = collapseDuplicateLines(text);
 		if (next.length > limit)
 			next = capInclusive ? headTailWithin(next, limit) : headTail(next, limit);
 		const baseline = estimateTokens(text);
 		const current = estimateTokens(next);
 		const saved = baseline - current;
-		if (saved <= 0 || next === text) return unchanged(text);
+		if (saved <= 0 || next === text) {
+			// Oversize fallback must not leak the full original (F-5): force a cap-inclusive cut.
+			if (text.length > limit) {
+				const cut = headTailWithin(text, limit);
+				const current = estimateTokens(cut);
+				return { text: cut, baseline, current, saved: baseline - current };
+			}
+			return unchanged(text);
+		}
 		return { text: next, baseline, current, saved };
 	} catch {
 		return unchanged(typeof text === "string" ? text : "");
@@ -554,7 +575,18 @@ export function headTailWithin(text: string, cap: number): string {
 			if (exposed && isRI(exposed.cp) && decodeLastIn(retained, exposed.start)?.cp === 0x200d)
 				retained = retained.slice(0, exposed.start);
 		}
-		if (retained !== tailInfo.retainedOut) tailInfo = balanceInfo(retained, tailLen);
+		if (retained !== tailInfo.retainedOut) {
+			const prevInput = tailInfo.retainedInput;
+			const prevOutLen = tailInfo.retainedOut.length;
+			tailInfo = balanceInfo(retained, tailLen);
+			tailInfo = {
+				...tailInfo,
+				retainedInput: Math.max(
+					tailInfo.retainedInput,
+					prevInput - (prevOutLen - retained.length),
+				),
+			};
+		}
 	}
 	// Omitted counts original chars between the cuts and any copied suffix balance trimmed
 	// (F-3): retainedInput includes stray PDIs balance dropped from the output, so they are

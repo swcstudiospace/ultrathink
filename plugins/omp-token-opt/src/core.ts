@@ -18,6 +18,8 @@ import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
 import {
 	clearSkimArchive,
+	forgetSkim,
+	forgetSkimMentioned,
 	readSkimSpan,
 	rememberSkim,
 	SKIM_SCAN_MAX,
@@ -497,67 +499,36 @@ function joinedTailSlice(texts: string[], tailLen: number): string {
  * it starts; segment-local ends are exact because the "\n" separator aborts a sequence at a
  * segment boundary just as it does in the joined text.
  */
-const STRING_END_RE = /[\x07\x9c\x1b\x00-\x1f\x7f\x80-\x9f]/g;
+/** Bounded tail-escape window (F-1): per-call work stays O(window), never O(total length). */
+const TAIL_ESCAPE_WINDOW = 16_384;
 
-/** Virtual end of a string sequence continued into later segments (F-3): the "\n" separator is not treated as an abort, so a BEL/ST terminator in a later segment is the end - segment-local scans misjudge this as ending at the boundary and leak the payload in the next segment as plain text. */
-function stringContinuationVirtualEnd(texts: string[], fromSeg: number): number {
-	let off = 0;
-	for (let s = 0; s < fromSeg; s += 1) off += (texts[s]?.length ?? 0) + 1;
-	for (let s = fromSeg; s < texts.length; s += 1) {
-		const seg = texts[s] ?? "";
-		STRING_END_RE.lastIndex = 0;
-		const m = STRING_END_RE.exec(seg);
-		STRING_END_RE.lastIndex = 0;
-		if (m) {
-			const code = m[0].charCodeAt(0);
-			if (code === 0x1b)
-				return seg.charCodeAt(m.index + 1) === 0x5c ? off + m.index + 2 : off + m.index;
-			return off + m.index + 1;
-		}
-		off += seg.length + 1;
-	}
-	return off - 1;
-}
-
+/**
+ * Virtual tail start advanced past any escape/C1 sequence spanning the cut (F-1/F-3), bounded:
+ * only the window before the cut is examined. Any LF aborts a string/CSI/other sequence exactly
+ * as in the joined-text scanner, and the "\n" join separator is such an LF (F-3), so introducers
+ * at or before the last LF in the window cannot span the cut and later segments are plain text.
+ * If the window has no LF and does not reach offset 0, a spanning introducer before the window
+ * cannot be ruled out within the bound, so the tail is dropped (length) instead of leaking its
+ * payload as plain text. A sequence reaching the cut is likewise dropped.
+ */
 function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
-	let segOff = 0;
-	for (let s = 0; s < texts.length; s += 1) {
-		const seg = texts[s] ?? "";
-		if (segOff >= tailStart) break;
-		ESCAPE_INTRO_RE.lastIndex = 0;
-		let m: RegExpExecArray | null;
-		while ((m = ESCAPE_INTRO_RE.exec(seg)) !== null) {
-			const introV = segOff + m.index;
-			if (introV >= tailStart) return tailStart;
-			const seqEnd = escapeSequenceEndAt(seg, m.index);
-			const introCode = seg.charCodeAt(m.index);
-			const nextCode = seg.charCodeAt(m.index + 1);
-			const isString =
-				introCode === 0x9d ||
-				introCode === 0x90 ||
-				introCode === 0x98 ||
-				introCode === 0x9e ||
-				introCode === 0x9f ||
-				(introCode === 0x1b &&
-					(nextCode === 0x5d || nextCode === 0x50 || nextCode === 0x58 || nextCode === 0x5e || nextCode === 0x5f));
-			if (isString && seqEnd >= seg.length && s + 1 < texts.length) {
-				const lastCode = seg.charCodeAt(seg.length - 1);
-				const terminatedAtEnd =
-					lastCode === 0x07 ||
-					lastCode === 0x9c ||
-					(lastCode === 0x5c && seg.charCodeAt(seg.length - 2) === 0x1b);
-				if (!terminatedAtEnd) {
-					const contEnd = stringContinuationVirtualEnd(texts, s + 1);
-					if (contEnd > tailStart) return contEnd;
-					break;
-				}
-			}
-			if (segOff + seqEnd > tailStart) return segOff + seqEnd;
-			ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
+	const length = joinedTextLength(texts);
+	if (tailStart <= 0) return tailStart;
+	const windowStart = Math.max(0, tailStart - TAIL_ESCAPE_WINDOW);
+	const win = joinedSlice(texts, windowStart, tailStart);
+	const lastLf = win.lastIndexOf("\n");
+	if (lastLf === -1 && windowStart > 0) return length;
+	ESCAPE_INTRO_RE.lastIndex = lastLf + 1;
+	let m: RegExpExecArray | null;
+	while ((m = ESCAPE_INTRO_RE.exec(win)) !== null) {
+		const seqEnd = escapeSequenceEndAt(win, m.index);
+		if (seqEnd >= win.length) {
+			ESCAPE_INTRO_RE.lastIndex = 0;
+			return length;
 		}
-		ESCAPE_INTRO_RE.lastIndex = 0;
-		segOff += seg.length + 1;
+		ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
 	}
+	ESCAPE_INTRO_RE.lastIndex = 0;
 	return tailStart;
 }
 
@@ -1458,7 +1429,23 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	host.on("toolResult", (event) => {
 		try {
 			if (event.toolName === "bash") void refreshRtkDelta();
-			if (event.isError) return undefined;
+			if (event.isError) {
+				try {
+					const errTexts = event.texts;
+					if (errTexts.length > 0 && errTexts.every((t) => typeof t === "string")) {
+						const b = boundedJoined(errTexts as string[], capNow(), capNow());
+						if (b.length > capNow())
+							return {
+								text: b.truncated
+									? emissionFromBounded(b, capNow())
+									: headTailWithin(b.text, capNow()),
+							};
+					}
+				} catch {
+					return undefined;
+				}
+				return undefined;
+			}
 			// A host that cannot apply a replacement gets none, and no saving is booked for one.
 			if (!caps.rewriteToolResult) return undefined;
 			const texts = event.texts;
@@ -1502,6 +1489,18 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				? joinedSlice(texts as string[], 0, SKIM_SCAN_MAX)
 				: joined;
 			const toolName = event.toolName ?? "tool";
+			// F-2: mutating/non-read tools supersede any archived skim for their path; bash may rewrite mentioned paths.
+			if (toolName !== "read" && toolName !== "read_span" && typeof event.input?.path === "string")
+				forgetSkim(event.input.path);
+			if (toolName === "bash" && typeof event.input?.command === "string")
+				forgetSkimMentioned(event.input.command);
+			if (
+				toolName === "read" &&
+				typeof event.input?.path === "string" &&
+				joinedLength <= 8192 &&
+				isEmptyToolResult(joined)
+			)
+				forgetSkim(event.input.path);
 			if (joinedLength <= 8192 && isEmptyToolResult(joined)) {
 				const pointer = `token-opt: ${toolName} empty`;
 				const gated = rewrite(pointer);
@@ -1594,6 +1593,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// preCapRaw-truncate the middle and lose kept lines there. Normalize only the
 				// skimmed result, then shrink to cap so estimates match the emitted text.
 				const skimmedRaw = skimSource(skimSubject, event.input.path);
+				// F-2: a read that skim no longer shortens is a superseding version; evict the stale archive (rememberSkim below re-adds when skimmed).
+				forgetSkim(event.input.path);
 				if (skimmedRaw.length < skimSubject.length) {
 					rememberSkim(event.input.path, skimSubject);
 					const skimChecked = flags.normalizeOutput
@@ -1670,7 +1671,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const out = shrunk.saved > 0 ? shrunk.text : normalized;
 					// F-7: never emit a balance-only hardCapFinal result: close through the checked
 					// normalize/hard-cap loop, which re-scans after every recombining cut/join.
-					const emitted = finalizeAlreadyNormalized(out, cap);
+					const emitted = finalizeChecked(out, cap);
 					try {
 						bookTelescoped(
 							rawBaseline,
@@ -1693,7 +1694,22 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return { text: FAIL_CLOSED_TEXT };
 				}
 			}
-			return undefined;
+			// F-5: flag-off catch must not return undefined (host then emits full oversize original); emit a capped bounded view.
+			try {
+				const cap = capNow();
+				const rawTexts = event.texts ?? [];
+				const rb =
+					rawTexts.length > 0 && rawTexts.every((t) => typeof t === "string")
+						? boundedJoined(rawTexts as string[], cap, cap)
+						: null;
+				if (rb)
+					return {
+						text: rb.truncated ? emissionFromBounded(rb, cap) : headTailWithin(rb.text, cap),
+					};
+			} catch {
+				// fall through to fail-closed text
+			}
+			return { text: FAIL_CLOSED_TEXT };
 		}
 	});
 

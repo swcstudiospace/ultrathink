@@ -6,10 +6,21 @@ const SKIM_MAX_LINES = 80;
 const SKIM_ARCHIVE_CAP = 8;
 /** Cap applied via the end bound for in-contract spans; the fallback preserves slice semantics. */
 const SPAN_MAX_LINES = 200;
-/** Bounded skim scan / archive retention (F-1): multi-megabyte bodies are scanned and kept only up to this cap-independent prefix, independent of the caller's tier cap so declarations after a collapsed cap prefix are still seen (F-4). */
-export const SKIM_SCAN_MAX = 262_144;
-const SKIM_ARCHIVE_MAX_BODY = 262_144;
-const skimArchive = new Map<string, string>();
+/** Bounded skim scan / archive retention (F-1): multi-megabyte bodies are scanned and kept only up to this cap-independent prefix, independent of the caller's tier cap so declarations after a collapsed cap prefix are still seen (F-4). Raised past the old 256K prefix (F-7) so files just over it are still skimmed/archived whole-prefix; still a constant bound. */
+export const SKIM_SCAN_MAX = 1_048_576;
+const SKIM_ARCHIVE_MAX_BODY = 1_048_576;
+interface SkimEntry {
+	body: string;
+	/** Hash of the full original body at archive time (F-2): a span may only be served for that exact version. */
+	hash: string;
+}
+const skimArchive = new Map<string, SkimEntry>();
+
+function skimHash(body: string): string {
+	let h = 5381;
+	for (let i = 0; i < body.length; i += 1) h = ((h * 33) ^ body.charCodeAt(i)) >>> 0;
+	return `${body.length}:${h.toString(16)}`;
+}
 
 /** Drop in-memory skim bodies. Does not touch the ledger or disk. */
 export function clearSkimArchive(): void {
@@ -30,7 +41,7 @@ export function rememberSkim(path: string, original: string, maxBody: number = S
 			: SKIM_ARCHIVE_MAX_BODY;
 	const body = original.length > bound ? original.slice(0, bound) : original;
 	if (skimArchive.has(path)) skimArchive.delete(path);
-	skimArchive.set(path, body);
+	skimArchive.set(path, { body, hash: skimHash(original) });
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
 		const oldest = skimArchive.keys().next().value;
 		if (oldest === undefined) break;
@@ -38,10 +49,28 @@ export function rememberSkim(path: string, original: string, maxBody: number = S
 	}
 }
 
-/** Inclusive 1-based lines from the archive, or null if this session never skimmed the path. */
-export function readSkimSpan(path: string, start: number, end: number): string | null {
-	const body = skimArchive.get(path);
-	if (body === undefined) return null;
+/** Evict one archived path (F-2): a later non-skimmed read or a mutating tool superseded it. */
+export function forgetSkim(path: string): void {
+	skimArchive.delete(path);
+}
+
+/** Evict archived paths mentioned in `text` (F-2, e.g. a bash command that may have rewritten them). */
+export function forgetSkimMentioned(text: string): void {
+	if (typeof text !== "string" || skimArchive.size === 0) return;
+	for (const p of [...skimArchive.keys()]) if (text.includes(p)) skimArchive.delete(p);
+}
+
+/** Inclusive 1-based lines from the archive, or null if this session never skimmed the path (or the archived version no longer matches `expectedHash`). */
+export function readSkimSpan(
+	path: string,
+	start: number,
+	end: number,
+	expectedHash?: string,
+): string | null {
+	const entry = skimArchive.get(path);
+	if (entry === undefined) return null;
+	if (expectedHash !== undefined && entry.hash !== expectedHash) return null;
+	const body = entry.body;
 	const from = start - 1;
 	const to = Math.min(end, start + SPAN_MAX_LINES - 1);
 	// Only validated integer ranges are served. A negative, fractional or non-finite bound returns nothing,

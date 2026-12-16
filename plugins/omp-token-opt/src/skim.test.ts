@@ -100,7 +100,7 @@ describe("readSkimSpan bounds", () => {
 	test("archive retention is bounded for oversize bodies (F-1)", () => {
 		clearSkimArchive();
 		rememberSkim("src/huge.ts", `${"x".repeat(300_000)}\nexport const late = 1;\n`);
-		expect((readSkimSpan("src/huge.ts", 1, 200) ?? "").length).toBeLessThanOrEqual(262_144);
+		expect((readSkimSpan("src/huge.ts", 1, 200) ?? "").length).toBeLessThanOrEqual(1_048_576);
 		clearSkimArchive();
 	});
 
