@@ -216,6 +216,12 @@ jobs:
       # The gate end to end (src/ship/muse-ci.ts): review, fix loop to 5/5 with
       # pushes to the PR branch, verdict check run, then GitHub auto-merge.
       # Exit 0 only when the PR merged or auto-merge is armed on a passing gate.
+      # Dependabot PRs (and any origin where secrets are withheld) reach the
+      # driver with every leg uncredentialable; the driver then keeps failing
+      # closed (exit 2, never a fake score) but posts the labeled degraded
+      # "review skipped - manual review required" verdict as an
+      # action_required check run plus a titled workflow annotation, so the PR
+      # page says why instead of showing only a red job.
       - name: Exclude reviewer artifacts from the target tree
         run: |
           printf '.muse-reviewer/\nmuse-review.json\nmanifest.json\nmuse-download\nmuse-sha.txt\n' >> .git/info/exclude

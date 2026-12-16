@@ -24,7 +24,7 @@ progress:
 
 See: .planning/PROJECT.md (updated 2026-11-27)
 
-**Core value:** Every non-trivial prompt is planned by the TypeScript ultrathink engine — on the model the session actually uses — then tracked in Notion and Linear before the agent does the work.
+**Core value:** Every non-trivial prompt is planned by the TypeScript ultrathink engine - on the model the session actually uses - then tracked in Notion and Linear before the agent does the work.
 **Current focus:** Phase 188 - Stack landing A (uplift PRs)
 
 ## Current Position
@@ -72,7 +72,7 @@ v1.22 approved 2026-10-31 (settled; do not re-ask):
 - OD-7: build ONE shared outbound-fetch guard that later client-steered fetches can reuse.
 - OD-5: refuse CIMD loopback `http` redirects; DCR remains unchanged.
 - OD-8: reject any query in a CIMD `client_id`, including an empty query delimiter.
-- OD-4: Balanced profile — 5-second fetch timeout, 5,000-byte document cap, 300-second cache TTL ceiling, 128 entries and 4 in-flight fetches. Honor shorter HTTP cache directives and never cache failed/invalid responses.
+- OD-4: Balanced profile - 5-second fetch timeout, 5,000-byte document cap, 300-second cache TTL ceiling, 128 entries and 4 in-flight fetches. Honor shorter HTTP cache directives and never cache failed/invalid responses.
 - OD-6: changes to `redirect_uris` or `grant_types` require fresh consent; unchanged metadata does not cause a drift-related consent prompt.
 - Still OPEN, gates not defaults: OD-1, OD-3, OD-11, OD-12; technical verifications TV-1 to TV-3.
 
@@ -426,7 +426,7 @@ swarm: REGISTERED
 - Signed source/security-transcription correlation `d287dfe0-88e7-434a-8815-b564692fa127` produced only private `cimd.ts`/`cimd.test.ts` and canonical `106-SECURITY.md`. Typed canonical assignment success enforces verification fields before projecting Markdown; hidden `details` are not fabricated missing-key evidence. Full canonical prompts were forwarded unchanged.
 - Parent Task1 proof at `2026-10-31T03:39:07Z`: five tracer tests passed, no skips/failures; a separate direct API smoke proved raw identity, exact redirect and complete refusals. Production imports are empty; fixtures use only `bun:test` plus the module. The inherited filesystem-only test preload was inspected and opens no sockets. LSP references found only new-module/test locations; a diagnostic operation aborted, so no diagnostic-pass claim is made.
 - Parent normal-hooks commit `a21b0a6235ed5479a8fa2e73014b76f09b2dd755` contains exactly those two product files. Full matrix, unchanged DCR, compiler/lint/deadcode/full-suite/policy and independent code/security/goal gates remain before phase completion or PR integration. Task2 is separately authorized only after the recorded actual tracer proof.
-- Phase106 Tasks1–3 are executed and parent-reviewed. `106-SECURITY.md` faithfully records actual A10 assessment `T0b76-mcp-threats`: four registered mitigations CLOSED, zero OPEN, ASVS L1/high threshold, no accepted risks; not a signed scanner/security gate, owner waiver, hosted proof or phase approval. Independent goal verification still follows. Product review scope is empty after canonical planning-file exclusions; UI scope is not applicable, not a visual-pass claim.
+- Phase106 Tasks1-3 are executed and parent-reviewed. `106-SECURITY.md` faithfully records actual A10 assessment `T0b76-mcp-threats`: four registered mitigations CLOSED, zero OPEN, ASVS L1/high threshold, no accepted risks; not a signed scanner/security gate, owner waiver, hosted proof or phase approval. Independent goal verification still follows. Product review scope is empty after canonical planning-file exclusions; UI scope is not applicable, not a visual-pass claim.
 - The existing pinned policy runner passed separately: OPA v1.21.3 matched its unchanged SHA-256 pin before execution, strict Rego check passed, 51/51 Rego tests passed and violations were empty. No source, CI, pin or production deployment was changed.
 - Final phase101 functional proof: all 25 model tests plus 89 unchanged OAuth/DCR tests passed on Bun 1.4.0 and pinned CI-minimum Bun 1.2.23, 114/0/0 each. Actual direct three-API smoke also passed. Root/service TypeScript 5.9.3, configured lint and deadcode exited 0 after signed fixture-shape/type-only corrections; no casts, weakened matchers, config changes or new skips. Lint still reports 63 existing INFO diagnostics, not a warning-free-clean claim.
 - Actual phase101 task commits are `a21b0a6235ed5479a8fa2e73014b76f09b2dd755`, `f2cfe26827bc46bfd044706e5915dc480ca7ebee` and `43d60c3326556d801dc77618d93a1eb0f9d8ad85`. A TypeScript AST staged complete original test groups in the index only; final working files were not truncated or altered by the split. Each real patch is below A09's 400-line budget. Manifest: `/tmp/ut-v122-proof.QnksluYn/101-bounded-review-commit-manifest.json`.
@@ -438,7 +438,7 @@ swarm: REGISTERED
 - Complete API/REDIRECT review texts were recovered from actual native task-result JSON with exact-length decoded chunks and published by the parent's ordinary non-executable file-writing tool; denied `xd://run_code` Python writer operations were not executed, approved or retried. Original BLOCKED task/report checkpoints remain unchanged. Publication identities and authority limits: `101-review-parent-publication.json`. A09 integration correlation `24d5e4b6-a726-4b13-9f5e-34492a6c7a84` independently reviews only the new two-line patch and combines the three already-completed bounded assessments, not an oversized single-pass review or a waiver.
 
 - Phase106 concurrent owner response was verified at its primary XML source, clarification `phase106_local_acceptance`: `<ANSWER source="user">Accept local-only proof</ANSWER>`. Its scope covers only the two provenance/agency judgments, explicitly excluding modern build-ahead, deployment, flag flip and live-account approval. Current owner query reports passed 9/9; the actual `phase.complete 106` transition selected the still-active phase101, not gated107. Receipt: `106-actual-phase-completion-receipt.json`.
-- That transition exposed two bookkeeping defects rather than missing acceptance: rich requirement headings were not registered in GSD's expected traceability format, and its mixed historical ROADMAP table derived 25 completed phases against active total8. Parent added only the canonical 30-existing-ID/approved-phase index, preserved every original criterion and gate, used the owning requirement verb to mark only MCP-01–04 Complete, observed current verification still passed, and normalized active progress to 1/8 (13%). Receipts: `106-completion-reconciliation.json` and `106-actual-requirements-mark-complete-receipt.json`.
+- That transition exposed two bookkeeping defects rather than missing acceptance: rich requirement headings were not registered in GSD's expected traceability format, and its mixed historical ROADMAP table derived 25 completed phases against active total8. Parent added only the canonical 30-existing-ID/approved-phase index, preserved every original criterion and gate, used the owning requirement verb to mark only MCP-01-04 Complete, observed current verification still passed, and normalized active progress to 1/8 (13%). Receipts: `106-completion-reconciliation.json` and `106-actual-requirements-mark-complete-receipt.json`.
 - Canonical `101-01-SUMMARY.md` is published from actual A15 text. Its first installed-checker result was failed despite exit0: two external instruction references were mistaken for created project files and the self-check section was absent. Signed A15 supplied minimal truthful format corrections; the existing classifier's broad “Verification” heading/tail scan also included historical negative evidence. Parent retained that evidence verbatim, clarified the descriptive headings and placed the actual bounded authoring self-check last. The unchanged installed checker now returns passed:true, both files found, commits present and self_check passed. No source, assertion, checker or earlier diagnostic was removed or weakened.
 - Normal secure-phase State B now exists after Summary publication: actual A10 task `T3b05-security-state-b`, correlation `3b053d69-6857-4911-82a9-60f35824a828`, reconciled the frozen Summary flags with the original stable-model assessment. Eight registered CLOSED (seven mitigation-presence plus one documented phase103 audit-context transfer), zero new/contradictory flags, zero OPEN and no accepted risks; ASVS1/high short-circuit. Canonical `101-SECURITY.md` preserves that exact scope, not a fresh production scan, signed gate or completed endpoint audit.
 - Actual normal GSD regression gate is `bg_859`: resolved one-shot `npm test`, actual `run-with-timeout 600`, parent private Bun1.4 sandbox and frozen source `3144c5c`. The timeout wrapper's effective cwd was separately observed as the read-only implementation alias before launch. This new run remains pending here; earlier complete full suites retain their own receipts and are not substituted for it. Independent goal verification follows its actual result.
@@ -564,7 +564,7 @@ No complete-milestone or cleanup (phases 104/105/107/108 open; all_phases_comple
 - During worktree setup, `bun install --frozen-lockfile` ran in the original checkout by mistake. Its tracked and untracked Git status was unchanged, but ignored dependency directories may have changed; no attempt was made to overwrite or restore them.
 - The latest ship assessment remained `not-done` because the requested milestone work is incomplete. Its claim that the release publication job was removed remains contradicted by the structural evidence above. No merge or deployment was performed.
 
-# Tab6a GoT execution close (2026-11-16) — reconciled complete for v1.23
+# Tab6a GoT execution close (2026-11-16) - reconciled complete for v1.23
 
 Verification correction (2026-11-17, supersedes the "complete" and "MARKED DONE" claims in this section):
 Tab6a is implemented in the working tree. It is not committed and not shipped. The working tree sits on docs/grok-build-trust-run, which is 19 commits behind origin/main, so a clean commit needs a feature branch from origin/main.
@@ -612,21 +612,21 @@ Correction (2026-11-17, later the same day): the statement "v1.24 has no phases"
 
 ## Linear programme for outstanding milestones (2026-11-20 autonomous run)
 
-No per-phase Linear Issue/Sub-Issue existed for any outstanding phase (verified by keyword list_issues search; coverage was only milestone-level SPE-10128/SPE-7636 + 48 PRD carriers SPE-35034–SPE-35081). Created:
+No per-phase Linear Issue/Sub-Issue existed for any outstanding phase (verified by keyword list_issues search; coverage was only milestone-level SPE-10128/SPE-7636 + 48 PRD carriers SPE-35034-SPE-35081). Created:
 
-- SPE-35297 [v1.24] Phase lifecycle close-out — parent for 110/111/112/114
+- SPE-35297 [v1.24] Phase lifecycle close-out - parent for 110/111/112/114
   - SPE-35298 Phase 110 persist/checkpoint (LIFE-01/04)
   - SPE-35299 Phase 111 audit gate (LIFE-02/05)
-  - SPE-35300 Phase 112 guarded writer (LIFE-03) — in-repo wiring fix dispatched
+  - SPE-35300 Phase 112 guarded writer (LIFE-03) - in-repo wiring fix dispatched
   - SPE-35301 Phase 114 criterion 7 closure run (Notion 403)
-  - SPE-35302 Ship gate fail-closed on judge error (quality #1) — dispatched
-  - SPE-35303 Teach promoteDue + child-exit (quality #3/DEF-02) — dispatched
+  - SPE-35302 Ship gate fail-closed on judge error (quality #1) - dispatched
+  - SPE-35303 Teach promoteDue + child-exit (quality #3/DEF-02) - dispatched
   - SPE-35320 Host secret-redaction + SLO metrics (Phase 110 seam)
-- SPE-35304 [v1.15] Enterprise hardening human gates — parent for 68–76
-  - SPE-35305..SPE-35311 (68,69,70,71,72,73 — 71/72/73 IDs remapped, see Linear) + SPE-35312..35317 (71–76) per Linear numbering; each one phase (68 audit logging, 69 zero-trust, 70 rate limiting, 71 observability, 72 SAST/DAST, 73 chaos, 74 backup/DR, 75 policy-as-code, 76 gap-closure reconciliation)
-- SPE-35318 [v1.22] Phase 108 live verification — SPE-35319 (MCP-12/13 deploy + evidence)
+- SPE-35304 [v1.15] Enterprise hardening human gates - parent for 68-76
+  - SPE-35305..SPE-35311 (68,69,70,71,72,73 - 71/72/73 IDs remapped, see Linear) + SPE-35312..35317 (71-76) per Linear numbering; each one phase (68 audit logging, 69 zero-trust, 70 rate limiting, 71 observability, 72 SAST/DAST, 73 chaos, 74 backup/DR, 75 policy-as-code, 76 gap-closure reconciliation)
+- SPE-35318 [v1.22] Phase 108 live verification - SPE-35319 (MCP-12/13 deploy + evidence)
 
-Production-grade bar: every sub-issue carries Given/When/Then acceptance + boring-design constraints (atomic writes, bounded buffers, fail-closed, redaction, audit strip). Human/owner subs (110,111,114-c7,68–75,108) stay human_needed until live evidence or owner sign-off; they are tracked, not closed.
+Production-grade bar: every sub-issue carries Given/When/Then acceptance + boring-design constraints (atomic writes, bounded buffers, fail-closed, redaction, audit strip). Human/owner subs (110,111,114-c7,68-75,108) stay human_needed until live evidence or owner sign-off; they are tracked, not closed.
 
 In-repo items dispatched this run: SPE-35300, SPE-35302, SPE-35303. PR from feat/gsd-linear-program-2026-11-20 to main after green CI.
 
@@ -636,7 +636,7 @@ Linear: SPE-35422 parent + SPE-35423 (resumePrds wiring), SPE-35424 (tracker-sid
 
 ## Phase 114 re-verification 2026-11-21 (gsd-autonomous re-entry)
 
-At origin/main f84ce7f (post PR #251): criterion 7 wiring landed — HookDeps.closeSubIssue bound, runSubIssueCloseout wrapper, TodoWrite completion hook. Live end-to-end closure run still pending (PRD payloads in graph ut-2691bd7bba-bfae4575 remain pending until prompt-submit re-sync). Phase stays human_needed. v1.24 milestones 110/111/112 remain human_needed (live Omp/owner checks).
+At origin/main f84ce7f (post PR #251): criterion 7 wiring landed - HookDeps.closeSubIssue bound, runSubIssueCloseout wrapper, TodoWrite completion hook. Live end-to-end closure run still pending (PRD payloads in graph ut-2691bd7bba-bfae4575 remain pending until prompt-submit re-sync). Phase stays human_needed. v1.24 milestones 110/111/112 remain human_needed (live Omp/owner checks).
 
 ## v1.24 phases 110/111/112/114 (2026-11-25 autonomous refresh)
 
@@ -654,4 +654,22 @@ Supersedes the 2026-11-21/25 notes above: ToT/Codeblocked PRD stages removed (a2
 - No tag pushed (recent closes v1.23-v1.25 untagged). REQUIREMENTS.md still holds v1.25 DRIFT items (already closed; left untouched, next milestone starts fresh). v1.15 stays open by standing owner decision.
 
 §4 pstack gate 2026-11-30 (GSD 127 run, run v1.26::autonomous-2026-11-30): validate ok (doctor exit 0); start returned running, then liveness predicate settled degraded (stale output - zero units dispatched, no fleet in this runtime) to degraded; exact legacy vanilla loop followed. Host process stopped after recording; reconcile on resume honors recorded degraded.
-- §4 pstack gate 2026-12-05 (gsd-autonomous, after discover_phases before first discuss; graph ut-6141c0afaa-60e64e44): [pstack] degraded: doctor validate exit 0 but no live background-host session in this agent runtime (advisory phase, 0 fleet-dispatched units) → continue exact legacy loop
+- §4 pstack gate 2026-12-05 (gsd-autonomous, after discover_phases before first discuss; graph ut-6141c0afaa-60e64e44): [pstack] degraded: doctor validate exit 0 but no live background-host session in this agent runtime (advisory phase, 0 fleet-dispatched units) -> continue exact legacy loop
+
+## HITL round 2 (2026-12-15)
+
+Owner ratifications recorded in `.planning/research/hitl-ratifications-2026-12-15.md`:
+
+- **H1 - Integration tools CONFIRMED (five):** Greptile MCP, Agent Substrate, Linear, Notion, GitHub/gh. Per-tool contract table is the next deliverable.
+- **H2 - Greptile parity matrix RATIFIED WITH GAPS:** three gap rows added to v1.42-REQUIREMENTS.md under Review parity - TREX-42-01 (Phase 193), IMPACT-42-01 (Phase 193 backlog), LEARN-42-01 (Phase 193 backlog); one-phase-per-req mapping kept consistent, gaps marked backlog.
+- **H3 - Mac Mini deploy DEFERRED** to owner runbook execution; code + tests ship first.
+- **H4 - Branch protection on main AUTHORIZED** to enable AFTER Wave 1 lands: require PRs + green checks, admin override off.
+- **H5 - Phase 195 hosted Swarm/Core: owner OVERRULED proposed NO-GO -> GO.** Integration work in scope this milestone; §4 flip criteria become entry conditions, not blockers. SPK-42-02 (Phase 195) added, gated on the SPK-42-01 experiment criteria; recorded in `.planning/phases/195-hosted-swarm-spike/EVALUATION.md` §5.
+- **H6 - promptfoo LOCAL PoC approved:** self-hosted model, telemetry off, SHA-pinned, no PR-write grants; no hosted vendor receives code.
+
+Reviewer-gate defects found this round (two):
+
+1. **#506 latch** - the review gate latches on PR #506 (wave3/boot-pipeline): a verdict computed for a pre-update head is not invalidated when the branch advances, so a stale non-5/5 result keeps blocking merge readiness regardless of the current head.
+2. **#507/#508 verdict 401** - verdict retrieval for PR #507 (wave3/trex-loop) and PR #508 (kb/incremental-updater) fails with HTTP 401: the gate calls the verdict endpoint without the credential/scopes its own trust path now requires, so both PRs show an unverifiable verdict rather than a computed one.
+
+In-flight fix PRs at record time: **#516** (fix(ship): format bot fix-loop commits before push - gate churn), **#517** (docs(planning): n6 unified contracts + n7 wave plan), **#518** (fix(ci): honest degraded Muse Review when QWEN credential is absent), **#519** (feat(kb): merge-trigger signed ping + host queue, Phase 191 KB-42-01/02).

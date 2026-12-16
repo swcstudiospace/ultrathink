@@ -38,7 +38,9 @@ function tierFor(used: number, limit: number): Tier {
 /** Create a budget for `limitTokens`. Throws RangeError unless it is a positive safe integer. */
 export function createSessionBudget(limitTokens: number): SessionBudget {
 	if (!Number.isSafeInteger(limitTokens) || limitTokens <= 0) {
-		throw new RangeError(`session budget limit must be a positive safe integer, got ${limitTokens}`);
+		throw new RangeError(
+			`session budget limit must be a positive safe integer, got ${limitTokens}`,
+		);
 	}
 	let used = 0;
 	let current: Tier = "normal";

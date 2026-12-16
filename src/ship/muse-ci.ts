@@ -33,6 +33,7 @@ import {
 	type RawFinding,
 	type StageRun,
 } from "./findings.ts";
+import { type ChangedRanges, changedRangesFromDiff } from "./finding-evidence.ts";
 import { createGithub, type Github } from "./github.ts";
 import {
 	buildKbRequestMarker,
@@ -52,7 +53,7 @@ import {
 	resolveMuseBotConfig,
 	scrubMuseBotSecrets,
 } from "./muse-bot.ts";
-import { postMuseCheck } from "./muse-check.ts";
+import { postMuseCheck, postMuseSkippedCheck } from "./muse-check.ts";
 import {
 	fixMuseFindings,
 	runMuseFixLoop,
@@ -163,9 +164,130 @@ export type MuseCiOutcome =
 	| { status: "blocked"; headSha: string; rounds: ReviewResult[]; reason: string }
 	| { status: "failed"; headSha: string; rounds: ReviewResult[]; reason: string };
 
+/** PR label that suspends the automated fix loop for that PR; review and merge gate are unchanged. */
+export const FIX_LOOP_SUSPEND_LABEL = "muse:no-fix";
+
+function fixLoopSuspended(
+	run: Run,
+	cwd: string,
+	repo: string,
+	prNumber: number,
+	timeoutMs: number,
+): boolean {
+	const labels = run(
+		[
+			"gh",
+			"pr",
+			"view",
+			String(prNumber),
+			"-R",
+			repo,
+			"--json",
+			"labels",
+			"--jq",
+			".labels[].name",
+		],
+		{ cwd, timeoutMs },
+	);
+	return (
+		labels.exitCode === 0 &&
+		labels.stdout.split("\n").some((name) => name.trim() === FIX_LOOP_SUSPEND_LABEL)
+	);
+}
+
 /** One line of a failure message, at most 200 chars (postMuseCheck already redacts its own). */
 function short(text: string): string {
 	return text.replace(/\s+/g, " ").trim().slice(0, 200) || "unknown error";
+}
+
+/**
+ * One credential-refusal reason per gate shape. A dependabot-authored PR is
+ * named explicitly: Dependabot-triggered `pull_request` runs receive no
+ * org/repo or inherited org secrets (GitHub resolves `secrets.*` from the
+ * Dependabot actor, which holds none - verified on runs 49351757778 and
+ * 49351858719, where every credential was empty while all other steps were
+ * green), so every hierarchy leg is uncredentialable by construction: an
+ * origin property, not a broken secret. Other authors get the login appended
+ * so the log names the origin.
+ */
+function uncredentialedReason(base: string, login: string | undefined): string {
+	// A GitHub login is [A-Za-z0-9-] plus the `[bot]` suffix; the env value is
+	// still attacker-influenced text, so anything else is dropped before it can
+	// reach the annotation or the check summary.
+	const origin = login?.replace(/[^A-Za-z0-9[\]-]/g, "").slice(0, 60);
+	if (!origin) return base;
+	if (origin.toLowerCase() === "dependabot[bot]") {
+		return `${base}; Dependabot-triggered runs receive no org/repo secrets, so no leg can be credentialed for this PR origin (dependabot[bot]) - manual review required`;
+	}
+	return `${base} (PR author: ${origin})`;
+}
+
+/** Escape a workflow-command message body (actions/toolkit `escapeData`): `%`, CR and LF only. */
+function workflowCommandData(text: string): string {
+	return text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+}
+
+/**
+ * Degraded exit when no reviewer leg is credentialed. Fail-closed contract is
+ * kept (REQ-MR-04): the run never fakes a score and never exits 0 without a
+ * merge or armed auto-merge. What changes is the SURFACE: before returning 2,
+ * the driver emits a labeled check annotation (works on every token,
+ * including Dependabot's read-only one) and posts the clearly labeled
+ * `action_required` verdict check (muse-check.ts) on the live PR head SHA
+ * when the token may write checks, so the PR page itself says
+ * "review skipped ... manual review required" instead of a bare red X.
+ */
+function exitDegradedUncredentialed(input: {
+	env: Record<string, string | undefined>;
+	repo: string;
+	prNumber: number;
+	reason: string;
+	run?: Run;
+	postSkipped?: typeof postMuseSkippedCheck;
+}): number {
+	const run = input.run ?? defaultRun;
+	const cwd = process.cwd();
+	console.error(`muse-ci: ${input.reason}; refusing to review`);
+	// The labeled line that survives every origin: Actions turns this workflow
+	// command into a titled check annotation on the PR even when the check-run
+	// POST below is refused (Dependabot-triggered tokens are API-restricted on
+	// some surfaces, and gh may be missing entirely on self-hosted runners).
+	console.log(
+		`::error title=Ultrathink Muse Review skipped - manual review required::${workflowCommandData(input.reason)}`,
+	);
+	const view = run(["gh", "pr", "view", String(input.prNumber), "--json", "headRefOid"], {
+		cwd,
+	});
+	let headSha = "";
+	if (view.exitCode === 0) {
+		try {
+			const parsed = JSON.parse(view.stdout) as { headRefOid?: unknown };
+			headSha = typeof parsed.headRefOid === "string" ? parsed.headRefOid : "";
+		} catch {
+			headSha = "";
+		}
+	}
+	if (!headSha) {
+		console.error(
+			"muse-ci: could not resolve the PR head SHA (gh unavailable or PR unreadable); no degraded verdict check posted",
+		);
+		return 2;
+	}
+	const posted = (input.postSkipped ?? postMuseSkippedCheck)({
+		...(input.run ? { run: input.run } : {}),
+		cwd,
+		repo: input.repo,
+		headSha,
+		reason: input.reason,
+	});
+	if (posted.ok) {
+		console.log(
+			`muse-ci: posted the degraded "action_required" verdict check on ${headSha.slice(0, 12)}`,
+		);
+	} else {
+		console.error(`muse-ci: degraded verdict check could not be posted: ${posted.error}`);
+	}
+	return 2;
 }
 
 /** Default auto-merge arming: `gh pr merge --auto`, then confirm the request is armed (or already merged). */
@@ -456,6 +578,58 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// The most recent round's five-suite record, for the verdict's
 	// shadow section. Empty until a round reconciles.
 	let lastCiSuitesInfo: CiSuitesVerdictInfo | undefined;
+	// Raised-head line ranges a later head changed (finding-evidence.ts), one
+	// local `git diff` per pair. A raised head missing locally gets one fetch;
+	// a head that is not a full SHA, a missing commit or a failed diff yields no
+	// evidence, so findings raised on that head stay open rather than clear.
+	// Whitespace-only edits produce no hunk (-w); comment-only edits do count.
+	// The evidence is necessary, not sufficient: a clear also needs the review to
+	// drop the finding on the new head. (muse-review.yml checks out full history.)
+	const changedCache = new Map<string, ChangedRanges | undefined>();
+	const priorHeads = new Set<string>();
+	const FULL_SHA = /^[0-9a-f]{40}$/;
+	const changedSince = (raisedHead: string, reviewedHead: string): ChangedRanges | undefined => {
+		if (raisedHead === reviewedHead) return new Map();
+		// Failures are cached per pair only: a later reviewed head from the
+		// same raised head gets its own diff attempt, so one failed pair
+		// (unavailable head, timeout) cannot poison every later pair.
+		const key = `${raisedHead}..${reviewedHead}`;
+		if (changedCache.has(key)) return changedCache.get(key);
+		// Heads come from model output and a persisted ledger: never let one reach
+		// git as anything but a full SHA, and end the revision list explicitly.
+		const diffArgv = [
+			"git",
+			"-c",
+			"core.quotePath=false",
+			"diff",
+			"-U0",
+			// Whitespace-only edits produce no hunk; without -w they would count as evidence.
+			"-w",
+			"--ignore-blank-lines",
+			"--no-renames",
+			raisedHead,
+			reviewedHead,
+			"--",
+		];
+		let diff: ReturnType<Run> | undefined;
+		if (FULL_SHA.test(raisedHead) && FULL_SHA.test(reviewedHead)) {
+			diff = run(diffArgv, { cwd: input.cwd, timeoutMs });
+			// Fetch only a head this run has already reviewed (a raised head is a head
+			// of this PR's history), never an arbitrary SHA from a seeded ledger.
+			if (diff.exitCode !== 0 && priorHeads.has(raisedHead)) {
+				run(["git", "fetch", "--no-tags", "origin", raisedHead], { cwd: input.cwd, timeoutMs });
+				diff = run(diffArgv, { cwd: input.cwd, timeoutMs });
+			}
+		}
+		const ranges = diff?.exitCode === 0 ? changedRangesFromDiff(diff.stdout) : undefined;
+		if (!ranges) {
+			console.error(
+				`muse-ci: no diff ${raisedHead.slice(0, 12)}..${reviewedHead.slice(0, 12)}; findings raised on ${raisedHead.slice(0, 12)} stay open`,
+			);
+		}
+		changedCache.set(key, ranges);
+		return ranges;
+	};
 	// Folds one completed round into the ledger: assigns finding ids, stamps
 	// them back onto the round's comments (the fix loop binds to the ids),
 	// and computes the round's driver score from the ledger's open findings.
@@ -496,9 +670,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// reconcile inputs; it never re-runs them).
 		const shadowRaws: RawFinding[] = [...raws];
 		lastStageRuns = security.stageRuns;
+		const reviewedHead = result.headSha ?? head;
+		priorHeads.add(reviewedHead);
 		const { raised } = reconcileRound(ledger, raws, {
 			round,
-			headSha: result.headSha ?? head,
+			headSha: reviewedHead,
+			changedSince: (raisedHead) => changedSince(raisedHead, reviewedHead),
 		});
 		// Accepted-risk waivers (Phase 4, SCA): applied to the reconciled
 		// records before scoring, so a waived introduction is on the ledger
@@ -848,6 +1025,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		});
 		return finish(initial);
 	}
+	// Human kill switch: a PR carrying the suspend label keeps its review and
+	// merge gate but gets no automated fixes (the operator is fixing it by hand
+	// or the fix loop is misbehaving on it). Lookup failure leaves the loop on.
+	if (fixLoopSuspended(run, input.cwd, input.repo, input.prNumber, timeoutMs)) {
+		stopNote = `The PR carries the \`${FIX_LOOP_SUSPEND_LABEL}\` label: the fix loop was not entered. The review stands as the verdict; fix by hand and push.`;
+		return finish(initial);
+	}
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
 		run,
 		cwd: input.cwd,
@@ -929,8 +1113,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	return finish(loop.rounds.at(-1) ?? initial);
 }
 
-/** Env-driven entry: REPO, PR_NUMBER, HEAD_REF (the head SHA is re-read live). Exit 0 on merge/armed. */
-export async function main(env: Record<string, string | undefined>): Promise<number> {
+/**
+ * Env-driven entry: REPO, PR_NUMBER, HEAD_REF (the head SHA is re-read live).
+ * Exit 0 on merge/armed. `seams` exist for tests: a credential refusal would
+ * otherwise shell out to the real `gh` for the degraded verdict.
+ */
+export async function main(
+	env: Record<string, string | undefined>,
+	seams?: { run?: Run; postSkipped?: typeof postMuseSkippedCheck },
+): Promise<number> {
 	const repo = env.REPO ?? "";
 	const prNumber = Number(env.PR_NUMBER ?? "");
 	const headRef = env.HEAD_REF ?? "";
@@ -946,16 +1137,30 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 	const source = adoptAuthorMuseToken({ env, login: env.PR_AUTHOR_LOGIN });
 	if (hierarchyEnabled(env)) {
 		if (!anyHierarchyLegCredentialed(env)) {
-			console.error(
-				"muse-ci: no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no qwen auth, and no OpenRouter key); refusing to review",
-			);
-			return 2;
+			return exitDegradedUncredentialed({
+				env,
+				repo,
+				prNumber,
+				reason: uncredentialedReason(
+					"no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no qwen auth, and no OpenRouter key)",
+					env.PR_AUTHOR_LOGIN,
+				),
+				...(seams?.run ? { run: seams.run } : {}),
+				...(seams?.postSkipped ? { postSkipped: seams.postSkipped } : {}),
+			});
 		}
 	} else if (!env.MUSE_OAUTH_TOKEN) {
-		console.error(
-			"muse-ci: no Muse OAuth token available (no MUSE_OAUTH_TOKEN secret and the PR author is not enrolled); refusing to review",
-		);
-		return 2;
+		return exitDegradedUncredentialed({
+			env,
+			repo,
+			prNumber,
+			reason: uncredentialedReason(
+				"no Muse OAuth token available (no MUSE_OAUTH_TOKEN secret and the PR author is not enrolled)",
+				env.PR_AUTHOR_LOGIN,
+			),
+			...(seams?.run ? { run: seams.run } : {}),
+			...(seams?.postSkipped ? { postSkipped: seams.postSkipped } : {}),
+		});
 	}
 	if (env.MUSE_OAUTH_TOKEN) {
 		console.log(`muse-ci: Muse token source: ${source ?? "shared"}`);

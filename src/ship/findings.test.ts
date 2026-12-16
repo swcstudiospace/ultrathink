@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
+import type { ChangedRanges } from "./finding-evidence.ts";
 import {
 	computeDriverScore,
 	createLedger,
@@ -188,6 +189,11 @@ describe("normalisation defaults (rubric v2)", () => {
 	});
 });
 
+/** Raised-head ranges as `git diff -U0` would report them for one file. */
+function changed(path: string, start: number, end: number): ChangedRanges {
+	return new Map([[path, [[start, end] as const]]]);
+}
+
 describe("reconcileRound", () => {
 	test("first round allocates sequential ids and opens the findings", () => {
 		const ledger = createLedger("acme/app", 7);
@@ -201,15 +207,20 @@ describe("reconcileRound", () => {
 		expect(raised[0]?.location).toEqual({ path: "src/a.ts", lineStart: 12, side: "RIGHT" });
 	});
 
-	test("a finding absent from the next round is addressed; a re-raised one keeps its id at its new line", () => {
+	test("a re-raised finding keeps its id at its new line; one the fix changed and the review dropped is addressed", () => {
 		const ledger = createLedger("acme/app", 7);
-		reconcileRound(ledger, [raw({}), raw({ body: "second issue", path: "src/b.ts" })], {
-			round: 1,
-			headSha: "a".repeat(40),
-		});
-		const second = reconcileRound(ledger, [raw({ line: 30 })], {
+		reconcileRound(
+			ledger,
+			[
+				raw({ severity: "minor" }),
+				raw({ body: "second issue", path: "src/b.ts", severity: "minor" }),
+			],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		const second = reconcileRound(ledger, [raw({ line: 30, severity: "minor" })], {
 			round: 2,
 			headSha: "b".repeat(40),
+			changedSince: () => changed("src/b.ts", 12, 12),
 		});
 		expect(second.raised.map((f) => f.id)).toEqual(["F-1"]);
 		expect(second.raised[0]?.location?.lineStart).toBe(30);
@@ -221,6 +232,75 @@ describe("reconcileRound", () => {
 			headSha: "c".repeat(40),
 		});
 		expect(third.raised.map((f) => f.id)).toEqual(["F-3"]);
+	});
+
+	test("a finding the reviewer merely stopped mentioning stays open: no evidence, no clear", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({ severity: "minor" })], { round: 1, headSha: "a".repeat(40) });
+		for (const changedSince of [undefined, () => changed("src/other.ts", 1, 99)]) {
+			const { addressed } = reconcileRound(ledger, [], {
+				round: 1,
+				headSha: "b".repeat(40),
+				...(changedSince ? { changedSince } : {}),
+			});
+			expect(addressed).toEqual([]);
+		}
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+	});
+
+	test("a finding citing only a file clears on any change in it; one citing no file never clears", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[
+				{ ...raw({ body: "file-level issue", severity: "minor" }), line: undefined },
+				{
+					...raw({ body: "no location issue", severity: "minor" }),
+					path: undefined,
+					line: undefined,
+				},
+			],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		const evidence = { changedSince: () => changed("src/a.ts", 500, 500) };
+		const { addressed } = reconcileRound(ledger, [], {
+			round: 1,
+			headSha: "b".repeat(40),
+			...evidence,
+		});
+		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(ledger.findings[1]?.disposition.status).toBe("open");
+	});
+
+	test("a repeat review of the same head is not a fresh review", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({ severity: "minor" })], { round: 1, headSha: "a".repeat(40) });
+		const { addressed } = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "a".repeat(40),
+			changedSince: () => changed("src/a.ts", 12, 12),
+		});
+		expect(addressed).toEqual([]);
+	});
+
+	test("a blocker clears on one fresh head only when its line changed and the review dropped it", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({ severity: "blocker", kind: "security" })], {
+			round: 1,
+			headSha: "a".repeat(40),
+		});
+		const untouched = reconcileRound(ledger, [], {
+			round: 1,
+			headSha: "b".repeat(40),
+			changedSince: () => changed("src/a.ts", 80, 90),
+		});
+		expect(untouched.addressed).toEqual([]);
+		const fixed = reconcileRound(ledger, [], {
+			round: 1,
+			headSha: "c".repeat(40),
+			changedSince: () => changed("src/a.ts", 12, 12),
+		});
+		expect(fixed.addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
 
 	test("a disputed finding is not auto-addressed by disappearance", () => {
