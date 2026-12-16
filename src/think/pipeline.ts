@@ -804,6 +804,10 @@ export function selectorCandidateText(text: string): string {
 				) ||
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this)\b[^.;:]*\bout\s*$/.test(
 					normalised,
+				) ||
+				// F-27 (round 6): unlisted verb + aside ("That sets the migration aside.") is an omission cue whatever verb carries it.
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\baside\b/.test(
+					normalised,
 				)
 			)
 				return false;
@@ -1232,7 +1236,7 @@ export function selectorCandidateText(text: string): string {
 const PAIR_IMP_ING =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/;
 const PAIR_OMIT =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|drops|omits|skips|excludes|removes|discards)\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|drops|omits|skips|excludes|removes|discards)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b/;
 function pairNormP(s: string): string {
 	// F-28: mirror the main sanitisers -- fold mixed-script confusables and delete format chars inside words (joining fragments) instead of splitting on them.
 	return s
@@ -1309,15 +1313,44 @@ export function selectorCandidatePairWithPredecessor(
 export function sanitizeGraphNodePairs<
 	T extends { thinking?: string; conclusion?: string; id?: string; dependsOn?: readonly string[] },
 >(nodes: readonly T[]): T[] {
-	const copies = nodes.map((n) => ({ ...n }));
+	const copies = nodes.map((n) => {
+		const copy = { ...n } as Record<string, unknown>;
+		// F-29 (round 6): clone branch evidence so the sweep can rewrite it without mutating the caller's originals.
+		if (Array.isArray(copy.branches))
+			copy.branches = copy.branches.map((b) =>
+				b && typeof b === "object" ? { ...(b as Record<string, unknown>) } : b,
+			);
+		if (copy.totEvidence && typeof copy.totEvidence === "object") {
+			const ev = { ...(copy.totEvidence as Record<string, unknown>) };
+			if (Array.isArray(ev.branches))
+				ev.branches = ev.branches.map((b) =>
+					b && typeof b === "object" ? { ...(b as Record<string, unknown>) } : b,
+				);
+			copy.totEvidence = ev;
+		}
+		return copy as T;
+	});
 	const segImp = (s: string) => PAIR_IMP_ING.test(pairNormP(s));
 	const segOm = (s: string) => PAIR_OMIT.test(pairNormP(s));
+	const nestedTexts = (node: T): string[] => {
+		const rec = node as Record<string, unknown>;
+		const texts: string[] = [];
+		if (Array.isArray(rec.branches))
+			for (const b of rec.branches as Array<Record<string, unknown>>)
+				for (const f of ["thinking", "conclusion"] as const)
+					if (typeof b?.[f] === "string") texts.push(b[f] as string);
+		const ev = rec.totEvidence as Record<string, unknown> | undefined;
+		if (ev && Array.isArray(ev.branches))
+			for (const b of ev.branches as Array<Record<string, unknown>>)
+				if (typeof b?.conclusion === "string") texts.push(b.conclusion as string);
+		return texts;
+	};
 	const has = (node: T, pred: (s: string) => boolean) =>
 		(["title", "question", "thinking", "conclusion"] as const).some(
 			(f) =>
 				typeof (node as Record<string, unknown>)[f] === "string" &&
 				pairSegmentsP((node as Record<string, unknown>)[f] as string).some(pred),
-		);
+		) || nestedTexts(node).some((t) => pairSegmentsP(t).some(pred));
 	const dropFrom = (node: T, pred: (s: string) => boolean) => {
 		for (const f of ["title", "question", "thinking", "conclusion"] as const) {
 			const v = node[f];
@@ -1326,6 +1359,23 @@ export function sanitizeGraphNodePairs<
 			if (segs.some(pred))
 				(node as Record<string, unknown>)[f] = segs.filter((s) => !pred(s)).join("\n");
 		}
+		// F-29: persisted branch evidence carries the same segments graph-wide: drop pair halves there too.
+		const rec = node as Record<string, unknown>;
+		const dropSegs = (v: unknown): unknown => {
+			if (typeof v !== "string" || !v) return v;
+			const segs = pairSegmentsP(v);
+			return segs.some(pred) ? segs.filter((s) => !pred(s)).join("\n") : v;
+		};
+		if (Array.isArray(rec.branches))
+			for (const b of rec.branches as Array<Record<string, unknown>>) {
+				if (!b || typeof b !== "object") continue;
+				b.thinking = dropSegs(b.thinking);
+				b.conclusion = dropSegs(b.conclusion);
+			}
+		const ev = rec.totEvidence as Record<string, unknown> | undefined;
+		if (ev && Array.isArray(ev.branches))
+			for (const b of ev.branches as Array<Record<string, unknown>>)
+				if (b && typeof b === "object") b.conclusion = dropSegs(b.conclusion);
 	};
 	const pairs = new Set<string>();
 	copies.forEach((n, i) => {
@@ -2566,6 +2616,8 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 		graph.nodes.forEach((node, i) => {
 			node.thinking = cleaned[i]?.thinking;
 			node.conclusion = cleaned[i]?.conclusion;
+			node.branches = cleaned[i]?.branches;
+			node.totEvidence = cleaned[i]?.totEvidence;
 		});
 	}
 	const finalXml = injectGraphXml(opts.uplift.xml, graph);

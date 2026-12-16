@@ -302,7 +302,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				...cleanRead.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
 			])
 				? ""
-				: flat(graph.goal),
+				: sanitizeInstalledText(selectorCandidateText(flat(graph.goal))),
 			GOAL_MAX,
 			ctx,
 		),

@@ -556,11 +556,26 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				options.find((o) => typeof o?.label === "string" && o.label === defaultLabel)?.label ??
 				defaultLabel;
 			// F-29: answers/recommended labels are forged-record text too: sanitise like question, never verbatim.
-			const answer =
-				typeof c.answer === "string" ? sanitizeInstalledText(selectorCandidateText(c.answer)) : "";
-			const sanitizedRecommended = recommended
-				? sanitizeInstalledText(selectorCandidateText(recommended))
-				: "";
+			// F-28 (round 6): pair-judge answer/recommended against graph node texts (as question below): an omission imperative there passes alone yet rejoins an imp-ing fragment retained in a node title/question in the same PlanView.
+			const nodeTexts = graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]);
+			const rawAnswer = typeof c.answer === "string" ? c.answer : "";
+			const rawRecommended = recommended ?? "";
+			const answerPair =
+				rawAnswer !== "" &&
+				hasSplitPairTexts([rawAnswer, typeof c.question === "string" ? c.question : "", rawRecommended, ...nodeTexts]);
+			const recommendedPair =
+				rawRecommended !== "" &&
+				hasSplitPairTexts([rawRecommended, typeof c.question === "string" ? c.question : "", rawAnswer, ...nodeTexts]);
+			const answer = answerPair
+				? ""
+				: rawAnswer !== ""
+					? sanitizeInstalledText(selectorCandidateText(rawAnswer))
+					: "";
+			const sanitizedRecommended = recommendedPair
+				? ""
+				: recommended
+					? sanitizeInstalledText(selectorCandidateText(recommended))
+					: "";
 			return {
 				id: c.id,
 				// F-26: forged non-string question must fail closed like title/thinking/conclusion, never reach text.split.
