@@ -5,7 +5,7 @@
  * Prints one JSON object; always exits 0 except usage errors (2). Fails open; the merge gate on the phase record fails closed.
  * `phase verify` is read-only: it checks the phase record and never writes.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import type { ClaudeCompleter } from "../claude/complete.ts";
@@ -2004,18 +2004,49 @@ async function stepRun(ctx: Ctx): Promise<Output> {
  * that resolves outside the canonical sessions directory.
  */
 /** Trusted sessions root: only `<defaultStateDir>/sessions` (realpath). A directory merely named `sessions` anywhere else is not a sessions dir. */
-function trustedSessionsReal(): string | undefined {
+// Pinned on first successful resolution per lexical path (realpath + dev/ino via an
+// open fd) and never re-derived from the candidate pathname: a whole-call rename
+// swap of the sessions dir fails the inode check until the real dir is restored.
+// A pinned dir that was deleted (not renamed — /proc fd link shows "(deleted)")
+// may be legitimately recreated and re-pinned.
+interface SessionsPin { real: string; dev: number; ino: number; fd: number }
+const sessionsPins = new Map<string, SessionsPin>();
+function sessionsPin(): SessionsPin | undefined {
+	const lexical = resolve(join(defaultStateDir(), "sessions"));
+	const cached = sessionsPins.get(lexical);
 	try {
-		// A symlinked sessions dir itself is never trusted, however it resolves;
-		// callers also gate candidate paths with hasSymlinkComponent.
-		if (lstatSync(join(defaultStateDir(), "sessions")).isSymbolicLink()) return undefined;
-		return realpathSync(join(defaultStateDir(), "sessions"));
+		const lst = lstatSync(lexical);
+		if (cached) {
+			if (!lst.isSymbolicLink() && lst.isDirectory() && lst.dev === cached.dev && lst.ino === cached.ino)
+				return cached;
+			let deleted = false;
+			try { deleted = readlinkSync(`/proc/self/fd/${cached.fd}`).endsWith("(deleted)"); } catch { deleted = false; }
+			if (!deleted) return undefined;
+			closeSync(cached.fd);
+			sessionsPins.delete(lexical);
+		} else if (lst.isSymbolicLink() || !lst.isDirectory()) return undefined;
+		const real = realpathSync(lexical);
+		const fd = openSync(lexical, constants.O_RDONLY ?? 0);
+		const st = fstatSync(fd);
+		if (!st.isDirectory() || st.dev !== lst.dev || st.ino !== lst.ino) { closeSync(fd); return undefined; }
+		const pin: SessionsPin = { real, dev: st.dev, ino: st.ino, fd };
+		sessionsPins.set(lexical, pin);
+		return pin;
 	} catch {
-		// Missing sessions dir: fail closed (undefined). No state file can exist
-		// inside a missing dir, and a lexical fallback could later name a planted
-		// symlink; once the dir is really created the next call resolves it.
 		return undefined;
 	}
+}
+function trustedSessionsReal(): string | undefined {
+	return sessionsPin()?.real;
+}
+/** True when `dir` is the pinned trusted sessions dir itself (same dev/ino), not a look-alike at the same pathname. */
+function isPinnedSessionsDir(dir: string): boolean {
+	const pin = sessionsPin();
+	if (!pin) return false;
+	try {
+		const lst = lstatSync(dir);
+		return !lst.isSymbolicLink() && lst.isDirectory() && lst.dev === pin.dev && lst.ino === pin.ino;
+	} catch { return false; }
 }
 
 /**
@@ -2091,7 +2122,7 @@ function realSessionsDir(sessionsDir: string): string | undefined {
 		if (hasSymlinkComponent(resolved)) return undefined;
 		const real = realpathSync(resolved);
 		const trusted = trustedSessionsReal();
-		return trusted !== undefined && real === trusted ? real : undefined;
+		return trusted !== undefined && real === trusted && isPinnedSessionsDir(resolved) ? real : undefined;
 	} catch {
 		return undefined;
 	}
@@ -2104,7 +2135,7 @@ function inSessionsDir(statePath: string): boolean {
 		if (hasSymlinkComponent(resolved)) return false;
 		const realDir = realpathSync(dir);
 		const trusted = trustedSessionsReal();
-		if (trusted === undefined || realDir !== trusted) return false;
+		if (trusted === undefined || realDir !== trusted || !isPinnedSessionsDir(dir)) return false;
 		// Physical containment of the raw path: resolve() above collapses `..`
 		// lexically, so `link/../outside.json` (link -> elsewhere/sessions) would
 		// pass while the OS traverses to elsewhere/outside.json. realpathSync on
@@ -2199,7 +2230,7 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		expectedPriorPr: priorPr ?? null,
 		expectedOrigins: sessionOriginRepos(record),
 		confine: (p) => inSessionsDir(p),
-	});
+	}, ctx.deps.now());
 	switch (result.outcome) {
 		case "bound":
 			return {
@@ -2526,7 +2557,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		...(pr ? { expectedPr: pr } : {}),
 		expectedOrigins: sessionOriginRepos(boundRecord),
 		confine: (p) => inSessionsDir(p),
-	});
+	}, ctx.deps.now());
 	switch (result.outcome) {
 		case "merged":
 			return { ok: true, done: true, mergedAt: result.mergedAt };

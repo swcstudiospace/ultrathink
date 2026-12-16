@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultStateDir, type SessionRecord } from "../claude/state.ts";
@@ -3809,6 +3809,49 @@ describe("session↔PR binding commands", () => {
 		});
 		const rebound = await runShip(bindArgv(), deps({ status: { base: undefined } }));
 		expect(rebound.output).toMatchObject({ ok: true, done: true, pr: { number: 7, base: "develop" } });
+	});
+
+	test("F-4/F-5/F-6: corrective mark-merged repairs forged provenance, writers use deps.now(), whole-call sessions swap fails", async () => {
+		// F-6 (bind): updatedAt comes from deps.now(), not wall clock.
+		seedSession();
+		const bindNow = 1_700_000_123_456;
+		expect((await runShip(bindArgv(), deps({ now: bindNow }))).output).toMatchObject({ ok: true });
+		expect(readShip(bindPath())?.updatedAt).toBe(bindNow);
+		// F-4 + F-6 (mark-merged): forged mergedAt/merge detail repaired to GitHub's, updatedAt/attempt at deps.now().
+		const mergedIso = new Date(1_700_000_000_000).toISOString();
+		seedSession({
+			phase: "merged",
+			rounds: [],
+			pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" },
+			mergedAt: 123,
+			attempts: [{ at: 9, step: "merge", headSha: "abc1234", outcome: "passed", detail: `merge ${"e".repeat(40)}` }],
+			updatedAt: 5,
+		});
+		const markNow = 1_800_000_000_000;
+		const repaired = await runShip(
+			["mark-merged", "--state", bindPath()],
+			deps({ now: markNow, status: { state: "MERGED", headSha: "abc1234", mergedAt: mergedIso, mergeSha: "d".repeat(40) } }),
+		);
+		expect(repaired.output).toMatchObject({ ok: true, done: true, already: true, mergedAt: 1_700_000_000_000 });
+		expect(readShip(bindPath())?.mergedAt).toBe(1_700_000_000_000);
+		expect(readShip(bindPath())?.updatedAt).toBe(markNow);
+		expect(readShip(bindPath())?.attempts?.[0]?.detail).toBe(`merge ${"d".repeat(40)}`);
+		// F-5: pin via a legitimate call, swap the whole sessions dir for a look-alike, undo.
+		seedSession();
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true });
+		const aside = join(bindStateDir, "sessions-aside");
+		renameSync(sessionsDir(), aside);
+		mkdirSync(sessionsDir(), { recursive: true });
+		writeFileSync(bindPath(), JSON.stringify({ sessionId: "s", workRepos: ["o/r"], ship: { phase: "pr-open", rounds: [], pr: { number: 7, repo: "o/r", head: "abc1234", base: "main", url: "https://github.com/o/r/pull/7" }, updatedAt: 1 } }));
+		try {
+			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
+			expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ ok: false });
+			expect((await runShip(bindArgv(), deps())).output).toMatchObject({ ok: false });
+		} finally {
+			rmSync(sessionsDir(), { recursive: true, force: true });
+			renameSync(aside, sessionsDir());
+		}
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toEqual({ ok: true, done: true, pr: null });
 	});
 
 	test("F-6: mark-merged with no bound PR refuses without GitHub verification or a locked write", async () => {

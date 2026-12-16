@@ -615,15 +615,58 @@ export function markShipMerged(
 				// trusting the phase. A recorded merge matches on exact equality or the
 				// legacy short/full prefix form (GitHub re-verifies in the CLI path).
 				if (recorded && headsCompatible(recorded.headSha, pr.head)) {
-					// Already merged, no write — even when mergedAt is missing/non-numeric
-					// from a partial write (then mergedAt stays undefined).
-					return {
-						outcome: "already-merged",
-						mergedAt:
-							typeof prior.mergedAt === "number" && Number.isFinite(prior.mergedAt)
-								? prior.mergedAt
-								: undefined,
+					const priorMergedAt =
+						typeof prior.mergedAt === "number" && Number.isFinite(prior.mergedAt)
+							? prior.mergedAt
+							: undefined;
+					// A GitHub-verified corrective call repairs a forged/absent
+					// mergedAt/merge detail in place instead of returning it as
+					// authoritative (and later archiving it into history).
+					const recordedSha =
+						typeof recorded.detail === "string"
+							? recorded.detail.match(/^merge\s+(\S+)/)?.[1]
+							: undefined;
+					const shaMismatch =
+						opts.mergeSha !== undefined &&
+						(recordedSha === undefined ||
+							recordedSha.toLowerCase() !== opts.mergeSha.toLowerCase());
+					const needsRepair =
+						(opts.mergedAt !== undefined && opts.mergedAt !== priorMergedAt) || shaMismatch;
+					if (!needsRepair) {
+						// Already merged, no write — even when mergedAt is missing/non-numeric
+						// from a partial write (then mergedAt stays undefined).
+						return { outcome: "already-merged", mergedAt: priorMergedAt };
+					}
+					const mergedAt = opts.mergedAt ?? priorMergedAt;
+					const priorAttempts = Array.isArray(prior.attempts) ? prior.attempts : [];
+					const recordedIdx = priorAttempts.findLastIndex(
+						(a) =>
+							a?.step === "merge" &&
+							a?.outcome === "passed" &&
+							typeof a.headSha === "string" &&
+							a.headSha !== "" &&
+							headsCompatible(a.headSha, pr.head),
+					);
+					const attempts = priorAttempts.map((a, i) =>
+						i === recordedIdx && opts.mergeSha !== undefined
+							? {
+									...a,
+									detail: `merge ${opts.mergeSha}`.replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL),
+								}
+							: a,
+					);
+					const ship: ShipState = {
+						phase: "not-done",
+						rounds: [],
+						...prior,
+						...(mergedAt !== undefined ? { mergedAt } : {}),
+						attempts,
+						updatedAt: now,
 					};
+					ship.phase = "merged";
+					return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
+						? { outcome: "already-merged", mergedAt, ship }
+						: { outcome: "unavailable" };
 				}
 				// Recorded merge was for a different head: fall through and record this head.
 			}
