@@ -361,7 +361,25 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	} catch {
 		throw new BootStageError("resolve-config", "now is not readable (fail-closed)", []);
 	}
+	// F-29: a supplied clock must be a function; fail closed at entry even
+	// when a non-snapshot transport would never invoke it.
+	if (nowRaw != null && typeof nowRaw !== "function")
+		throw new BootStageError("resolve-config", "now must be a function (fail-closed)", []);
 	const now = (nowRaw ?? Date.now) as () => number;
+	// F-28: cache readSnapshot exactly once at entry (like spawn/kbPack) and
+	// validate it before any use; a present non-function (incl. falsy
+	// 0/""/false) fails closed instead of silently falling back to the fd read.
+	let cachedReadSnapshotRaw: unknown;
+	try {
+		cachedReadSnapshotRaw = input.readSnapshot;
+	} catch {
+		throw new BootStageError("resolve-config", "readSnapshot is not readable (fail-closed)", []);
+	}
+	if (cachedReadSnapshotRaw != null && typeof cachedReadSnapshotRaw !== "function")
+		throw new BootStageError("resolve-config", "readSnapshot must be a function (fail-closed)", []);
+	const cachedReadSnapshot = cachedReadSnapshotRaw as
+		| ((path: string, maxBytes?: number) => string)
+		| undefined;
 	// F-25-r4: cache the untrusted leg exactly once before any use.
 	let legRaw: unknown;
 	try {
@@ -853,7 +871,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			// F-26-r4: snapPath is already the resolve-time contained path;
 			// never re-resolve against a possibly different base. The read
 			// binds to effectiveSnapshotBaseDir (pinned at resolution).
-			const cachedReadSnapshot = input.readSnapshot;
+			// F-28: use the entry-cached, validated seam (never re-read input).
 			// F-27: pass the cap into the seam read and reject non-string /
 			// over-length returns by O(1) length before any byteLength scan.
 			const text: unknown = cachedReadSnapshot

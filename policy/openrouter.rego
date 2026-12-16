@@ -139,4 +139,8 @@ referencing_files := {source.file | some source in input.sources; count(source.r
 violations contains {"rule": "O-R1", "file": file, "detail": sprintf("%s is on the OpenRouter allow-list but no longer references OpenRouter: remove it from openrouter_allowed", [file])} if {
 	some file in object.keys(openrouter_allowed)
 	not file in referencing_files
+	# F-27: provider-only files are reported once by the provider-only stale
+	# rule above; excluding them here avoids a second raw O-R1 for the same
+	# absent/zero-ref file.
+	not file in openrouter_provider_only
 }

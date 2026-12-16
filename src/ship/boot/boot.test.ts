@@ -1871,6 +1871,49 @@ describe("offline assembly proof: all three legs", () => {
 		expect(readReads).toBe(1);
 		expect(result.manifest.substrate.mode).toBe("snapshot");
 	});
+	test("F-28/F-29: non-function now/readSnapshot fail closed at entry; throwing readSnapshot getter fails closed", async () => {
+		const base = {
+			config: fixtureConfig(),
+			leg: "muse" as const,
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [] as string[],
+			diff: "",
+			kbPack: kbPackOk,
+			spawn: async () => "ok",
+		};
+		await expect(runBootPipeline({ ...base, now: 42 as never })).rejects.toThrow(
+			/now must be a function/,
+		);
+		for (const bad of [42, 0, "", false] as const)
+			await expect(runBootPipeline({ ...base, now: NOW, readSnapshot: bad as never })).rejects.toThrow(
+				/readSnapshot must be a function/,
+			);
+		const hostile: Record<string, unknown> = { ...base, now: NOW };
+		Object.defineProperty(hostile, "readSnapshot", {
+			enumerable: true,
+			get: () => {
+				throw new Error("boom");
+			},
+		});
+		await expect(runBootPipelineRaw(hostile as never)).rejects.toThrow(
+			/readSnapshot is not readable/,
+		);
+	});
+	test("F-30: maxAgeSeconds is inert 0 for non-snapshot/disabled substrate", () => {
+		for (const spoil of [
+			(s: Record<string, unknown>) => (s.transport = "live"),
+			(s: Record<string, unknown>) => (s.transport = "off"),
+			(s: Record<string, unknown>) => (s.enabled = false),
+		]) {
+			const cfg = fixtureConfig();
+			spoil((cfg.tools as Record<string, Record<string, unknown>>).substrate!);
+			const resolved = resolveBootConfig(cfg, { snapshotBaseDir: FIXTURES });
+			expect(resolved.tools.substrate.maxAgeSeconds).toBe(0);
+			expect(resolved.tools.substrate.snapshotPath).toBeNull();
+		}
+	});
 	test("F-26: goal cached once; non-string re-read never reaches buildCiUpliftPrefix raw", async () => {
 		let goalReads = 0;
 		const input: Record<string, unknown> = {

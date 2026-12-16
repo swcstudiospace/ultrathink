@@ -865,6 +865,9 @@ describe("heap tracing", () => {
 			now: NOW,
 			traceHeap: (line) => lines.push(line),
 			traceEvery: 1,
+			// F-31: skip the forced full GC per sample (the sampling cost that
+			// blew the default timeout); this test asserts lines/slope shape.
+			forceGc: () => undefined,
 		});
 
 		const samples = lines.filter((line) =>
@@ -877,7 +880,7 @@ describe("heap tracing", () => {
 			"prompts=4",
 		]);
 		expect(lines.at(-1)).toMatch(/^heap slope: -?[\d.]+ KiB\/prompt over 4 samples$/);
-	}, 30_000);
+	});
 
 	test("without traceHeap nothing is sampled", async () => {
 		const { historyPath, stateRoot } = paths();

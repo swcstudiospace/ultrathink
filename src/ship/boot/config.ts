@@ -775,7 +775,12 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 			// sanitizes it, and re-resolution against a different base cannot silently
 			// succeed because the containment root is pinned non-enumerably below.
 			entry.snapshotPath = resolvedSnapshotPath;
+			// F-30: single inert value for every non-snapshot transport (and
+			// disabled/off substrate), mirroring snapshotPath=null above; a
+			// carried/invalid value must never look validated downstream.
 			entry.maxAgeSeconds =
+				substrateLive &&
+				transport === "snapshot" &&
 				typeof maxAgeSeconds === "number" &&
 				Number.isFinite(maxAgeSeconds) &&
 				Number.isInteger(maxAgeSeconds) &&

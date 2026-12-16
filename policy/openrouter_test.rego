@@ -61,6 +61,17 @@ test_o_r1_provider_only_mixed_refs_single_violation if {
 	count(raw) == 1
 }
 
+# F-27: absent/zero-ref provider-only file emits exactly one raw O-R1.
+test_o_r1_provider_only_absent_single_violation if {
+	base := [source | some source in allowed_sources; source.file != "src/ship/boot/config.ts"]
+	vs := violations with input as sources_input(base)
+	raw := [v | some v in vs; v.rule == "O-R1"; v.file == "src/ship/boot/config.ts"]
+	count(raw) == 1
+	vs2 := violations with input as sources_input(array.concat(base, [{"file": "src/ship/boot/config.ts", "refs": []}]))
+	raw2 := [v | some v in vs2; v.rule == "O-R1"; v.file == "src/ship/boot/config.ts"]
+	count(raw2) == 1
+}
+
 test_o_r1_new_host_reference_fails if {
 	extra := [{"file": "src/new.ts", "refs": ["host"]}]
 	vs := violations with input as sources_input(array.concat(allowed_sources, extra))
