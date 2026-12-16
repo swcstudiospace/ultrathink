@@ -2029,11 +2029,11 @@ export async function buildUnifiedIndex(
 					// OverBudget; a dangling symlink/gitlink stays exempt;
 					// a missing pinned file fails closed like the
 					// text-non-null case instead of being silently omitted.
-					// F-16: size only via the contained stat, never an unchecked
-					// join lstat: a symlink swapped in (or pointing out-of-tree)
-					// made plain lstat report not-a-file and silently exempted
-					// the pinned path, or sized an out-of-tree target. Exempt
-					// only a dangling symlink or a gitlink directory; every
+					// F-16/F-25: size only via the contained stat, never an unchecked
+					// join lstat (that sized an out-of-tree target). Exempt a
+					// gitlink directory and any symlink (dangling, directory-target,
+					// or out-of-tree-file target: probeSize null here, and a
+					// HEAD-text-bearing swapped file already threw above); every
 					// other present-but-uncovered entry fails closed below.
 					const probeSize = statContainedRepoFileSize(repoRoot, path);
 					if (probeSize !== null && probeSize > budgets.maxFileBytes)
@@ -2057,11 +2057,19 @@ export async function buildUnifiedIndex(
 								// submodule dir (its own .git) counts as a gitlink.
 								exempt = gitlinks === undefined && existsSync(join(rawPath, ".git"));
 							} else if (st.isSymbolicLink()) {
-								try {
-									repoRealpathSync(rawPath);
-								} catch {
-									exempt = true; // dangling symlink: no HEAD blob text
-								}
+								// F-25: any symlink is legitimately unindexed here.
+								// Reaching this branch means probeSize is null: the
+								// target is dangling/looping, resolves to a directory,
+								// or resolves out-of-tree (a contained oversize regular
+								// target already threw above; a contained regular
+								// target at/under cap has a non-null probeSize and
+								// never enters). walkRepoSource skips out-of-tree and
+								// directory links, makeHeadPin resolves them (and
+								// HEAD-text-bearing swapped regular files already threw
+								// at the pinnedHeadText check above), and the
+								// incremental generations coverage exempts the same
+								// links, so a pinned symlink must not refuse the build.
+								exempt = true;
 							}
 						} catch {
 							// Missing entry: a legacy pin (no gitlink set) treats a
