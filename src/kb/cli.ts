@@ -467,6 +467,9 @@ const CONFIG_CRED_CACHE_MAX = 16;
 /** F-21: oversize identities are cacheable (dev/ino/size/mtime/ctime, no per-call nonce) so config/blocked-harvest caches hit; ctime changes on any content/metadata rewrite, so a swapped oversize file never reuses the prior identity. */
 const blockedHarvestCache = new Map<string, string[]>();
 const BLOCKED_HARVEST_CACHE_MAX = 16;
+/** F-31/F-32: last content-hash identity per config path keyed by cheap fstat tuple, so unchanged files are not re-read/re-hashed (up to 16MiB) on every error line. Oversize/unstable/non-regular identities are never memoised (see call site nonce). */
+const configIdentityMemo = new Map<string, { tuple: string; id: string }>();
+const identityNonce = (): string => `${Date.now()}:${Math.random()}`;
 /** Identity for one config source without blocking on non-regular files: O_NONBLOCK fd-bound fstat + bounded read/hash for regular files; non-regular (FIFO/device) is reported blocked so loadConfig is skipped rather than risking a hang on the error path. */
 function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 	let fd: number | undefined;
@@ -987,8 +990,11 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		let fd: number | undefined;
 		try {
 			fd = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+			// F-32: bound the blocked-source scan on the error path to the
+			// parse cap; streaming up to 64MiB per blocked source per error
+			// line is unbounded repeated I/O in daemon error loops.
 			const parseCap = 4 * 1024 * 1024;
-			const readCap = 64 * 1024 * 1024;
+			const readCap = parseCap;
 			const chunks: Buffer[] = [];
 			let buffered = 0;
 			let total = 0;
@@ -1140,9 +1146,39 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			// rotation never reuses the first config's harvested secrets.
 			const configSources = claudeConfigPaths(cwdKey, envAll);
 			// F-20: fd-bound non-blocking identity (no readFileSync on a possible FIFO/device).
-			const identities = configSources.map((src) =>
-				configSourceIdentity(typeof src === "string" ? src : src.path),
-			);
+			const identities = configSources.map((src) => {
+				const p = typeof src === "string" ? src : src.path;
+				// F-32: reuse the last content-hash identity when the cheap
+				// fstat tuple is unchanged, instead of re-reading/re-hashing
+				// up to 16MiB on every error line. F-31: oversize/unstable/
+				// non-regular/EAGAIN identities are content-free fstat ids
+				// that can collide across a same-tick same-size rewrite, so
+				// they get a per-call nonce (never cacheable) and are never
+				// memoised above.
+				let tuple = "";
+				try {
+					const st = statSync(p);
+					tuple = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+				} catch {
+					// Missing/unstatable: fall through to the fd-bound identity.
+				}
+				if (tuple !== "") {
+					const hit = configIdentityMemo.get(p);
+					if (hit?.tuple === tuple) return { id: hit.id, blocked: false };
+				}
+				const ident = configSourceIdentity(p);
+				if (ident.blocked || /:(large|unstable|not-regular|blocked-eagain|blocked-read)(:|JSON)/.test(ident.id) || ident.id.includes(":blocked-"))
+					return { id: `${ident.id}:${identityNonce()}`, blocked: ident.blocked };
+				if (tuple !== "") {
+					configIdentityMemo.set(p, { tuple, id: ident.id });
+					while (configIdentityMemo.size > 16) {
+						const oldest = configIdentityMemo.keys().next().value;
+						if (oldest === undefined) break;
+						configIdentityMemo.delete(oldest);
+					}
+				}
+				return ident;
+			});
 			// F-17: include a digest of the injected env in the cache key:
 			// loadConfig/claudeConfigPaths consume env-derived values
 			// (token vars, HOME/XDG/CLAUDE_CONFIG_DIR, ...), so an env

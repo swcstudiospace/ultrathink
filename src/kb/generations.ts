@@ -3898,6 +3898,19 @@ export async function applyGeneration(
 							`${item.entry.path} is ${targetSize} bytes (maxFileBytes=${DEFAULT_MAX_FILE_BYTES})`,
 						);
 					if (targetSize !== null) throw new GenerationError(refused);
+					// F-30: statContainedRepoFileSize is also null for a
+					// directory (or FIFO/device) target. A recorded symlink
+					// retargeted to a non-regular target after the walk must
+					// fail closed like a regular file swapped to a directory,
+					// not exempt as legitimately unindexed. Only a genuinely
+					// dangling link (stat throws) stays exempt below.
+					try {
+						const followed = statSync(join(probeRootReal, ...item.entry.path.split("/")));
+						if (!followed.isFile()) throw new GenerationError(refused);
+					} catch (followError) {
+						if (followError instanceof GenerationError) throw followError;
+						// Dangling/looping target: fall through to the recorded-symlink exemption.
+					}
 					// F-29: only a HEAD-recorded final symlink stays exempt.
 					if (!headPin.symlinks.has(item.entry.path))
 						throw new GenerationError(refused);

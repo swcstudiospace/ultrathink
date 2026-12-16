@@ -471,7 +471,11 @@ function rawRepoJoin(rootReal: string, segs: string[]): string {
  */
 export function repoRealpathSync(path: string): string {
 	if (sep !== "/" || !path.includes("\\")) return realpathSync(path);
-	const abs = path.startsWith("/") ? path : resolve(path);
+	// F-28: never resolve() a relative path: it lexically collapses
+	// `.`/`..` before symlink expansion, so `linkdir/../file` pops the
+	// link name instead of the target's parent. Prefix cwd raw and let
+	// the component loop below apply `..` to the physical prefix.
+	const abs = path.startsWith("/") ? path : `${process.cwd()}${sep}${path}`;
 	const stack = abs.split("/");
 	const resolved: string[] = [];
 	let expansions = 0;
@@ -672,6 +676,8 @@ export function readContainedRepoFile(
 		// walkRepoSource: excluded dir segments (all but the file name),
 		// root kb/ tree (len > 1 only), lockfiles, binary extensions.
 		const isExcludedPath = (segs: string[]): boolean => {
+			// F-29: mirror isWalkIndexablePath's C0/LF/CR rejection (TAB allowed).
+			if (segs.some((s) => /[\x00-\x08\x0a-\x1f\x7f]/.test(s))) return true;
 			if (segs.length === 0 || segs.some((s) => s === "" || s === "." || s === "..")) return true;
 			if (segs.slice(0, -1).some((s) => EXCLUDED_DIRS.has(s))) return true;
 			if (segs[0] === "kb" && segs.length > 1) return true;
