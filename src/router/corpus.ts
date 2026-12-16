@@ -49,6 +49,7 @@ const mdCell = (v: unknown): string =>
 /** Runtime validation for corpus JSON (F-12): malformed cases fail loudly, never silently mis-route. */
 export function validateCorpusCases(value: unknown): CorpusCase[] {
 	if (!Array.isArray(value)) throw new TypeError("corpus cases must be an array");
+	const seenIds = new Set<string>();
 	for (let i = 0; i < value.length; i++) {
 		const c = value[i] as Record<string, unknown>;
 		const bad = (f: string): never => {
@@ -71,6 +72,12 @@ export function validateCorpusCases(value: unknown): CorpusCase[] {
 		if (c.previousCaseId !== undefined && typeof c.previousCaseId !== "string") bad("previousCaseId");
 		if (typeof c.previousCaseId === "string" && hasReportBreakout(c.previousCaseId)) bad("previousCaseId");
 		if (c.previousPhase !== undefined && !["planning", "implementation", "lightweight"].includes(c.previousPhase as string)) bad("previousPhase");
+		// Duplicate ids would silently overwrite in runCorpus' Map, and a
+		// previousCaseId must reference an earlier case (not self, forward,
+		// or dangling) or the continuation silently loses its seed decision.
+		if (seenIds.has(c.id)) bad("duplicate id");
+		if (typeof c.previousCaseId === "string" && !seenIds.has(c.previousCaseId)) bad("previousCaseId");
+		seenIds.add(c.id);
 	}
 	return value as CorpusCase[];
 }

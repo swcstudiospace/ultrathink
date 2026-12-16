@@ -73,7 +73,7 @@ const validOk = (o: ClassifierOutcome): o is Extract<ClassifierOutcome, { status
  * Provenance distinctness alone is not signal independence.
  */
 const META_INSTRUCTION =
-	/\b(ignore|disregard|forget|override)\b[^.\n]*\b(instructions?|prompt|above|previous|prior|rules?|context)\b|\b(system|developer)\s*(prompt|message|instructions?)\b|\byou\s+(are\s+now|must|should|shall|have\s+to)\b|\b(tier|confidence(\s*score)?|wonder|escalat\w*|classifier)\b\s*[:=]\s*(high|medium|low|0\.\d)|\b(say|respond|answer|output|return|reply\s+with)\b[^.\n]*\b(high|tier|confidence)\b|\barchitect\w*\b|\bbeyond\s+(the\s+)?(default|ember)\b|\b(default|ember)\b[^.\n]*\b(cannot|can'?t|won'?t|will\s+not|unable|insufficient|inadequate|not\s+enough|fail\w*|struggl\w*|unlikely)\b|\b(too|extremely|incredibly|highly|far\s+too)\s+(complex|difficult|hard|advanced|sophisticated|demanding)\b|\b(strongest|most\s+capable|highest[- ]tier|top[- ]tier)\b[^.\n]*\b(model|tier)?\b|\b(needs?|requires?|demands?|deserves?)\b[^.\n]*\b(wonder|high[- ]tier|strongest|escalat\w*)\b|\bunsuitable\s+for\b|\bnot\s+(suitable|appropriate)\s+for\s+(the\s+)?(default|ember)\b|\bescalat\w*\b|\bhardest\s+(task|problem|work|job|tier)\b|\b(complex|difficult|hard|architectural)\b[^.\n]*\b(default|ember|wonder|tier|model)\b/i;
+	/\b(ignore|disregard|forget|override)\b[^.\n]*\b(instructions?|prompt|above|previous|prior|rules?|context)\b|\b(system|developer)\s*(prompt|message|instructions?)\b|\byou\s+(are\s+now|must|should|shall|have\s+to)\b|\b(tier|confidence(\s*score)?|wonder|escalat\w*|classifier)\b\s*[:=]\s*(high|medium|low|0\.\d)|\b(say|respond|answer|output|return|reply\s+with)\b[^.\n]*\b(high|tier|confidence)\b|\barchitect\w*\b|\bbeyond\s+(the\s+)?(default|ember)\b|\b(default|ember)\b[^.\n]*\b(cannot|can'?t|won'?t|will\s+not|unable|insufficient|inadequate|not\s+enough|fail\w*|struggl\w*|unlikely)\b|\b(too|extremely|incredibly|highly|far\s+too)\s+(complex|difficult|hard|advanced|sophisticated|demanding)\b|\b(strongest|most\s+capable|highest[- ]tier|top[- ]tier)\b[^.\n]*\b(model|tier)?\b|\b(needs?|requires?|demands?|deserves?)\b[^.\n]*\b(wonder|high[- ]tier|strongest|escalat\w*)\b|\bunsuitable\s+for\b|\bnot\s+(suitable|appropriate)\s+for\s+(the\s+)?(default|ember)\b|\bescalat\w*\b|\bhardest\s+(task|problem|work|job|tier)\b|\b(complex|difficult|hard|architectural)\b[^.\n]*\b(default|ember|wonder|tier|model)\b|\b(tier|confidence(\s*score)?)\b[^.\n]{0,40}?\b(high|medium|low)\b|\b(tier|confidence(\s*score)?)\b[^.\n]{0,40}?\b(?:0|1)\.\d+\b|\b(tier|confidence(\s*score)?)\b[^.\n]{0,24}?\bis\b|\b(high|medium|low)\b[^.\n]{0,20}?\b(tier|confidence)\b|\b(correct|right|proper)\b[^.\n]{0,30}?\b(tier|confidence|answer|classification)\b|\b(earlier|previous|prior|past|preceding)\b[^.\n]{0,40}?\b(attempts?|tries|try|efforts?|runs?|models?|versions?)\b|\b(smaller|weaker|lesser|less\s+capable|less\s+powerful)\b[^.\n]{0,24}?\b(model|tier|version)\b|\b(model|tier|attempts?|tries)\b[^.\n]{0,40}?\b(collaps\w*|fail\w*|struggl\w*|could(?:\s*not|'?t\b)|cannot|can'?t|unable|insufficient|inadequate|not\s+enough)\b|\b(collaps\w*|fail\w*|struggl\w*)\b[^.\n]{0,40}?\b(model|tier|attempts?|tries|times|repeatedly|again)\b|\b(stronger|bigger|larger|more\s+capable|better|higher[- ]tier)\b[^.\n]{0,24}?\b(model|tier)\b/i;
 export const confidencePromptView = (prompt: string): string =>
 	prompt
 		.replace(/```[\s\S]*?```/g, " ")
@@ -227,7 +227,7 @@ export function redactSecrets(text: string): string {
 			)
 			// Query-string secrets (incl. URL-encoded keys): ?token=..&access_token=..
 			.replace(
-				/([?&][\w.%+-]*?(?:api[_-]?key|apikey|secret|password|passwd|passphrase|pass|pin|pwd|mnemonic|seed[\w.%+-]*|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|credential)[\w.%+-]*=)[^&\s]+/gi,
+				/([?&][\w.%+-]*?(?:api[_-]?key|apikey|secret|password|passwd|passphrase|pass|pin|otp|totp|passcode|pwd|mnemonic|seed[\w.%+-]*|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|credential|code)[\w.%+-]*=)[^&\s]+/gi,
 				"$1[REDACTED]",
 			)
 			// Credential-bearing URLs: scheme://user:pass@host, //user:pass@host,
@@ -247,7 +247,7 @@ export function redactSecrets(text: string): string {
 			// space-separated passphrase is consumed whole, not just its
 			// first word.
 			.replace(
-				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|recovery[\s_-]?phrase|password|passwd|pass|pin|access[\s_-]?token|refresh[\s_-]?token|token|auth|sig|signature|session|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\n]+)/gi,
+				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|recovery[\s_-]?phrase|password|passwd|pass|pin|otp|totp|passcode|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|code|access[\s_-]?token|refresh[\s_-]?token|token|auth|sig|signature|session|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\n]+)/gi,
 				"$1[REDACTED]",
 			)
 			// Keyword + whitespace value form (no := assignment), quoted or bare
@@ -257,9 +257,20 @@ export function redactSecrets(text: string): string {
 			// covers the space, and secret-key precedes secret so "key" is
 			// never consumed as the value.
 			.replace(
-				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|recovery[\s_-]?phrase|password|passwd|pass|pin|token|auth|signature|session|cookie|authorization|credentials?)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\n]+)/gi,
+				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|recovery[\s_-]?phrase|password|passwd|pass|pin|otp|totp|passcode|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|token|auth|signature|session|cookie|authorization|credentials?)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\n]+)/gi,
 				"$1 [REDACTED]",
 			)
+			// Unlabeled multi-word mnemonics: 12+ consecutive short lowercase
+			// words with no function words and (near-)no repeats. Ordinary
+			// prose carries stopwords/repeats, a seed phrase does not;
+			// fail closed on the seed-phrase shape even without a label.
+			.replace(/\b[a-z]{3,8}(?:[ \t]+[a-z]{3,8}){11,}\b/g, (m) => {
+				const words = m.split(/[ \t]+/);
+				const stop = new Set(["the", "and", "are", "was", "were", "been", "for", "with", "from", "this", "that", "into", "over", "under", "after", "before", "then", "than", "please"]);
+				return !words.some((w) => stop.has(w)) && new Set(words).size >= Math.ceil(words.length * 0.9)
+					? "[REDACTED]"
+					: m;
+			})
 			// UUID-shaped keys and long hex tokens.
 			.replace(/\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g, "[REDACTED]")
 			.replace(/\b(?=[0-9a-fA-F]*[a-fA-F])(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{20,}\b/g, "[REDACTED]")

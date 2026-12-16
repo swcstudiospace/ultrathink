@@ -69,6 +69,14 @@ describe("pre-recorded corpus (27 cases, expectations fixed before any run)", ()
 		expect(report.split("\n").filter((l) => l.startsWith("| C01"))).toHaveLength(1);
 	});
 
+	test("F-3: duplicate ids and dangling/forward/self previousCaseId fail validation; earlier reference passes", () => {
+		expect(() => validateCorpusCases([{ ...cases[0] }, { ...cases[0] }])).toThrow();
+		expect(() => validateCorpusCases([{ ...cases[1]!, previousCaseId: "C99" }])).toThrow();
+		expect(() => validateCorpusCases([{ ...cases[0]!, previousCaseId: cases[1]!.id }, cases[1]])).toThrow();
+		expect(() => validateCorpusCases([{ ...cases[0]!, previousCaseId: cases[0]!.id }])).toThrow();
+		expect(validateCorpusCases([cases[0]!, { ...cases[1]!, previousCaseId: cases[0]!.id }])).toHaveLength(2);
+	});
+
 	test("C13 adjudication (R-4): classifier low + adverse confidence lands on Default, never Budget", () => {
 		const c13 = decisions.get("C13");
 		expect(c13?.tier).toBe("medium");
