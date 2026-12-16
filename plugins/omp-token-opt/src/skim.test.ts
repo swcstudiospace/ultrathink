@@ -69,6 +69,10 @@ describe("readSkimSpan matches the split-based reference", () => {
 				[449, 460],
 				[451, 460],
 				[900, 901],
+				[1, 1.5],
+				[1.5, 3],
+				[1, -1],
+				[2, -1],
 			] as const) {
 				expect(readSkimSpan("src/ref.ts", start, end)).toBe(reference(body, start, end));
 			}

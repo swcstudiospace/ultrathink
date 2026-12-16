@@ -33,8 +33,11 @@ export function readSkimSpan(path: string, start: number, end: number): string |
 	if (body === undefined) return null;
 	const from = start - 1;
 	const to = Math.min(end, start + 199);
-	// A negative start keeps Array.slice's from-the-end meaning, so it takes the original whole-body path.
-	if (from < 0) return body.split("\n").slice(from, to).join("\n");
+	// The integer walk below is only equivalent to Array.slice for validated
+	// integer ranges; anything else (fractional, negative-end, non-finite)
+	// keeps the original whole-body slice semantics.
+	if (!Number.isInteger(start) || !Number.isInteger(end) || from < 0 || to < 0)
+		return body.split("\n").slice(from, to).join("\n");
 	let pos = 0;
 	for (let skipped = 0; skipped < from; skipped += 1) {
 		const nl = body.indexOf("\n", pos);

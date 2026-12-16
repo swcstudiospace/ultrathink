@@ -24,14 +24,14 @@ function stats(
 	return { name, medianMs: round(at(0.5)), p95Ms: round(at(0.95)), n: sorted.length };
 }
 
-function time(name: string, fn: () => void, setup?: () => void) {
+async function time(name: string, fn: () => void | Promise<void>, setup?: () => void) {
 	setup?.();
-	fn();
+	await fn();
 	const samples: number[] = [];
 	for (let i = 0; i < RUNS; i += 1) {
 		setup?.();
 		const t0 = performance.now();
-		fn();
+		await fn();
 		samples.push(performance.now() - t0);
 	}
 	return stats(name, samples);
@@ -53,41 +53,45 @@ function syntheticSource(bytes: number): string {
 
 const results = [];
 const dir = mkdtempSync(join(tmpdir(), "token-opt-micro-"));
+const asyncLedgers: ReturnType<typeof createLedger>[] = [];
 try {
 	let n = 0;
 	results.push(
-		time("ledger.record x300 (sync writes)", () => {
+		await time("ledger.record x300 (sync writes)", () => {
 			const ledger = createLedger({ dir: join(dir, `sync-${n++}`), now: () => 1 });
 			ledger.load("s");
 			for (let i = 0; i < 300; i += 1) ledger.record(point(i));
 		}),
 	);
 	results.push(
-		time("ledger.record x300 (async writes)", () => {
+		await time("ledger.record x300 (async writes)", async () => {
 			const ledger = createLedger({
 				dir: join(dir, `async-${n++}`),
 				now: () => 1,
 				asyncWrites: true,
 			});
+			asyncLedgers.push(ledger);
 			ledger.load("s");
 			for (let i = 0; i < 300; i += 1) ledger.record(point(i));
+			await ledger.flush();
 		}),
 	);
 	const source = syntheticSource(1_000_000);
-	results.push(time("skimSource 1MB", () => void skimSource(source, "src/big.ts")));
+	results.push(await time("skimSource 1MB", () => void skimSource(source, "src/big.ts")));
 	clearSkimArchive();
 	rememberSkim("src/big.ts", source);
 	results.push(
-		time("readSkimSpan(1,200) x200 on 1MB", () => {
+		await time("readSkimSpan(1,200) x200 on 1MB", () => {
 			for (let i = 0; i < 200; i += 1) readSkimSpan("src/big.ts", 1, 200);
 		}),
 	);
 	results.push(
-		time("readSkimSpan(near end) x200 on 1MB", () => {
+		await time("readSkimSpan(near end) x200 on 1MB", () => {
 			for (let i = 0; i < 200; i += 1) readSkimSpan("src/big.ts", 20000, 20199);
 		}),
 	);
 	console.log(JSON.stringify(results, null, 2));
 } finally {
+	await Promise.all(asyncLedgers.map((ledger) => ledger.flush()));
 	rmSync(dir, { recursive: true, force: true });
 }

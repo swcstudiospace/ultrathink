@@ -1,10 +1,10 @@
 {
-  "briefHash": "6cc03a9154cf88e91b806a162bb128c8d1806035a3c52f103e8a9f9280079bdc",
+  "briefHash": "e235844a4f5624d82a9af0a0fe4057bb89cc12e25ac97b7e68a10a33408ee83e",
   "verdict": {
-    "briefHash": "6cc03a9154cf88e91b806a162bb128c8d1806035a3c52f103e8a9f9280079bdc",
+    "briefHash": "e235844a4f5624d82a9af0a0fe4057bb89cc12e25ac97b7e68a10a33408ee83e",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 514,
-    "headSha": "fcb20ef955affc4136acb93ef224e3304c59ee5c",
+    "pr": 526,
+    "headSha": "8d2310436781c91a8338062e78cf368bb8911c66",
     "round": 1,
     "score": {
       "score": 4,
@@ -27,12 +27,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "3 parts across 6 files"
+        "detail": "1 parts across 4 files"
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 5 confidence 0.9"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -52,7 +52,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (4 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -161,8 +161,8 @@
         }
       ]
     },
-    "synthesisAt": 1797348056929,
-    "signature": "84506c15fc1bf64cc977dee7eeb485915068707141cfc7b995a4b82236eedb1c"
+    "synthesisAt": 1797403935801,
+    "signature": "fe644190adb233ddac582d3fe4ba7c4c17550c4535b604ffc8b0dd6cebcf03a9"
   },
   "panelScore": {
     "score": 4,
@@ -181,13 +181,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 5,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 0,
+    "openMajors": 1,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -205,7 +205,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (4 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -216,7 +216,10 @@
   "diff": {
     "agreed": [],
     "panelOnly": [],
-    "incumbentOnly": []
+    "incumbentOnly": [
+      "plugins/omp-token-opt/bench/micro.ts|correctness|The async ledger benchmark never flushes/closes the 15+1 async ledgers it creates, so the timed section only measures en",
+      "plugins/omp-token-opt/src/skim.ts|correctness|readSkimSpan's integer walk diverges from the previous Array.slice semantics for non-integer bounds: e.g. start=1,end=1."
+    ]
   },
   "perLens": [
     {
@@ -256,7 +259,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-514-fcb20ef955af",
+    "runId": "ci-swcstudiospace/ultrathink-526-8d2310436781",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
