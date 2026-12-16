@@ -695,6 +695,19 @@ export function readContainedRepoFile(
 		// hardlink sharing the validated inode - is rejected here, rather
 		// than trusting dev/ino against the (possibly swapped) path alone.
 		const procPresent = existsSync("/proc/self/fd");
+		// F-16: without /proc fd-binding (Windows fallback mode), a swapped
+		// intermediate component resolving to a hardlink under a different
+		// in-root path shares the validated inode, so dev/ino alone would
+		// accept it. Require the walked path's canonical resolution to be
+		// the validated target (case-folded equality only, for
+		// case-insensitive filesystems) before trusting the fd.
+		if (
+			!procPresent &&
+			walkedReal !== undefined &&
+			walkedReal !== again &&
+			walkedReal.toLowerCase() !== again.toLowerCase()
+		)
+			return null;
 		// F-16: where /proc/self/fd is absent (e.g. Windows, which also
 		// lacks O_NOFOLLOW) there is no fd-path binding to run; fall back to
 		// the dev/ino + containment revalidation above so allowNoFollowFallback
@@ -993,8 +1006,11 @@ export function walkRepoSource(
 				// canonical dir itself entry-name checks are exact, so a
 				// transient realpath failure (e.g. deleted mid-walk) falls
 				// back to the logical rel path instead of dropping files.
-				if (!isCanonical) continue;
-				entryTargetRel = [...logicalRel, entry.name];
+				// F-17: the parent dir's real segments are already known, so
+				// a transient realpath failure under an alias dir falls back
+				// to realRelSegs+name (exact for a non-symlink entry) instead
+				// of silently dropping the entry.
+				entryTargetRel = [...realRelSegs, entry.name];
 				const fallbackExcludedSegs = entry.isDirectory()
 					? entryTargetRel
 					: entryTargetRel.slice(0, -1);
@@ -1020,7 +1036,10 @@ export function walkRepoSource(
 				// Report the canonical (realpath) path: a directory reached via
 				// an in-tree symlink alias must index under the canonical git
 				// path, not the alias, regardless of sort order / visited set.
-				const rel = entryTargetRel.join("/");
+				// F-17: under a canonical dir report real parent segments +
+				// the on-disk entry name, not realpath's final-component
+				// casing, so the path matches the git (pinned) spelling.
+				const rel = (isCanonical ? [...realRelSegs, entry.name] : entryTargetRel).join("/");
 				let bytes: number;
 				try {
 					bytes = statSync(full).size;
@@ -1203,9 +1222,25 @@ export function migrateIndexDb(db: Database): void {
 		if (!needsBackfill && chunksExisted > 0) {
 			const kbFilesEmpty =
 				db.query<Record<string, never>, []>("SELECT 1 FROM kb_files LIMIT 1").get() == null;
-			if (kbFilesEmpty)
+			if (kbFilesEmpty) {
+				// F-18: only a provenance-stamped (pinned/generation) DB has
+				// its truncated inventory repaired. A legitimate unpinned
+				// build stamps no kb_files rows; backfilling empty-hash rows
+				// there would trip legacyEmptyHash escalation on every later
+				// open and wedge generation chaining.
+				let stamped = false;
+				try {
+					stamped =
+						db.query<Record<string, never>, []>(
+							"SELECT 1 FROM meta WHERE key = 'kb.generation' LIMIT 1",
+						).get() != null;
+				} catch {
+					stamped = false;
+				}
 				needsBackfill =
+					stamped &&
 					db.query<Record<string, never>, []>("SELECT 1 FROM chunks LIMIT 1").get() != null;
+			}
 			// F-20/F-18: a partially truncated kb_files (non-empty but missing
 			// paths) is repaired on every open, but the healthy case must not
 			// scan chunks: compare SUM(kb_files.chunk_count) (one row per
@@ -1737,6 +1772,16 @@ export async function buildUnifiedIndex(
 						// Missing/dangling at coverage time: not covered.
 					}
 					if (canonicalCovered) continue;
+					// F-21: an oversize pinned blob reads as null text (like a
+					// missing/gitlink path), so it must not be exempted here
+					// when the Infinity-cap walk did see it: refuse as
+					// OverBudget instead of silently omitting it.
+					const walkedAny = allLocalWalked.find((f) => f.path === path);
+					if (walkedAny !== undefined && walkedAny.bytes > budgets.maxFileBytes)
+						throw new OverBudgetError(
+							"file-too-large",
+							`${path} is ${walkedAny.bytes} bytes (maxFileBytes=${budgets.maxFileBytes})`,
+						);
 					if (deps.pinnedHeadText(path) !== null)
 						throw new Error(
 							`file ${path} is in the HEAD pin but was not walked/read for indexing; refusing to silently omit it under the build head`,

@@ -2047,18 +2047,12 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 			// claim across a long (minutes) embed; age-based expiry would
 			// delete its in-flight claim. A future process (dead pid)
 			// sweeps it via the isAlive check above.
-			if (owner === pid) {
-				// F-23: a same-pid orphan from a crashed predecessor whose
-				// pid was reused is reclaimable once stale; a fresh one may
-				// be a concurrent same-process claim, so keep it.
-				let fresh = true;
-				try {
-					fresh = Date.now() - statSync(join(dirCanon, name)).mtimeMs <= EMPTY_LOCK_STALE_MS;
-				} catch {
-					fresh = true;
-				}
-				if (fresh) continue;
-			}
+			// F-23: never sweep same-pid orphans at any age: this live
+			// process may hold an in-flight `.reclaim-` claim across a
+			// minutes-long embed in a concurrent same-process call, and
+			// deleting it breaks that call's atomic claim. A future
+			// process (dead pid) sweeps it via the isAlive check above.
+			if (owner === pid) continue;
 			rmSync(join(dirCanon, name), { recursive: true, force: true });
 		}
 	} catch {

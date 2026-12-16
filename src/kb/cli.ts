@@ -455,6 +455,9 @@ function resolveRepo(deps: KbCliDeps, repoFlag: string | undefined): string | nu
 	}
 }
 
+/** F-19: config harvested for error scrubbing is loaded once per cwd per process, not re-read on every error line. */
+const configCredCache = new Map<string, ReturnType<typeof loadConfig>>();
+
 /** One error line: whitespace collapsed, bearer token (if configured) scrubbed. */
 function errorLine(deps: KbCliDeps, error: unknown): string {
 	let text = error instanceof Error ? error.message : String(error);
@@ -691,6 +694,14 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	const walkCred = (root: unknown): void => {
 		const walk = (o: unknown, depth: number, cred: boolean): void => {
 			if (depth > 4 || typeof o !== "object" || o === null) return;
+			// F-19: arrays are not keyed objects: harvest only string
+			// elements under an already-credential context, never recurse
+			// into indices/prototype structures of array values.
+			if (Array.isArray(o)) {
+				if (cred)
+					for (const el of o) if (typeof el === "string" && harvestable(el)) pushHarvested(el);
+				return;
+			}
 			for (const k of Object.getOwnPropertyNames(o as Record<string, unknown>)) {
 				const desc = Object.getOwnPropertyDescriptor(o, k);
 				if (desc === undefined || !("value" in desc)) continue;
@@ -795,7 +806,15 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// them in later error lines.
 		const cwdKey = deps.cwd ?? process.cwd();
 		try {
-			walkCred(loadConfig(claudeConfigPaths(cwdKey)));
+			// F-19: load the config once per cwd per process and reuse it;
+			// reloading (with getter/file side-effects) on every error
+			// formatting is a perf/DoS regression on the error path.
+			let cfg = configCredCache.get(cwdKey);
+			if (cfg === undefined) {
+				cfg = loadConfig(claudeConfigPaths(cwdKey));
+				configCredCache.set(cwdKey, cfg);
+			}
+			walkCred(cfg);
 		} catch {
 			// Unreadable config: nothing to harvest.
 		}
