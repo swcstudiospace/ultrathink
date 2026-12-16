@@ -50,13 +50,22 @@ all, or by an explicit human
 waived/false-positive disposition. Minor and nit non-security
 findings likewise require a later round: a same-round fold never
 clears any located finding on touched-file evidence alone (the
-SPE-47514 latch fix is the later-round moved-head fold). A later
-round with no touched-file evidence clears a located finding nothing
-(the no-evidence legacy rule exists only behind an explicit opt-in
-no shipped caller sets)
-- a cosmetic commit that leaves the finding's file untouched,
-followed by a reviewer miss, never addresses it. Any fold over the
-same head clears nothing. Unlocated findings have no file to touch:
+SPE-47514 latch fix is the later-round moved-head fold). A caller
+that supplies ANY evidence channel gets fail-closed behaviour: a
+later round with no touched-file evidence for the finding's own
+head clears nothing - a cosmetic commit that leaves the finding's
+file untouched, followed by a reviewer miss, never addresses it,
+and any fold over the same head clears nothing. Ranges evidence is
+per-head: a missing per-head ranges entry (patch fetch unavailable
+for that head) falls back to touched-path evidence, while a supplied
+entry with no overlapping hunk fails closed; ranges evidence never
+substitutes for a missing per-head touched-path entry. A caller
+that supplies NO evidence channel at all retains the pre-gate legacy
+rule - a later round at any head (same head included, e.g. a local
+fixer reviewing its own not-yet-pushed fix) addresses on
+non-reproduction - unless it explicitly opts out; the shipped driver
+always supplies evidence, so it is always fail-closed. Unlocated
+findings have no file to touch:
 blocker/major/security unlocated findings never auto-address by
 disappearance, and unlocated minor/nit findings require a later
 round on a moved head.

@@ -276,25 +276,76 @@ describe("reconcileRound", () => {
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});
 
-	test("a later-round fold with no touched-path evidence fails closed unless legacy is opted in (F-12)", () => {
-		const ledger = createLedger("acme/app", 7);
-		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
+	test("a later-round fold with no evidence channel clears under the legacy rule; supplied-empty evidence fails closed (F-17)", () => {
+		const mk = () => {
+			const l = createLedger("acme/app", 7);
+			reconcileRound(l, [raw({})], { round: 1, headSha: "a".repeat(40) });
+			return l;
+		};
 		// Same round, moved head, no evidence supplied: not addressed.
-		expect(reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40) }).addressed).toEqual(
-			[],
-		);
-		// Later round, moved head, no evidence fields, no opt-in: fail-closed
-		// by default (the shipped driver never sets the legacy opt-in).
-		expect(reconcileRound(ledger, [], { round: 2, headSha: "b".repeat(40) }).addressed).toEqual(
-			[],
-		);
-		// The legacy rule applies only behind the explicit opt-in.
-		const later = reconcileRound(ledger, [], {
-			round: 2,
-			headSha: "b".repeat(40),
-			allowLegacyLaterRoundWithoutEvidence: true,
-		});
-		expect(later.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(reconcileRound(mk(), [], { round: 1, headSha: "b".repeat(40) }).addressed).toEqual([]);
+		// Later round, no evidence channel at all: pre-gate legacy rule
+		// (moved head, and same head for a local fixer flow) addresses.
+		expect(
+			reconcileRound(mk(), [], { round: 2, headSha: "b".repeat(40) }).addressed.map((f) => f.id),
+		).toEqual(["F-1"]);
+		expect(
+			reconcileRound(mk(), [], { round: 2, headSha: "a".repeat(40) }).addressed.map((f) => f.id),
+		).toEqual(["F-1"]);
+		// Explicit opt-out restores fail-closed for no-evidence callers.
+		expect(
+			reconcileRound(mk(), [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				allowLegacyLaterRoundWithoutEvidence: false,
+			}).addressed,
+		).toEqual([]);
+		// Evidence supplied but empty (the shipped driver): fail closed.
+		expect(
+			reconcileRound(mk(), [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: {},
+				touchedRangesByHead: {},
+			}).addressed,
+		).toEqual([]);
+	});
+
+	test("ranges cannot substitute for a missing per-head path entry; a missing per-head ranges entry falls back to path evidence (F-8/F-9/F-10)", () => {
+		const mk = () => {
+			const l = createLedger("acme/app", 7);
+			reconcileRound(l, [raw({ severity: "major" })], { round: 1, headSha: "a".repeat(40) });
+			return l;
+		};
+		// Union ranges overlap the flagged line, but per-head paths carry only
+		// ANOTHER head: no cross-head leak, nothing clears.
+		expect(
+			reconcileRound(mk(), [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["b".repeat(40)]: ["src/a.ts"] },
+				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
+			}).addressed,
+		).toEqual([]);
+		// Own-head touched path + supplied-but-empty ranges entry: fail closed.
+		expect(
+			reconcileRound(mk(), [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+				touchedRangesByHead: { ["a".repeat(40)]: {} },
+			}).addressed,
+		).toEqual([]);
+		// Own-head touched path + NO ranges entry for that head (patch fetch
+		// unavailable): falls back to touched-path evidence, clears.
+		expect(
+			reconcileRound(mk(), [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+				touchedRangesByHead: {},
+			}).addressed.map((f) => f.id),
+		).toEqual(["F-1"]);
 	});
 
 	test("per-head touched evidence cannot clear a finding raised on another head (F-2)", () => {
@@ -411,14 +462,17 @@ describe("reconcileRound", () => {
 		expect(open.map((f) => f.id)).toEqual(["F-1", "F-2"]);
 	});
 
-	// F-8: a fixer commit reviewed locally before the push moves the PR
-	// head folds round 2 at the SAME headSha; the legacy later-round rule
-	// must address on non-reproduction there (moved-head folds above still
-	// require touched evidence).
-	test("a later round at the same head clears nothing (F-8/F-15)", () => {
+	// F-8: with evidence supplied (the shipped driver), a fold at the SAME
+	// head clears nothing at any round; the no-evidence legacy rule for a
+	// local fixer flow is covered by the F-17 test above.
+	test("a later round at the same head clears nothing when evidence is supplied (F-8/F-15)", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
-		const fold = reconcileRound(ledger, [], { round: 2, headSha: "a".repeat(40) });
+		const fold = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "a".repeat(40),
+			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+		});
 		expect(fold.addressed).toEqual([]);
 		const moved = reconcileRound(ledger, [], {
 			round: 2,
@@ -432,12 +486,18 @@ describe("reconcileRound", () => {
 			headSha: "a".repeat(40),
 		});
 		expect(
-			reconcileRound(unlocated, [], { round: 2, headSha: "a".repeat(40) }).addressed,
+			reconcileRound(unlocated, [], {
+				round: 2,
+				headSha: "a".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+			}).addressed,
 		).toEqual([]);
 		expect(
-			reconcileRound(unlocated, [], { round: 2, headSha: "b".repeat(40) }).addressed.map(
-				(f) => f.id,
-			),
+			reconcileRound(unlocated, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+			}).addressed.map((f) => f.id),
 		).toEqual(["F-1"]);
 	});
 

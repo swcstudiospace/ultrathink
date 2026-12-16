@@ -227,6 +227,53 @@ export function parseGhFilenameListing(stdout: string): string[] {
 }
 
 /**
+ * Parses a `gh api --jq '.files[] | @json'` listing robustly (F-14):
+ * accepts a whole JSON array, a single object, one compact object per
+ * line, or pretty-printed multi-line objects, by scanning for balanced
+ * top-level `{...}` spans (string/escape aware) outside a whole parse.
+ */
+export function parseGhJsonObjects(stdout: string): unknown[] {
+	try {
+		const whole: unknown = JSON.parse(stdout);
+		if (Array.isArray(whole)) return whole;
+		if (typeof whole === "object" && whole !== null) return [whole];
+		return [];
+	} catch {
+		// Not one JSON value: fall through to balanced-object scanning.
+	}
+	const out: unknown[] = [];
+	let depth = 0;
+	let start = -1;
+	let inString = false;
+	let escaped = false;
+	for (let i = 0; i < stdout.length; i++) {
+		const ch = stdout[i] as string;
+		if (inString) {
+			if (escaped) escaped = false;
+			else if (ch === "\\") escaped = true;
+			else if (ch === '"') inString = false;
+			continue;
+		}
+		if (ch === '"') inString = true;
+		else if (ch === "{") {
+			if (depth === 0) start = i;
+			depth++;
+		} else if (ch === "}" && depth > 0) {
+			depth--;
+			if (depth === 0 && start >= 0) {
+				try {
+					out.push(JSON.parse(stdout.slice(start, i + 1)));
+				} catch {
+					// Unbalanced/garbled span: contributes no evidence.
+				}
+				start = -1;
+			}
+		}
+	}
+	return out;
+}
+
+/**
  * Parses `git diff --name-only -z` output: NUL-separated names, no
  * quoting and no trimming, so spaces/newlines in names stay exact.
  * Falls back to untrimmed newline lines only when no NUL is present.
@@ -347,17 +394,39 @@ function armAutoMergeWithGh(input: {
 		};
 	}
 	const view = input.run(
-		["gh", "pr", "view", String(input.prNumber), "--json", "state,autoMergeRequest"],
+		["gh", "pr", "view", String(input.prNumber), "--json", "state,autoMergeRequest,headRefOid"],
 		{ cwd: input.cwd, timeoutMs: input.timeoutMs },
 	);
 	if (view.exitCode !== 0) {
 		return { ok: false, error: short(`gh pr view failed: ${view.stderr || view.stdout}`) };
 	}
 	try {
-		const parsed = JSON.parse(view.stdout) as { state?: string; autoMergeRequest?: unknown };
+		const parsed = JSON.parse(view.stdout) as {
+			state?: string;
+			autoMergeRequest?: { commitOid?: unknown; commit?: { oid?: unknown } } | null;
+			headRefOid?: unknown;
+		};
 		if (parsed.state === "MERGED") return { ok: true, merged: true };
-		if (parsed.autoMergeRequest) return { ok: true, merged: false };
-		return { ok: false, error: "auto-merge was not armed on the PR" };
+		const req = parsed.autoMergeRequest;
+		if (!req) return { ok: false, error: "auto-merge was not armed on the PR" };
+		// F-11 (round 2): verify the ARMED commit itself. Older gh may omit
+		// commitOid/commit.oid from autoMergeRequest; then fall back to the
+		// PR headRefOid (the --match-head-commit pin is server-side, so an
+		// unchanged head at view time proves the pin held). If NEITHER is
+		// reported the arm is unverifiable: fail closed, never claim success.
+		const armedOid =
+			(typeof req.commitOid === "string" ? req.commitOid : undefined) ??
+			(typeof req.commit?.oid === "string" ? req.commit.oid : undefined);
+		const headOid = typeof parsed.headRefOid === "string" ? parsed.headRefOid : undefined;
+		if (armedOid)
+			return armedOid.toLowerCase() === input.headSha.toLowerCase()
+				? { ok: true, merged: false }
+				: { ok: false, error: "auto-merge armed on a different commit than reviewed" };
+		if (headOid)
+			return headOid.toLowerCase() === input.headSha.toLowerCase()
+				? { ok: true, merged: false }
+				: { ok: false, error: "auto-merge armed on a different commit than reviewed" };
+		return { ok: false, error: "auto-merge arm could not be verified against the reviewed head" };
 	} catch {
 		return { ok: false, error: "gh pr view returned unparseable output" };
 	}
@@ -872,13 +941,25 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						// Local objects unavailable: the per-commit sweep below remains.
 					}
 				}
-				// F-10: NO per-commit sweep. Unioning files touched by any
-				// intermediate commit would count touches later reverted; the
-				// net two-dot diff above (plus the local supplement when the
-				// listing saturates) is the only path evidence. When it still
-				// saturates and the local diff failed, evidence simply fails
-				// closed for files beyond the truncation.
-				void localDiffSucceeded;
+				// F-15 (round 2): the promised saturation fallback. Only when
+				// the listing saturated AND the net local diff failed, sweep
+				// per-commit names so files beyond the 300 truncation are not
+				// silently missed; a successful net diff already determines
+				// the evidence and the sweep (which would re-include
+				// later-reverted touches) never runs.
+				if (touched.size >= 300 && !localDiffSucceeded) {
+					try {
+						const sweep = run(
+							["git", "log", "--name-only", "--pretty=format:", `${oldHead}..${currentHead}`],
+							{ cwd: input.cwd, timeoutMs },
+						);
+						if (sweep.exitCode === 0) {
+							for (const p of sweep.stdout.split("\n")) if (p.length > 0) touched.add(p);
+						}
+					} catch {
+						// Sweep unavailable: evidence fails closed beyond truncation.
+					}
+				}
 				// F-10: high-stakes findings need net-diff hunk ranges. Fetch the
 				// compare's per-file patches (same two-dot net diff) only when a
 				// stale high-stakes located finding exists for this head.
@@ -904,24 +985,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						);
 						if (patches.exitCode === 0) {
 							const ranges: Record<string, { lineStart: number; lineEnd: number }[]> = {};
-							const objs: unknown[] = [];
-							try {
-								const whole: unknown = JSON.parse(patches.stdout);
-								if (Array.isArray(whole)) objs.push(...whole);
-								// F-10: one-file case - `--jq '.files[] | @json'`
-								// emits a single JSON object, not an array.
-								else if (typeof whole === "object" && whole !== null) objs.push(whole);
-								else throw new Error("non-object patch listing");
-							} catch {
-								for (const line of patches.stdout.split("\n")) {
-									if (line.trim().length === 0) continue;
-									try {
-										objs.push(JSON.parse(line));
-									} catch {
-										// Filename-only listing: no patch evidence.
-									}
-								}
-							}
+							// F-14 (round 2): balanced-object parsing survives
+							// pretty-printed multi-line `--jq @json` output that
+							// per-line parsing would silently drop.
+							const objs = parseGhJsonObjects(patches.stdout);
 							for (const o of objs) {
 								if (typeof o !== "object" || o === null) continue;
 								const rec = o as { filename?: unknown; patch?: unknown };
@@ -1098,14 +1165,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		let sawAuthFailure = !posted.ok && posted.authFailure === true;
 		if (!posted.ok) {
 			let retries = 0;
+			// F-13 (round 2): one credential refresh is reserved for an auth
+			// loss whenever it arrives - even after non-auth retries have
+			// consumed the schedule - so a healable late auth failure is not
+			// abandoned without a refresh-and-repost.
+			let authRefreshAttempted = false;
 			while (!posted.ok) {
 				const isAuth = posted.authFailure === true;
 				if (isAuth) sawAuthFailure = true;
 				const delayMs = postRetryDelaysMs[retries];
 				// An empty schedule still gets ONE refresh-and-repost for an
 				// auth loss; non-auth failures respect the caller's schedule.
-				if (delayMs === undefined && !(isAuth && retries === 0)) break;
+				if (delayMs === undefined && !(isAuth && !authRefreshAttempted)) break;
 				if (isAuth) {
+					authRefreshAttempted = true;
 					// No mint seam, or a failed remint: re-posting with the same
 					// rejected credential cannot succeed - stop and let the
 					// auth-lost label below (not retry exhaustion) name it.
@@ -1214,18 +1287,31 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// unparseable/absent report falls through to the re-read below.
 			try {
 				const view = run(
-					["gh", "pr", "view", String(input.prNumber), "--json", "state,autoMergeRequest"],
+					["gh", "pr", "view", String(input.prNumber), "--json", "state,autoMergeRequest,headRefOid"],
 					{ cwd: input.cwd, timeoutMs },
 				);
 				if (view.exitCode === 0) {
 					const parsed = JSON.parse(view.stdout) as {
 						autoMergeRequest?: { commitOid?: unknown; commit?: { oid?: unknown } } | null;
+						headRefOid?: unknown;
 					};
 					const req = parsed.autoMergeRequest;
 					const armedOid =
 						(typeof req?.commitOid === "string" ? req.commitOid : undefined) ??
 						(typeof req?.commit?.oid === "string" ? req.commit.oid : undefined);
-					if (armedOid && armedOid.toLowerCase() !== finalHead.toLowerCase()) {
+					// F-11 (round 2): when a request is armed but reports no
+					// commitOid/commit.oid (older gh), verify via headRefOid;
+					// if neither proves the reviewed head, fail closed
+					// (disable + hold) instead of falling through to the racy
+					// head re-read alone.
+					const headProven =
+						typeof parsed.headRefOid === "string" &&
+						parsed.headRefOid.toLowerCase() === finalHead.toLowerCase();
+					const unverifiable = Boolean(req) && !armedOid && !headProven;
+					if (
+						unverifiable ||
+						(armedOid && armedOid.toLowerCase() !== finalHead.toLowerCase())
+					) {
 						const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 						return {
 							// F-11: a failed disable is NOT a safe hold - report

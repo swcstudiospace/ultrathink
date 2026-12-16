@@ -1265,6 +1265,26 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 		if (out.status === "blocked") expect(out.reason).toContain("head moved after auto-merge arm");
 		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
 	});
+
+	test("F-11: an arm whose autoMergeRequest reports no commit and no matching headRefOid fails closed", async () => {
+		const h = harness({ reviews: [pass] });
+		const fr = fixRun();
+		const run: Run = (argv) => {
+			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
+				return {
+					exitCode: 0,
+					// Older gh: request present, commitOid/commit.oid absent,
+					// and headRefOid does not prove the reviewed head.
+					stdout: JSON.stringify({ state: "OPEN", autoMergeRequest: {}, headRefOid: SHA_B }),
+					stderr: "",
+				};
+			return fr.run(argv);
+		};
+		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
+		expect(out.status === "blocked" || out.status === "failed").toBe(true);
+		if (out.status === "blocked") expect(out.reason).toContain("head moved after auto-merge arm");
+		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
+	});
 });
 
 describe("KB context interop (Greptile-Parity Phase 3)", () => {

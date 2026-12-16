@@ -514,22 +514,42 @@ export function reconcileRound(
 		// hunk overlapping the flagged lines, not just the same path; with
 		// no ranges channel at all, touched-path evidence suffices.
 		// F-9: no evidence supplied fails closed unless legacy opted in.
-		const touchedPathOk = touchedForFinding || (located && rangesOverlapFinding(finding, locatedPath));
-		// F-9: ranges are mandatory only when a ranges channel was supplied;
-		// path-only callers (no ranges fields at all) clear on touched-path
-		// evidence in a later round. A supplied-but-empty/no-overlap ranges
-		// channel still fails closed (the shipped driver always supplies it).
-		const rangesChannelSupplied =
-			input.touchedRanges !== undefined || input.touchedRangesByHead !== undefined;
+		// F-8/F-9 (round 2): ranges evidence NEVER substitutes for a missing
+		// per-head touched-path entry. It may satisfy the path part only when
+		// NO path channel was supplied at all (ranges-only caller; overlap is
+		// then already per-head-keyed). High-stakes with both channels therefore
+		// require BOTH the finding's own head's touched path AND an overlapping
+		// hunk from that same head's ranges; union ranges cannot clear via a
+		// per-head path channel that lacks the finding's head.
+		const pathChannelSupplied =
+			input.touchedPaths !== undefined || input.touchedPathsByHead !== undefined;
+		const rangesOverlap = located && rangesOverlapFinding(finding, locatedPath);
+		const touchedPathOk =
+			touchedForFinding || (located && !pathChannelSupplied && rangesOverlap);
+		// F-10 (round 2): ranges are mandatory only when supplied FOR THIS
+		// FINDING'S HEAD. With a per-head map, a missing entry means the patch
+		// fetch was unavailable for that head (driver sets no key on failure)
+		// and falls back to touched-path evidence instead of latching; a
+		// present entry (even empty) with no overlap still fails closed.
+		const rangesSuppliedForFinding =
+			input.touchedRangesByHead !== undefined
+				? input.touchedRangesByHead[finding.headSha] !== undefined
+				: input.touchedRanges !== undefined;
 		const eligible = located
 			? evidenceSupplied
 				? highStakes
 					? headMoved &&
 						touchedPathOk &&
 						laterRound &&
-						(!rangesChannelSupplied || rangesOverlapFinding(finding, locatedPath))
+						(!rangesSuppliedForFinding || rangesOverlap)
 					: headMoved && touchedPathOk && laterRound
-				: input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
+				: // F-17 (round 2): a caller supplying NO evidence channel retains
+					// the pre-gate legacy rule - later round, any head (same head
+					// included, e.g. a local fixer reviewing its own unpushed fix)
+					// addresses on non-reproduction. Explicit `false` opts out.
+					// Evidence-supplying callers (the shipped driver) stay
+					// fail-closed above.
+					input.allowLegacyLaterRoundWithoutEvidence !== false && laterRound
 			: !highStakes && laterRound && headMoved;
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {
 			finding.disposition = { status: "addressed", round: input.round };

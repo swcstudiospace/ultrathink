@@ -30,4 +30,6 @@ kb/**/node_modules/
 kb/**/TestResults/
 kb/**/.vs/
 .ultrathink/kb/
+# Generated review artifacts: ignored for new files. The tracked
+# shadow-1.json keeps its full verdict evidence - never commit it empty.
 .muse-review-artifacts/

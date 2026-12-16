@@ -82,17 +82,22 @@ function firstLine(text: string): string {
  * credential remint/retry.
  */
 export function isCheckAuthFailure(text: string): boolean {
-	return text.split("\n").some((line) => {
-		const trimmed = line.trim();
-		// F-12: exact shapes only - the phrase anywhere later in a
-		// gh:/GraphQL: line, or inside a longer JSON message value, is
-		// echoed/PR-controlled content and must not force a remint/replay.
-		if (/^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i.test(trimmed))
-			return true;
-		if (/^"message"\s*:\s*"Bad credentials"\s*,?$/.test(trimmed)) return true;
-		if (trimmed.startsWith("{")) {
+	// F-12 (round 2): only gh's FIRST output unit counts. A structured
+	// shape on line 2+ may be an echoed/PR-controlled body (e.g. a file
+	// listing or validation error quoting `{"message":"Bad credentials"}`)
+	// and must never force a token remint/replay. The first unit is the
+	// first non-empty line, or the whole text when it is one JSON object
+	// (pretty-printed multi-line body starting on that line).
+	const lines = text.split("\n");
+	const firstIdx = lines.findIndex((l) => l.trim().length > 0);
+	if (firstIdx < 0) return false;
+	const first = (lines[firstIdx] as string).trim();
+	if (/^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i.test(first)) return true;
+	if (/^"message"\s*:\s*"Bad credentials"\s*,?$/.test(first)) return true;
+	if (first.startsWith("{")) {
+		for (const candidate of [text.trim(), first]) {
 			try {
-				const parsed: unknown = JSON.parse(trimmed);
+				const parsed: unknown = JSON.parse(candidate);
 				if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
 					const msg = (parsed as { message?: unknown }).message;
 					if (
@@ -102,11 +107,11 @@ export function isCheckAuthFailure(text: string): boolean {
 						return true;
 				}
 			} catch {
-				// Not a JSON object line: no auth evidence.
+				// Not a JSON object: try the single-line form, else no evidence.
 			}
 		}
-		return false;
-	});
+	}
+	return false;
 }
 
 /**

@@ -1,1 +1,318 @@
-{}
+{
+  "briefHash": "af791f98035247d1759988fcf756d82f3d3fed4fa30bcc1a92524e64b3037b8a",
+  "verdict": {
+    "briefHash": "af791f98035247d1759988fcf756d82f3d3fed4fa30bcc1a92524e64b3037b8a",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 521,
+    "headSha": "82e27c5d992c29f3b1b4db1559831b9c9427ab5e",
+    "round": 1,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "82e27c5d992c29f3b1b4db1559831b9c9427ab5e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts"
+        },
+        "title": "High-stakes addressed-clearing mixes old-side and new-side patch ranges against the finding's stale line numbers from its raised head, so a cosmetic edit made numerically coincident with the flagged l",
+        "body": "High-stakes addressed-clearing mixes old-side and new-side patch ranges against the finding's stale line numbers from its raised head, so a cosmetic edit made numerically coincident with the flagged line after shifting code can falsely satisfy the hunk-overlap gate while the flagged flaw remains untouched.\n\nChain: 1) Round 1: a blocker/major/security finding is recorded at line L in file F on head A. 2) Round 2 (later round, moved head): the PR author inserts padding lines above the flaw, shifting it to a different new-side line, and makes a benign edit to an unrelated line whose new-side (or old-side) number is now L. 3) touchedRangesFromPatch emits untagged single-line ranges in each line's own coordinate system into one list, and rangesOverlapFinding accepts either system's range overlapping the stale line L. 4) The benign range overlaps L, so the high-stakes hunk-overlap requirement passes even though no changed hunk touches the flagged code at its new location. 5) If the round-2 reviewer misses the shifted flaw, reconcileRound marks it addressed, the driver score can reach 5/5, and auto-merge is armed on a head still containing the flagged vulnerability.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: touchedRangesFromPatch in src/ship/muse-ci.ts emits old-side '-' and new-side '+' ranges into a single untagged list, and rangesOverlapFinding in src/ship/findings.ts compares both against finding.location line numbers recorded on the raised head without a coordinate-side tag.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "82e27c5d992c29f3b1b4db1559831b9c9427ab5e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts"
+        },
+        "title": "Non-high-stakes located findings clear in a later round on any same-file touch with no hunk-overlap requirement, and unlocated minor/nit findings clear on any moved head, so a security flaw misclassif",
+        "body": "Non-high-stakes located findings clear in a later round on any same-file touch with no hunk-overlap requirement, and unlocated minor/nit findings clear on any moved head, so a security flaw misclassified as minor correctness or raised without a location can be laundered by a cosmetic commit plus a reviewer miss.\n\nChain: 1) The PR author frames a security flaw in the PR narrative/code so a reviewer raises it as minor correctness (kind != security) located in file F, or as an unlocated minor. 2) In a later round the author pushes any commit: for the located case a cosmetic comment edit anywhere in F far from the flaw; for the unlocated case an unrelated commit elsewhere. 3) laterRound and headMoved are true and, for located findings, touchedForFinding is true from the same-file touch; rangesOverlapFinding is not required for non-high-stakes findings. 4) If the later-round reviewer misses the unchanged flaw, eligible is true and the finding is marked addressed. 5) The driver score reaches 5/5 and auto-merge is armed despite the security flaw never being fixed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: the eligible expression in src/ship/findings.ts requires rangesOverlapFinding only for highStakes (blocker/major/security kind); the non-high-stakes located branch requires only headMoved && touchedPathOk && laterRound, and the unlocated branch requires only !highStakes && laterRound && headMoved.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "4 parts across 10 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797381290766,
+    "signature": "fad71ffeb965a6142ab8319654517d486c7fee8963f030c646e430696b2a94d4"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 9,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "2 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/ship/findings.ts|security|High-stakes addressed-clearing mixes old-side and new-side patch ranges against the finding's stale line numbers from it",
+      "src/ship/findings.ts|security|Non-high-stakes located findings clear in a later round on any same-file touch with no hunk-overlap requirement, and unl"
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-1.json|simplification|Empty commit of an otherwise-valid verdict artifact: `.muse-review-artifacts/shadow-1.json` is replaced with `{}` while ",
+      "src/ship/findings.ts|correctness|Ranges-only evidence leaks across heads when the per-head map is supplied but lacks an entry for the finding's head: `in",
+      "src/ship/findings.ts|correctness|Regression vs prior contract: previously `reconcileRound` addressed any open finding with `roundRaised < round` on non-r",
+      "src/ship/findings.ts|correctness|`touchedPathOk = touchedForFinding || (located && rangesOverlapFinding(finding, locatedPath))` makes the ranges channel ",
+      "src/ship/findings.ts|security|Touched-range overlap conflates old-side and new-side line coordinates into one numeric space, so a high-stakes finding ",
+      "src/ship/muse-check.ts|security|`isCheckAuthFailure` treats any line starting with `{` that JSON-parses to an object with message exactly 'Bad credentia",
+      "src/ship/muse-ci.ts|correctness|F-8 saturation supplement: when `touched.size >= 300`, local `git diff --name-only -z old..current` UNIONs into `touched",
+      "src/ship/muse-ci.ts|correctness|In the verdict-post retry loop, `sawAuthFailure` is set from the initial `posted.authFailure` and from `isAuth` inside t",
+      "src/ship/muse-ci.ts|correctness|The compare patch fetch uses `--jq '.files[] | @json'` and then JSON-parses each line, but a single-file compare emits o",
+      "src/ship/muse-ci.ts|correctness|When `touchedRangesByHead` is supplied as an empty object `{}` (as the driver always does via `touchedRangesByHead[oldHe",
+      "src/ship/muse-ci.ts|security|A PR author who can influence the filenames in the compared diff may be able to forge touched-path evidence for a victim",
+      "src/ship/muse-ci.ts|security|armAndReport re-reads `gh pr view --json state,autoMergeRequest` and checks `commitOid`/`commit.oid`, but GitHub's autoM"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-521-82e27c5d992c",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

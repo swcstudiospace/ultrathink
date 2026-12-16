@@ -229,13 +229,14 @@ describe("isCheckAuthFailure", () => {
 		["gh: token expired", false],
 		["unauthorized", false],
 		["status 401", false],
-		// F-11/F-10: later BARE echoed lines never count, but gh's own
-		// structured lines do (gh: prefix, JSON message body on line 2+).
+		// F-12 (round 2): ONLY gh's first output unit counts. Structured
+		// shapes on line 2+ are echoed/PR-controlled bodies, never auth
+		// evidence; a whole-text pretty JSON object starting on line 1 does.
 		["gh: Validation Failed\nBad credentials (HTTP 401)", false],
 		["a\nb\nc\nd\ne\nBad credentials (HTTP 401)", false],
-		['gh: Validation Failed\n{"message":"Bad credentials","status":"401"}', true],
+		['gh: Validation Failed\n{"message":"Bad credentials","status":"401"}', false],
 		['{\n  "message": "Bad credentials",\n  "status": "401"\n}', true],
-		["generic prefix\ngh: Bad credentials (HTTP 401)", true],
+		["generic prefix\ngh: Bad credentials (HTTP 401)", false],
 		[`${"x".repeat(250)} Bad credentials (HTTP 401)`, false],
 		["Bad credentials (HTTP 401)", false],
 		["gh: Validation Failed", false],
