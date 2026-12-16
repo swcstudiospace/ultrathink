@@ -24,7 +24,9 @@ interface BalanceInfo {
 	text: string;
 	/** Length of the retained prefix of `out` (copied input code units only; stray PDIs are dropped from `out`). */
 	retainedOut: string;
-	/** True when the `maxLen` trim dropped a suffix of `out`. */
+	/** Input code units covered by the retained prefix, including stray PDIs dropped from `out` (F-3): stray-PDI drops are balance, not a cut, so headTail's omitted count must not count them. */
+	retainedInput: number;
+	/** True when the `maxLen` trim dropped a copied suffix of `out` (stray-PDI boundaries past the retained prefix do not count, F-3). */
 	trimmed: boolean;
 }
 
@@ -36,11 +38,12 @@ interface BalanceInfo {
  * returned only when no non-empty prefix fits (e.g. `maxLen < 2` starting with an opener).
  */
 function balanceInfo(text: string, maxLen?: number): BalanceInfo {
-	if (typeof text !== "string") return { text: "", retainedOut: "", trimmed: false };
+	if (typeof text !== "string") return { text: "", retainedOut: "", trimmed: false, retainedInput: 0 };
 	let out = "";
 	const stack: number[] = [];
 	const boundPos: number[] = [0];
 	const boundDepth: number[] = [0];
+	const boundInput: number[] = [0];
 	for (let i = 0; i < text.length;) {
 		const cp = text.codePointAt(i) ?? 0;
 		const len = cp > 0xffff ? 2 : 1;
@@ -50,6 +53,7 @@ function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 			out += s;
 			boundPos.push(out.length);
 			boundDepth.push(stack.length);
+			boundInput.push(i + len);
 		} else if (cp === 0x2069) {
 			if (stack.length > 0) {
 				stack.pop();
@@ -57,16 +61,18 @@ function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 				boundPos.push(out.length);
 				boundDepth.push(stack.length);
 			} else {
-				// Stray PDI dropped, but record the boundary anyway (F-5): the trim search and
-				// `trimmed` must see input coverage past this point, not only copied prefixes,
-				// or headTail's omitted count / retained length misstates what was dropped.
+				// Stray PDI dropped, but record the boundary anyway (F-5): the trim search must
+				// see input coverage past this point, not only copied prefixes. Its input coverage
+				// counts as retained (boundInput), not as omitted, in headTail (F-3).
 				boundPos.push(out.length);
 				boundDepth.push(stack.length);
 			}
+			boundInput.push(i + len);
 		} else {
 			out += s;
 			boundPos.push(out.length);
 			boundDepth.push(stack.length);
+			boundInput.push(i + len);
 		}
 		i += len;
 	}
@@ -79,11 +85,21 @@ function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 		const pos = boundPos[best] ?? 0;
 		const depth = boundDepth[best] ?? 0;
 		const retained = out.slice(0, pos);
-		// Trimmed is bound-based (F-5), not `pos < out.length`: a retained prefix ending at the
-		// last copied code point can still precede dropped stray-PDI boundaries.
-		return { text: retained + "\u2069".repeat(depth), retainedOut: retained, trimmed: best < boundPos.length - 1 };
+		// Trimmed iff a copied suffix was cut (F-3): `pos < out.length`. Stray-PDI boundaries
+		// past `best` (same pos, larger input coverage) are balance drops, not a trim.
+		return {
+			text: retained + "\u2069".repeat(depth),
+			retainedOut: retained,
+			retainedInput: boundInput[best] ?? 0,
+			trimmed: pos < out.length,
+		};
 	}
-	return { text: out + "\u2069".repeat(stack.length), retainedOut: out, trimmed: false };
+	return {
+		text: out + "\u2069".repeat(stack.length),
+		retainedOut: out,
+		retainedInput: text.length,
+		trimmed: false,
+	};
 }
 
 export function balanceDirectionalIsolates(text: string, maxLen?: number): string {
@@ -276,10 +292,11 @@ function headTail(text: string, cap: number): string {
 		}
 		if (retained !== tailInfo.retainedOut) tailInfo = balanceInfo(retained, tailLen);
 	}
-	// Omitted counts original chars neither retained side copied (F-3): balance may have
-	// trimmed retained slices further (or dropped stray PDIs), which the cut indices alone miss.
-	const tailRetained = Math.max(0, tailInfo.retainedOut.length - tailOpeners.length);
-	const omitted = Math.max(0, text.length - headInfo.retainedOut.length - tailRetained);
+	// Omitted counts original chars between the cuts and any copied suffix balance trimmed
+	// (F-3): retainedInput includes stray PDIs balance dropped from the output, so they are
+	// not counted as omitted; only chars neither retained side covered are.
+	const tailRetained = Math.max(0, tailInfo.retainedInput - tailOpeners.length);
+	const omitted = Math.max(0, text.length - headInfo.retainedInput - tailRetained);
 	return `${headInfo.text}\n… omitted ${omitted} chars …\n${tailInfo.text}`;
 }
 

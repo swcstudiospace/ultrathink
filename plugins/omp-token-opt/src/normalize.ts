@@ -468,11 +468,12 @@ function charWidth(
 	prevCp: number,
 	prevSignificantCp: number,
 	afterZwj: boolean,
+	afterVirama: boolean,
 	nextCp: number | null,
 	nextNextCp: number | null,
 	unpairedRegionalIndicator: boolean,
 ): number {
-	if (afterZwj || isVirama(prevCp)) return 0;
+	if (afterZwj || afterVirama || isVirama(prevCp)) return 0;
 	// A skin-tone modifier extends the preceding emoji's single grapheme instead of adding a cell.
 	if (cp >= 0x1f3fb && cp <= 0x1f3ff && isEmojiCodePoint(prevSignificantCp)) return 0;
 	if (hasProperty(SPACE_MARK_RE, cp)) {
@@ -529,11 +530,14 @@ export function escapeSequenceEndAt(text: string, start: number): number {
 /**
  * Next code point the scanner will actually emit at or after `start`, skipping code points it
  * drops unconditionally (escape/C1 sequences, format points, supplementary selectors, FE00-FE0E,
- * bidi/C1/C0 controls, lone surrogates) and U+200D (a zero-width mark the significant-predecessor
- * logic likewise ignores). FE0F is returned as a candidate, never skipped: its preservation is
- * decided against the significant predecessor, so width lookahead must use this same notion of
- * adjacency — raw neighbours made e.g. U+00A9+U+200B+U+FE0F count the base as one cell while the
- * FE0F was preserved, expanding a following TAB by one extra space (F-3).
+ * bidi/C1/C0 controls, lone surrogates), U+200D (a zero-width mark the significant-predecessor
+ * logic likewise ignores), and emitted combining/spacing marks other than U+20E3 (F-4: a mark
+ * between an emoji/keycap base and its FE0F/U+20E3 does not break the sequence, exactly as the
+ * mark-stripped significant predecessor preserves that FE0F). FE0F is returned as a candidate,
+ * never skipped: its preservation is decided against the significant predecessor, so width
+ * lookahead must use this same notion of adjacency — raw neighbours made e.g.
+ * U+00A9+U+200B+U+FE0F count the base as one cell while the FE0F was preserved, expanding a
+ * following TAB by one extra space (F-3).
  */
 function nextSignificantCp(text: string, start: number): { cp: number; end: number } | null {
 	let idx = start;
@@ -569,6 +573,7 @@ function nextSignificantCp(text: string, start: number): { cp: number; end: numb
 			return { cp, end: idx + d.len };
 		if (
 			cp === 0x200d ||
+			(cp !== 0x20e3 && (hasProperty(MARK_RE, cp) || hasProperty(SPACE_MARK_RE, cp))) ||
 			(cp >= 0xfe00 && cp <= 0xfe0e) ||
 			isFormatCodePoint(cp) ||
 			isSupplementaryVariationSelector(cp) ||
@@ -620,6 +625,9 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 	let prevCp = 0;
 	let prevSignificantCp = 0;
 	let afterZwj = false;
+	// True while the last base ended in a virama, across dropped points and emitted marks (F-4):
+	// the following consonant joins that base regardless of intervening zero-width/dropped points.
+	let afterVirama = false;
 	let unpairedRegionalIndicator = false;
 	while (i < text.length) {
 		const code = text.charCodeAt(i);
@@ -655,6 +663,7 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			prevCp = code;
 			prevSignificantCp = code;
 			afterZwj = false;
+			afterVirama = false;
 			unpairedRegionalIndicator = false;
 			i += crlf ? 2 : 1;
 			continue;
@@ -668,6 +677,7 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			prevCp = TAB;
 			prevSignificantCp = TAB;
 			afterZwj = false;
+			afterVirama = false;
 			unpairedRegionalIndicator = false;
 			i += 1;
 			continue;
@@ -741,6 +751,7 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			prevCp = code;
 			prevSignificantCp = code;
 			afterZwj = false;
+			afterVirama = false;
 			unpairedRegionalIndicator = false;
 		} else if (code >= 0xdc00 && code <= 0xdfff) {
 			// Low surrogate: the pair's width was already counted with its high surrogate.
@@ -761,6 +772,7 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 				prevCp,
 				prevSignificantCp,
 				afterZwj,
+				afterVirama,
 				nextSig?.cp ?? null,
 				nextNextSig?.cp ?? null,
 				unpairedRegionalIndicator,
@@ -776,6 +788,8 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 				isSupplementaryVariationSelector(cp) ||
 				hasProperty(MARK_RE, cp) ||
 				hasProperty(SPACE_MARK_RE, cp);
+			if (isVirama(cp)) afterVirama = true;
+			else if (!isMarkOrSelector) afterVirama = false;
 			if (!isMarkOrSelector) {
 				prevSignificantCp = cp;
 				if (!isRegionalIndicator(cp)) unpairedRegionalIndicator = false;

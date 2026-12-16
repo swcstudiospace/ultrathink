@@ -6,6 +6,8 @@ import { drainCleanups, useHome } from "./index-test-helpers.ts";
 import { normalizeCheckedOutput, normalizeOutput } from "./normalize.ts";
 import { estimateTokens } from "./estimate.ts";
 import { shrinkToolText } from "./compress.ts";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 
 afterEach(drainCleanups);
 
@@ -82,6 +84,17 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("\u00a9\ufe0f\tb")).toBe("\u00a9\ufe0f      b");
 		// Keycap: dropped point between FE0F and U+20E3 does not break detection/width.
 		expect(normalizeOutput("1\ufe0f\u200b\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
+	});
+	test("width lookahead and virama join skip intervening marks and dropped points generally (F-4)", () => {
+		// General emoji base (not only U+00A9/keycap): an emitted combining mark plus a dropped
+		// ZWSP between base and FE0F still preserves FE0F and counts the base two cells.
+		expect(normalizeOutput("\u00a9\u0301\u200b\ufe0f\tb")).toBe("\u00a9\u0301\ufe0f      b");
+		expect(normalizeOutput("\u2764\u200b\ufe0f\tb")).toBe("\u2764\ufe0f      b");
+		// Keycap with a dropped point between base and FE0F.
+		expect(normalizeOutput("1\u200b\ufe0f\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
+		// Virama conjunct across an intervening mark and a dropped ZWSP counts zero cells.
+		expect(normalizeOutput("\u0915\u094d\u0301\u0915\tb")).toBe("\u0915\u094d\u0301\u0915       b");
+		expect(normalizeOutput("\u0915\u094d\u200b\u0915\tb")).toBe("\u0915\u094d\u0915       b");
 	});
 	test("keycap bases and copyright/registered marks preserve FE0F as emoji-capable (F-1)", () => {
 		expect(normalizeOutput("\u00a9\ufe0f")).toBe("\u00a9\ufe0f");
@@ -637,6 +650,60 @@ describe("normalizeOutput through the core", () => {
 			expect(depth).toBeGreaterThanOrEqual(0);
 		}
 		expect(depth).toBe(0);
+	});
+	test("on: telescoping booking never double-records normalize when the compress record fails (F-1)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f1-double" });
+		const dir = join(process.env.HOME ?? "", ".omp", "agent", "token-opt");
+		const live = join(dir, "live.json");
+		const original = host.emitSavings.bind(host);
+		let sabotaged = false;
+		host.emitSavings = (snap) => {
+			original(snap);
+			if (!sabotaged) {
+				sabotaged = true;
+				rmSync(live, { force: true });
+				mkdirSync(live, { recursive: true });
+			}
+		};
+		const reply = await host.emit("toolResult", {
+			toolName: "bash",
+			texts: [`\x1b[31m${"word ".repeat(3000)}`],
+		});
+		expect(sabotaged).toBe(true);
+		expect(reply?.text.includes("\x1b")).toBe(false);
+		const saved = JSON.parse(readFileSync(join(dir, "norm-f1-double.json"), "utf8")) as {
+			points: { source: string }[];
+		};
+		expect(saved.points.filter((p) => p.source === "normalize")).toHaveLength(1);
+	});
+	test("on: isolate-heavy mixed-direction result stays capped and balanced without re-normalize expansion (F-2)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f2-rewrap" });
+		const he = "\u05e9\u05dc\u05d5\u05dd";
+		const reply = await host.emit("toolResult", {
+			toolName: "bash",
+			texts: [`\x1b[31m${`PASS ${he} file\n`.repeat(3000)}`],
+		});
+		const text = reply?.text ?? "";
+		expect(text.length).toBeLessThanOrEqual(6000 + 64);
+		expect(text).toContain("… omitted");
+		let depth = 0;
+		for (const ch of text) {
+			if (ch === "\u2066" || ch === "\u2067" || ch === "\u2068") depth += 1;
+			else if (ch === "\u2069") depth -= 1;
+			expect(depth).toBeGreaterThanOrEqual(0);
+		}
+		expect(depth).toBe(0);
+	});
+	test("on: pre-cap head keeps legit text after an LF-aborted OSC payload and leaks no payload (F-5)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f5-headlf" });
+		const joined = `${"a".repeat(10_000)}\x1b]8;;${"Q".repeat(100)}\nLEGITHEAD\n${"filler-filler\n".repeat(4000)}tail-ok`;
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [joined] });
+		expect(reply?.text).toContain("LEGITHEAD");
+		expect(reply?.text).toContain("tail-ok");
+		expect(reply?.text.includes("Q")).toBe(false);
 	});
 	test("on: pre-cap truncation of plain text books compress, not normalize (F-3)", async () => {
 		const host = mount(true);

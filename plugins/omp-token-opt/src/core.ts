@@ -589,21 +589,37 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		const compressBaseline = Math.min(baseline, normalizedTokens);
 		const hasNormalize = normalizedTokens < baseline && emittedTokens < baseline;
 		const hasCompress = emittedTokens < compressBaseline;
+		// Never throw (F-1): a fault after an earlier record in this sequence has already
+		// persisted that point, so propagating to a caller catch/retry would re-record it
+		// and re-spend. Each step is guarded; the spend happens exactly once below.
 		if (hasNormalize && !hasCompress) {
-			normalizeRecord(baseline, emittedTokens, emittedText);
+			try {
+				normalizeRecord(baseline, emittedTokens, emittedText);
+			} catch {
+				trySpendBudget(emittedText);
+			}
 			return;
 		}
 		if (hasNormalize) {
-			record({
-				at: Date.now(),
-				source: "normalize",
-				baseline,
-				current: normalizedTokens,
-				saved: baseline - normalizedTokens,
-			});
+			try {
+				record({
+					at: Date.now(),
+					source: "normalize",
+					baseline,
+					current: normalizedTokens,
+					saved: baseline - normalizedTokens,
+				});
+			} catch {
+				// swallowed: no retry may re-record a point this sequence already persisted
+			}
 		}
-		if (hasCompress) compressRecord(compressBaseline, emittedTokens, emittedText);
-		else trySpendBudget(emittedText);
+		if (hasCompress) {
+			try {
+				compressRecord(compressBaseline, emittedTokens, emittedText);
+			} catch {
+				trySpendBudget(emittedText);
+			}
+		} else trySpendBudget(emittedText);
 	}
 
 	function capNow(): number {
@@ -621,11 +637,32 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (text.length <= rawLimit) return text;
 		const headLen = Math.floor(rawLimit * 0.6);
 		const tailLen = rawLimit - headLen;
-		// F-1: snap the head cut to a line boundary (every scanner aborts at LF, so no sequence spans it),
-		// else drop a trailing unterminated escape; a fragment must scan exactly as the full text would.
+		// F-1/F-5: escape-aware head cut judged on the FULL text, never by LF-snapping the
+		// fragment: a literal LF inside a string payload aborts that sequence in the full
+		// scan, so a sequence whose full-text end extends past the cut (including a payload
+		// LF only after the cut) truncates the head at its introducer. Sequences ending at
+		// or before the cut scan identically in fragment and full text and are kept; a
+		// fragment-unterminated tail (grapheme back-off) is then trimmed as before.
 		let head = graphemeSafeSlice(text, headLen);
-		const headLf = head.lastIndexOf("\n");
-		head = headLf >= 0 ? head.slice(0, headLf + 1) : trimUnterminatedEscape(head);
+		{
+			let cut = head.length;
+			for (let j = 0; j < cut && j < headLen;) {
+				const c = text.charCodeAt(j);
+				const isIntro =
+					c === 0x1b || c === 0x9b || c === 0x9d || c === 0x90 || c === 0x98 || c === 0x9e || c === 0x9f;
+				if (isIntro) {
+					const seqEnd = escapeSequenceEndAt(text, j);
+					if (seqEnd > headLen) {
+						cut = j;
+						break;
+					}
+					j = Math.max(seqEnd, j + 1);
+					continue;
+				}
+				j += 1;
+			}
+			head = trimUnterminatedEscape(head.slice(0, cut));
+		}
 		let tailStart = text.length - tailLen;
 		if (tailStart < text.length) {
 			const first = text.charCodeAt(tailStart);
@@ -754,7 +791,25 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (normalized.length <= cap + 64) return normalized;
 		const shrunk = shrinkToolText(normalized, cap).text;
 		if (shrunk.length <= cap + 64) return shrunk;
-		return graphemeSafeSlice(normalized, cap);
+		return balanceDirectionalIsolates(graphemeSafeSlice(normalized, cap), cap);
+	}
+
+	/**
+	 * Final pass for text already normalized and shrunk (F-2): balance isolates and re-cap
+	 * WITHOUT re-running normalizeCheckedOutput, which strips every incoming isolate and
+	 * re-wraps each run fresh — losing shrink's balanced PDIs/re-openers, expanding past cap,
+	 * and oscillating to the iteration fallback. Shrink cuts of escape-free text cannot
+	 * recombine an escape, so balancing is the only closure these paths need.
+	 */
+	function finalizeAlreadyNormalized(text: string, cap: number): string {
+		if (!flags.normalizeOutput) return text;
+		let cur = text;
+		for (let i = 0; i < 3; i += 1) {
+			const balanced = balanceDirectionalIsolates(cur, cap + 64);
+			if (balanced.length <= cap + 64) return balanced;
+			cur = shrinkToolText(balanced, cap).text;
+		}
+		return balanceDirectionalIsolates(graphemeSafeSlice(cur, cap), cap);
 	}
 
 	function activeSession(): string {
@@ -866,7 +921,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
 				const shrunkSpan =
 					cappedLines.length > spanCap ? shrinkToolText(cappedLines, spanCap).text : cappedLines;
-				const capped = finalizeNormalized(shrunkSpan, spanCap);
+				const capped = finalizeAlreadyNormalized(shrunkSpan, spanCap);
 				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
 				// telescoping contract as tool results, so capNow() tiers actually tighten.
 				try {
@@ -1058,13 +1113,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// F-2: already-normalized text (main/rtk/skim outputs) must not be re-normalized: a second
 			// preCap/normalize pass can re-cut shrinkToolText output and unbalance/drop inserted isolates.
 			const rewrite = (text: string, alreadyNormalized = false) => ({
-				// F-1: every emitted rewrite closes with the final normalize pass, including
-				// already-normalized main/rtk/skim output whose shrink cuts can recombine.
+				// F-1/F-2: raw text closes with the final normalize pass; already-normalized
+				// main/rtk/skim output closes balance-only, never re-normalized (its balanced
+				// isolates would be stripped and re-wrapped, expanding past cap).
 				text: flags.normalizeOutput
-					? finalizeNormalized(
-							alreadyNormalized ? text : normalizeBounded(text, capNow()),
-							capNow(),
-						)
+					? alreadyNormalized
+						? finalizeAlreadyNormalized(text, capNow())
+						: finalizeNormalized(normalizeBounded(text, capNow()), capNow())
 					: text,
 			});
 			const joined = texts.join("\n");
@@ -1195,7 +1250,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					if (out.length > cap) out = graphemeSafeSlice(out, cap);
 					// F-1: close with the final normalize pass (re-shrinking inside if it expands
 					// past cap) instead of emitting balance-inserted PDIs unscanned.
-					const emitted = finalizeNormalized(out, cap);
+					const emitted = finalizeAlreadyNormalized(out, cap);
 					try {
 						bookTelescoped(
 							estimateTokens(raw),
