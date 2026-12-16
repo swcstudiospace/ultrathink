@@ -422,10 +422,17 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 		// dead and evicted every entry on any bash result, incl. read-only
 		// listings): mentioned paths already evicted above; script targets are
 		// evicted by inspection below, unreadable scripts fail closed there.
-		for (const s of strs) {
+		const seenScriptToks = new Set<string>();
+		let scriptTokOverflow = false;
+		outer: for (const s of strs) {
 			for (const tok of s.split(/[\s"'`;<>()[\]{}|&]+/)) {
+				if (scriptTokOverflow) break outer;
 				if (!/\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(tok)) continue;
 				if (tok.length > 1024) { clearSkimArchive(); continue; }
+				// Bound synchronous script reads (F-5): dedupe tokens and cap distinct script opens like forgetSkimMentioned's 1024-token bound; overflow fails closed.
+				if (seenScriptToks.has(tok)) continue;
+				if (seenScriptToks.size >= 1024) { scriptTokOverflow = true; clearSkimArchive(); break; }
+				seenScriptToks.add(tok);
 				try {
 					// Bounded fd read (F-1/F-4), mirroring readSkimSpan: O_NONBLOCK+fstat reject FIFO/device names instead of blocking; the buffer is capped before any read (never a whole-file read sliced afterwards), and a script larger than the scan bound fails closed (a target mentioned past the bound cannot be inspected).
 					if (constants.O_NONBLOCK === undefined) throw new Error("O_NONBLOCK unavailable");
@@ -972,14 +979,18 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 	let scanFrom = lastLf + 1;
 	if (lastLf === -1) {
 		// F-5: no LF in the window is inconclusive for a pre-window introducer (a long OSC begun before the window owns the cut as payload, and the last in-window introducer may itself be payload). Scan from the last LF before the cut in joined coordinates (per-segment native lastIndexOf, separator LFs included) or offset 0, judging every introducer in order — never drop/keep inconsistently and never check only the last candidate.
+		// Find the last LF before the cut per segment (native lastIndexOf with a
+		// limit, no slice of the whole segment): plain long single-line text has
+		// none, so scanStart stays 0 and the scan below finds no spanning
+		// introducer and keeps the tail instead of dropping it (F-2).
 		let segStart = 0;
+		const starts: number[] = [];
+		for (const t of texts) { starts.push(segStart); segStart += t.length + 1; }
 		for (let idx = texts.length - 1; idx >= 0; idx -= 1) {
 			const seg = texts[idx] as string;
-			const start = texts.slice(0, idx).reduce((a, t) => a + t.length + 1, 0);
-			void segStart;
+			const start = starts[idx] as number;
 			if (start >= tailStart) continue;
-			const sub = seg.slice(0, Math.min(seg.length, tailStart - start));
-			const lf = sub.lastIndexOf("\n");
+			const lf = seg.lastIndexOf("\n", Math.min(seg.length, tailStart - start) - 1);
 			if (lf >= 0) { scanStart = start + lf + 1; break; }
 			if (start > 0) { scanStart = start; break; }
 			scanStart = 0;
@@ -1941,18 +1952,26 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	}
 	/** Units normalizeCheckedOutput drops from retained segment `seg` (F-1): delegated to countStrippedUnits in normalize.ts, which mirrors the actual scanner branch-for-branch, so selector/mark/skin-tone/keycap decisions and prevCp updates for dropped points cannot diverge. Synthetic balance parts are sliced off before counting and never counted (F-3): up to `appendedPdi` trailing PDIs (exact generation count from preCapRaw, or syntheticTrailingPdi) and, for emission tails, `leadingOpeners` leading re-openers (0 for raw preCap tails, where leading openers are real retained text normalize drops). */
 	function strippedByNormalize(seg: string, isTail: boolean, appendedPdi = 0, leadingOpeners = 0): number {
+		// Mirror normalizeCheckedOutput on the retained segment exactly (F-3): every
+		// bidi isolate normalize strips counts as a drop, including tail-leading
+		// openers and trailing PDIs in the segment as given. Slicing synthetic
+		// parts off for state purposes must not make their drops vanish; add back
+		// exactly the sliced units. Mark-base decisions come from
+		// countStrippedUnits, whose hasMarkBase accepts \p{Nd} like normalize.
 		let s = seg;
+		let skipped = 0;
 		if (isTail && leadingOpeners > 0) {
 			let n = 0;
 			while (n < leadingOpeners && n < s.length && (s.charCodeAt(n) === 0x2066 || s.charCodeAt(n) === 0x2067 || s.charCodeAt(n) === 0x2068)) n += 1;
+			skipped += n;
 			s = s.slice(n);
 		}
 		if (appendedPdi > 0) {
 			let n = 0;
 			while (n < appendedPdi && n < s.length && s.charCodeAt(s.length - 1 - n) === 0x2069) n += 1;
-			if (n > 0) s = s.slice(0, s.length - n);
+			if (n > 0) { skipped += n; s = s.slice(0, s.length - n); }
 		}
-		return countStrippedUnits(s);
+		return countStrippedUnits(s) + skipped;
 	}
 	function normalizeCheckedBounded(
 		text: string,
@@ -2223,6 +2242,16 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				}
 			}
 		}
+		// F-4: no adjusted marker carried a prior (base=-1 / no genuine marker):
+		// carry the exact stripped count (never net-length arithmetic, which TAB
+		// expansion/isolate wraps can clamp to 0) as the prior for recut/finalize
+		// so stripped retained chars are not lost from the final claim.
+		if (adjustedOmitted === undefined) {
+			adjustedOmitted =
+				strippedByNormalize(preNorm, false, boundedInfo.omitted > 0 ? boundedInfo.headAppendedPdi : syntheticTrailingPdi(preNorm)) +
+				boundedInfo.omitted +
+				(priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted : 0);
+		}
 		if (normalized.length > cap && /\n… omitted \d+ chars …\n/.test(normalized)) {
 			// Raw-derived text (F-5): any marker here is attacker content, never a trusted add-back; recompute from the true normalized length. An adjusted genuine marker instead supplies its true omission.
 			const recut = recutMarkedOmitted(normalized, cap, adjustedOmitted ?? priorOmitted ?? -1);
@@ -2249,11 +2278,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const nm = findM(normalized);
 				let add = 0;
 				if (adjustedOmitted !== undefined && nm !== null) {
-					add = Math.max(0, (normalized.length - nm[0].length) - (finalized.length - fm[0].length) - Math.max(0, Number(fm[1]) - adjustedOmitted));
-				} else {
+					// F-4: exact second-pass stripped count, never net-length diff
+					// (TAB expansion/isolate wraps cancel real stripping there).
+					add = strippedByNormalize(normalized, false, syntheticTrailingPdi(normalized));
+				} else if (adjustedOmitted === undefined) {
 					// F-2: exact stripped count, never the net length diff (TAB expansion/isolate wraps in normalized cancel real stripping and undercount when the raw text fit pre-cap but expands past cap).
 					add = strippedByNormalize(preNorm, false, boundedInfo.omitted > 0 ? boundedInfo.headAppendedPdi : syntheticTrailingPdi(preNorm)) + boundedInfo.omitted + (priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted : 0);
 				}
+				// else: adjustedOmitted already carried into finalizeChecked above (F-4), so the final claim already includes it; adding it again would double-count.
 				if (add > 0)
 					return finalized.slice(0, fm.index) + `\n… omitted ${Number(fm[1]) + add} chars …\n` + finalized.slice(fm.index + fm[0].length);
 			}

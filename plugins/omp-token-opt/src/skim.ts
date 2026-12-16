@@ -277,11 +277,14 @@ export function readSkimSpan(
 	const body = entry.body;
 	// Truncated archive (F-7): spans reaching past the retained prefix fail closed
 	// (null) instead of an empty success indistinguishable from empty lines.
-	if (entry.truncated && Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start) {
+	if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start) {
 		let nlCount = 0;
 		for (let i = 0; i < body.length; i += 1) if (body.charCodeAt(i) === 10) nlCount += 1;
 		const avail = body.length === 0 ? 0 : nlCount + (body.endsWith("\n") ? 0 : 1);
-		if (end > avail) return null;
+		if (entry.truncated && end > avail) return null;
+		// Past-EOF on a complete body is empty, never the last line (F-1).
+		if (!entry.truncated && (start > avail || (start === avail + 1 && body.endsWith("\n")))) return "";
+		if (!entry.truncated && start > avail + (body.endsWith("\n") ? 1 : 0)) return "";
 	}
 	const from = start - 1;
 	const to = Math.min(end, start + SPAN_MAX_LINES - 1);

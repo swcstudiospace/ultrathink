@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import {
 	clearSkimArchive,
 	forgetSkimMentioned,
@@ -16,8 +16,14 @@ import {
 let skimBackingDir: string | null = null;
 function skimBackingPath(path: string): string | null {
 	if (!(path.startsWith("src/") || path.startsWith("./src/"))) return null;
+	const rel = path.replace(/^\.\//, "");
+	// Test-only relative fixtures (F-7): refuse traversal/absolute spellings so
+	// the wrapper never writes outside its temp backing dir for alias paths.
+	if (rel.split("/").includes("..") || rel.includes("\\")) return null;
 	skimBackingDir ??= mkdtempSync(join(tmpdir(), "token-opt-skim-backing-"));
-	return join(skimBackingDir, path.replace(/^\.\//, ""));
+	const backed = join(skimBackingDir, rel);
+	if (!backed.startsWith(skimBackingDir + sep)) return null;
+	return backed;
 }
 function rememberSkim(
 	path: string,

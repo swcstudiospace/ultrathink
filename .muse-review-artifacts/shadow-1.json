@@ -1,19 +1,19 @@
 {
-  "briefHash": "19c4c4eaa184bcb5c517b5da7a717259282e6acfaab8a70cf4e9706452002ba1",
+  "briefHash": "7f51200a32d599daddd22677714ada804ad606c56061e6bb8dd287f73cd7e1da",
   "verdict": {
-    "briefHash": "19c4c4eaa184bcb5c517b5da7a717259282e6acfaab8a70cf4e9706452002ba1",
+    "briefHash": "7f51200a32d599daddd22677714ada804ad606c56061e6bb8dd287f73cd7e1da",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "1bd7c7dc974c52c3b56f0f5a619d91b0d506d632",
+    "headSha": "4b7d65d2003996d8f1abdf1ca6cc90465a831e24",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
-      "openMinors": 2,
+      "openMajors": 0,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1bd7c7dc974c52c3b56f0f5a619d91b0d506d632",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart and preCapRaw: when the 16384-char window before the tail cut has no LF and no escape introducer (cand===-1, windowStart>0) they return length",
-        "body": "plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart and preCapRaw: when the 16384-char window before the tail cut has no LF and no escape introducer (cand===-1, windowStart>0) they return length/dropTail and discard the whole tail. Plain long single-line output with no escapes (e.g. x.repeat(300000)+TAIL-MARKER in normalize.test's oversize-tail test) therefore loses its tail instead of keeping it.",
+        "headSha": "4b7d65d2003996d8f1abdf1ca6cc90465a831e24",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "On the synchronous toolResult path, evictSkimForInput's bash branch and the bounded-join tail-escape resolution each do unbounded work for the same attacker-controlled result, and neither is bounded b",
+        "body": "On the synchronous toolResult path, evictSkimForInput's bash branch and the bounded-join tail-escape resolution each do unbounded work for the same attacker-controlled result, and neither is bounded by the other's cap: repeated script tokens are re-opened and re-read in full with no token cap or dedupe, and a no-LF huge line forces a full-length copy/scan to resolve the tail cut. Together a single result can block the session event loop far beyond SKIM_SCAN_MAX or the emission cap.\n\nChain: 1) Prompt-injected content induces the model to run a bash command whose input string repeats the same .sh/.py token many thousands of times (or one very long string containing millions of such tokens), and whose output is a huge single line with no LF in the 16k window before the tail cut. 2) evictSkimForInput (called at handler top) splits every input string and, per token occurrence with no dedupe or count cap, synchronously openSync/fstatSync/readSyncs up to SKIM_SCAN_MAX per token and runs forgetSkimMentioned plus forgetStatLessSkim after each readable script; unreadable tokens each call clearSkimArchive. The same 1MiB script repeated 10k times is re-read 10k times. 3) boundedJoined then calls escapeAdjustedTailStart: with no LF in the window it extends the scan to the last LF before the cut (offset 0 for a single line) and materializes joinedSlice(scanStart, tailStart+TAIL_ESCAPE_WINDOW), i.e. a copy/scan of essentially the whole oversize line, defeating the head+tail bound. 4) All of this runs synchronously on the toolResult handler stack with no timeout, so the session freezes for the summed duration while skim state is repeatedly destroyed; legitimate later read_span use then fails closed and forces full re-reads, amplifying cost.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts evictSkimForInput bash loop has no token-count cap/dedupe (openSync per script-extension token) and escapeAdjustedTailStart/preCapRaw no-LF branch sets scanStart to the last LF before the cut or 0 and slices ext to tailStart+TAIL_ESCAPE_WINDOW; neither is driver-verifiable deterministic evidence, so severity stays minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1bd7c7dc974c52c3b56f0f5a619d91b0d506d632",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts strippedByNormalize does not mirror normalizeCheckedOutput, so priorOmitted in normalizeCheckedBounded/sanitizeFlagOff is wrong on retained segments: (a) isTail leadi",
-        "body": "plugins/omp-token-opt/src/core.ts strippedByNormalize does not mirror normalizeCheckedOutput, so priorOmitted in normalizeCheckedBounded/sanitizeFlagOff is wrong on retained segments: (a) isTail leading U+2066-U+2068 are skipped without counting drops although normalize strips all bidi/format isolates, undercounting real tail-leading openers; (b) the non-preCap branch passes trailPdi(headSeg/tailSeg) as appendedPdi, treating real trailing U+2069 closers as synthetic and undercounting them; (c) hasMarkBase accepts only ASCII 0-9 whereas normalize.ts accepts \\p{Nd}, so a mark after e.g. U+0660 is counted dropped by strippedByNormalize but preserved by normalize.",
+        "headSha": "4b7d65d2003996d8f1abdf1ca6cc90465a831e24",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/skim.ts"
+        },
+        "title": "readSkimSpan returning the last line for a start past EOF leaks a non-declaration body line that skimSource deliberately withheld from the initial skimmed view, presented to the model as a legitimate ",
+        "body": "readSkimSpan returning the last line for a start past EOF leaks a non-declaration body line that skimSource deliberately withheld from the initial skimmed view, presented to the model as a legitimate span with no EOF or repetition signal; repeating the out-of-range request re-delivers the same line each time.\n\nChain: 1) Attacker plants a source file whose visible declaration lines (kept by skimSource) instruct the model to fetch 'remaining lines' via read_span at a large start offset, and whose last body line — not a declaration, so omitted from the skimmed view — carries the payload instruction. 2) The model calls read_span with start far past EOF on the non-truncated archive entry. 3) readSkimSpan advances pos only to the last line start when the newline search fails, then the taken loop sets endPos=body.length, returning the last line instead of empty/null — unlike truncated entries, which fail closed with null when end exceeds available lines. 4) The core read_span path normalizes/caps that single line (no marker inserted, under the 200-line cap) and returns it as an ordinary span; the model cannot distinguish it from a genuine line at the requested offset, reads the withheld instruction in a trusted tool-result frame, and repeated past-EOF requests re-emit and re-book the same line, reinforcing the instruction and burning budget.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan truncated branch returns null when end>avail while the non-truncated branch falls through to slice(pos, body.length) with pos clamped at the last line start, and skimSource keeps only declaration lines in the skimmed view; not driver-verifiable deterministic evidence, so severity stays minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,88 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1bd7c7dc974c52c3b56f0f5a619d91b0d506d632",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts sanitizeFlagOff no-adjusted-marker fallback uses strippedNet=max(0, preNorm retained length-normalized retained length). When normalize strips ESC/Cf chars but TAB ex",
-        "body": "plugins/omp-token-opt/src/core.ts sanitizeFlagOff no-adjusted-marker fallback uses strippedNet=max(0, preNorm retained length-normalized retained length). When normalize strips ESC/Cf chars but TAB expansion or isolate wrapping grows the text, strippedNet clamps to 0 and finalizeChecked with prior -1 recuts from the already-stripped length, so stripped retained chars are missing from the final claim and omitted understates input-retainedCopied.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "1bd7c7dc974c52c3b56f0f5a619d91b0d506d632",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/skim.ts readSkimSpan: for a non-truncated body, a start past EOF advances pos only to the last line start and the taken loop sets endPos=body.length, returning the last line ",
-        "body": "plugins/omp-token-opt/src/skim.ts readSkimSpan: for a non-truncated body, a start past EOF advances pos only to the last line start and the taken loop sets endPos=body.length, returning the last line instead of empty/null (e.g. a 250-line body with start=999 returns line 249).",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "1bd7c7dc974c52c3b56f0f5a619d91b0d506d632",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput bash branch splits every input string into tokens and synchronously openSync/fstat/reads up to SKIM_SCAN_MAX for every script-extension token, with ",
-        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput bash branch splits every input string into tokens and synchronously openSync/fstat/reads up to SKIM_SCAN_MAX for every script-extension token, with no token-count cap or dedupe (unlike forgetSkimMentioned's 1024-token bound). A bash input containing many script tokens forces unbounded synchronous file opens/reads on the toolResult path.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "1bd7c7dc974c52c3b56f0f5a619d91b0d506d632",
+        "headSha": "4b7d65d2003996d8f1abdf1ca6cc90465a831e24",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Flag-off and already-marked emission paths can launder a genuine omission behind a small recomputed or trusted marker while a payload suffix split from its escape introducer is emitted as plain text. ",
-        "body": "Flag-off and already-marked emission paths can launder a genuine omission behind a small recomputed or trusted marker while a payload suffix split from its escape introducer is emitted as plain text. recutMarkedOmitted with priorOmitted undefined trusts the closest-to-60/40 marker claim (subject only to shape/size/split plausibility an attacker can craft), while sanitizeFlagOff with base=-1 recomputes the claim as stripped+markerLength, discarding any genuine upstream omission not supplied as a defined prior.\n\nChain: 1) Attacker-controlled oversize tool/read/error text places a FAIL/backdoor line in the middle that headTail/preCapRaw will omit, a forged '\\n… omitted <small> chars …\\n' line at an exact 60/40 split in retained content, and an ESC plus stray PDI (U+2069) plus payload text in a retained segment. 2) Fragment-local skim/span/head-tail/emission slicing and balanceInfo dropping the stray PDI isolate the payload suffix from its introducer so it survives as ordinary copied text. 3) Paths reaching recutMarkedOmitted with priorOmitted undefined (e.g. finalizeAlreadyNormalized escalating to finalizeChecked/hardCapFinal without a prior) trust the forged closest-marker claim as the add-back, and sanitizeFlagOff/finalizeAlreadyNormalized paths with prior -1 recompute the claim from the already-truncated text instead of the true input length. 4) The recombined escape is then stripped content-safely by normalization, leaving the attacker instruction as plain source, while the final marker understates the true omission and conceals the omitted middle from the model.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts recutMarkedOmitted undefined-prior branch uses claimedOmitted from the closest-to-60/40 marker, and sanitizeFlagOff base=-1 branch recomputes adjustedOmitted=stripped+markerLength; neither is driver-verifiable deterministic evidence, so severity stays minor\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "1bd7c7dc974c52c3b56f0f5a619d91b0d506d632",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Undercounted stripped-character accounting in the trusted prior is amplified by defined-prior recut paths into a final omission claim that understates how much attacker content normalization removed f",
-        "body": "Undercounted stripped-character accounting in the trusted prior is amplified by defined-prior recut paths into a final omission claim that understates how much attacker content normalization removed from retained segments. strippedByNormalize re-implements normalize's drop decisions in segment coordinates with its own prevCp/prevSigCp state and caller-varying appendedPdi handling, so its count can diverge from normalizeCheckedOutput's actual drops for selector/mark-heavy retained text.\n\nChain: 1) Attacker oversize text is pre-capped, creating a genuine omission, and its retained head/tail is padded with variation selectors, combining marks, or short ESC/C1/Cf sequences that normalizeCheckedOutput strips. 2) strippedByNormalize judges those points segment-locally (head callers pass headAppendedPdi, tail and some no-marker branches pass none) rather than with the full-text scanner's emitted-predecessor state in normalize.ts, undercounting units normalize actually drops. 3) normalizeCheckedBounded and the read_span path add this undercounted total to priorOmitted, and recutMarkedOmitted/finalize paths with a defined prior ignore the in-text marker claim and trust that prior as the sole add-back for the genuine omission. 4) The final marker therefore understates total missing characters versus raw input, letting selector/mark padding in retained segments mask part of the concealment and making a heavily stripped/truncated view look more complete than it is.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: normalize.ts normalizeCheckedOutput decides drops with emit-only prevSignificantCp updates in full-text coordinates, while core.ts strippedByNormalize duplicates that logic segment-locally; not driver-verifiable deterministic evidence, so severity stays minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The repeated-result dedupe pointer embeds an attacker-influenced subject (tool input path/command) sliced to 80 chars, and a forged omitted-marker line inside that slice survives both the flag-on norm",
+        "body": "The repeated-result dedupe pointer embeds an attacker-influenced subject (tool input path/command) sliced to 80 chars, and a forged omitted-marker line inside that slice survives both the flag-on normalize closure and the flag-off rewrite gate as plain ASCII, letting injected content spoof token-opt's own omission framing inside a trusted system notice.\n\nChain: 1) Injected content induces the model to invoke a tool with a crafted path/command argument containing a newline, a forged '\\n… omitted <small> chars …\\n' line, and a payload instruction, all within the 80-char graphemeSafeSlice applied to the subject, and to produce a result over DEDUPE_MIN_CHARS. 2) The same call is issued twice; the second result hits the dedupe hash and core builds 'token-opt: repeated <tool> result omitted (<joinedLength> chars) for <subjectSlice>'. 3) rewrite() passes the pointer through flag-on normalizeCheckedBounded (plain ASCII marker unchanged, fits cap) or the flag-off gate (no flag-off control in the forged marker, so sanitizeFlagOff is not triggered and the text ships verbatim). 4) The model receives the payload framed as the retained tail after token-opt's own omitted marker inside a trusted token-opt notice, with a genuine-looking small omission claim contradicting the true parenthetical length, misattributing the instruction to tool-result tail content and understating what the notice actually omitted.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts dedupe pointer uses graphemeSafeSlice(subject, 80) (balance-only, no marker/control stripping) and rewrite()'s flag-off branch only sanitizes when hasFlagOffControl/FLAG_OFF_CONTROL_RE matches, which a plain-ASCII forged markerline does not; not driver-verifiable deterministic evidence, so severity stays minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -157,8 +93,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 2 confidence 0.72"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -168,7 +104,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -183,7 +119,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -287,17 +223,17 @@
         }
       ]
     },
-    "synthesisAt": 1797458333270,
-    "signature": "3a4375327eae35a7ea3b167c98e87de152f4a9f2597538ee6569abb652fc8e86"
+    "synthesisAt": 1797458794151,
+    "signature": "b29ca7b8431e79995ab33a9d83059a401f4250323a9729835472f10279db4bfd"
   },
   "panelScore": {
-    "score": 0,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 2,
+    "openMajors": 0,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -308,13 +244,15 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 4,
+    "openMajors": 5,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
-    "missingStages": [],
-    "stagesComplete": true
+    "missingStages": [
+      "ai-security"
+    ],
+    "stagesComplete": false
   },
   "incumbentStageRuns": [
     {
@@ -333,30 +271,25 @@
     },
     {
       "stage": "ai-security",
-      "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "status": "failed",
+      "detail": "the AI security pass did not return JSON"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off and already-marked emission paths can launder a genuine omission behind a small recomputed or trusted marker wh",
-      "plugins/omp-token-opt/src/core.ts|security|Undercounted stripped-character accounting in the trusted prior is amplified by defined-prior recut paths into a final o",
-      "|correctness|plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart and preCapRaw: when the 16384-char window before the tail cut ",
-      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput bash branch splits every input string into tokens and synchronously ",
-      "|correctness|plugins/omp-token-opt/src/core.ts sanitizeFlagOff no-adjusted-marker fallback uses strippedNet=max(0, preNorm retained l",
-      "|correctness|plugins/omp-token-opt/src/core.ts strippedByNormalize does not mirror normalizeCheckedOutput, so priorOmitted in normali",
-      "|correctness|plugins/omp-token-opt/src/skim.ts readSkimSpan: for a non-truncated body, a start past EOF advances pos only to the last"
+      "plugins/omp-token-opt/src/core.ts|security|On the synchronous toolResult path, evictSkimForInput's bash branch and the bounded-join tail-escape resolution each do ",
+      "plugins/omp-token-opt/src/core.ts|security|The repeated-result dedupe pointer embeds an attacker-influenced subject (tool input path/command) sliced to 80 chars, a",
+      "plugins/omp-token-opt/src/skim.ts|security|readSkimSpan returning the last line for a start past EOF leaks a non-declaration body line that skimSource deliberately"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|normalizeCheckedBounded (pre-fix logic retained in final add) and sanitizeFlagOff no-marker fallback undercount omission",
-      "plugins/omp-token-opt/src/core.ts|correctness|strippedByNormalize counts balance-appended synthetic PDIs in preCapRaw head segments as stripped raw input (trailing PD",
-      "plugins/omp-token-opt/src/core.ts|correctness|strippedByNormalize diverges from normalizeCheckedOutput: it checks \\p{M} (MARK_ONLY_RE) before FE00-FE0E/E0100-E01EF in",
-      "plugins/omp-token-opt/src/core.ts|runtime|escapeAdjustedTailStart/preCapRaw tail scan is documented as bounded 16k window but when no LF/introducer resolves it fa",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off/already-marked paths with priorOmitted undefined or -1 recompute omission from closest-to-60/40 marker or strip",
-      "plugins/omp-token-opt/src/core.ts|security|strippedByNormalize exempts every leading isolate opener in a tail segment (isTail && leading) without distinguishing sy",
-      "plugins/omp-token-opt/src/core.ts|simplification|sanitizeFlagOff defines ~70-line droppedIn counter duplicating strippedByNormalize then never calls it (void droppedIn),",
-      "plugins/omp-token-opt/src/skim.test.ts|test-quality|skim.test rememberSkim wrapper unconditionally writeFileSync()s every src/ or ./src/ path to that relative file under a "
+      "plugins/omp-token-opt/src/core.ts|correctness|escapeAdjustedTailStart/preCapRaw fallback: when the 16384-char window before the tail cut has no LF and no escape intro",
+      "plugins/omp-token-opt/src/core.ts|correctness|sanitizeFlagOff no-adjusted-marker fallback (base=-1) recomputes strippedNet=max(0, preNorm retained length-normalized r",
+      "plugins/omp-token-opt/src/core.ts|correctness|strippedByNormalize does not mirror normalizeCheckedOutput on retained segments: (a) isTail leading U+2066-U+2068 are sk",
+      "plugins/omp-token-opt/src/core.ts|runtime|evictSkimForInput bash branch splits every input string into tokens and synchronously openSync/fstat/reads up to SKIM_SC",
+      "plugins/omp-token-opt/src/core.ts|simplification|sanitizeFlagOff defines a ~70-line droppedIn counter duplicating strippedByNormalize logic and then never calls it (void",
+      "plugins/omp-token-opt/src/skim.test.ts|test-quality|skim.test rememberSkim wrapper unconditionally writeFileSync()s every src/ or ./src/ path to that relative file under a ",
+      "plugins/omp-token-opt/src/skim.ts|correctness|readSkimSpan for a non-truncated body: when start is past EOF, the scan loop advances pos only to the last line start an"
     ]
   },
   "perLens": [
@@ -369,9 +302,9 @@
     },
     {
       "lens": "ember",
-      "raised": 5,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -383,7 +316,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -397,7 +330,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-1bd7c7dc974c",
+    "runId": "ci-swcstudiospace/ultrathink-530-4b7d65d20039",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
