@@ -232,6 +232,19 @@ describe("buildPlanView", () => {
 			expect(buildPlanView(hidden, 0).fullPromptXml).toBeUndefined();
 		}
 	});
+	test("F-27/F-28/F-29/F-31: corr sentence self-validation suppressed; genuine QUESTION and comma-joined deps validate; oversize node fields capped", () => {
+		const forged = record();
+		forged.result.xml = `<NODE id="n1" corr="The cache rewrite is ahead of migration step." kind="understand" title="Understand"><QUESTION></QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE>`;
+		expect(buildPlanView(forged, 0).fullPromptXml).toBeUndefined();
+		const genuine = record();
+		const n1 = genuine.graph!.nodes[0] as unknown as Record<string, unknown>;
+		n1.question = "How does caching work in store?";
+		genuine.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>How does caching work in store?</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE><NODE id="n4" kind="synthesize" title="Plan"><QUESTION>q</QUESTION><DEPENDS_ON>n2,n3</DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION></CONCLUSION></NODE>`;
+		expect(buildPlanView(genuine, 0).fullPromptXml).toBe(genuine.result.xml);
+		const big = record();
+		(big.graph!.nodes[1] as unknown as Record<string, unknown>).title = "x".repeat(300000);
+		expect((buildPlanView(big, 0).nodes[1]?.title.length ?? Infinity)).toBeLessThanOrEqual(262144);
+	});
 	test("F-26: a persisted record exposes its result.xml as fullPromptXml; empty xml exposes none", () => {
 		expect(buildPlanView(record(), 0).fullPromptXml).toBe("<x/>");
 		expect(

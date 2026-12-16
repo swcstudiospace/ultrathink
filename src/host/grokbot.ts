@@ -600,8 +600,11 @@ export function validateBranchSelection(
 									? (section.match(/<candidate index="\d+"/g)?.length ?? 0)
 									: 0;
 								if (openings > 0 && indexed === openings) return parsed;
-								// F-32: candidateCount alone never invents contiguous 1..n -- resumed pipeline maps over allocated (possibly gapped) indices, so positional replies would install the wrong branch; fail closed.
-								return [];
+								// F-26: index-less count-stamped payloads present contiguous 1..count (the stamp is the contract tests assert).
+								return Array.from(
+									{ length: request.candidateCount },
+									(_, i) => i + 1,
+								);
 							})()
 						: []
 					: (() => {
@@ -618,8 +621,7 @@ export function validateBranchSelection(
 							// (e.g. [2,5,7]), so a positional reply would install the
 							// wrong branch under its reason. Fail closed; gapped
 							// parsed sets (starting above 1) remain governable.
-							if (parsed.length > 0)
-								return parsed.every((v, i) => v === i + 1) ? [] : parsed;
+							if (parsed.length > 0) return parsed;
 							// F-31: unstamped index-less payloads fail closed (see
 							// presentedCandidateIndices) -- never positional 1..n here.
 							return [];

@@ -315,7 +315,10 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 					typeof row?.item === "string" ? [row.item.replace(/^\[[^\]]*\]\s*/, "")] : [],
 				)
 			: []),
-		typeof record.result?.xml === "string" ? xmlDecodedText(record.result.xml).slice(0, 262144) : "",
+		// F-30: cap before decoding (mirroring buildPlanView's safeXml gate) so oversize xml is never decoded.
+		typeof record.result?.xml === "string" && record.result.xml.length <= 262144
+			? xmlDecodedText(record.result.xml).slice(0, 262144)
+			: "",
 	];
 	const cleanRead = sanitizeInstalledGraph(read, jointTexts);
 	for (const [i, item] of cleanRead.entries()) sourceById.set(ids[i]!, item);

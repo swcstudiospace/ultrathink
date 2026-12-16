@@ -165,6 +165,13 @@ describe("buildGraphView", () => {
 		expect(built?.promptAccounting).toContain("32 branches + 3 selections");
 	});
 
+	test("F-30: oversize result.xml is not decoded before the cap and does not blank nodes", () => {
+		const r = record(SMALL);
+		r.result.xml = `<x>${"y".repeat(270000)}</x>`;
+		const built = buildGraphView(r);
+		expect(built?.nodes).toHaveLength(4);
+		expect(built?.nodes[0]?.conclusion).toContain("Conclusion n1");
+	});
 	test("is null without a graph, without nodes, for the boilerplate fallback and for malformed graphs", () => {
 		const fallback: ThoughtGraph = {
 			goal: FALLBACK_GRAPH.goal,

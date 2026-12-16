@@ -24,6 +24,7 @@ import { sanitizeNodePair, selectorCandidateText } from "../think/pipeline.ts";
 import { promptAccounting } from "../think/double-uplift.ts";
 import { allocateBranches } from "../think/shape.ts";
 import { isNodeKind, type ThoughtNode } from "../think/types.ts";
+import { isCorrelationId } from "../workflow/correlation.ts";
 import { nodeStepTitles } from "../track/plan.ts";
 import type { ModelResolution } from "./engine.ts";
 import { isRecord } from "../shared.ts";
@@ -555,6 +556,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		})
 		.map((n) => ({
 			...n,
+			// F-31: cap node text fields at source so every downstream sanitiser (sanitizeInstalledGraph/sanitizeNodePair/renderedField/selectorCandidateText) sees bounded input, not only jointTexts copies.
+			title: typeof n.title === "string" ? n.title.slice(0, 262144) : n.title,
+			question: typeof n.question === "string" ? n.question.slice(0, 262144) : n.question,
+			thinking: typeof n.thinking === "string" ? n.thinking.slice(0, 262144) : n.thinking,
+			conclusion:
+				typeof n.conclusion === "string" ? n.conclusion.slice(0, 262144) : n.conclusion,
 			id: n.id.trim(),
 			// F-28/F-29: trim and cap dependsOn so padded ids resolve to the same trimmed node identity GraphView uses, in bounded work.
 			dependsOn: (Array.isArray(n.dependsOn) ? n.dependsOn : [])
@@ -819,27 +826,26 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				return a ? decode(a[1] ?? a[2] ?? a[3] ?? "") : "";
 			};
 			const sanQuestion = renderedField(cleanNode.question);
-			// F-27: question is oracle text only when PlanView actually renders it -- via derived steps (no plan subIssues supplanting, thinking/conclusion supplanting) -- i.e. when the sanitised question appears in the node's rendered step titles. Otherwise blank.
-			const stepsText = norm(nodes[nodeIndex]?.steps.map((s) => s.title).join(" ") ?? "");
-			// F-26: per-sentence oracle -- include only question sentences actually rendered in step titles, so a truncated/derived genuine question validates sentence-wise while unrendered steering (supplanted steps) never does.
-			const questionOracle =
-				sanQuestion === ""
-					? ""
-					: sanQuestion
-							.split(/(?<=[.!?])\s+/)
-							.filter((s) => s.trim() !== "" && stepsText.includes(norm(s.trim())))
-							.join(" ");
+			// F-28: oracle is the node's full sanitised question -- PlanView steps come from thinking/conclusion/subIssues and never render the question, so filtering to step titles suppressed genuine graphToXml QUESTION text. Sanitised steering still cannot validate (renderedField drops it).
+			const questionOracle = sanQuestion;
+			// F-27: corr must never self-validate from the XML under test. Oracle is the record's stamped correlation id when valid, else a valid-format corr token from the tag (single opaque token, carries no sentence); a sentence-valued corr is excluded so its fragment mismatches.
+			const corrFromXml = attrVal("corr");
+			const corrOracle = isCorrelationId(record.correlationId)
+				? record.correlationId
+				: isCorrelationId(corrFromXml)
+					? corrFromXml
+					: "";
 			const fields = norm(
 				[
 					node.id,
-					attrVal("corr"),
+					corrOracle,
 					renderedField(isNodeKind(node.kind) ? node.kind : "critique"),
 					renderedField(cleanNode.title),
-					node.degraded ? attrVal("degraded") : "",
+					node.degraded ? "true" : "",
 					questionOracle,
 					(Array.isArray(node.dependsOn) ? node.dependsOn : [])
 						.filter((d): d is string => typeof d === "string")
-						.join(", "),
+						.join(","),
 					// F-26 (round 7): degraded nodes render blank thinking/conclusion in both views, so the oracle blanks them too.
 					node.degraded ? "" : renderedField(cleanNode.thinking),
 					node.degraded ? "" : renderedField(cleanNode.conclusion),
