@@ -1,19 +1,19 @@
 {
-  "briefHash": "8c0365e64c1a43d101cf05e9007aa08dad8d1301c3aaf97da62e5979a7d2d615",
+  "briefHash": "2882f1847f1626c1998dbc8189e4e2241355a962f0207655f32f6cb7cbfc1ef5",
   "verdict": {
-    "briefHash": "8c0365e64c1a43d101cf05e9007aa08dad8d1301c3aaf97da62e5979a7d2d615",
+    "briefHash": "2882f1847f1626c1998dbc8189e4e2241355a962f0207655f32f6cb7cbfc1ef5",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "5ade2d1c258a74205239b043ece9cf459f49f258",
+    "headSha": "b993b098c25377344962118ae1866843f65f6164",
     "round": 1,
     "score": {
       "score": 1.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 2,
-      "openMinors": 3,
+      "openMajors": 3,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 0.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5ade2d1c258a74205239b043ece9cf459f49f258",
+        "headSha": "b993b098c25377344962118ae1866843f65f6164",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts collapseBoundedSplice re-slices prefix/tail from the collapsed splice (last tailLen chars) with no escape-adjusted tail start, unlike boundedJoined. emissionInfoFromB",
-        "body": "plugins/omp-token-opt/src/core.ts collapseBoundedSplice re-slices prefix/tail from the collapsed splice (last tailLen chars) with no escape-adjusted tail start, unlike boundedJoined. emissionInfoFromBounded only scans for introducers inside bounded.tail, so when duplicate-line collapse in the true tail pulls the window back into the raw prefix slice (not escape-adjusted at its end), a window starting inside a long OSC/DCS/C1 payload whose introducer lies before the window emits the printable payload suffix, which normalizeCheckedBounded and finalizeAlreadyNormalized then pass as plain text even flag-on.",
+        "title": "plugins/omp-token-opt/src/skim.ts readSkimSpan stat-less branch unconditionally returns null, breaking the pinned virtual/resolver-blind path contract: a correct expectedHash from the skim marker now ",
+        "body": "plugins/omp-token-opt/src/skim.ts readSkimSpan stat-less branch unconditionally returns null, breaking the pinned virtual/resolver-blind path contract: a correct expectedHash from the skim marker now always yields null/path-not-in-archive instead of the archived body. This contradicts added tests in plugins/omp-token-opt/src/skim.test.ts (src/virtual-only.ts, alias and prehash cases) and plugins/omp-token-opt/src/normalize.test.ts read_span cases (src/span.ts, src/tabspan.ts), which expect pinned stat-less spans to serve; index.test.ts was moved to a real file but the other virtual-path tests were not, leaving the feature dead for unresolved paths and those tests failing.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5ade2d1c258a74205239b043ece9cf459f49f258",
+        "headSha": "b993b098c25377344962118ae1866843f65f6164",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts skim branch discards normalizeCheckedBounded's priorOmitted: skimBase is passed to shrinkToolText(skimBase, capNow(), true) and rewrite(..., true) with no prior. When",
-        "body": "plugins/omp-token-opt/src/core.ts skim branch discards normalizeCheckedBounded's priorOmitted: skimBase is passed to shrinkToolText(skimBase, capNow(), true) and rewrite(..., true) with no prior. When normalization expands a pre-capped skim past cap, headTailWithin recomputes omitted from the already-truncated skimBase length, understating the final omitted count by the pre-cap omission.",
+        "title": "plugins/omp-token-opt/src/core.ts flag-off rewrite path sanitizes already-shrunk text via sanitizeFlagOff/normalizeCheckedOutput, which strips balanced isolates and other controls retained by shrinkTo",
+        "body": "plugins/omp-token-opt/src/core.ts flag-off rewrite path sanitizes already-shrunk text via sanitizeFlagOff/normalizeCheckedOutput, which strips balanced isolates and other controls retained by shrinkToolText/emissionInfoFromBounded from the head/tail, but the omitted marker is only adjusted on the >cap recut path and recut drops are measured from the stripped text. Stropped retained control chars are therefore not counted as omitted (e.g. the added flag-off isolate accounting tests in normalize.test.ts expect omitted == inputLength - retainedCopied, but the retained U+2066/U+2069 chars stripped by sanitize are neither in the final text nor in the marker claim), understating the omitted count whenever flag-off sanitization removes characters from retained slices.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,16 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5ade2d1c258a74205239b043ece9cf459f49f258",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Flag-on main path ships an OSC/DCS/C1 payload suffix as plain text: collapseBoundedSplice re-slices the tail by length after collapsing repeated lines, losing the escape-adjustment boundedJoined appli",
-        "body": "Flag-on main path ships an OSC/DCS/C1 payload suffix as plain text: collapseBoundedSplice re-slices the tail by length after collapsing repeated lines, losing the escape-adjustment boundedJoined applied, and emission precedes normalization so no later scan sees the introducer.\n\nChain: 1) Attacker-controlled oversize tool output contains repeated filler lines in the bounded head/tail and a long OSC/DCS/C1 string in the true tail whose printable suffix is attacker instructions. 2) boundedJoined escape-adjusts the true tail start past any sequence spanning the cut. 3) collapseBoundedSplice collapses repeated lines in the prefix+tail splice and recomputes prefix/tail by raw length slicing of the collapsed text, so the new tail can start inside the escape payload with its introducer in the preceding collapsed head or omitted middle. 4) emissionInfoFromBounded scans only the retained bounded.tail for introducers before its re-cut, finds none, and retains only printable suffix bytes. 5) The main path feeds that emission into normalizeCheckedBounded only afterwards, so normalization never sees the introducer and passes the suffix as clean. 6) finalizeAlreadyNormalized's introducer-only gate likewise passes it, and the model receives attacker payload bytes as trusted plain tool text even with normalizeOutput enabled.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: collapseBoundedSplice recomputes tail as collapsed.slice(collapsed.length-tailLen) with no escapeAdjustedTailStart, while the main path orders emissionInfoFromBounded before normalizeCheckedBounded on boundedSource\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "b993b098c25377344962118ae1866843f65f6164",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput bash branch does readFileSync(tok, \"utf8\").slice(0, 65536) on every script-extension token in a bash input, reading the entire mentioned file before",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput bash branch does readFileSync(tok, \"utf8\").slice(0, 65536) on every script-extension token in a bash input, reading the entire mentioned file before slicing and with no stat/size/O_NONBLOCK bound (unlike the bounded fd reads in skim.ts readSkimSpan). A bash command mentioning a very large .sh/.ts/.js file forces an unbounded read into memory on every bash result (eviction is also invoked twice on the main success path), and a FIFO/device with a script suffix can block the synchronous toolResult handler indefinitely.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -80,37 +76,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5ade2d1c258a74205239b043ece9cf459f49f258",
+        "headSha": "b993b098c25377344962118ae1866843f65f6164",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Skim branch discards checked.priorOmitted and rewrite/finalizeAlreadyNormalized is called with no prior, so a pre-capped skim that shrinkToolText re-cuts understates omission by the genuine pre-cap om",
-        "body": "Skim branch discards checked.priorOmitted and rewrite/finalizeAlreadyNormalized is called with no prior, so a pre-capped skim that shrinkToolText re-cuts understates omission by the genuine pre-cap omission and hides skimmed-out declarations.\n\nChain: 1) Attacker-controlled oversize source file is read; skimSource keeps up to 80 declaration lines (each possibly long) and drops a FAIL declaration/body in the middle. 2) normalizeCheckedBounded pre-caps skimmedRaw at capNow(), inserting a genuine omitted marker and returning priorOmitted covering the pre-cap omission. 3) The skim branch keeps only skimChecked.text as skimBase, discards priorOmitted, and passes skimBase to shrinkToolText(...,true), which collapses duplicates and headTailWithin recomputes omitted solely from the already-truncated skimBase length. 4) rewrite(shrunkSkim.text, true) calls finalizeAlreadyNormalized with priorOmitted undefined, so recutMarkedOmitted trusts the in-text marker claim from step 3. 5) The emitted skim therefore shows PASS head/tail declarations with a small omitted count roughly covering only the second cut, concealing the large pre-cap omission; the model treats the skim as near-complete file content.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: skim branch destructures only skimChecked.text (not priorOmitted) and calls rewrite(...,true) with no priorOmitted argument, while the main/rtk/error paths thread checked.priorOmitted into normalizeCheckedBounded/recutMarkedOmitted\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "5ade2d1c258a74205239b043ece9cf459f49f258",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/skim.ts"
-        },
-        "title": "Stat-less skim entries served on expectedHash alone, combined with split-path eviction evasion in a non-bash execution tool and read_span marker recut with undefined prior, let a stale archived PASS v",
-        "body": "Stat-less skim entries served on expectedHash alone, combined with split-path eviction evasion in a non-bash execution tool and read_span marker recut with undefined prior, let a stale archived PASS version be served as the pinned current content.\n\nChain: 1) A read result for a resolver-blind/virtual path is skimmed and archived stat-less via rememberSkim, with the random hash pin published in the skim marker; the archived body retains PASS head/tail lines and a FAIL middle, and its tail carries CR/TAB bytes plus a marker-like line. 2) A later mutation through a non-bash execution/notebook tool rewrites the underlying remote/virtual file with the path split across strings (e.g. 'src/kept' and '.ts' concatenated at runtime, or base64-encoded): evictSkimForInput only forgetSkim's exact strings containing a separator and forgetSkimMentioned checks substrings/basename of the joined strings, neither of which contains 'kept.ts', and the unconditional clearSkimArchive applies only when toolName is exactly 'bash'. 3) read_span with expectedHash from the skim marker reaches readSkimSpan's stat-less branch: while the path remains unresolved from the plugin cwd (skimStat null) it serves the archived body on the hash pin alone with no stat/content recheck. 4) normalizeCheckedBounded expands CR/TAB so the span exceeds the 200-line and span caps; cappedLines/recutMarkedOmitted runs with spanPrior only when shrunkSpan===cappedLines, otherwise finalizeAlreadyNormalized receives priorOmitted undefined and trusts the in-text marker claim. 5) The model sees stale PASS head/tail under its own expectedHash pin plus a small omitted count and approves/edits based on it, missing both the rewrite and the FAIL middle.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: skim.ts stat-less branch serves when skimStat(key)===null and expectedHash matches with no on-disk pin, while core.ts evictSkimForInput's unconditional clearSkimArchive is gated on toolName==='bash' and its mention eviction is substring/basename based over the joined input strings\" is not driver-verifiable and does not lift the ceiling",
+        "title": "collapseBoundedSplice escape-adjusts its re-sliced tail but emissionInfoFromBounded only scans bounded.tail for introducers before its re-cut; a window starting inside a long OSC/DCS/C1 payload whose ",
+        "body": "collapseBoundedSplice escape-adjusts its re-sliced tail but emissionInfoFromBounded only scans bounded.tail for introducers before its re-cut; a window starting inside a long OSC/DCS/C1 payload whose introducer lies before the window can still emit the printable payload suffix as plain text, bypassing normalizeCheckedBounded/finalizeAlreadyNormalized introducer gates even flag-on.\n\nChain: 1) Attacker-controlled oversize tool output contains repeated filler lines and a long OSC/DCS/C1 sequence spanning the bounded tail cut, with attacker instructions in its printable payload suffix. 2) boundedJoined escape-adjusts the true tail start, but collapseBoundedSplice collapses duplicate lines in the prefix+tail splice and recomputes prefix/tail by raw length (collapsed.slice(0,headLen) / last tailLen chars) with no escape-adjusted tail start, unlike boundedJoined. 3) The new tail can therefore start inside the escape payload, its introducer now in the preceding collapsed head or omitted middle. 4) emissionInfoFromBounded scans only the retained bounded.tail for introducers before its re-cut, finds none, and retains only printable suffix bytes. 5) The main path feeds that emission into normalizeCheckedBounded only afterwards, so normalization never sees the introducer and passes the suffix as clean. 6) finalizeAlreadyNormalized's introducer-only gate likewise passes it, and the model receives attacker payload bytes as trusted plain tool text even with normalizeOutput enabled.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: collapseBoundedSplice recomputes tail by raw length slicing with no escapeAdjustedTailStart (unlike boundedJoined), while the main path orders emissionInfoFromBounded before normalizeCheckedBounded on boundedSource\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -128,7 +103,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.75"
+        "detail": "score 2 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -138,7 +113,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -153,7 +128,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -257,17 +232,17 @@
         }
       ]
     },
-    "synthesisAt": 1797452786691,
-    "signature": "d7971a24e88e35b0b54c5d528baa63c06e8509b508439cf3ff1505b746eaba78"
+    "synthesisAt": 1797453187256,
+    "signature": "8c938d982fca0d31bfcd96470ea425c2e8c32ff2a86d540249b7c95d4f641d97"
   },
   "panelScore": {
     "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 3,
+    "openMajors": 3,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -278,7 +253,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 4,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -310,20 +285,18 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Flag-on main path ships an OSC/DCS/C1 payload suffix as plain text: collapseBoundedSplice re-slices the tail by length a",
-      "plugins/omp-token-opt/src/core.ts|security|Skim branch discards checked.priorOmitted and rewrite/finalizeAlreadyNormalized is called with no prior, so a pre-capped",
-      "plugins/omp-token-opt/src/skim.ts|security|Stat-less skim entries served on expectedHash alone, combined with split-path eviction evasion in a non-bash execution t",
-      "|correctness|plugins/omp-token-opt/src/core.ts collapseBoundedSplice re-slices prefix/tail from the collapsed splice (last tailLen ch",
-      "|correctness|plugins/omp-token-opt/src/core.ts skim branch discards normalizeCheckedBounded's priorOmitted: skimBase is passed to shr"
+      "plugins/omp-token-opt/src/core.ts|security|collapseBoundedSplice escape-adjusts its re-sliced tail but emissionInfoFromBounded only scans bounded.tail for introduc",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput bash branch does readFileSync(tok, \"utf8\").slice(0, 65536) on every ",
+      "|correctness|plugins/omp-token-opt/src/core.ts flag-off rewrite path sanitizes already-shrunk text via sanitizeFlagOff/normalizeCheck",
+      "|correctness|plugins/omp-token-opt/src/skim.ts readSkimSpan stat-less branch unconditionally returns null, breaking the pinned virtua"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|The skim branch discards skimChecked.priorOmitted: skimBase from normalizeCheckedBounded(skimmedRaw) is passed to shrink",
-      "plugins/omp-token-opt/src/core.ts|correctness|evictSkimForInput's bash branch calls clearSkimArchive() unconditionally before inspecting script tokens, which makes th",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-on main path launders an escape-sequence payload suffix into trusted plain text via collapse re-slicing Chain: 1) A",
-      "plugins/omp-token-opt/src/core.ts|security|Skim pre-cap omission discarded before shrinkToolText, letting a re-cut understate dropped declarations and hide a FAIL ",
-      "plugins/omp-token-opt/src/core.ts|security|collapseBoundedSplice recomputes prefix/tail by slicing the collapsed splice (collapsed.slice(0, headLen) and slice(coll",
-      "plugins/omp-token-opt/src/skim.ts|security|Stale stat-less skim archive served as pinned current content, with forged read_span omission concealing the rewritten F",
-      "plugins/omp-token-opt/src/skim.ts|security|readSkimSpan's stat-less branch serves an archived body on expectedHash equality alone while the path remains unresolved"
+      "plugins/omp-token-opt/src/core.ts|correctness|The skim branch only threads skimChecked.priorOmitted into rewrite when skimPrior !== undefined, but skimPrior is define",
+      "plugins/omp-token-opt/src/core.ts|security|Bash skim-eviction reads attacker-named script tokens with an unbounded readFileSync before slicing, so a benign bash co",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-on main path still launders an escape-payload suffix into trusted plain text when duplicate-line collapse shifts th",
+      "plugins/omp-token-opt/src/core.ts|security|Main-path finalize trusts a marker claim after balance expansion: rewrite is called without the known prior omission, so",
+      "plugins/omp-token-opt/src/core.ts|security|collapseBoundedSplice re-derives prefix and tail by raw slicing of the collapsed splice (collapsed.slice(0, headLen) and",
+      "plugins/omp-token-opt/src/skim.ts|correctness|readSkimSpan's stat-less branch unconditionally returns null, so archived entries for unresolved/virtual paths can never"
     ]
   },
   "perLens": [
@@ -336,7 +309,7 @@
     },
     {
       "lens": "ember",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -350,7 +323,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -364,7 +337,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-5ade2d1c258a",
+    "runId": "ci-swcstudiospace/ultrathink-530-b993b098c253",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

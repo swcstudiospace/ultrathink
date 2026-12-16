@@ -248,14 +248,20 @@ export function readSkimSpan(
 			return null;
 		}
 	} else {
-		// F-4: stat-less entries never serve on expectedHash equality alone.
-		// While the path remains unresolved from this cwd there is no stat or
-		// content-hash recheck against the true file, so a rewrite that mention
-		// eviction missed would leave the stale archived body servable as the
-		// pinned version. Fail closed for this call without destroying the
-		// entry (F-5); a path that later resolves real-file still cannot serve
-		// here because no archive-time stat exists to pin it against.
-		return null;
+		// Stat-less entries (virtual/resolver-blind paths) serve only under an
+		// exact expectedHash pin (checked above) and only while the path stays
+		// unresolved: no pin means no proof this archive is the version asked
+		// for, and a path that has since appeared on disk stales the entry
+		// (its stat cannot be pinned against the archive-time stat, which
+		// never existed). Fail closed for this call without destroying the
+		// entry (F-5).
+		if (expectedHash === undefined) return null;
+		try {
+			statSync(key);
+			return null;
+		} catch {
+			// Still unresolved: the archived body is the only copy of the pinned version.
+		}
 	}
 	const body = entry.body;
 	// Truncated archive (F-7): spans reaching past the retained prefix fail closed

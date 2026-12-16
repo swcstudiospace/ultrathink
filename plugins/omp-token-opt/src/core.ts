@@ -938,49 +938,108 @@ function collapseBoundedSplice(
 	headLen: number,
 	tailLen: number,
 ): { text: string; length: number; truncated: boolean; prefix: string; tail: string } {
-	const lines = bounded.text.split("\n");
-	const out: string[] = [];
-	let i = 0;
-	while (i < lines.length) {
-		const line = lines[i] ?? "";
-		let j = i + 1;
-		while (j < lines.length && lines[j] === line) j += 1;
-		const count = j - i;
-		out.push(count > 1 ? `${line} ×${count}` : line);
-		i = j;
+	const collapseLines = (s: string): string => {
+		const lines = s.split("\n");
+		const out: string[] = [];
+		let i = 0;
+		while (i < lines.length) {
+			const line = lines[i] ?? "";
+			let j = i + 1;
+			while (j < lines.length && lines[j] === line) j += 1;
+			const count = j - i;
+			out.push(count > 1 ? `${line} ×${count}` : line);
+			i = j;
+		}
+		return out.join("\n");
+	};
+	// Escape-adjust both cuts by scanning the fragment each cut lands in: a head
+	// cut spanning a sequence truncates at its introducer; a tail cut spanning
+	// one advances past its end, so no payload suffix ships as plain text.
+	const adjustHead = (s: string, end: number): number => {
+		let head = Math.min(Math.max(0, end), s.length);
+		try {
+			ESCAPE_INTRO_RE.lastIndex = 0;
+			let m: RegExpExecArray | null;
+			while ((m = ESCAPE_INTRO_RE.exec(s)) !== null && m.index < head) {
+				const seqEnd = escapeSequenceEndAt(s, m.index);
+				if (seqEnd > head) {
+					head = m.index;
+					break;
+				}
+				ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
+			}
+		} catch {
+			// fall through with unadjusted head
+		} finally {
+			ESCAPE_INTRO_RE.lastIndex = 0;
+		}
+		return head;
+	};
+	const adjustTail = (s: string, start: number): number => {
+		let tail = Math.min(Math.max(0, start), s.length);
+		try {
+			ESCAPE_INTRO_RE.lastIndex = 0;
+			let m: RegExpExecArray | null;
+			while ((m = ESCAPE_INTRO_RE.exec(s)) !== null && m.index < tail) {
+				const seqEnd = escapeSequenceEndAt(s, m.index);
+				if (seqEnd > tail) {
+					tail = seqEnd;
+					break;
+				}
+				ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
+			}
+		} catch {
+			// fall through with unadjusted tail
+		} finally {
+			ESCAPE_INTRO_RE.lastIndex = 0;
+		}
+		return tail;
+	};
+	// Collapse the prefix and tail fragments separately, never across the
+	// artificial prefix/tail separator LF: in the original the fragments are
+	// separated by the omitted middle, so a repeated line straddling the
+	// separator is not a consecutive duplicate and must not merge. Joint
+	// collapse would pull the re-derived tail window back across the
+	// separator (and the head slice forward into the tail), letting a
+	// retained fragment begin/end inside a payload whose introducer sits in
+	// the discarded/other fragment, where emission (which only scans
+	// bounded.tail) cannot see it.
+	const isSplice =
+		bounded.text.length === bounded.prefix.length + 1 + bounded.tail.length &&
+		bounded.text[bounded.prefix.length] === "\n";
+	if (!isSplice) {
+		const collapsed = collapseLines(bounded.text);
+		const removed = bounded.text.length - collapsed.length;
+		if (removed <= 0) return bounded;
+		const headEnd = adjustHead(collapsed, headLen);
+		const tailStart = advanceTailPastOrphans(
+			collapsed,
+			adjustTail(collapsed, Math.max(0, collapsed.length - tailLen)),
+		);
+		return {
+			text: collapsed,
+			length: Math.max(collapsed.length, bounded.length - removed),
+			truncated: true,
+			prefix: collapsed.slice(0, headEnd),
+			tail: collapsed.slice(Math.max(tailStart, headEnd)),
+		};
 	}
-	const collapsed = out.join("\n");
+	const collapsedPrefix = collapseLines(bounded.prefix);
+	const collapsedTail = collapseLines(bounded.tail);
+	const collapsed = `${collapsedPrefix}\n${collapsedTail}`;
 	const removed = bounded.text.length - collapsed.length;
 	if (removed <= 0) return bounded;
-	// F-1: collapse shifts the tail start; re-derive it escape-adjusted in collapsed
-	// coordinates (scanning the full collapsed splice, not only the retained tail)
-	// so a cut landing inside an OSC/DCS/C1 payload whose introducer sits in the
-	// discarded collapsed head advances past the sequence instead of shipping its
-	// payload suffix as plain text (emission/normalize only see the retained tail).
-	let tailStart = Math.max(0, collapsed.length - tailLen);
-	try {
-		ESCAPE_INTRO_RE.lastIndex = 0;
-		let m: RegExpExecArray | null;
-		while ((m = ESCAPE_INTRO_RE.exec(collapsed)) !== null && m.index < tailStart) {
-			const seqEnd = escapeSequenceEndAt(collapsed, m.index);
-			if (seqEnd > tailStart) {
-				tailStart = seqEnd;
-				break;
-			}
-			ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
-		}
-	} catch {
-		// fall through with unadjusted tail start
-	} finally {
-		ESCAPE_INTRO_RE.lastIndex = 0;
-	}
-	tailStart = advanceTailPastOrphans(collapsed, tailStart);
+	const headEnd = adjustHead(collapsedPrefix, headLen);
+	const tailStart = advanceTailPastOrphans(
+		collapsedTail,
+		adjustTail(collapsedTail, Math.max(0, collapsedTail.length - tailLen)),
+	);
 	return {
 		text: collapsed,
 		length: Math.max(collapsed.length, bounded.length - removed),
 		truncated: true,
-		prefix: collapsed.slice(0, headLen),
-		tail: collapsed.slice(tailStart),
+		prefix: collapsedPrefix.slice(0, headEnd),
+		tail: collapsedTail.slice(tailStart),
 	};
 }
 
@@ -2636,7 +2695,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					// recompute omission from skimBase.length and understate it by the
 					// pre-cap omission; re-cut with the known prior add-back (mirroring
 					// the main alreadyMarked path) and carry it into rewrite.
-					const skimPrior = skimChecked?.preCapped ? skimChecked.priorOmitted : undefined;
+					// F-3: thread the known prior whenever normalizeCheckedBounded ran, not only when preCapped: priorOmitted is its true omission (0 when nothing was pre-capped), and passing it defined makes recutMarkedOmitted ignore any in-text marker claim instead of trusting a forged marker in skimmedRaw.
+					const skimPrior = skimChecked ? skimChecked.priorOmitted : undefined;
 					const shrunkSkim =
 						skimPrior !== undefined &&
 						skimBase.length > capNow() &&
