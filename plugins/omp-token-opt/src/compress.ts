@@ -53,6 +53,22 @@ function headTail(text: string, cap: number): string {
 		const first = tail.charCodeAt(0);
 		if (first >= 0xdc00 && first <= 0xdfff) tail = tail.slice(1);
 	}
+	// Grapheme-safe cuts: never start the tail with a combining/format/joiner/selector/skin-tone/
+	// regional-indicator orphan, and never end the head with a dangling ZWJ or half a flag pair.
+	const leadingOrphan = (cp: number): boolean =>
+		cp === 0x200d ||
+		(cp >= 0xfe00 && cp <= 0xfe0f) ||
+		(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+		(cp >= 0x1f1e6 && cp <= 0x1f1ff) ||
+		/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
+	while (tail.length > 0) {
+		const cp = tail.codePointAt(0) ?? 0;
+		if (!leadingOrphan(cp)) break;
+		tail = tail.slice(cp > 0xffff ? 2 : 1);
+	}
+	while (head.endsWith("\u200d")) head = head.slice(0, -1);
+	const trailingFlags = head.match(/(?:[\uD83C\uD83D][\uDDE6-\uDDFF])+$/);
+	if (trailingFlags && trailingFlags[0].length % 4 !== 0) head = head.slice(0, -4);
 	const omitted = text.length - head.length - tail.length;
 	return `${head}\n… omitted ${omitted} chars …\n${tail}`;
 }

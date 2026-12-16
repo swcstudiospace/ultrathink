@@ -338,8 +338,39 @@ function isZeroWidthCodePoint(cp: number): boolean {
 		(cp >= 0xd7b0 && cp <= 0xd7c6) ||
 		(cp >= 0xd7cb && cp <= 0xd7fb) ||
 		(cp >= 0xe0100 && cp <= 0xe01ef) ||
+		(cp >= 0x0bbe && cp <= 0x0bcd) ||
+		(cp >= 0x0c3e && cp <= 0x0c4d) ||
+		(cp >= 0x0c55 && cp <= 0x0c57) ||
+		(cp >= 0x0c62 && cp <= 0x0c63) ||
+		(cp >= 0x0cbe && cp <= 0x0ccd) ||
+		(cp >= 0x0d42 && cp <= 0x0d4d) ||
+		cp === 0x0d02 ||
+		cp === 0x0d57 ||
+		cp === 0x0eb1 ||
+		(cp >= 0x0eb4 && cp <= 0x0ebc) ||
+		(cp >= 0x0ec8 && cp <= 0x0ecd) ||
+		(cp >= 0x180b && cp <= 0x180d) ||
+		(cp >= 0x17b4 && cp <= 0x17d3) ||
+		(cp >= 0x102d && cp <= 0x1030) ||
+		(cp >= 0x1032 && cp <= 0x1037) ||
+		(cp >= 0x1039 && cp <= 0x103a) ||
+		(cp >= 0x103d && cp <= 0x103e) ||
+		(cp >= 0x0f71 && cp <= 0x0f84) ||
+		(cp >= 0x0f86 && cp <= 0x0f87) ||
+		(cp >= 0x0f8d && cp <= 0x0f97) ||
+		(cp >= 0x0f99 && cp <= 0x0fbc) ||
+		(cp >= 0x0b56 && cp <= 0x0b57) ||
 		hasProperty(MARK_RE, cp) ||
 		hasProperty(FORMAT_RE, cp)
+	);
+}
+
+/** Virama/link signs: the following consonant joins the previous base into one conjunct glyph (no extra cell). */
+function isVirama(cp: number): boolean {
+	return (
+		cp === 0x094d || cp === 0x09cd || cp === 0x0acd || cp === 0x0b4d || cp === 0x0bcd ||
+		cp === 0x0c4d || cp === 0x0ccd || cp === 0x0d4d || cp === 0x17d2 || cp === 0x1baa ||
+		cp === 0x1039 || cp === 0xa986 || cp === 0x110b9 || cp === 0x11133
 	);
 }
 
@@ -367,7 +398,7 @@ function charWidth(
 	nextNextCp: number | null,
 	unpairedRegionalIndicator: boolean,
 ): number {
-	if (afterZwj) return 0;
+	if (afterZwj || isVirama(prevCp)) return 0;
 	// A skin-tone modifier extends the preceding emoji's single grapheme instead of adding a cell.
 	if (cp >= 0x1f3fb && cp <= 0x1f3ff && isEmojiCodePoint(prevSignificantCp)) return 0;
 	if (hasProperty(SPACE_MARK_RE, cp)) {
@@ -442,8 +473,8 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 		}
 		if (code === CR || code === 0x2028 || code === 0x2029 || code === 0x85 || code === 0x0b || code === 0x0c) {
 			const crlf = code === CR && i + 1 < text.length && text.charCodeAt(i + 1) === LF;
-			// Folding a CRLF pair is neutral; folding any other line break changes line structure.
-			if (!crlf) sanitized = true;
+			// Any fold changes the emitted text (CRLF included): it must rewrite, not pass verbatim.
+			sanitized = true;
 			out += "\n";
 			col = 0;
 			prevCp = code;
@@ -454,6 +485,8 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			continue;
 		}
 		if (code === TAB) {
+			// TAB expansion changes visible displacement: rewrite-triggering, never verbatim.
+			sanitized = true;
 			const width = 8 - (col % 8);
 			out += " ".repeat(width);
 			col += width;

@@ -74,6 +74,14 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("\u2605\ufe0f\tb")).toBe("\u2605\ufe0f      b");
 		expect(normalizeOutput("1\ufe0f\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
 	});
+	test("tab stops count viramas, Lao/Mongolian marks and conjuncts as zero-width (F-4)", () => {
+		expect(normalizeOutput("a\u0bcd\tb")).toBe("a\u0bcd       b");
+		expect(normalizeOutput("a\u0c4d\tb")).toBe("a\u0c4d       b");
+		expect(normalizeOutput("a\u0d4d\tb")).toBe("a\u0d4d       b");
+		expect(normalizeOutput("a\u0eb1\tb")).toBe("a\u0eb1       b");
+		expect(normalizeOutput("a\u180b\tb")).toBe("a\u180b       b");
+		expect(normalizeOutput("\u0915\u094d\u0915\tb")).toBe("\u0915\u094d\u0915       b");
+	});
 	test("format code points and stray variation selectors are stripped; ZWJ/VS16 survive only in emoji (F-2)", () => {
 		for (const code of [0x200b, 0x200c, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0xfeff, 0x180e, 0xfff9, 0xfffa, 0xfffb, 0x00ad]) {
 			expect(normalizeOutput(`a${String.fromCharCode(code)}b`)).toBe("ab");
@@ -95,8 +103,8 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("a\u000cb")).toBe("a\nb");
 		expect(normalizeCheckedOutput("a\u0085b")).toEqual({ text: "a\nb", sanitized: true });
 	});
-	test("only escape/C1/CR stripping counts as sanitized; CRLF and TAB folding do not (F-1)", () => {
-		expect(normalizeCheckedOutput("a\r\nb\tc")).toEqual({ text: "a\nb       c", sanitized: false });
+	test("any emitted difference counts as sanitized, including CRLF and TAB folding (F-1)", () => {
+		expect(normalizeCheckedOutput("a\r\nb\tc")).toEqual({ text: "a\nb       c", sanitized: true });
 		expect(normalizeCheckedOutput("a\rb")).toEqual({ text: "a\nb", sanitized: true });
 		expect(normalizeCheckedOutput("\x1b[31ma\tb")).toEqual({ text: "a       b", sanitized: true });
 		expect(normalizeCheckedOutput("a\u2028b")).toEqual({ text: "a\nb", sanitized: true });
@@ -316,35 +324,34 @@ describe("normalizeOutput through the core", () => {
 		).toBeUndefined();
 	});
 
-	test("on: CRLF folding alone is not rewritten or booked as normalize", async () => {
+	test("on: CRLF folding alone rewrites (F-1)", async () => {
 		const host = mount(true);
 		await host.emit("sessionStart", { sessionId: "norm-crlf" });
-		expect(
-			await host.emit("toolResult", {
-				toolName: "bash",
-				texts: ["plain\r\nlines here\r\n".repeat(20)],
-			}),
-		).toBeUndefined();
-		expect(host.savings().at(-1)?.points ?? []).toEqual([]);
+		const reply = await host.emit("toolResult", {
+			toolName: "bash",
+			texts: ["plain\r\nlines here\r\n".repeat(20)],
+		});
+		expect(reply?.text).toBe("plain\nlines here\n".repeat(20));
 	});
 
-	test("on: TAB expansion (with or without CRLF) alone is not rewritten or booked (F-1)", async () => {
+	test("on: TAB expansion (with or without CRLF) alone rewrites but books no saving (F-1/F-2)", async () => {
 		const host = mount(true);
 		await host.emit("sessionStart", { sessionId: "norm-tab" });
-		expect(
-			await host.emit("toolResult", { toolName: "bash", texts: ["col\tvalue\n".repeat(20)] }),
-		).toBeUndefined();
-		expect(
-			await host.emit("toolResult", { toolName: "bash", texts: ["a\tb\r\n".repeat(20)] }),
-		).toBeUndefined();
+		const tabOnly = await host.emit("toolResult", { toolName: "bash", texts: ["col\tvalue\n".repeat(20)] });
+		expect(tabOnly?.text).toBe("col     value\n".repeat(20));
+		const tabCrlf = await host.emit("toolResult", { toolName: "bash", texts: ["a\tb\r\n".repeat(20)] });
+		expect(tabCrlf?.text).toBe("a       b\n".repeat(20));
 		expect(host.savings().at(-1)?.points ?? []).toEqual([]);
 		const rtk = await host.emit("toolResult", {
 			toolName: "bash",
 			input: { command: "rtk ls" },
 			texts: ["col\tvalue\n".repeat(20)],
 		});
-		expect(rtk).toBeUndefined();
+		expect(rtk?.text).toBe("col     value\n".repeat(20));
 		expect(host.savings().at(-1)?.points ?? []).toEqual([]);
+		// Cf-only payloads also rewrite with the format code point stripped (F-3).
+		const cfOnly = await host.emit("toolResult", { toolName: "bash", texts: ["FAIL\u200b hidden"] });
+		expect(cfOnly?.text).toBe("FAIL hidden");
 	});
 
 	test("on: escapes stripped alongside a TAB still rewrite with the TAB expanded (F-1)", async () => {
@@ -376,5 +383,30 @@ describe("normalizeOutput through the core", () => {
 		});
 		expect(reply?.text.includes("\x1b")).toBe(false);
 		expect(reply?.text).toContain("ok");
+		// Skim + TAB + ESC: rewriting is triggered by the change, booking never reports a
+		// saving for text that grew (F-6).
+		const tabbed = await host.emit("toolResult", {
+			toolName: "read",
+			input: { path: "src/x.ts" },
+			texts: [`export function kept() {\t\x1b[32mok\x1b[0m\n${"x".repeat(13_000)}\n`],
+		});
+		expect(tabbed?.text.includes("\x1b")).toBe(false);
+		expect(tabbed?.text.includes("\t")).toBe(false);
+		expect(tabbed?.text).toContain("export function kept()");
+	});
+
+	test("on: read_span normalizes before the 200-line cap (F-5)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-span" });
+		const firstLine = `export function kept() {${"\rsecond".repeat(250)}`;
+		await host.emit("toolResult", {
+			toolName: "read",
+			input: { path: "src/span.ts" },
+			texts: [`${firstLine}\n${"x".repeat(13_000)}\n`],
+		});
+		const span = await host.callTool("read_span", { path: "src/span.ts", start: 1, end: 200 });
+		const text = span.content?.[0]?.type === "text" ? span.content[0].text : "";
+		expect(text.includes("\r")).toBe(false);
+		expect(text.split("\n").length).toBeLessThanOrEqual(200);
 	});
 });

@@ -561,8 +561,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				const raw = text.split("\n").slice(0, 200).join("\n");
-				const capped = flags.normalizeOutput ? normalizeOutput(raw) : raw;
+				// Normalize before the line cap: bare CR/U+2028/NEL/VT/FF only become LF during
+				// normalization, so capping raw \n lines first could emit far more than 200 lines.
+				const normalized = flags.normalizeOutput ? normalizeOutput(text) : text;
+				const capped = normalized.split("\n").slice(0, 200).join("\n");
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
 				return {
@@ -804,8 +806,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 								saved: baseline - current,
 							});
 						}
-						spendBudget(normalized);
-						return rewrite(normalized);
+						const emitted = rewrite(normalized);
+						spendBudget(emitted.text);
+						return emitted;
 					}
 				}
 				spendBudget(joined);
@@ -816,38 +819,40 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// matches the emitted text, and fall through to the main path when skim saves nothing so a
 			// sanitized-but-not-shorter read result still rewrites instead of returning undefined (F-2).
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
-				let skimmed = skimSource(joined, event.input.path);
-				const skimSaved = skimmed.length < joined.length;
+				// Normalize before skim/shrink/booking: skim operates on normalized lines and all
+				// token math is against the final emitted text, so TAB expansion cannot sneak past.
+				const skimChecked = flags.normalizeOutput ? normalizeCheckedOutput(joined) : null;
+				const skimBase = skimChecked ? skimChecked.text : joined;
+				const skimSanitized = skimChecked?.sanitized ?? false;
+				let skimmed = skimSource(skimBase, event.input.path);
+				const skimSaved = skimmed.length < skimBase.length;
 				if (skimSaved) rememberSkim(event.input.path, joined);
-				if (flags.normalizeOutput) skimmed = normalizeOutput(skimmed);
 				let skimShrinkSaved = false;
 				if (budget) {
 					const shrunkSkim = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP));
 					skimShrinkSaved = shrunkSkim.saved > 0;
 					skimmed = shrunkSkim.text;
-					if (flags.normalizeOutput) skimmed = normalizeOutput(skimmed);
 				}
-				const baseline = estimateTokens(joined);
-				const emitted = rewrite(skimmed);
-				const current = estimateTokens(emitted.text);
-				const skimChecked = flags.normalizeOutput ? normalizeCheckedOutput(joined) : null;
-				const skimSanitized = skimChecked?.sanitized ?? false;
-				if (baseline > current && (skimSaved || skimShrinkSaved || skimSanitized)) {
-					// Book normalize (joined -> normalized joined) and compress (normalized joined -> emitted)
-					// separately, mirroring the main path: a skim that saved nothing must not book the strip
-					// saving as compress. The compress point owns the single budget spend on the emitted text.
-					const compressBaseline = skimSanitized ? estimateTokens(skimChecked?.text ?? joined) : baseline;
-					if (skimSanitized && compressBaseline < baseline) {
-						record({
-							at: Date.now(),
-							source: "normalize",
-							baseline,
-							current: compressBaseline,
-							saved: baseline - compressBaseline,
-						});
-					}
-					if (compressBaseline > current) compressRecord(compressBaseline, current, emitted.text);
-					else spendBudget(emitted.text);
+				if (skimSaved || skimShrinkSaved || skimSanitized) {
+					const baseline = estimateTokens(joined);
+					const emitted = rewrite(skimmed);
+					const emittedTokens = estimateTokens(emitted.text);
+					// Telescoping split (joined -> normalized joined -> emitted); book only when the
+					// final emitted text actually saves against the original baseline.
+					const compressBaseline = skimSanitized ? estimateTokens(skimBase) : baseline;
+					if (emittedTokens < baseline) {
+						if (skimSanitized && compressBaseline < baseline) {
+							record({
+								at: Date.now(),
+								source: "normalize",
+								baseline,
+								current: compressBaseline,
+								saved: baseline - compressBaseline,
+							});
+						}
+						if (compressBaseline > emittedTokens) compressRecord(compressBaseline, emittedTokens, emitted.text);
+						else spendBudget(emitted.text);
+					} else spendBudget(emitted.text);
 					return emitted;
 				}
 			}
@@ -855,45 +860,39 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// attacker-controlled ESC/C1/bare-CR as bash output and reaches the same transcript.
 			const checked = flags.normalizeOutput ? normalizeCheckedOutput(joined) : null;
 			const normalizedText = checked ? checked.text : joined;
-			// A CRLF-only or TAB-only difference is not an escape strip: keep the verbatim joined text (and book no
-			// normalize point) so line endings and tabs survive exactly as before normalization existed. Any other
-			// difference (ESC/C1/C0 stripped, or a bare CR folded to LF) is sanitization and rewrites
-			// unconditionally (F-3): it must not be gated on estimateTokens(out) < estimateTokens(joined), which a
-			// short escape may not cross.
+			// Normalize FIRST (TAB expansion/CRLF folding/Cf stripping all count as changed), then
+			// shrink the normalized text and book only against the final emitted text. A sanitized
+			// result rewrites even when it grows tokens; it just books no saving.
 			const sanitized = checked?.sanitized ?? false;
-			const text = sanitized ? normalizedText : joined;
+			const text = normalizedText;
 			const shrunk = budget
 				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP))
 				: shrinkToolText(text);
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = estimateTokens(joined);
-			const current = estimateTokens(out);
-			if (current >= baseline && !sanitized) {
+			const emitted = rewrite(out);
+			const emittedTokens = estimateTokens(emitted.text);
+			if (!sanitized && shrunk.saved === 0) {
 				spendBudget(joined);
 				return undefined;
 			}
-			// Book normalization and compression as separate points, so the compress saving stays
-			// shrunk.baseline/current (relative to the normalized text) and never absorbs the strip saving.
-			const normalized = estimateTokens(text);
-			// Book and spend against the text rewrite() actually emits: it re-runs normalizeOutput, expanding
-			// any TABs shrink kept verbatim, so shrunk.current/out can understate the emitted tokens.
-			const emitted = rewrite(out);
-			const emittedTokens = estimateTokens(emitted.text);
-			if (shrunk.saved > 0) {
-				// Ledger-only normalize point here: the single budget spend below owns `emitted.text`.
-				if (normalized < baseline) {
+			// Telescoping split (joined -> normalized -> emitted); the compress baseline is the
+			// normalized token count, never a pre-rewrite estimate.
+			const normalizedTokens = estimateTokens(text);
+			if (emittedTokens < baseline) {
+				if (sanitized && normalizedTokens < baseline) {
 					record({
 						at: Date.now(),
 						source: "normalize",
 						baseline,
-						current: normalized,
-						saved: baseline - normalized,
+						current: normalizedTokens,
+						saved: baseline - normalizedTokens,
 					});
 				}
-				if (emittedTokens < shrunk.baseline) compressRecord(shrunk.baseline, emittedTokens, emitted.text);
+				const compressBaseline = sanitized ? normalizedTokens : baseline;
+				if (emittedTokens < compressBaseline) compressRecord(compressBaseline, emittedTokens, emitted.text);
 				else spendBudget(emitted.text);
-			} else if (normalized < baseline) normalizeRecord(baseline, normalized, emitted.text);
-			else spendBudget(emitted.text);
+			} else spendBudget(emitted.text);
 			return emitted;
 		} catch {
 			return undefined;
