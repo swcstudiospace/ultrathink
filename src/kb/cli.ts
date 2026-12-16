@@ -268,7 +268,7 @@ function parseArgs(argv: string[]): ParseOutcome {
 			if (nxt !== undefined)
 				return {
 					ok: false,
-					error: `unknown gen action ${nxt}`,
+					error: `unknown argument ${nxt}`,
 				};
 			continue;
 		}
@@ -342,7 +342,7 @@ function parseArgs(argv: string[]): ParseOutcome {
 		// the unknown-action path, matching the pre-action scan.
 		return {
 			ok: false,
-			error: args.command === "gen" ? `unknown gen action ${arg}` : `unknown argument ${arg}`,
+			error: `unknown argument ${arg}`,
 		};
 	}
 	if (args.daemonNotify === true && args.command !== "sync")
@@ -483,6 +483,9 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 		fd = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
 		const st = fstatSync(fd);
 		if (!st.isFile()) return { id: `${p}:not-regular`, blocked: true };
+		// F-19: oversize identity from fstat only (stable across reads), never from bytes read this pass; also avoids re-reading >16MiB on every errorLine call.
+		if (st.size > 16 * 1024 * 1024)
+			return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}`, blocked: true };
 		const chunks: Buffer[] = [];
 		const hash = createHash("sha256");
 		let hashing = false;
@@ -505,7 +508,7 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 			// (identity bound to content, not size/mtime/ino); past a
 			// hard cap, block the load this call rather than hash unbounded.
 			if (total > 16 * 1024 * 1024)
-				return { id: `${p}:large:${total}:${st.mtimeMs}:${st.ino}`, blocked: true };
+				return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}`, blocked: true };
 			if (hashing) hash.update(buf.subarray(0, n));
 			else if (total > 1024 * 1024) {
 				hashing = true;
@@ -694,13 +697,18 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// diagnostics (SHAs, counts, sizes containing the substring).
 		const lastSeg = segments[segments.length - 1] as string;
 		if (["COUNT", "LENGTH", "SIZE", "BYTES", "VERSION"].includes(lastSeg)) continue;
+		// F-17: endpoint/metadata names (OAUTH_TOKEN_URL, AUTHORITY_URL, *_ENDPOINT/HOST/URI) are not credentials even when the value is long/non-URL-shaped.
+		if (["URL", "URI", "ENDPOINT", "HOST", "HOSTNAME", "PATH", "PORT", "ORIGIN"].includes(lastSeg)) continue;
+		if (segments.includes("AUTHORITY") && !segments.some((s) => s === "TOKEN" || s === "SECRET")) continue;
 		// Purely numeric values are not exact-scrubbed either (the same
 		// corruption for any credential-named numeric config): they go
 		// to the boundary-only list below, so standalone echoes are
 		// scrubbed while SHAs/words containing the digits survive, and
 		// header-shape scrubs still catch Bearer/api-key forms.
 		if (/^-?\d+$/.test(v.trim())) {
-			shortSecretValues.push(v);
+			// F-17: long numeric strong secrets exact-scrubbed so a bare echo embedded in a larger word/URL path cannot survive; short numerics stay boundary-only.
+			if (strong && v.trim().length >= 6) secretValues.push(v);
+			else shortSecretValues.push(v);
 			continue;
 		}
 		// F-16: strong credential values of 4+ chars are exact-scrubbed
@@ -791,14 +799,14 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// config objects - error formatting must not execute arbitrary
 	// getter side-effects (or hang/throw paths) from those objects.
 	// Getter-backed fields are simply not harvested.
-	const walkCred = (root: unknown): void => {
+	const walkCred = (root: unknown, freshSeen?: Map<object, { depth: number; cred: boolean }>): void => {
 		// F-16: track the shallowest depth and strongest credential context
 		// each object was visited under: a shared object first reached
 		// non-credential (or deep) must be re-walked when later reached
 		// under a credential key (or shallower), or its strings never enter
 		// secretValues. Re-walks are bounded: depth strictly decreases or
 		// cred flips false->true, at most once per object each way.
-		const seen = new Map<object, { depth: number; cred: boolean }>();
+		const seen = freshSeen ?? new Map<object, { depth: number; cred: boolean }>();
 		const walk = (o: unknown, depth: number, cred: boolean): void => {
 			if (depth > 4 || typeof o !== "object" || o === null) return;
 			const prev = seen.get(o);
@@ -872,7 +880,14 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				// header-shape scrubs below still apply.
 				let v: unknown;
 				if ("value" in desc) v = desc.value;
-				else continue;
+				else if (desc.get !== undefined && isCred) {
+					// F-18: harvest credential-keyed prototype getters (best-effort, guarded); non-credential getters are never invoked.
+					try { v = desc.get.call(o); } catch { continue; }
+					if (typeof v !== "string") {
+						if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
+						continue;
+					}
+				} else continue;
 				if (typeof v === "string") {
 					if (isCred && harvestable(v)) pushHarvested(v);
 				} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
@@ -885,6 +900,12 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			let proto =
 				typeof root === "object" && root !== null ? Object.getPrototypeOf(root) : null;
 			while (proto !== null && proto !== Object.prototype) {
+				// F-18: fresh seen map per prototype so an instance-walk visit at depth>0 cannot suppress the shallower prototype harvest.
+				const protoWalk = walkCred;
+				void protoWalk;
+				// Re-walk via a fresh-seen invocation by temporarily using a new map through a nested call:
+				// walkCred's own instance walk uses its map; for prototypes call walk with a reset map.
+				seen.clear();
 				walk(proto, 0, false);
 				proto = Object.getPrototypeOf(proto);
 			}
@@ -1005,7 +1026,16 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 						);
 					if (!authorKey && !metaKey && credKey && harvestable(value)) pushHarvested(value);
 				}
-				tail = text.slice(-256);
+				// F-19: wider tail plus numeric/boolean token values so escaped/long keys and non-string JSON credential values are harvested from blocked sources.
+				for (const nm of text.matchAll(/"((?:[^"\\]|\\.)*)"\s*:\s*(-?\d{4,}|true|false)/g)) {
+					const key = nm[1] as string;
+					const normalized = key.toLowerCase();
+					if (/(token|secret|password|passwd|credential|api[_-]?key|apikey|auth)/.test(normalized) && !normalized.includes("author") || normalized.includes("authorization")) {
+						const val = nm[2] as string;
+						if (val !== "true" && val !== "false") pushHarvested(val);
+					}
+				}
+				tail = text.slice(-8192);
 				if (total > readCap) break;
 			}
 			if (buffered === total) {

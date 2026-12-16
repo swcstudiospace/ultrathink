@@ -1414,6 +1414,16 @@ function gitStatusPorcelain(repoRoot: string): string {
 			symlinkSync(join(commonDir, "reftable"), join(fakeCommon, "reftable"), "dir");
 		if (existsSync(join(commonDir, "packed-refs")))
 			symlinkSync(join(commonDir, "packed-refs"), join(fakeCommon, "packed-refs"), "file");
+		// F-26: copy info/refs (dumb-HTTP ref advertisement file) when present so the fake git dir mirrors the real ref state.
+		try {
+			const infoRefsSrc = join(commonDir, "info", "refs");
+			if (existsSync(infoRefsSrc)) {
+				mkdirSync(join(fakeCommon, "info"), { recursive: true });
+				writeFileSync(join(fakeCommon, "info", "refs"), readRegularFileBytes(infoRefsSrc));
+			}
+		} catch {
+			// Unreadable info/refs: packed-refs/loose refs above still describe HEAD.
+		}
 		writeFileSync(join(statusGitDir, "HEAD"), readRegularFileBytes(join(gitDir, "HEAD")));
 		if (existsSync(join(gitDir, "index"))) {
 			writeFileSync(join(statusGitDir, "index"), readRegularFileBytes(join(gitDir, "index")));
@@ -1567,7 +1577,8 @@ function gitStatusPorcelain(repoRoot: string): string {
 					if (state !== "H" && state !== "S" && state !== "V") continue;
 					keep.add(path);
 					if (state === "S") skipWorktree.add(path);
-					if (state === "V" || flag === flag.toLowerCase()) assumeUnchanged.add(path);
+					// F-26: lowercase 'h' is plain cached in ls-files -v here, not assume-unchanged; only V (and lowercase s/v) re-mark assume-unchanged.
+					if (state === "V" || (flag === flag.toLowerCase() && flag !== "h")) assumeUnchanged.add(path);
 				}
 				if (keep.size > 0) {
 					const staged = execFileSync("git", ["--git-dir", statusGitDir, "ls-files", "-s", "-z"], {
@@ -1662,14 +1673,7 @@ function normalizeShaArg(repoRoot: string, sha: string): string {
 			return "";
 		}
 	}
-	if (/^[0-9a-fA-F]{4,63}$/.test(sha)) {
-		try {
-			const full = gitOut(repoRoot, ["rev-parse", "--verify", `${sha}^{commit}`]).trim();
-			return HEX_ANY.test(full) ? full.toLowerCase() : "";
-		} catch {
-			return "";
-		}
-	}
+	// F-27: abbreviated SHAs are rejected (full 40/64 hex only, matching the CLI): an abbreviation unique at bootstrap can become ambiguous after object-database growth.
 	return "";
 }
 
@@ -2139,8 +2143,9 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		// file (F-20/F-19/F-22 contract) must fail closed here (TAB
 		// stays allowed, F-17) rather than be treated as not-walked
 		// while a generation is recorded.
-		!/[\x00-\x08\x0a-\x1f\x7f]/.test(path) &&
-		!path.includes("\\") &&
+		// F-29: on POSIX a backslash (and LF/CR) are legitimate filename characters the full builder indexes; reject them only where sep is "\\" (Windows traversal) / other controls.
+		!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(path) &&
+		!(sep === "\\" && path.includes("\\")) &&
 		path.split("/").every(
 			(seg) =>
 				seg !== "" &&
@@ -2932,12 +2937,7 @@ export async function applyGeneration(
 		// rev-parse failed) is still a wrong-base refusal when it differs
 		// from the current generation head, not a generic resolution
 		// error. Read the pointer (read-only, no writes) to classify.
-		if (normalizedBase === "" && HEX_ANY.test(opts.baseSha)) {
-			const ptr = readGenerationPointer(dir);
-			const cur = ptr?.generations.find((e) => e.generation === ptr.currentGeneration);
-			if (cur !== undefined && cur.pruned !== true && cur.headSha !== opts.baseSha.toLowerCase())
-				throw new WrongBaseError(opts.baseSha.toLowerCase(), cur.headSha);
-		}
+		// F-27: no pre-lock pointer classification (it races a concurrent bootstrap/apply changing the current head); the in-lock check below is authoritative.
 		throw new GenerationError(
 			`kb generation apply needs resolvable base/head commit shas, got base ${opts.baseSha} head ${opts.headSha}`,
 		);
@@ -3225,7 +3225,8 @@ export async function applyGeneration(
 					? changedSet.length === 0
 						? null
 						: "current generation has no indexed files"
-					: effectiveChangedCount > oversizeFraction * filesBefore
+					// F-28: integer cross-multiplication (fraction scaled by 1e6) avoids float rounding flipping exactly-at-threshold cases.
+					: effectiveChangedCount * 1_000_000 > Math.round(oversizeFraction * 1_000_000) * filesBefore
 						? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
 						: null;
 			// F-20: never mix vector spaces / builder versions in one

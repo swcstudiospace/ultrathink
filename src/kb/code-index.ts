@@ -668,7 +668,7 @@ export function readContainedRepoFile(
 		// walkRepoSource: excluded dir segments (all but the file name),
 		// root kb/ tree (len > 1 only), lockfiles, binary extensions.
 		const isExcludedPath = (segs: string[]): boolean => {
-			if (segs.length === 0) return true;
+			if (segs.length === 0 || segs.some((s) => s === "" || s === "." || s === "..")) return true;
 			if (segs.slice(0, -1).some((s) => EXCLUDED_DIRS.has(s))) return true;
 			if (segs[0] === "kb" && segs.length > 1) return true;
 			const base = segs[segs.length - 1] as string;
@@ -687,7 +687,8 @@ export function readContainedRepoFile(
 		// `..` segments stay in the requested segs, so `src/../kb/...` has a
 		// non-final `kb` segment and fails closed; underflow is already
 		// rejected by containedRepoPathFromReal.
-		const requestedSegs = repoRelSegs(relPath).filter((s) => s !== "" && s !== ".");
+		// F-22: do not filter empty/dot segments: isWalkIndexablePath rejects them, so the contained reader must agree on canonicalisation.
+		const requestedSegs = repoRelSegs(relPath);
 		if (isExcludedPath(requestedSegs) || isExcludedPath(canonicalSegs)) return null;
 		// Capture the validated target's identity before open: an intermediate
 		// component swapped between validation and open yields a different
@@ -760,12 +761,7 @@ export function readContainedRepoFile(
 		// accept it. Require the walked path's canonical resolution to be
 		// the validated target (case-folded equality only, for
 		// case-insensitive filesystems) before trusting the fd.
-		if (
-			walkedReal !== undefined &&
-			walkedReal !== again &&
-			walkedReal.toLowerCase() !== again.toLowerCase()
-		)
-			return null;
+		// F-20: no string/case-fold equality between walked and target spellings (JS toLowerCase is not the FS fold for locale-sensitive names); dev/ino binding above/below is authoritative.
 		// F-16: where /proc/self/fd is absent (e.g. Windows, which also
 		// lacks O_NOFOLLOW) there is no fd-path binding to run; fall back to
 		// the dev/ino + containment revalidation above so allowNoFollowFallback
@@ -917,7 +913,7 @@ export function readContainedRepoFile(
 			const finalWalked = repoRealpathSync(walkedPath);
 			if (!isContainedPath(rootReal, finalAgain) || !isContainedPath(rootReal, finalWalked))
 				return null;
-			if (finalWalked.toLowerCase() !== finalAgain.toLowerCase()) return null;
+			// F-20: dev/ino equality below binds finalWalked/finalAgain; no case-fold string equality (locale-sensitive folds differ).
 			for (const p of [finalAgain, finalWalked]) {
 				const st = statSync(p);
 				if (st.dev !== opened.dev || st.ino !== opened.ino) return null;
@@ -1069,7 +1065,8 @@ export function walkRepoSource(
 					// to one dedup key. `realRelSegs` comes from
 					// relative(rootReal, realDir) for a contained dir, so
 					// it cannot climb out of the tree here.
-					const linkRel = ownRel;
+					// F-23: report the git-tracked logical (alias) path for symlink files, not solely the canonical parent path, so pinned filtering sees the tracked path.
+					const linkRel = logicalOwnRel;
 					out.push({ path: linkRel.join("/"), bytes: st.size });
 				}
 				continue;
@@ -1402,7 +1399,10 @@ export function migrateIndexDb(db: Database): void {
 				// positive kb_files row with no chunks. Zero-chunk rows
 				// with no chunks stay healthy.
 				let perPathMismatch = false;
-				try {
+				// F-24: only probe per-path when the cheap sum already mismatches; the UNION/GROUP BY probe scans all chunks on every healthy open.
+				if (kbSum === expectedChunks) {
+					needsBackfill = false;
+				} else try {
 					// F-19: run the probe once; the identical second execution
 					// doubled the scan on every version>=1 open.
 					perPathMismatch =
@@ -1948,7 +1948,9 @@ export async function buildUnifiedIndex(
 						)
 							.split(sep)
 							.join("/");
-						canonicalCovered = localPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel);
+						// F-25: lexical path must still exist; a parent swapped to a symlink to a walked in-tree dir must not exempt a genuinely deleted pinned file.
+					lstatSync(rawRepoJoin(rootReal, repoRelSegs(path)));
+					canonicalCovered = localPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel);
 					} catch {
 						// Missing/dangling at coverage time: not covered.
 					}
@@ -2311,14 +2313,10 @@ export async function buildUnifiedIndex(
 					// readable-but-different re-read is a genuine change
 					// during the build and still refuses.
 					if (reread === null) {
-						db.query(
-							`DELETE FROM lexical WHERE chunk_id IN (SELECT chunk_id FROM chunks WHERE path = ?)`,
-						).run(path);
-						db.query(`DELETE FROM chunks WHERE path = ?`).run(path);
-						fileHashByPath.delete(path);
-						perFileChunks.delete(path);
-						skipped.push(path);
-						continue;
+						// F-21: never commit a partial index stamped as complete with a file silently missing; fail the build like a pinned mismatch.
+						throw new Error(
+							`file ${path} could not be re-read after embeds; refusing to stamp a partial index under the build head`,
+						);
 					}
 					if (contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(
