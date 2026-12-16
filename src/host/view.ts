@@ -690,6 +690,55 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	const hasPhantomXmlNodes =
 		new Set(xmlNodeIds).size !== xmlNodeIds.length ||
 		xmlNodeIds.some((id) => !id || !keptNodeIds.has(id));
+	// F-27: a NODE section whose text is not the kept node's rendered fields
+	// must fail closed even when its id exactly matches a kept (padded) id:
+	// exact-string id checks pass ` id=" n1 "` beside a benign ' n1 ' node
+	// (rendered under its trimmed id) while a forged lone imperative inside
+	// the section survives both sanitisers. Require every multi-word
+	// sentence in a section to appear in that node's fields; padded ids
+	// (never equal to the rendered trimmed id) and unclosed sections also
+	// suppress. Single-token fragments ("x") carry no steering sentence.
+	const xmlNodeTextMismatch = ((): boolean => {
+		if (typeof record.result?.xml !== "string") return false;
+		const xml = record.result.xml;
+		const sections = [
+			...xml.matchAll(/<NODE\b[^>]*>([\s\S]*?)<\/NODE\s*>/g),
+		];
+		if (sections.length !== xmlNodeIds.length) return true;
+		const decode = (s: string): string =>
+			s
+				.replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(Number.parseInt(h, 16)))
+				.replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+				.replace(/&quot;/g, '"')
+				.replace(/&apos;/g, "'")
+				.replace(/&lt;/g, "<")
+				.replace(/&gt;/g, ">")
+				.replace(/&amp;/g, "&");
+		const norm = (s: string): string =>
+			decode(s.replace(/<[^>]*>/g, " ")).normalize("NFC").replace(/\s+/g, " ").trim();
+		const keptById = new Map(graphNodes.map((n) => [n.id, n] as const));
+		return sections.some((m, idx) => {
+			const id = xmlNodeIds[idx] ?? "";
+			if (id !== id.trim()) return true;
+			const node = keptById.get(id);
+			if (!node) return true;
+			const fields = norm(
+				[
+					typeof node.title === "string" ? node.title : "",
+					typeof node.question === "string" ? node.question : "",
+					typeof node.thinking === "string" ? node.thinking : "",
+					typeof node.conclusion === "string" ? node.conclusion : "",
+					Array.isArray(node.dependsOn) ? node.dependsOn.join(",") : "",
+					typeof node.kind === "string" ? node.kind : "",
+				].join(" "),
+			);
+			const text = norm(m[1] ?? "");
+			if (text === "") return false;
+			return text
+				.split(/(?<=[.!?])\s+/)
+				.some((sent) => sent.trim().split(/\s+/).filter(Boolean).length > 1 && !fields.includes(sent.trim()));
+		});
+	})();
 	// F-27: benign bare-index fragments ("One.", "Two three", "four") are dropped
 	// by selectorCandidateText's short idx/filler rule but carry no steering;
 	// excuse drops of only those fragments, suppress only on a steering drop.
@@ -796,6 +845,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		!accountingLaundered &&
 		!hasDroppedRawNodes &&
 		!hasPhantomXmlNodes &&
+		!xmlNodeTextMismatch &&
 		!xmlSanitizedDrops &&
 		!jointSplitPair &&
 		!hasSplitPairTexts([

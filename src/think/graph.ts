@@ -265,98 +265,126 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 			if (next === 0) queue.push(child);
 		}
 	}
-	// Cycle remnants (F-23/F-27): Kahn could not settle nodes in or downstream
-	// of a cycle. Assign them one at a time (input order) at one past their
-	// deepest assigned dependency, preferring a node whose dependencies are
-	// all assigned and only breaking a cycle edge when none qualifies. A
-	// downstream node therefore lands strictly after the unsettled predecessor
-	// it depends on instead of sharing that predecessor's level, while only
-	// the cycle-closing edge itself is violated.
+	// Cycle remnants (F-28): linear continuation of Kahn. Remaining-dep
+	// counts + a ready queue assign each remnant once a predecessor is
+	// assigned; when stuck, break the cycle at a precomputed SCC member
+	// (Kosaraju, O(V+E)) -- never rescanning/DFS per pick and never relaxing
+	// to a fixpoint, so a large forged cycle stays linear. Levels are fixed
+	// at assignment from already-assigned deps (the only depended-on-edge
+	// violated is the cycle edge(s) into the break node), preserving the
+	// downstream-after-cycle property.
 	{
 		let settledMax = -1;
 		for (const id of byId.keys())
 			if ((indegree.get(id) ?? 0) === 0) settledMax = Math.max(settledMax, depth.get(id) ?? 0);
+		const floor = settledMax + 1;
+		const unsettledList: string[] = [];
 		const unsettled = new Set<string>();
-		for (const id of byId.keys()) if ((indegree.get(id) ?? 0) > 0) unsettled.add(id);
-		const assigned = new Set<string>();
-		for (const id of byId.keys()) if (!unsettled.has(id)) assigned.add(id);
-		const pickOrder: string[] = [];
-		while (unsettled.size > 0) {
-			let pick: string | undefined;
-			for (const node of byId.values()) {
-				if (!unsettled.has(node.id)) continue;
-				if (depsOf(node).every((d) => assigned.has(d))) {
-					pick = node.id;
-					break;
+		for (const id of byId.keys())
+			if ((indegree.get(id) ?? 0) > 0) {
+				unsettled.add(id);
+				unsettledList.push(id);
+			}
+		if (unsettled.size > 0) {
+			const depsById = new Map<string, string[]>();
+			for (const id of unsettledList) depsById.set(id, depsOf(byId.get(id)!));
+			// Kosaraju pass 1: finishing order over unsettled dep edges.
+			const visited = new Set<string>();
+			const finishOrder: string[] = [];
+			for (const start of unsettledList) {
+				if (visited.has(start)) continue;
+				const stack: Array<[string, number]> = [[start, 0]];
+				visited.add(start);
+				while (stack.length > 0) {
+					const top = stack[stack.length - 1]!;
+					const deps = depsById.get(top[0])!;
+					if (top[1] < deps.length) {
+						const d = deps[top[1]++]!;
+						if (unsettled.has(d) && !visited.has(d)) {
+							visited.add(d);
+							stack.push([d, 0]);
+						}
+					} else {
+						finishOrder.push(top[0]);
+						stack.pop();
+					}
 				}
 			}
-			if (pick === undefined) {
-				// F-26: break the cycle at a cycle/SCC member (a node that can
-				// reach itself through unsettled deps), never at an arbitrary
-				// downstream node that happens to be first in input order.
-				const inCycle = (start: string): boolean => {
-					const seen = new Set<string>();
-					const stack = depsOf(byId.get(start)!).filter((d) => unsettled.has(d));
-					while (stack.length > 0) {
-						const cur = stack.pop()!;
-						if (cur === start) return true;
-						if (seen.has(cur)) continue;
-						seen.add(cur);
-						for (const d of depsOf(byId.get(cur)!))
-							if (unsettled.has(d) && !seen.has(d)) stack.push(d);
+			// Kosaraju pass 2 on reversed edges (children map, restricted):
+			// components of size > 1 are exactly the cycle members.
+			const inBigScc = new Set<string>();
+			const assignedScc = new Set<string>();
+			for (let i = finishOrder.length - 1; i >= 0; i--) {
+				const start = finishOrder[i]!;
+				if (assignedScc.has(start)) continue;
+				const comp: string[] = [];
+				const stack = [start];
+				assignedScc.add(start);
+				while (stack.length > 0) {
+					const cur = stack.pop()!;
+					comp.push(cur);
+					for (const child of children.get(cur) ?? [])
+						if (unsettled.has(child) && !assignedScc.has(child)) {
+							assignedScc.add(child);
+							stack.push(child);
+						}
+				}
+				if (comp.length > 1) for (const id of comp) inBigScc.add(id);
+			}
+			const cycleMembers = unsettledList.filter((id) => inBigScc.has(id));
+			const assigned = new Set<string>();
+			for (const id of byId.keys()) if (!unsettled.has(id)) assigned.add(id);
+			const remaining = new Map<string, number>();
+			const ready: string[] = [];
+			for (const id of unsettledList) {
+				const rem = (depsById.get(id) ?? []).filter((d) => unsettled.has(d)).length;
+				remaining.set(id, rem);
+				if (rem === 0) ready.push(id);
+			}
+			let cyclePtr = 0;
+			let fallbackPtr = 0;
+			const assign = (id: string): void => {
+				let level = 0;
+				let hasAssignedDep = false;
+				for (const d of depsById.get(id) ?? [])
+					if (assigned.has(d)) {
+						hasAssignedDep = true;
+						level = Math.max(level, (depth.get(d) ?? 0) + 1);
 					}
-					return false;
-				};
-				for (const node of byId.values()) {
-					if (unsettled.has(node.id) && inCycle(node.id)) {
-						pick = node.id;
+				if (!hasAssignedDep) level = floor;
+				depth.set(id, level);
+				assigned.add(id);
+				unsettled.delete(id);
+				for (const child of children.get(id) ?? []) {
+					if (!unsettled.has(child)) continue;
+					const next = (remaining.get(child) ?? 1) - 1;
+					remaining.set(child, next);
+					if (next === 0) ready.push(child);
+				}
+			};
+			for (let head = 0; head < ready.length || unsettled.size > 0; ) {
+				if (head < ready.length) {
+					const id = ready[head++]!;
+					if (unsettled.has(id)) assign(id);
+					continue;
+				}
+				// Stuck: only a cycle remains. Break at the next unassigned
+				// SCC member in input order (amortised O(V) over all breaks).
+				let pick: string | undefined;
+				while (cyclePtr < cycleMembers.length) {
+					const cand = cycleMembers[cyclePtr++]!;
+					if (unsettled.has(cand)) {
+						pick = cand;
 						break;
 					}
 				}
-				pick ??= unsettled.values().next().value as string;
-			}
-			const node = byId.get(pick)!;
-			// F-27: level from assigned deps only (no settledMax floor for
-			// downstream-of-cycle nodes); the settledMax+1 floor applies only
-			// when breaking a cycle edge with no assigned dependency.
-			let level = 0;
-			let hasAssignedDep = false;
-			for (const d of depsOf(node))
-				if (assigned.has(d)) {
-					hasAssignedDep = true;
-					level = Math.max(level, (depth.get(d) ?? 0) + 1);
+				while (pick === undefined && fallbackPtr < unsettledList.length) {
+					const cand = unsettledList[fallbackPtr++]!;
+					if (unsettled.has(cand)) pick = cand;
 				}
-			if (!hasAssignedDep) level = settledMax + 1;
-			depth.set(pick, level);
-			assigned.add(pick);
-			unsettled.delete(pick);
-			pickOrder.push(pick);
-		}
-		// F-30: relaxation to fixpoint in pick order over deps assigned earlier
-		// (settled deps count as earlier): raises any downstream node assigned
-		// shallowly to strictly after its deepest earlier predecessor. The
-		// single cycle-breaking edge per pick is the only violated edge.
-		const orderOf = new Map(pickOrder.map((id, i) => [id, i] as const));
-		// F-34: iterate to a true fixpoint (not one pass): a chain assigned
-		// in reverse pick order needs multiple passes to propagate levels.
-		for (let pass = 0; pass <= pickOrder.length; pass++) {
-			let changed = false;
-			for (const id of pickOrder) {
-				const node = byId.get(id)!;
-				const myOrder = orderOf.get(id)!;
-				let level = depth.get(id) ?? 0;
-				let hasEarlier = false;
-				for (const d of depsOf(node)) {
-					const earlier = !orderOf.has(d) || orderOf.get(d)! < myOrder;
-					if (!earlier) continue;
-					hasEarlier = true;
-					level = Math.max(level, (depth.get(d) ?? 0) + 1);
-				}
-				if (!hasEarlier) level = Math.max(level, settledMax + 1);
-				if (level !== (depth.get(id) ?? 0)) changed = true;
-				depth.set(id, level);
+				if (pick === undefined) break;
+				assign(pick);
 			}
-			if (!changed) break;
 		}
 	}
 	const levels: ThoughtNode[][] = [];

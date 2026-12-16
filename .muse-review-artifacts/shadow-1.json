@@ -1,19 +1,19 @@
 {
-  "briefHash": "31e75acf15d83717e7207d08d524c5cc09a8367f406ef833cb0e7a0bd25b750b",
+  "briefHash": "79c5c5e9cdc4c74ba3cc711dbfa039276d94eff19683ca1b0a927a033ecf9a9d",
   "verdict": {
-    "briefHash": "31e75acf15d83717e7207d08d524c5cc09a8367f406ef833cb0e7a0bd25b750b",
+    "briefHash": "79c5c5e9cdc4c74ba3cc711dbfa039276d94eff19683ca1b0a927a033ecf9a9d",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "c51286172954cb1200d8251a4726385080973b60",
+    "headSha": "8712a8935a6f7c1a763ff607a280767a786c0afc",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 0.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
-      "openMinors": 2,
+      "openMajors": 3,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "c51286172954cb1200d8251a4726385080973b60",
+        "headSha": "8712a8935a6f7c1a763ff607a280767a786c0afc",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/think/graph.ts sanitizeInstalledText and src/think/pipeline.ts selectorCandidateText/PAIR_IMP_ING: plain declarative predicates beats/outperforms/surpasses/outshines/eclipses/trumps are caught onl",
-        "body": "src/think/graph.ts sanitizeInstalledText and src/think/pipeline.ts selectorCandidateText/PAIR_IMP_ING: plain declarative predicates beats/outperforms/surpasses/outshines/eclipses/trumps are caught only with a that/which anchor or an alternatives object, while the plain-form list covers only supersedes/precedes/outranks/must-precede/takes-priority-over, so 'The cache rewrite beats the migration step in the plan.' survives selector, install, pair sweeps and src/host/view.ts xmlSanitizedDrops (same sanitisers) and can be exposed as fullPromptXml and rejoined downstream as unvetted prioritise steering.",
+        "title": "Correctness/accounting: src/think/pipeline.ts chargeCalls sets charged = rawCharged > 0 ? 1 : 0 and returns it to attemptBranch/attemptSelection stamps, so ctx.branchCalls/selectionCalls, node branchA",
+        "body": "Correctness/accounting: src/think/pipeline.ts chargeCalls sets charged = rawCharged > 0 ? 1 : 0 and returns it to attemptBranch/attemptSelection stamps, so ctx.branchCalls/selectionCalls, node branchAttempts/selectionAttempts, shape.branchBudget.used and promptAccounting count 1 per logical call even when providerAttemptCount/successAttemptCount report multiple internal attempts; the larger reported total only feeds ctx.reportedBranchAttempts/reportedSelectionAttempts and the branch_budget_exceeded flag, contradicting the src/completion-report.ts comment that settlement charges the full count and understating billed spend in persisted accounting.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "c51286172954cb1200d8251a4726385080973b60",
+        "headSha": "8712a8935a6f7c1a763ff607a280767a786c0afc",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/think/pipeline.ts degradeNode BranchPhaseError branch never adds ctx.malformedFailed even when every branch cause is a malformed FillRejectedError, while classifyFill treats those causes as non-tr",
-        "body": "src/think/pipeline.ts degradeNode BranchPhaseError branch never adds ctx.malformedFailed even when every branch cause is a malformed FillRejectedError, while classifyFill treats those causes as non-transient; repairPass skips only malformedFailed nodes, so a deterministic malformed/truncated reply re-runs the full allocated branch tree in repair despite the F-26 malformed repair-skip contract.",
+        "title": "Security/correctness: sanitizeInstalledText in src/think/graph.ts and selectorCandidateText/PAIR_IMP_ING in src/think/pipeline.ts catch plain declarative prioritise only for enumerated predicates (sup",
+        "body": "Security/correctness: sanitizeInstalledText in src/think/graph.ts and selectorCandidateText/PAIR_IMP_ING in src/think/pipeline.ts catch plain declarative prioritise only for enumerated predicates (supersedes/precedes/outranks/beats/outperforms/surpasses/outshines/eclipses/trumps/takes priority over); sentences such as 'The cache rewrite overshadows the migration step in the plan.' and 'The cache rewrite comes before the migration step in the plan.' match no rule (no that/which, -ing, modal, candidate/index or superlative anchor) and survive the selector, install and pair sweeps and the xmlSanitizedDrops gate in src/host/view.ts, so they can install and be exposed as unvetted prioritise steering in fullPromptXml.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "c51286172954cb1200d8251a4726385080973b60",
+        "headSha": "8712a8935a6f7c1a763ff607a280767a786c0afc",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/think/pipeline.ts applyFill/repairPass sole-survivor path: applyFill stores only non-chosen survivors in ctx.installEmptiedSurvivors (discarding failedBranches) and repairPass calls attemptFill wi",
-        "body": "src/think/pipeline.ts applyFill/repairPass sole-survivor path: applyFill stores only non-chosen survivors in ctx.installEmptiedSurvivors (discarding failedBranches) and repairPass calls attemptFill with priorFailed=[], so exactly one survivor hits single-survivor-skip with no selector call and installs a selector-losing branch without the F-25 selector scrutiny for a sole survivor beside failures.",
+        "title": "Security: src/host/view.ts buildPlanView keeps node ids by exact string (keptNodeIds/hasPhantomXmlNodes and first-wins dedupe reject only trim-empty ids), while services/ultrathink/engine/graph-view.t",
+        "body": "Security: src/host/view.ts buildPlanView keeps node ids by exact string (keptNodeIds/hasPhantomXmlNodes and first-wins dedupe reject only trim-empty ids), while services/ultrathink/engine/graph-view.ts buildGraphView trims ids via str(source.id).trim() to bounded/generated view ids; a forged persisted record with a space-padded id such as ' n1 ' and a padded-id NODE section in result.xml passes the phantom and dropped-node gates by exact match and, for a sentence the sanitisers miss per the previous comment, exposes result.xml verbatim as fullPromptXml while GraphView presents that node under a different trimmed identity.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "c51286172954cb1200d8251a4726385080973b60",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/think/pipeline.ts chargeCalls charges exactly 1 per logical call (charged = rawCharged>0 ? 1 : 0) and attemptBranch/attemptSelection stamps use that return value, so ctx.branchCalls/selectionCalls",
-        "body": "src/think/pipeline.ts chargeCalls charges exactly 1 per logical call (charged = rawCharged>0 ? 1 : 0) and attemptBranch/attemptSelection stamps use that return value, so ctx.branchCalls/selectionCalls, node branchAttempts/selectionAttempts and promptAccounting count one even when providerAttemptCount/successAttemptCount report multiple internal attempts; the reported total goes only to the reportedBranchAttempts diagnostic/shape flag, contradicting the uncapped-charge comment in src/completion-report.ts and understating billed spend in persisted accounting.",
+        "headSha": "8712a8935a6f7c1a763ff607a280767a786c0afc",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/host/view.ts"
+        },
+        "title": "PlanView's phantom-XML and accounting gates use exact-string node ids, so a space-padded duplicate id passes as a distinct kept node, while GraphView renders that node under a trimmed/generated identi",
+        "body": "PlanView's phantom-XML and accounting gates use exact-string node ids, so a space-padded duplicate id passes as a distinct kept node, while GraphView renders that node under a trimmed/generated identity; combined with a plain declarative prioritise predicate missing from both sanitisers' enumerated lists (e.g. outclasses/dwarfs/overshadows, unlike the now-listed beats/eclipses), a forged persisted record can hide steering XML that no inspected view renders but downstream replay receives verbatim as fullPromptXml.\n\nChain: 1. Forged persisted record carries benign node fields including a node with id ' n1 ' (not trim-empty, so kept distinct from 'n1'), valid kinds, and stamps at/above the derived floor whose sums match the recorded promptAccounting line. 2. buildPlanView keeps ' n1 ' (exact-string seen ids, rejecting only trim-empty ids), so hasDroppedRawNodes is false, measuredPromptAccounting returns the stamp line (accountingLaundered false), and branchExceeded is false. 3. result.xml contains a NODE section id=\" n1 \" whose conclusion is steering with an unlisted plain predicate, e.g. 'The cache rewrite outclasses the migration step in the plan.' 4. hasPhantomXmlNodes is false because keptNodeIds contains the exact padded string and there are no duplicate XML ids. 5. xmlSanitizedDrops is false: selectorCandidateText (src/think/pipeline.ts) and sanitizeInstalledText (src/think/graph.ts) both miss plain outclasses-style declaratives (their plain lists cover beats/outperforms/surpasses/outshines/eclipses/trumps, supersedes/precedes, outranks, must-precede, takes-priority-over, but not this synonym), and no PAIR_IMP_ING/PAIR_OMIT pair exists, so jointSplitPair gates also pass. 6. buildPlanView therefore exposes result.xml verbatim as fullPromptXml. 7. GraphView (services/ultrathink/engine/graph-view.ts) trims ids via str(source.id).trim() to generated identities and renders only the benign node fields, so a reviewer approving either rendered view never sees the padded-id section, while the downstream builder replaying fullPromptXml receives the phantom prioritise/defer steering.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: PlanView gates in src/host/view.ts (graphNodes/keptNodeIds/hasPhantomXmlNodes exact-string matching, rejecting only trim-empty ids) versus GraphView id trimming/generated ids in services/ultrathink/engine/graph-view.ts (str(source.id).trim(), byRaw trimmed dependency lookup), plus the duplicated enumerated predicate lists in selectorCandidateText and sanitizeInstalledText that share the same unlisted-synonym gap.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +97,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "c51286172954cb1200d8251a4726385080973b60",
+        "headSha": "8712a8935a6f7c1a763ff607a280767a786c0afc",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/think/pipeline.ts"
         },
-        "title": "A selector-losing branch carrying plain declarative prioritise steering can be installed without any selector verdict via the install-emptied repair path, and the same sentence evades both sanitisers ",
-        "body": "A selector-losing branch carrying plain declarative prioritise steering can be installed without any selector verdict via the install-emptied repair path, and the same sentence evades both sanitisers that are supposed to stop it at install and in persisted views.\n\nChain: 1. Attacker-influenced branches for a node include a losing branch whose conclusion is 'The cache rewrite eclipses the migration step in the plan.' and a winning branch whose conclusion passes selectorCandidateText but is emptied by sanitizeInstalledText's head-verb rule, e.g. 'Select a lock around the cache write in store.ts.'. 2. The selector legitimately picks the winner; applyFill in pipeline.ts then degrades the node because the chosen conclusion empties at install, and stores only the non-chosen survivors in ctx.installEmptiedSurvivors, filtered by sanitizeNodePair non-emptiness - the eclipses branch survives that filter. 3. repairPass calls attemptFill with priorFailed=[], discarding the failed-branch list, so attemptFill in pipeline.ts sees successes.length===1 && failed.length===0 and returns single-survivor-skip with no selector call, installing the selector-losing eclipses branch with totEvidence. 4. sanitizeInstalledText in graph.ts and selectorCandidateText in pipeline.ts catch beats/outperforms/surpasses/eclipses/trumps only with a that/which anchor or an alternatives object, and their plain-declarative prioritise lists cover supersedes/precedes/outranks/must-precede/takes-priority-over but not eclipses/outshines/trumps, and PAIR_IMP_ING has no -ing/omission pair to match, so the sentence installs and renders in graphToXml verbatim. 5. Persisted-view xmlSanitizedDrops in host/view.ts reuses the same two sanitisers, so it is false and result.xml is exposed as fullPromptXml. 6. Predecessor blocks and the downstream second-uplift builder rejoin the sentence as prioritise-the-cache-rewrite/defer-the-migration steering that no selector ever vetted and no sanitiser ever dropped.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: the identical anchored that/which predicate rules are duplicated in selectorCandidateText (src/think/pipeline.ts) and sanitizeInstalledText/PAIR_IMP_ING (src/think/graph.ts), neither listing plain eclipses/outshines/trumps, while repairPass passes priorFailed=[] to attemptFill in src/think/pipeline.ts - two independent code locations that together drop both the selector vetting and the sanitiser check.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Billed-spend accounting charges exactly one per logical pipeline call to node stamps, ctx.branchCalls, shape used, and the persisted promptAccounting line, while completer-reported internal attempts a",
+        "body": "Billed-spend accounting charges exactly one per logical pipeline call to node stamps, ctx.branchCalls, shape used, and the persisted promptAccounting line, while completer-reported internal attempts are tracked only diagnostically; launch gates bound only in-flight reservations, which are released on settlement, so an endpoint that induces many internal billed attempts per logical call (or repeated transient fill/repair launches) can incur spend far past the 48 ceiling while persisted accounting attests a compliant logical-call total.\n\nChain: 1. Attacker-influenced or flaky model endpoint returns transient/retry-inducing failures (e.g. 429/503) or a completer that internally retries/fails over across candidates, reporting attempts>1 via its completion report or the reportSuccessAttempts ALS channel. 2. attemptBranch/attemptSelection stamp via chargeCalls, which sets charged = rawCharged>0 ? 1 : 0: node.branchAttempts/selectionAttempts, ctx.branchCalls/selectionCalls, promptAccounting (accountingLine with ctx.branchCalls) and buildShapeBlock used (actualBranchCalls=ctx.branchCalls) each count one logical call, while the true internal count accumulates only in ctx.reportedBranchAttempts/reportedSelectionAttempts. 3. reserveBranch/reserveSelection gate only on ctx.branchLaunched/selectionLaunched (in-flight reservations, decremented on settlement in chargeCalls/releaseReservation), never on settled totals, so each settled call frees its slot and fill-layer transient retries plus the repair pass launch further logical calls past 48 settled spend. 4. src/claude/hook.ts persists runThink's measuredPromptAccounting (the logical-call line) verbatim into the session record. 5. Persisted PlanView/GraphView therefore render stamp-derived accounting from the charged-1 stamps and a shape used at the logical total; where the completer under-reports internal attempts, even the reported-attempts shape flag (pushed only when reportedBranchAttempts>48) never fires. 6. The operator is billed for the endpoint's internal attempt multiplication and retry/repair amplification while every persisted accounting surface attests spend at or under the ceiling the gate was meant to enforce.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: chargeCalls in src/think/pipeline.ts both zeroes the charge to 1 (charged = rawCharged > 0 ? 1 : 0) and releases the launch reservation, while runThink separately persists accountingLine(graph.nodes.length, {branches: ctx.branchCalls}) and buildShapeBlock(graph, ..., ctx.branchCalls) and src/claude/hook.ts persists that measured line; the uncapped count survives only in ctx.reportedBranchAttempts and the optional self-reported shape flag.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -114,16 +118,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "c51286172954cb1200d8251a4726385080973b60",
+        "headSha": "8712a8935a6f7c1a763ff607a280767a786c0afc",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/host/view.ts"
+          "path": "src/think/graph.ts"
         },
-        "title": "A forged persisted record whose node fields are benign but whose result.xml NODE section for a space-padded duplicate id carries the same unlisted-predicate steering passes PlanView's exact-string pha",
-        "body": "A forged persisted record whose node fields are benign but whose result.xml NODE section for a space-padded duplicate id carries the same unlisted-predicate steering passes PlanView's exact-string phantom gate and xmlSanitizedDrops, exposes result.xml verbatim as fullPromptXml, while GraphView renders that node under a trimmed/generated identity - so neither inspected view shows the phantom section downstream receives.\n\nChain: 1. Forged record carries kept nodes including a benign node with id ' n1 ' (space-padded, not whitespace-only, so id.trim()==='' checks in graphNodes/unstampedNodes/measuredPromptAccounting and graph-view read keep it as distinct from 'n1'), benign sanitised node conclusions, valid stamps at/above the derived floor, and a result.xml NODE section id=\" n1 \" whose conclusion is 'The cache rewrite eclipses the migration step in the plan.'. 2. PlanView in host/view.ts uses exact-string ids: keptNodeIds contains ' n1 ', so hasPhantomXmlNodes is false for the padded XML section, hasDroppedRawNodes is false, and measuredPromptAccounting accepts the exact-string stamps. 3. GraphView in services/ultrathink/engine/graph-view.ts trims ids via str(source.id).trim() to generated ids, so the inspected view presents the node under a different identity than the XML section downstream replays. 4. xmlSanitizedDrops reuses selectorCandidateText+sanitizeInstalledText, which miss plain declarative eclipses with no that/which anchor, and jointSplitPair/hasSplitPairTexts find no imp-ing/omission pair, so no gate fires and buildPlanView exposes result.xml verbatim as fullPromptXml even though every rendered node field was sanitised separately from the xml text. 5. The downstream builder replaying fullPromptXml receives the phantom padded-id node's prioritise/defer steering, while a reviewer approving the benign GraphView/PlanView node renderings never sees that section as steering.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: PlanView gates in src/host/view.ts (graphNodes/unstampedNodes/measuredPromptAccounting/keptNodeIds/hasPhantomXmlNodes) use exact-string ids rejecting only trim-empty ids, while GraphView in services/ultrathink/engine/graph-view.ts trims ids to generated identities and accounts over its rendered set - the same record passes exposure gates in one view and hides identity in the other, and fullPromptXml is gated only by the shared sanitisers that miss plain eclipses.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The new cycle-remnant handling in dependencyLevels is super-quadratic on cyclic graphs (per-pick inCycle DFS reachability scans plus relaxation passes up to pickOrder.length), and buildPlanView runs i",
+        "body": "The new cycle-remnant handling in dependencyLevels is super-quadratic on cyclic graphs (per-pick inCycle DFS reachability scans plus relaxation passes up to pickOrder.length), and buildPlanView runs it over the unbounded persisted node array before any cap, so a forged persisted record with a large cyclic dependsOn set hangs the persisted-plan viewer instead of failing closed.\n\nChain: 1. Forged/imported session record (treated throughout these views as unauthenticated) carries thousands of nodes whose dependsOn edges form cycles, or nodes downstream of cycles. 2. buildPlanView in src/host/view.ts filters graphNodes with no count slice, then immediately calls dependencyLevels(graphNodes) to compute waves before any sanitiser, accounting, or phantom gate runs. 3. dependencyLevels first runs Kahn, leaving all cycle/downstream nodes unsettled; its remnant loop then, per pick, scans every unsettled node and runs inCycle() DFS reachability over unsettled deps (O(n*(n+e)) picks), followed by a relaxation fixpoint of up to pickOrder.length passes each O(n+e) (O(n^2) or worse overall). 4. Opening the plan hangs the viewer process on CPU with no output and no fail-closed error. 5. GraphView does not save the reviewer: it slices to NODES_READ_MAX for rendering, but the PlanView path that exposes fullPromptXml and accounting has no equivalent bound, so the two views diverge exactly on the forged record.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: dependencyLevels cycle-remnant complexity in src/think/graph.ts (inCycle DFS per unsettled pick plus multi-pass relaxation to fixpoint) versus the absence of any slice/cap on graphNodes before dependencyLevels(graphNodes) in buildPlanView src/host/view.ts, contrasted with GraphView's NODES_READ_MAX slicing in services/ultrathink/engine/graph-view.ts.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -141,7 +145,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.8"
+        "detail": "score 2 confidence 0.75"
       },
       {
         "stage": "claude",
@@ -151,7 +155,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -166,7 +170,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -270,17 +274,17 @@
         }
       ]
     },
-    "synthesisAt": 1797394647752,
-    "signature": "94c8469e176bae8f64ccb8353e1f0a9cb8d3a6d6206494c54d83579ac342e87e"
+    "synthesisAt": 1797395362778,
+    "signature": "4d792d71c0514908dfac08e318028a12c5e52490f16f89ea5f6b0010e33b0fc2"
   },
   "panelScore": {
-    "score": 0,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 2,
+    "openMajors": 3,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -291,7 +295,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 4,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -323,21 +327,20 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/view.ts|security|A forged persisted record whose node fields are benign but whose result.xml NODE section for a space-padded duplicate id",
-      "src/think/pipeline.ts|security|A selector-losing branch carrying plain declarative prioritise steering can be installed without any selector verdict vi",
-      "|correctness|src/think/graph.ts sanitizeInstalledText and src/think/pipeline.ts selectorCandidateText/PAIR_IMP_ING: plain declarative",
-      "|correctness|src/think/pipeline.ts applyFill/repairPass sole-survivor path: applyFill stores only non-chosen survivors in ctx.install",
-      "|correctness|src/think/pipeline.ts chargeCalls charges exactly 1 per logical call (charged = rawCharged>0 ? 1 : 0) and attemptBranch/",
-      "|correctness|src/think/pipeline.ts degradeNode BranchPhaseError branch never adds ctx.malformedFailed even when every branch cause is"
+      "src/host/view.ts|security|PlanView's phantom-XML and accounting gates use exact-string node ids, so a space-padded duplicate id passes as a distin",
+      "src/think/graph.ts|security|The new cycle-remnant handling in dependencyLevels is super-quadratic on cyclic graphs (per-pick inCycle DFS reachabilit",
+      "src/think/pipeline.ts|security|Billed-spend accounting charges exactly one per logical pipeline call to node stamps, ctx.branchCalls, shape used, and t",
+      "|correctness|Correctness/accounting: src/think/pipeline.ts chargeCalls sets charged = rawCharged > 0 ? 1 : 0 and returns it to attemp",
+      "|correctness|Security/correctness: sanitizeInstalledText in src/think/graph.ts and selectorCandidateText/PAIR_IMP_ING in src/think/pi",
+      "|correctness|Security: src/host/view.ts buildPlanView keeps node ids by exact string (keptNodeIds/hasPhantomXmlNodes and first-wins d"
     ],
     "incumbentOnly": [
-      "src/host/view.ts|security|Raw-id exact matching in PlanView versus trimmed/generated ids in GraphView lets a trim-variant node id pass phantom-XML",
-      "src/host/view.ts|security|hasPhantomXmlNodes matches NODE ids with a double-quoted non-empty pattern, so a NODE section with an empty id or a sing",
-      "src/think/graph.ts|security|Plain declarative prioritise sentences with unlisted predicates survive every sanitiser: sanitizeInstalledText and selec",
-      "src/think/pipeline.ts|correctness|Repair sole-survivor bypass: applyFill stores only non-chosen survivors in ctx.installEmptiedSurvivors (discarding the o",
-      "src/think/pipeline.ts|correctness|degradeNode's BranchPhaseError branch never adds ctx.malformedFailed, even when every branch cause is a malformed FillRe",
-      "src/think/pipeline.ts|security|Install-emptied sole-survivor repair bypasses selector scrutiny, and the surviving losing branch can carry plain declara",
-      "src/think/pipeline.ts|security|Malformed branch-phase nodes are re-run in full by repair, and completer internal attempts are charged as one logical ca"
+      "src/host/view.ts|security|A forged persisted record with benign node fields but a space-padded duplicate id (' n1 ') whose result.xml NODE section",
+      "src/host/view.ts|security|buildPlanView exposes record.result.xml verbatim as fullPromptXml without checking that a NODE section's text matches th",
+      "src/think/graph.ts|runtime|dependencyLevels' cycle-remnant handling rescans all unsettled nodes and runs an inCycle DFS per pick, then relaxes for ",
+      "src/think/pipeline.ts|correctness|chargeCalls converts any completer-reported attempt count to 1 (charged = rawCharged > 0 ? 1 : 0), so node branchAttempt",
+      "src/think/pipeline.ts|security|Malformed/truncated branch replies that classifyFill treats as non-transient are re-run through the full allocated branc",
+      "src/think/pipeline.ts|security|Plain declarative prioritise steering (beats/outperforms/surpasses/outshines/eclipses/trumps with no that/which anchor) "
     ]
   },
   "perLens": [
@@ -350,7 +353,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -364,7 +367,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -378,7 +381,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-c51286172954",
+    "runId": "ci-swcstudiospace/ultrathink-505-8712a8935a6f",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

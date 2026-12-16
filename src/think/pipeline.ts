@@ -2274,21 +2274,14 @@ function chargeCalls(
 	// call settling to at most 48 total) and kept the exceeded flag from
 	// ever firing on actual spend over the ceiling.
 	const rawCharged = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
-	// F-27: charge ONE verifiable logical launch per settled pipeline call.
-	// Completer-reported internal attempts (rawCharged) are self-reported and
-	// unverifiable in-code (a completer doing 10 internal calls but reporting
-	// 1 must not attest compliant spend, and one reporting 3 must not starve
-	// later nodes via the gate): track them separately as a diagnostic and
-	// charge them to no stamp, shape `used`, or promptAccounting total.
-	// F-26/F-29: charge the completer-reported count in full, uncapped. The
-	// billed attempts already happened inside the completer before any
-	// settlement could gate them; capping settlement at the remaining
-	// ceiling attested at most 48 and laundered the overflow. The hard
-	// bound is at launch: reserveBranch/reserveSelection refuse every new
-	// call once settled + in-flight spend reaches BRANCH_BUDGET (now
-	// reachable with the uncapped total), so retries/repair cannot launch
-	// past it and stamps/shape `used` attest the true billed spend.
-	const charged = rawCharged > 0 ? 1 : 0;
+	// F-26: charge the completer-reported attempt count in full, uncapped.
+	// providerAttemptCount/successAttemptCount report billed internal
+	// attempts (retries included); collapsing them to 1 per logical call
+	// understated node stamps, ctx counters and promptAccounting whenever
+	// a call reported >1. The ceiling bounds launches (reservations), never
+	// settlement of spend already incurred; overflow surfaces via the
+	// stamps/shape flag instead of being capped away.
+	const charged = rawCharged;
 	if (kind === "branch") {
 		ctx.branchCalls += charged;
 		if (rawCharged > 0) ctx.reportedBranchAttempts += rawCharged;
