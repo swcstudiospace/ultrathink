@@ -27,9 +27,9 @@ check_bun() {
 		case "$dir" in
 		/usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin)
 			[ -f "$canon" ] && [ -x "$canon" ] && checked="$canon" ;;
-		/usr/local/Cellar/*/bin|/opt/homebrew/Cellar/*/bin|/usr/Cellar/*/bin|/Cellar/*/bin)
-			[ -f "$canon" ] && [ -x "$canon" ] && checked="$canon" ;;
 		*/Cellar/*/bin)
+			# Cellar trust anchors on the exact trusted bin entry symlinking there,
+			# never on the canonical Cellar-shaped path alone (user-writable prefixes).
 			case "$1" in
 			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun)
 				[ -f "$canon" ] && [ -x "$canon" ] && checked="$canon" ;;

@@ -411,7 +411,7 @@ function sanitizedEnv(_cwd?: string): Record<string, string> {
 	return env;
 }
 
-/** Canonical (realpath) form of `path` when it resolves into a trusted location; a lexical dirname check accepts traversal/symlink escapes to workspace binaries. Homebrew `bin` entries are symlinks into `<prefix>/Cellar/<pkg>/<version>/bin/`, so a Cellar bin under a trusted prefix (or reached from a trusted-dir entry) is trusted too. */
+/** Canonical (realpath) form of `path` when it resolves into a trusted location; a lexical dirname check accepts traversal/symlink escapes to workspace binaries. Homebrew `bin` entries are symlinks into `<prefix>/Cellar/<pkg>/<version>/bin/`, so a Cellar bin reached from a trusted-dir entry is trusted too — never on the Cellar-shaped canonical path alone, whose prefixes (`/Cellar`, a user-writable Homebrew prefix) are attacker-creatable. */
 function canonicalInTrustedDir(path: string): string | null {
 	if (!isAbsolute(path)) return null;
 	let real: string;
@@ -426,10 +426,6 @@ function canonicalInTrustedDir(path: string): string | null {
 	if (basename(real) !== basename(path)) return null;
 	const inCellarBin = basename(dirname(real)) === "bin" && real.split(sep).includes("Cellar");
 	if (!inCellarBin) return null;
-	const inTrustedCellar = dirs.some((dir) =>
-		real.startsWith(join(dirname(dir), "Cellar") + sep),
-	);
-	if (inTrustedCellar) return real;
 	// A direct entry in a trusted dir symlinking into a Cellar-shaped bin: trust anchors on the trusted entry.
 	return dirs.includes(dirname(resolve(path))) ? real : null;
 }
@@ -495,16 +491,22 @@ function isExpansionStart(next: string | undefined): boolean {
 	return next !== undefined && /[_A-Za-z0-9{(*@#?$!'"-]/.test(next);
 }
 
-/** True when a rewrite tries to break out of its single `rtk ...` command (quote-aware for `;|&<>`; any expansion anywhere outside single quotes). */
+/** True when a rewrite tries to break out of its single `rtk ...` command (quote-aware for `;|&<>`; any expansion anywhere outside single quotes). Also rejects the other unquoted expansions that silently change a command's meaning: word-initial `#` comments, word-initial (or post-`=`/`:`) `~`, unquoted globs (`*`, `?`, `[...]`), and an assignment-like first token after `rtk `. */
 export function hasShellBreakout(line: string): boolean {
+	// `rtk FOO=bar ...`: an env assignment smuggled as rtk's first argument can alter the proxied command's environment.
+	if (/^rtk +[A-Za-z_][A-Za-z0-9_]*\+?=/.test(line)) return true;
 	let single = false;
 	let double = false;
+	let wordStart = true;
 	for (let i = 0; i < line.length; i++) {
 		const ch = line[i] ?? "";
 		const code = line.charCodeAt(i);
 		if (code < 0x20 || code === 0x7f) return true;
 		if (single) {
-			if (ch === "'") single = false;
+			if (ch === "'") {
+				single = false;
+				wordStart = false;
+			}
 			continue;
 		}
 		if (double) {
@@ -515,6 +517,7 @@ export function hasShellBreakout(line: string): boolean {
 			}
 			if (ch === '"') {
 				double = false;
+				wordStart = false;
 				continue;
 			}
 			if (ch === "`") return true;
@@ -525,21 +528,42 @@ export function hasShellBreakout(line: string): boolean {
 			const escaped = line[i + 1] ?? "";
 			if (escaped.length > 0 && escaped.charCodeAt(0) < 0x20) return true;
 			i++;
+			wordStart = false;
 			continue;
 		}
 		if (ch === "$" && isExpansionStart(line[i + 1])) return true;
 		if (ch === "'") {
 			single = true;
+			wordStart = false;
 			continue;
 		}
 		if (ch === '"') {
 			double = true;
+			wordStart = false;
 			continue;
 		}
 		if (ch === "`") return true;
 		if (ch === "$" && (line[i + 1] === "(" || line[i + 1] === "{")) return true;
 		if (ch === "(" || ch === ")") return true;
 		if (ch === ";" || ch === "|" || ch === "&" || ch === "<" || ch === ">") return true;
+		if (ch === " ") {
+			wordStart = true;
+			continue;
+		}
+		// `#` opens a comment only at a word's start; elsewhere (and quoted) it is content.
+		if (ch === "#" && wordStart) return true;
+		// `~` expands at a word's start and after `=`/`:` in assignment-like words; elsewhere it is content.
+		if (ch === "~" && (wordStart || line[i - 1] === "=" || line[i - 1] === ":")) return true;
+		if (ch === "*" || ch === "?") return true;
+		if (ch === "[") {
+			// A bracket glob closes within the same word; a bare `[` (the `test` command) does not.
+			for (let j = i + 2; j < line.length; j++) {
+				const next = line[j] ?? "";
+				if (next === "]") return true;
+				if (next === " " || next === "'" || next === '"') break;
+			}
+		}
+		wordStart = false;
 	}
 	return single || double;
 }

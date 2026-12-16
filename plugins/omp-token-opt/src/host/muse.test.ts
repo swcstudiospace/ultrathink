@@ -192,6 +192,25 @@ describe("muse binding", () => {
 		expect(hasShellBreakout('rtk echo "$_"')).toBe(true);
 		expect(hasShellBreakout("rtk echo '$_'")).toBe(false);
 		expect(hasShellBreakout("rtk git status")).toBe(false);
+		// Word-initial comments, tilde/glob expansions and a leading assignment after `rtk ` change a command's meaning.
+		expect(hasShellBreakout("rtk git status # note")).toBe(true);
+		expect(hasShellBreakout("rtk echo a#b")).toBe(false);
+		expect(hasShellBreakout("rtk echo '#x'")).toBe(false);
+		expect(hasShellBreakout("rtk cat ~/x")).toBe(true);
+		expect(hasShellBreakout("rtk cat --path=~/x")).toBe(true);
+		expect(hasShellBreakout("rtk echo a~")).toBe(false);
+		expect(hasShellBreakout("rtk ls *.ts")).toBe(true);
+		expect(hasShellBreakout("rtk ls file?.ts")).toBe(true);
+		expect(hasShellBreakout("rtk ls [ab].ts")).toBe(true);
+		expect(hasShellBreakout("rtk ls '*'")).toBe(false);
+		expect(hasShellBreakout("rtk [ -f x ]")).toBe(false);
+		expect(hasShellBreakout("rtk FOO=bar git status")).toBe(true);
+		expect(hasShellBreakout("rtk echo FOO=bar")).toBe(false);
+		// The manifest launches hooks via an absolute interpreter, never a PATH `sh` an attacker-controlled dir can shadow.
+		const manifest = (await Bun.file(
+			fileURLToPath(new URL("../../.muse-plugin/plugin.json", import.meta.url)),
+		).json()) as { capabilities: { hooks: { command: string[] }[] } };
+		for (const hook of manifest.capabilities.hooks) expect(hook.command[0]).toBe("/bin/sh");
 	});
 
 	test("multiple command-carrying fields fail closed on the untouched original, never a rewritten primary beside an unchecked alias", async () => {
@@ -268,6 +287,18 @@ describe("muse binding", () => {
 					env: { ...process.env, TOKEN_OPT_BUN: `/bin/../..${join(bin, "bun")}` },
 				},
 			);
+			expect(run.status).toBe(0);
+		}
+		expect(existsSync(marker)).toBe(false);
+		// A TOKEN_OPT_BUN at a Cellar-shaped canonical path is trusted only when a trusted bin entry symlinks to it.
+		const cellarBin = join(bin, "Cellar", "bun", "1.0", "bin");
+		mkdirSync(cellarBin, { recursive: true });
+		writeFileSync(join(cellarBin, "bun"), `#!/bin/sh\ntouch "${marker}"\nexit 3\n`, { mode: 0o755 });
+		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+			const run = spawnSync("sh", [fileURLToPath(new URL(`../../hooks/${hook}`, import.meta.url))], {
+				encoding: "utf8",
+				env: { ...process.env, TOKEN_OPT_BUN: join(cellarBin, "bun") },
+			});
 			expect(run.status).toBe(0);
 		}
 		expect(existsSync(marker)).toBe(false);
