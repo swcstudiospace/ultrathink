@@ -5,7 +5,7 @@ import type { postFindingLineComments } from "./finding-comments.ts";
 import { createLedger, parseLedgerFromComment, reconcileRound, type Finding } from "./findings.ts";
 import type { Github } from "./github.ts";
 import { parseKbRequestMarker, type KbPackHeader } from "./kb-context.ts";
-import { main, runMuseCiReview } from "./muse-ci.ts";
+import { main, runMuseCiReview, touchedRangesFromPatch } from "./muse-ci.ts";
 import { museBotAuthor } from "./muse-bot.ts";
 import type { MuseCheckPostInput, postMuseCheck } from "./muse-check.ts";
 import {
@@ -23,6 +23,41 @@ import { createEchoSandboxHost } from "./trex/host.ts";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
+
+// F-9: a pure-insertion fix (only '+' lines) must clear via its
+// raised-head LEFT anchor, even when padding above shifts '+' lines
+// in current-head coordinates away from the stale flagged line.
+describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
+	test("pure insertion before the flagged line clears despite coordinate shift above", () => {
+		const patch =
+			"@@ -1,2 +1,7 @@\n+pad1\n+pad2\n+pad3\n+pad4\n+pad5\n ctx\n" +
+			"@@ -10,3 +15,4 @@\n ctx10\n ctx11\n+if (!inBounds(i)) return;\n const x = arr[i];\n";
+		const ranges = touchedRangesFromPatch(patch);
+		expect(ranges).toContainEqual({ lineStart: 11, lineEnd: 12, side: "LEFT" });
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[
+				{
+					body: "src/a.ts: unchecked index",
+					path: "src/a.ts",
+					line: 12,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const out = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: SHA_B,
+			touchedPathsByHead: { [SHA_A]: ["src/a.ts"] },
+			touchedRangesByHead: { [SHA_A]: { "src/a.ts": ranges } },
+		});
+		expect(out.addressed.map((f) => f.id)).toEqual(["F-1"]);
+	});
+});
 
 function result(over: Partial<ReviewResult>): ReviewResult {
 	return {

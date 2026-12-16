@@ -291,6 +291,15 @@ function parseLocalDiffNames(stdout: string): string[] {
  * hunks (@@ -0,0 +1,N @@) yield '+' ranges from line 1 and deletions
  * (@@ -N,M +0,0 @@) yield '-' ranges from their old lines, so neither
  * collapses to lineStart 0.
+ * F-9: a pure-insertion fix (only '+' lines, e.g. adding a missing
+ * bounds check before the flagged line) emits no '-' range, so it could
+ * never overlap a raised-head finding. Each '+' line therefore ALSO
+ * emits a LEFT range anchored in raised-head (old-side) coordinates at
+ * its insertion point: old lines [oldLine-1, oldLine] clamped to >= 1,
+ * where oldLine is the old line the insertion precedes. That anchor is
+ * comparable to the finding's stale line however far insertions or
+ * deletions above it shifted current-head coordinates. Insertions in
+ * an added-file hunk (oldLine 0, no old side) emit no anchor.
  */
 export function touchedRangesFromPatch(patch: string): {
 	lineStart: number;
@@ -312,6 +321,9 @@ export function touchedRangesFromPatch(patch: string): {
 		if (!inHunk || line.length === 0) continue;
 		if (line.startsWith("+")) {
 			if (newLine >= 1) out.push({ lineStart: newLine, lineEnd: newLine, side: "RIGHT" });
+			// F-9: raised-head anchor for this insertion (see doc above).
+			if (oldLine >= 1)
+				out.push({ lineStart: Math.max(1, oldLine - 1), lineEnd: oldLine, side: "LEFT" });
 			newLine++;
 		} else if (line.startsWith("-")) {
 			if (oldLine >= 1) out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT" });
@@ -1023,6 +1035,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					}
 				}
 				touchedPathsByHead[oldHead] = [...touched];
+			} else {
+				// F-8: listing still failed after classification/refresh.
+				// Record present-but-empty per-head entries (not absent
+				// ones) so this head's ranges count as supplied with no
+				// overlap: fail closed, never downgrade to another
+				// head's or union evidence.
+				touchedPathsByHead[oldHead] = [];
+				touchedRangesByHead[oldHead] = {};
 			}
 		}
 		const { raised } = reconcileRound(ledger, raws, {

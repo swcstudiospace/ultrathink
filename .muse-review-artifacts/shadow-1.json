@@ -1,192 +1,28 @@
 {
-  "briefHash": "51c2aecf0c5a377fdd457afa82962cf3ee439b37dfccf52d3e7538f141144985",
+  "briefHash": "82a0c8d0b712a51d3fbf9f2c783fd3aff2aec70a0994c77b1a371f4229f75298",
   "verdict": {
-    "briefHash": "51c2aecf0c5a377fdd457afa82962cf3ee439b37dfccf52d3e7538f141144985",
+    "briefHash": "82a0c8d0b712a51d3fbf9f2c783fd3aff2aec70a0994c77b1a371f4229f75298",
     "repo": "swcstudiospace/ultrathink",
     "pr": 521,
-    "headSha": "36af4e62fa56b0b4f00b3c7548f5ce8c6e0eb10c",
+    "headSha": "c0a6ba7f5d5393fa5ed4a60faac3f05f9143e5b4",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 6,
-      "openMinors": 3,
+      "openMajors": 0,
+      "openMinors": 0,
       "openNits": 0,
-      "minorDeduction": 1.5,
-      "caps": [],
+      "minorDeduction": 0,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [
-      {
-        "id": "F-1",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "36af4e62fa56b0b4f00b3c7548f5ce8c6e0eb10c",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts:touchedRangesFromPatch emits old-side '-' ranges and new-side '+' ranges untagged into one list, and src/ship/findings.ts:rangesOverlapFinding compares both numerically against the",
-        "body": "src/ship/muse-ci.ts:touchedRangesFromPatch emits old-side '-' ranges and new-side '+' ranges untagged into one list, and src/ship/findings.ts:rangesOverlapFinding compares both numerically against the finding's raised-head line ignoring location.side; padding that shifts the flagged code plus a benign edit at the old numeric line can satisfy the high-stakes hunk gate without touching the flaw, so a later reviewer miss clears a blocker/major/security finding.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "36af4e62fa56b0b4f00b3c7548f5ce8c6e0eb10c",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts touched-range patch fetch: on gh api failure or throw, touchedRangesByHead[oldHead] is left unset, so findings.ts rangesSuppliedForFinding is false and high-stakes findings fall ba",
-        "body": "src/ship/muse-ci.ts touched-range patch fetch: on gh api failure or throw, touchedRangesByHead[oldHead] is left unset, so findings.ts rangesSuppliedForFinding is false and high-stakes findings fall back to same-file touched-path evidence, despite the log claiming high-stakes findings fail closed; a transient/token failure between the filename listing and patch fetch downgrades the hunk-overlap gate.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "36af4e62fa56b0b4f00b3c7548f5ce8c6e0eb10c",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/findings.ts:reconcileRound non-high-stakes located findings clear in a later round on any same-file touch with no hunk overlap, and unlocated minor/nit non-security findings clear on laterRou",
-        "body": "src/ship/findings.ts:reconcileRound non-high-stakes located findings clear in a later round on any same-file touch with no hunk overlap, and unlocated minor/nit non-security findings clear on laterRound+headMoved even when evidence is supplied (empty touched maps); a cosmetic commit plus a later reviewer miss therefore clears a security flaw misraised as minor correctness or without a location.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "36af4e62fa56b0b4f00b3c7548f5ce8c6e0eb10c",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts saturation fallback: when the compare listing reaches 300 files and the local net diff fails, the git log sweep unions files touched by intermediate commits even if reverted before",
-        "body": "src/ship/muse-ci.ts saturation fallback: when the compare listing reaches 300 files and the local net diff fails, the git log sweep unions files touched by intermediate commits even if reverted before currentHead, creating touched-path evidence for files unchanged in the net oldHead..currentHead diff.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "36af4e62fa56b0b4f00b3c7548f5ce8c6e0eb10c",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts patch fetch uses the same 300-file-truncated compare .files list with no local patch supplement: a high-stakes flagged file beyond the truncation gets a ranges entry with no path r",
-        "body": "src/ship/muse-ci.ts patch fetch uses the same 300-file-truncated compare .files list with no local patch supplement: a high-stakes flagged file beyond the truncation gets a ranges entry with no path ranges and fails closed permanently, latching the score below 5 even when the local diff supplement proves the file changed.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "36af4e62fa56b0b4f00b3c7548f5ce8c6e0eb10c",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/findings.ts allowLegacyLaterRoundWithoutEvidence documentation states absent is fail-closed and requires explicit opt-in, but the code treats absent as allowed (!== false) preserving later-ro",
-        "body": "src/ship/findings.ts allowLegacyLaterRoundWithoutEvidence documentation states absent is fail-closed and requires explicit opt-in, but the code treats absent as allowed (!== false) preserving later-round same-head clearing; a future no-evidence caller trusting the type doc gets fail-open behavior (shipped driver always supplies evidence).",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "36af4e62fa56b0b4f00b3c7548f5ce8c6e0eb10c",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/findings.ts"
-        },
-        "title": "High-stakes hunk-overlap evidence mixes old-side and new-side line numbers against the finding's stale raised-head line, so a shifted flaw can be laundered by a cosmetic edit at the old numeric line a",
-        "body": "High-stakes hunk-overlap evidence mixes old-side and new-side line numbers against the finding's stale raised-head line, so a shifted flaw can be laundered by a cosmetic edit at the old numeric line and auto-merged after a reviewer miss.\n\nChain: 1) Round 1 raises a blocker/major/security finding at line L in file F on head A. 2) The PR author inserts padding above the flaw, shifting it to L+n on the new head without fixing it, and makes a benign edit to an unrelated line that is now at new-side line L (or edits a deleted old-side line L). 3) touchedRangesFromPatch in src/ship/muse-ci.ts emits untagged single-line ranges in each line's own coordinate system into one list, and rangesOverlapFinding accepts either system's range overlapping stale L. 4) laterRound + headMoved + touchedPathOk pass and rangesOverlap is falsely true, so if the round-2 reviewer misses the shifted flaw reconcileRound marks it addressed. 5) Driver score reaches 5/5 and auto-merge is armed on a head still containing the flagged vulnerability.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: touchedRangesFromPatch emits '-' old-side and '+' new-side ranges into a single untagged list while rangesOverlapFinding compares both against finding.location recorded on the raised head; the shadow artifact in this same diff records the same old/new conflation as an incumbent security finding.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "36af4e62fa56b0b4f00b3c7548f5ce8c6e0eb10c",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/muse-ci.ts"
-        },
-        "title": "A failed or unavailable patch-ranges fetch silently downgrades the high-stakes hunk-overlap gate to same-file-touch-only, contradicting the fail-closed log message in muse-ci.ts and letting a cosmetic",
-        "body": "A failed or unavailable patch-ranges fetch silently downgrades the high-stakes hunk-overlap gate to same-file-touch-only, contradicting the fail-closed log message in muse-ci.ts and letting a cosmetic same-file edit plus a reviewer miss clear a blocker.\n\nChain: 1) A high-stakes located finding is open on head A. 2) The author pushes a cosmetic same-file edit in a way that makes the second compare call (full per-file patches) fail while the first filename-only compare listing succeeds, e.g. an oversized patch payload from touching many large files in the same net diff, or the Bot token lapsing between the two calls (the filename listing retries after remint, the patches fetch has no refresh/retry). 3) muse-ci.ts logs 'high-stakes findings fail closed' but sets no touchedRangesByHead[A] entry, so rangesSuppliedForFinding is false in findings.ts. 4) Eligibility for high-stakes then reduces to headMoved && touchedPathOk && laterRound, satisfied by the cosmetic same-file touch. 5) If the later-round reviewer misses the untouched flaw, it is marked addressed, score reaches 5/5, and auto-merge is armed on the vulnerable head.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: findings.ts treats a missing per-head ranges entry as fallback to touched-path evidence (explicitly tested for a major), and muse-ci.ts only creates touchedRangesByHead[oldHead] on patches exit 0 with no auth-refresh retry unlike the filename listing directly above it.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "36af4e62fa56b0b4f00b3c7548f5ce8c6e0eb10c",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/muse-ci.ts"
-        },
-        "title": "The >300-file saturation sweep reintroduces raw newline-split filename parsing that the rest of this diff explicitly eliminates, so a crafted filename can forge touched-path evidence for a victim file",
-        "body": "The >300-file saturation sweep reintroduces raw newline-split filename parsing that the rest of this diff explicitly eliminates, so a crafted filename can forge touched-path evidence for a victim file and, combined with the missing-ranges fallback, clear even high-stakes findings.\n\nChain: 1) A finding is open on victim path src/victim.ts on head A; the author does not touch that file. 2) The author pushes a >=300-file change (compare listing truncates at 300, triggering the supplement) that also adds a file whose name contains a literal newline followed by 'src/victim.ts', and arranges the local net diff to be unavailable (oldHead tree not fetched in the CI clone after a force-push/rebase) while git log over the range still resolves. 3) The sweep's raw split on '\\n' of git log --name-only output adds the forged line 'src/victim.ts' to the touched set, even though parseGhFilenameListing and the -z local diff in the same code path were hardened precisely against newline/space filename forgery. 4) touchedPathOk becomes true with no real touch; for a minor misclassified security flaw that alone clears it on a later-round reviewer miss, and if the patches fetch also fails (missing ranges entry) the same forged path clears a blocker/major/security finding. 5) Score reaches 5/5 and auto-merge arms on the unmodified vulnerable file. The sweep additionally unions files touched by intermediate commits and later reverted, so a touch-then-revert of the victim file achieves the same forged evidence without any filename trick.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: parseGhFilenameListing's own comment states newline-containing attacker filenames would forge victim-path entries under raw split/trim, and parseLocalDiffNames uses -z for the same reason, while the F-15 sweep in the same function uses unguarded split('\\n'); the shadow artifact in this diff separately records filename-based touched-path forgery as an incumbent security finding.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      }
-    ],
+    "findings": [],
     "stageRuns": [
       {
         "stage": "kb-context",
@@ -195,8 +31,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 3 confidence 0.8"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -206,7 +42,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "0 trio findings"
       },
       {
         "stage": "sca",
@@ -221,12 +57,12 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "0 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "failed",
-        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "0 refutation runs"
       }
     ],
     "panelComplete": false,
@@ -325,31 +161,33 @@
         }
       ]
     },
-    "synthesisAt": 1797382222021,
-    "signature": "d3520e218497ce66577407bb4fa59859073af3d949c82ae81f2e43232fc553f8"
+    "synthesisAt": 1797382747722,
+    "signature": "f72226a19c79cdca0d5520b5a0dd07a152ba0f65fe0641f31942788c4dbc828a"
   },
   "panelScore": {
-    "score": 0,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 3,
+    "openMajors": 0,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 1.5,
-    "caps": [],
+    "minorDeduction": 0,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 6,
-    "openNits": 0,
-    "minorDeduction": 2,
+    "openMajors": 1,
+    "openMinors": 1,
+    "openNits": 1,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -372,32 +210,16 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "0 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [
-      "src/ship/findings.ts|security|High-stakes hunk-overlap evidence mixes old-side and new-side line numbers against the finding's stale raised-head line,",
-      "src/ship/muse-ci.ts|security|A failed or unavailable patch-ranges fetch silently downgrades the high-stakes hunk-overlap gate to same-file-touch-only",
-      "src/ship/muse-ci.ts|security|The >300-file saturation sweep reintroduces raw newline-split filename parsing that the rest of this diff explicitly eli",
-      "|correctness|src/ship/findings.ts allowLegacyLaterRoundWithoutEvidence documentation states absent is fail-closed and requires explic",
-      "|correctness|src/ship/findings.ts:reconcileRound non-high-stakes located findings clear in a later round on any same-file touch with ",
-      "|correctness|src/ship/muse-ci.ts patch fetch uses the same 300-file-truncated compare .files list with no local patch supplement: a h",
-      "|correctness|src/ship/muse-ci.ts saturation fallback: when the compare listing reaches 300 files and the local net diff fails, the gi",
-      "|correctness|src/ship/muse-ci.ts touched-range patch fetch: on gh api failure or throw, touchedRangesByHead[oldHead] is left unset, s",
-      "|correctness|src/ship/muse-ci.ts:touchedRangesFromPatch emits old-side '-' ranges and new-side '+' ranges untagged into one list, and"
-    ],
+    "panelOnly": [],
     "incumbentOnly": [
-      "src/ship/findings.ts|pattern-consistency|The allowLegacyLaterRoundWithoutEvidence documentation says the default (absent) is fail-closed and opt-in only, but the",
-      "src/ship/findings.ts|security|High-stakes addressed-clearing compares untagged old-side and new-side patch ranges against the finding's stale line num",
-      "src/ship/findings.ts|security|In reconcileRound the eligible expression requires rangesOverlapFinding only for high-stakes findings. A located minor/n",
-      "src/ship/findings.ts|security|The no-evidence legacy rule is enabled by absence, not by opt-in: the eligible expression uses allowLegacyLaterRoundWith",
-      "src/ship/findings.ts|security|rangesOverlapFinding compares untagged single-line ranges from touchedRangesFromPatch against the finding line recorded ",
-      "src/ship/muse-ci.ts|correctness|The saturation fallback unions git log --name-only oldHead..currentHead paths into touched evidence when the local net d",
-      "src/ship/muse-ci.ts|security|High-stakes ranges evidence fails open on patch-fetch failure: touchedRangesByHead[oldHead] is only set when the patches",
-      "src/ship/muse-ci.ts|security|The compare-saturation fallback can manufacture touched-path evidence for a file the net diff never touched: when the li",
-      "src/ship/muse-ci.ts|security|armAutoMergeWithGh returns ok:false after a successful gh pr merge --auto when its post-arm view reports a different arm"
+      "src/ship/findings.ts|correctness|rangesOverlapFinding only accepts LEFT/untagged ranges, so a fix that only adds lines at the flagged location (pure '+' ",
+      "src/ship/muse-ci.ts|correctness|In muse-ci.ts the touched-path compare for a stale head: `touchedPathsByHead[oldHead]` is only assigned inside `if (list",
+      "src/ship/muse-ci.ts|correctness|touchedRangesFromPatch emits single-line ranges per +/- line, but findings.ts rangesOverlapFinding requires overlap with"
     ]
   },
   "perLens": [
@@ -410,9 +232,9 @@
     },
     {
       "lens": "ember",
-      "raised": 6,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -424,9 +246,9 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -438,7 +260,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-521-36af4e62fa56",
+    "runId": "ci-swcstudiospace/ultrathink-521-c0a6ba7f5d53",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
