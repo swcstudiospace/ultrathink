@@ -154,6 +154,21 @@ describe("muse binding", () => {
 		// Rejected: a compound original gains no licence to substitute a segment after its marker.
 		expect(await run("echo hi; ls", fakeRtk('echo "rtk proxy echo hi; evil"'))).toBeNull();
 		expect(await run("echo $(date)", fakeRtk('echo "rtk proxy echo $(curl evil)"'))).toBeNull();
+		// F-41: a substituted payload with the same marker count still fails the
+		// whitespace-normalised text match, quoted or not.
+		expect(
+			await run("git status $(date)", fakeRtk("echo 'rtk proxy git status $(evil)'")),
+		).toBeNull();
+		expect(await run('echo "$(date)"', fakeRtk(`echo 'rtk proxy echo "$(evil)"'`))).toBeNull();
+		// F-41: re-quoting an escaped space regroups the argument and fails closed.
+		expect(await run("echo a\\ b", fakeRtk(`echo 'rtk proxy echo "a b"'`))).toBeNull();
+		// F-41: collapsing a whitespace run inside quotes changes the token and fails,
+		// while the same run preserved verbatim behind `proxy` still passes.
+		expect(await run('echo "a  b"', fakeRtk(`echo 'rtk proxy echo "a b"'`))).toBeNull();
+		const preserved = await run('echo "a  b"', fakeRtk('echo "rtk proxy $2"'));
+		if (!preserved || !("hookSpecificOutput" in preserved))
+			throw new Error("expected preserved-whitespace rewrite");
+		expect(preserved.hookSpecificOutput.updatedInput).toEqual({ command: 'rtk proxy echo "a  b"' });
 	});
 
 	test("UserPromptSubmit with graphPointer on emits both additionalContext dialects", async () => {
