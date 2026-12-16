@@ -1649,6 +1649,17 @@ PRAGMA user_version = 1;
 		expect(fileRows(bundlePath(dir), "src/util.ts").kbFile).not.toBeNull();
 	});
 
+	test("F-28: symlink through a nonexistent component (`missing/../real.ts`) is dangling, not the lexical target", async () => {
+		const { root } = makeRepo({ "src/real.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		symlinkSync("missing/../real.ts", join(root, "src", "link.ts"));
+		commitAll(root, "add dangling missing/../ link");
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		expect(fileRows(bundlePath(dir), "src/link.ts").kbFile).toBeNull();
+		expect(fileRows(bundlePath(dir), "src/link.ts").chunks).toHaveLength(0);
+		expect(fileRows(bundlePath(dir), "src/real.ts").kbFile).not.toBeNull();
+	});
+
 	test("F-19: initializing a submodule between generations indexes it on unrelated apply", async () => {
 		const { root, head: base } = makeSubmoduleRepo();
 		git(root, "submodule", "deinit", "-f", "-q", "vendor/sub");
@@ -2436,6 +2447,31 @@ PRAGMA user_version = 1;
 		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
 		expect(out).not.toContain("blockedsecretvalue123");
 		expect(out).toContain("bare end");
+	});
+
+	test("F-29: unchanged oversize blocked config harvest is cached across error lines; rotation re-harvests", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		const cfg = (s: string) => `{"apiKey":"${s}","pad":"${"x".repeat(17 * 1024 * 1024)}"}`;
+		writeFiles(root, { ".claude/ultrathink.json": cfg("blockedcachevalue1") });
+		const mkDeps = (msg: string) => {
+			let out = "";
+			return { out: () => out, deps: { run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run, stdout: (t: string) => { out += t; }, stderr: (t: string) => { out += t; }, cwd: root, env: {}, embedClient: { config: { url: "http://mini:8080/embed", model: "mini-1" }, embedBatch: async () => { throw new Error(msg); } } as unknown as EmbedClient, now: () => NOW } };
+		};
+		const a = mkDeps("failed blockedcachevalue1 bare end");
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], a.deps);
+		expect(a.out()).not.toContain("blockedcachevalue1");
+		const b = mkDeps("failed blockedcachevalue1 bare end");
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], b.deps);
+		expect(b.out()).not.toContain("blockedcachevalue1");
+		expect(b.out()).toContain("bare end");
+		const cfgPath = join(root, ".claude/ultrathink.json");
+		const before = statSync(cfgPath);
+		writeFiles(root, { ".claude/ultrathink.json": cfg("rotatedcachevalue2") });
+		utimesSync(cfgPath, before.atime, before.mtime);
+		const c = mkDeps("failed rotatedcachevalue2 bare end");
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], c.deps);
+		expect(c.out()).not.toContain("rotatedcachevalue2");
 	});
 
 	test("F-19/F-21: blocked numeric creds mirror string path; oversize identity is cacheable but rotation re-harvests", async () => {

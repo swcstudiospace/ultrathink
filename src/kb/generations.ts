@@ -100,6 +100,9 @@ interface HeadPin {
  * `..` after a symlinked component) like walkRepoSource/readContainedRepoFile:
  * realpath the longest existing prefix (the OS traverses symlinks before
  * `..`), then fold the nonexistent remainder onto that canonical prefix.
+ * A `..` in that remainder follows a component whose realpath failed
+ * (nonexistent or not a directory), so the OS path is dangling and fails
+ * closed (null) instead of being folded lexically onto the prefix.
  * Returns the in-tree posix rel path, null when definitively out-of-tree (or
  * the root itself), or undefined when the root cannot be resolved (caller
  * falls back to lexical resolution).
@@ -157,10 +160,13 @@ function osResolvedSymlinkTarget(root: string, rawAbsPath: string): string | nul
 	const candSegs = canonical.split(sep).filter((s) => s !== "");
 	for (const seg of remainder) {
 		if (seg === "" || seg === ".") continue;
-		if (seg === "..") {
-			if (candSegs.length === 0) return null;
-			candSegs.pop();
-		} else candSegs.push(seg);
+		// F-28: `..` here follows a component whose realpath failed
+		// (nonexistent/not a directory): the OS resolution is dangling,
+		// so fail closed as out-of-tree (null) like the walk does,
+		// instead of lexically popping the canonical prefix (e.g.
+		// `missing/../real.ts` must not resolve to `real.ts`).
+		if (seg === "..") return null;
+		candSegs.push(seg);
 	}
 	const rootSegs = rootReal.split(sep).filter((s) => s !== "");
 	// F-18/F-30: fold case only on a filesystem that is actually

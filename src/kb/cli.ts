@@ -467,9 +467,8 @@ const CONFIG_CRED_CACHE_MAX = 16;
 /** F-21: oversize identities are cacheable (dev/ino/size/mtime/ctime, no per-call nonce) so config/blocked-harvest caches hit; ctime changes on any content/metadata rewrite, so a swapped oversize file never reuses the prior identity. */
 const blockedHarvestCache = new Map<string, string[]>();
 const BLOCKED_HARVEST_CACHE_MAX = 16;
-/** F-31/F-32: last content-hash identity per config path keyed by cheap fstat tuple, so unchanged files are not re-read/re-hashed (up to 16MiB) on every error line. Oversize/unstable/non-regular identities are never memoised (see call site nonce). */
+/** F-31/F-32: last content-hash identity per config path keyed by cheap fstat tuple, so unchanged files are not re-read/re-hashed (up to 16MiB) on every error line. Oversize/unstable/non-regular identities are never memoised (see call site). */
 const configIdentityMemo = new Map<string, { tuple: string; id: string }>();
-const identityNonce = (): string => `${Date.now()}:${Math.random()}`;
 /** Identity for one config source without blocking on non-regular files: O_NONBLOCK fd-bound fstat + bounded read/hash for regular files; non-regular (FIFO/device) is reported blocked so loadConfig is skipped rather than risking a hang on the error path. */
 function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 	let fd: number | undefined;
@@ -495,13 +494,13 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 			};
 		// F-19/F-18: oversize identity must not be content-free fstat
 		// (stale size/mtime collide across different oversize contents);
-		// a per-call nonce makes it uncacheable so harvested secrets are
-		// never reused for different oversize content.
+		// the dev/ino/size/mtime/ctime tuple binds it, and ctime changes
+		// on any rewrite, so a swapped oversize file never reuses the
+		// prior identity. F-29: no per-call nonce — a nonced id can never
+		// hit configCredCache/blockedHarvestCache, forcing a reload and
+		// a rescan of the blocked source on every error line.
 		if (st.size > 16 * 1024 * 1024)
-			// F-29: nonce unconditionally in the oversize identity itself, so no
-			// cache keyed on it (configCredCache/blockedHarvestCache/memo) can
-			// reuse a same-size/same-tick rewrite's stale harvested secrets.
-			return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${identityNonce()}`, blocked: true };
+			return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`, blocked: true };
 		const chunks: Buffer[] = [];
 		const hash = createHash("sha256");
 		let hashing = false;
@@ -524,7 +523,7 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 			// (identity bound to content, not size/mtime/ino); past a
 			// hard cap, block the load this call rather than hash unbounded.
 			if (total > 16 * 1024 * 1024)
-				return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${identityNonce()}`, blocked: true };
+				return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`, blocked: true };
 			if (hashing) hash.update(buf.subarray(0, n));
 			else if (total > 1024 * 1024) {
 				hashing = true;
@@ -1167,15 +1166,17 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				}
 				if (tuple !== "") {
 					const hit = configIdentityMemo.get(p);
-					// F-29: a memoised oversize identity must also nonce (defence in depth; oversize is normally never memoised).
 					if (hit?.tuple === tuple)
-						return hit.id.includes(":large:")
-							? { id: `${hit.id}:${identityNonce()}`, blocked: true }
-							: { id: hit.id, blocked: false };
+						return { id: hit.id, blocked: hit.id.includes(":large:") };
 				}
 				const ident = configSourceIdentity(p);
+				// F-29: never nonce a blocked identity: this id is the
+				// configCredCache key and the harvestBlockedSource cache
+				// key, so a per-call nonce makes both caches unreachable
+				// and every error line reloads/rescans. The fstat-tuple
+				// ids (dev/ino/size/mtime/ctime) already change on rewrite.
 				if (ident.blocked || /:(large|unstable|not-regular|blocked-eagain|blocked-read)(:|JSON)/.test(ident.id) || ident.id.includes(":blocked-"))
-					return { id: `${ident.id}:${identityNonce()}`, blocked: ident.blocked };
+					return ident;
 				if (tuple !== "") {
 					configIdentityMemo.set(p, { tuple, id: ident.id });
 					while (configIdentityMemo.size > 16) {
@@ -1226,10 +1227,15 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				if (identities[i]?.blocked)
 					harvestBlockedSource(
 						typeof src === "string" ? src : src.path,
-						// F-28: never cache non-regular harvests: the same FIFO/device
-						// inode can produce different content on the next read, so a
-						// cached harvest could replay a rotated credential.
-						identities[i]?.id.includes(":not-regular:") || identities[i]?.id.includes(":large:")
+						// F-28: never cache non-regular/blocked-read harvests: the
+						// same FIFO/device inode can produce different content on
+						// the next read (no metadata change), so a cached harvest
+						// could replay a rotated credential. Oversize regular
+						// files ARE cached (F-29): their fstat tuple, incl. ctime,
+						// changes on any rewrite.
+						identities[i]?.id.includes(":not-regular:") ||
+						identities[i]?.id.includes(":blocked-eagain") ||
+						identities[i]?.id.includes(":blocked-read")
 							? undefined
 							: [cwdKey, envDigest, identities[i]?.id].join("\0"),
 					);
