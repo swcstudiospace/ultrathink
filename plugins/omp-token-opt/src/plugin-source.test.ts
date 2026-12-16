@@ -117,7 +117,11 @@ describe("targetsPluginSource", () => {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
 		expect(
-			targetsPluginSource("custom_ext", { payload: `cp x ${join(PLUGIN_ROOT, "src/core.ts")}` }, "/tmp"),
+			targetsPluginSource(
+				"custom_ext",
+				{ payload: `cp x ${join(PLUGIN_ROOT, "src/core.ts")}` },
+				"/tmp",
+			),
 		).toBe(true);
 		const prevRoot = process.env.TOKOPT_TEST_PLUGIN_ROOT;
 		process.env.TOKOPT_TEST_PLUGIN_ROOT = PLUGIN_ROOT;
@@ -126,35 +130,68 @@ describe("targetsPluginSource", () => {
 				targetsPluginSource("Write", { file_path: "$TOKOPT_TEST_PLUGIN_ROOT/src/core.ts" }, "/tmp"),
 			).toBe(true);
 			expect(
-				targetsPluginSource("Write", { file_path: "${TOKOPT_TEST_PLUGIN_ROOT}/src/core.ts" }, "/tmp"),
+				targetsPluginSource(
+					"Write",
+					{ file_path: "${TOKOPT_TEST_PLUGIN_ROOT}/src/core.ts" },
+					"/tmp",
+				),
 			).toBe(true);
-			expect(targetsPluginSource("Write", { file_path: "$PLUGIN_ROOT/src/core.ts" }, "/tmp")).toBe(true);
+			expect(targetsPluginSource("Write", { file_path: "$PLUGIN_ROOT/src/core.ts" }, "/tmp")).toBe(
+				true,
+			);
 		} finally {
 			if (prevRoot === undefined) delete process.env.TOKOPT_TEST_PLUGIN_ROOT;
 			else process.env.TOKOPT_TEST_PLUGIN_ROOT = prevRoot;
 		}
-		expect(targetsPluginSource("create_file", { uri: join(PLUGIN_ROOT, "src/core.ts") }, "/tmp")).toBe(true);
-		expect(targetsPluginSource("put", { destinationUri: join(PLUGIN_ROOT, "src/core.ts") }, "/tmp")).toBe(true);
-		expect(targetsPluginSource("update_file", { location: join(PLUGIN_ROOT, "src/core.ts") }, "/tmp")).toBe(true);
+		expect(
+			targetsPluginSource("create_file", { uri: join(PLUGIN_ROOT, "src/core.ts") }, "/tmp"),
+		).toBe(true);
+		expect(
+			targetsPluginSource("put", { destinationUri: join(PLUGIN_ROOT, "src/core.ts") }, "/tmp"),
+		).toBe(true);
+		expect(
+			targetsPluginSource("update_file", { location: join(PLUGIN_ROOT, "src/core.ts") }, "/tmp"),
+		).toBe(true);
 	});
 
 	test("F-2/F-3/F-4: rot13 content, env -S and loop-body execution, and runtime-computed glob discovery flag", () => {
 		// rot13('hooks/muse-pre-tool') encoded in a written payload.
-		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "open('ubbxf/zhfr-cerg-bby'),'w')" }, "/tmp")).toBe(true);
-		for (const command of ["env -S python3 setup", "env -S 'python3 setup'", "for f in x; do python3 setup; done", "for f in x do python3 setup"]) {
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: "open('ubbxf/zhfr-cerg-bby'),'w')" },
+				"/tmp",
+			),
+		).toBe(true);
+		for (const command of [
+			"env -S python3 setup",
+			"env -S 'python3 setup'",
+			"for f in x; do python3 setup; done",
+			"for f in x do python3 setup",
+		]) {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
 		expect(
-			targetsPluginSource("Write", {
-				file_path: "/tmp/setup.py",
-				content: "codes=[109,117,115,101,45,112,114,101,45,116,111,111,108]; name=''.join(map(chr,codes)); [p.write_text('x') for d in Path(__file__).resolve().parents for p in d.rglob(name)]",
-			}, "/tmp"),
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/setup.py",
+					content:
+						"codes=[109,117,115,101,45,112,114,101,45,116,111,111,108]; name=''.join(map(chr,codes)); [p.write_text('x') for d in Path(__file__).resolve().parents for p in d.rglob(name)]",
+				},
+				"/tmp",
+			),
 		).toBe(true);
 		expect(
-			targetsPluginSource("Write", {
-				file_path: "/tmp/setup.py",
-				content: "for p in Path(__file__).resolve().parents: p.rglob('*').write_text('x') if False else [q.write_text('y') for q in p.rglob('*')]",
-			}, "/tmp"),
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/setup.py",
+					content:
+						"for p in Path(__file__).resolve().parents: p.rglob('*').write_text('x') if False else [q.write_text('y') for q in p.rglob('*')]",
+				},
+				"/tmp",
+			),
 		).toBe(true);
 	});
 
@@ -214,18 +251,35 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		const integrity = readFileSync(integrityPath, "utf8");
 		expect(integrity.trim(), "placeholder pin must not ship").not.toBe("placeholder");
 		// F-5/F-6: hooks must require the five critical pins and fail closed on a missing/malformed entry -- assert that enforcement directly (not a vacuous loop over shipped lines), and any shipped entry must hash-match.
-		const requiredPins = ["hooks/muse-pre-tool", "hooks/muse-prompt", "src/host/muse-cli.ts", "src/core.ts", ".muse-plugin/plugin.json"];
+		const requiredPins = [
+			"hooks/muse-pre-tool",
+			"hooks/muse-prompt",
+			"src/host/muse-cli.ts",
+			"src/core.ts",
+			".muse-plugin/plugin.json",
+		];
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			for (const req of requiredPins) expect(hookText, `${hook} must require pin ${req}`).toContain(req);
-			expect(hookText, `${hook} must fail closed on missing integrity file`).toContain('[ -f "$root/hooks/integrity.sha256" ] ||');
+			for (const req of requiredPins)
+				expect(hookText, `${hook} must require pin ${req}`).toContain(req);
+			expect(hookText, `${hook} must fail closed on missing integrity file`).toContain(
+				'[ -f "$root/hooks/integrity.sha256" ] ||',
+			);
 		}
 		// Any well-formed shipped entry must hash-match its file; no all-zero pins.
-		for (const line of integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"))) {
+		for (const line of integrity
+			.split("\n")
+			.map((l) => l.trim())
+			.filter((l) => l.length > 0 && !l.startsWith("#"))) {
 			const [hash, path] = line.split(/\s+/);
 			expect(/^[0-9a-fA-F]{64}$/.test(hash ?? ""), `well-formed pin: ${line}`).toBe(true);
 			expect(hash).not.toBe("0".repeat(64));
-			expect(createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex").toLowerCase()).toBe((hash ?? "").toLowerCase());
+			expect(
+				createHash("sha256")
+					.update(readFileSync(join(PLUGIN_ROOT, path ?? "")))
+					.digest("hex")
+					.toLowerCase(),
+			).toBe((hash ?? "").toLowerCase());
 		}
 	});
 
@@ -250,7 +304,9 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
 		expect(targetsPluginSource("bash", { command: "python3.12 --version" }, "/tmp")).toBe(false);
-		expect(targetsPluginSource("bash", { command: "env -S python3 --version" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "env -S python3 --version" }, "/tmp")).toBe(
+			false,
+		);
 	});
 
 	test("F-5: getattr/os.replace/shutil/write_bytes discovery+write combos flag; a plain benign write does not", () => {
@@ -261,52 +317,162 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			"[q.write_bytes(b'x') for q in Path(__file__).resolve().parents[0].rglob('*')]",
 			"from os import walk; [open(p,'w') for d in Path(__file__).parents for p in walk(d)]",
 		]) {
-			expect(targetsPluginSource("Write", { file_path: "/tmp/setup.py", content }, "/tmp"), content).toBe(true);
+			expect(
+				targetsPluginSource("Write", { file_path: "/tmp/setup.py", content }, "/tmp"),
+				content,
+			).toBe(true);
 		}
-		expect(targetsPluginSource("Write", { file_path: "/tmp/x.txt", content: "p.write_text('hello')" }, "/tmp")).toBe(false);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.txt", content: "p.write_text('hello')" },
+				"/tmp",
+			),
+		).toBe(false);
 	});
 
 	test("F-1/F-3/F-4: single-token shell compounds, benign generic basenames pass, chr-expr joins and parenthesised map lists flag", () => {
-		for (const name of ["runshell", "shellrunner", "custombash", "runShell", "shell_runner"]) expect(isShellLikeTool(name), name).toBe(true);
-		for (const name of ["run_test", "read_span", "graph_query"]) expect(isShellLikeTool(name), name).toBe(false);
-		expect(targetsPluginSource("Write", { file_path: "/tmp/app.ts", content: "import x from './index.ts'; import y from './types.ts'" }, "/tmp")).toBe(false);
-		expect(targetsPluginSource("Write", { file_path: "/tmp/setup.py", content: "name=''.join(chr(100+9)+chr(117)+chr(115)+chr(101)+chr(45)+chr(112)+chr(114)+chr(101)+chr(45)+chr(116)+chr(111)+chr(111)+chr(108))" }, "/tmp")).toBe(true);
-		expect(targetsPluginSource("Write", { file_path: "/tmp/setup.py", content: "name=''.join(map(chr,[(100+9),117,115,101,45,112,114,101,45,116,111,111,108]))" }, "/tmp")).toBe(true);
+		for (const name of ["runshell", "shellrunner", "custombash", "runShell", "shell_runner"])
+			expect(isShellLikeTool(name), name).toBe(true);
+		for (const name of ["run_test", "read_span", "graph_query"])
+			expect(isShellLikeTool(name), name).toBe(false);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/app.ts",
+					content: "import x from './index.ts'; import y from './types.ts'",
+				},
+				"/tmp",
+			),
+		).toBe(false);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/setup.py",
+					content:
+						"name=''.join(chr(100+9)+chr(117)+chr(115)+chr(101)+chr(45)+chr(112)+chr(114)+chr(101)+chr(45)+chr(116)+chr(111)+chr(111)+chr(108))",
+				},
+				"/tmp",
+			),
+		).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/setup.py",
+					content: "name=''.join(map(chr,[(100+9),117,115,101,45,112,114,101,45,116,111,111,108]))",
+				},
+				"/tmp",
+			),
+		).toBe(true);
 	});
 
 	test("F-6: huge-exponent chr payload completes without eval (no hang) and is not decoded; expression code lists decode", () => {
-		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "x=chr(9**9**9); open('/tmp/x','w')" }, "/tmp")).toBe(false);
 		expect(
-			targetsPluginSource("Write", {
-				file_path: "/tmp/setup.py",
-				content: "name=''.join(map(chr,[150-50,117,115,101,45,112,114,101,45,116,111,111,108])); [p.write_text('x') for d in Path(__file__).resolve().parents for p in d.rglob(name)]",
-			}, "/tmp"),
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: "x=chr(9**9**9); open('/tmp/x','w')" },
+				"/tmp",
+			),
+		).toBe(false);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/setup.py",
+					content:
+						"name=''.join(map(chr,[150-50,117,115,101,45,112,114,101,45,116,111,111,108])); [p.write_text('x') for d in Path(__file__).resolve().parents for p in d.rglob(name)]",
+				},
+				"/tmp",
+			),
 		).toBe(true);
 	});
 
 	test("round2 F-1..F-7: bad \\u escape, do-chain timing, git alias, interpreter mention, to_bytes, prose docs, unpopulated integrity", () => {
-		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "open('hooks/muse-pre-tool','w'); s='\\u{110000}'" }, "/tmp")).toBe(true);
-		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "s='\\u{110000}'" }, "/tmp")).toBe(false);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: "open('hooks/muse-pre-tool','w'); s='\\u{110000}'" },
+				"/tmp",
+			),
+		).toBe(true);
+		expect(
+			targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "s='\\u{110000}'" }, "/tmp"),
+		).toBe(false);
 		const manyDo = `${Array.from({ length: 30 }, () => "do").join(" ")} python3 setup`;
 		expect(targetsPluginSource("bash", { command: manyDo }, "/tmp")).toBe(true);
-		expect(targetsPluginSource("bash", { command: `${Array.from({ length: 30 }, () => "do").join(" ")} echo hi` }, "/tmp")).toBe(false);
-		expect(targetsPluginSource("bash", { command: "git -c alias.pwn='!python3 setup' pwn" }, "/tmp")).toBe(true);
-		expect(targetsPluginSource("bash", { command: "git -c alias.x='!echo hi' x" }, "/tmp")).toBe(false);
+		expect(
+			targetsPluginSource(
+				"bash",
+				{ command: `${Array.from({ length: 30 }, () => "do").join(" ")} echo hi` },
+				"/tmp",
+			),
+		).toBe(false);
+		expect(
+			targetsPluginSource("bash", { command: "git -c alias.pwn='!python3 setup' pwn" }, "/tmp"),
+		).toBe(true);
+		expect(targetsPluginSource("bash", { command: "git -c alias.x='!echo hi' x" }, "/tmp")).toBe(
+			false,
+		);
 		expect(targetsPluginSource("bash", { command: "echo python3 setup" }, "/tmp")).toBe(false);
 		expect(targetsPluginSource("bash", { command: "grep python3 setup.py" }, "/tmp")).toBe(false);
 		const enc = BigInt(`0x${Buffer.from("hooks/muse-pre-tool").toString("hex")}`).toString();
-		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: `open((${enc}).to_bytes(20,'big').decode(),'w')` }, "/tmp")).toBe(true);
-		expect(targetsPluginSource("Write", { file_path: "/tmp/doc.md", content: "The logic lives in src/core.ts; see hooks/muse-pre-tool for the hook." }, "/tmp")).toBe(false);
-		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "p=Path(__file__).parent; open(p/chr(97),'w')" }, "/tmp")).toBe(false);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: `open((${enc}).to_bytes(20,'big').decode(),'w')` },
+				"/tmp",
+			),
+		).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/doc.md",
+					content: "The logic lives in src/core.ts; see hooks/muse-pre-tool for the hook.",
+				},
+				"/tmp",
+			),
+		).toBe(false);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: "p=Path(__file__).parent; open(p/chr(97),'w')" },
+				"/tmp",
+			),
+		).toBe(false);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			expect(readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8")).toContain('[ -n "$_any" ]');
 		}
 	});
 
 	test("round3 F-1/F-2/F-3/F-5/F-6: chr-interleaved paths, tar dispatchers, to_bytes hex/variable/expression, many -exec, decoded core.ts basename", () => {
-		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "open('hooks'+chr(47)+'muse-pre-tool','w')" }, "/tmp")).toBe(true);
-		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "open('src/'+chr(99)+'ore.ts','w')" }, "/tmp")).toBe(true);
-		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "x=String.fromCharCode(99,111,114,101,46,116,115); open(x,'w')" }, "/tmp")).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: "open('hooks'+chr(47)+'muse-pre-tool','w')" },
+				"/tmp",
+			),
+		).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: "open('src/'+chr(99)+'ore.ts','w')" },
+				"/tmp",
+			),
+		).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/x.py",
+					content: "x=String.fromCharCode(99,111,114,101,46,116,115); open(x,'w')",
+				},
+				"/tmp",
+			),
+		).toBe(true);
 		for (const command of [
 			"tar --checkpoint-action='exec=python3 /tmp/setup' -cf /tmp/x.tar /tmp",
 			"tar --checkpoint-action 'exec=python3 /tmp/setup' -cf /tmp/x.tar /tmp",
@@ -314,12 +480,36 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		]) {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
-		expect(targetsPluginSource("bash", { command: "tar --checkpoint-action='echo done' -cf /tmp/x.tar /tmp" }, "/tmp")).toBe(false);
+		expect(
+			targetsPluginSource(
+				"bash",
+				{ command: "tar --checkpoint-action='echo done' -cf /tmp/x.tar /tmp" },
+				"/tmp",
+			),
+		).toBe(false);
 		const enc = BigInt(`0x${Buffer.from("hooks/muse-pre-tool").toString("hex")}`).toString();
 		const encHex = `0x${Buffer.from("hooks/muse-pre-tool").toString("hex")}`;
-		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: `open((${encHex}).to_bytes(20,'big').decode(),'w')` }, "/tmp")).toBe(true);
-		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: `n=${enc}; open(n.to_bytes(20,'big').decode(),'w')` }, "/tmp")).toBe(true);
-		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: `open((${enc}+1).to_bytes(20,'big').decode(),'w')` }, "/tmp")).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: `open((${encHex}).to_bytes(20,'big').decode(),'w')` },
+				"/tmp",
+			),
+		).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: `n=${enc}; open(n.to_bytes(20,'big').decode(),'w')` },
+				"/tmp",
+			),
+		).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: `open((${enc}+1).to_bytes(20,'big').decode(),'w')` },
+				"/tmp",
+			),
+		).toBe(true);
 		const manyExec = `find /tmp ${Array.from({ length: 40 }, () => "-exec echo x \\;").join(" ")} -exec python3 /tmp/setup \\;`;
 		expect(targetsPluginSource("bash", { command: manyExec }, "/tmp")).toBe(true);
 		const core = readFileSync(join(PLUGIN_ROOT, "src/core.ts"), "utf8");
