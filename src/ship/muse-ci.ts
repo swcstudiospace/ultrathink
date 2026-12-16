@@ -513,6 +513,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			"core.quotePath=false",
 			"diff",
 			"-U0",
+			// Whitespace-only edits produce no hunk; without -w they would count as evidence.
+			"-w",
+			"--ignore-blank-lines",
 			"--no-renames",
 			raisedHead,
 			reviewedHead,
