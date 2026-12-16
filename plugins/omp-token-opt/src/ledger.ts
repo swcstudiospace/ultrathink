@@ -59,7 +59,12 @@ export class LedgerReject extends Error {
 	}
 }
 
-const SOURCES: Record<string, true> = { provider: true, compress: true, graph: true, normalize: true };
+const SOURCES: Record<string, true> = {
+	provider: true,
+	compress: true,
+	graph: true,
+	normalize: true,
+};
 const MAX_POINTS = 200;
 
 export function defaultTokenOptDir(): string {
