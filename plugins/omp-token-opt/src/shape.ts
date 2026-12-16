@@ -103,9 +103,7 @@ export function elideBlobs(text: string, recoveryKey: string): { text: string; c
 		count += 1;
 		return `[base64 ${stripped.length} chars elided]`;
 	});
-	out = out.replace(HEX_RUN, (match) =>
-		new Set(match).size >= 4 ? replace("hex")(match) : match,
-	);
+	out = out.replace(HEX_RUN, (match) => (new Set(match).size >= 4 ? replace("hex")(match) : match));
 	out = out.replace(BASE64_RUN, (match) =>
 		looksLikeBase64(match) ? replace("base64")(match) : match,
 	);
