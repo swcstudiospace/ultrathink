@@ -295,32 +295,55 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	}
 
 	const sourceById = new Map<string, ThoughtNode>();
+	// F-26/F-27: cap every forged text field at source (262144) BEFORE jointTexts,
+	// sanitizeInstalledGraph and per-node sanitisation, so multi-MB fields bound work.
+	const cappedGoalText = str(graph.goal).slice(0, 262144);
+	const cappedRead = read.map((item) => ({
+		...item,
+		title: typeof item.title === "string" ? item.title.slice(0, 262144) : item.title,
+		question:
+			typeof item.question === "string" ? item.question.slice(0, 262144) : item.question,
+		thinking:
+			typeof item.thinking === "string" ? item.thinking.slice(0, 262144) : item.thinking,
+		conclusion:
+			typeof item.conclusion === "string" ? item.conclusion.slice(0, 262144) : item.conclusion,
+	}));
 	// F-26: cross-node split halves are dropped graph-wide before per-node rendering, so they cannot rejoin in steps/conclusions.
 	const jointTexts: string[] = [
-		flat(graph.goal),
+		flat(cappedGoalText),
 		// F-26: a forged record may carry non-string node fields ({} / number / array);
 		// coerce through str() so hasSplitPairTexts never reaches text.split on them.
-		...read.flatMap((n) => [str(n.title), str(n.question), str(n.thinking), str(n.conclusion)]),
+		...cappedRead.flatMap((n) => [
+			str(n.title).slice(0, 262144),
+			str(n.question).slice(0, 262144),
+			str(n.thinking).slice(0, 262144),
+			str(n.conclusion).slice(0, 262144),
+		]),
 		...(Array.isArray(record.clarifications)
 			? record.clarifications
+					.slice(0, 256)
 					.filter((c) => typeof c === "object" && c !== null && !Array.isArray(c))
 					.flatMap((c) => [
-						typeof c.question === "string" ? c.question : "",
-						typeof c.answer === "string" ? c.answer : "",
-						typeof c.default === "string" ? c.default : "",
+						typeof c.question === "string" ? c.question.slice(0, 262144) : "",
+						typeof c.answer === "string" ? c.answer.slice(0, 262144) : "",
+						typeof c.default === "string" ? c.default.slice(0, 262144) : "",
 					])
 			: []),
 		...(Array.isArray(record.plan?.subIssues)
-			? record.plan.subIssues.flatMap((row) =>
-					typeof row?.item === "string" ? [row.item.replace(/^\[[^\]]*\]\s*/, "")] : [],
-				)
+			? record.plan.subIssues
+					.slice(0, 4096)
+					.flatMap((row) =>
+						typeof row?.item === "string"
+							? [row.item.slice(0, 262144).replace(/^\[[^\]]*\]\s*/, "")]
+							: [],
+					)
 			: []),
 		// F-30: cap before decoding (mirroring buildPlanView's safeXml gate) so oversize xml is never decoded.
 		typeof record.result?.xml === "string" && record.result.xml.length <= 262144
-			? xmlDecodedText(record.result.xml).slice(0, 262144)
+			? xmlDecodedText(record.result.xml.slice(0, 262144))
 			: "",
 	];
-	const cleanRead = sanitizeInstalledGraph(read, jointTexts);
+	const cleanRead = sanitizeInstalledGraph(cappedRead, jointTexts);
 	for (const [i, item] of cleanRead.entries()) sourceById.set(ids[i]!, item);
 	const dependsById = new Map(acyclic.map((node) => [node.id, node.dependsOn] as const));
 	const waveOf = new Map<string, number>();
@@ -388,9 +411,9 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	const view: GraphView = {
 		version: 1,
 		goal: bound(
-			jointSplitPair && hasPairHalfTexts([flat(graph.goal)])
+			jointSplitPair && hasPairHalfTexts([flat(cappedGoalText)])
 				? ""
-				: sanitizeInstalledText(selectorCandidateText(flat(graph.goal))),
+				: sanitizeInstalledText(selectorCandidateText(flat(cappedGoalText))),
 			GOAL_MAX,
 			ctx,
 		),
@@ -498,14 +521,19 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 					recorded,
 				);
 			// F-29: partial stamps (branch-phase degraded node: branchAttempts only) mismatch a recorded line counting its derived selection by exactly the partial nodes -- yield the stamp line instead of falling back to derived accounting, matching src/host/view.ts. Fully-stamped mismatches still reject.
-			if (
-				!m ||
-				Number(m[1]) !== seenStampIds.size ||
-				Number(m[2]) !== branches + missingBranch ||
-				Number(m[3]) !== selections + missingSelection ||
-				Number(m[4]) !== branches + missingBranch + selections + missingSelection + 3
-			)
-				return undefined;
+			const exactMatch =
+				m &&
+				Number(m[1]) === seenStampIds.size &&
+				Number(m[2]) === branches &&
+				Number(m[3]) === selections &&
+				Number(m[4]) === branches + selections + 3;
+			const adjustedMatch =
+				m &&
+				Number(m[1]) === seenStampIds.size &&
+				Number(m[2]) === branches + missingBranch &&
+				Number(m[3]) === selections + missingSelection &&
+				Number(m[4]) === branches + missingBranch + selections + missingSelection + 3;
+			if (!exactMatch && !adjustedMatch) return undefined;
 		}
 		return `1 graph + ${seenStampIds.size} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	})();

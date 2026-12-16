@@ -590,24 +590,30 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		]),
 		...(Array.isArray(record.clarifications)
 			? record.clarifications
+					.slice(0, 256)
 					.filter((c) => typeof c === "object" && c !== null && !Array.isArray(c))
 					.flatMap((c) => {
-						const opts = Array.isArray(c.options) ? c.options : [];
-						const def = typeof c.default === "string" ? c.default : undefined;
+						const opts = Array.isArray(c.options) ? c.options.slice(0, 256) : [];
+						const def =
+							typeof c.default === "string" ? c.default.slice(0, 262144) : undefined;
 						const rec =
 							opts.find((o) => typeof o?.label === "string" && o.label === def)?.label ?? def ?? "";
 						return [
-							typeof c.question === "string" ? c.question : "",
-							typeof c.answer === "string" ? c.answer : "",
-							typeof rec === "string" ? rec : "",
+							typeof c.question === "string" ? c.question.slice(0, 262144) : "",
+							typeof c.answer === "string" ? c.answer.slice(0, 262144) : "",
+							typeof rec === "string" ? rec.slice(0, 262144) : "",
 						];
 					})
 			: []),
 		...(Array.isArray(plan?.subIssues)
-			? plan.subIssues.flatMap((row) =>
-					// F-30: judge the rendered title (NODE_PREFIX stripped), not raw item -- anchored pair patterns miss "[n1] Ship ... handling ...".
-					typeof row?.item === "string" ? [row.item.replace(NODE_PREFIX, "")] : [],
-				)
+			? plan.subIssues
+					.slice(0, 4096)
+					.flatMap((row) =>
+						// F-30: judge the rendered title (NODE_PREFIX stripped), not raw item -- anchored pair patterns miss "[n1] Ship ... handling ...".
+						typeof row?.item === "string"
+							? [row.item.slice(0, 262144).replace(NODE_PREFIX, "")]
+							: [],
+					)
 			: []),
 		safeXml ? xmlDecodedText(safeXml).slice(0, 262144) : "",
 	];
@@ -625,7 +631,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					// before rendering, never verbatim; guard typeof before replace.
 					title: sanitizeInstalledText(
 						selectorCandidateText(
-							typeof row.item === "string" ? row.item.replace(NODE_PREFIX, "") : "",
+							typeof row.item === "string"
+								? row.item.slice(0, 262144).replace(NODE_PREFIX, "")
+								: "",
 						),
 					),
 					...(ref ? { identifier: ref.identifier, url: ref.url } : {}),
@@ -689,11 +697,13 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// F-27: a forged persisted record may carry null/non-object clarification
 	// entries; fail closed by dropping them instead of crashing on c.options.
 	const clarifications = (Array.isArray(record.clarifications) ? record.clarifications : [])
+		.slice(0, 256)
 		.filter((c) => typeof c === "object" && c !== null && !Array.isArray(c))
 		.map((c) => {
-			const options = Array.isArray(c.options) ? c.options : [];
+			const options = Array.isArray(c.options) ? c.options.slice(0, 256) : [];
 			// F-33: guard untrusted option labels/default before use in the view.
-			const defaultLabel = typeof c.default === "string" ? c.default : undefined;
+			const defaultLabel =
+				typeof c.default === "string" ? c.default.slice(0, 262144) : undefined;
 			const recommended =
 				options.find((o) => typeof o?.label === "string" && o.label === defaultLabel)?.label ??
 				defaultLabel;
@@ -701,8 +711,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			// F-28 (round 6) -> per-7c2b486 nodeJoint contract: answer/recommended pair-judge on
 			// jointSplitPair + their own half only (the node-wide sweep already ran in
 			// sanitizeInstalledGraph/jointTexts above), mirroring the bot's per-node blanking.
-			const rawAnswer = typeof c.answer === "string" ? c.answer : "";
-			const rawRecommended = recommended ?? "";
+			const rawAnswer = typeof c.answer === "string" ? c.answer.slice(0, 262144) : "";
+			const rawRecommended =
+				typeof recommended === "string" ? recommended.slice(0, 262144) : "";
 			const answerPair = rawAnswer !== "" && jointSplitPair && hasPairHalfTexts([rawAnswer]);
 			const recommendedPair =
 				rawRecommended !== "" && jointSplitPair && hasPairHalfTexts([rawRecommended]);
@@ -720,10 +731,15 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				id: c.id,
 				// F-26: forged non-string question must fail closed like title/thinking/conclusion, never reach text.split.
 				question:
-					jointSplitPair && hasPairHalfTexts([typeof c.question === "string" ? c.question : ""])
+					jointSplitPair &&
+					hasPairHalfTexts([
+						typeof c.question === "string" ? c.question.slice(0, 262144) : "",
+					])
 						? ""
 						: sanitizeInstalledText(
-								selectorCandidateText(typeof c.question === "string" ? c.question : ""),
+								selectorCandidateText(
+									typeof c.question === "string" ? c.question.slice(0, 262144) : "",
+								),
 							),
 				blocking: c.blocking,
 				...(answer ? { answer } : {}),
@@ -879,8 +895,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			xmlDecodedText(s).normalize("NFC").replace(/\s+/g, " ").trim();
 		const renderedGoal =
 			typeof graph?.goal === "string" &&
-			!(jointSplitPair && hasPairHalfTexts([graph.goal]))
-				? sanitizeInstalledText(selectorCandidateText(graph.goal))
+			!(jointSplitPair && hasPairHalfTexts([graph.goal.slice(0, 262144)]))
+				? sanitizeInstalledText(selectorCandidateText(graph.goal.slice(0, 262144)))
 				: "";
 		const goalOracle = norm2(renderedGoal);
 		const globalOracle = norm2(
@@ -1025,9 +1041,13 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(record.skill ? { skill: record.skill.name } : {}),
 		...(plan?.graphId ? { graphId: plan.graphId } : {}),
 		...(typeof graph?.goal === "string" &&
-		!(jointSplitPair && hasPairHalfTexts([graph.goal])) &&
-		sanitizeInstalledText(selectorCandidateText(graph.goal))
-			? { goal: sanitizeInstalledText(selectorCandidateText(graph.goal)) }
+		!(jointSplitPair && hasPairHalfTexts([graph.goal.slice(0, 262144)])) &&
+		sanitizeInstalledText(selectorCandidateText(graph.goal.slice(0, 262144)))
+			? {
+					goal: sanitizeInstalledText(
+						selectorCandidateText(graph.goal.slice(0, 262144)),
+					),
+				}
 			: {}),
 		// F-26: restore the persisted-view contract: a persisted record's
 		// final prompt is exposed as fullPromptXml (display-only projection;

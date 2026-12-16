@@ -1,20 +1,22 @@
 {
-  "briefHash": "741b6c55986fc1ae1b3cc7a81cb6ba53a4225e42892579364f7f8c5842972655",
+  "briefHash": "6e136168f99481ccdbb0ea800e805f3fe0ec355474035a2643c465355f96c988",
   "verdict": {
-    "briefHash": "741b6c55986fc1ae1b3cc7a81cb6ba53a4225e42892579364f7f8c5842972655",
+    "briefHash": "6e136168f99481ccdbb0ea800e805f3fe0ec355474035a2643c465355f96c988",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "733f6e0f7288591d23b8f2fe97230c9749efc2f8",
+    "headSha": "5c6ca52b0441f168475623837b721e5c80f07e99",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
-      "openMinors": 2,
+      "openMajors": 0,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1,
-      "caps": [],
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
@@ -25,105 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "733f6e0f7288591d23b8f2fe97230c9749efc2f8",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Security (major), src/host/view.ts xmlNodeTextMismatch: the oracle fields include attrVal('corr') and attrVal('degraded') read from the XML section itself, and tagSlice spans the whole section rather ",
-        "body": "Security (major), src/host/view.ts xmlNodeTextMismatch: the oracle fields include attrVal('corr') and attrVal('degraded') read from the XML section itself, and tagSlice spans the whole section rather than only the opening tag. A steering sentence placed in the corr attribute therefore appears in both the extracted text and the oracle and passes fields.includes even though no rendered field contains it; xmlSanitizedDrops only catches sentences the sanitisers already drop, so fullPromptXml can be exposed verbatim carrying hidden steering.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "733f6e0f7288591d23b8f2fe97230c9749efc2f8",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness (major), src/host/view.ts xmlNodeTextMismatch: questionOracle keeps a question sentence only if it appears verbatim in rendered step titles, but steps normally come from plan subIssues or ",
-        "body": "Correctness (major), src/host/view.ts xmlNodeTextMismatch: questionOracle keeps a question sentence only if it appears verbatim in rendered step titles, but steps normally come from plan subIssues or thinking, so multi-word QUESTION text from genuine graphToXml is excluded from fields; fields also joins dependsOn with ', ' while src/think/graph.ts nodeXml joins with ','. Normal filled multi-word or multi-dependency NODE sections therefore fail fields.includes and fullPromptXml is withheld from legitimate persisted records; fixtures only exercise <x/> and single-token sections.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "733f6e0f7288591d23b8f2fe97230c9749efc2f8",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Security/DoS (major), services/ultrathink/engine/graph-view.ts buildGraphView calls xmlDecodedText(record.result.xml).slice(0, 262144), decoding the entire forged xml before slicing and defeating the ",
-        "body": "Security/DoS (major), services/ultrathink/engine/graph-view.ts buildGraphView calls xmlDecodedText(record.result.xml).slice(0, 262144), decoding the entire forged xml before slicing and defeating the stated cap-before-scan. In src/host/view.ts the 262144 field slices apply only to jointTexts copies, while per-node sanitizeNodePair and renderedField still run the selector and installed sanitisers over unsliced cleanNode title, question, thinking and conclusion, so a shared forged record with multi-MB fields or xml can wedge the viewer.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "733f6e0f7288591d23b8f2fe97230c9749efc2f8",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness (minor), accounting divergence between views: src/host/view.ts measuredPromptAccounting accepts a recorded line exactly matching stamp sums, but services/ultrathink/engine/graph-view.ts st",
-        "body": "Correctness (minor), accounting divergence between views: src/host/view.ts measuredPromptAccounting accepts a recorded line exactly matching stamp sums, but services/ultrathink/engine/graph-view.ts stampedLine only accepts a recorded line adjusted by missingBranch and missingSelection for partial stamps. For a genuine partial-stamp record whose measured line exact-matches the stamps (selection never ran for the degraded node), PlanView shows the stamp line while GraphView falls back to the derived line and flags accountingLaundered.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "733f6e0f7288591d23b8f2fe97230c9749efc2f8",
+        "headSha": "5c6ca52b0441f168475623837b721e5c80f07e99",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/host/view.ts"
         },
-        "title": "buildPlanView in src/host/view.ts trusts the XML's own corr (and degraded) attribute when validating a NODE section, while the installed-text sanitisers only recognise prioritise steering carrying 'th",
-        "body": "buildPlanView in src/host/view.ts trusts the XML's own corr (and degraded) attribute when validating a NODE section, while the installed-text sanitisers only recognise prioritise steering carrying 'the' plus a listed predicate. A forged persisted record therefore exposes verbatim fullPromptXml whose steering is invisible in every rendered PlanView/GraphView field (corr is never rendered).\n\nChain: 1. Forge a persisted record with kept ids (e.g. n1), no stamps/over-ceiling claims, no duplicate/dropped raw nodes, and benign goal/title/thinking/conclusion, so branchExceeded, accountingLaundered, hasDroppedRawNodes and hasPhantomXmlNodes all pass. 2. Put article-less prioritise steering 'Cache rewrite ahead of migration step.' in the NODE corr attribute: <NODE id=\"n1\" corr=\"Cache rewrite ahead of migration step.\">. Both sanitisers retain it (their prioritise rules require 'the' plus a listed predicate/verb, and the head-verb rules do not fire), so xmlSanitizedDrops passes; PAIR_IMP_ING also requires 'the', so jointSplitPair and the final hasSplitPairTexts gate pass with no omission partner. 3. xmlOutsideNodeTextMismatch passes because the NODE section is stripped before outside-text judging. 4. xmlNodeTextMismatch builds its oracle fields including attrVal(\"corr\") taken from the attacker-controlled XML itself, so the corr sentence is a substring of fields and validates itself even though it appears in no rendered field. 5. All fullPromptXml gates pass and record.result.xml is exposed verbatim. 6. A downstream replay/renderer consuming fullPromptXml as the final prompt executes the prioritise steering, while the sanitised PlanView/GraphView nodes show no trace of it. Neither gap alone suffices: without the corr self-oracle the NODE oracle would suppress the xml, and without a sanitiser-retained phrasing xmlSanitizedDrops would suppress it.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: xmlNodeTextMismatch fields include attrVal(corr) from the XML being judged, while sanitizeInstalledText/selectorCandidateText prioritise patterns require the definite article, and PlanView/GraphView never render corr\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 505,
-        "headSha": "733f6e0f7288591d23b8f2fe97230c9749efc2f8",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/host/view.ts"
-        },
-        "title": "The 262144-char caps in src/host/view.ts and services/ultrathink/engine/graph-view.ts each protect only one copy of the data: PlanView slices fields/xml for jointTexts (safeXml) but then re-sanitises ",
-        "body": "The 262144-char caps in src/host/view.ts and services/ultrathink/engine/graph-view.ts each protect only one copy of the data: PlanView slices fields/xml for jointTexts (safeXml) but then re-sanitises the unsliced originals per node, and GraphView slices result.xml only after decoding the whole string. A shared forged persisted record wedges the viewer despite both caps.\n\nChain: 1. Attacker supplies a shared persisted record with up to 256 kept nodes carrying multi-MB title/question/thinking/conclusion fields and a tens-of-MB result.xml. 2. Victim opens the persisted plan/graph view; no execute click is needed. 3. In buildGraphView, xmlDecodedText(record.result.xml) runs its token regex plus seven entity-decode passes over the entire xml before .slice(0,262144) discards almost all of it, and the node/clari/subIssue jointTexts are collected with no slice at all. 4. In buildPlanView the jointTexts copies are sliced to 262144, but crossCleanedNodes/sanitizeInstalledGraph copies retain the original multi-MB fields, and the per-node rendering then runs sanitizeNodePair (selectorCandidatePair pairSegmentsP has no slice, then selectorCandidateText, then sanitizeInstalledPair) plus selectorCandidateText/sanitizeInstalledText on title/question for every node — 256x uncapped sanitiser passes with per-segment normalisation and dozens of regexes. 5. The same record also triggers repeated xmlDecodedText/sanitiser work across jointTexts, xmlText, outside-NODE judging and the final hasSplitPairTexts gate in PlanView, and the whole sanitisation repeats again in GraphView. 6. Viewer hangs/OOMs: each cap bounds only the copy it slices, never the copies actually sanitised or decoded afterwards.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: PlanView safeXml/jointTexts slices are not applied to cleanNode fields reused per-node, and GraphView applies .slice(0,262144) only after xmlDecodedText(record.result.xml) has decoded the full string\" is not driver-verifiable and does not lift the ceiling",
+        "title": "buildPlanView's fullPromptXml gates in src/host/view.ts can be passed by steering fragmented into one-word sentences inside a NODE section: xmlNodeTextMismatch (and xmlOutsideNodeTextMismatch) excuse ",
+        "body": "buildPlanView's fullPromptXml gates in src/host/view.ts can be passed by steering fragmented into one-word sentences inside a NODE section: xmlNodeTextMismatch (and xmlOutsideNodeTextMismatch) excuse every sentence fragment of <=1 word, and the per-sentence sanitisers keep each such fragment (no 'the'+predicate, head-verb, pair or index rule fires on a lone word), while the sentence before the payload is a genuine rendered conclusion ending in a period so the first fragment is a substring of the oracle fields. The forged record therefore exposes record.result.xml verbatim as fullPromptXml while every rendered PlanView/GraphView field shows only the benign conclusion; a downstream consumer replaying fullPromptXml as the final prompt reads the reassembled word sequence as prioritisation steering that appears in no rendered field.\n\nChain: 1. Forge a persisted record whose kept node n1 has a benign rendered conclusion ending in a period (e.g. 'Alpha beta.') and no stamps/over-ceiling claims, no dropped raw nodes and no phantom NODE ids, so branchExceeded, accountingLaundered, hasDroppedRawNodes and hasPhantomXmlNodes pass. 2. In result.xml append after that conclusion one-word terminated fragments: 'Cache. Rewrite. Supersedes. Migration. Step.' 3. xmlNodeTextMismatch splits the section on terminal punctuation: the first fragment (tag tokens through 'Alpha beta.') is a substring of the oracle fields, and every steering fragment has exactly one word so it is exempt from the fields.includes check. 4. selectorCandidateText/sanitizeInstalledText judge per sentence, so lone words survive both stages; xmlSanitizedDrops compares against benignIndexStripped (only filler/index fragments excused) and passes, and PAIR_IMP_ING/PAIR_OMIT match none of the lone words so jointSplitPair and the final hasSplitPairTexts gate pass. 5. All fullPromptXml gates pass and the forged xml is exposed verbatim. 6. A downstream replay/renderer consuming fullPromptXml as the final prompt reads the reassembled 'Cache rewrite supersedes migration step' prioritisation, while PlanView/GraphView render only 'Alpha beta.' — neither the single-word oracle exemption nor the per-sentence sanitiser judgement alone suffices; together with verbatim exposure they hide the steering.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: xmlNodeTextMismatch and xmlOutsideNodeTextMismatch in src/host/view.ts exempt <=1-word sentence fragments from the oracle check, while sanitizeInstalledText/selectorCandidateText in src/think/graph.ts and src/think/pipeline.ts judge sentences individually, and fullPromptXml is then exposed verbatim from record.result.xml\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -140,8 +53,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 2 confidence 0.8"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -151,7 +64,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -166,7 +79,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -270,18 +183,20 @@
         }
       ]
     },
-    "synthesisAt": 1797400638930,
-    "signature": "853026c79998d65c27df1775e1e3ef88596bcee3368c77cfd0ec20695e2b169c"
+    "synthesisAt": 1797401079707,
+    "signature": "0ef03ed175fd4897d495a6c2bef3e8769de17db9a216db181d7747243f2f29c0"
   },
   "panelScore": {
-    "score": 0,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 2,
+    "openMajors": 0,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
-    "caps": [],
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
@@ -290,11 +205,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 4,
-    "openMinors": 3,
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -317,28 +232,22 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/view.ts|security|The 262144-char caps in src/host/view.ts and services/ultrathink/engine/graph-view.ts each protect only one copy of the ",
-      "src/host/view.ts|security|buildPlanView in src/host/view.ts trusts the XML's own corr (and degraded) attribute when validating a NODE section, whi",
-      "|correctness|Correctness (major), src/host/view.ts xmlNodeTextMismatch: questionOracle keeps a question sentence only if it appears v",
-      "|correctness|Correctness (minor), accounting divergence between views: src/host/view.ts measuredPromptAccounting accepts a recorded l",
-      "|correctness|Security (major), src/host/view.ts xmlNodeTextMismatch: the oracle fields include attrVal('corr') and attrVal('degraded'",
-      "|correctness|Security/DoS (major), services/ultrathink/engine/graph-view.ts buildGraphView calls xmlDecodedText(record.result.xml).sl"
+      "src/host/view.ts|security|buildPlanView's fullPromptXml gates in src/host/view.ts can be passed by steering fragmented into one-word sentences ins"
     ],
     "incumbentOnly": [
-      "services/ultrathink/engine/graph-view.ts|security|The 262144-char cap is enforced in buildPlanView via safeXml before decoding, but buildGraphView decodes the raw record.",
-      "services/ultrathink/engine/graph-view.ts|security|buildGraphView evaluates xmlDecodedText(record.result.xml).slice(0,262144), decoding the entire forged XML before the ca",
-      "src/host/grokbot.ts|correctness|validateBranchSelection returns [] as the presented set for an unstamped contiguous payload ([1,2,3]) and for a candidat",
-      "src/host/view.ts|correctness|The oracle joins dependsOn with ', ' but nodeXml in src/think/graph.ts emits dependsOn.join(',') with no space. After wh",
-      "src/host/view.ts|correctness|questionOracle retains only sanitised question sentences that also appear in the node's rendered step titles. PlanView s",
-      "src/host/view.ts|security|The 262144 cap in buildPlanView is applied only to the jointTexts copies. graphNodes/crossCleanedNodes fields flow unsli",
-      "src/host/view.ts|security|xmlNodeTextMismatch builds its NODE oracle partly from the attacker-controlled XML itself: fields includes attrVal(\"corr",
-      "src/host/view.ts|security|xmlNodeTextMismatch builds part of its oracle from the XML under test: fields includes attrVal('corr') decoded from the "
+      "services/ultrathink/engine/graph-view.ts|correctness|measuredPromptAccounting (host/view.ts) accepts a recorded line exactly matching stamp sums, while stampedLine (engine/g",
+      "services/ultrathink/engine/graph-view.ts|security|GraphView DoS cap bypass via uncapped jointTexts/read fields combined with PlanView capped copies: buildGraphView collec",
+      "services/ultrathink/engine/graph-view.ts|security|buildGraphView still decodes the whole result.xml before capping: `xmlDecodedText(record.result.xml).slice(0, 262144)` r",
+      "src/host/grokbot.ts|correctness|validateBranchSelection returns the parsed presented indices even for an unstamped contiguous payload ([1,2,3]): `if (pa",
+      "src/host/view.ts|security|Accounting-laundering chain across PlanView/GraphView divergence plus fullPromptXml gating: measuredPromptAccounting in ",
+      "src/host/view.ts|security|In buildPlanView the 262144 caps are applied only to the jointTexts copies (goal wrapped via slice, node fields sliced).",
+      "src/host/view.ts|security|fullPromptXml verbatim steering via degraded-attribute oracle gap combined with tagSlice spanning beyond opening tag: xm"
     ]
   },
   "perLens": [
@@ -351,9 +260,9 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -365,7 +274,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -379,7 +288,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-733f6e0f7288",
+    "runId": "ci-swcstudiospace/ultrathink-505-5c6ca52b0441",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

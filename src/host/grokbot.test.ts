@@ -632,8 +632,9 @@ describe("grok-bot validators", () => {
 			user: `<candidates>${[1, 2, 3, 4, 5].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
 			candidateIndices: [1, 2, 3, 4, 5],
 		};
-		// F-30: unstamped contiguous 1..n presents exactly those indices --
-		// membership is uniform with the candidateCount-stamped path.
+		// F-29: unstamped contiguous 1..n is positional presentation, not an
+		// allocated-index stamp -- fail closed (the resumed pipeline parses
+		// over allocated indexes such as [2,5,7], so 2 would install wrongly).
 		const unstampedPositional = {
 			user: `<candidates>${[1, 2, 3].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
 		};
@@ -642,7 +643,7 @@ describe("grok-bot validators", () => {
 				"<selection><selected>2</selected><reason>ok</reason></selection>",
 				unstampedPositional,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>5</selected><reason>ok</reason></selection>",
