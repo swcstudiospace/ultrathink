@@ -3203,6 +3203,16 @@ describe("session↔PR binding commands", () => {
 	const sessionsDir = () => join(defaultStateDir(), "sessions");
 	const bindPath = () => join(sessionsDir(), "s.json");
 	function seedSession(shipSection?: Record<string, unknown>): void {
+		// F-7: seeded refs carry the bind-time author stamp unless a test strips it explicitly.
+		if (shipSection) {
+			const pr = shipSection.pr as { author?: string } | undefined;
+			if (pr && typeof pr === "object" && pr.author === undefined) pr.author = "dev";
+			if (Array.isArray(shipSection.history))
+				for (const e of shipSection.history as { pr?: { author?: string } }[]) {
+					const ep = e?.pr;
+					if (ep && typeof ep === "object" && ep.author === undefined) ep.author = "dev";
+				}
+		}
 		rmSync(sessionsDir(), { recursive: true, force: true });
 		mkdirSync(sessionsDir(), { recursive: true });
 		writeFileSync(
@@ -3922,11 +3932,17 @@ describe("session↔PR binding commands", () => {
 			done: true,
 			matches: [{ session: "s", where: "current" }],
 		});
-		// Legacy author-less bound PR stays readable via bound.
-		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+		// F-7: an author-less ref carries no bind-time author continuity; bound/find must not
+		// report it verified on status.author === authenticatedUser alone.
+		{
+			const rec = JSON.parse(readFileSync(bindPath(), "utf8")) as { ship: { pr: Record<string, unknown> } };
+			delete rec.ship.pr.author;
+			writeFileSync(bindPath(), JSON.stringify(rec));
+		}
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
+		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({
 			ok: true,
-			done: true,
-			pr: { number: 7 },
+			matches: [],
 		});
 	});
 
@@ -4117,7 +4133,7 @@ describe("session↔PR binding commands", () => {
 			const fdir = join(fresh, "sessions");
 			mkdirSync(fdir, { recursive: true });
 			const fpath = join(fdir, "s.json");
-			writeFileSync(fpath, JSON.stringify({ sessionId: "s", at: 1, workRepos: ["o/r"], ship: { phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" }, updatedAt: 1 } }));
+			writeFileSync(fpath, JSON.stringify({ sessionId: "s", at: 1, workRepos: ["o/r"], ship: { phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 } }));
 			// F-5/F-6: fresh install (no anchor, no key) never auto-bootstraps from whatever dir sits at the pathname; only the one-shot operator reset anchors it.
 			expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({ ok: false });
 			process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";

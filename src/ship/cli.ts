@@ -2111,8 +2111,11 @@ const ANCHOR_RECOVERY =
 	"sessions anchor (.sessions-anchor.json) is missing, corrupt, or mismatched; recover by re-running with ULTRA" +
 	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one and removing .sessions-anchor.json if it is corrupt or mismatched";
 function sessionsFailureOutput(reason: string): Output {
-	return sessionsPinFailure
-		? { ok: false, done: false, reason: `${reason}: ${sessionsPinFailure}`, next: sessionsPinFailure }
+	// Consume the failure so a later unrelated refusal in the same invocation cannot surface it (F-6).
+	const failure = sessionsPinFailure;
+	sessionsPinFailure = undefined;
+	return failure
+		? { ok: false, done: false, reason: `${reason}: ${failure}`, next: failure }
 		: { ok: false, done: false, reason };
 }
 /** Anchors (dev/ino) this process proved deleted via its fd; only boundary-proven deletions (boundary=true, recorded at an invocation end) may replace the persistent anchor — a deletion proven mid-invocation from an active pin never does (F-4). */
@@ -2253,10 +2256,11 @@ function sessionsPin(): SessionsPin | undefined {
 		sessionsPins.delete(lexical);
 		return undefined;
 	}
-	if (lst.isSymbolicLink() || !lst.isDirectory()) return undefined;
+	if (lst.isSymbolicLink() || !lst.isDirectory()) { sessionsPinFailure = undefined; return undefined; }
 	// F-6: no symlink component (except exact OS links) anywhere, ancestors included —
 	// a pre-planted ancestor symlink makes lexical/real/anchor all resolve to the attacker dir.
-	if (hasSymlinkComponent(lexical)) return undefined;
+	// A symlink refusal is not an anchor failure: clear any reason explicitly (F-6).
+	if (hasSymlinkComponent(lexical)) { sessionsPinFailure = undefined; return undefined; }
 	let fd: number | undefined;
 	try {
 		const real = realpathSync(lexical);
@@ -2303,8 +2307,11 @@ function sessionsPin(): SessionsPin | undefined {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
 			sessionsPinFailure = ANCHOR_RECOVERY;
 			closeSync(fd); fd = undefined; return undefined;
+		} else {
+			// Consume the one-shot reset only on this create re-anchor path (and the replace path above, F-4):
+			// a plain anchor match below must not burn it before any recovery is needed.
+			anchorResetConsumed = true;
 		}
-		anchorResetConsumed = true;
 		const pin: SessionsPin = { real, dev: st.dev, ino: st.ino, fd };
 		fd = undefined;
 		sessionsPins.set(lexical, pin);
@@ -2694,7 +2701,10 @@ function stepBound(ctx: Ctx): Output {
 		!status.author ||
 		authUser === undefined ||
 		status.author.toLowerCase() !== authUser.toLowerCase() ||
-		(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase())
+		// F-7: an author-less recorded ref has no author continuity captured at bind time, so
+		// status.author === authenticatedUser alone must not report it verified.
+		pr.author === undefined ||
+		status.author.toLowerCase() !== pr.author.toLowerCase()
 	)
 		return { ok: false, done: false, reason: "PR not verified on GitHub" };
 	return { ok: true, done: true, pr };
@@ -2821,9 +2831,13 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				status?.author !== undefined &&
 				authUser !== undefined &&
 				status.author?.toLowerCase() === authUser?.toLowerCase() &&
-				(entry.author === undefined || status?.author?.toLowerCase() === entry.author.toLowerCase());
+				// F-7/F-9: an author-less entry carries no bind-time author continuity and never verifies.
+				entry.author !== undefined &&
+				status?.author?.toLowerCase() === entry.author.toLowerCase();
 			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive) : false;
-			historyOk = historyEntries.some(verifyEntry);
+			// F-9: when the live slot claims this PR number/repo, verify it on its own head only —
+			// a history entry at GitHub's current head must not report a binding the live slot contradicts.
+			historyOk = !liveMatches && historyEntries.some(verifyEntry);
 			const entriesOk = liveOk || historyOk;
 			if (
 				!status ||

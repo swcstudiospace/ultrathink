@@ -3,6 +3,7 @@
 /** Read-modify-write of the `ship` section inside a session state file. One locked cycle per call. Never throws. */
 import { createHash, randomBytes } from "node:crypto";
 import {
+	chownSync,
 	closeSync,
 	constants,
 	fchmodSync,
@@ -161,9 +162,11 @@ function readRecordBound(statePath: string): BoundRecord | undefined {
 				fin.ctimeMs !== st.ctimeMs
 			)
 				return undefined;
-			const parsed: unknown = JSON.parse(buf.toString("utf8", 0, off));
+			// Parse and hash the verified second read, not the first buffer (F-5):
+			// the returned record is exactly the bytes stability was proven on.
+			const parsed: unknown = JSON.parse(verify.toString("utf8", 0, voff));
 			return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-				? { record: parsed as Record<string, unknown>, dev: st.dev, ino: st.ino, dirDev, dirIno, hash: createHash("sha256").update(buf.subarray(0, off)).digest("hex") }
+				? { record: parsed as Record<string, unknown>, dev: st.dev, ino: st.ino, dirDev, dirIno, hash: createHash("sha256").update(verify.subarray(0, voff)).digest("hex") }
 				: undefined;
 		} finally {
 			if (fd !== undefined) closeSync(fd);
@@ -215,7 +218,9 @@ function writeRecordConfined(
 			let landed = false;
 			try {
 				tmpFd = openSync(tmp, (constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-				fchmodSync(tmpFd, 0o600);
+				// Preserve the replaced file's mode (and ownership where permitted) instead of forcing 0600 (F-8).
+				fchmodSync(tmpFd, lst0.mode & 0o777);
+				try { chownSync(tmp, lst0.uid, lst0.gid); } catch { /* best effort: same-user writes already own the temp */ }
 				let off = 0;
 				while (off < bytes.length) {
 					const n = writeSync(tmpFd, bytes, off, bytes.length - off, off);
@@ -235,7 +240,12 @@ function writeRecordConfined(
 					throw new Error("record inode changed");
 				renameSync(tmp, statePath);
 				landed = true;
-				try { const dfd = openSync(dir, constants.O_RDONLY ?? 0); try { fsyncSync(dfd); } catch { /* best effort */ } closeSync(dfd); } catch { /* best effort */ }
+				// Fsync the already-validated O_NOFOLLOW dir fd when held; never reopen the pathname,
+				// which a swapped-in symlink dir would follow (F-8).
+				try {
+					if (dirFd !== undefined) fsyncSync(dirFd);
+					else if (constants.O_NOFOLLOW !== undefined) { const dfd = openSync(dir, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW); try { fsyncSync(dfd); } catch { /* best effort */ } closeSync(dfd); }
+				} catch { /* best effort */ }
 				return true;
 			} catch {
 				if (!landed) { try { unlinkSync(tmp); } catch { /* temp already gone */ } }
@@ -513,10 +523,18 @@ export interface BindShipResult {
  * over from the old PR. Re-binding the same PR refreshes its ref in place and keeps its rounds and attempts.
  * Never throws.
  */
-/** F-7: review provenance preserved across a GitHub-verified stamp only for the bound head; mergedAt from prior state never carries. */
-function priorForHead(prior: Partial<ShipState>, head: string): Partial<ShipState> {
+/** F-7: review provenance preserved across a GitHub-verified stamp only for the bound head; mergedAt from prior state never carries. When `ref` is given and its author does not continue the prior ref's author (mixed author-less/authored, F-5/F-7), no provenance carries: a pre-snapshot forged rounds/waiver must not launder under a genuinely verified ref. */
+function priorForHead(prior: Partial<ShipState>, head: string, ref?: PrRef): Partial<ShipState> {
 	const kept: Partial<ShipState> = { ...prior };
 	delete kept.mergedAt;
+	if (ref && !sameAuthor(prior.pr?.author, ref.author)) {
+		kept.rounds = [];
+		delete kept.reviewWaiver;
+		delete kept.attempts;
+		delete kept.pending;
+		delete kept.waiting;
+		return kept;
+	}
 	kept.rounds = (Array.isArray(prior.rounds) ? prior.rounds : []).filter((r) => sameHead(r?.headSha, head));
 	if (Array.isArray(prior.attempts)) kept.attempts = prior.attempts.filter((a) => sameHead(a?.headSha, head));
 	if (prior.reviewWaiver && !sameHead(prior.reviewWaiver.headSha, head)) delete kept.reviewWaiver;
@@ -602,7 +620,7 @@ export function bindShip(
 				priorRepo === incomingRepo;
 			if (priorPr && samePr && !isFinished(prior)) {
 				if (sameHead(priorPr.head, pr.head)) {
-					const ship: ShipState = { phase: "not-done", rounds: [], ...priorForHead(prior, pr.head), pr, updatedAt: now };
+					const ship: ShipState = { phase: "not-done", rounds: [], ...priorForHead(prior, pr.head, pr), pr, updatedAt: now };
 					return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 						? { outcome: "updated", ship }
 						: { outcome: "unavailable" };
