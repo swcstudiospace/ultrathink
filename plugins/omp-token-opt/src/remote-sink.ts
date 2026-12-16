@@ -119,7 +119,10 @@ export function createRemoteSink(options: RemoteSinkOptions): RemoteSink {
 		}
 	}
 
-	async function spill(batch: SinkRow[], outcome: "fellBack" | "maybeStored" = "fellBack"): Promise<void> {
+	async function spill(
+		batch: SinkRow[],
+		outcome: "fellBack" | "maybeStored" = "fellBack",
+	): Promise<void> {
 		try {
 			await mkdir(dirname(fallbackPath), { recursive: true });
 			await appendFile(fallbackPath, batch.map((row) => `${JSON.stringify(row)}\n`).join(""));
@@ -155,7 +158,10 @@ export function createRemoteSink(options: RemoteSinkOptions): RemoteSink {
 					row.saved ?? null,
 					row.value ?? null,
 				);
-				const p = Array.from({ length: COLUMNS_PER_ROW }, (_, k) => `$${i * COLUMNS_PER_ROW + k + 1}`);
+				const p = Array.from(
+					{ length: COLUMNS_PER_ROW },
+					(_, k) => `$${i * COLUMNS_PER_ROW + k + 1}`,
+				);
 				return `(to_timestamp(${p[0]} / 1000.0), ${p.slice(1).join(", ")})`;
 			});
 			await sql.unsafe(`INSERT INTO "${table}" (${COLUMNS}) VALUES ${tuples.join(", ")}`, values);
@@ -177,7 +183,9 @@ export function createRemoteSink(options: RemoteSinkOptions): RemoteSink {
 			)`,
 		);
 		try {
-			await sql.unsafe("SELECT create_hypertable($1::regclass, 'ts', if_not_exists => TRUE)", [table]);
+			await sql.unsafe("SELECT create_hypertable($1::regclass, 'ts', if_not_exists => TRUE)", [
+				table,
+			]);
 		} catch {
 			// TimescaleDB absent or already a hypertable: a plain Postgres table is acceptable.
 		}
@@ -187,9 +195,12 @@ export function createRemoteSink(options: RemoteSinkOptions): RemoteSink {
 		if (warned) return;
 		warned = true;
 		const message = err instanceof Error ? err.message : String(err);
-		process.emitWarning(`remote sink unavailable, spilling to JSONL: ${redactText(message, secrets)}`, {
-			code: WARNING_CODE,
-		});
+		process.emitWarning(
+			`remote sink unavailable, spilling to JSONL: ${redactText(message, secrets)}`,
+			{
+				code: WARNING_CODE,
+			},
+		);
 	}
 
 	/** Synchronous spill of rows that no flush attempt took. Used only by close(). */
@@ -216,7 +227,7 @@ export function createRemoteSink(options: RemoteSinkOptions): RemoteSink {
 			clearTimeout(timer);
 			timer = null;
 		}
-		const attempt = flush().catch(() => {});
+		const attempt = flush().catch(() => undefined);
 		let deadline: Timer | undefined;
 		const expired = new Promise<void>((resolve) => {
 			deadline = setTimeout(resolve, timeoutMs + CLOSE_GRACE_MS);
@@ -228,7 +239,7 @@ export function createRemoteSink(options: RemoteSinkOptions): RemoteSink {
 			client = null;
 			schema = null;
 			if (sql === null) return;
-			await Promise.race([sql.close({ timeout: 0 }).catch(() => {}), expired]);
+			await Promise.race([sql.close({ timeout: 0 }).catch(() => undefined), expired]);
 		} finally {
 			clearTimeout(deadline);
 		}
