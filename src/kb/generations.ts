@@ -1879,24 +1879,37 @@ function symlinkDependents(
 	symlinkMap: ReadonlyMap<string, string>,
 	targets: Iterable<string>,
 ): Set<string> {
-	const overlaps = (a: string, b: string): boolean =>
-		a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
-	const expanded = new Set(targets);
+	const expanded = new Set<string>();
+	// Ancestors of every expanded path, indexed once as paths are added, so
+	// overlap checks are O(path depth) instead of scanning every expanded
+	// target for every symlink on every pass.
+	const expandedAncestors = new Set<string>();
+	const addExpanded = (p: string): boolean => {
+		if (expanded.has(p)) return false;
+		expanded.add(p);
+		const parts = p.split("/");
+		for (let i = 1; i < parts.length; i++) expandedAncestors.add(parts.slice(0, i).join("/"));
+		return true;
+	};
+	for (const t of targets) addExpanded(t);
+	const overlapsExpanded = (path: string): boolean => {
+		if (expanded.has(path) || expandedAncestors.has(path)) return true;
+		const parts = path.split("/");
+		for (let i = 1; i < parts.length; i++)
+			if (expanded.has(parts.slice(0, i).join("/"))) return true;
+		return false;
+	};
 	const dependents = new Set<string>();
 	let progressed = true;
 	while (progressed) {
 		progressed = false;
 		for (const [link, resolved] of symlinkMap) {
-			if (![...expanded].some((t) => overlaps(link, t) || overlaps(resolved, t))) continue;
+			if (!overlapsExpanded(link) && !overlapsExpanded(resolved)) continue;
 			if (!dependents.has(link)) {
 				dependents.add(link);
 				progressed = true;
 			}
-			for (const p of [link, resolved])
-				if (!expanded.has(p)) {
-					expanded.add(p);
-					progressed = true;
-				}
+			for (const p of [link, resolved]) if (addExpanded(p)) progressed = true;
 		}
 	}
 	return dependents;
@@ -3289,8 +3302,19 @@ export async function applyGeneration(
 						`file ${entry.path} was walked at HEAD ${opts.headSha} but could not be read; refusing to treat it as deleted`,
 					);
 				}
-				const indexed = await indexOneFile(deps.embed, entry.path, text, deps.batchSize);
 				const readHash = contentHashOf(normalizeLineEndings(text));
+				// F-16: refuse non-HEAD bytes before they reach the embed
+				// endpoint; the post-prepare pin check below is kept as a
+				// second line of defence.
+				const preHeadText = headPin.text(entry.path);
+				if (
+					preHeadText === null ||
+					readHash !== contentHashOf(normalizeLineEndings(preHeadText))
+				)
+					throw new GenerationError(
+						`file ${entry.path} changed during apply (content read for indexing no longer matches the worktree); refusing to stamp it under headSha ${opts.headSha}`,
+					);
+				const indexed = await indexOneFile(deps.embed, entry.path, text, deps.batchSize);
 				// F-18: no stored pinnedHash (it fell back to readHash when
 				// the HEAD text was null at set time, weakening the pin);
 				// the check below compares readHash directly to a hash

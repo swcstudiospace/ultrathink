@@ -916,7 +916,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// "[redacted]", destroying the scrub marker (F-20). Shapes leave the
 	// placeholder alone (a masked value is not credential-shaped).
 	text = redactSecretShapes(text);
-	return text.replace(/\s+/g, " ").trim().slice(0, 500);
+	return text.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 500);
 }
 
 function usageError(deps: KbCliDeps, error: string): number {
