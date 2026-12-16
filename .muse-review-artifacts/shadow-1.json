@@ -1,10 +1,10 @@
 {
-  "briefHash": "6cc03a9154cf88e91b806a162bb128c8d1806035a3c52f103e8a9f9280079bdc",
+  "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
   "verdict": {
-    "briefHash": "6cc03a9154cf88e91b806a162bb128c8d1806035a3c52f103e8a9f9280079bdc",
+    "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 514,
-    "headSha": "fcb20ef955affc4136acb93ef224e3304c59ee5c",
+    "pr": 526,
+    "headSha": "0f79e01d11f38997a2748ed19224dc1405181980",
     "round": 1,
     "score": {
       "score": 4,
@@ -27,12 +27,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "3 parts across 6 files"
+        "detail": "2 parts across 5 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.9"
+        "detail": "score 5 confidence 0.92"
       },
       {
         "stage": "claude",
@@ -52,7 +52,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -161,8 +161,8 @@
         }
       ]
     },
-    "synthesisAt": 1797348056929,
-    "signature": "84506c15fc1bf64cc977dee7eeb485915068707141cfc7b995a4b82236eedb1c"
+    "synthesisAt": 1797405301664,
+    "signature": "837e77c328c7f2b0fe2a07dccbfb6d4824fa80ac86899587567994a38bb1a373"
   },
   "panelScore": {
     "score": 4,
@@ -181,13 +181,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 0,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -205,7 +205,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -256,7 +256,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-514-fcb20ef955af",
+    "runId": "ci-swcstudiospace/ultrathink-526-0f79e01d11f3",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
