@@ -642,6 +642,7 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
 	if (source.blockedReason !== undefined) kept.blockedReason = source.blockedReason;
 	if (source.nudgedAt !== undefined) kept.nudgedAt = source.nudgedAt;
 	if (source.updatedAt !== undefined) kept.updatedAt = source.updatedAt;
+	if (source.mergeProof !== undefined) kept.mergeProof = source.mergeProof;
 	stripProvenance(kept);
 	return kept;
 }
@@ -886,6 +887,8 @@ export function markShipMerged(
 	opts: {
 		mergedAt?: number;
 		mergeSha?: string;
+		/** HMAC over binding inputs + mergedAt/merge SHA, stamped by the GitHub-verified CLI caller (F-5). */
+		mergeProof?: string;
 		expectedPr?: PrRef;
 		/** Origin repos verified from the caller's snapshot; the locked record must still prove exactly these. */
 		expectedOrigins?: string[];
@@ -1010,6 +1013,8 @@ export function markShipMerged(
 					};
 					ship.phase = "merged";
 					delete ship.blockedReason;
+					if (opts.mergeProof !== undefined) ship.mergeProof = opts.mergeProof;
+					else delete ship.mergeProof;
 					return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 						? { outcome: "already-merged", mergedAt, ship }
 						: { outcome: "unavailable" };
@@ -1038,6 +1043,8 @@ export function markShipMerged(
 			};
 			ship.phase = "merged";
 			delete ship.blockedReason;
+			if (opts.mergeProof !== undefined) ship.mergeProof = opts.mergeProof;
+			else delete ship.mergeProof;
 			delete ship.pending;
 			delete ship.waiting;
 			return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)

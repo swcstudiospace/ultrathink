@@ -1,10 +1,10 @@
 {
-  "briefHash": "087bfe4e79a75bd7cd3ae073f03d1b655e4c638f0eabed2aaeca37f7a0b86398",
+  "briefHash": "b701a44fc06056201336f0b98cbff20fe0924eefdb389c7a6b541a5baf7a4bf3",
   "verdict": {
-    "briefHash": "087bfe4e79a75bd7cd3ae073f03d1b655e4c638f0eabed2aaeca37f7a0b86398",
+    "briefHash": "b701a44fc06056201336f0b98cbff20fe0924eefdb389c7a6b541a5baf7a4bf3",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "deb5e37084239ffe8bdd17e7648e09db90d7c83c",
+    "headSha": "f5b3f35adf9417b921d1c01b4f1ea0cc55905e2e",
     "round": 1,
     "score": {
       "score": 3.5,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "deb5e37084239ffe8bdd17e7648e09db90d7c83c",
+        "headSha": "f5b3f35adf9417b921d1c01b4f1ea0cc55905e2e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/cli.ts"
         },
-        "title": "Missing-anchor recovery anchors the directory at the trusted pathname once the reset is armed, and subsequent verification accepts file-internal origin proof plus copied public PR fields. This makes a",
-        "body": "Missing-anchor recovery anchors the directory at the trusted pathname once the reset is armed, and subsequent verification accepts file-internal origin proof plus copied public PR fields. This makes a mirror sessions directory sticky after the genuine anchor/key are replaced.\n\nChain: 1) Operator arms ULTRATHINK_SESSIONS_ANCHOR_RESET=1 for a legitimate recovery in a fresh process. 2) Before first pin, attacker with state-directory write access deletes .sessions-anchor.json and installs a mirror sessions directory containing forged records with workRepos naming the victim repo and ship entries copying a genuine victim PR's public number/repo/url/head-prefix/author. 3) sessionsPin hits the missing-anchor branch, calls ensureAnchorKey(lexical,true) rotating the genuine key, then writeAnchor pins the mirror and only then consumes the reset. 4) bind/bound/find verify mirrored entries using headsCompatible on the copied head, author equality on public login or author-less legacy allowance, and originMismatch against workRepos stored inside the mirror itself, so forged entries are reported GitHub-verified while the genuine directory/key no longer validate.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of sessionsPin missing-anchor ensureAnchorKey/writeAnchor bootstrap in cli.ts combined with sessionOriginRepos/originMismatch taking workRepos from the same session file and verifyEntry/stepBound checking only copied public ref fields; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
+        "title": "stepFind and stepMarkMerged both accept author-less refs when GitHub's author equals the authenticated user, stepBound rejects the same refs, and cleanPriorEntry preserves merged provenance on archive",
+        "body": "stepFind and stepMarkMerged both accept author-less refs when GitHub's author equals the authenticated user, stepBound rejects the same refs, and cleanPriorEntry preserves merged provenance on archive. A planted author-less entry for a genuinely merged victim PR can therefore be laundered from unverified file content into fully verified merged history: find reports it, mark-merged stamps genuine GitHub mergedAt/mergeSha onto it, and find's merged-history checks then pass on the stamped values.\n\nChain: 1) Attacker with write access to one file inside the pinned sessions directory plants a live ship.pr copying a victim PR that is merged on GitHub: public number/repo/url, 7-char head prefix, no author field, and workRepos naming the victim repo inside the planted file. 2) Victim/consumer runs find for that PR: verifyEntry passes via headsCompatible on the prefix plus status.author==authenticatedUser with the author-less allowance, originMismatch passes against the planted file's own workRepos, and find reports the planted session as current. 3) Acting on find, victim runs mark-merged on that session: stepMarkMerged requires status.author==authenticatedUser and (only when recorded) status.author==pr.author, so the author-less plant passes; markShipMerged stamps phase=merged with GitHub-derived mergedAt and a passed merge attempt whose detail carries GitHub's full mergeSha. 4) find now reports the finished live slot as history (never mind a later rebind): verifyHistory's merged checks pass exactly because mergedAt equals GitHub's and the attempt token is compatible with GitHub's mergeSha; on rebind, cleanPriorEntry further preserves phase/mergedAt/attempts into archived history. No step ever proves the planted session actually bound or shipped the PR, yet it is indistinguishable from the genuine session's verified merged history.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection contrasting stepBound's rejection of author-less refs (pr.author===undefined fails) with stepFind verifyEntry's author-less allowance and stepMarkMerged's recorded-author-only continuity check in cli.ts, combined with cleanPriorEntry/markShipMerged preserving and stamping mergedAt/attempts in state.ts; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "deb5e37084239ffe8bdd17e7648e09db90d7c83c",
+        "headSha": "f5b3f35adf9417b921d1c01b4f1ea0cc55905e2e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/state.ts"
+          "path": "src/ship/cli.ts"
         },
-        "title": "History cleaning removes mergedAt/attempts while retaining the pr ref, and find's history verification checks merge provenance only when those fields are present or phase is merged. A planted non-merg",
-        "body": "History cleaning removes mergedAt/attempts while retaining the pr ref, and find's history verification checks merge provenance only when those fields are present or phase is merged. A planted non-merged history entry therefore verifies vacuously and is reported as verified history for a PR the session never shipped.\n\nChain: 1) Attacker with write access to one file in the pinned sessions directory plants a history entry copying a victim PR's public number/repo/url and 7-char head prefix, omitting mergedAt/attempts and using phase not-done or omitting author. 2) Victim binds/rebinds any PR; GitHub verification covers only the incoming PR, locked snapshot rechecks match the planted file, and cleanPriorEntry/priorForHead carry the entry with pr ref retained but mergedAt/attempts stripped. 3) find runs verifyEntry/verifyHistory: headsCompatible passes on the prefix, author-less entries pass, workRepos inside the planted file passes originMismatch, and mergedAt/attempt checks are skipped because the fields are absent and phase is not merged. 4) No check proves the session actually bound that PR, so find reports {session, where:history} as verified history even for an open or closed-unmerged victim PR, laundering a false session-to-PR association to history consumers.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection contrasting cleanPriorEntry phase/pr retention and stripProvenance removal of mergedAt/attempts in state.ts with verifyHistory present-only mergedAt/attempt checks, author-less allowance and headsCompatible prefix matching in cli.ts stepFind; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
+        "title": "verifyHistory imposes merge-provenance checks only for phase=merged entries, a mergedAt check only when mergedAt is present, and an attempt-token check only when attempts are present. A planted phase=",
+        "body": "verifyHistory imposes merge-provenance checks only for phase=merged entries, a mergedAt check only when mergedAt is present, and an attempt-token check only when attempts are present. A planted phase=not-done history entry for an OPEN PR therefore verifies vacuously, and bindShip's priorForHead/cleanPriorEntry carry-over preserves exactly that not-done shape across a victim's legitimate bind, laundering the plant into verified history for a PR the session never shipped.\n\nChain: 1) Attacker with write access to one genuine session file in the pinned sessions directory adds a history entry with phase=not-done (or pr-open/needs-fixes/ready), pr copying an OPEN victim PR's public number/repo/url and 7-char head prefix, author copied or omitted, and no mergedAt/attempts fields. 2) Victim binds that session to any other PR (or same-head rebinds): bindShip carries prior history via priorForHead->cleanPriorEntry, which now preserves the entry's own phase and pr ref while fields that could fail verification remain absent. 3) Consumer runs find for the OPEN victim PR: verifyEntry passes on the head prefix and status.author==authenticatedUser (or author-less allowance), originMismatch passes against workRepos in the same file, and verifyHistory passes because phase!=merged skips the mergedAt/attempt proof, mergedAt===undefined skips the mergedAt==GitHub check, and absent attempts skip the token check; only status.state==OPEN is required. 4) find reports {session, where:history} as verified history even though the PR is still open/unmerged and the session never bound it, falsifying session-to-PR provenance for consumers that trust find output.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of verifyHistory's present/merged-only provenance gates in cli.ts stepFind combined with cleanPriorEntry preserving entry phase/pr and priorForHead carrying history across binds in state.ts; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "deb5e37084239ffe8bdd17e7648e09db90d7c83c",
+        "headSha": "f5b3f35adf9417b921d1c01b4f1ea0cc55905e2e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/cli.ts"
         },
-        "title": "Directory pinning authenticates the sessions directory inode, not individual session files. A pre-snapshot planted live entry is self-consistently rechecked under lock and then verified only on copied",
-        "body": "Directory pinning authenticates the sessions directory inode, not individual session files. A pre-snapshot planted live entry is self-consistently rechecked under lock and then verified only on copied public PR fields plus its own workRepos, so bound/find and, for a genuinely merged PR, mark-merged can launder the planted binding as verified.\n\nChain: 1) Attacker who can write any file inside the genuine pinned sessions directory plants a look-alike session with workRepos=[victim-repo] and a live ship.pr copying the victim's genuine PR number/repo/url/head prefix/author (all public), optionally author-less for legacy paths. 2) Victim runs bind/bound/find/mark-merged; snapshot hash/dev/ino and locked expectedOrigins/expectedPriorPr rechecks compare successive reads of the same planted file, and stepBind/stepBound/stepFind/stepMarkMerged verify only number/repo/head-prefix/url-repo/fork/author against GitHub plus originMismatch against the planted workRepos. 3) For a same-head rebind, bindShip carries the prior entry forward under the freshly verified incoming ref (provenance fields stripped, but the binding association and phase context are presented as the verified current binding); for mark-merged on an actually-merged victim PR, recorded-author continuity is satisfied by the copied public author. 4) bound/find report the attacker session as the verified current (or merged) binding for the victim PR alongside or instead of the genuine session, falsifying provenance for any consumer acting on find/bound output.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of readBoundSnapshot/locked rechecks in state.ts bindShip/markShipMerged comparing planted snapshot to itself, combined with stepBound/stepFind/stepMarkMerged ref-only GitHub checks and self-asserted workRepos origin in cli.ts; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Missing-anchor and anchor-mismatch recovery still anchor whatever directory occupies the trusted pathname once the one-shot reset is armed: both recovery call sites use ensureAnchorKey(lexical,false),",
+        "body": "Missing-anchor and anchor-mismatch recovery still anchor whatever directory occupies the trusted pathname once the one-shot reset is armed: both recovery call sites use ensureAnchorKey(lexical,false), which trusts a pre-existing key instead of rotating it, and writeAnchor then MACs the pathname directory with that key. Combined with verification that trusts workRepos stored inside the candidate session files plus copied public PR fields, a mirror sessions directory swapped in before the recovery run's first pin becomes persistently anchored and its forged entries verify, while the genuine directory fails the anchor.\n\nChain: 1) Operator arms ULTRATHINK_SESSIONS_ANCHOR_RESET=1 for a legitimate recovery in a fresh process (or legitimately needs re-anchoring after recreating the sessions dir). 2) Before that process's first pin, attacker with state-directory write access deletes .sessions-anchor.json and installs a mirror sessions directory at the trusted pathname containing forged records whose internal workRepos name the victim repo and whose ship entries copy a genuine victim PR's public number/repo/url/head-prefix/author. 3) sessionsPin's missing-anchor branch sees sessionsAnchorReset(), calls ensureAnchorKey(lexical,false) (trusting/creating the key, never rotating a planted predecessor), then writeAnchor pins the mirror's dev/ino/real/parent identity and only then consumes the reset; the mismatch branch analogously replaces the anchor when deletion is proven and the reset is armed. 4) Subsequent bind/bound/find verify mirrored entries using headsCompatible on the copied head, author equality on the public login or the author-less allowance, and originMismatch against workRepos stored inside the mirror itself, so forged entries are reported GitHub-verified while the genuine directory/key no longer validate against the newly written anchor (provenance substitution plus denial of the genuine sessions).",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of sessionsPin's missing-anchor/mismatch recovery branches calling ensureAnchorKey(lexical,false) before writeAnchor in cli.ts (contradicting ensureAnchorKey's documented rotation-on-reset), combined with sessionOriginRepos/originMismatch taking workRepos from the same session file and verifyEntry/stepBound checking only copied public ref fields; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -223,8 +223,8 @@
         }
       ]
     },
-    "synthesisAt": 1797458309223,
-    "signature": "0ad03c21206d0c6124dff4eecacd1c95065e4af1809816c55f7d23a5c081aaac"
+    "synthesisAt": 1797458694633,
+    "signature": "c41eea3e0a83a9346aa247e4cdc19e9867954e6046b45f71ad3b9108fd23f433"
   },
   "panelScore": {
     "score": 3.5,
@@ -241,13 +241,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 2,
+    "openMajors": 0,
+    "openMinors": 7,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -270,22 +270,24 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|Directory pinning authenticates the sessions directory inode, not individual session files. A pre-snapshot planted live ",
-      "src/ship/cli.ts|security|Missing-anchor recovery anchors the directory at the trusted pathname once the reset is armed, and subsequent verificati",
-      "src/ship/state.ts|security|History cleaning removes mergedAt/attempts while retaining the pr ref, and find's history verification checks merge prov"
+      "src/ship/cli.ts|security|Missing-anchor and anchor-mismatch recovery still anchor whatever directory occupies the trusted pathname once the one-s",
+      "src/ship/cli.ts|security|stepFind and stepMarkMerged both accept author-less refs when GitHub's author equals the authenticated user, stepBound r",
+      "src/ship/cli.ts|security|verifyHistory imposes merge-provenance checks only for phase=merged entries, a mergedAt check only when mergedAt is pres"
     ],
     "incumbentOnly": [
-      "src/ship/cli.ts|security|The missing-anchor recovery in sessionsPin anchors whatever directory occupies the pathname once ULTRATHINK_SESSIONS_ANC",
-      "src/ship/cli.ts|security|sessionsPin missing-anchor recovery calls ensureAnchorKey(lexical, true), which unlinks and rotates the genuine HMAC key",
-      "src/ship/cli.ts|security|stepMarkMerged does not require authenticatedGhUser() when pr.author is recorded: the author branch checks only status.a",
-      "src/ship/cli.ts|security|verifyHistory only requires merged provenance when entry.phase === 'merged', but cleanPriorEntry/cleanPriorShip in state",
-      "src/ship/state.ts|security|Carried history provenance is stripped to phase=not-done with mergedAt/attempts removed by cleanPriorEntry/priorForHead,"
+      "src/ship/cli.ts|correctness|A corrupt anchor key is unrecoverable through the documented recovery: ensureAnchorKey(lexical,false) returns undefined ",
+      "src/ship/cli.ts|security|History provenance stripping plus present-only verification launders a planted non-merged history entry: cleanPriorEntry",
+      "src/ship/cli.ts|security|Missing-anchor operator reset plus file-internal verification makes a mirror sessions directory sticky and self-validati",
+      "src/ship/cli.ts|security|sessionsPin missing-anchor recovery anchors whatever directory occupies the trusted pathname once ULTRATHINK_SESSIONS_AN",
+      "src/ship/cli.ts|security|stepBound/stepFind/stepMarkMerged verify a session file planted in the genuine pinned sessions directory using only publ",
+      "src/ship/cli.ts|security|stepFind verifyHistory only requires merged provenance when phase==='merged' or when mergedAt/attempts happen to be pres",
+      "src/ship/state.ts|security|Pre-snapshot planting launders through same-head rebind into live ship state: directory pinning and locked snapshot rech"
     ]
   },
   "perLens": [
@@ -326,7 +328,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-deb5e3708423",
+    "runId": "ci-swcstudiospace/ultrathink-515-f5b3f35adf94",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
