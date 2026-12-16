@@ -65,7 +65,7 @@ import {
 	type Stats,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import {
 	isCredentialEnvName,
@@ -1535,6 +1535,29 @@ function trexPersistentPath(cwd: string, kind: string): string {
 function trexPersistentMirrorPath(path: string): string {
 	return join(dirname(trexQuarantineCachePath("")), `.loop-mirror-${path.split("/").pop() ?? path}`);
 }
+/** F-60: third mirror in the data-home dir (outside state/cache/tmp set). */
+function trexPersistentDataMirrorPath(path: string): string {
+	const base = process.env.XDG_DATA_HOME?.trim()
+		? join(process.env.XDG_DATA_HOME.trim(), "ultrathink", "trex-loop-quarantine")
+		: join(homedir(), ".local", "share", "ultrathink", "trex-loop-quarantine");
+	return join(base, `.loop-data-${path.split("/").pop() ?? path}`);
+}
+/** F-60: persistent layer intact iff no record is present-but-invalid/deleted (keyring anchor included) and the corroborated secret copies agree. Absence is only trustworthy when this holds. */
+export function trexPersistentLayerIntactFor(cwd: string): boolean {
+	try {
+		for (const kind of ["finish-digest", "digest-unavailable", "fixer-window", "unattributed"])
+			if (persistentRecordInvalid(trexPersistentPath(cwd, kind))) return false;
+		const pp = join(trexQuarantineBaseDir(), ".loop-persistent-secret");
+		const mp = join(dirname(trexQuarantineCachePath("")), ".loop-persistent-secret");
+		const a = readStrictSecretFile(pp);
+		const b = readStrictSecretFile(mp);
+		if ((a === null) !== (b === null)) return false;
+		if (a && b && !a.equals(b)) return false;
+		return true;
+	} catch {
+		return false;
+	}
+}
 // F-60: MAC-authenticated persistent records under a corroborated (primary+mirror) secret, strict owner/mode/no-symlink reads; present-but-invalid fails closed via persistentRecordInvalid.
 function readStrictSecretFile(p: string): Buffer | null {
 	try {
@@ -1572,7 +1595,7 @@ function writeTrexPersistentJson(path: string, value: unknown): void {
 	if (!secret) return;
 	const mac = persistentMac(secret, path, value);
 	const envelope = `${JSON.stringify({ v: 1, payload: value, mac })}\n`;
-	for (const p of [path, trexPersistentMirrorPath(path)]) {
+	for (const p of [path, trexPersistentMirrorPath(path), trexPersistentDataMirrorPath(path)]) {
 		try { mkdirSync(dirname(p), { recursive: true, mode: 0o700 }); writeFileNoFollow(p, Buffer.from(envelope)); } catch { /* best-effort per copy */ }
 	}
 	// F-61: deletion-resistant keyring anchor -- deleting both file copies leaves this anchor, checked on the absent path.
@@ -1581,7 +1604,7 @@ function writeTrexPersistentJson(path: string, value: unknown): void {
 function readTrexPersistentJson(path: string): Record<string, unknown> | null {
 	const secret = trexPersistentSecret(false);
 	if (!secret) return null;
-	for (const p of [path, trexPersistentMirrorPath(path)]) {
+	for (const p of [path, trexPersistentMirrorPath(path), trexPersistentDataMirrorPath(path)]) {
 		try {
 			const st = lstatSync(p);
 			if (st.isSymbolicLink() || !st.isFile() || st.size > 65536) continue;
@@ -1600,14 +1623,14 @@ function readTrexPersistentJson(path: string): Record<string, unknown> | null {
 }
 function persistentRecordInvalid(path: string): boolean {
 	let present = false;
-	for (const p of [path, trexPersistentMirrorPath(path)]) { try { lstatSync(p); present = true; } catch { /* absent */ } }
+	for (const p of [path, trexPersistentMirrorPath(path), trexPersistentDataMirrorPath(path)]) { try { lstatSync(p); present = true; } catch { /* absent */ } }
 	if (readTrexPersistentJson(path) !== null) return false;
 	// F-61: absent files with a surviving keyring anchor = deleted record, fail closed.
 	return present || hasTrexPersistentKeyringAnchor(path);
 }
 /** F-58: deleting the superseded persistent record keeps a later process from reading a stale digest/unavailable/window state as current. */
 function deleteTrexPersistent(cwd: string, kind: string): void {
-	for (const p of [trexPersistentPath(cwd, kind), trexPersistentMirrorPath(trexPersistentPath(cwd, kind))]) {
+	for (const p of [trexPersistentPath(cwd, kind), trexPersistentMirrorPath(trexPersistentPath(cwd, kind)), trexPersistentDataMirrorPath(trexPersistentPath(cwd, kind))]) {
 		try {
 			rmSync(p, { force: true });
 		} catch {
@@ -1757,18 +1780,55 @@ function harvestTrexHostSecretValues(): string[] {
 		"LOGNAME",
 		"PWD",
 		"HOSTNAME",
+		// F-61: common CI/runner metadata whose short benign values
+		// (GITHUB_BASE_REF=main, CI=true) are not secrets.
+		"CI",
+		"GITHUB_BASE_REF",
+		"GITHUB_HEAD_REF",
+		"GITHUB_REF",
+		"GITHUB_REF_NAME",
+		"GITHUB_EVENT_NAME",
+		"GITHUB_WORKFLOW",
+		"GITHUB_JOB",
+		"GITHUB_RUN_ID",
+		"GITHUB_RUN_NUMBER",
+		"GITHUB_SHA",
+		"RUNNER_OS",
+		"RUNNER_ARCH",
+		"RUNNER_NAME",
+		"IMAGE_OS",
+		"NODE_ENV",
+		"ENVIRONMENT",
+		"APP_ENV",
+		"RUST_LOG",
+		"OSTYPE",
+		"HOSTTYPE",
+		"MACHTYPE",
+	]);
+	// F-61: short benign values under any name are not leak secrets.
+	const benignEnvValues = new Set([
+		"main", "master", "true", "false", "yes", "no", "on", "off",
+		"success", "completed", "linux", "darwin", "windows", "x64",
+		"arm64", "debug", "info", "warn", "warning", "error", "trace",
+		"test", "testing", "dev", "development", "prod", "production",
+		"staging", "local", "head", "none", "null", "unknown",
 	]);
 	const values = Object.entries(process.env)
 		.filter(
 			([k, v]) =>
 				typeof v === "string" &&
 				!innocentEnv.has(k) &&
-				// F-64: harvest short (4-7 char) env credentials too, not only >=8 / credential-named.
-				v.trim().length >= 4,
+				// F-61: short benign values (main/true/...) are never leak
+				// secrets; short (4-7 char) values harvest only under
+				// credential-shaped names, everything else needs >=8.
+				!benignEnvValues.has(v.trim().toLowerCase()) &&
+				(v.trim().length >= 8 ||
+					(v.trim().length >= 4 && isCredentialEnvName(k))),
 		)
 		.map(([, v]) => v as string);
 	const push = (v: string): void => {
-		if (v.length >= 4 && !values.includes(v)) values.push(v);
+		// F-61: file tokens need >=8 chars and must not be benign words.
+		if (v.length >= 8 && !benignEnvValues.has(v.trim().toLowerCase()) && !values.includes(v)) values.push(v);
 	};
 	const sshDir = join(homedir(), ".ssh");
 	const files = [
@@ -1811,7 +1871,7 @@ function harvestTrexHostSecretValues(): string[] {
 			if (pw) push(pw[1] as string);
 			const m = /[:=]\s*"?([^"\s]{8,})"?\s*$/.exec(t);
 			if (m) push(m[1] as string);
-			const q = /[:=]\s*"([^"]{4,})"\s*$/.exec(t);
+			const q = /[:=]\s*"([^"]{8,})"\s*$/.exec(t);
 			if (q) push(q[1] as string);
 		}
 	}
@@ -1834,12 +1894,153 @@ function trexSnapshotHostSecretValues(): string[] {
 /** F-46: fingerprint-only tree digest (path+fp, sorted) so the outer driver
  * can detect any file written during its redact/write gap, even by a
  * helper that was then killed (or exited) before the kill sweep. */
+/** F-56/F-57: git config value unquoting (double quotes, escapes, trailing comments). */
+function unquoteGitConfigValue(raw: string): string {
+	let out = "";
+	let inQ = false;
+	for (let i = 0; i < raw.length; i += 1) {
+		const ch = raw[i] as string;
+		if (inQ) {
+			if (ch === "\\") { const n = raw[++i] ?? ""; out += n === "n" ? "\n" : n === "t" ? "\t" : n; }
+			else if (ch === '"') inQ = false;
+			else out += ch;
+		} else if (ch === '"') inQ = true;
+		else if (ch === ";" || ch === "#") break;
+		else out += ch;
+	}
+	return out.trim();
+}
+function gitFileFingerprint(p: string): string {
+	try {
+		const st = lstatSync(p);
+		if (st.isSymbolicLink()) return `link:${readlinkSync(p)}`;
+		if (!st.isFile()) return `mode:${(st.mode & 0o7777).toString(8)}`;
+		if (st.size > 4 * 1024 * 1024) return `size:${st.size}:${(st.mode & 0o7777).toString(8)}`;
+		return `sha:${createHash("sha256").update(readFileSync(p)).digest("hex")}:${(st.mode & 0o7777).toString(8)}`;
+	} catch { return "missing"; }
+}
+interface GitConfigEntry { key: string; value: string }
+function parseGitConfigFile(file: string, entries: GitConfigEntry[], fps: Map<string, string>, visited: Set<string>, depth: number): void {
+	let real = file;
+	try { real = realpathSync(file); } catch { /* lexical */ }
+	const vkey = `${depth}:${real}`;
+	if (visited.has(vkey)) return;
+	visited.add(vkey);
+	let text = "";
+	try { text = readFileSync(file, "utf8"); } catch { fps.set(`git-surface:missing:${file}`, "missing"); return; }
+	fps.set(`git-surface:file:${file}`, createHash("sha256").update(text.split(/\r?\n/).filter((l) => !/^\s*(?:http\.)?extraheader\s*=/i.test(l)).join("\n")).digest("hex"));
+	let section = "";
+	for (const line of text.split(/\r?\n/)) {
+		const sm = /^\s*\[\s*([A-Za-z0-9.-]+)(?:\s+"([^"]*)")?\s*\]/.exec(line);
+		if (sm) { section = (sm[1] as string).toLowerCase() + (sm[2] ? `.${sm[2]}` : ""); continue; }
+		const km = /^\s*([A-Za-z][A-Za-z0-9-]*)\s*(?:=\s*(.*))?$/.exec(line);
+		if (!km || !section) continue;
+		const key = `${section}.${(km[1] as string).toLowerCase()}`;
+		const value = unquoteGitConfigValue(km[2] ?? "true");
+		if (/extraheader$/i.test(key)) continue;
+		entries.push({ key, value });
+		// F-56: nested includes expand inline (visited+depth bounded); relative to containing file.
+		if ((key === "include.path" || /^includeif\..*\.path$/i.test(key)) && depth < 10) {
+			const exp = value.startsWith("~/") ? join(homedir(), value.slice(2)) : value;
+			parseGitConfigFile(exp.startsWith("/") ? exp : join(dirname(file), exp), entries, fps, visited, depth + 1);
+		}
+	}
+}
+/** F-56/F-57/F-63: fingerprints of the whole git execution surface git resolves: system/global/local/worktree config (in precedence order), recursively included files, last-wins core.hooksPath resolved from cwd, default hooks, and external programs named by dangerous config keys. */
+export function trexGitSurfaceFingerprints(cwd: string): Map<string, string> {
+	const fps = new Map<string, string>();
+	const entries: GitConfigEntry[] = [];
+	const visited = new Set<string>();
+	let gitDir = join(cwd, ".git");
+	try {
+		if (!statSync(gitDir).isDirectory()) {
+			const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitDir, "utf8"));
+			if (!m) return fps;
+			const t = (m[1] as string).trim();
+			gitDir = t.startsWith("/") ? t : join(cwd, t);
+		}
+	} catch { return fps; }
+	let commonDir = gitDir;
+	try {
+		const cd = readFileSync(join(gitDir, "commondir"), "utf8").trim().split(/\r?\n/)[0]?.trim();
+		if (cd) commonDir = cd.startsWith("/") ? cd : join(gitDir, cd);
+	} catch { /* not linked */ }
+	const files: string[] = [];
+	const nosys = /^(1|true|yes)$/i.test(process.env.GIT_CONFIG_NOSYSTEM ?? "");
+	if (!nosys) {
+		const sp = process.env.GIT_CONFIG_SYSTEM;
+		if (sp !== undefined) { if (sp) files.push(sp); } else files.push("/etc/gitconfig");
+	}
+	const gp = process.env.GIT_CONFIG_GLOBAL;
+	if (gp !== undefined) { if (gp) files.push(gp); }
+	else {
+		const xdg = process.env.XDG_CONFIG_HOME?.trim();
+		files.push(xdg ? join(xdg, "git", "config") : join(homedir(), ".config", "git", "config"));
+		files.push(join(homedir(), ".gitconfig"));
+	}
+	files.push(join(commonDir, "config"));
+	files.push(join(gitDir, "config.worktree"));
+	for (const f of files) parseGitConfigFile(f, entries, fps, visited, 0);
+	for (const n of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_CONFIG", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"])
+		if (process.env[n] !== undefined) fps.set(`git-surface:env:${n}`, String(process.env[n]));
+	entries.forEach((e, i) => fps.set(`git-surface:cfg:${i}:${e.key}`, createHash("sha256").update(e.value).digest("hex")));
+	let hooksPathVal: string | undefined;
+	for (const e of entries) if (e.key === "core.hookspath") hooksPathVal = e.value;
+	const hashHookDir = (label: string, dir: string): void => {
+		let names: string[] = [];
+		try { names = readdirSync(dir).sort(); } catch { fps.set(label, "missing"); return; }
+		if (names.length === 0) { fps.set(label, "empty"); return; }
+		for (const n of names) fps.set(`${label}:${n}`, gitFileFingerprint(join(dir, n)));
+	};
+	if (hooksPathVal !== undefined) {
+		const v = hooksPathVal.startsWith("~/") ? join(homedir(), hooksPathVal.slice(2)) : hooksPathVal;
+		// F-56: relative hooksPath resolves from invocation cwd, as git does.
+		hashHookDir(`git-surface:hookspath:${v.startsWith("/") ? v : join(cwd, v)}`, v.startsWith("/") ? v : join(cwd, v));
+	}
+	hashHookDir("git-surface:hooks:common", join(commonDir, "hooks"));
+	if (commonDir !== gitDir) hashHookDir("git-surface:hooks:worktree", join(gitDir, "hooks"));
+	const progRe = /^(core\.(fsmonitor|pager|sshcommand|gitproxy)|credential(\..*)?\.helper|protocol\..*\.ext|alias\..+|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|pager\..+)$/i;
+	const seenProg = new Set<string>();
+	for (const e of entries) {
+		if (!progRe.test(e.key)) continue;
+		const raw = e.value.trim().replace(/^!/, "").trim();
+		const tm = /^"([^"]+)"|'([^']+)'|(\S+)/.exec(raw);
+		const tok = (tm?.[1] ?? tm?.[2] ?? tm?.[3] ?? raw).trim();
+		if (!tok || seenProg.has(tok)) continue;
+		seenProg.add(tok);
+		const cands: string[] = [];
+		if (tok.includes("/")) {
+			const exp = tok.startsWith("~/") ? join(homedir(), tok.slice(2)) : tok;
+			cands.push(exp.startsWith("/") ? exp : join(cwd, exp));
+		} else for (const d of (process.env.PATH ?? "").split(":").filter(Boolean)) cands.push(join(d, tok));
+		let resolved = "missing";
+		for (const c of cands) { const fp = gitFileFingerprint(c); if (fp !== "missing") { resolved = `${c}:${fp}`; break; } }
+		fps.set(`git-surface:prog:${createHash("sha256").update(tok).digest("hex").slice(0, 16)}`, `${tok}\0${resolved}\0${e.value}`);
+	}
+	return fps;
+}
+export function trexGitSurfaceDigest(cwd: string): string | null {
+	try {
+		const gitDir = join(cwd, ".git");
+		if (!statSync(gitDir).isDirectory()) {
+			const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitDir, "utf8"));
+			if (!m) return null;
+		}
+		const fps = trexGitSurfaceFingerprints(cwd);
+		const h = createHash("sha256");
+		for (const k of [...fps.keys()].sort()) h.update(`${k}\0${fps.get(k)}\n`);
+		return h.digest("hex");
+	} catch { return null; }
+}
 export async function trexTreeDigest(cwd: string): Promise<string> {
 	const s = await snapshotTree(cwd, {});
 	try {
 		const h = createHash("sha256");
 		h.update(s.truncated || s.enumerationTruncated ? "T\n" : "F\n");
 		for (const p of [...s.fingerprints.keys()].sort()) h.update(`${p}\0${s.fingerprints.get(p)}\n`);
+		// F-63: include the resolved git execution surface outside cwd (commondir/global config, hooksPath and program targets).
+		const surface = trexGitSurfaceFingerprints(cwd);
+		for (const p of [...surface.keys()].sort()) h.update(`${p}\0${surface.get(p)}\n`);
 		return h.digest("hex");
 	} catch {
 		return "";
@@ -4485,6 +4686,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					h.update("F\n");
 					for (const p of [...fresh.fingerprints.keys()].sort())
 						h.update(`${p}\0${fresh.fingerprints.get(p)}\n`);
+					// F-63: finish baseline includes the git execution surface outside cwd, same as trexTreeDigest.
+					const surface = trexGitSurfaceFingerprints(input.cwd);
+					for (const p of [...surface.keys()].sort()) h.update(`${p}\0${surface.get(p)}\n`);
 					const digest = h.digest("hex");
 					lastFinishTreeDigest = { cwd: input.cwd, digest };
 					lastFinishDigestUnavailable = undefined;
@@ -5008,6 +5212,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			globalThis.fetch = (() => { fixerFetchAttempted = true; return Promise.reject(new Error("network disabled during fixer session")); }) as typeof fetch;
 			try {
 				// F-59: run the fixer OUT-OF-PROCESS in a spawned child (scrubbed env, cwd-bound) -- never in-process where it could read host credential files, write outside cwd, or exfiltrate via node:http/net/dns/fetch. Child failure fails closed into audit/restore.
+				let fixerLauncherPid: number | undefined;
 				{
 					const fixerDir = mkdtempSync(join(tmpdir(), "trex-fixer-"));
 					try {
@@ -5030,20 +5235,47 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						].join("\n");
 						writeFileNoFollow(childScript, Buffer.from(harness));
 						const childEnv = buildSandboxEnv(savedEnv, config.sandbox.envAllowlist).env;
-						const childRes = spawnSync(process.execPath, [childScript], {
-							cwd: input.cwd,
-							env: childEnv,
-							input: JSON.stringify({ src: input.fixer.toString(), fixerInput, cwd: input.cwd }),
-							encoding: "utf8",
-							timeout: 120_000,
-							maxBuffer: 16 * 1024 * 1024,
-							...(input.signal ? { signal: input.signal } : {}),
+						// F-58/F-59: run the fixer child inside bubblewrap (no network, host fs invisible except /usr+libs+interpreter file, only cwd bound writable at /work) via ASYNC spawn so the parent event loop (50ms poll) keeps running. No bwrap / spawn failure fails closed -- never a host spawn fallback.
+						writeFileNoFollow(join(input.cwd, ".trex-fixer-child.mjs"), readFileSync(childScript));
+						const bwrapArgs: string[] = ["--unshare-all", "--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"];
+						if (existsSync("/usr")) bwrapArgs.push("--ro-bind", "/usr", "/usr");
+						for (const d of ["/lib", "/lib64"]) if (existsSync(d)) bwrapArgs.push("--ro-bind", d, d);
+						if (!process.execPath.startsWith("/usr/")) {
+							const parts = process.execPath.split("/").filter(Boolean);
+							let prefix = "";
+							for (const seg of parts.slice(0, -1)) { prefix += `/${seg}`; bwrapArgs.push("--dir", prefix); }
+							bwrapArgs.push("--ro-bind", process.execPath, process.execPath);
+						}
+						bwrapArgs.push("--bind", input.cwd, "/work", "--chdir", "/work", "--clearenv");
+						for (const [k, v] of Object.entries(childEnv)) bwrapArgs.push("--setenv", k, String(v));
+						bwrapArgs.push("--", process.execPath, "/work/.trex-fixer-child.mjs");
+						const childOut = await new Promise<string>((resolveP, rejectP) => {
+							const child = spawn("bwrap", bwrapArgs, { cwd: input.cwd, stdio: ["pipe", "pipe", "pipe"] });
+							fixerLauncherPid = child.pid;
+							let out = "";
+							let err = "";
+							let done = false;
+							const timer = setTimeout(() => { if (done) return; done = true; try { child.kill("SIGKILL"); } catch { /* gone */ } rejectP(new Error("fixer child timed out")); }, 120_000);
+							const onAbort = (): void => { try { child.kill("SIGKILL"); } catch { /* gone */ } };
+							input.signal?.addEventListener("abort", onAbort, { once: true });
+							child.stdout.on("data", (d: Buffer) => { out += d.toString(); if (out.length > 16 * 1024 * 1024) { try { child.kill("SIGKILL"); } catch { /* gone */ } } });
+							child.stderr.on("data", (d: Buffer) => { err = (err + d.toString()).slice(-65536); });
+							child.on("error", (e) => { if (done) return; done = true; clearTimeout(timer); rejectP(new Error(`fixer child process failed: ${String(e)}`)); });
+							child.on("close", (code) => {
+								input.signal?.removeEventListener("abort", onAbort);
+								if (done) return;
+								done = true;
+								clearTimeout(timer);
+								if (code !== 0 || !out) rejectP(new Error(`fixer child process failed: ${err || code}`));
+								else resolveP(out);
+							});
+							child.stdin.end(JSON.stringify({ src: input.fixer.toString(), fixerInput, cwd: input.cwd }));
 						});
-						if (childRes.status !== 0 || !childRes.stdout) throw new Error(`fixer child process failed: ${String(childRes.stderr || childRes.error || childRes.status)}`);
-						const outLines = childRes.stdout.trim().split(/\n/);
+						const outLines = childOut.trim().split(/\n/);
 						fixerResult = JSON.parse(outLines[outLines.length - 1] as string) as FixerResult;
 					} finally {
 						rmSync(fixerDir, { recursive: true, force: true });
+						try { rmSync(join(input.cwd, ".trex-fixer-child.mjs"), { force: true }); } catch { /* absent */ }
 					}
 				}
 			} finally {
@@ -5062,12 +5294,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			{
 				const hostSpawned: string[] = [];
 				const checkPid = (pid: number): void => {
-					try {
-						const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8");
-						if (!cmd.includes("bubblewrap") && !cmd.includes("bwrap") && !cmd.includes("fixer-child")) hostSpawned.push(String(pid));
-					} catch {
-						hostSpawned.push(String(pid));
-					}
+					// F-59: exempt only the exact bwrap launcher pid spawned above; a cmdline merely containing "bwrap"/"fixer-child" (e.g. a curl helper named to include it) or a pid that already exited is still host-spawned evidence.
+					if (pid === fixerLauncherPid) return;
+					hostSpawned.push(String(pid));
 				};
 				for (const pid of fixerOwnedPids.keys()) checkPid(pid);
 				for (const key of fixerUnattributedSeen) {

@@ -98,7 +98,14 @@ function isZeroCountSummary(line: string): boolean {
 		.replace(/\b(?:errors?|failures?|fails?|failed)\s*:\s*none\b/gi, " ")
 		.replace(/\bwithout\s+(?:any\s+)?(?:errors?|failures?|fails?|failed|exceptions?)\b/gi, " ")
 		.replace(/\b(?:errors?|failures?|fails?|failed|exceptions?)(?:\s+(?:count|total|number))?\s*[:=]\s*0\b(?:\s+found)?/gi, " ")
-		.replace(/\bno\s+(?:errors?|failures?|fails?|failed|exceptions?)\b(?:\s+(?:found|occurred|detected|reported|observed|were\s+found|was\s+found))?/gi, " ");
+		.replace(/\bno\s+(?:errors?|failures?|fails?|failed|exceptions?)\b(?:\s+(?:found|occurred|detected|reported|observed|were\s+found|was\s+found))?/gi, " ")
+		// F-62: worded zero counts where the word precedes/follows the
+		// count ("error count: zero", "failures: none", "zero failed")
+		// and negations without a listed noun ("never failed",
+		// "no test failed", "not a single error") are benign summaries.
+		.replace(/\b(?:errors?|failures?|fails?|failed|exceptions?)(?:\s+(?:count|total|number))?\s*[:=]?\s*(?:zero|none)\b/gi, " ")
+		.replace(/\b(?:never|no|not|none|zero|without(?:\s+any)?|not\s+a\s+single)\s+(?:\w+\s+){0,2}?(?:errors?|errored|failures?|fails?|failed|failing|exceptions?)\b/gi, " ")
+		.replace(/\b(?:errors?|failures?|fails?|failed|exceptions?)\s+(?:count|total|number)\s+(?:is\s+)?(?:zero|none)\b/gi, " ");
 	if (stripped === line) return false;
 	return !ERROR_MARKER.test(stripped);
 }

@@ -75,6 +75,8 @@ import {
 	trexFinishDigestUnavailableFor,
 	trexFinishTreeDigestFor,
 	trexFixerWindowSeenFor,
+	trexGitSurfaceDigest,
+	trexPersistentLayerIntactFor,
 	trexTreeDigest,
 } from "./trex/loop/loop.ts";
 import {
@@ -500,6 +502,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// feed + uplift/substrate seams): created once per run, fail-open
 	// throughout. Its per-round outcome is recorded on the verdict;
 	// it never gates, blocks, or throws into this driver.
+	// F-63: capture the git-surface baseline BEFORE the ci-suites/TREX window runs, chained to before the untrusted window -- never adopted at the pre-fix check after it.
+	const earlyGitSurfaceBaseline = trexGitSurfaceDigest(input.cwd);
 	ciSuites = await createCiSuitesSession({
 		cwd: input.cwd,
 		repo: input.repo,
@@ -1057,6 +1061,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// TREX finish baseline) and re-verify it post-fix; also pin the first
 	// post-fix tree digest so later post checks must match it exactly.
 	const gitSurfaceDigest = (cwd: string): string | null => {
+		// F-56/F-57/F-63: shared resolver (quoted values, last hooksPath, cwd-relative hooksPath, recursive includes, system/global config + external programs, commondir). Legacy body below is unreachable.
+		return trexGitSurfaceDigest(cwd);
 		try {
 			let gitDir = join(cwd, ".git");
 			if (!statSync(gitDir).isDirectory()) {
@@ -1144,7 +1150,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			return null;
 		}
 	};
-	let gitSurfaceBaseline: string | undefined;
+	let gitSurfaceBaseline: string | undefined = earlyGitSurfaceBaseline ?? undefined;
 	let postFixTreeDigest: string | undefined;
 	let finishBaselineVerifiedAtPre = false;
 	const trexSafeToCollectPatch = async (
@@ -1202,7 +1208,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		if (baseline !== undefined) {
 			try {
 				const ok = (await trexTreeDigest(input.cwd)) === baseline;
-				if (ok) { finishBaselineVerifiedAtPre = true; if (gitSurfaceBaseline === undefined) { const g = gitSurfaceDigest(input.cwd); if (!g) return false; gitSurfaceBaseline = g; } }
+				if (ok) { finishBaselineVerifiedAtPre = true; if (gitSurfaceBaseline === undefined) return false; }
 				return ok;
 			} catch {
 				return false;
@@ -1219,8 +1225,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		} catch {
 			return false;
 		}
-		// F-56: no finish baseline and no fixer window -- only now adopt the surface.
-		if (gitSurfaceBaseline === undefined) { const g = gitSurfaceDigest(input.cwd); if (!g) return false; gitSurfaceBaseline = g; }
+		// F-60/F-63: baseline absence is safe only with the pre-window baseline captured and the persistent layer intact (no record deleted/invalid, secret copies corroborated); never adopt the current surface here.
+		if (gitSurfaceBaseline === undefined) return false;
+		if (!trexPersistentLayerIntactFor(input.cwd)) return false;
 		return true;
 	};
 	// Human kill switch: a PR carrying the suspend label keeps its review and

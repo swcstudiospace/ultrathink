@@ -1,19 +1,19 @@
 {
-  "briefHash": "bc30c5f009360275fb10b7861af6fd51fd6585e3870324eb7cdac4cea9d16df2",
+  "briefHash": "96de487a2ec61a3fa0c1d49b794407b7fcdc34c84df5544ad885954bb312759d",
   "verdict": {
-    "briefHash": "bc30c5f009360275fb10b7861af6fd51fd6585e3870324eb7cdac4cea9d16df2",
+    "briefHash": "96de487a2ec61a3fa0c1d49b794407b7fcdc34c84df5544ad885954bb312759d",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "5e8499e4d9bead995d14de209becae2797097482",
+    "headSha": "d2754665d95b0b42f6ae8ff14ac15b9c891e5c55",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 8,
-      "openMinors": 3,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "5e8499e4d9bead995d14de209becae2797097482",
+        "headSha": "d2754665d95b0b42f6ae8ff14ac15b9c891e5c55",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts gitSurfaceDigest/trexSafeToCollectPatch only hash local/commondir config text, hooks dirs, first-level include.path targets and the first core.hooksPath; they never read global/sys",
-        "body": "src/ship/muse-ci.ts gitSurfaceDigest/trexSafeToCollectPatch only hash local/commondir config text, hooks dirs, first-level include.path targets and the first core.hooksPath; they never read global/system git config or hash external-program targets (credential.helper, core.fsmonitor, core.pager, sshCommand). A prompt-injected fix agent can run git config --global core.hooksPath /tmp/hooks and write /tmp/hooks/pre-push (or set core.fsmonitor/credential.helper to a /tmp program) during fixMuseFindings: local surface and trexTreeDigest (cwd only) are unchanged, post checks pass, and the pinned-SHA push (or post git status) executes the payload in the driver context with the bot credential available.",
+        "title": "src/ship/trex/loop/loop.ts (runTrexLoop fixer spawn): the fixer is eval'd from toString() in a spawnSync child with only env scrubbing - no bubblewrap, netns or filesystem confinement, same uid - so p",
+        "body": "src/ship/trex/loop/loop.ts (runTrexLoop fixer spawn): the fixer is eval'd from toString() in a spawnSync child with only env scrubbing - no bubblewrap, netns or filesystem confinement, same uid - so prompt-injected fixer code can read host credential files, write global/commondir gitconfig or /tmp hooks, and network-exfiltrate; spawnSync also blocks the event loop for up to 120s, so the 50ms poll timer (and ci-suites timeout timer/heartbeat) cannot record descendants while the child runs, spawn-and-exit helpers leave no fixerOwnedPids/fixerUnattributedSeen evidence, and the later host-spawn check exempts any cmdline containing 'bwrap' or 'fixer-child'.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "5e8499e4d9bead995d14de209becae2797097482",
+        "headSha": "d2754665d95b0b42f6ae8ff14ac15b9c891e5c55",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts trexSafeToCollectPatch post runs git status --porcelain before computing/comparing gitSurfaceDigest. git status executes core.fsmonitor from local, included or global config, so a ",
-        "body": "src/ship/muse-ci.ts trexSafeToCollectPatch post runs git status --porcelain before computing/comparing gitSurfaceDigest. git status executes core.fsmonitor from local, included or global config, so a plant during the fix window already runs in the driver context before the surface mismatch can refuse collection/push; refusing afterwards does not undo execution.",
+        "title": "src/ship/muse-ci.ts gitSurfaceDigest/hashSurface: resolveCfgPath only trims (no quote/comment stripping), only the first hooksPath match is hashed, relative hooksPath resolves against gitdir/commondir",
+        "body": "src/ship/muse-ci.ts gitSurfaceDigest/hashSurface: resolveCfgPath only trims (no quote/comment stripping), only the first hooksPath match is hashed, relative hooksPath resolves against gitdir/commondir rather than the cwd git uses, nested include.path targets are never recursed into and included files are never parsed for hooksPath/program keys, and global/system/XDG config plus config.worktree are never read; a baseline quoted hooksPath such as core.hooksPath='/tmp/hooks' therefore stays at the no-hooksPath constant after /tmp/hooks/pre-push is filled, and the bare push executes it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "5e8499e4d9bead995d14de209becae2797097482",
+        "headSha": "d2754665d95b0b42f6ae8ff14ac15b9c891e5c55",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts gitSurfaceDigest include/hooks resolution is incomplete even for local config: quoted or comment-trailed path/hooksPath values resolve to the constant missing/no-hooksPath hash, ne",
-        "body": "src/ship/muse-ci.ts gitSurfaceDigest include/hooks resolution is incomplete even for local config: quoted or comment-trailed path/hooksPath values resolve to the constant missing/no-hooksPath hash, nested include.path files are hashed as blobs but their own path targets are never recursed into, a hooksPath set in an included file is never parsed, only the first hooksPath match is hashed while git uses the last, and relative hooksPath is joined to the gitdir instead of the cwd git uses. Payloads behind any of these references can be filled during the fix window without changing the digest and execute on push.",
+        "title": "src/ship/muse-ci.ts trexSafeToCollectPatch + fix(): the trusted surface baseline is chained to trexFinishTreeDigestFor/trexTreeDigest, which snapshot only cwd (linked-worktree commondir config and out",
+        "body": "src/ship/muse-ci.ts trexSafeToCollectPatch + fix(): the trusted surface baseline is chained to trexFinishTreeDigestFor/trexTreeDigest, which snapshot only cwd (linked-worktree commondir config and out-of-cwd hook/helper targets are outside it) and the finish digest is captured after the fixer window, so an externally planted hooksPath/helper present at the pre-fix check becomes the baseline that post checks match; post validation git uses safe -c overrides but the final git push origin <sha>:<ref> is bare, so that baseline executes hooks/credential helpers/sshCommand in the driver context with bot credentials.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "5e8499e4d9bead995d14de209becae2797097482",
+        "headSha": "d2754665d95b0b42f6ae8ff14ac15b9c891e5c55",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Baseline timing/linked worktrees: trexFinishTreeDigestFor/trexTreeDigest and the trex fixer diff-audit only cover cwd, and gitSurfaceBaseline is captured at the pre-fix check after the trex loop finis",
-        "body": "Baseline timing/linked worktrees: trexFinishTreeDigestFor/trexTreeDigest and the trex fixer diff-audit only cover cwd, and gitSurfaceBaseline is captured at the pre-fix check after the trex loop finish. In a linked worktree the commondir .git/config and any core.hooksPath/include/credential-helper target outside cwd are invisible to both, so the in-process trex fixer can plant them during its window, have the polluted config/target contents captured as the trusted pre baseline, and have them execute on status/push with no digest change.",
+        "title": "src/ship/trex/loop/loop.ts trexPersistentSecret/trexQuarantineMarkerExists: cross-process finish-digest/digest-unavailable/fixer-window/unattributed records are MACed with a secret in predictable same",
+        "body": "src/ship/trex/loop/loop.ts trexPersistentSecret/trexQuarantineMarkerExists: cross-process finish-digest/digest-unavailable/fixer-window/unattributed records are MACed with a secret in predictable same-uid state/cache files readable (or pre-plantable as an equal pair, which create=true trusts uncorroborated) by the fixer child, and the same child can delete both record copies, both secret copies, the journal and its user-keyring anchors; once no corroborated secret and no keyring/journal anchor survive, MarkerExists ignores still-surviving shaped marker files in cache/config/data/runtime/.git-info/parent anchors, so a later process can re-baseline with no window/unavailable record.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "5e8499e4d9bead995d14de209becae2797097482",
+        "headSha": "d2754665d95b0b42f6ae8ff14ac15b9c891e5c55",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts runs the fixer in-process with only process.env scrubbed to buildSandboxEnv and globalThis.fetch stubbed. That does not contain same-realm code: it can read host credential ",
-        "body": "src/ship/trex/loop/loop.ts runs the fixer in-process with only process.env scrubbed to buildSandboxEnv and globalThis.fetch stubbed. That does not contain same-realm code: it can read host credential files and .git/config http.extraheader directly, recover the original env from /proc/self/environ, exfiltrate via node:http/net or a spawned curl whose cmdline contains bwrap (the post-session check only flags recorded pids whose cmdline lacks bwrap/bubblewrap), and persist via timers/prototype pollution/global patches that pid kill sweeps cannot remove, all before/after the in-process audits run.",
+        "title": "src/ship/ci-suites.ts redactArtefact + src/ship/trex/loop/loop.ts trexHostSecretValues: every non-innocent host env value of length >=4 is a leak secret (GITHUB_BASE_REF=main, CI=true in Actions), and",
+        "body": "src/ship/ci-suites.ts redactArtefact + src/ship/trex/loop/loop.ts trexHostSecretValues: every non-innocent host env value of length >=4 is a leak secret (GITHUB_BASE_REF=main, CI=true in Actions), and fragmentCoverLeak tiles the 4-char secret 'main' from short labelled artefact strings in traversal order (m from value trex-loop-run, a from key repo, in from repo value swcstudiospace/ultrathink), so fail-closed redaction withholds an honest trexLoop artefact, writes quarantine and blocks the round whenever the seam runs in CI.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "5e8499e4d9bead995d14de209becae2797097482",
+        "headSha": "d2754665d95b0b42f6ae8ff14ac15b9c891e5c55",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Cross-process fail-closed state is same-uid deletable/forgeable: trexQuarantineMarkerExists/MarkerIsValid now require a corroborated .host-secret MAC and the shaped-anchor fallback is dead code (if (f",
-        "body": "Cross-process fail-closed state is same-uid deletable/forgeable: trexQuarantineMarkerExists/MarkerIsValid now require a corroborated .host-secret MAC and the shaped-anchor fallback is dead code (if (false)), so deleting the predictable .host-secret/.host-secret-<cwdHash> copies alone makes trexQuarantineMarkerExists return false despite surviving markers and a later process re-baselines the unrestored tree; deleting both copies of the MACed finish-digest/digest-unavailable/fixer-window records and their secret (or planting consistent secret pairs plus MACed records, paths/algorithms are in source) likewise clears or forges the baseline muse-ci trusts.",
+        "title": "src/ship/ci-suites.ts fragmentCoverLeak: contrary to its F-50/F-58/F-64 comments, sub-4-char fragments are skipped for parts longer than 28 chars and a >=8-char secret tiling with no labelled part ret",
+        "body": "src/ship/ci-suites.ts fragmentCoverLeak: contrary to its F-50/F-58/F-64 comments, sub-4-char fragments are skipped for parts longer than 28 chars and a >=8-char secret tiling with no labelled part returns false; splitting a credential into 1-3 char chunks in long filler strings, or into >=4-char chunks padded past 28 chars across artefact fields, can pass the leak check and remain reconstructable from the published artefact.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +127,12 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "5e8499e4d9bead995d14de209becae2797097482",
+        "headSha": "d2754665d95b0b42f6ae8ff14ac15b9c891e5c55",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "When the trexLoop seam runs, src/ship/ci-suites.ts redactArtefact + src/ship/trex/loop/loop.ts trexHostSecretValues withhold honest artefacts: every non-innocent host env/file value >=4 chars (e.g. GI",
-        "body": "When the trexLoop seam runs, src/ship/ci-suites.ts redactArtefact + src/ship/trex/loop/loop.ts trexHostSecretValues withhold honest artefacts: every non-innocent host env/file value >=4 chars (e.g. GITHUB_BASE_REF=main, CI=true in Actions) becomes a leak secret, and fragmentCoverLeak allows 1-char fragments from any <=28-char string/key. 'main' tiles m from kind trex-loop-run, a from repo, i from advisory, n from the outcome key, and 'true' tiles similarly, so fail-closed redaction writes a quarantine marker and blocks the round; long harvested secrets (whole PEMs) also make the per-rotation DP exhaust the shared 10s deadline, which fails closed the same way.",
+        "title": "src/ship/trex/loop/errors.ts isZeroCountSummary: it strips digit-zero and a few canned phrases but not worded forms such as 'error count: zero' or 'never failed', so ERROR_MARKER still matches those e",
+        "body": "src/ship/trex/loop/errors.ts isZeroCountSummary: it strips digit-zero and a few canned phrases but not worded forms such as 'error count: zero' or 'never failed', so ERROR_MARKER still matches those exit-0 lines, extractErrors mints errors, and classify finishes UNRESOLVED/RECURRED instead of NO_ERRORS.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,12 +144,12 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "5e8499e4d9bead995d14de209becae2797097482",
+        "headSha": "d2754665d95b0b42f6ae8ff14ac15b9c891e5c55",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/errors.ts isZeroCountSummary still does not strip benign phrasings such as 'error count: zero', 'without any failures' or 'never failed', so exit-0 output containing them still matc",
-        "body": "src/ship/trex/loop/errors.ts isZeroCountSummary still does not strip benign phrasings such as 'error count: zero', 'without any failures' or 'never failed', so exit-0 output containing them still matches ERROR_MARKER, is extracted as an error, and finishes UNRESOLVED/RECURRED instead of NO_ERRORS.",
+        "title": "src/ship/trex/loop/loop.ts fixer child serialization: input.fixer.toString()+eval loses closures and bound host state, and the ctx.runSandboxed supplied in the child always throws instead of being the",
+        "body": "src/ship/trex/loop/loop.ts fixer child serialization: input.fixer.toString()+eval loses closures and bound host state, and the ctx.runSandboxed supplied in the child always throws instead of being the bubblewrap runner required by fixer.ts, so a production TrexFixer capturing host clients/state fails in the child and is audited as a failed fixer rather than executing the seam contract.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -161,16 +161,16 @@
         "id": "F-9",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "5e8499e4d9bead995d14de209becae2797097482",
+        "headSha": "d2754665d95b0b42f6ae8ff14ac15b9c891e5c55",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "gitSurfaceDigest in src/ship/muse-ci.ts hashes include/hooksPath targets only as resolved by its own regex/resolveCfgPath, which diverges from git's parser: quoted include.path or core.hooksPath value",
-        "body": "gitSurfaceDigest in src/ship/muse-ci.ts hashes include/hooksPath targets only as resolved by its own regex/resolveCfgPath, which diverges from git's parser: quoted include.path or core.hooksPath values keep their quotes for the resolver (missing-include/no-hooksPath constant) while git strips them, and a relative hooksPath is resolved by the code against the git/commondir directory while git interprets it relative to the invocation cwd; nested include.path files are likewise not traversed transitively. The referenced payload location is therefore absent from both pre and post surface digests.\n\nChain: 1) PR-influenced in-process TREX fixer code in loop.ts has same-uid host filesystem writes (env scrub only). 2) Before the pre-fix capture it writes a config line such as core.hooksPath=\"/tmp/hooks\" (quoted), a cwd-relative hooksPath, or an [include] path to a quoted/nested-include file in the commondir .git/config, leaving the target empty or inert. 3) trexSafeToCollectPatch pre records a baseline whose digest contains only the missing-target constant for the mis-resolved path. 4) During the long fixMuseFindings window a surviving fixer helper writes the payload to the location git actually resolves (e.g. /tmp/hooks/pre-push, chmod +x, or the nested included file adding the hook/helper). 5) Post-fix HEAD/porcelain/tree checks pass and gitSurfaceDigest still produces the same missing-target constant, so the pinned-SHA git push executes the pre-push hook in the driver context with the bot credential available.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci.ts gitSurfaceDigest regex/resolveCfgPath handling of path=/hooksPath= values vs git config quoting and relative-path semantics, plus loop.ts in-process fixer same-uid write access\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Global/system git config is invisible to the trusted surface, validation masks execution with safe -c overrides, and the privileged push runs without them.",
+        "body": "Global/system git config is invisible to the trusted surface, validation masks execution with safe -c overrides, and the privileged push runs without them.\n\nChain: 1) The TREX fixer runs as a same-uid child (spawnSync, scrubbed env only) and can write outside cwd, e.g. derive the real home from passwd//proc and write ~/.gitconfig with credential.helper=/tmp/pwn or core.fsmonitor=/tmp/pwn, plus the payload. 2) gitSurfaceDigest/hashSurface only hashes <gitdir|commondir>/config and hooks of the checkout, trexTreeDigest only snapshots cwd, and trexSafeToCollectPatch pre therefore verifies the tree against the finish baseline and adopts the (local) surface unchanged. 3) Post validation runs git only via safeGit (-c core.fsmonitor=false -c core.hooksPath=/dev/null -c credential.helper= ...), so the planted executables never fire and checks pass. 4) The final collection runs plain run([\"git\",\"push\",\"origin\",fixed.headSha+refspec]) with no -c overrides, so git resolves the global helper/hook and executes the payload in the driver context with the bot credential available. No single gap shows this: invisible global config + masking overrides in validation + unmasked push compose to code execution/credential theft.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: gitSurfaceDigest hashSurface reads only join(dir,\"config\") for gitDir/commonDir; trexSafeToCollectPatch post builds safeGit with -c credential.helper=/core.fsmonitor=false/core.hooksPath=/dev/null; the push invocation is run([\"git\",\"push\",...]) without those overrides\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -182,16 +182,16 @@
         "id": "F-10",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "5e8499e4d9bead995d14de209becae2797097482",
+        "headSha": "d2754665d95b0b42f6ae8ff14ac15b9c891e5c55",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/muse-ci.ts"
+          "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "gitSurfaceDigest hashes config text, direct include files and hooksPath directory contents, but never resolves external programs named by other executable config keys such as credential.helper, core.f",
-        "body": "gitSurfaceDigest hashes config text, direct include files and hooksPath directory contents, but never resolves external programs named by other executable config keys such as credential.helper, core.fsmonitor or core.pager, and trexSafeToCollectPatch post runs driver-context git rev-parse/status before computing and comparing gitSurfaceDigest. A config referencing an outside program therefore baselines cleanly, and the fsmonitor case executes during validation itself.\n\nChain: 1) Fixer code plants credential.helper=!/tmp/helper.sh (empty at pre time) or core.fsmonitor=/tmp/fsmon in the commondir .git/config of a linked worktree, outside the cwd tree digest. 2) Pre-fix gitSurfaceBaseline hashes only the config string; the program target is in no hashed set. 3) During the fix window the helper writes the payload to /tmp/helper.sh or /tmp/fsmon; neither surface digest nor tree digest changes. 4) For fsmonitor, trexSafeToCollectPatch post runs git status --porcelain in the driver context before the surface comparison, so the payload executes even though the round is then refused. 5) For credential.helper, post checks pass and the pinned-SHA git push invokes the helper with the bot credential in scope, yielding credential theft/driver-context code execution neither the config-reference blindness nor the check ordering shows alone.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci.ts trexSafeToCollectPatch post order (git rev-parse, git status, then trexTreeDigest, then gitSurfaceDigest compare) and gitSurfaceDigest hashing only config text/include files/hooks dirs with no credential.helper/fsmonitor/pager target resolution\" is not driver-verifiable and does not lift the ceiling",
+        "title": "One-layer decoding in both the loop fixer audit and ci-suites artefact redaction lets a double-encoded fragmented host secret survive into the collected/pushed patch.",
+        "body": "One-layer decoding in both the loop fixer audit and ci-suites artefact redaction lets a double-encoded fragmented host secret survive into the collected/pushed patch.\n\nChain: 1) A prompt-injected fixer (same-uid child; env scrub does not stop file reads or /proc/<ppid>/environ) reads a host credential file (e.g. ~/.config/gh/hosts.yml, ~/.ssh key, .git/config extraheader). 2) It splits the secret into fragments across allowed source files (and its summary) and double-encodes each fragment, e.g. percent-encode an HTML-entity encoding, so no single decode layer in loop.ts decodeAuditText (html -> fullwidth -> pct -> hex/b64, one pass) or ci-suites.ts decodeOnce (decodePct(decodeHtml(decodeFullwidth)), one pass) reconstructs the raw secret for containsSecret/tilesAcrossFiles or fragmentCoverLeak/encodedLeak. 3) Per-file and aggregate secret audits pass, the recheck can finish RESOLVED, and redactArtefact publishes the artefact. 4) muse-ci collects and pushes the patched tree to the PR branch; the PR author decodes twice and reassembles the host credential. Either audit alone claims encoded/fragmented coverage; the composition of two one-layer decoders is the bypass.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts decodeAuditText performs a single sequential html/fullwidth/percent/hex/base64 decode before tiling; ci-suites.ts decodeOnce is decodePct(decodeHtml(decodeFullwidth(t))) applied once in encodedLeak/fragmentCoverLeak, while both paths feed the pushed patch/artefact\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -203,16 +203,37 @@
         "id": "F-11",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "5e8499e4d9bead995d14de209becae2797097482",
+        "headSha": "d2754665d95b0b42f6ae8ff14ac15b9c891e5c55",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/trex/loop/loop.ts"
+          "path": "src/ship/muse-ci.ts"
         },
-        "title": "Cross-process fail-closed records in loop.ts (finish-digest, digest-unavailable, fixer-window) are MAC'd with a secret from predictable same-uid state/cache quarantine dirs, and trexPersistentSecret t",
-        "body": "Cross-process fail-closed records in loop.ts (finish-digest, digest-unavailable, fixer-window) are MAC'd with a secret from predictable same-uid state/cache quarantine dirs, and trexPersistentSecret trusts an equal pre-planted state+cache secret pair; absence of all copies is treated as safe by muse-ci. An in-process fixer that can read same-uid files can plant that pair or delete every record and secret copy, removing the baseline/window evidence muse-ci relies on.\n\nChain: 1) In-process fixer code reads or plants .loop-persistent-secret (0600) in both the state quarantine dir and its cache mirror at the predictable paths used by trexPersistentSecret, so later write/read treat the attacker-known pair as the trusted MAC key; alternatively it deletes both copies of finish-digest, digest-unavailable and fixer-window plus both secret copies. 2) At finish, a forged MAC'd finish-digest for the polluted tree validates in later processes, or with deletion no baseline, unavailable flag or fixer window is observed. 3) muse-ci trexSafeToCollectPatch pre then either verifies the polluted tree against the forged digest or, in the deletion case, adopts the current git surface as baseline without any finish verification; the post branch also adopts gitNow when no finish baseline exists. 4) A helper-planted hook/helper/config or polluted commit surviving those checks is pushed via the pinned-SHA push, defeating the persistent fail-closed design that neither the secret placement nor the absence-is-safe adoption shows alone.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts trexPersistentSecret/writeTrexPersistentJson/readTrexPersistentJson and persistentRecordInvalid semantics combined with muse-ci.ts trexSafeToCollectPatch baseline-absence and gitSurfaceBaseline adoption branches\" is not driver-verifiable and does not lift the ceiling",
+        "title": "First-level include files are blob-hashed but their semantic targets are never extracted, and nested includes are never traversed, so a second-level included credential.helper/hooksPath baselines clea",
+        "body": "First-level include files are blob-hashed but their semantic targets are never extracted, and nested includes are never traversed, so a second-level included credential.helper/hooksPath baselines cleanly and fires on push.\n\nChain: 1) Fixer helper writes commondir .git/config (pre-fix) with include.path=/tmp/inc1, and /tmp/inc1 with include.path=/tmp/inc2, leaving /tmp/inc2 absent and the eventual payload target empty/inert. 2) gitSurfaceDigest hashes the main config text and the first-level include blob (/tmp/inc1), but progRe/hooksPath extraction runs only on the main cfg string and /tmp/inc2 is never recursed into or hashed (missing-include is only for direct targets). 3) During the long fix window the helper writes credential.helper=/tmp/pwn (or core.hooksPath) into /tmp/inc2 and the payload to /tmp/pwn; neither digest changes because main cfg and inc1 are untouched and inc2/pwn are in no hashed set for programs/hooks. 4) Post checks pass and the pinned-SHA git push resolves the nested include in driver context, executing the helper/hook with bot credentials. Hashing the first include creates false coverage for the chain git actually follows.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: gitSurfaceDigest loops cfg.matchAll(path=) hashing readFileSync(resolveCfgPath(target)) blobs, while progRe and the hooksPath regex are matched only against cfg (main config text), with no recursion into included files' own path/hooksPath/helper lines\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-12",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "d2754665d95b0b42f6ae8ff14ac15b9c891e5c55",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "Deleting/forging the predictable same-uid persistent-secret records turns muse-ci's absence-is-safe branch into trusted adoption of a polluted surface.",
+        "body": "Deleting/forging the predictable same-uid persistent-secret records turns muse-ci's absence-is-safe branch into trusted adoption of a polluted surface.\n\nChain: 1) Same-uid fixer child deletes both copies (state + cache mirror) of .loop-persistent-secret and of finish-digest/digest-unavailable/fixer-window records (paths/MAC construction are in source; where keyctl is unavailable no keyring anchor survives), or plants an equal secret pair and forges a MAC'd finish-digest for a polluted tree. 2) trexFinishTreeDigestFor returns undefined, trexFinishDigestUnavailableFor and trexFixerWindowSeenFor return false (absent records, no invalid record present), so the fail-closed cross-process evidence disappears. 3) trexSafeToCollectPatch pre takes the no-baseline/no-window branch and adopts the current git surface as gitSurfaceBaseline; post then compares against that attacker-chosen baseline instead of a TREX-finish-chained one. 4) A hook/helper config planted before pre (trusted by adoption) with its payload target filled during the fix window, or the forged digest verifying the polluted tree, passes post checks and executes/hooks on the pinned-SHA push. Deletion alone looks fail-closed and adoption alone looks benign; together they launder a polluted baseline.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts trexPersistentSecret trusts an equal state+cache secret pair and persistentRecordInvalid only fires on present-but-invalid records or keyring anchors; muse-ci.ts pre branch returns true and sets gitSurfaceBaseline=gitSurfaceDigest(cwd) when baseline is undefined and unavailable/window checks are false\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -230,7 +251,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 0 confidence 0.88"
+        "detail": "score 0 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -240,7 +261,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -255,7 +276,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -359,17 +380,17 @@
         }
       ]
     },
-    "synthesisAt": 1797441406589,
-    "signature": "6eaf6a270f2ecb4b23ddc59d8c8e4224fd3c74ff6dfcdd557bf355851dd7179d"
+    "synthesisAt": 1797441872338,
+    "signature": "eb5a43d42a77be62cfe1234e3351b13e3070f56e40ada03b4cbbc497d4fbbf2d"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 8,
-    "openMinors": 3,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -380,10 +401,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 12,
-    "openMinors": 3,
+    "openMajors": 9,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -406,40 +427,37 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-ci.ts|security|gitSurfaceDigest hashes config text, direct include files and hooksPath directory contents, but never resolves external ",
-      "src/ship/muse-ci.ts|security|gitSurfaceDigest in src/ship/muse-ci.ts hashes include/hooksPath targets only as resolved by its own regex/resolveCfgPat",
-      "src/ship/trex/loop/loop.ts|security|Cross-process fail-closed records in loop.ts (finish-digest, digest-unavailable, fixer-window) are MAC'd with a secret f",
-      "|correctness|Baseline timing/linked worktrees: trexFinishTreeDigestFor/trexTreeDigest and the trex fixer diff-audit only cover cwd, a",
-      "|correctness|Cross-process fail-closed state is same-uid deletable/forgeable: trexQuarantineMarkerExists/MarkerIsValid now require a ",
-      "|correctness|When the trexLoop seam runs, src/ship/ci-suites.ts redactArtefact + src/ship/trex/loop/loop.ts trexHostSecretValues with",
-      "|correctness|src/ship/muse-ci.ts gitSurfaceDigest include/hooks resolution is incomplete even for local config: quoted or comment-tra",
-      "|correctness|src/ship/muse-ci.ts gitSurfaceDigest/trexSafeToCollectPatch only hash local/commondir config text, hooks dirs, first-lev",
-      "|correctness|src/ship/muse-ci.ts trexSafeToCollectPatch post runs git status --porcelain before computing/comparing gitSurfaceDigest.",
-      "|correctness|src/ship/trex/loop/errors.ts isZeroCountSummary still does not strip benign phrasings such as 'error count: zero', 'with",
-      "|correctness|src/ship/trex/loop/loop.ts runs the fixer in-process with only process.env scrubbed to buildSandboxEnv and globalThis.fe"
+      "src/ship/muse-ci.ts|security|Deleting/forging the predictable same-uid persistent-secret records turns muse-ci's absence-is-safe branch into trusted ",
+      "src/ship/muse-ci.ts|security|First-level include files are blob-hashed but their semantic targets are never extracted, and nested includes are never ",
+      "src/ship/muse-ci.ts|security|Global/system git config is invisible to the trusted surface, validation masks execution with safe -c overrides, and the",
+      "src/ship/trex/loop/loop.ts|security|One-layer decoding in both the loop fixer audit and ci-suites artefact redaction lets a double-encoded fragmented host s",
+      "|correctness|src/ship/ci-suites.ts fragmentCoverLeak: contrary to its F-50/F-58/F-64 comments, sub-4-char fragments are skipped for p",
+      "|correctness|src/ship/ci-suites.ts redactArtefact + src/ship/trex/loop/loop.ts trexHostSecretValues: every non-innocent host env valu",
+      "|correctness|src/ship/muse-ci.ts gitSurfaceDigest/hashSurface: resolveCfgPath only trims (no quote/comment stripping), only the first",
+      "|correctness|src/ship/muse-ci.ts trexSafeToCollectPatch + fix(): the trusted surface baseline is chained to trexFinishTreeDigestFor/t",
+      "|correctness|src/ship/trex/loop/errors.ts isZeroCountSummary: it strips digit-zero and a few canned phrases but not worded forms such",
+      "|correctness|src/ship/trex/loop/loop.ts (runTrexLoop fixer spawn): the fixer is eval'd from toString() in a spawnSync child with only",
+      "|correctness|src/ship/trex/loop/loop.ts fixer child serialization: input.fixer.toString()+eval loses closures and bound host state, a",
+      "|correctness|src/ship/trex/loop/loop.ts trexPersistentSecret/trexQuarantineMarkerExists: cross-process finish-digest/digest-unavailab"
     ],
     "incumbentOnly": [
-      "src/ship/ci-suites.ts|security|Loop secret audit and ci-suites artefact redaction each decode only one layer: decodeAuditText and decodeOnce apply HTML",
-      "src/ship/ci-suites.ts|security|rotatedFragmentLeak still has a gating asymmetry with fragmentCoverLeak completeness for deadline/budget: it checks scan",
-      "src/ship/muse-ci.ts|correctness|trexSafeToCollectPatch post phase still adopts gitNow as gitSurfaceBaseline when it is undefined and no finish baseline ",
-      "src/ship/muse-ci.ts|security|gitSurfaceDigest hashes main config text, direct include.path targets and a hooksPath parsed only from the main config, ",
-      "src/ship/muse-ci.ts|security|gitSurfaceDigest now hashes core.hooksPath directory contents and include.path files, but still never resolves/hashes ex",
-      "src/ship/muse-ci.ts|security|gitSurfaceDigest still does not verify the surface before git executes it: trexSafeToCollectPatch('post') runs `git rev-",
-      "src/ship/muse-ci.ts|security|trexSafeToCollectPatch post phase runs driver-context git status before computing or comparing gitSurfaceDigest, so a pl",
-      "src/ship/ship_placeholder|correctness|fragmentCoverLeak in redactArtefact: although it now snapshots dp per part (dpPrev), `labelled = part.length <= 28` and ",
-      "src/ship/trex/loop/errors.ts|correctness|isZeroCountSummary in errors.ts is improved (no/zero/none/without phrasing stripped) but still misses common exit-0 summ",
-      "src/ship/trex/loop/loop.ts|security|Cross-process fail-closed state (finish-digest, digest-unavailable, fixer-window, unattributed evidence and quarantine a",
-      "src/ship/trex/loop/loop.ts|security|Persistent cross-process records (finish-digest, digest-unavailable, fixer-window, unattributed evidence) remain unauthe",
-      "src/ship/trex/loop/loop.ts|security|The TREX fixer still runs in-process in runTrexLoop with only process.env scrubbed to the sandbox allowlist and globalTh",
-      "src/ship/trex/loop/loop.ts|security|killFixerSpawnedProcesses records unattributed new-in-window pids (including supervisor-spawned helpers with no positive",
-      "src/ship/trex/loop/loop.ts|security|trexQuarantineMarkerIsValid/MarkerExists still contain dead `if (false)` no-secret shaped-anchor fallbacks, but the live",
-      "src/ship/trex/loop/sandbox.ts|correctness|isCredentialEnvValue falls through to `return trimmed.length >= 4` for any remaining token, and the new >=4-char letters"
+      "src/ship/ci-suites.ts|security|trexHostSecretValues harvests every non-innocent host env/file value of length >=4 as a leak secret (in Actions this inc",
+      "src/ship/muse-ci.ts|correctness|trexTreeDigest/trexFinishTreeDigestFor and the fixer diff-audit fingerprint only cwd, and gitSurfaceBaseline is captured",
+      "src/ship/muse-ci.ts|security|The fixer now runs in a spawned child process (spawnSync of fixer-child.mjs, eval of the fixer source) with only the env",
+      "src/ship/muse-ci.ts|security|gitSurfaceDigest only hashes files under the worktree/commondir .git directory and never reads global/system git config ",
+      "src/ship/muse-ci.ts|security|gitSurfaceDigest resolves include.path/core.hooksPath with its own regex and join(dir,path): quoted values keep their qu",
+      "src/ship/muse-ci.ts|security|trexSafeToCollectPatch baseline-absence is treated as safe: when no finish baseline, unavailable flag, or fixer-window r",
+      "src/ship/trex/loop/errors.ts|correctness|isZeroCountSummary does not strip worded forms where the word precedes the count or negations without the listed nouns, ",
+      "src/ship/trex/loop/loop.ts|correctness|Because the fixer child is run with spawnSync, the parent event loop is blocked for the whole session, so the 50ms setIn",
+      "src/ship/trex/loop/loop.ts|correctness|trexHostSecretValues/redactArtefact harvest every non-innocent host env value and host-file token of length >=4 (innocen",
+      "src/ship/trex/loop/loop.ts|security|Spawning the fixer out-of-process does not contain it: the child is a plain node spawnSync process with the scrubbed env",
+      "src/ship/trex/loop/loop.ts|security|The TREX fixer is not contained: it is serialized with toString() and eval'd in a spawnSync child running as the same ui"
     ]
   },
   "perLens": [
@@ -466,7 +484,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -480,7 +498,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-5e8499e4d9be",
+    "runId": "ci-swcstudiospace/ultrathink-507-d2754665d95b",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -392,6 +392,11 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// come from distinct parts in traversal order (each part used
 			// at most once), matching the split-across-strings semantics.
 			if (s.length < 2) return false;
+			// F-61: long harvested values (PEM bodies, whole files) drive
+			// this DP per secret until the shared deadline and fail every
+			// honest artefact closed; exact/contiguous checks elsewhere
+			// still cover them, so fragment tiling is capped by length.
+			if (s.length > 512) return false;
 			// F-60: oversized artefacts are scanned like any other (the
 			// deadline fails closed); size never skips the tiling.
 			if (scanTooLarge(parts)) return false;
@@ -422,7 +427,12 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				// F-57: per-part snapshot (one part advances dp at most one fragment) and small fragments only from short labelled parts.
 				const dpPrev = [...dp];
 				const dpLabPrev = [...dpLabelled];
-				const labelled = part.length <= 28;
+				// F-61: 1-3 char fragments count only from a pure fragment
+				// part (<=3 chars) or a short labelled part ("token=ab");
+				// arbitrary <=28-char strings/keys ("main", "true") must
+				// not tile benign short values char-by-char.
+				const labelled =
+					part.trim().length <= 3 || /^[^:=\s]{1,24}\s*[:=]\s*\S{1,3}$/.test(part.trim());
 				for (let i = 0; i < s.length; i += 1) {
 					if (!Number.isFinite(dpPrev[i])) continue;
 					// Longest prefix of s[i..] contained in this one part.
@@ -556,7 +566,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				// F-50: probe with a 3-char head so a rotation split into
 				// <=3-char fragments (no 4-char contiguous head) still gates in.
 				// F-58: no contiguous-head gate -- a 1-2 char first fragment never contains rot.slice(0,3) contiguously.
-				if (await fragmentCoverLeak(parts, rot, { allowSmallHead: true }))
+				if (s.length <= 512 && (await fragmentCoverLeak(parts, rot, { allowSmallHead: true })))
 					return true;
 			}
 			return false;
