@@ -113,6 +113,10 @@ export const DEFAULT_MAX_FILE_BYTES = DEFAULT_BUDGETS.maxFileBytes;
  * extensions are not indexable; everything else is.
  */
 export function isWalkIndexablePath(relPath: string): boolean {
+	// F-32: C0 controls (incl. LF/CR; TAB stays allowed, mirroring
+	// validateChangedSet) make path-bearing chunk ids/rows unsafe for
+	// line-oriented consumers, so the full builder must not index them.
+	if (/[\x00-\x08\x0a-\x1f\x7f]/.test(relPath)) return false;
 	const segs = relPath.split("/");
 	// F-18: "."/".." segments are traversal escapes, not indexable paths.
 	if (segs.length === 0 || segs.some((s) => s === "" || s === "." || s === "..")) return false;
@@ -904,6 +908,29 @@ export function readContainedRepoFile(
 		// complete read: total must equal the opened fd's fstat size, else
 		// callers would hash/index a torn prefix as the file's content.
 		if (total !== opened.size) return null;
+		// F-28: a same-size in-place rewrite during the read passes size/dev/ino. Re-read the fd at explicit offsets and require identical bytes, and require fd mtime/ctime unchanged, so a torn/swapped snapshot is rejected instead of trusted.
+		{
+			const firstHash = createHash("sha256");
+			for (const c of chunks) firstHash.update(c);
+			const verifyHash = createHash("sha256");
+			let verified = 0;
+			for (;;) {
+				const vn = readSync(fd, buf, 0, buf.length, verified);
+				if (vn < 0) return null;
+				if (vn === 0) break;
+				verified += vn;
+				if (verified > maxBytes) return null;
+				verifyHash.update(buf.subarray(0, vn));
+			}
+			if (verified !== total || verifyHash.digest("hex") !== firstHash.digest("hex")) return null;
+			const afterRead = fstatSync(fd);
+			if (
+				afterRead.size !== opened.size ||
+				afterRead.mtimeMs !== opened.mtimeMs ||
+				afterRead.ctimeMs !== opened.ctimeMs
+			)
+				return null;
+		}
 		const text = Buffer.concat(chunks).toString("utf8");
 		// F-18 r2: post-read revalidation (the /proc-less TOCTOU guard):
 		// bytes came from the fd, but re-resolve target+walked paths now and
@@ -1020,6 +1047,8 @@ export function walkRepoSource(
 			.slice()
 			.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 		for (const entry of entries) {
+			// F-32: mirror isWalkIndexablePath: C0/LF/CR-bearing names are not indexed by the full builder.
+			if (/[\x00-\x08\x0a-\x1f\x7f]/.test(entry.name)) continue;
 			const full = join(dir, entry.name);
 			if (entry.isSymbolicLink()) {
 				// In-tree symlinks keep their pre-existing behaviour (indexed
@@ -1180,6 +1209,13 @@ export function walkRepoSource(
 				byPath.set(f.path, { path: f.path, bytes: fresh });
 			else byPath.set(f.path, f);
 		} else byPath.set(f.path, f);
+	}
+	// F-29: a dir first reached via an alias is never re-walked canonically, so alias-time sizes can be stale. Refresh every deduped size from the canonical contained path (dropping files now oversize) before reporting.
+	for (const p of [...byPath.keys()]) {
+		const fresh = statContainedRepoFileSize(rootReal, p);
+		if (fresh === null) continue;
+		if (fresh > maxFileBytes) byPath.delete(p);
+		else byPath.set(p, { path: p, bytes: fresh });
 	}
 	const deduped = [...byPath.values()];
 	// F-16: preserve the walk's DFS order (sorted entries per directory),
@@ -1416,39 +1452,13 @@ export function migrateIndexDb(db: Database): void {
 				}
 				expectedChunks ??=
 					db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM chunks").get()?.n ?? 0;
-				// F-17: SUM-vs-stamp alone misses permuted per-path counts
-				// (sum still matches while ingest rows attribute chunks to
-				// the wrong paths). Also probe for any per-path mismatch:
-				// a chunk path missing from kb_files, a kb_files count that
-				// disagrees with its chunks GROUP BY count, or a stale
-				// positive kb_files row with no chunks. Zero-chunk rows
-				// with no chunks stay healthy.
-				let perPathMismatch = false;
-				// F-19: always probe per-path, even when the sum matches:
-				// permuted per-path chunk_count values reconcile by SUM yet
-				// are wrong per file for direct kb_files readers.
-				try {
-					// F-19: run the probe once; the identical second execution
-					// doubled the scan on every version>=1 open.
-					perPathMismatch =
-						db
-							.query<{ n: number }, []>(
-								`SELECT 1 AS n FROM (
-									SELECT path FROM chunks GROUP BY path
-									UNION ALL SELECT path FROM kb_files WHERE chunk_count > 0
-								) p
-								WHERE NOT EXISTS (
-									SELECT 1 FROM kb_files k
-									JOIN (SELECT path, COUNT(*) AS n FROM chunks GROUP BY path) c
-										ON c.path = k.path
-									WHERE k.path = p.path AND k.chunk_count = c.n
-								) LIMIT 1`,
-							)
-							.get() !== null;
-				} catch {
-					perPathMismatch = true;
-				}
-				needsBackfill = kbSum !== expectedChunks || perPathMismatch;
+				// F-30: no per-path GROUP BY probe on every open: grouping all
+				// chunks cannot short-circuit, so it made every version>=1 open
+				// O(chunks). SUM(kb_files) (O(files)) vs the stamped total
+				// detects truncation/missing rows; permuted per-path counts
+				// are caught by applyGeneration's inventoryMismatch check
+				// (once per apply, not per open).
+				needsBackfill = kbSum !== expectedChunks;
 			}
 		}
 		if (needsBackfill) {

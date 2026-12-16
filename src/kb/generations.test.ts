@@ -1523,7 +1523,10 @@ PRAGMA user_version = 1;
 		);
 		expect(manifest.escalatedToFullBuild).toBe(true);
 		expect(readGenerationPointer(dir)?.currentGeneration).toBe(1);
-		expect(fileRows(bundlePath(dir), "src/with\nlf.ts").chunks[0]?.text).toContain("return 2");
+		// F-32: LF-bearing paths are not indexed by the full builder, and the manifest records the path escaped.
+		expect(fileRows(bundlePath(dir), "src/with\nlf.ts").chunks).toHaveLength(0);
+		expect(fileRows(bundlePath(dir), "src/with\nlf.ts").kbFile).toBeNull();
+		expect(manifest.changedSet[0]?.path).toContain("\\u000a");
 	});
 
 	test("F-19: backslash-containing filename in a derived set escalates apply to a full build", async () => {

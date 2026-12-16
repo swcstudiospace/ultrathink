@@ -1015,6 +1015,8 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				const pair = /"((?:[^"\\]|\\.)*)"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
 				let m: RegExpExecArray | null;
 				while ((m = pair.exec(text)) !== null) {
+					// F-31: skip matches already fully inside the retained tail (seen last chunk); only crossing/new matches harvest, avoiding duplicate pushes and tail-rescan growth.
+					if (m.index + m[0].length <= tail.length) continue;
 					const unescape = (raw: string): string => {
 						try {
 							return JSON.parse(`"${raw}"`) as string;
@@ -1092,6 +1094,15 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 					// Already closed.
 				}
 			}
+		}
+		// F-31: dedup + cap this source's harvested values in place so a crafted oversize config cannot grow secretValues unboundedly on the error path.
+		{
+			const dedupSlice = (arr: string[], start: number): void => {
+				const uniq = [...new Set(arr.slice(start))].slice(0, 512);
+				arr.splice(start, arr.length - start, ...uniq);
+			};
+			dedupSlice(secretValues, secretStart);
+			dedupSlice(shortSecretValues, shortStart);
 		}
 		if (cacheKey !== undefined) {
 			const harvested = [

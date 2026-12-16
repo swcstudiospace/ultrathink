@@ -3514,7 +3514,14 @@ export async function applyGeneration(
 				headSha: opts.headSha,
 				builderVersion,
 				createdAt: now().toISOString(),
-				changedSet,
+				// F-32: escape C0/LF/CR in recorded paths (TAB preserved) so line-oriented manifest consumers cannot misread a path as multiple records; indexing above used the exact paths.
+				changedSet: changedSet.map((e) => ({
+					...e,
+					path: e.path.replace(/[\x00-\x08\x0a-\x1f\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`),
+					...(e.oldPath !== undefined
+						? { oldPath: e.oldPath.replace(/[\x00-\x08\x0a-\x1f\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`) }
+						: {}),
+				})),
 				counts: {
 					filesBefore,
 					filesAfter: escalatedFiles,
