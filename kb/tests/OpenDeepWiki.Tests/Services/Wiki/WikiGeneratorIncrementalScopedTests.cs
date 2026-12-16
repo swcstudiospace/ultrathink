@@ -302,13 +302,51 @@ public class WikiGeneratorIncrementalScopedTests
     }
 
     [Fact]
-    public void IsFollowUpStall_AnyCappedRunCounts()
+    public void IsFollowUpStall_OnlyZeroWriteCappedRunsCount()
     {
-        // Any capped run counts: capped runs always wrote >=1 page (failures throw).
-        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 24));
+        // A capped run that wrote pages made progress; only a zero-write
+        // capped run stalls toward drift escalation.
+        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 24));
+        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 1));
         Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 5));
+    }
+
+    [Fact]
+    public void IsFullyDeletedSourcePage_SoleSourceDeleted_True_PartialDeletion_False()
+    {
+        var sole = new WikiCatalogLeaf("1-dead", "Dead", 0, "d1", "[\"src/dead.cs\"]");
+        var deleted = new[] { new ChangedPath("src/dead.cs", ChangedPathStatus.Deleted) };
+        Assert.True(WikiGenerator.IsFullyDeletedSourcePage(sole, ImpactReason.DeletedSourceMatch, deleted));
+        Assert.False(WikiGenerator.IsFullyDeletedSourcePage(sole, ImpactReason.SourceMatch, deleted));
+
+        var partial = new WikiCatalogLeaf("2-part", "Part", 0, "d2", "[\"src/dead.cs\",\"src/keep.cs\"]");
+        Assert.False(WikiGenerator.IsFullyDeletedSourcePage(partial, ImpactReason.DeletedSourceMatch, deleted));
+        Assert.Equal(["src/keep.cs"], WikiGenerator.RemainingSourceFiles(partial, deleted));
+
+        var dirLeaf = new WikiCatalogLeaf("3-dir", "Dir", 0, "d3", "[\"src/dir/a.cs\",\"src/dir/b.cs\"]");
+        var dirDeleted = new[] { new ChangedPath("src/dir", ChangedPathStatus.Deleted) };
+        Assert.True(WikiGenerator.IsFullyDeletedSourcePage(dirLeaf, ImpactReason.DirectoryRemoval, dirDeleted));
+        Assert.False(WikiGenerator.IsFullyDeletedSourcePage(null, ImpactReason.DeletedSourceMatch, deleted));
+    }
+
+    [Fact]
+    public void ChangedPathSetsEqual_IsCaseSensitiveOnLinuxPaths()
+    {
+        var left = new[] { new ChangedPath("src/Auth/Login.cs", ChangedPathStatus.Modified) };
+        var caseVariant = new[] { new ChangedPath("SRC/auth/login.cs", ChangedPathStatus.Modified) };
+        Assert.False(IncrementalUpdateService.ChangedPathSetsEqual(left, caseVariant));
+        Assert.True(IncrementalUpdateService.ChangedPathSetsEqual(left, left));
+    }
+
+    [Fact]
+    public void HasUnhandledOrphans_TrueUntilALeafRepresentsTheOrphan()
+    {
+        var noLeaf = new[] { new WikiCatalogLeaf("src/a.cs", "A", 0, null, null) };
+        Assert.True(WikiGenerator.HasUnhandledOrphans(noLeaf, ["src/b.cs"]));
+        Assert.False(WikiGenerator.HasUnhandledOrphans(noLeaf, ["src/a.cs"]));
+        Assert.False(WikiGenerator.HasUnhandledOrphans(noLeaf, Array.Empty<string>()));
     }
 
     [Fact]

@@ -736,7 +736,7 @@ Execute the workflow now. The runtime context already contains the directory tre
             // (whose pending-skipped union re-adds paths, keeping them at/over
             // cap) could skip it forever, advancing the baseline past orphans.
             // Scout leaves beyond the cap are persisted Skipped below instead.
-            if (!scoutAlreadyAttempted
+            if ((!scoutAlreadyAttempted || !hasCorrespondingLeaf || hasUnrepresentedOrphan)
                 && ShouldRunStructuralScout(orphanAdditions.Count, HasTopLevelDirectoryRename(changedPaths), _incrementalUpdateOptions.MaxOrphanAddsBeforeScout)
                 && (hasUnrepresentedOrphan || (HasTopLevelDirectoryRename(changedPaths) && !hasCorrespondingLeaf)))
             {
@@ -1022,7 +1022,8 @@ Execute the workflow now. The runtime context already contains the directory tre
             _logger.LogInformation(
                 "Scoped incremental update: no affected pages. Repository: {Org}/{Repo}, Language: {Language}, ScoutRan: {ScoutRan}, Duration: {Duration}ms",
                 workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode, scoutRan, stopwatch.ElapsedMilliseconds);
-            return new IncrementalPageUpdateResult { ScoutRan = scoutRan };
+            var unhandledAtZero = HasUnrepresentedOrphan(leavesAfterScout, orphanAdditions);
+            return new IncrementalPageUpdateResult { ScoutRan = scoutRan, HasUnhandledOrphans = unhandledAtZero, NeedsFollowUp = unhandledAtZero };
         }
 
         var cap = Math.Max(1, _incrementalUpdateOptions.MaxPagesPerIncremental);
@@ -1097,9 +1098,12 @@ Execute the workflow now. The runtime context already contains the directory tre
             // them outside <untrusted_paths>/<untrusted_source>.
             var catalogTitle = SanitizeUntrustedPath(leaf?.Title ?? impact.CatalogPath);
             var pagePaths = AttributePagePaths(leaf, changedPaths, impact.Reason);
+            var isDeletionImpact = impact.Reason is ImpactReason.DeletedSourceMatch or ImpactReason.DirectoryRemoval;
+            var remainingSources = leaf is null ? (IReadOnlyList<string>)Array.Empty<string>() : RemainingSourceFiles(leaf, changedPaths);
             var allowedReadPaths = pagePaths
+                .Where(p => !(isDeletionImpact && p.Status == ChangedPathStatus.Deleted))
                 .SelectMany(p => new[] { p.Path }.Concat(p.OldPath is null ? Array.Empty<string>() : new[] { p.OldPath }))
-                .Concat(leaf?.ParseSourceFiles() ?? Array.Empty<string>())
+                .Concat(isDeletionImpact && leaf is not null ? remainingSources : (leaf?.ParseSourceFiles() ?? Array.Empty<string>()))
                 .Distinct(StringComparer.Ordinal).ToList();
 
             var (beforeDocFileId, beforeSha) = await ReadPageDocStateAsync(branchLanguage.Id, impact.CatalogPath, cancellationToken);
@@ -1107,6 +1111,62 @@ Execute the workflow now. The runtime context already contains the directory tre
 
             try
             {
+                // F-1: a sole-source deleted page has no file left to read, so
+                // scoped generation can never satisfy the attributed-read
+                // check. Retire it deterministically instead of failing into
+                // an escalation that advances the baseline past the stale page.
+                if (IsFullyDeletedSourcePage(leaf, impact.Reason, changedPaths))
+                {
+                    var retireCatalogs = await _context.DocCatalogs
+                        .Where(c => c.BranchLanguageId == branchLanguage.Id && c.Path == impact.CatalogPath && !c.IsDeleted)
+                        .ToListAsync(cancellationToken);
+                    var retireDocIds = retireCatalogs.Select(c => c.DocFileId)
+                        .Where(id => !string.IsNullOrEmpty(id))
+                        .Concat(beforeDocFileId is null ? Array.Empty<string>() : new[] { beforeDocFileId })
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    foreach (var retireCatalog in retireCatalogs)
+                    {
+                        retireCatalog.IsDeleted = true;
+                        retireCatalog.DeletedAt = DateTime.UtcNow;
+                        retireCatalog.UpdateTimestamp();
+                    }
+                    if (retireDocIds.Count > 0)
+                    {
+                        var retireDocs = await _context.DocFiles
+                            .Where(d => retireDocIds.Contains(d.Id) && !d.IsDeleted)
+                            .ToListAsync(cancellationToken);
+                        foreach (var retireDoc in retireDocs)
+                        {
+                            retireDoc.IsDeleted = true;
+                            retireDoc.DeletedAt = DateTime.UtcNow;
+                            retireDoc.UpdateTimestamp();
+                        }
+                    }
+                    recordService.Append(
+                        runId,
+                        branchLanguage.RepositoryBranchId,
+                        branchLanguage.Id,
+                        workspace.CommitId,
+                        workspace.PreviousCommitId,
+                        changedPathsJson,
+                        impact.CatalogPath,
+                        impact.Reason,
+                        WikiPageGenerationRecordStatus.Written,
+                        beforeContentSha256: beforeSha,
+                        afterContentSha256: WikiContentHash.Sha256Hex(string.Empty),
+                        error: "source-deleted");
+                    if (staleSkippedByPath.TryGetValue(impact.CatalogPath, out var retireStaleSkipped))
+                    {
+                        retireStaleSkipped.IsDeleted = true;
+                        retireStaleSkipped.DeletedAt = DateTime.UtcNow;
+                        retireStaleSkipped.UpdateTimestamp();
+                    }
+                    await _context.SaveChangesAsync(cancellationToken);
+                    pagesWritten++;
+                    continue;
+                }
+
                 var outcome = await GenerateDocumentContentAsync(
                     workspace,
                     branchLanguage,
@@ -1272,13 +1332,16 @@ Execute the workflow now. The runtime context already contains the directory tre
             "Scoped incremental update completed. Repository: {Org}/{Repo}, Language: {Language}, RunId: {RunId}, PagesWritten: {PagesWritten}, PagesSkipped: {PagesSkipped}, ScoutRan: {ScoutRan}, Duration: {Duration}ms",
             workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode, runId, pagesWritten, beyondCap.Count, scoutRan, stopwatch.ElapsedMilliseconds);
 
+        var leavesFinal = await WikiPageGenerationRecordService.LoadLeavesAsync(_context, branchLanguage.Id, cancellationToken);
+        var hasUnhandledOrphans = HasUnrepresentedOrphan(leavesFinal, orphanAdditions);
         return new IncrementalPageUpdateResult
         {
             PagesConsidered = pageImpacts.Count,
             PagesWritten = pagesWritten,
             PagesSkipped = beyondCap.Count,
-            NeedsFollowUp = needsFollowUp,
-            ScoutRan = scoutRan
+            NeedsFollowUp = needsFollowUp || hasUnhandledOrphans,
+            ScoutRan = scoutRan,
+            HasUnhandledOrphans = hasUnhandledOrphans
         };
     }
 
@@ -1367,6 +1430,35 @@ Execute the workflow now. The runtime context already contains the directory tre
         return orphanAdditions.Any(o =>
             !leaves.Any(l => ScoutLeafCorresponds(l, [o], Array.Empty<ChangedPath>())));
     }
+
+    /// <summary>Recorded sources not proven deleted (exact path or deleted-directory prefix, Ordinal).</summary>
+    internal static IReadOnlyList<string> RemainingSourceFiles(
+        WikiCatalogLeaf leaf, IReadOnlyList<ChangedPath> changedPaths)
+    {
+        var deleted = changedPaths
+            .Where(p => p.Status == ChangedPathStatus.Deleted)
+            .Select(p => WikiCatalogLeaf.NormalizePath(p.Path))
+            .ToList();
+        return leaf.ParseSourceFiles()
+            .Where(s => !deleted.Any(d => string.Equals(d, s, StringComparison.Ordinal)
+                                          || s.StartsWith(d + "/", StringComparison.Ordinal)))
+            .ToList();
+    }
+
+    /// <summary>True when a deletion impact leaves no recorded source readable.</summary>
+    internal static bool IsFullyDeletedSourcePage(
+        WikiCatalogLeaf? leaf, ImpactReason reason, IReadOnlyList<ChangedPath> changedPaths)
+    {
+        return leaf is not null
+               && reason is ImpactReason.DeletedSourceMatch or ImpactReason.DirectoryRemoval
+               && leaf.ParseSourceFiles().Count > 0
+               && RemainingSourceFiles(leaf, changedPaths).Count == 0;
+    }
+
+    /// <summary>True when some orphan addition is still represented by no leaf.</summary>
+    internal static bool HasUnhandledOrphans(
+        IReadOnlyList<WikiCatalogLeaf> leaves, IReadOnlyList<string> orphanAdditions)
+        => HasUnrepresentedOrphan(leaves, orphanAdditions);
 
     /// <summary>
     /// Scout trigger decision (DESIGN §1.4): orphan additions above the threshold,
@@ -1785,10 +1877,8 @@ For minor deltas prefer EditDoc(oldContent, newContent, path) against this page 
             toolSnapshot);
 
         var changeLines = changedPaths
-            .Take(100)
             .Select(path => $"- {SanitizeUntrustedPath(path.Path)} ({path.Status}{(string.IsNullOrEmpty(path.OldPath) ? string.Empty : $" from {SanitizeUntrustedPath(path.OldPath)}")})");
         var orphanLines = orphanAdditions
-            .Take(100)
             .Select(path => $"- {SanitizeUntrustedPath(path)}");
 
         var userMessage = $@"A merge introduced new source files that no wiki page currently references. Decide the catalog structure only.

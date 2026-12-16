@@ -175,7 +175,7 @@ public sealed class RepositoryBranchProcessor(
 
             var anyNeedsFollowUp = false;
             var followUpLanguageIds = new List<string>();
-            var outcomeByLanguage = new Dictionary<string, (bool NeedsFollowUp, int PagesWritten)>();
+            var outcomeByLanguage = new Dictionary<string, (bool NeedsFollowUp, int PagesWritten, bool HasUnhandledOrphans)>();
             if (!isIncremental)
             {
                 // F-4: drop scout-review-pending markers before ANY full pass
@@ -200,7 +200,7 @@ public sealed class RepositoryBranchProcessor(
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var (langNeedsFollowUp, langPagesWritten) = await ProcessLanguageAsync(
+                var (langNeedsFollowUp, langPagesWritten, langHasUnhandledOrphans) = await ProcessLanguageAsync(
                     context,
                     repository,
                     branch,
@@ -212,9 +212,9 @@ public sealed class RepositoryBranchProcessor(
                     scoutMayRunByLanguage?.GetValueOrDefault(language.Id) ?? false,
                     incrementalRunId,
                     cancellationToken);
-                outcomeByLanguage[language.Id] = (langNeedsFollowUp, langPagesWritten);
-                anyNeedsFollowUp |= langNeedsFollowUp;
-                if (langNeedsFollowUp) followUpLanguageIds.Add(language.Id);
+                outcomeByLanguage[language.Id] = (langNeedsFollowUp, langPagesWritten, langHasUnhandledOrphans);
+                anyNeedsFollowUp |= langNeedsFollowUp || langHasUnhandledOrphans;
+                if (langNeedsFollowUp || langHasUnhandledOrphans) followUpLanguageIds.Add(language.Id);
             }
 
             // Zero impacts over metadata-less (legacy) pages use the documented
@@ -236,7 +236,7 @@ public sealed class RepositoryBranchProcessor(
             {
                 foreach (var language in languages)
                 {
-                    var (needsFollowUp, pagesWritten) = outcomeByLanguage.GetValueOrDefault(language.Id);
+                    var (needsFollowUp, pagesWritten, _) = outcomeByLanguage.GetValueOrDefault(language.Id);
                     var state = await new WikiPageGenerationRecordService(context).GetOrCreateStateAsync(language.Id, cancellationToken);
                     state.LastIncrementalRunId = incrementalRunId;
                     state.LastIncrementalMergeSha = workspace.CommitId;
@@ -447,7 +447,7 @@ public sealed class RepositoryBranchProcessor(
         }
     }
 
-    private async Task<(bool NeedsFollowUp, int PagesWritten)> ProcessLanguageAsync(
+    private async Task<(bool NeedsFollowUp, int PagesWritten, bool HasUnhandledOrphans)> ProcessLanguageAsync(
         IContext context,
         Repository repository,
         RepositoryBranch branch,
@@ -462,6 +462,7 @@ public sealed class RepositoryBranchProcessor(
     {
         var needsFollowUp = false;
         var pagesWritten = 0;
+        var hasUnhandledOrphans = false;
         // F-4: run the generator (and thus the structural scout) even with zero
         // mapped impacts when orphans/renames require it.
         if (isIncremental && changedPaths is { Count: > 0 } && ((impacts is { Count: > 0 }) || scoutMayRun))
@@ -470,6 +471,7 @@ public sealed class RepositoryBranchProcessor(
                 workspace, language, changedPaths, impacts, incrementalRunId, cancellationToken);
             needsFollowUp = pageResult.NeedsFollowUp;
             pagesWritten = pageResult.PagesWritten;
+            hasUnhandledOrphans = pageResult.HasUnhandledOrphans;
         }
         else if (isIncremental)
         {
@@ -494,7 +496,7 @@ public sealed class RepositoryBranchProcessor(
                 cancellationToken);
         }
 
-        return (needsFollowUp, pagesWritten);
+        return (needsFollowUp, pagesWritten, hasUnhandledOrphans);
     }
 
     private Task LogAsync(

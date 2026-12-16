@@ -217,7 +217,7 @@ public static class IncrementalUpdateEndpoints
 
         try
         {
-            var records = await recordService.GetRunRecordsAsync(taskId, cancellationToken);
+            var records = PresentableRunRecords(await recordService.GetRunRecordsAsync(taskId, cancellationToken));
 
             return Results.Ok(new IncrementalUpdateImpactResponse
             {
@@ -358,8 +358,23 @@ public static class IncrementalUpdateEndpoints
     private static async Task<bool> IsOwnerOrAdminAsync(IContext context, IUserContext userContext, string repositoryId, CancellationToken cancellationToken)
     {
         if (!userContext.IsAuthenticated || string.IsNullOrWhiteSpace(userContext.UserId)) return false;
-        var access = await context.Repositories.AsNoTracking().Where(r => r.Id == repositoryId && !r.IsDeleted).Select(r => r.OwnerUserId).FirstOrDefaultAsync(cancellationToken);
-        return access is not null && (access == userContext.UserId || userContext.User?.IsInRole("Admin") == true);
+        var access = await context.Repositories.AsNoTracking().Where(r => r.Id == repositoryId && !r.IsDeleted).Select(r => new { r.OwnerUserId }).FirstOrDefaultAsync(cancellationToken);
+        return access is not null && (access.OwnerUserId == userContext.UserId || userContext.User?.IsInRole("Admin") == true);
+    }
+
+    // Synthetic scout-attempted rows are ledger markers, not pages; a scout
+    // leaf beyond the cap also carries a scout-review-pending Pending row
+    // beside its Skipped row — report each real page once.
+    internal static List<WikiPageGenerationRecord> PresentableRunRecords(IReadOnlyList<WikiPageGenerationRecord> records)
+    {
+        var settledPaths = records
+            .Where(r => !(r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending"))
+            .Select(r => r.CatalogPath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return records
+            .Where(r => !string.Equals(r.CatalogPath, "__structural-scout__", StringComparison.Ordinal)
+                        && !(r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending" && settledPaths.Contains(r.CatalogPath)))
+            .ToList();
     }
 
     private static IResult TaskNotFound() => Results.NotFound(new IncrementalUpdateErrorResponse { Success = false, Error = "任务不存在", ErrorCode = "TASK_NOT_FOUND" });
@@ -566,7 +581,7 @@ public static class IncrementalUpdateEndpoints
                 TargetCommitId = task.TargetCommitId,
                 MergeCommitSha = task.MergeCommitSha,
                 ChangedPathsCount = WikiImpactMapper.DeserializeChangedPaths(task.ChangedPathsJson).Count,
-                AffectedPages = (await context.WikiPageGenerationRecords
+                AffectedPages = PresentableRunRecords(await context.WikiPageGenerationRecords
                         .AsNoTracking()
                         .Where(r => !r.IsDeleted && r.RunId == task.Id)
                         .OrderBy(r => r.CreatedAt)

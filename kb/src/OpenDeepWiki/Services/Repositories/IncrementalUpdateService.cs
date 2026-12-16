@@ -460,6 +460,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
 
                 affectedPagesCount += pageResult.PagesWritten;
                 needsFollowUp |= pageResult.NeedsFollowUp;
+                hasUnhandledOrphans |= pageResult.HasUnhandledOrphans;
 
                 await ApplyRunOutcomeToStateAsync(branchLanguage.Id, runId, currentCommitId, pageResult.NeedsFollowUp, cancellationToken, pagesWritten: pageResult.PagesWritten);
 
@@ -480,7 +481,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 updatedLanguagesCount++;
             }
 
-            if (needsFollowUp)
+            if (needsFollowUp || hasUnhandledOrphans)
             {
                 // Do not advance the baseline past capped (Skipped) pages and do
                 // not rely on a future unrelated commit to requeue them: enqueue
@@ -875,12 +876,11 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     // starve beyond-cap pages indefinitely if capped runs kept resetting.
     internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten)
     {
-        // Any capped run counts: the generator only returns NeedsFollowUp
-        // after writing >=1 page (failures throw), so gating on
-        // pagesWritten == 0 was unreachable and capped chains never
-        // escalated to drift.
-        _ = pagesWritten;
-        return needsFollowUp;
+        // Only a capped run that wrote nothing stalled: a capped run that
+        // wrote pages made progress (the follow-up re-derives the remainder),
+        // so counting it toward drift would escalate a steadily progressing
+        // merge to unrestricted full regeneration.
+        return needsFollowUp && pagesWritten == 0;
     }
 
     /// <summary>F-5: drift escalation once consecutive failures reach the configured threshold.</summary>
@@ -1205,7 +1205,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     {
         static string Key(ChangedPath p) =>
             $"{WikiCatalogLeaf.NormalizePath(p.Path)}|{p.Status}|{(p.OldPath is null ? null : WikiCatalogLeaf.NormalizePath(p.OldPath))}";
-        return new HashSet<string>(left.Select(Key), StringComparer.OrdinalIgnoreCase)
+        return new HashSet<string>(left.Select(Key), StringComparer.Ordinal)
             .SetEquals(right.Select(Key));
     }
 

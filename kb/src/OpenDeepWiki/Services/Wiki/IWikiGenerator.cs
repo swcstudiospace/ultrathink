@@ -36,6 +36,12 @@ public sealed record IncrementalPageUpdateResult
     public bool ScoutRan { get; init; }
 
     /// <summary>
+    /// True when orphan additions remain represented by no catalog leaf after
+    /// this run — the caller must withhold the baseline (and re-drive the run).
+    /// </summary>
+    public bool HasUnhandledOrphans { get; init; }
+
+    /// <summary>
     /// Model id used for page regeneration (null when no model call was made).
     /// </summary>
     public string? ModelId { get; init; }
