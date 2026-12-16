@@ -226,6 +226,26 @@ jobs:
         run: |
           printf '.muse-reviewer/\nmuse-review.json\nmanifest.json\nmuse-download\nmuse-sha.txt\n' >> .git/info/exclude
 
+      # Trusted driver. The driver holds the bot's credentials, so it runs from the
+      # repository's default branch, never from the PR head. The PR checkout above
+      # stays the review target: the driver reads the PR's diff, files and STATE
+      # as data. The base copy lives in an excluded subdirectory so that the PR
+      # repository's own git operations (status, the fix loop's add) never see it.
+      - name: Check out the trusted driver (default branch)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .trusted-driver
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Keep the trusted driver out of the PR repository
+        run: echo "/.trusted-driver/" >> "$(git rev-parse --git-path info/exclude)"
+
+      - name: Install the trusted driver's dependencies
+        working-directory: .trusted-driver
+        run: bun install --frozen-lockfile
+
       - name: Run Muse review + fix loop
         env:
           MUSE_OAUTH_TOKEN: ${{ secrets.MUSE_OAUTH_TOKEN }}
@@ -249,4 +269,4 @@ jobs:
           ULTRATHINK_OPENROUTER_MODEL: ${{ vars.ULTRATHINK_OPENROUTER_MODEL || 'meta/muse-ember-1.1:free' }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           MUSE_PANEL_SECRET: ${{ secrets.MUSE_PANEL_SECRET }}
-        run: bun src/ship/muse-ci.ts
+        run: bun "$GITHUB_WORKSPACE/.trusted-driver/src/ship/muse-ci.ts"
