@@ -499,7 +499,7 @@ describe("normalizeOutput through the core", () => {
 		for (const count of [3, 5]) {
 			const ris = "\u{1f1e6}".repeat(count);
 			const text = `${"a".repeat(300 - ris.length)}${ris}${"x".repeat(600)}`;
-			const head = shrinkToolText(text, 500).text.split("\n\u2026 omitted")[0] ?? "";
+			const head = shrinkToolText(text, 500, true).text.split("\n\u2026 omitted")[0] ?? "";
 			const trailing = head.match(/(?:[\uD83C\uD83D][\uDDE6-\uDDFF])+/)?.[0] ?? "";
 			expect(trailing.length % 4).toBe(0);
 		}
@@ -598,13 +598,13 @@ describe("normalizeOutput through the core", () => {
 	});
 	test("headTail drops an odd tail RI run entirely, no lone RI kept (F-9)", () => {
 		const text = `${"a".repeat(400)}${"\u{1f1e6}".repeat(3)}${"x".repeat(194)}`;
-		const tail = shrinkToolText(text, 500).text.split("\n").at(-1) ?? "";
+		const tail = shrinkToolText(text, 500, true).text.split("\n").at(-1) ?? "";
 		expect(tail.startsWith("x")).toBe(true);
 	});
 	test("shrink balances directional isolates at head and tail cuts (F-5)", () => {
 		const he = "\u05e9\u05dc\u05d5\u05dd";
 		const norm = normalizeOutput(`PASS ${he} file ${"x".repeat(800)}`);
-		const out = shrinkToolText(norm, 500).text;
+		const out = shrinkToolText(norm, 500, true).text;
 		const parts = out.split("\n\u2026 omitted");
 		const head = parts[0] ?? "";
 		const tail = out.slice(out.lastIndexOf("\n") + 1);
@@ -627,10 +627,10 @@ describe("normalizeOutput through the core", () => {
 	test("headTail keeps a tail RI pair on a boundary and drops a split pair's orphan (F-3)", () => {
 		const pair = "\u{1f1e6}\u{1f1e7}";
 		const t1 = `${"a".repeat(405)}${pair}${"x".repeat(187)}`;
-		const o1 = shrinkToolText(t1, 500).text;
+		const o1 = shrinkToolText(t1, 500, true).text;
 		expect(o1.slice(o1.lastIndexOf("\n") + 1).startsWith(pair)).toBe(true);
 		const t2 = `${"a".repeat(405)}${pair}${"x".repeat(189)}`;
-		const o2 = shrinkToolText(t2, 500).text;
+		const o2 = shrinkToolText(t2, 500, true).text;
 		expect(o2.slice(o2.lastIndexOf("\n") + 1).startsWith("x")).toBe(true);
 	});
 	test("on: dedupe slice excludes ZWJ-joined RI from parity (F-4)", async () => {

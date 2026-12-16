@@ -24,7 +24,10 @@ export function skimArchiveSize(): number {
 export function rememberSkim(path: string, original: string): void {
 	if (typeof path !== "string" || path.length === 0 || typeof original !== "string") return;
 	if (skimArchive.has(path)) skimArchive.delete(path);
-	skimArchive.set(path, original.length > SKIM_ARCHIVE_MAX_BODY ? original.slice(0, SKIM_ARCHIVE_MAX_BODY) : original);
+	skimArchive.set(
+		path,
+		original.length > SKIM_ARCHIVE_MAX_BODY ? original.slice(0, SKIM_ARCHIVE_MAX_BODY) : original,
+	);
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
 		const oldest = skimArchive.keys().next().value;
 		if (oldest === undefined) break;

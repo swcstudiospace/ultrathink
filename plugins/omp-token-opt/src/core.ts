@@ -3,7 +3,12 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
-import { balanceDirectionalIsolates, DEFAULT_CAP, headTail, shrinkToolText } from "./compress.ts";
+import {
+	balanceDirectionalIsolates,
+	DEFAULT_CAP,
+	headTailWithin,
+	shrinkToolText,
+} from "./compress.ts";
 import {
 	escapeSequenceEndAt,
 	normalizeCheckedOutput,
@@ -49,7 +54,7 @@ const DEDUPE_MIN_CHARS = 200;
 const DEDUPE_HASH_MAX_CHARS = 65_536;
 const MARK_CF_RE = (() => {
 	try {
-		return new RegExp("\\p{M}|\\p{Cf}", "u");
+		return /\p{M}|\p{Cf}/u;
 	} catch {
 		return null;
 	}
@@ -888,11 +893,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (text.length <= limit) return balanceDirectionalIsolates(text, limit);
 		// headTail emits budget + omitted marker (F-5): shrink its budget by the marker
 		// length (re-measured as the omitted count shifts) so the total never exceeds cap.
-		let cut = headTail(text, cap);
+		let cut = headTailWithin(text, cap);
 		for (let i = 0; i < 3 && cut.length > limit; i += 1) {
 			const marker = cut.match(/\n… omitted \d+ chars …\n/)?.[0] ?? "";
 			if (marker.length === 0) break;
-			cut = headTail(text, Math.max(0, limit - marker.length));
+			cut = headTailWithin(text, Math.max(0, limit - marker.length));
 		}
 		if (cut.length > limit) cut = graphemeSafeSlice(cut, limit);
 		const balanced = balanceDirectionalIsolates(cut, limit);
@@ -907,7 +912,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// shrinkToolText can return its input unchanged oversize (saved<=0 once the
 			// omitted marker is counted, or editable-source no-op): force a headTail cut
 			// then (F-2), so TAB/isolate expansion is bounded at every budget tier.
-			let sized = normalized.length > cap ? shrinkToolText(normalized, cap).text : normalized;
+			let sized =
+				normalized.length > cap
+					? shrinkToolText(normalized, cap, flags.normalizeOutput).text
+					: normalized;
 			if (sized.length > cap) sized = hardCapFinal(sized, cap);
 			if (sized === cur) return hardCapFinal(sized, cap);
 			cur = sized;
@@ -932,7 +940,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		let cur = text;
 		for (let i = 0; i < 3; i += 1) {
 			if (cur.length <= cap) return balanceDirectionalIsolates(cur, cap);
-			cur = shrinkToolText(cur, cap).text;
+			cur = shrinkToolText(cur, cap, flags.normalizeOutput).text;
 		}
 		return hardCapFinal(cur, cap);
 	}
@@ -1045,7 +1053,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const normalized = checkedSpan ? checkedSpan.text : text;
 				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
 				const shrunkSpan =
-					cappedLines.length > spanCap ? shrinkToolText(cappedLines, spanCap).text : cappedLines;
+					cappedLines.length > spanCap
+						? shrinkToolText(cappedLines, spanCap, flags.normalizeOutput).text
+						: cappedLines;
 				const capped = finalizeAlreadyNormalized(shrunkSpan, spanCap);
 				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
 				// telescoping contract as tool results, so capNow() tiers actually tighten.
@@ -1306,7 +1316,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					if (sanitized || preCapped || joined.length > rtkCap) {
 						const baseline = estimateTokens(joined);
 						const normalizedTokens = estimateTokens(normalized);
-						const shrunk = normalized.length > rtkCap ? shrinkToolText(normalized, rtkCap) : null;
+						const shrunk =
+							normalized.length > rtkCap
+								? shrinkToolText(normalized, rtkCap, flags.normalizeOutput)
+								: null;
 						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
 						const emitted = rewrite(out, true);
 						bookTelescoped(baseline, preCapped ? baseline : normalizedTokens, emitted.text);
@@ -1332,7 +1345,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						? normalizeCheckedBounded(skimmedRaw, capNow())
 						: null;
 					const skimBase = skimChecked ? skimChecked.text : skimmedRaw;
-					const shrunkSkim = shrinkToolText(skimBase, capNow());
+					const shrunkSkim = shrinkToolText(skimBase, capNow(), flags.normalizeOutput);
 					const baseline = estimateTokens(joined);
 					const emitted = rewrite(shrunkSkim.text, true);
 					bookTelescoped(
@@ -1354,8 +1367,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const preCapped = checked?.preCapped ?? false;
 			const text = normalizedText;
 			const shrunk = budget
-				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP))
-				: shrinkToolText(text);
+				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP), flags.normalizeOutput)
+				: shrinkToolText(text, DEFAULT_CAP, flags.normalizeOutput);
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = estimateTokens(joined);
 			const emitted = rewrite(out, true);
@@ -1383,7 +1396,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const cap = capNow();
 					const checkedNorm = normalizeCheckedBounded(raw, cap);
 					const normalized = checkedNorm.text;
-					const shrunk = shrinkToolText(normalized, cap);
+					const shrunk = shrinkToolText(normalized, cap, flags.normalizeOutput);
 					let out = shrunk.saved > 0 ? shrunk.text : normalized;
 					if (out.length > cap) out = hardCapFinal(out, cap);
 					// F-1: close with the final normalize pass (re-shrinking inside if it expands

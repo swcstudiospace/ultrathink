@@ -1,13 +1,5 @@
 import { estimateTokens } from "./estimate.ts";
 
-const MARK_OR_FORMAT_RE = (() => {
-	try {
-		return new RegExp("\\p{M}|\\p{Cf}", "u");
-	} catch {
-		return null;
-	}
-})();
-
 const NOOP_UNDER = 4000;
 export const DEFAULT_CAP = 6000;
 
@@ -177,20 +169,9 @@ function collapseDuplicateLines(text: string): string {
 }
 
 export function headTail(text: string, cap: number): string {
-	if (text.length <= cap) return text;
-	// Cap-inclusive (F-4): budget the head+tail content so head+marker+tail never
-	// exceeds cap. The omitted count is at most text.length, so its digit count
-	// bounds the marker length.
-	const markerLen = `\n… omitted ${text.length} chars …\n`.length;
-	const budget = Math.max(0, cap - markerLen);
-	if (budget === 0) {
-		let end = Math.max(0, cap);
-		const last = end > 0 ? text.charCodeAt(end - 1) : 0;
-		if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-		return text.slice(0, end);
-	}
-	const headLen = Math.floor(budget * 0.6);
-	const tailLen = budget - headLen;
+	const headLen = Math.floor(cap * 0.6);
+	const tailLen = cap - headLen;
+	if (text.length <= headLen + tailLen) return text;
 	let headEnd = headLen;
 	let tailStart = text.length - tailLen;
 	// A slice can split a surrogate pair at the cut; drop the orphan half so neither side carries a lone surrogate.
@@ -222,7 +203,7 @@ export function headTail(text: string, cap: number): string {
 		cp === 0x200d ||
 		(cp >= 0xfe00 && cp <= 0xfe0f) ||
 		(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
-		(MARK_OR_FORMAT_RE !== null && MARK_OR_FORMAT_RE.test(String.fromCodePoint(cp)));
+		/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
 	// Loop tail cleanup until stable: RI-parity advances can land on a ZWJ/orphan the leadingOrphan
 	// pass would drop, and dropping that orphan can land on another RI needing its own parity check.
 	for (;;) {
@@ -347,7 +328,11 @@ export function headTail(text: string, cap: number): string {
 }
 
 /** Shrink tool text. Never throws. saved === baseline - current, or the original text. */
-export function shrinkToolText(text: string, cap: number = DEFAULT_CAP): ShrinkResult {
+export function shrinkToolText(
+	text: string,
+	cap: number = DEFAULT_CAP,
+	capInclusive = false,
+): ShrinkResult {
 	const limit = Number.isSafeInteger(cap) && cap > 0 ? cap : DEFAULT_CAP;
 	try {
 		if (typeof text !== "string" || text.length === 0) return unchanged("");
@@ -355,7 +340,8 @@ export function shrinkToolText(text: string, cap: number = DEFAULT_CAP): ShrinkR
 		if (text.length < Math.min(NOOP_UNDER, limit) || looksLikeEditableSource(text))
 			return unchanged(text);
 		let next = collapseDuplicateLines(text);
-		if (next.length > limit) next = headTail(next, limit);
+		if (next.length > limit)
+			next = capInclusive ? headTailWithin(next, limit) : headTail(next, limit);
 		const baseline = estimateTokens(text);
 		const current = estimateTokens(next);
 		const saved = baseline - current;
@@ -364,4 +350,175 @@ export function shrinkToolText(text: string, cap: number = DEFAULT_CAP): ShrinkR
 	} catch {
 		return unchanged(typeof text === "string" ? text : "");
 	}
+}
+
+/** Cap-inclusive head+tail for flag-on normalized output: head, omitted marker and tail together never exceed cap. Flag-off shrink keeps headTail. */
+export function headTailWithin(text: string, cap: number): string {
+	if (text.length <= cap) return text;
+	// Cap-inclusive (F-4): budget the head+tail content so head+marker+tail never
+	// exceeds cap. The omitted count is at most text.length, so its digit count
+	// bounds the marker length.
+	const markerLen = `\n… omitted ${text.length} chars …\n`.length;
+	const budget = Math.max(0, cap - markerLen);
+	if (budget === 0) {
+		let end = Math.max(0, cap);
+		const last = end > 0 ? text.charCodeAt(end - 1) : 0;
+		if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+		return text.slice(0, end);
+	}
+	const headLen = Math.floor(budget * 0.6);
+	const tailLen = budget - headLen;
+	let headEnd = headLen;
+	let tailStart = text.length - tailLen;
+	// A slice can split a surrogate pair at the cut; drop the orphan half so neither side carries a lone surrogate.
+	if (headEnd > 0) {
+		const last = text.charCodeAt(headEnd - 1);
+		if (last >= 0xd800 && last <= 0xdbff) headEnd -= 1;
+	}
+	if (tailStart < text.length) {
+		const first = text.charCodeAt(tailStart);
+		if (first >= 0xdc00 && first <= 0xdfff) tailStart += 1;
+	}
+	const isRI = (cp: number): boolean => cp >= 0x1f1e6 && cp <= 0x1f1ff;
+	const cpLen = (cp: number): number => (cp > 0xffff ? 2 : 1);
+	// Decodes the last code point before `end` (a lone surrogate decodes as itself).
+	const decodeLast = (end: number): { cp: number; start: number } | null => {
+		if (end <= 0) return null;
+		const last = text.charCodeAt(end - 1);
+		if (last >= 0xdc00 && last <= 0xdfff && end > 1) {
+			const hi = text.charCodeAt(end - 2);
+			if (hi >= 0xd800 && hi <= 0xdbff)
+				return { cp: 0x10000 + ((hi - 0xd800) << 10) + (last - 0xdc00), start: end - 2 };
+		}
+		return { cp: last, start: end - 1 };
+	};
+	// Grapheme-safe cuts: never start the tail with a combining/format/joiner/selector/skin-tone orphan,
+	// and never end the head with a dangling ZWJ or half a flag pair. RI parity is counted in code
+	// points (never code-unit length modulo, and never counting a ZWJ-joined RI as part of a pair).
+	const leadingOrphan = (cp: number): boolean =>
+		cp === 0x200d ||
+		(cp >= 0xfe00 && cp <= 0xfe0f) ||
+		(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+		/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
+	// Loop tail cleanup until stable: RI-parity advances can land on a ZWJ/orphan the leadingOrphan
+	// pass would drop, and dropping that orphan can land on another RI needing its own parity check.
+	for (;;) {
+		const beforeTail = tailStart;
+		while (tailStart < text.length) {
+			const cp = text.codePointAt(tailStart) ?? 0;
+			if (isRI(cp) || !leadingOrphan(cp)) break;
+			tailStart += cpLen(cp);
+		}
+		// Tail RI parity, symmetric with the head: pair up RIs from the start of their run in the original
+		// text. A tail RI that is the second half of a pair split across the cut is dropped (orphan); a
+		// tail starting on a pair boundary keeps its pairs, and a leftover lone RI at the run's end drops.
+		if (tailStart < text.length && isRI(text.codePointAt(tailStart) ?? 0)) {
+			let offset = 0;
+			for (let end = tailStart; end > 0; ) {
+				const d = decodeLast(end);
+				if (!d || !isRI(d.cp)) break;
+				const before = decodeLast(d.start);
+				if (before?.cp === 0x200d) break;
+				offset += 1;
+				end = d.start;
+			}
+			if (offset % 2 === 1) tailStart += 2;
+			let lead = 0;
+			while (
+				tailStart + lead * 2 < text.length &&
+				isRI(text.codePointAt(tailStart + lead * 2) ?? 0)
+			)
+				lead += 1;
+			// Odd run: drop the whole run incl. its trailing lone RI (F-9); landing on the last RI kept a half-flag.
+			if (lead % 2 === 1) tailStart += lead * 2;
+		}
+		if (tailStart === beforeTail) break;
+	}
+	// Isolate depth at each head boundary (F-3/F-4): reserve room for the PDIs balance will append,
+	// so balancing never trims this grapheme-cleaned head (trimming could drop one RI of a pair).
+	const headDepthAt: number[] = new Array<number>(headEnd + 1).fill(0);
+	{
+		let depth = 0;
+		for (let i = 0; i < headEnd; ) {
+			const cp = text.codePointAt(i) ?? 0;
+			const len = cp > 0xffff ? 2 : 1;
+			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
+			else if (cp === 0x2069 && depth > 0) depth -= 1;
+			i += len;
+			if (i <= headEnd) headDepthAt[i] = depth;
+		}
+	}
+	// Loop head cleanup until stable: dropping an odd trailing RI can expose a dangling ZWJ (or a
+	// ZWJ-joined RI whose pair-mate was just dropped), so re-run the ZWJ strip after each RI drop.
+	for (;;) {
+		while (headEnd > 0 && text.charCodeAt(headEnd - 1) === 0x200d) headEnd -= 1;
+		let trailingRi = 0;
+		for (let end = headEnd; end > 0; ) {
+			const d = decodeLast(end);
+			if (!d || !isRI(d.cp)) break;
+			const before = decodeLast(d.start);
+			if (before?.cp === 0x200d) break;
+			trailingRi += 1;
+			end = d.start;
+		}
+		if (trailingRi % 2 === 0) {
+			if (headEnd + (headDepthAt[headEnd] ?? 0) <= headLen) break;
+			const dl = decodeLast(headEnd);
+			if (!dl) break;
+			headEnd = dl.start;
+			continue;
+		}
+		headEnd -= 2;
+		const exposed = decodeLast(headEnd);
+		if (exposed && isRI(exposed.cp) && decodeLast(exposed.start)?.cp === 0x200d)
+			headEnd = exposed.start;
+	}
+	// Balance isolates across the cuts (F-5): close any opener still open at the head cut, and re-open
+	// on the tail any isolate the cut landed inside (even when leadingOrphan dropped its opener there).
+	// Bound each side to its own slice budget (F-1): raw isolate-heavy text would otherwise emit
+	// one PDI per unclosed head opener and duplicate every pre-tail opener plus its PDI, blowing
+	// past cap and making the omitted count negative. Omitted counts original chars between cuts.
+	const headInfo = balanceInfo(text.slice(0, headEnd), headLen);
+	const tailOpeners = isolateOpenersBefore(text, tailStart);
+	let tailInfo = balanceInfo(tailOpeners + text.slice(tailStart), tailLen);
+	if (tailInfo.trimmed) {
+		// The trim cut the tail end after grapheme cleanup ran: re-clean the retained end
+		// (dangling ZWJ / odd RI run) and re-balance, so no half-flag or dangling joiner ships (F-3/F-4).
+		let retained = tailInfo.retainedOut;
+		const decodeLastIn = (s: string, e: number): { cp: number; start: number } | null => {
+			if (e <= 0) return null;
+			const last = s.charCodeAt(e - 1);
+			if (last >= 0xdc00 && last <= 0xdfff && e > 1) {
+				const hi = s.charCodeAt(e - 2);
+				if (hi >= 0xd800 && hi <= 0xdbff)
+					return { cp: 0x10000 + ((hi - 0xd800) << 10) + (last - 0xdc00), start: e - 2 };
+			}
+			return { cp: last, start: e - 1 };
+		};
+		for (;;) {
+			while (retained.endsWith("\u200d")) retained = retained.slice(0, -1);
+			let trailingRi = 0;
+			for (let e = retained.length; e > 0; ) {
+				const d = decodeLastIn(retained, e);
+				if (!d || !isRI(d.cp)) break;
+				if (decodeLastIn(retained, d.start)?.cp === 0x200d) break;
+				trailingRi += 1;
+				e = d.start;
+			}
+			if (trailingRi % 2 === 0) break;
+			const dl = decodeLastIn(retained, retained.length);
+			if (!dl) break;
+			retained = retained.slice(0, dl.start);
+			const exposed = decodeLastIn(retained, retained.length);
+			if (exposed && isRI(exposed.cp) && decodeLastIn(retained, exposed.start)?.cp === 0x200d)
+				retained = retained.slice(0, exposed.start);
+		}
+		if (retained !== tailInfo.retainedOut) tailInfo = balanceInfo(retained, tailLen);
+	}
+	// Omitted counts original chars between the cuts and any copied suffix balance trimmed
+	// (F-3): retainedInput includes stray PDIs balance dropped from the output, so they are
+	// not counted as omitted; only chars neither retained side covered are.
+	const tailRetained = Math.max(0, tailInfo.retainedInput - tailOpeners.length);
+	const omitted = Math.max(0, text.length - headInfo.retainedInput - tailRetained);
+	return `${headInfo.text}\n… omitted ${omitted} chars …\n${tailInfo.text}`;
 }

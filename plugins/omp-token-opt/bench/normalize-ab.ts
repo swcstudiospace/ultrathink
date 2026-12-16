@@ -15,7 +15,7 @@ const DIR = join(fileURLToPath(new URL(".", import.meta.url)), "fixtures", "tool
 
 function pipeline(text: string, on: boolean): number {
 	const input = on ? normalizeOutput(text) : text;
-	const shrunk = shrinkToolText(input, DEFAULT_CAP);
+	const shrunk = shrinkToolText(input, DEFAULT_CAP, on);
 	return estimateTokens(shrunk.saved > 0 ? shrunk.text : input);
 }
 
