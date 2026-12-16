@@ -99,6 +99,7 @@ const traceFingerprint = (d: RoutingDecision): string =>
 		d.signals?.heuristicRule ?? "",
 	].join(TRACE_FIELD_SEPARATOR);
 
+export const MAX_ISSUED_WONDER_TRACES = 1024;
 const issuedWonderTraces = new Map<string, string>();
 
 const registerIssuedWonderTrace = (d: RoutingDecision): void => {
@@ -115,9 +116,15 @@ const registerIssuedWonderTrace = (d: RoutingDecision): void => {
 	}
 	issuedWonderTraces.delete(d.id);
 	issuedWonderTraces.set(d.id, traceFingerprint(d));
-	// Never evict: an evicted creator/heir entry would retroactively turn
-	// legitimate early Wonder turns into untraceable guardrail violations
-	// and downgrade deeper sticky chains in a long-lived process.
+	// Bounded FIFO: evict oldest beyond the cap so a long-lived process
+	// cannot grow the ledger without limit (F-5). Evicted early traces
+	// fail closed (sticky downgrade/guardrail violation) rather than the
+	// ledger growing proportionally to total Wonder turns forever.
+	while (issuedWonderTraces.size > MAX_ISSUED_WONDER_TRACES) {
+		const oldest = issuedWonderTraces.keys().next().value;
+		if (oldest === undefined) break;
+		issuedWonderTraces.delete(oldest);
+	}
 };
 
 /** True iff this module minted this exact Wonder trace in this process (accounting guardrail consumes this). */
@@ -629,9 +636,11 @@ export async function routeTurnWithClassifier(
 			!pinBreaksStickiness);
 	const classifier: ClassifierOutcome = skipsClassifier
 		? { status: "unavailable" }
+		// F-4: recentText can carry tool output (untrusted); it is never
+		// forwarded as classifier context, so one injected conversation
+		// cannot steer both Wonder signals. Heuristics still read it.
 		: await chain.classify({
 				prompt: input.prompt,
-				recentConversation: input.recentText,
 				currentPhase: input.previousDecision?.phase,
 			});
 	return routeTurn({ ...input, classifier }, config, meta);

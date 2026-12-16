@@ -56,54 +56,81 @@ const validOk = (o: ClassifierOutcome): o is Extract<ClassifierOutcome, { status
 		(typeof o.confidenceScore === "number" && Number.isFinite(o.confidenceScore) &&
 			o.confidenceScore >= 0 && o.confidenceScore <= 1));
 
+interface ProviderEntry {
+	provider: TierClassifier;
+	/** sourceId/classify identity captured at construction; grafting re-checks them unchanged (F-4). */
+	sourceId: unknown;
+	classifyFn: unknown;
+}
+
 export class ClassifierChain {
-	readonly #providers: readonly TierClassifier[];
+	readonly #entries: readonly ProviderEntry[];
 	readonly #timeoutMs: number;
 
 	constructor(
 		providers: readonly TierClassifier[],
 		options?: number | { timeoutMs?: number },
 	) {
-		this.#providers = providers;
+		// Snapshot provenance at construction: a provider cannot manufacture
+		// independence after the fact by rewriting its declared sourceId.
+		this.#entries = providers.map((provider) => ({
+			provider,
+			sourceId: provider?.sourceId,
+			classifyFn: provider?.classify,
+		}));
 		const ms = typeof options === "number" ? options : options?.timeoutMs;
 		this.#timeoutMs = typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms : DEFAULT_PROVIDER_TIMEOUT_MS;
 	}
 
 	get size(): number {
-		return this.#providers.length;
+		return this.#entries.length;
 	}
 
 	async classify(input: ClassifierInput): Promise<ClassifierOutcome> {
-		if (this.#providers.length === 0) return { status: "unavailable" };
+		if (this.#entries.length === 0) return { status: "unavailable" };
 		let tierOutcome: Extract<ClassifierOutcome, { status: "ok" }> | undefined;
-		let tierProvider: TierClassifier | undefined;
-		for (const provider of this.#providers) {
+		let tierEntry: ProviderEntry | undefined;
+		for (const entry of this.#entries) {
+			const { provider } = entry;
 			try {
-				// Fresh copy per provider: one provider cannot mutate the
-				// shared input another provider then reads. Bounded by a
-				// per-provider deadline so a hanging transport cannot hang
-				// the routed turn indefinitely.
-				const outcome = await withTimeout(provider.classify({ ...input }), this.#timeoutMs);
+				// Fresh copy per provider, WITHOUT recentConversation: that
+				// text can carry tool output (untrusted), so forwarding the
+				// identical injected conversation to every provider would
+				// let one injection steer both signals. Classifiers see
+				// only the current prompt and phase (F-4). Bounded by a
+				// per-provider deadline.
+				const outcome = await withTimeout(
+					provider.classify({ prompt: input.prompt, currentPhase: input.currentPhase }),
+					this.#timeoutMs,
+				);
 				if (!outcome || outcome.status !== "ok") continue;
-				// Malformed ok (bogus tier, NaN/out-of-range score): failed
-				// provider, never short-circuit the chain.
 				if (!validOk(outcome)) continue;
 				if (!tierOutcome) {
 					tierOutcome = outcome;
-					tierProvider = provider;
+					tierEntry = entry;
 					if (outcome.confidenceScore != null) return outcome;
 					continue;
 				}
-				// Graft only from a genuinely independent donor: different
-				// object AND both providers declare distinct non-empty
-				// sourceIds (optional/absent sourceId cannot prove
-				// independence, e.g. one injection-facing source supplying
-				// both signals), agreeing on tier.
+				// Graft only from a genuinely independent donor: distinct
+				// provider object, distinct captured classify identity, and
+				// distinct non-blank sourceIds captured at construction and
+				// still unchanged — one source re-presented under a second
+				// declared sourceId cannot supply the missing signal.
+				const norm = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+				const donorSource = norm(entry.sourceId);
+				const tierSource = norm(tierEntry?.sourceId);
 				const independent =
-					provider !== tierProvider &&
-					typeof provider.sourceId === "string" && provider.sourceId !== "" &&
-					typeof tierProvider?.sourceId === "string" && tierProvider.sourceId !== "" &&
-					provider.sourceId !== tierProvider.sourceId;
+					provider !== tierEntry?.provider &&
+					entry.classifyFn !== undefined &&
+					entry.classifyFn !== tierEntry?.classifyFn &&
+					provider.classify === entry.classifyFn &&
+					tierEntry !== undefined &&
+					tierEntry.provider.classify === tierEntry.classifyFn &&
+					donorSource !== "" &&
+					donorSource === norm(provider.sourceId) &&
+					tierSource !== "" &&
+					tierSource === norm(tierEntry.provider.sourceId) &&
+					donorSource !== tierSource;
 				if (
 					independent &&
 					tierOutcome.confidenceScore == null &&
@@ -162,14 +189,24 @@ export function redactSecrets(text: string): string {
 			.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, "$1[REDACTED]@")
 			.replace(/(\/\/)[^\s/@:]+:[^\s/@]+@/gi, "$1[REDACTED]@")
 			.replace(/\b[\w.%+-]+:[^\s/@]{2,}@/g, "[REDACTED]@")
+			// Authorization scheme form: the scheme word (Token/Bearer/...) is
+			// not the secret — the credential after it is. Consume both so a
+			// scheme word never eats the redaction slot.
 			.replace(
-				/((?:["']?[\w.-]*?(?:api[_-]?key|apikey|secret|password|passwd|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|authorization|private[_-]?key|access[_-]?key|credential|client[_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
+				/\b(authorization\s*[:=]\s*)(?:bearer|basic|token|digest|negotiate|apikey|api-key)\s+(?:"[^"]+"|'[^']+'|[^\s,;}\]"']+)/gi,
+				"$1[REDACTED]",
+			)
+			.replace(
+				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|password|passwd|access[\s_-]?token|refresh[\s_-]?token|token|auth|sig|signature|session|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
 				"$1[REDACTED]",
 			)
 			// Keyword + whitespace value form (no := assignment), quoted or bare,
-			// short values included: "password is x", token 'abc'.
+			// short values included: "password is x", token 'abc'. Two-word
+			// labels may be spaced ("api key …", "secret key …"): [\s_-]?
+			// covers the space, and secret-key precedes secret so "key" is
+			// never consumed as the value.
 			.replace(
-				/\b(api[_-]?key|apikey|secret|password|passwd|access[_-]?token|refresh[_-]?token|token|auth|signature|session|cookie|access[_-]?key|private[_-]?key|authorization|credentials?|client[_-]?secret)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\s,;}\]"']{1,})/gi,
+				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|password|passwd|token|auth|signature|session|cookie|authorization|credentials?)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\s,;}\]"']{1,})/gi,
 				"$1 [REDACTED]",
 			)
 			// UUID-shaped keys and long hex tokens.

@@ -91,10 +91,10 @@ export class RouterAccounting {
 	constructor(
 		options?: RouterAccountingOptions | Pick<RouterConfig, "adverseConfidenceAt"> | number,
 	) {
-		if (typeof options !== "number" && options && "config" in options && options.config) {
-			this.#wonderTierModel = options.config.tiers.high;
-		} else if (typeof options !== "number" && options && "tiers" in options && options.tiers) {
+		if (typeof options !== "number" && options && "tiers" in options && options.tiers) {
 			this.#wonderTierModel = options.tiers.high;
+		} else if (typeof options !== "number" && options && "config" in options && options.config) {
+			this.#wonderTierModel = options.config.tiers.high;
 		}
 		const threshold = typeof options === "number" ? options : options?.adverseConfidenceAt;
 		this.adverseConfidenceAt =
@@ -195,18 +195,11 @@ export class RouterAccounting {
 			// issued by the router gate in this process, names itself as
 			// creator, tier high, finite adverse score. A forged/replayed
 			// self-consistent record cannot certify any Wonder turn.
-			const strictTraceableCreator =
-				esc &&
-				esc.id === `esc-${decision.id}` &&
-				esc.decisionId === decision.id &&
-				decision.model === wonderModel.model &&
-				decision.modelLabel === wonderModel.label &&
-				decision.signals?.classifierStatus === "ok" &&
-				decision.signals.classifierTier === "high" &&
-				decision.signals.confidenceScore === esc.confidenceScore;
 			if (
-				(hasIssuedWonderTrace(decision) || strictTraceableCreator) &&
+				hasIssuedWonderTrace(decision) &&
 				esc &&
+				typeof esc.at === "number" &&
+				Number.isFinite(esc.at) &&
 				esc.id &&
 				esc.id === `esc-${decision.id}` &&
 				esc.decisionId === decision.id &&
