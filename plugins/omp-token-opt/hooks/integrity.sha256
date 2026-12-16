@@ -3,11 +3,11 @@
 # files -- ownership/mode, the manifest-launcher parse, and
 # targetsPluginSource remain the anchors.
 # Format per entry: "<64-hex-sha256> <relative-path>".
-# As shipped this file carries no entries: a comment-only file must not
-# break the plugin (the hooks would otherwise ask on every tool call and
-# never inject context), so the hooks skip pinning while no entries are
-# present and rely on the ownership/mode and manifest-launcher anchors.
-# When a release populates entries, every entry must hash-match its file
+# The hooks fail closed while this file carries no entries: a
+# comment-only or emptied file must never disable pinning, so deleting
+# or commenting out every entry asks (muse-pre-tool) / injects nothing
+# (muse-prompt) instead of skipping the hash check.
+# Every shipped entry must hash-match its file
 # (any malformed/short/non-hex/traversal/extra-field entry or mismatch
 # fails closed), and the populated set MUST pin every TypeScript module
 # the hooks execute -- src/*.ts and src/host/*.ts except *.test.ts,

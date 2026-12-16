@@ -1182,6 +1182,9 @@ export function targetsPluginSource(
 		"--input-type",
 		"--conditions",
 	]);
+	// Fail-closed marker for the depth/budget guards: when recursion stops, flag only when the unexamined remainder still carries an interpreter/dispatcher/script marker (incl. sh, make, awk, tar, xargs, find), never silently pass it.
+	const SCRIPT_MARKER =
+		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\$\()/;
 	const isScriptExecution = (
 		text: string,
 		depth = 0,
@@ -1190,11 +1193,8 @@ export function targetsPluginSource(
 		// Depth caps nesting, but a flat command with many dispatchers (`find ... -exec ... -exec ...`) chains through suffix recursion at the same shallow depth, so a call/char budget bounds total work instead: past it, only flag when the remaining text still carries an interpreter/script marker (fail closed on the suspicious remainder, never hang the hook).
 		budget.calls++;
 		budget.chars += text.length;
-		if (depth > 64) return false;
-		if (budget.calls > 256 || budget.chars > 262_144)
-			return /(?:python|pypy|bash|zsh|fish|node|bun|deno|ruby|perl|php|lua|tclsh|dash|ash|ksh|\.sh|\.py|\.js|\.rb|\.pl|\$\()/.test(
-				text.toLowerCase(),
-			);
+		if (depth > 64 || budget.calls > 256 || budget.chars > 262_144)
+			return SCRIPT_MARKER.test(text.toLowerCase());
 		// Command/process substitutions and backticks: check the inner command, and replace the span with a `$SUBST` placeholder so an interpreter fed by it (`python3 $(cat setup)`, `bash <(cat setup)`) sees a dynamic operand instead of splitting the substitution away.
 		const inners: string[] = [];
 		let substituted = "";
@@ -1232,7 +1232,38 @@ export function targetsPluginSource(
 		if (inners.some((s) => isScriptExecution(s, depth + 1, budget))) return true;
 		// Examine EVERY chained segment (`cd x && python3 setup`, `for f in setup; do python3 $f; done` middle segment, `a & python3 setup`), not only the first.
 		const segments = substituted.split(/&&|\|\||\||[;\n\r]+|(?<!&)&(?!&)/);
-		if (segments.length > 1) return segments.some((s) => isScriptExecution(s, depth + 1, budget));
+		if (segments.length > 1) {
+			// Pipe-to-interpreter (`cat /tmp/payload.py | python3`, `curl URL | python3 -`, `curl URL | sh`): the downstream interpreter segment carries no positional/code operand of its own -- it executes its stdin -- so per-segment evaluation alone misses it. A downstream segment whose wrapper-stripped command is an interpreter (other than a bare --version/--help probe) is script execution.
+			const pipeParts = substituted.split(/(?<!\|)\|(?!\|)/);
+			if (pipeParts.length > 1) {
+				for (const part of pipeParts.slice(1)) {
+					const ptoks = shellTokens(part);
+					let pidx = 0;
+					while (
+						pidx < ptoks.length &&
+						["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until"].includes(
+							(ptoks[pidx] ?? "").toLowerCase(),
+						)
+					)
+						pidx++;
+					pidx += stripWrappers(ptoks.slice(pidx));
+					const pbase = tokenBase((ptoks[pidx] ?? "").toLowerCase());
+					if (!isInterpreterBase(pbase)) continue;
+					const ptail = ptoks.slice(pidx + 1);
+					if (
+						ptail.length > 0 &&
+						ptail.every((t) => t.length > 1 && t.startsWith("-")) &&
+						ptail.some((t) => {
+							const l = t.toLowerCase();
+							return l === "--version" || l === "-v" || l === "--help" || l === "-h";
+						})
+					)
+						continue;
+					return true;
+				}
+			}
+			return segments.some((s) => isScriptExecution(s, depth + 1, budget));
+		}
 		const toksRaw = shellTokens(substituted);
 		// Leading shell keywords (`do`/`then`/`if`/`while`/`!`/`{`) merely prefix the real command (`do python3 $f` after the `;` split); strip them so the loop body is inspected.
 		const KEYWORDS: ReadonlySet<string> = new Set([
@@ -1255,13 +1286,23 @@ export function targetsPluginSource(
 		if (toks.length === 0) return false;
 		// Loop/conditional body without a `;`/newline separator (`for x in y do python3 setup`, `while x do ...`): the executed command follows a mid-segment `do`/`then`, not only a segment-leading one (F-3).
 		// Only the FIRST do/then suffix is recursed on: that call itself checks its own first do/then suffix and then its own first command, so the chain ORs every suffix in O(n^2) worst case instead of the exponential 2^m branching of recursing on every suffix.
-		if (toksRaw.length <= 512) {
-			for (let k = 0; k < toksRaw.length; k++) {
-				const kw = (toksRaw[k] ?? "").toLowerCase();
-				if ((kw === "do" || kw === "then") && k + 1 < toksRaw.length) {
-					if (isScriptExecution(toksRaw.slice(k + 1).join(" "), depth, budget)) return true;
-					break;
-				}
+		if (toksRaw.length > 512) {
+			// Padded loop list (`for x in <600 words> do python3 setup`): never skip the suffix scan outright -- fail closed when a do/then body still carries an interpreter/dispatcher marker anywhere after it, and otherwise fall through to the bounded scan below (the call/char budget caps the suffix recursion).
+			const doAt = toksRaw.findIndex((t) => {
+				const l = (t ?? "").toLowerCase();
+				return l === "do" || l === "then";
+			});
+			if (
+				doAt >= 0 &&
+				SCRIPT_MARKER.test(toksRaw.slice(doAt + 1).join(" ").toLowerCase())
+			)
+				return true;
+		}
+		for (let k = 0; k < toksRaw.length; k++) {
+			const kw = (toksRaw[k] ?? "").toLowerCase();
+			if ((kw === "do" || kw === "then") && k + 1 < toksRaw.length) {
+				if (isScriptExecution(toksRaw.slice(k + 1).join(" "), depth, budget)) return true;
+				break;
 			}
 		}
 		// `find ... -exec CMD`, `flock ... -c CMD`, and `xargs [flags] CMD` launch CMD without CMD ever being the segment's first token. For xargs, CMD also receives stdin/`-a` file entries as operands, so an interpreter CMD executes even with no script token in this segment (`echo setup | xargs python3`, `xargs -a setup python3`).
@@ -1997,11 +2038,11 @@ export function targetsPluginSource(
 							const s = Buffer.from((m[8] ?? "").replace(/\s/g, ""), "hex").toString("utf8");
 							if (s.length > 0) frags.push({ at, end: at + m[0].length, text: s });
 						} catch { /* not hex */ }
-					} else if (m[10] !== undefined) {
-						const bound = varFragments.get(`${m[10] ?? ""}[${m[11] ?? ""}]`);
+					} else if (m[9] !== undefined) {
+						const bound = varFragments.get(`${m[9] ?? ""}[${m[10] ?? ""}]`);
 						if (bound !== undefined) frags.push({ at, end: at + m[0].length, text: bound });
-					} else if (m[12] !== undefined) {
-						const bound = varFragments.get(m[12] ?? "");
+					} else if (m[11] !== undefined) {
+						const bound = varFragments.get(m[11] ?? "");
 						if (bound !== undefined) frags.push({ at, end: at + m[0].length, text: bound });
 					} else
 						frags.push({
