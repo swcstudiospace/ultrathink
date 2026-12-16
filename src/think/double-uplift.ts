@@ -12,11 +12,19 @@
  * Ordering guarantee (AC-58 / FR-5): this module only exposes the second uplift as a pure
  * completion over an already-tracked XML. The caller (src/claude/hook.ts) invokes
  * `runSecondUplift` strictly after `tracking` refs are recorded, and no specialist/swarm
- * dispatch path is reachable before the final prompt lands — `DispatchGate` is derived from
+ * dispatch path is reachable before the final prompt lands -- `DispatchGate` is derived from
  * `finalPromptLanded` and `specialistsBeforeFinal` is always 0 here (there is no dispatch
  * callsite in this file).
  */
-import { TOT_BRANCHES, type ThoughtGraph } from "./types.ts";
+import { dependencyLevels } from "./graph.ts";
+import { defaultBranchesForKind } from "./shape.ts";
+import {
+	MAX_BRANCHES,
+	MIN_BRANCHES,
+	TOT_BRANCHES,
+	type ThoughtGraph,
+	type ThoughtNode,
+} from "./types.ts";
 import { escapeXmlText, checkUpliftXml } from "../uplift/xml.ts";
 
 /** One gateway-returned tracker reference for a node (ISSUES injection, FR-2/AC-54). */
@@ -56,8 +64,162 @@ export interface DispatchGate {
 	final_prompt_landed: boolean;
 }
 
-/** Prompt accounting (FR-4/AC-56): 1 graph + N node trees (TOT_BRANCHES branches + 1 selection each) + 2 uplifts. */
-export function promptAccounting(nodeCount: number): string {
+/**
+ * Prompt accounting (FR-4/AC-56). One semantics (F-42): either measured totals (counted at
+ * the call sites in pipeline.ts, retries and repair included), or a derivation from the
+ * nodes' own allocatedBranches -- never a silent switch between the shaped count and the
+ * old TOT_BRANCHES-per-node formula. The legacy formula remains only for a bare node
+ * count with no shaped nodes to derive from (pre-shape records).
+ */
+// F-23: every use is a count, so a forged negative/fractional value
+// (branchAttempts=-3, selectionAttempts=1.5) falls back instead of
+// yielding negative/fractional totals.
+const safeNum = (v: unknown): number | undefined =>
+	typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : undefined;
+/** F-26: one normalization everywhere -- an integer allocation is clamped to MIN..MAX (branchCountFor/normalizedAllocatedBranches), never summed raw. */
+const clampedAllocated = (v: unknown): number | undefined => {
+	const n = safeNum(v);
+	return n === undefined ? undefined : Math.min(MAX_BRANCHES, Math.max(MIN_BRANCHES, n));
+};
+/**
+ * F-25/F-29: a degraded stamp alone earns no zero exemption when the node
+ * still carries branch evidence (branches/totEvidence); only a genuinely
+ * empty degraded node (graph-failure skip, degradeNode) counts zero. A
+ * non-empty conclusion ALONE is not branch evidence: a degraded node with
+ * conclusion text but no branches array must not fall through to the
+ * clamped allocation/kind default and resurrect suppressed spend.
+ */
+const hasPresentFill = (n: ThoughtNode): boolean =>
+	(Array.isArray(n.branches) && n.branches.length > 0) ||
+	(typeof n.totEvidence === "object" && n.totEvidence !== null);
+
+export function promptAccounting(
+	nodeCountOrNodes: number | readonly ThoughtNode[],
+	totals?: { branches: number; selections: number },
+): string {
+	const nodeCount: number =
+		typeof nodeCountOrNodes === "number" ? nodeCountOrNodes : nodeCountOrNodes.length;
+	if (totals) {
+		const b = safeNum(totals.branches) ?? 0;
+		const s = safeNum(totals.selections) ?? 0;
+		return `1 graph + ${nodeCount} node trees (${b} branches + ${s} selections) + 2 uplifts = ${b + s + 3}`;
+	}
+	if (Array.isArray(nodeCountOrNodes) && nodeCountOrNodes.length > 0) {
+		// F-30: forged/legacy entries may be non-objects or carry a bogus kind;
+		// skip non-objects and let defaultBranchesForKind floor unknown kinds.
+		const filtered = nodeCountOrNodes.filter(
+			(n): n is ThoughtNode => typeof n === "object" && n !== null && !Array.isArray(n),
+		);
+		// F-32: dedupe by string id (first wins, as dependencyLevels) and use
+		// the safe count as nodeCount, so forged nulls/duplicates cannot
+		// inflate the denominator while sums cover only safe unique nodes.
+		const seenIds = new Set<string>();
+		const safeNodes = filtered.filter((n) => {
+			if (typeof n.id !== "string" || n.id.trim() === "") return false;
+			if (seenIds.has(n.id.trim())) return false;
+			seenIds.add(n.id.trim());
+			return true;
+		});
+		const branches = safeNodes.reduce(
+			(sum, n) =>
+				sum +
+				// F-27: measured attempts (retries/repair included) when recorded,
+				// not the nominal allocation. F-25: non-numeric forged values fall through.
+				// F-26: a degraded node with no measured branchAttempts spent zero
+				// branch calls in this run (graph-failure skip: degraded stamped,
+				// allocatedBranches stamped, fills never ran). Legacy branches /
+				// totEvidence left on such a node by fallback/adjacent state must
+				// not resurrect its allocation; a degraded node that did attempt
+				// branches carries a branchAttempts stamp, which governs above.
+				(safeNum(n.branchAttempts) ??
+					(n.degraded && !hasPresentFill(n) ? 0 : undefined) ??
+					// F-32: a degraded node with a present fill but no measured
+					// branchAttempts attempted only its actual branches, not its
+					// clamped allocation.
+					// F-33: degraded with present fill attempted its allocation (survivor branches.length undercounts failed branches; terminal 0 understates totEvidence-only records).
+					(n.degraded && hasPresentFill(n)
+						? (clampedAllocated(n.allocatedBranches) ??
+							clampedAllocated(n.totEvidence?.allocatedBranches) ??
+							(Array.isArray(n.totEvidence?.branches) && n.totEvidence.branches.length > 0
+								? n.totEvidence.branches.length
+								: undefined) ??
+							(Array.isArray(n.branches) && n.branches.length > 0
+								? n.branches.length
+								: undefined) ??
+							defaultBranchesForKind(n.kind))
+						: undefined) ??
+					clampedAllocated(n.allocatedBranches) ??
+					clampedAllocated(n.totEvidence?.allocatedBranches) ??
+					// F-33: failed branches recorded only in totEvidence count before survivor-only node.branches.
+					(Array.isArray(n.totEvidence?.branches) && n.totEvidence.branches.length > 0
+						? n.totEvidence.branches.length
+						: undefined) ??
+					(Array.isArray(n.branches) && n.branches.length > 0 ? n.branches.length : undefined) ??
+					defaultBranchesForKind(n.kind)),
+			0,
+		);
+		// F-23/F-32: count every node carrying a selector verdict once, wave-bundled
+		// (legacy/forged) included -- production no longer emits wave-bundled, so a
+		// per-level count would under-report a record viewed without measured totals.
+		// F-24: selector-fallback made at least one selection attempt (measured counts every attempt incl. retries, so measured >= derived); single-survivor-skip made none: zero.
+		// A shaped array with no recorded verdicts assumes one selection per
+		// non-degraded node, the pre-fill derivation, instead of the bare-count formula.
+		let selections = 0;
+		// F-27: legacy wave-bundled cost one call per dependency level (as derivedTopLevelCalls), not per node.
+		{
+			// F-26: levels come from dependencyLevels (the acyclic topo result), never
+			// ad-hoc recursion memoising depths computed under a cycle-truncated
+			// seen set -- a revisit returning/caching 0 polluted later lookups.
+			const levelById = new Map<string, number>();
+			dependencyLevels(safeNodes).forEach((group, level) => {
+				for (const n of group) if (!levelById.has(n.id)) levelById.set(n.id, level);
+			});
+			// F-29: measured attempts govern their whole level: a forged/mixed
+			// level carrying both measured stamps and a wave-bundled verdict
+			// counts either the measured sum or one bundled call, never both
+			// (which would double-count), and never neither.
+			// F-30: match derivedTopLevelCalls: a mixed level counts measured attempts AND the one bundled call.
+			// F-29: a level with any measured selectionAttempts counts only the
+			// measured sum (per-node loop below) -- never measured + bundled.
+			const levelsWithBundled = new Set<number>();
+			for (const n of safeNodes) {
+				if (safeNum(n.selectionAttempts) !== undefined || (n.degraded && !hasPresentFill(n)))
+					continue;
+				if (n.totEvidence?.selectedBranch?.selectorMode === "wave-bundled") {
+					const level = levelById.get(n.id);
+					if (level !== undefined) levelsWithBundled.add(level);
+				}
+			}
+			selections += levelsWithBundled.size;
+		}
+		for (const n of safeNodes) {
+			// F-27: measured selection attempts (incl. degraded/selector-fallback
+			// retries) govern when recorded; never re-derive zero/one from the
+			// verdict mode, and never drop a degraded node's measured spend.
+			const measuredSel = safeNum(n.selectionAttempts);
+			if (measuredSel !== undefined) {
+				selections += measuredSel;
+				continue;
+			}
+			if (n.degraded && !hasPresentFill(n)) continue;
+			const mode = n.totEvidence?.selectedBranch?.selectorMode;
+			if (mode === "per-node" || mode === "selector-fallback") selections++;
+			else if (mode === undefined) {
+				// F-25: per-node pre-fill/mixed derivation, not a global hasVerdict
+				// switch: a non-degraded multi-branch node with no recorded verdict
+				// (mixed legacy/repair-filled records) still needed one selection.
+				const count =
+					(Array.isArray(n.totEvidence?.branches) && n.totEvidence.branches.length > 0
+						? n.totEvidence.branches.filter((b) => b?.survived !== false).length
+						: undefined) ??
+					(Array.isArray(n.branches) && n.branches.length > 0 ? n.branches.length : undefined) ??
+					clampedAllocated(n.allocatedBranches) ??
+					defaultBranchesForKind(n.kind);
+				if (count >= 2) selections++;
+			}
+		}
+		return `1 graph + ${safeNodes.length} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
+	}
 	return `1 graph + ${nodeCount} node trees (${TOT_BRANCHES} branches + 1 selection each) + 2 uplifts = ${nodeCount * (TOT_BRANCHES + 1) + 3}`;
 }
 
@@ -136,7 +298,7 @@ export function buildIssuesXml(refs: IssueRef[]): string {
 /**
  * Inject ISSUES refs into the uplift XML before the closing root tag. Idempotent: a
  * pre-existing `<ISSUES>` block is replaced, never duplicated. Only gateway-returned refs
- * are accepted — the caller must not pass model-invented rows (blueprint §7 spoofing row).
+ * are accepted -- the caller must not pass model-invented rows (blueprint §7 spoofing row).
  */
 export function injectIssuesXml(xml: string, refs: IssueRef[]): string {
 	if (refs.length === 0) return xml;
@@ -210,7 +372,7 @@ export interface SecondUpliftResult {
 /**
  * Run the second full uplift over the enriched XML (step 6, blueprint §4).
  * Fail-open: a provider failure, abort or unparseable reply returns the first XML enriched
- * with ISSUES injection, never a throw — the final prompt is still renderable.
+ * with ISSUES injection, never a throw -- the final prompt is still renderable.
  */
 export async function runSecondUplift(input: {
 	firstXml: string;
