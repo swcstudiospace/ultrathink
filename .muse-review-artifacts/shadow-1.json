@@ -1,22 +1,20 @@
 {
-  "briefHash": "bb5c9e369aeb39bdcc226e36fbf9f2376b1bf04ca7ae4c10d4296cfa4d07720c",
+  "briefHash": "0bfb26a3811da6c1d0747fb83674391bf6af1b26e8f61a8fb5e9a133d8748c96",
   "verdict": {
-    "briefHash": "bb5c9e369aeb39bdcc226e36fbf9f2376b1bf04ca7ae4c10d4296cfa4d07720c",
+    "briefHash": "0bfb26a3811da6c1d0747fb83674391bf6af1b26e8f61a8fb5e9a133d8748c96",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "08da4fa6174255be54cecc2b88fd0a51c43e9191",
+    "headSha": "2a03a0047f74e28a78ed37fd46dea99dc8d16374",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 2.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 2,
       "openMinors": 1,
       "openNits": 0,
       "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,7 +25,41 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "08da4fa6174255be54cecc2b88fd0a51c43e9191",
+        "headSha": "2a03a0047f74e28a78ed37fd46dea99dc8d16374",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/normalize.ts: a lone ESC is only stripped at EOF (\\x1b(?=$)); a mid-string lone ESC survives and can recombine with text following a stripped sequence into a live escape, e.g",
+        "body": "plugins/omp-token-opt/src/normalize.ts: a lone ESC is only stripped at EOF (\\x1b(?=$)); a mid-string lone ESC survives and can recombine with text following a stripped sequence into a live escape, e.g. \"\\x1b\\x1b[0m[31m\" -> \"\\x1b[31m\" and \"\\x1b\\x1b[0m]52;c;...\\x07\" -> a live OSC sequence, defeating the stripping for attacker-controlled bash output when the flag is on.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "2a03a0047f74e28a78ed37fd46dea99dc8d16374",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/normalize.ts: unterminated CSI/OSC/DCS/APC sequences not at EOF are only partially stripped and leak their parameters/payload as plain text, e.g. \"\\x1b[31\\nred\" -> \"31\\nred\" ",
+        "body": "plugins/omp-token-opt/src/normalize.ts: unterminated CSI/OSC/DCS/APC sequences not at EOF are only partially stripped and leak their parameters/payload as plain text, e.g. \"\\x1b[31\\nred\" -> \"31\\nred\" and \"\\x1b]8;;https://e.test\\x1b[31mred\" -> \"8;;https://e.testred\"; the tests cover only truncation at EOF.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "2a03a0047f74e28a78ed37fd46dea99dc8d16374",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
@@ -36,9 +68,9 @@
           "lineStart": 11,
           "side": "RIGHT"
         },
-        "title": "Normalization can hide the only copy of attacker-controlled warning text from both the model and terminal logs, while the budget/savings accounting treats the stripped result as a genuine token saving",
-        "body": "Normalization can hide the only copy of attacker-controlled warning text from both the model and terminal logs, while the budget/savings accounting treats the stripped result as a genuine token saving.\n\nChain: 1. Attacker-controlled tool output (e.g. from a malicious repo's tests or build script run via bash) contains an OSC/DCS/APC hyperlink/string sequence, a CSI colour/cursor sequence, or a CR-overwritten frame embedding instruction-like or warning text (the test fixture itself shows a hyperlink URL and a hidden FAIL frame being reduced/reshaped). 2. With TOKEN_OPT_FF_NORMALIZE_OUTPUT on, normalizeOutput strips every ESC sequence and rewrites CR to LF in core.ts before shrinkToolText, so the rewritten tool result returned to the model/host UI contains neither the hyperlink target/escape payload nor CR-overwrite semantics. 3. core.ts computes baseline from the pre-normalization joined text but current from the normalized/capped output, so the stripping alone makes current<baseline: compressRecord publishes a saving and rewrite(out) is returned without the spendBudget(joined) call taken on the no-saving path. 4. A downstream consumer that trusts/display-logs the rewritten result therefore never sees the stripped string payloads (URLs, titles, device-control strings) or the original overwrite framing, while budget/tier accounting is bypassed for that spend.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: normalize.test.ts expects the OSC hyperlink https://e.test to be removed entirely and a CR-hidden FAIL frame to be kept, while core.ts prices savings against the pre-normalization baseline and skips spendBudget whenever normalization alone yields a saving.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "normalizeOutput's single-pass ANSI regex can recombine attacker-controlled bytes into a live escape sequence in the rewritten bash tool result: a lone ESC that does not match at its position is left i",
+        "body": "normalizeOutput's single-pass ANSI regex can recombine attacker-controlled bytes into a live escape sequence in the rewritten bash tool result: a lone ESC that does not match at its position is left in place while a following well-formed sequence is deleted, concatenating the ESC with the text after the deleted sequence. The result is returned by core.ts as the sanitized tool output with no re-scan, so a terminal displaying/logging it can execute the newly formed sequence even though the feature is meant to strip escapes when TOKEN_OPT_FF_NORMALIZE_OUTPUT is on.\n\nChain: 1. Victim agent runs attacker-controlled code from a malicious repo (e.g. tests/build via bash) with normalizeOutput enabled; its output contains ESC ESC[0m ]52;c;<base64> BEL (or ESC ESC[0m [31m... for CSI). 2. The regex does not match the first ESC (next byte is ESC, not a valid final/intermediate byte), global matching then deletes the well-formed ESC[0m at the second ESC, leaving the first ESC concatenated with the following ']52;...' or '[31m...', i.e. a newly formed live OSC 52 or CSI sequence in the output string. 3. core.ts passes that output through shrinkToolText and returns rewrite(out) as the bash tool result, booking the byte reduction as a normalize saving, with no second pass or assertion that out is ESC-free. 4. The host terminal/UI that displays or logs the rewritten result executes the recombined sequence: OSC 52 writes attacker-chosen clipboard content, OSC 8 creates a spoofed hyperlink, and CSI can clear/overwrite screen content to fake PASS/security-check output presented to the user.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: core.ts rewrite(out) path for bash applies normalizeOutput with no post-strip re-scan or ESC-free assertion, and normalize.test.ts asserts ESC-removal only for ordinary pre-formed sequences with no recombination case (lone ESC before a stripped sequence).\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -51,12 +83,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "1 parts across 8 files"
+        "detail": "2 parts across 10 files"
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 3 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -76,7 +108,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -185,33 +217,31 @@
         }
       ]
     },
-    "synthesisAt": 1797424850735,
-    "signature": "e860ea2d0a6757d1662a8cf6ed647719912ee4a04e4a7facfbc12e5fb138c977"
+    "synthesisAt": 1797425192403,
+    "signature": "3f6cd0533e8f9f88f2263c880a5b8e31be99722c8319c07b5bb97bb13fbec0fa"
   },
   "panelScore": {
-    "score": 4,
+    "score": 2.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 2,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 2.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 4,
+    "openMajors": 1,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -229,26 +259,26 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/normalize.ts|security|Normalization can hide the only copy of attacker-controlled warning text from both the model and terminal logs, while th"
+      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput's single-pass ANSI regex can recombine attacker-controlled bytes into a live escape sequence in the rewr",
+      "|correctness|plugins/omp-token-opt/src/normalize.ts: a lone ESC is only stripped at EOF (\\x1b(?=$)); a mid-string lone ESC survives a",
+      "|correctness|plugins/omp-token-opt/src/normalize.ts: unterminated CSI/OSC/DCS/APC sequences not at EOF are only partially stripped an"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab.ts|test-quality|Bench gate in normalize-ab.ts skips fixtures where on===off (continue) and only reports rows with a token change, so a f",
-      "plugins/omp-token-opt/src/core.ts|correctness|Core change applies normalizeOutput to the joined tool result for all tools (bash, read, grep, etc.) whenever the flag i",
-      "plugins/omp-token-opt/src/core.ts|correctness|When the flag is on but normalizeOutput is a no-op and shrinkToolText makes no saving, the new code still computes basel",
-      "plugins/omp-token-opt/src/normalize.ts|correctness|ANSI regex: the OSC/DCS alternative `[^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)` requires a terminating BEL or ST; an unterminated OSC ",
-      "plugins/omp-token-opt/src/normalize.ts|correctness|normalizeOutput converts every CR to LF, which destroys carriage-return overwriting semantics for legitimate non-progres",
-      "plugins/omp-token-opt/src/normalize.ts|security|Sanitizer recombination: normalizeOutput can create a live terminal escape it was meant to strip. A lone ESC followed by"
+      "plugins/omp-token-opt/src/normalize.ts|correctness|String sequences are fully consumed only if terminated by BEL/ST or reaching EOF. When an OSC/DCS/APC is aborted by a fo",
+      "plugins/omp-token-opt/src/normalize.ts|security|Normalization-as-sanitization/bookkeeping chain: attacker tool output can place substantive text inside CSI/OSC/DCS/APC ",
+      "plugins/omp-token-opt/src/normalize.ts|security|Single-pass stripping leaves any lone ESC that is not at EOF in the output, so deleting an intervening sequence can reco",
+      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput's single-pass regex can recombine a lone ESC with following text by deleting an intervening escape, crea"
     ]
   },
   "perLens": [
@@ -261,9 +291,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -289,7 +319,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-08da4fa61742",
+    "runId": "ci-swcstudiospace/ultrathink-530-2a03a0047f74",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

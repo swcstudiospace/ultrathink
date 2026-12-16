@@ -21,6 +21,15 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("a\rb,c\rd")).toBe("a\rb,c\rd");
 		expect(normalizeOutput("a\r\nb")).toBe("a\nb");
 	});
+	test("a lone ESC cannot recombine with following text into a live escape", () => {
+		expect(normalizeOutput("\x1b\x1b[0m[31mRED")).toBe("[31mRED");
+		expect(normalizeOutput("\x1b\x1b]8;;https://e.test\x07link")).toBe("link");
+	});
+	test("drops string and CSI payloads aborted by a following escape", () => {
+		expect(normalizeOutput("\x1b]8;;https://e.test\x1b[0mlink")).toBe("link");
+		expect(normalizeOutput("\x1bPpayload\x1b[0mok")).toBe("ok");
+		expect(normalizeOutput("\x1b[31\x1b[0mRED")).toBe("RED");
+	});
 	test("strips an unterminated OSC and a lone ESC at EOF", () => {
 		expect(normalizeOutput("ok \x1b]8;;https://e.test")).toBe("ok ");
 		expect(normalizeOutput("ok \x1b")).toBe("ok ");
