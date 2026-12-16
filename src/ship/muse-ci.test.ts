@@ -603,6 +603,18 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 			if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/files")) {
 				return { exitCode: 0, stdout: files.join("\n"), stderr: "" };
 			}
+			// Post-arm verification (F-11): the arm request proves the head.
+			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") {
+				return {
+					exitCode: 0,
+					stdout: JSON.stringify({
+						state: "OPEN",
+						autoMergeRequest: { commitOid: SHA_A },
+						headRefOid: SHA_A,
+					}),
+					stderr: "",
+				};
+			}
 			if (argv[0] === "git" && argv[1] === "status") {
 				return { exitCode: 0, stdout: "", stderr: "" };
 			}
@@ -1918,6 +1930,19 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 			if (argv[0] === "muse") {
 				return { exitCode: 0, stdout: museJsonl('{"score": 5, "comments": []}'), stderr: "" };
 			}
+			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
+				return {
+					exitCode: 0,
+					// Serves both the base-branch read and the post-arm
+					// verification (F-11): arm request proves the head.
+					stdout: JSON.stringify({
+						baseRefName: "master",
+						state: "OPEN",
+						autoMergeRequest: { commitOid: SHA_A },
+						headRefOid: SHA_A,
+					}),
+					stderr: "",
+				};
 			if (argv[0] === "gh") return { exitCode: 0, stdout: '{"baseRefName":"master"}', stderr: "" };
 			if (argv[0] === "git" && argv[1] === "diff")
 				return { exitCode: 0, stdout: "diff --git a/f.ts b/f.ts\n+x\n", stderr: "" };

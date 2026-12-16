@@ -318,7 +318,8 @@ export function touchedRangesFromPatch(patch: string): {
 	side: "LEFT" | "RIGHT";
 	anchor?: boolean;
 }[] {
-	const out: { lineStart: number; lineEnd: number; side: "LEFT" | "RIGHT"; anchor?: boolean }[] = [];
+	const out: { lineStart: number; lineEnd: number; side: "LEFT" | "RIGHT"; anchor?: boolean }[] =
+		[];
 	let oldLine = 0;
 	let newLine = 0;
 	let inHunk = false;
@@ -877,6 +878,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		| undefined;
 	// Findings the verification fold addressed; rendered as a verdict line.
 	let verificationAddressed = 0;
+	// The round number the verification fold used, for the verdict line.
+	let verificationRound = 0;
 	// Folds one completed round into the ledger: assigns finding ids, stamps
 	// them back onto the round's comments (the fix loop binds to the ids),
 	// and computes the round's driver score from the ledger's open findings.
@@ -1296,6 +1299,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			},
 		);
 		verificationAddressed = addressed.length;
+		verificationRound = refoldRound;
 		initial.driverScore = computeDriverScore(ledger.findings, [
 			{ stage: "incumbent", status: "ran" },
 			...lastStageRuns,
@@ -1741,7 +1745,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			const driverScore = [...rounds].reverse().find((round) => round.driverScore)?.driverScore;
 			const verificationNote =
 				verificationAddressed > 0
-					? `**Verification fold:** ${verificationAddressed} seeded stale finding(s) addressed at round 2 on moved-head touched-file evidence. No new review ran; the fold reused round 1's inputs.`
+					? `**Verification fold:** ${verificationAddressed} seeded stale finding(s) addressed at round ${verificationRound} on moved-head touched evidence. No new review ran; the fold reused round 1's inputs.`
 					: undefined;
 			if (!(await ensureFreshBotToken())) {
 				console.error(
