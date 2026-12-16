@@ -174,7 +174,10 @@ export function validateArtifacts(
 			// nested under it); a spawn is root_spawn only when every
 			// preceding tail element was an allowed staged sibling.
 			let tailCode: "root_spawn" | "second_root" | null = null;
-			if (!tailTags || tailTags.length === 0) tailCode = "second_root";
+			// No recorded tail element is droppable prose: a markdown-rendered
+			// staged tail (headings and prose after the root) carries no XML
+			// siblings, and only balanced/reserved tail elements record.
+			if (!tailTags) tailCode = "second_root";
 			else {
 				// F-5: a "" entry is a malformed-tag sentinel, not an element:
 				// defer it so a spawn smuggled behind it still classifies as

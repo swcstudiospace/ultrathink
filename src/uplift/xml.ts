@@ -231,10 +231,14 @@ function hasElementAfterClose(tail: string): boolean {
  * whole and quoted attribute values never tokenise, a stray close at tail
  * depth counts as an element, and an unterminated inert region ends the
  * scan: at tail top level the tags collected so far stand (droppable
- * trailing prose, parity with hasElementAfterClose), while inside an open
- * sibling the unclosed-stack check below still yields a "" sentinel (fail
- * closed: never an allowed sibling). Null when no closed uplift root
- * precedes the tail.
+ * trailing prose, parity with hasElementAfterClose). A well-formed tag
+ * records only when its element closes (a self-closing tag records at
+ * once), so prose placeholders such as `<stage>` in a markdown-rendered
+ * staged tail never count as elements; an element still open at the end
+ * of the scan yields a "" sentinel only when its name is reserved staged
+ * vocabulary (an allowed sibling or a spawn tag) or its opener was
+ * malformed, so reserved names fail closed while generic unclosed prose
+ * opens stay droppable. Null when no closed uplift root precedes the tail.
  */
 export function trailingStagedSiblingTags(raw: string): string[] | null {
 	const stripped = stripFences(stripInvalid(raw));
@@ -248,8 +252,12 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 	if (close === -1) return null;
 	const tail = stripped.slice(stripped.indexOf(">", close) + 1);
 	const tags: string[] = [];
-	const stack: string[] = [];
+	const stack: Array<{ name: string; malformed: boolean; recordOnClose: boolean }> = [];
 	const TAIL_SPAWN = new Set(["MERGE_GATE", "SECRETS", "SECURITY_REVIEW"]);
+	const isAllowedSibling = (qname: string): boolean =>
+		["GRAPH_OF_THOUGHT", "ISSUES"].includes(qname.split(":").pop() ?? "");
+	const isReservedTailName = (qname: string): boolean =>
+		isAllowedSibling(qname) || qname.split(":").some((part) => TAIL_SPAWN.has(part));
 	for (let i = 0; i < tail.length; ) {
 		if (tail[i] !== "<") {
 			const nextLt = tail.indexOf("<", i);
@@ -308,7 +316,7 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 			// rescanned at depth 0 and misclassified root_spawn.
 			if (!isClose && stack.length === 0 && qname) {
 				tags.push(qname);
-				stack.push(qname);
+				stack.push({ name: qname, malformed: true, recordOnClose: false });
 				i++;
 				continue;
 			}
@@ -316,12 +324,7 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 			// F-5: a malformed nested spawn counts only at tail top level or
 			// inside an allowed sibling, never under a disallowed element
 			// (that element itself is the second_root verdict).
-			if (
-				isSpawn &&
-				qname &&
-				(stack.length === 0 ||
-					["GRAPH_OF_THOUGHT", "ISSUES"].includes(stack[0]!.split(":").pop() ?? ""))
-			)
+			if (isSpawn && qname && (stack.length === 0 || isAllowedSibling(stack[0]!.name)))
 				tags.push(qname);
 			i++;
 			continue;
@@ -337,8 +340,10 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 				const top = stack.length - 1;
 				let wellFormed = false;
 				for (let s = stack.length - 1; s >= 0; s--) {
-					if (stack.pop() === qname) {
+					const entry = stack.pop()!;
+					if (entry.name === qname) {
 						wellFormed = s === top;
+						if (wellFormed && entry.recordOnClose) tags.push(entry.name);
 						break;
 					}
 				}
@@ -347,21 +352,23 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 		} else {
 			// F-5/F-7: spawn tags nested inside an allowed sibling still
 			// classify; nested under any other trailing element they do not
-			// (that element is itself the second_root verdict).
-			if (
-				isSpawn &&
-				qname &&
-				stack.length > 0 &&
-				["GRAPH_OF_THOUGHT", "ISSUES"].includes(stack[0]!.split(":").pop() ?? "")
-			)
+			// (that element is itself the second_root verdict). Recording
+			// waits for the matching close so an unclosed prose opener
+			// never counts as an element; a self-closing tag is balanced
+			// at once and records immediately.
+			const recordOnClose =
+				stack.length === 0 || (isSpawn && qname !== "" && isAllowedSibling(stack[0]!.name));
+			if (selfClosingSlashAt(tail, i, e) === -1) {
+				stack.push({ name: qname, malformed: false, recordOnClose });
+			} else if (recordOnClose && qname) {
 				tags.push(qname);
-			if (stack.length === 0 && qname) tags.push(qname);
-			if (selfClosingSlashAt(tail, i, e) === -1) stack.push(qname);
+			}
 		}
 		i = e + 1;
 	}
-	// F-7: an unclosed allowed sibling is malformed, never allowed.
-	if (stack.length > 0) tags.push("");
+	// F-7: an unclosed allowed sibling is malformed, never allowed. Generic
+	// unclosed prose opens (and their nested content) stay droppable.
+	if (stack.some((entry) => entry.malformed || isReservedTailName(entry.name))) tags.push("");
 	return tags;
 }
 
@@ -631,7 +638,12 @@ function hasRootSpawnChild(inner: string): boolean {
 					if (!/[A-Za-z_]/.test(inner[at + 1] ?? "")) continue;
 					let ne = at + 1;
 					while (ne < inner.length && QNAME_CHAR_RE.test(inner[ne]!)) ne++;
-					if (inner.slice(at + 1, ne).split(":").some((p) => ROOT_SPAWN_TAGS.has(p.toUpperCase())))
+					if (
+						inner
+							.slice(at + 1, ne)
+							.split(":")
+							.some((p) => ROOT_SPAWN_TAGS.has(p.toUpperCase()))
+					)
 						return true;
 				}
 				return seenSpawn;
@@ -1318,7 +1330,9 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 		const synthetic = `<${rTag}${rInner}`;
 		const innerSlashAt = selfClosingSlashAt(synthetic, 0, synthetic.length) - (1 + rTag.length);
 		const rAttrs =
-			rSlash && innerSlashAt !== -1 ? rInner.slice(0, innerSlashAt) + rInner.slice(innerSlashAt + 1) : rInner;
+			rSlash && innerSlashAt !== -1
+				? rInner.slice(0, innerSlashAt) + rInner.slice(innerSlashAt + 1)
+				: rInner;
 		return `${trimmed.slice(0, rootAt.index)}<${rTag}${rAttrs}${mintCorr()}${rSlash ? "/" : ""}>${trimmed.slice(rEnd + 1)}`;
 	}
 	let openEnd = tagEndAt(trimmed, 0);

@@ -321,13 +321,23 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 
 	test("F-7/F-8: unterminated inert trailing tail is droppable; malformed top-level tail tag keeps second_root order", () => {
 		const tail = (extra: string) => `${fullSpec()}${extra}`;
-		expect(
-			trailingStagedSiblingTags(
-				tail("<GRAPH_OF_THOUGHT/><GRAPH_OF_THOUGHT/>".slice(0, 0) + "<!--"),
-			),
-		).toEqual([]);
+		expect(trailingStagedSiblingTags(tail("<!--"))).toEqual([]);
 		expect(trailingStagedSiblingTags(tail("<FOO <MERGE_GATE>g</MERGE_GATE>"))?.[0]).toBe("FOO");
 		expect(checkUpliftXml(tail("<!--"), "o").ok).toBe(true);
+	});
+
+	test("F-9: markdown prose placeholder opens in the tail are droppable, reserved unclosed names fail closed", () => {
+		const tail = (extra: string) => `${fullSpec()}${extra}`;
+		// Unclosed generic prose opens never record as tail elements.
+		expect(
+			trailingStagedSiblingTags(
+				tail("\n\n## Graph\n\n(<stage> units → per stage) `Refs <identifier>`"),
+			),
+		).toEqual([]);
+		// A balanced disallowed element still records at its close.
+		expect(trailingStagedSiblingTags(tail("<FOO>x</FOO>"))).toEqual(["FOO"]);
+		// An unclosed reserved staged name still fails closed with a sentinel.
+		expect(trailingStagedSiblingTags(tail("<GRAPH_OF_THOUGHT>"))).toEqual([""]);
 	});
 
 	test("F-4: additive grammar sections neither trip nor bypass the legacy five-child gate", () => {

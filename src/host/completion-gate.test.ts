@@ -215,6 +215,17 @@ describe("validateArtifacts", () => {
 		expect(verdict.observed).toMatchObject({ nodes: 2, issues: 2, subIssues: 4, pendingRows: 0 });
 	});
 
+	test("a markdown-rendered staged tail with prose placeholders stays ready", () => {
+		// The omp staged artifact is markdown after the root close: headings,
+		// orchestration prose and placeholder tokens such as `<stage>` and
+		// `<identifier>`, never raw GRAPH/ISSUES siblings. Those unclosed
+		// prose opens are not tail elements and must not fail the gate.
+		const text = `${plan()}\n\n## Graph of Thought (Ultrathink orchestration)\n\n6. Pstack subagent fleet: each wave unit runs as a subagent whose first step is reading that skill's SKILL.md (<stage> units → named skill per stage).\n\n- Reference identifiers in commit messages (\`Refs <identifier>\`, for example \`Refs ENG-12\`).`;
+		const verdict = validateArtifacts({ text, expected: FULL });
+		expect(verdict.state).toBe("ready");
+		expect(verdict.problems).toEqual([]);
+	});
+
 	test("an empty plan fails", () => {
 		expect(validateArtifacts({ text: "  \n" }).state).toBe("failed_or_cancelled");
 	});
