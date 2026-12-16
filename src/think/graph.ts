@@ -772,7 +772,7 @@ export function sanitizeInstalledText(text: string): string {
 				// F-27 (round 6): unlisted verb + aside ("That sets the migration aside.") is an omission cue whatever verb carries it.
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\baside\b/.test(normalised) ||
 				// F-31: demonstrative-joined with ANY verb + definite step-shaped object ("That shelves the migration step."): unlisted omission verbs must not survive merely because no list names them.
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\s+[a-z]+\s+the\b[^.;:]*$/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\s+(?:[a-z]+\s+){1,3}[a-z]+$/.test(
 					normalised,
 				)
 			)
@@ -1169,7 +1169,7 @@ export function sanitizeInstalledText(text: string): string {
 const PAIR_IMP_ING =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/;
 const PAIR_OMIT =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains|postpone|postpones|defer|defers|delay|delays)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|drops|omits|skips|excludes|removes|discards|postpones|defers|delays|shelves)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:that|this|it)\s+(?:shelves|shelve|shelving|shelved)\b|\b(?:that|this|it)\s+[a-z]+\s+(?:the|a|an)\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains|postpone|postpones|defer|defers|delay|delays)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|drops|omits|skips|excludes|removes|discards|postpones|defers|delays|shelves)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:that|this|it)\s+(?:shelves|shelve|shelving|shelved)\b|\b(?:that|this|it)\s+(?:[a-z]+\s+){1,3}[a-z]+\b/;
 const PAIR_CONFUSABLES: Record<string, string> = {
 	"\u0430": "a",
 	"\u0435": "e",
@@ -1309,6 +1309,13 @@ export function sanitizeInstalledGraph<
 	return copies;
 }
 /** F-27: joint split-pair check over arbitrary texts (goal/xml/clarifications): true when one text carries an imp-ing half and another (or the same joint text) an omission half. */
+/** F-29: true when any segment of any text matches either pair half alone (a lone complete steering sentence need not carry both halves in one text set). */
+export function hasPairHalfTexts(texts: readonly string[]): boolean {
+	const ss = texts.filter((t): t is string => typeof t === "string");
+	return ss.some((t) =>
+		pairSegments(t).some((s) => PAIR_IMP_ING.test(pairNorm(s)) || PAIR_OMIT.test(pairNorm(s))),
+	);
+}
 export function hasSplitPairTexts(texts: readonly string[]): boolean {
 	// F-29: non-string entries (forged persisted fields passed as `n.title ?? ""`) fail closed to no pair instead of throwing.
 	const ss = texts.filter((t): t is string => typeof t === "string");

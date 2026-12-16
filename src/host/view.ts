@@ -15,6 +15,7 @@ import {
 } from "../claude/output.ts";
 import {
 	dependencyLevels,
+	hasPairHalfTexts,
 	hasSplitPairTexts,
 	sanitizeInstalledGraph,
 	sanitizeInstalledText,
@@ -431,7 +432,7 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 	let branches = 0;
 	let selections = 0;
 	let stamped = false;
-	let complete = true;
+	const seenStampIds = new Set<string>();
 	for (const raw of rawNodes) {
 		if (!isRecord(raw)) return undefined;
 		if (typeof raw.kind !== "string" || !VALID_KINDS.includes(raw.kind)) return undefined;
@@ -441,11 +442,12 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 		if (raw.selectionAttempts !== undefined && !isNonNegativeInt(raw.selectionAttempts))
 			return undefined;
 		if (raw.branchAttempts !== undefined || raw.selectionAttempts !== undefined) stamped = true;
-		if (raw.branchAttempts === undefined || raw.selectionAttempts === undefined) complete = false;
+		if (typeof raw.id !== "string" || raw.id === "" || seenStampIds.has(raw.id)) return undefined;
+		seenStampIds.add(raw.id);
 		branches += Number(raw.branchAttempts ?? 0);
 		selections += Number(raw.selectionAttempts ?? 0);
 	}
-	if (!stamped || !complete) return undefined;
+	if (!stamped) return undefined;
 	if (branches > 48) return undefined;
 	// F-28: stamp sums below the trim-aware derived floor are laundered low spend.
 	const floorM = ACCOUNTING_RE.exec(derivedPromptAccounting(record));
@@ -475,8 +477,15 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	const { graph, plan, tracking } = record;
 	// F-27: a forged persisted record may carry null/non-object node entries;
 	// fail closed by dropping them instead of crashing on node.id below.
+	const seenNodeIds = new Set<string>();
 	const graphNodes = (Array.isArray(graph?.nodes) ? graph.nodes : []).filter(
-		(n): n is ThoughtNode => typeof n === "object" && n !== null && !Array.isArray(n),
+		(n): n is ThoughtNode => {
+			if (typeof n !== "object" || n === null || Array.isArray(n)) return false;
+			const id = (n as ThoughtNode).id;
+			if (typeof id !== "string" || id === "" || seenNodeIds.has(id)) return false;
+			seenNodeIds.add(id);
+			return true;
+		},
 	);
 	const levels = graph ? dependencyLevels(graphNodes) : [];
 	const waveOf = new Map<string, number>();
@@ -665,6 +674,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		!branchExceeded &&
 		!accountingLaundered &&
 		!jointSplitPair &&
+		!hasPairHalfTexts([record.result.xml.replace(/<[^>]*>/g, " ")]) &&
 		!hasSplitPairTexts([
 			record.result.xml.replace(/<[^>]*>/g, " "),
 			...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),

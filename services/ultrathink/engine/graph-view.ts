@@ -240,7 +240,26 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 
 	const sourceById = new Map<string, ThoughtNode>();
 	// F-26: cross-node split halves are dropped graph-wide before per-node rendering, so they cannot rejoin in steps/conclusions.
-	const cleanRead = sanitizeInstalledGraph(read, [flat(graph.goal), ...read.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""])]);
+	const jointTexts: string[] = [
+		flat(graph.goal),
+		...read.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
+		...(Array.isArray(record.clarifications)
+			? record.clarifications
+					.filter((c) => typeof c === "object" && c !== null && !Array.isArray(c))
+					.flatMap((c) => [
+						typeof c.question === "string" ? c.question : "",
+						typeof c.answer === "string" ? c.answer : "",
+						typeof c.default === "string" ? c.default : "",
+					])
+			: []),
+		...(Array.isArray(record.plan?.subIssues)
+			? record.plan.subIssues.flatMap((row) =>
+					typeof row?.item === "string" ? [row.item.replace(/^\[[^\]]*\]\s*/, "")] : [],
+				)
+			: []),
+		typeof record.result?.xml === "string" ? record.result.xml.replace(/<[^>]*>/g, " ") : "",
+	];
+	const cleanRead = sanitizeInstalledGraph(read, jointTexts);
 	for (const [i, item] of cleanRead.entries()) sourceById.set(ids[i]!, item);
 	const dependsById = new Map(acyclic.map((node) => [node.id, node.dependsOn] as const));
 	const waveOf = new Map<string, number>();
@@ -250,10 +269,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// used to gate it are not read at all here -- a forged flags value (null
 	// entries, non-iterable) cannot throw and needs no evidence omission.
 
-	const goalJoint = hasSplitPairTexts([
-		flat(graph.goal),
-		...read.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
-	]);
+	const goalJoint = hasSplitPairTexts(jointTexts);
 	const built = new Map<string, GraphViewNode>();
 	for (const id of position.keys()) {
 		const source = sourceById.get(id)!;
@@ -383,8 +399,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				(!Number.isInteger(item.selectionAttempts) || item.selectionAttempts < 0)
 			)
 				return undefined;
-			if (item.branchAttempts === undefined || item.selectionAttempts === undefined)
-				return undefined;
+			if (item.branchAttempts === undefined && item.selectionAttempts === undefined) continue;
 			stampedAny = true;
 			branches += item.branchAttempts ?? 0;
 			selections += item.selectionAttempts ?? 0;

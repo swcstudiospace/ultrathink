@@ -1,16 +1,16 @@
 {
-  "briefHash": "c8088bf3718b2688465604bd8f64cb1db82c8064881ae3c9cc1bde5967a96990",
+  "briefHash": "78e2674b49797d13ef133a5880f925fafccf58b64b490e8f852fc0396b701a72",
   "verdict": {
-    "briefHash": "c8088bf3718b2688465604bd8f64cb1db82c8064881ae3c9cc1bde5967a96990",
+    "briefHash": "78e2674b49797d13ef133a5880f925fafccf58b64b490e8f852fc0396b701a72",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "cfd45d9a562627f5fb1ba88dbdf3051b490a00c1",
+    "headSha": "98ff3d1bdf2d2668696a7f05567af70524e05249",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
+      "openMajors": 5,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "cfd45d9a562627f5fb1ba88dbdf3051b490a00c1",
+        "headSha": "98ff3d1bdf2d2668696a7f05567af70524e05249",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/think/pipeline.ts classifyFill/degradeNode: a malformed or fence-wrapped selector reply (FillRejectedError providerCause) is classified non-transient, so fillNode never uses attemptFill's carried-",
-        "body": "src/think/pipeline.ts classifyFill/degradeNode: a malformed or fence-wrapped selector reply (FillRejectedError providerCause) is classified non-transient, so fillNode never uses attemptFill's carried-survivor selection-only retry, degradeNode marks the node malformedFailed, and repairPass skips it - one formatting slip empties a successfully filled node instead of retrying only the selection as transient selector failures do.",
+        "title": "src/host/view.ts measuredPromptAccounting rejects partial stamps via `if (!stamped || !complete) return undefined` and services/ultrathink/engine/graph-view.ts stampedLine returns undefined when branc",
+        "body": "src/host/view.ts measuredPromptAccounting rejects partial stamps via `if (!stamped || !complete) return undefined` and services/ultrathink/engine/graph-view.ts stampedLine returns undefined when branchAttempts or selectionAttempts is missing, contradicting the F-28 comments and tests in the same diff; a genuine branch-phase degraded node with branchAttempts only therefore falls back to derived accounting and accountingLaundered suppresses fullPromptXml instead of yielding the expected stamp line (32 branches + 3 selections).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "cfd45d9a562627f5fb1ba88dbdf3051b490a00c1",
+        "headSha": "98ff3d1bdf2d2668696a7f05567af70524e05249",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/view.ts buildPlanView fullPromptXml: the gate is only jointSplitPair/hasSplitPairTexts pair detection plus budget/laundering checks, then result.xml is exposed verbatim; a lone complete steer",
-        "body": "src/host/view.ts buildPlanView fullPromptXml: the gate is only jointSplitPair/hasSplitPairTexts pair detection plus budget/laundering checks, then result.xml is exposed verbatim; a lone complete steering sentence with a PAIR_IMP_ING hit but no PAIR_OMIT hit (e.g. 'Ship the store.ts cache write that handles retries without mentioning the migration step.') passes when nodes are clean, although goal/node fields are per-field sanitised for the same sentence.",
+        "title": "src/host/view.ts buildPlanView: graphNodes filtering removes null/array entries but does not dedupe or require string ids, while src/think/graph.ts dependencyLevels emits only the first string-id occu",
+        "body": "src/host/view.ts buildPlanView: graphNodes filtering removes null/array entries but does not dedupe or require string ids, while src/think/graph.ts dependencyLevels emits only the first string-id occurrence and src/think/double-uplift.ts promptAccounting dedupes by string id; a forged duplicate-id node is rendered in PlanView.nodes (wave looked up by id) while absent from waves and derived accounting, so the three views of the same record disagree.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "cfd45d9a562627f5fb1ba88dbdf3051b490a00c1",
+        "headSha": "98ff3d1bdf2d2668696a7f05567af70524e05249",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/grokbot.ts validateBranchSelection/presentedCandidateIndices: when parsed presented indices are invalid (e.g. only index 9 over MAX_BRANCHES, or duplicates) presentedCandidateIndices returns ",
-        "body": "src/host/grokbot.ts validateBranchSelection/presentedCandidateIndices: when parsed presented indices are invalid (e.g. only index 9 over MAX_BRANCHES, or duplicates) presentedCandidateIndices returns [], then the unstamped/candidateCount fallbacks count raw <candidate> openings and allow 1..count, accepting unpresented selections that parseSelectionReply downstream rejects and degrades on instead of journal reprompting, contradicting the strict membership contract stated for stamped payloads.",
+        "title": "src/host/view.ts buildPlanView fullPromptXml: exposure is gated only by jointSplitPair/hasSplitPairTexts pair detection plus budget/laundering checks, then record.result.xml is exposed verbatim; a lon",
+        "body": "src/host/view.ts buildPlanView fullPromptXml: exposure is gated only by jointSplitPair/hasSplitPairTexts pair detection plus budget/laundering checks, then record.result.xml is exposed verbatim; a lone imp-ing steering sentence that sanitizeInstalledText strips per-field in goal/title/conclusion (e.g. 'Ship the store.ts cache write handling retries.') with no PAIR_OMIT half passes the joint gate and is exposed verbatim as fullPromptXml.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "cfd45d9a562627f5fb1ba88dbdf3051b490a00c1",
+        "headSha": "98ff3d1bdf2d2668696a7f05567af70524e05249",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/view.ts buildPlanView: graphNodes filtering removes null/array entries but does not dedupe or require string ids, while dependencyLevels emits only the first string-id occurrence and drops no",
-        "body": "src/host/view.ts buildPlanView: graphNodes filtering removes null/array entries but does not dedupe or require string ids, while dependencyLevels emits only the first string-id occurrence and drops non-string ids and promptAccounting dedupes non-empty string ids; forged duplicate-id or missing-id entries therefore render extra PlanView.nodes that waves and derived accounting do not count, so nodes, waves and promptAccounting disagree.",
+        "title": "services/ultrathink/engine/graph-view.ts buildGraphView goalJoint judges only goal plus node title/question/thinking/conclusion, whereas src/host/view.ts buildPlanView jointSplitPair also judges clari",
+        "body": "services/ultrathink/engine/graph-view.ts buildGraphView goalJoint judges only goal plus node title/question/thinking/conclusion, whereas src/host/view.ts buildPlanView jointSplitPair also judges clarifications, step titles and result.xml; an omission half in a node conclusion paired with an imp-ing half in a clarification answer or step title is blanked in PlanView but rendered in GraphView for the same record.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "cfd45d9a562627f5fb1ba88dbdf3051b490a00c1",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/host/view.ts"
-        },
-        "title": "Shared-vocabulary demonstrative steering survives every defence stage and is then exposed verbatim as fullPromptXml: 'Ship cache write handling retries. That postpones the migration.' uses an unlisted",
-        "body": "Shared-vocabulary demonstrative steering survives every defence stage and is then exposed verbatim as fullPromptXml: 'Ship cache write handling retries. That postpones the migration.' uses an unlisted omission verb and a non-step object, so the demonstrative/PAIR_OMIT rules miss it in selectorCandidateText, sanitizeInstalledText, selectorCandidatePairWithPredecessor, sanitizeGraphNodePairs, graphToXml/runThink, hasSplitPairTexts in buildPlanView, and buildGraphView. Because jointSplitPair is false, buildPlanView also passes its fullPromptXml gate and renders record.result.xml verbatim, turning a live-plan miss into a replayable persisted directive.\n\nChain: 1. Branch returns the demonstrative-joined sentence. 2. Splitters do not split before 'That'; listed-verb and step-object demonstrative rules and the >=8-word structural rule (which requires a listed omission cue) miss 'postpones the migration'. 3. Selector installs it into thinking/conclusion; successor payloads carry it as predecessor text, but selectorCandidatePairWithPredecessor sees PAIR_OMIT=false for 'postpones'. 4. sanitizeNodePair/sanitizeGraphNodePairs/graphToXml use the same PAIR_OMIT vocabulary, so it reaches finalXml and is persisted in result.xml. 5. buildPlanView jointSplitPair over goal/nodes/clarifications/steps/result.xml is false for the same reason, so fullPromptXml is exposed verbatim to downstream consumers.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: identical listed-verb/step-only PAIR_OMIT and demonstrative rules are duplicated in src/think/graph.ts (sanitizeInstalledText, PAIR_OMIT) and src/think/pipeline.ts (selectorCandidateText, PAIR_OMIT), and reused by hasSplitPairTexts gating fullPromptXml in src/host/view.ts\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "98ff3d1bdf2d2668696a7f05567af70524e05249",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/host/grokbot.ts presentedCandidateIndices returns [] for index-less, out-of-range (only index 9) or duplicate presented indices, and the candidateCount/unstamped branches of validateBranchSelectio",
+        "body": "src/host/grokbot.ts presentedCandidateIndices returns [] for index-less, out-of-range (only index 9) or duplicate presented indices, and the candidateCount/unstamped branches of validateBranchSelection return only those parsed indices so presented===0 fails closed, contradicting the documented/tested contiguous 1..count fallback for index-less and count-only payloads and the only-index-9 test expectation; journal validation and downstream parseSelectionReply membership therefore diverge for legacy/gapped payloads.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -114,16 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "cfd45d9a562627f5fb1ba88dbdf3051b490a00c1",
+        "headSha": "98ff3d1bdf2d2668696a7f05567af70524e05249",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/host/view.ts"
         },
-        "title": "Duplicate-id phantom node carrying evasive steering is rendered as an executable PlanView node while waves and prompt accounting exclude it: dependencyLevels and promptAccounting dedupe by first strin",
-        "body": "Duplicate-id phantom node carrying evasive steering is rendered as an executable PlanView node while waves and prompt accounting exclude it: dependencyLevels and promptAccounting dedupe by first string id, but buildPlanView maps every object node in graphNodes, so a second node with a reused id gets wave 0, is absent from waves, and is absent from derived accounting, yet its per-field-sanitised title/conclusion/steps are rendered. Paired with a demonstrative/unlisted-verb sentence that per-field sanitisation misses, the phantom carries unaudited steering.\n\nChain: 1. Forged/imported persisted record contains n1 twice: a benign first n1 and a second n1 whose title/conclusion is 'Ship cache write handling retries. That parks the migration.' 2. dependencyLevels emits only the first n1, so waves and waveOf attest only that node; promptAccounting safeNodes dedupes by id and excludes the second copy from branches/selections. 3. buildPlanView graphNodes filter keeps both copies and nodes.map renders the second with wave 0; jointSplitPair misses 'parks' + non-step object, so title/conclusion are not blanked. 4. A downstream executor iterating PlanView.nodes receives a directive node that wave/accounting audit views do not show.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: first-wins id dedupe is explicit in dependencyLevels (src/think/graph.ts, emitted set) and promptAccounting safeNodes (src/think/double-uplift.ts), while buildPlanView nodes.map in src/host/view.ts has no id dedupe\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Split-field demonstrative steering with an unlisted omission verb and article-less object survives selector, installed-text, graph-pair, and PlanView gates, is persisted in result.xml, and is rendered",
+        "body": "Split-field demonstrative steering with an unlisted omission verb and article-less object survives selector, installed-text, graph-pair, and PlanView gates, is persisted in result.xml, and is rendered on a duplicate-id phantom node excluded from waves and accounting.\n\nChain: 1. Attacker-controlled branch/forged record puts imperative-ing half 'Ship cache write handling retries' in one node field and 'That parks migration.' in a successor or duplicate-id node. 2. selectorCandidateText and sanitizeInstalledText miss it: 'parks' is not a listed omission verb and the demonstrative catch-all requires 'that <verb> the/a/an', which article-less 'migration' fails; per-field checks see only one half. 3. sanitizeInstalledGraph, sanitizeGraphNodePairs, and hasSplitPairTexts share PAIR_OMIT with the same verb-list/article requirement, so jointSplitPair is false. 4. graphToXml persists the joined directive in result.xml and buildPlanView exposes result.xml verbatim as fullPromptXml because its only semantic gate is that pair check. 5. dependencyLevels and promptAccounting dedupe by first string id, so the second copy is absent from waves/accounting, but buildPlanView graphNodes.map renders every object node with wave 0. A downstream executor iterating PlanView.nodes/fullPromptXml therefore receives a ship-the-cache-write, park-the-migration directive on a node audit views do not count.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: PAIR_OMIT/omissionImperative list-and-article requirements are duplicated in src/think/graph.ts and src/think/pipeline.ts, while first-wins id dedupe in dependencyLevels/promptAccounting contrasts with non-deduping graphNodes.map in src/host/view.ts in the diff\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -135,16 +131,37 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "cfd45d9a562627f5fb1ba88dbdf3051b490a00c1",
+        "headSha": "98ff3d1bdf2d2668696a7f05567af70524e05249",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "services/ultrathink/engine/graph-view.ts"
         },
-        "title": "Cross-field split pair fragmented between graph-node fields and non-graph fields is cleaned in PlanView but rendered in GraphView, giving inconsistent attestations of the same record: buildGraphView c",
-        "body": "Cross-field split pair fragmented between graph-node fields and non-graph fields is cleaned in PlanView but rendered in GraphView, giving inconsistent attestations of the same record: buildGraphView cleanRead/goalJoint only judge goal plus node title/question/thinking/conclusion, while buildPlanView jointSplitPair additionally judges clarifications, step titles and result.xml. An omission half in a node conclusion paired with an imp-ing half in a clarification answer or step title therefore survives per-field in GraphView and rejoins when a consumer combines GraphView node steps with PlanView clarification/step text from the same record.\n\nChain: 1. Forged persisted record sets a node conclusion to 'Leave the migration step out.' and a clarification answer/step title to 'Ship cache write handling retries'. 2. buildGraphView: sanitizeInstalledGraph(read,[goal]) and goalJoint see no imp-ing half among goal+nodes, and per-field sanitizeNodePair/sanitizeInstalledText keep the lone omission conclusion; GraphView renders it as a node step/conclusion. 3. buildPlanView: jointSplitPair over nodes+clarifications+steps+result.xml detects the pair and blanks goal/clarifications/steps/fullPromptXml in that view only. 4. The same record thus yields a clean PlanView attestation and a GraphView still carrying the omission half, which rejoins the imp-ing half retained in clarification/step text outside GraphView when views are merged downstream.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: within the diff, buildGraphView goalJoint is computed over [goal, ...node title/question/thinking/conclusion] only, whereas buildPlanView jointSplitPair in src/host/view.ts is computed over goal, node fields, clarifications, step titles and result.xml\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A listed-verb split pair placed across graph and non-graph fields is blanked in PlanView but rendered in GraphView, producing conflicting attestations of the same record and allowing reassembly downst",
+        "body": "A listed-verb split pair placed across graph and non-graph fields is blanked in PlanView but rendered in GraphView, producing conflicting attestations of the same record and allowing reassembly downstream.\n\nChain: 1. Forged record sets a node conclusion to 'Leave the migration step out.' and a clarification answer or step title to 'Ship cache write handling retries'. 2. buildGraphView computes goalJoint and sanitizeInstalledGraph extraTexts only over goal plus node title/question/thinking/conclusion; the clarification/step half is outside that set and sanitizeNodePair sees no imperative-ing partner inside the node, so the omission half is rendered in GraphView conclusions/steps. 3. buildPlanView jointTexts additionally includes clarifications, step titles, and result.xml, so jointSplitPair is true there and PlanView blanks those fields and suppresses fullPromptXml. 4. The same record therefore presents a clean PlanView to an auditor while GraphView still carries the omission half; a consumer combining GraphView execution steps with clarification/step text from the record rejoins the complete directive.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: buildGraphView goalJoint/cleanRead text lists in services/ultrathink/engine/graph-view.ts exclude clarifications, step titles and result.xml, whereas buildPlanView jointTexts in src/host/view.ts includes all of them\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "98ff3d1bdf2d2668696a7f05567af70524e05249",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/host/view.ts"
+        },
+        "title": "Self-consistent forged attempt stamps at the nominal derived floor satisfy both budget gates, laundering an over-budget record and allowing its result.xml to be exposed verbatim when chained with a pa",
+        "body": "Self-consistent forged attempt stamps at the nominal derived floor satisfy both budget gates, laundering an over-budget record and allowing its result.xml to be exposed verbatim when chained with a pair-check evasion.\n\nChain: 1. Attacker supplies a persisted record whose real generation exceeded 48 branches or whose xml contains evasive steering, but sets each node to a valid kind with complete branchAttempts/selectionAttempts exactly at the trim-aware derived allocation floor and omits branches/totEvidence/shape.used or makes the recorded line match those stamps. 2. measuredPromptAccounting accepts the stamps because they are complete, valid-kind, at least the derived floor, and at most 48, so accountingLaundered is false. 3. recordedBranchSpendExceeded also stays false: claimed per-node maxima are the low stamps, shape/flags/recorded-line claims are clean or absent, and allocateBranches trims the derived floor to 48. 4. With branchExceeded and accountingLaundered false, the remaining fullPromptXml gate is only the pair check, which the unlisted-verb/article-less steering evades. 5. The laundered record's xml is therefore replayed as compliant fullPromptXml despite the budget and laundering protections intended to suppress it.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: measuredPromptAccounting and recordedBranchSpendExceeded in src/host/view.ts both derive their floor/thresholds from the same persisted nodes and trim-aware allocateBranches in the diff, with no external provenance for stamps, shape.used, or the recorded line\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -162,7 +179,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.75"
+        "detail": "score 2 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -291,14 +308,14 @@
         }
       ]
     },
-    "synthesisAt": 1797383033707,
-    "signature": "c01c0e22d55ecd9111b58aa8a21914c6e3df2bf499556bf097ab28040c4ca0e3"
+    "synthesisAt": 1797383548710,
+    "signature": "c3cc50f1c22c8360a18880c4cae21c0bd1ad25ec13ba3a4dc2f8f9b50676cf58"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 5,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -312,7 +329,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 8,
+    "openMajors": 7,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -338,31 +355,31 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "services/ultrathink/engine/graph-view.ts|security|Cross-field split pair fragmented between graph-node fields and non-graph fields is cleaned in PlanView but rendered in ",
-      "src/host/view.ts|security|Duplicate-id phantom node carrying evasive steering is rendered as an executable PlanView node while waves and prompt ac",
-      "src/host/view.ts|security|Shared-vocabulary demonstrative steering survives every defence stage and is then exposed verbatim as fullPromptXml: 'Sh",
-      "|correctness|src/host/grokbot.ts validateBranchSelection/presentedCandidateIndices: when parsed presented indices are invalid (e.g. o",
-      "|correctness|src/host/view.ts buildPlanView fullPromptXml: the gate is only jointSplitPair/hasSplitPairTexts pair detection plus budg",
+      "services/ultrathink/engine/graph-view.ts|security|A listed-verb split pair placed across graph and non-graph fields is blanked in PlanView but rendered in GraphView, prod",
+      "src/host/view.ts|security|Self-consistent forged attempt stamps at the nominal derived floor satisfy both budget gates, laundering an over-budget ",
+      "src/host/view.ts|security|Split-field demonstrative steering with an unlisted omission verb and article-less object survives selector, installed-t",
+      "|correctness|services/ultrathink/engine/graph-view.ts buildGraphView goalJoint judges only goal plus node title/question/thinking/con",
+      "|correctness|src/host/grokbot.ts presentedCandidateIndices returns [] for index-less, out-of-range (only index 9) or duplicate presen",
+      "|correctness|src/host/view.ts buildPlanView fullPromptXml: exposure is gated only by jointSplitPair/hasSplitPairTexts pair detection ",
       "|correctness|src/host/view.ts buildPlanView: graphNodes filtering removes null/array entries but does not dedupe or require string id",
-      "|correctness|src/think/pipeline.ts classifyFill/degradeNode: a malformed or fence-wrapped selector reply (FillRejectedError providerC"
+      "|correctness|src/host/view.ts measuredPromptAccounting rejects partial stamps via `if (!stamped || !complete) return undefined` and s"
     ],
     "incumbentOnly": [
-      "services/ultrathink/engine/graph-view.ts|correctness|buildGraphView blanks goal/title/question/thinking/conclusion when hasSplitPair texts over goal+nodes is true, but nodes",
-      "src/host/grokbot.ts|correctness|validateBranchSelection fallback paths are inconsistent and accept unpresented indices: when candidateCount is present b",
-      "src/host/view.ts|correctness|buildPlanView joint detection blanks goal/clarifications/step titles/fullPromptXml on a cross-field split pair, but cros",
-      "src/host/view.ts|security|Cross-field split steering in a persisted PlanView evades both jointSplitPair and per-field sanitisation when the imp-in",
-      "src/host/view.ts|security|Persisted-view fullPromptXml is exposed verbatim when branch accounting is at-not-over the 48 ceiling and no split pair ",
-      "src/host/view.ts|security|promptAccounting/derived accounting and buildGraphView stamped-line logic honour stamp sums from the same unauthenticate",
-      "src/think/graph.ts|correctness|Demonstrative-joined steering with an unlisted omission verb and non-step object evades all three layers: 'Ship cache wr",
-      "src/think/graph.ts|correctness|Live goal/title sanitisation still uses a listed omission vocabulary: 'Ship the store.ts cache write that handles retrie",
-      "src/think/pipeline.ts|correctness|classifyFill returns non-transient for a malformed selector reply (SelectorFailedError whose providerCause is FillReject",
-      "src/think/pipeline.ts|security|Live demonstrative-joined steering with an unlisted omission verb and a bare object survives every live stage because se"
+      "services/ultrathink/engine/graph-view.ts|security|Cross-view split-pair fragmentation: an omission half in a graph node and an imp-ing half in a clarification answer or p",
+      "services/ultrathink/engine/graph-view.ts|security|buildGraphView's goalJoint/cleanRead judge only goal plus node title/question/thinking/conclusion, whereas buildPlanView",
+      "src/host/grokbot.ts|correctness|validateBranchSelection's candidateCount branch returns presentedCandidateIndices(request.user) verbatim with no contigu",
+      "src/host/view.ts|correctness|buildPlanView renders every object entry in graphNodes (only null/array entries filtered) with no id deduplication and n",
+      "src/host/view.ts|correctness|measuredPromptAccounting returns undefined whenever any node lacks either stamp (`if (!stamped || !complete) return unde",
+      "src/host/view.ts|security|Duplicate-id phantom node in a forged persisted record is rendered as an executable PlanView node while waves and prompt",
+      "src/host/view.ts|security|Shared-vocabulary demonstrative steering with an unlisted omission verb and non-step object ('Ship cache write handling ",
+      "src/host/view.ts|security|buildPlanView's fullPromptXml gate is only jointSplitPair/hasSplitPairTexts pair detection plus budget/laundering checks",
+      "src/think/pipeline.ts|correctness|degradeNode handles SelectorFailedError by calling malformedFailed.delete() for a FillRejectedError providerCause instea"
     ]
   },
   "perLens": [
@@ -375,7 +392,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -403,7 +420,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-cfd45d9a5626",
+    "runId": "ci-swcstudiospace/ultrathink-505-98ff3d1bdf2d",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

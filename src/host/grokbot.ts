@@ -517,6 +517,14 @@ export function validateClarify(raw: string, maxQuestions = 4): Validation {
  * index a regex count is attacker-influenceable, so record zero presented
  * candidates and fail closed. Text outside the section never counts.
  */
+/** F-26: the `<candidates>…</candidates>` section (first close after open), or "" when absent. */
+function candidateSection(user: string): string {
+	const open = user.indexOf("<candidates>");
+	const close = user.indexOf("</candidates>", open);
+	if (open === -1 || close === -1 || close < open) return "";
+	return user.slice(open + "<candidates>".length, close);
+}
+
 function presentedCandidateIndices(user: string): number[] {
 	const open = user.indexOf("<candidates>");
 	// F-31: first close after open, never lastIndexOf -- a nested
@@ -566,7 +574,14 @@ export function validateBranchSelection(
 						request.candidateCount >= 0 &&
 						request.candidateCount <= MAX_BRANCHES
 						? // F-26: parsed presented indices govern whenever every candidate opening in the section is indexed (gapped survivors 2,5,7 with a mismatched count stamp: reply 1 was never presented and must reprompt here, not degrade downstream; reply 7 is correct), whatever the stamp count; index-less/injected openings (indexed count != openings) fall back to the stamp's contiguous 1..count.
-							(() => presentedCandidateIndices(request.user ?? ""))()
+							(() => {
+								const parsed = presentedCandidateIndices(request.user ?? "");
+								const section = candidateSection(request.user ?? "");
+								const openings = section ? (section.match(/<candidate(?=[\s>])/g)?.length ?? 0) : 0;
+								const indexed = section ? (section.match(/<candidate index="\d+"/g)?.length ?? 0) : 0;
+								if (parsed.length > 0 && openings > 0 && indexed === openings) return parsed;
+								return Array.from({ length: request.candidateCount }, (_, i) => i + 1);
+							})()
 						: []
 					: (() => {
 							// F-31: legacy unstamped payloads use parsed presented indices
@@ -575,7 +590,11 @@ export function validateBranchSelection(
 							const user = request.user ?? "";
 							// F-30: structured parsed indices govern when present (gapped
 							// survivors); count fallback only for index-less payloads.
-							return presentedCandidateIndices(user);
+							const parsed = presentedCandidateIndices(user);
+							if (parsed.length > 0) return parsed;
+							const section = candidateSection(user);
+							const openings = section ? (section.match(/<candidate(?=[\s>])/g)?.length ?? 0) : 0;
+							return Array.from({ length: Math.min(openings, MAX_BRANCHES) }, (_, i) => i + 1);
 						})();
 	const presented = presentedIndices.length;
 	// F-28: a payload spanning several nodes (wave-style) cannot bound a
