@@ -76,7 +76,8 @@ const FILE_LINE =
 // F-46: *Error class names (TypeError, AssertionError, ...) carry the
 // marker mid-word, so a leading \b alone never matches them; allow the
 // word to END in "error", and assert-prefixed words (AssertionError).
-const ERROR_MARKER = /(?:\b(?:errors?|fail\w*|exception|panic|assert\w*)\b|\w+error\b)/i;
+const ERROR_MARKER =
+	/\b(?:errors?|fails?|failed|failing|failures?|exceptions?|panics?|panicked|panicking)\b|\b[A-Za-z]{2,}error\b/i;
 
 function isZeroCountSummary(line: string): boolean {
 	if (/^not ok\b/i.test(line) || /[✗✕✘✖]/.test(line)) return false;

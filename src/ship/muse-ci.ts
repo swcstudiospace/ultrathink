@@ -18,6 +18,9 @@
  * host, both via `bun src/ship/muse-ci.ts` with REPO / PR_NUMBER / HEAD_REF
  * in the env.
  */
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import { postFindingLineComments } from "./finding-comments.ts";
 import {
@@ -1048,6 +1051,49 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// between ci-suites' late digest check and this collection must differ
 	// from the finish-time baseline and refuse collection, not be committed
 	// as a legitimate change. Unavailable baseline + blocked flag fail closed.
+	// F-57: .git/config + .git/hooks are invisible to porcelain and HEAD, so
+	// a plant during the fix window would be trusted by `git push`. Digest
+	// that surface at the pre-fix check (which verifies the tree against the
+	// TREX finish baseline) and re-verify it post-fix; also pin the first
+	// post-fix tree digest so later post checks must match it exactly.
+	const gitSurfaceDigest = (cwd: string): string | null => {
+		try {
+			let gitDir = join(cwd, ".git");
+			if (!statSync(gitDir).isDirectory()) {
+				const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitDir, "utf8"));
+				if (!m) return null;
+				gitDir = isAbsolute(m[1] as string) ? (m[1] as string) : join(cwd, m[1] as string);
+			}
+			const h = createHash("sha256");
+			try {
+				h.update(readFileSync(join(gitDir, "config")));
+			} catch {
+				h.update("no-config");
+			}
+			h.update("\0hooks\0");
+			let names: string[] = [];
+			try {
+				names = readdirSync(join(gitDir, "hooks")).sort();
+			} catch {
+				/* no hooks dir */
+			}
+			for (const n of names) {
+				h.update(n);
+				try {
+					h.update(readFileSync(join(gitDir, "hooks", n)));
+				} catch {
+					h.update("?");
+				}
+				h.update("\0");
+			}
+			return h.digest("hex");
+		} catch {
+			return null;
+		}
+	};
+	let gitSurfaceBaseline: string | undefined;
+	let postFixTreeDigest: string | undefined;
+	let finishBaselineVerifiedAtPre = false;
 	const trexSafeToCollectPatch = async (
 		phase: "pre" | "post" = "pre",
 		expectedHeadSha?: string,
@@ -1057,6 +1103,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			if (killSurvivingTrexFixerProcesses()) return false;
 		} catch {
 			return false;
+		}
+		if (phase === "pre" && gitSurfaceBaseline === undefined) {
+			const g = gitSurfaceDigest(input.cwd);
+			if (g) gitSurfaceBaseline = g;
 		}
 		if (phase === "post") {
 			// F-56: never adopt the first post-fix observation as a trusted
@@ -1073,11 +1123,22 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (status.exitCode !== 0 || status.stdout.trim()) return false;
 				const d = await trexTreeDigest(input.cwd);
 				if (!d) return false;
-				// F-57: never adopt this observation as a trusted baseline.
-				// The trusted reference is the fix commit itself (HEAD +
-				// clean tree verified above on every post call, incl. the
-				// pre-push re-check), so a helper write during the fix
-				// await cannot become the baseline later calls compare to.
+				// F-57: pin the first post-fix digest; every later post call
+				// (incl. the pre-push re-check) must match it, and the
+				// .git/config+hooks surface must match the pre-fix capture
+				// (the pre call verified the tree against the TREX finish
+				// baseline via trexFinishTreeDigestFor, so the capture is
+				// chained to that trusted baseline, never adopted here).
+				if (postFixTreeDigest !== undefined && postFixTreeDigest !== d) return false;
+				postFixTreeDigest = d;
+				const finishBaseline = trexFinishTreeDigestFor(input.cwd);
+				if (finishBaseline !== undefined && !finishBaselineVerifiedAtPre) return false;
+				const gitNow = gitSurfaceDigest(input.cwd);
+				if (!gitNow) return false;
+				if (gitSurfaceBaseline === undefined) {
+					if (finishBaseline !== undefined) return false;
+					gitSurfaceBaseline = gitNow;
+				} else if (gitNow !== gitSurfaceBaseline) return false;
 				return true;
 			} catch {
 				return false;
@@ -1086,7 +1147,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const baseline = trexFinishTreeDigestFor(input.cwd);
 		if (baseline !== undefined) {
 			try {
-				return (await trexTreeDigest(input.cwd)) === baseline;
+				const ok = (await trexTreeDigest(input.cwd)) === baseline;
+				if (ok) finishBaselineVerifiedAtPre = true;
+				return ok;
 			} catch {
 				return false;
 			}
@@ -1181,7 +1244,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					};
 				}
 			}
-			const push = run(["git", "push", "origin", `HEAD:${headRef}`], {
+			// F-58: push the exact validated commit, never the moving HEAD
+			// refspec (a concurrent commit between check and spawn must not ride along).
+			const push = run(["git", "push", "origin", `${fixed.headSha}:${headRef}`], {
 				cwd: input.cwd,
 				timeoutMs,
 			});

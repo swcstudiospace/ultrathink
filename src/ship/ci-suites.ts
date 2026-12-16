@@ -377,8 +377,10 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 		// still run), and a deadline stops a tiling mid-DP.
 		const redactDeadline = Date.now() + 10_000;
 		let scanBudgetExceeded = false;
-		const scanTooLarge = (parts: readonly string[]): boolean =>
-			scanBudgetExceeded || parts.reduce((n, p) => n + p.length, 0) > 1_048_576;
+		// F-60: size alone never skips the fragment/rotation scans (a secret
+		// padded over 1 MiB must still be caught); the shared deadline above
+		// fails closed (scanBudgetExceeded) instead of publishing unscanned.
+		const scanTooLarge = (_parts: readonly string[]): boolean => scanBudgetExceeded;
 		const fragmentCoverLeak = async (parts: readonly string[], s: string): Promise<boolean> => {
 			// F-45: fragments may be as small as 1 char (a credential split
 			// into labelled 1-3 char chunks across strings must tile), and
@@ -390,10 +392,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// come from distinct parts in traversal order (each part used
 			// at most once), matching the split-across-strings semantics.
 			if (s.length < 2) return false;
-			// F-57: oversized artefacts skip the expensive tiling (exact and
-			// decoded checks still run) -- never withheld wholesale merely
-			// for exceeding 1 MiB; a legitimate large artefact is scanned
-			// with the cheaper exact checks like any other.
+			// F-60: oversized artefacts are scanned like any other (the
+			// deadline fails closed); size never skips the tiling.
 			if (scanTooLarge(parts)) return false;
 			const dp = new Array<number>(s.length + 1).fill(Number.POSITIVE_INFINITY);
 			dp[0] = 0;
@@ -530,8 +530,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// F-46: scanTooLarge fail-closed BEFORE any length gate, and no
 			// upper length bound: a long credential (PEM/long token) rotated
 			// contiguously or in labelled fragments must still be detected.
-			// F-57: oversized artefacts skip rotation tilings (exact checks
-			// still run) -- never withheld wholesale for size alone.
+			// F-60: oversized artefacts are scanned like any other (the
+			// deadline fails closed); size never skips rotation tilings.
 			if (scanTooLarge(parts)) return false;
 			if (s.length < 2) return false;
 			const joinedParts = parts.join("");

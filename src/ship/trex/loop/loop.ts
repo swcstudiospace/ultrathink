@@ -957,6 +957,7 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 		/* absent */
 	}
 	unrestoredTrexCwds.delete(cwd);
+	fixerUnattributedSeen.clear();
 	try {
 		unrestoredTrexCwds.delete(realpathSync(cwd));
 	} catch {
@@ -980,6 +981,9 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 		trexPersistentPath(cwd, "finish-digest"),
 		trexPersistentPath(cwd, "digest-unavailable"),
 		trexPersistentPath(cwd, "fixer-window"),
+		// F-61: clear unattributed evidence with the quarantine so a clean
+		// settle does not leave a permanent block behind.
+		trexUnattributedEvidencePath(),
 	]) {
 		try {
 			rmSync(p, { force: true });
@@ -1465,8 +1469,25 @@ function persistTrexUnattributedEvidence(): void {
 		at: new Date().toISOString(),
 	});
 }
+function clearTrexPersistentUnattributedEvidence(): void {
+	try {
+		rmSync(trexUnattributedEvidencePath(), { force: true });
+	} catch {
+		/* best-effort */
+	}
+}
 function hasPersistentUnattributedEvidence(): boolean {
-	return readTrexPersistentJson(trexUnattributedEvidencePath())?.seen === true;
+	const rec = readTrexPersistentJson(trexUnattributedEvidencePath());
+	if (!rec || rec.seen !== true) return false;
+	// F-61: evidence expires (same TTL as quarantine) and is cleared on a
+	// clean settle, so one unattributed pid cannot block later runs forever.
+	const atRaw = (rec as { at?: unknown }).at;
+	const at = typeof atRaw === "string" ? Date.parse(atRaw) : Number.NaN;
+	if (!Number.isFinite(at) || Date.now() - at > TREX_QUARANTINE_TTL_MS) {
+		clearTrexPersistentUnattributedEvidence();
+		return false;
+	}
+	return true;
 }
 /** F-47/F-51: the first fixer window's pid snapshot, for the exported
  * post-loop sweep the outer driver runs after its redact/write await. */
@@ -1485,23 +1506,30 @@ let lastFinishTreeDigest: { cwd: string; digest: string } | undefined;
 let lastFinishDigestUnavailable: { cwd: string } | undefined;
 export function trexFinishDigestUnavailableFor(cwd: string): boolean {
 	if (!lastFinishDigestUnavailable) return trexPersistentDigestUnavailableFor(cwd);
+	// F-62: an in-memory record for a different cwd must not mask the
+	// persistent record for this cwd.
 	try {
 		return (
 			lastFinishDigestUnavailable.cwd === cwd ||
-			lastFinishDigestUnavailable.cwd === realpathSync(cwd)
+			lastFinishDigestUnavailable.cwd === realpathSync(cwd) ||
+			trexPersistentDigestUnavailableFor(cwd)
 		);
 	} catch {
-		return lastFinishDigestUnavailable.cwd === cwd;
+		return lastFinishDigestUnavailable.cwd === cwd || trexPersistentDigestUnavailableFor(cwd);
 	}
 }
 export function trexFinishTreeDigestFor(cwd: string): string | undefined {
 	if (!lastFinishTreeDigest) return trexPersistentFinishDigestFor(cwd);
 	try {
+		// F-62: fall back to the persistent digest when the in-memory
+		// finish belongs to a different cwd, instead of masking it.
 		return lastFinishTreeDigest.cwd === cwd || lastFinishTreeDigest.cwd === realpathSync(cwd)
 			? lastFinishTreeDigest.digest
-			: undefined;
+			: trexPersistentFinishDigestFor(cwd);
 	} catch {
-		return lastFinishTreeDigest.cwd === cwd ? lastFinishTreeDigest.digest : undefined;
+		return lastFinishTreeDigest.cwd === cwd
+			? lastFinishTreeDigest.digest
+			: trexPersistentFinishDigestFor(cwd);
 	}
 }
 export function killSurvivingTrexFixerProcesses(): boolean {
@@ -1649,10 +1677,16 @@ let fixerWindowCwd: string | undefined;
 let fixerWindowSeenCwd: string | undefined;
 export function trexFixerWindowSeenFor(cwd: string): boolean {
 	if (!fixerWindowSeenCwd) return trexPersistentFixerWindowSeenFor(cwd);
+	// F-62: a window recorded for another cwd must not mask this cwd's
+	// persistent record.
 	try {
-		return fixerWindowSeenCwd === cwd || fixerWindowSeenCwd === realpathSync(cwd);
+		return (
+			fixerWindowSeenCwd === cwd ||
+			fixerWindowSeenCwd === realpathSync(cwd) ||
+			trexPersistentFixerWindowSeenFor(cwd)
+		);
 	} catch {
-		return fixerWindowSeenCwd === cwd;
+		return fixerWindowSeenCwd === cwd || trexPersistentFixerWindowSeenFor(cwd);
 	}
 }
 /** F-47: new-in-window same-uid pids seen by the during-session poll that are neither recorded-owned nor own descendants (e.g. spawned via a pre-existing supervisor). Persisted evidence: a helper that exits before the post-fixer sweep still fails closed. */
@@ -4186,6 +4220,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// later clean no-fixer run (the fresh capture below re-persists).
 			deleteTrexPersistent(input.cwd, "finish-digest");
 			deleteTrexPersistent(input.cwd, "digest-unavailable");
+			// F-61: a clean no-fixer settle expires prior unattributed evidence.
+			clearTrexPersistentUnattributedEvidence();
 		}
 		if (killSurvivors) unrestoredRestoreRoots.add(input.cwd);
 		const runHasUnrestored =
@@ -4754,7 +4790,13 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			for (const k of Object.keys(process.env)) delete process.env[k];
 			Object.assign(process.env, scrubbedEnv);
 			try {
-				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: runner });
+				fixerResult = await input.fixer(fixerInput, {
+					signal: input.signal,
+					// F-56: the only execution surface handed to the fixer is
+					// the bubblewrap runner, confined to this cwd; the prompt
+					// carries no reproduction command and the env is scrubbed.
+					runSandboxed: (command, opts) => runner(command, { ...opts, cwd: input.cwd }),
+				});
 			} finally {
 				for (const k of Object.keys(process.env)) delete process.env[k];
 				Object.assign(process.env, savedEnv);

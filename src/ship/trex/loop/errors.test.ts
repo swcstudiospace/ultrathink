@@ -57,6 +57,14 @@ describe("trex stable error IDs", () => {
 		expect(extractErrors("✗ failing test", command)).toHaveLength(1);
 	});
 
+	test("F-59: benign words containing error/fail/assert substrings are not errors", () => {
+		const command = ["bun", "test"] as const;
+		expect(extractErrors("terror in the failsafe failover assertion suite", command)).toHaveLength(0);
+		expect(extractErrors("terrorism coverage: all assertions passed", command)).toHaveLength(0);
+		expect(extractErrors("TypeError: bad input\nAssertionError: mismatch", command)).toHaveLength(2);
+		expect(extractErrors("1 fail\nerror: boom", command)).toHaveLength(2);
+	});
+
 	test("identical lines dedup into one grouped error with an occurrence count", () => {
 		const grouped = extractErrors(
 			"error: same failure (src/a.ts:1)\nerror: same failure (src/a.ts:1)\nnoise line\nerror: other failure (src/b.ts:2)",
