@@ -96,7 +96,9 @@ function isZeroCountSummary(line: string): boolean {
 		.replace(/\bno\s+(?:errors?|failures?|fails?|failed|exceptions?)\b(?:\s+found)?/gi, " ")
 		.replace(/\bzero\s+(?:errors?|failures?|fails?|failed|exceptions?)\b/gi, " ")
 		.replace(/\b(?:errors?|failures?|fails?|failed)\s*:\s*none\b/gi, " ")
-		.replace(/\bwithout\s+(?:errors?|failures?|any\s+errors?)\b/gi, " ");
+		.replace(/\bwithout\s+(?:any\s+)?(?:errors?|failures?|fails?|failed|exceptions?)\b/gi, " ")
+		.replace(/\b(?:errors?|failures?|fails?|failed|exceptions?)(?:\s+(?:count|total|number))?\s*[:=]\s*0\b(?:\s+found)?/gi, " ")
+		.replace(/\bno\s+(?:errors?|failures?|fails?|failed|exceptions?)\b(?:\s+(?:found|occurred|detected|reported|observed|were\s+found|was\s+found))?/gi, " ");
 	if (stripped === line) return false;
 	return !ERROR_MARKER.test(stripped);
 }

@@ -1087,6 +1087,26 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					// F-56: resolve core.hooksPath + include.path/includeIf.*.path targets (relative to the config dir) and hash them -- a hook/helper planted there must change the surface.
 					const resolveCfgPath = (v: string): string => { const t = v.trim(); const e = t.startsWith("~/") ? join(process.env.HOME ?? "~", t.slice(2)) : t; return isAbsolute(e) ? e : join(dir, e); };
 					for (const m of cfg.matchAll(/^\s*path\s*=\s*([^\n\r]+)$/gim)) { try { h.update(readFileSync(resolveCfgPath(m[1] as string))); } catch { h.update("missing-include"); } h.update("\0"); }
+					// F-57: hash external programs named by config (credential.helper, core.fsmonitor/pager/sshCommand/gitProxy, protocol.*.ext, alias.*, *.helper/driver, filter/diff/merge drivers) incl. `!cmd` forms and targets in included files -- a target created empty then filled (or outside cwd) must change the digest.
+					const progSeen = new Set<string>();
+					const hashProgram = (raw: string): void => {
+						const v0 = raw.trim().replace(/^!/, "").trim();
+						const tok = v0.split(/\s+/)[0]?.replace(/^["']|["']$/g, "") ?? "";
+						if (!tok || progSeen.has(tok)) return;
+						progSeen.add(tok);
+						h.update(`prog=${tok}\0`);
+						const cands: string[] = [];
+						if (tok.includes("/")) cands.push(resolveCfgPath(tok));
+						else for (const d of (process.env.PATH ?? "").split(":").filter(Boolean)) cands.push(join(d, tok));
+						let done = false;
+						for (const c of cands) {
+							try { const st = lstatSync(c); if (!st.isFile()) continue; h.update(`\0${(st.mode & 0o7777).toString(8)}\0`); h.update(readFileSync(c)); done = true; break; } catch { /* next */ }
+						}
+						if (!done) h.update("missing-prog\0");
+					};
+					const progRe = /^\s*(?:[A-Za-z0-9_-]+\.)*(?:credential\.helper|helper|fsmonitor|pager|sshcommand|gitproxy|ext|driver|command|textconv|clean|smudge|process)\s*=\s*([^\n\r]+)$|^\s*alias\.([A-Za-z0-9_-]+)\s*=\s*([^\n\r]+)$|^\s*(?:protocol\.[A-Za-z0-9_-]+\.ext)\s*=\s*([^\n\r]+)$/gim;
+					for (const m of cfg.matchAll(progRe)) hashProgram((m[1] ?? m[3] ?? m[4] ?? "") as string);
+					for (const m of cfg.matchAll(/^\s*(?:credential\.helper|core\.(?:fsmonitor|pager|sshCommand|gitProxy))\s*=\s*([^\n\r]+)$/gim)) hashProgram(m[1] as string);
 					const hp = /^\s*hooksPath\s*=\s*([^\n\r]+)$/im.exec(cfg)?.[1];
 					if (hp) { h.update(`hooksPath=${hp}\0`); try { for (const n of readdirSync(resolveCfgPath(hp)).sort()) { h.update(n); try { const st = lstatSync(join(resolveCfgPath(hp), n)); h.update(`\0${(st.mode & 0o7777).toString(8)}\0`); } catch { h.update("?"); } try { h.update(readFileSync(join(resolveCfgPath(hp), n))); } catch { h.update("?"); } h.update("\0"); } } catch { h.update("no-hooksPath"); } }
 				} catch {
@@ -1147,9 +1167,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// against it before any digest is taken as the pre-push baseline.
 			try {
 				if (!expectedHeadSha) return false;
-				const headNow = run(["git", "rev-parse", "HEAD"], { cwd: input.cwd, timeoutMs });
+				// F-56: hash/compare the git surface BEFORE any driver git invocation, and run git with safe -c overrides so a planted core.fsmonitor/hooksPath/pager/helper in commondir or included config is never executed during validation.
+				const safeGit = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "protocol.ext.allow=never"];
+				const preDigest = gitSurfaceDigest(input.cwd);
+				if (!preDigest) return false;
+				if (gitSurfaceBaseline !== undefined && preDigest !== gitSurfaceBaseline) return false;
+				const headNow = run([...safeGit, "rev-parse", "HEAD"], { cwd: input.cwd, timeoutMs });
 				if (headNow.exitCode !== 0 || headNow.stdout.trim() !== expectedHeadSha) return false;
-				const status = run(["git", "status", "--porcelain"], { cwd: input.cwd, timeoutMs });
+				const status = run([...safeGit, "status", "--porcelain"], { cwd: input.cwd, timeoutMs });
 				if (status.exitCode !== 0 || status.stdout.trim()) return false;
 				const d = await trexTreeDigest(input.cwd);
 				if (!d) return false;
@@ -1165,10 +1190,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (finishBaseline !== undefined && !finishBaselineVerifiedAtPre) return false;
 				const gitNow = gitSurfaceDigest(input.cwd);
 				if (!gitNow) return false;
-				if (gitSurfaceBaseline === undefined) {
-					if (finishBaseline !== undefined) return false;
-					gitSurfaceBaseline = gitNow;
-				} else if (gitNow !== gitSurfaceBaseline) return false;
+				// F-58: fail closed when no pre-fix baseline was captured -- never adopt the first post-fix observation.
+				if (gitSurfaceBaseline === undefined) return false;
+				if (gitNow !== gitSurfaceBaseline) return false;
 				return true;
 			} catch {
 				return false;

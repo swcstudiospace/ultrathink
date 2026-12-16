@@ -381,7 +381,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 		// padded over 1 MiB must still be caught); the shared deadline above
 		// fails closed (scanBudgetExceeded) instead of publishing unscanned.
 		const scanTooLarge = (_parts: readonly string[]): boolean => scanBudgetExceeded;
-		const fragmentCoverLeak = async (parts: readonly string[], s: string): Promise<boolean> => {
+		const fragmentCoverLeak = async (parts: readonly string[], s: string, opts?: { allowSmallHead?: boolean }): Promise<boolean> => {
 			// F-45: fragments may be as small as 1 char (a credential split
 			// into labelled 1-3 char chunks across strings must tile), and
 			// secrets shorter than 8 chars are no longer exempt. To keep
@@ -396,6 +396,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// deadline fails closed); size never skips the tiling.
 			if (scanTooLarge(parts)) return false;
 			const dp = new Array<number>(s.length + 1).fill(Number.POSITIVE_INFINITY);
+			const dpLabelled = new Array<boolean>(s.length + 1).fill(false);
 			dp[0] = 0;
 			let partIdx = 0;
 			for (const part of parts) {
@@ -420,6 +421,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				// F-64: short secrets (<8) split into 2-3 char fragments in long filler must tile too; small fragments count from any part for every length (deadline + >=2-fragment rule bound false positives).
 				// F-57: per-part snapshot (one part advances dp at most one fragment) and small fragments only from short labelled parts.
 				const dpPrev = [...dp];
+				const dpLabPrev = [...dpLabelled];
 				const labelled = part.length <= 28;
 				for (let i = 0; i < s.length; i += 1) {
 					if (!Number.isFinite(dpPrev[i])) continue;
@@ -435,12 +437,17 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 						} else hi = mid - 1;
 					}
 					for (let len = 1; len <= best; len += 1) {
-						if (len < 4 && !labelled) continue;
+						// F-63: a rotation's 1-3 char head fragment may come from any part when later fragments complete the tiling.
+						if (len < 4 && !labelled && !(opts?.allowSmallHead && i === 0)) continue;
 						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dpPrev[i] as number) + 1);
+						if (labelled || dpLabPrev[i]) dpLabelled[i + len] = true;
 					}
 				}
 			}
-			return Number.isFinite(dp[s.length]) && (dp[s.length] as number) >= 2;
+			if (!Number.isFinite(dp[s.length]) || (dp[s.length] as number) < 2) return false;
+			// F-62: for long secrets require >=2 distinct parts (fragment count == parts used under per-part snapshot) AND a labelled-part fragment -- >=4-char fragments scattered across ordinary unlabelled strings alone must not tile-fail an honest artefact.
+			if (s.length >= 8 && !opts?.allowSmallHead && !dpLabelled[s.length]) return false;
+			return true;
 		};
 		const splitAcrossStrings = async (parts: readonly string[], s: string): Promise<boolean> =>
 			fragmentCoverLeak(parts, s);
@@ -549,7 +556,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				// F-50: probe with a 3-char head so a rotation split into
 				// <=3-char fragments (no 4-char contiguous head) still gates in.
 				// F-58: no contiguous-head gate -- a 1-2 char first fragment never contains rot.slice(0,3) contiguously.
-				if (await fragmentCoverLeak(parts, rot))
+				if (await fragmentCoverLeak(parts, rot, { allowSmallHead: true }))
 					return true;
 			}
 			return false;

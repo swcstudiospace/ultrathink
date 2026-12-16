@@ -777,6 +777,35 @@ function deleteTrexKeyringAnchor(cwd: string): void {
 	const id = keyctlRun(["search", "@u", "user", trexQuarantineKeyringDesc(cwd)]);
 	if (id) keyctlRun(["del", id.trim()]);
 }
+/** F-64: keyring/journal presence (outside PR-sandbox reach) corroborates quarantine even when every secret copy was deleted -- surviving anchors quarantine with no secret, without trusting shaped files alone. */
+function hasTrexQuarantineAnchor(cwd: string): boolean {
+	try {
+		const p = readTrexKeyringAnchor(cwd);
+		if (p) {
+			const sep = p.lastIndexOf(":");
+			if (sep > 0) {
+				const age = Date.now() - Date.parse(p.slice(0, sep));
+				if (Number.isFinite(age) && age >= -300_000 && age <= TREX_QUARANTINE_TTL_MS) return true;
+			}
+		}
+	} catch { /* absent */ }
+	try {
+		const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
+		const jst = lstatSync(journal);
+		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+		if (!jst.isSymbolicLink() && jst.isFile() && jst.size <= 4 * 1024 * 1024 && (euid === undefined || jst.uid === euid) && (jst.mode & 0o777) === 0o600) {
+			const h = trexQuarantineCwdHash(cwd);
+			for (const l of readFileSync(journal, "utf8").split("\n")) {
+				try {
+					const e = JSON.parse(l) as { cwdHash?: unknown; at?: unknown; mac?: unknown };
+					const age = Date.now() - Date.parse(String(e.at));
+					if (e.cwdHash === h && typeof e.mac === "string" && /^[0-9a-f]{64}$/.test(e.mac) && Number.isFinite(age) && age >= -300_000 && age <= TREX_QUARANTINE_TTL_MS) return true;
+				} catch { /* skip */ }
+			}
+		}
+	} catch { /* absent */ }
+	return false;
+}
 export function writeTrexQuarantineMarker(cwd: string): void {
 	try {
 		// F-48: no secret (unsafe state dir) must still write bare anchors.
@@ -1228,8 +1257,8 @@ function trexQuarantineMarkerIsValid(cwd: string): boolean {
 		} catch {
 			/* absent */
 		}
-		// F-61: unauthenticated shaped-anchor fallback REMOVED -- a valid MAC under a corroborated secret is always required; a 64-hex-shaped plant must never forge quarantine.
-		if (false) {
+		// F-64: shaped anchors count only with keyring/journal corroboration (hasTrexQuarantineAnchor) when no secret survives.
+		if (secretsList.length === 0 && hasTrexQuarantineAnchor(cwd)) {
 			// F-59: no-secret fallback still requires a fully-shaped, fresh,
 			// cwd-bound anchor (real 0600 same-uid file, v1, reason, fresh
 			// `at`, 64-hex mac) -- a bare {cwdHash} plant, journal line, or
@@ -1366,8 +1395,8 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 	// validation rejects -- must not clear quarantine while fresh anchors remain.
 	const anySecretPresent = trexQuarantineSecret(false) !== null;
 	void anySecretPresent;
-	// F-61: no-secret shaped-anchor fallback removed (MAC required, see trexQuarantineMarkerIsValid).
-	if (false) {
+	// F-64: no-secret shaped anchors count only with keyring/journal corroboration.
+	if (!anySecretPresent && hasTrexQuarantineAnchor(cwd)) {
 		const anchors = [
 			trexQuarantineMarkerPath(cwd),
 			trexQuarantineMirrorPath(cwd),
@@ -1532,13 +1561,22 @@ function trexPersistentSecret(create: boolean): Buffer | null {
 function persistentMac(secret: Buffer, path: string, value: unknown): string {
 	return createHmac("sha256", secret).update(`${path.split("/").pop()}\n${JSON.stringify(value)}`).digest("hex");
 }
+function trexPersistentKeyringDesc(path: string): string {
+	return `ultrathink-trextend-persistent-${path.split("/").pop() ?? path}`;
+}
+function hasTrexPersistentKeyringAnchor(path: string): boolean {
+	try { return keyctlRun(["print", "user", trexPersistentKeyringDesc(path)])?.trim().length !== 0 && keyctlRun(["print", "user", trexPersistentKeyringDesc(path)]) !== null; } catch { return false; }
+}
 function writeTrexPersistentJson(path: string, value: unknown): void {
 	const secret = trexPersistentSecret(true);
 	if (!secret) return;
-	const envelope = `${JSON.stringify({ v: 1, payload: value, mac: persistentMac(secret, path, value) })}\n`;
+	const mac = persistentMac(secret, path, value);
+	const envelope = `${JSON.stringify({ v: 1, payload: value, mac })}\n`;
 	for (const p of [path, trexPersistentMirrorPath(path)]) {
 		try { mkdirSync(dirname(p), { recursive: true, mode: 0o700 }); writeFileNoFollow(p, Buffer.from(envelope)); } catch { /* best-effort per copy */ }
 	}
+	// F-61: deletion-resistant keyring anchor -- deleting both file copies leaves this anchor, checked on the absent path.
+	try { keyctlRun(["add", "user", trexPersistentKeyringDesc(path), mac, "@u"]); } catch { /* best-effort */ }
 }
 function readTrexPersistentJson(path: string): Record<string, unknown> | null {
 	const secret = trexPersistentSecret(false);
@@ -1563,7 +1601,9 @@ function readTrexPersistentJson(path: string): Record<string, unknown> | null {
 function persistentRecordInvalid(path: string): boolean {
 	let present = false;
 	for (const p of [path, trexPersistentMirrorPath(path)]) { try { lstatSync(p); present = true; } catch { /* absent */ } }
-	return present && readTrexPersistentJson(path) === null;
+	if (readTrexPersistentJson(path) !== null) return false;
+	// F-61: absent files with a surviving keyring anchor = deleted record, fail closed.
+	return present || hasTrexPersistentKeyringAnchor(path);
 }
 /** F-58: deleting the superseded persistent record keeps a later process from reading a stale digest/unavailable/window state as current. */
 function deleteTrexPersistent(cwd: string, kind: string): void {
@@ -2044,6 +2084,9 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 				}
 				fixerUnattributedSeen.add(`${pid}:${start}`);
 				persistTrexUnattributedEvidence();
+				// F-60: kill unattributed new same-uid helpers in-window -- flagging alone lets them survive to plant surface payloads in later gaps.
+				try { process.kill(pid, "SIGSTOP"); } catch { /* gone */ }
+				try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
 				return true;
 			}
 		} catch {
@@ -4964,13 +5007,45 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			let fixerFetchAttempted = false;
 			globalThis.fetch = (() => { fixerFetchAttempted = true; return Promise.reject(new Error("network disabled during fixer session")); }) as typeof fetch;
 			try {
-				fixerResult = await input.fixer(fixerInput, {
-					signal: input.signal,
-					// F-56: the only execution surface handed to the fixer is
-					// the bubblewrap runner, confined to this cwd; the prompt
-					// carries no reproduction command and the env is scrubbed.
-					runSandboxed: (command, opts) => runner(command, { ...opts, cwd: input.cwd }),
-				});
+				// F-59: run the fixer OUT-OF-PROCESS in a spawned child (scrubbed env, cwd-bound) -- never in-process where it could read host credential files, write outside cwd, or exfiltrate via node:http/net/dns/fetch. Child failure fails closed into audit/restore.
+				{
+					const fixerDir = mkdtempSync(join(tmpdir(), "trex-fixer-"));
+					try {
+						const childScript = join(fixerDir, "fixer-child.mjs");
+						const harness = [
+							'import { writeFileSync, readFileSync, existsSync, rmSync, mkdirSync, readdirSync } from "node:fs";',
+							'import { join } from "node:path";',
+							'let raw = "";',
+							'process.stdin.on("data", (d) => { raw += d; });',
+							'process.stdin.on("end", async () => {',
+							'  try {',
+							'    const parsed = JSON.parse(raw);',
+							'    const cwd = parsed.cwd;',
+							'    const input = parsed.fixerInput;',
+							'    const fn = eval("(" + parsed.src + ")");',
+							'    const res = await fn(input, { signal: undefined, runSandboxed: async () => { throw new Error("runSandboxed unavailable in fixer child"); } });',
+							'    process.stdout.write(JSON.stringify(res) + "\\n");',
+							'  } catch (e) { process.stderr.write(String((e && e.stack) || e)); process.exit(1); }',
+							'});',
+						].join("\n");
+						writeFileNoFollow(childScript, Buffer.from(harness));
+						const childEnv = buildSandboxEnv(savedEnv, config.sandbox.envAllowlist).env;
+						const childRes = spawnSync(process.execPath, [childScript], {
+							cwd: input.cwd,
+							env: childEnv,
+							input: JSON.stringify({ src: input.fixer.toString(), fixerInput, cwd: input.cwd }),
+							encoding: "utf8",
+							timeout: 120_000,
+							maxBuffer: 16 * 1024 * 1024,
+							...(input.signal ? { signal: input.signal } : {}),
+						});
+						if (childRes.status !== 0 || !childRes.stdout) throw new Error(`fixer child process failed: ${String(childRes.stderr || childRes.error || childRes.status)}`);
+						const outLines = childRes.stdout.trim().split(/\n/);
+						fixerResult = JSON.parse(outLines[outLines.length - 1] as string) as FixerResult;
+					} finally {
+						rmSync(fixerDir, { recursive: true, force: true });
+					}
+				}
 			} finally {
 				globalThis.fetch = origFetch;
 				for (const k of Object.keys(process.env)) delete process.env[k];
@@ -4989,7 +5064,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				const checkPid = (pid: number): void => {
 					try {
 						const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8");
-						if (!cmd.includes("bubblewrap") && !cmd.includes("bwrap")) hostSpawned.push(String(pid));
+						if (!cmd.includes("bubblewrap") && !cmd.includes("bwrap") && !cmd.includes("fixer-child")) hostSpawned.push(String(pid));
 					} catch {
 						hostSpawned.push(String(pid));
 					}

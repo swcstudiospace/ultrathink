@@ -236,7 +236,18 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 	// F-64: 4-5 char bare tokens under innocuous names are credentials too (no fall-through survival).
 	if (/^[A-Za-z]+$/.test(trimmed) && trimmed.length >= 4) return true;
 	if (/^[A-Za-z][A-Za-z_-]*[A-Za-z]$/.test(trimmed) && trimmed.length >= 4) return true;
-	return trimmed.length >= 4;
+	// F-66: allowlist-shape fall-through (no length rule): short PIN-like
+	// all-digit values under non-numeric names are credentials; other
+	// short values, version strings, and dotted hostnames survive;
+	// anything else reaching here fails closed.
+	if (trimmed.length < 4)
+		return /^\d+$/.test(trimmed) &&
+			!(name !== undefined &&
+				/(port|count|size|length|ttl|timeout|retries|workers|threads|mb|kb|bytes|ms|seconds|limit|max|min|interval|delay|batch|version|page|offset|index|level|ratio|factor|capacity|quota|width|height|depth|year|month|day|hour)/i.test(name));
+	if (/^v?\d+\.\d+(?:\.\d+)?(?:[-+][A-Za-z0-9.]+)?$/.test(trimmed)) return false;
+	if (/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(trimmed)) return false;
+	if (/^\d+(?:ms|s|m|h|mb|kb|gb|bytes?)$/i.test(trimmed)) return false;
+	return true;
 }
 
 export function buildSandboxEnv(
