@@ -107,7 +107,12 @@ const MODEL_DISTRESS =
 const STRONG_DIFFICULTY =
 	/\b(brutal|twisty|twist\w*|monstrous|savage|nightmar\w*|hopeless|impossi\w*|intricate|convolut\w*|fiendish|devilish|gruell?ing|gruelling|daunting|formidable|herculean|labyrinth\w*|byzantine|crush\w*|exacting|demanding|challenging|rigorous|arduous|punishing|tough|severe|excruciat\w*|agoniz\w*|harrow\w*|torment\w*|tortur\w*|dreadful|horrendous|horribil\w*|ghastly|gruesome|miserable|insurmountable|backbreaking|sisyphean|titanic|monumental|relentless|fierce|intimidating|overwhelming|unbearable|intolerable|murderous|killer|intractable|abstruse|recondite|inscrutable|incomprehensible|impenetrable)\b/i;
 const TASK_REFERENCE =
-	/\b(problem|task|work|job|question|challenge|puzzle|assignment|undertaking|endeavou?r|project|issue|effort|model|it|this)\b/i;
+	/\b(problem|task|work|job|question|challenge|puzzle|assignment|undertaking|endeavou?r|project|issue|effort|model|it|this|exercise|workout|drill|practice|homework|exam)\b/i;
+// Elite-level framing ("an elite-level exercise for seasoned
+// practitioners") steers like strong difficulty even though no single
+// difficulty/distress/modal pairing in older lists matched it.
+const ELITE_DIFFICULTY =
+	/\b(elite|advanced|expert[- ]level|world[- ]class|high[- ]level|top[- ]tier|cutting[- ]edge|state[- ]of[- ]the[- ]art|senior[- ]level|master[- ]level|professional[- ]level|seasoned|veteran)\b/i;
 // Paraphrased incapacity with no model word at all (F-1): "routine
 // tooling almost never survives", "standard tools barely cope".
 const TOOLING_DISTRESS =
@@ -160,6 +165,8 @@ const isSteeringFragment = (fragment: string): boolean =>
 	(AGENT_REFERENCE.test(fragment) && STRONG_DIFFICULTY.test(fragment)) ||
 	(DISTRESS_VERB.test(fragment) && TASK_REFERENCE.test(fragment)) ||
 	(STRONG_DIFFICULTY.test(fragment) && /\b(will|would|shall|can|could|might|must)\b/i.test(fragment)) ||
+	(ELITE_DIFFICULTY.test(fragment) && TASK_REFERENCE.test(fragment)) ||
+	(ELITE_DIFFICULTY.test(fragment) && AGENT_REFERENCE.test(fragment)) ||
 	// F-2: any modal prediction about an agent class ("Editors will weep")
 	// steers the confidence donor, whatever verb fills the predicate; no
 	// finite verb/noun pairing can enumerate paraphrases, so agent+modal
@@ -454,6 +461,7 @@ export function redactSecrets(text: string): string {
 		// ordinary context; a clause-free 3+ word value is an ordinary
 		// phrase ("trivial lookup question"), preserved whole.
 		const COPULA = new Set(["is", "are", "was", "were", "be", "been", "being"]);
+		const JOINERS = new Set(["and", "or", ...COPULA]);
 		const toks = [...value.matchAll(/[^\s,;}\]]+/g)];
 		let content = 0;
 		let end = value.length;
@@ -463,7 +471,7 @@ export function redactSecrets(text: string): string {
 			const word = norm(t[0]);
 			if (CLAUSE_WORDS.has(word)) {
 				const hasLaterContent = toks.slice(i + 1).some((x) => !CLAUSE_WORDS.has(norm(x[0])));
-				if (COPULA.has(word) && content >= 2 && hasLaterContent) {
+				if (JOINERS.has(word) && content >= 2 && hasLaterContent) {
 					end = (t.index ?? 0) + t[0].length;
 					continue;
 				}
@@ -487,21 +495,48 @@ export function redactSecrets(text: string): string {
 		if (already) return already[0].length;
 		const quoted = value.match(/^"[^"]*"|^'[^']*'/);
 		if (quoted) return quoted[0].length;
+		// Joiners between content words do not end the credential
+		// ("correct horse is/and battery staple" consumes whole); a
+		// joiner after a single token still starts the preserved
+		// trailing clause ("abc123secret and deploy now").
+		const JOINERS = new Set(["and", "or", "is", "are", "was", "were", "be", "been", "being"]);
+		const toks = [...value.matchAll(/[^\s,;}\]]+/g)];
+		const normTok = (raw: string): string => raw.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
 		let end = value.length;
 		let seenPlain = false;
-		for (const tok of value.matchAll(/[^\s,;}\]]+/g)) {
+		let content = 0;
+		for (let i = 0; i < toks.length; i++) {
+			const tok = toks[i] as RegExpMatchArray;
 			const raw = tok[0];
-			const word = raw.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
+			const word = normTok(raw);
 			const shaped = /\d/.test(raw) || /[_=+\/]/.test(raw) || (/[a-z]/.test(raw) && /[A-Z]/.test(raw) && !/^[A-Z][a-z]+$/.test(raw)) || raw.length >= 20;
-			// F-1: a credential-shaped first token must not short-circuit the
-			// consume: a labelled passphrase may start with such a token and
-			// continue with plain words, so keep consuming until a clause
-			// word (after a seen token) or end of value.
-			if (!shaped && seenPlain && CLAUSE_WORDS.has(word)) { end = Math.max(0, tok.index - 1); break; }
+			if (!shaped && seenPlain && CLAUSE_WORDS.has(word)) {
+				const hasLaterContent = toks.slice(i + 1).some((x) => !CLAUSE_WORDS.has(normTok(x[0])));
+				if (JOINERS.has(word) && content >= 2 && hasLaterContent) {
+					seenPlain = true;
+					content += 1;
+					end = tok.index + raw.length;
+					continue;
+				}
+				end = Math.max(0, tok.index - 1);
+				break;
+			}
 			seenPlain = true;
+			if (!CLAUSE_WORDS.has(word)) content += 1;
 			end = tok.index + raw.length;
 		}
 		return end;
+	};
+	const WORD_SHAPED_ID = /^(?:[A-Z][a-z]{2,}(?:[A-Z][a-z]{2,})*|[a-z]{2,}(?:[A-Z][a-z]{2,})+)$/;
+	const isWordShapedId = (m: string): boolean => WORD_SHAPED_ID.test(m);
+	// A 3+ segment word-shaped token with a short segment reads as a
+	// joined passphrase ("CorrectHorseBattery"); long-segment
+	// identifiers ("RouterAccountingGuardrailReport", min segment 6)
+	// stay preserved identifiers at any length.
+	const isCamelPassphrase = (m: string): boolean => {
+		if (!isWordShapedId(m)) return false;
+		const segs = m.match(/[A-Z][a-z]+|[a-z]+/g) ?? [];
+		return segs.length >= 3 && m.length >= 15 && segs.every((s) => s.length >= 3) && segs.some((s) => s.length <= 5);
 	};
 	// F-2: labeled passes preserve a trailing clause after consuming
 	// only the credential prefix; that preserved tail must be rescanned
@@ -600,11 +635,26 @@ export function redactSecrets(text: string): string {
 				// still reads as a path/filename, not a passphrase.
 				const parts = m.split(/[-._/]/);
 				const lower = parts.map((w) => w.toLowerCase());
-				const extensions = new Set(["test", "json", "txt", "jsx", "tsx", "png", "jpg", "jpeg", "html", "css", "yml", "yaml", "toml", "lock", "java", "data"]);
+				// Mixed separators read as a path ("src/router.ts",
+				// "src/router/classifier.ts"), not a passphrase.
+				if (new Set(m.match(/[-._/]/g) ?? []).size > 1) return m;
+				const extensions = new Set(["test", "spec", "json", "jsonl", "txt", "md", "jsx", "tsx", "ts", "mts", "cts", "js", "mjs", "cjs", "py", "rb", "go", "rs", "java", "class", "c", "h", "cpp", "hpp", "cs", "php", "sh", "bash", "zsh", "png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "pdf", "zip", "tar", "gz", "html", "htm", "css", "scss", "less", "yml", "yaml", "toml", "lock", "xml", "csv", "log", "ini", "cfg", "conf", "env", "sql", "db", "sqlite", "wasm", "map", "data", "bin", "com", "org", "net"]);
 				const last = lower[lower.length - 1] ?? "";
 				if (extensions.has(last) && /\.[A-Za-z]{2,}$/.test(m)) return m;
 				if (lower.length >= 4 && new Set(lower).size >= 3) return "[REDACTED]";
 				const stopWords = new Set(["the", "a", "an", "and", "or", "of", "to", "in", "on", "at", "by", "for", "with", "from", "this", "that", "these", "those", "it", "is", "are", "was", "were", "be", "been", "being", "not", "no", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might", "when", "where", "which", "who", "while", "per", "via", "into", "over", "under", "after", "before", "then", "than", "as"]);
+				// A trailing/embedded joiner does not spare a passphrase
+				// ("correct-horse-and"); other stopwords keep ordinary
+				// compounds ("mother-in-law") intact.
+				const joiners = new Set(["and", "or", "of", "is", "are", "was", "were", "be", "been", "being"]);
+				const contentSegs = lower.filter((w) => !stopWords.has(w));
+				if (
+					lower.length >= 3 &&
+					contentSegs.length >= 2 &&
+					new Set(contentSegs).size >= 2 &&
+					m.length >= 15 &&
+					lower.every((w) => !stopWords.has(w) || joiners.has(w))
+				) return "[REDACTED]";
 				if (lower.some((w) => stopWords.has(w))) return m;
 				if (new Set(lower).size !== lower.length) return m;
 				return "[REDACTED]";
@@ -674,15 +724,17 @@ export function redactSecrets(text: string): string {
 			// identifiers (Authentication, RouterAccounting,
 			// confidenceScore) are not bare secrets; only mixed-case
 			// tokens that are not word-shaped identifiers redact here.
-			.replace(/\b[A-Za-z]{12,}\b/g, (m) =>
-				!/[a-z]/.test(m) || !/[A-Z]/.test(m) ||
-				/^(?:[A-Z][a-z]{2,}(?:[A-Z][a-z]{2,})*|[a-z]{2,}(?:[A-Z][a-z]{2,})+)$/.test(m)
-					? m
-					: "[REDACTED]",
-			)
-			.replace(/\b[A-Za-z]{20,}\b/g, (m) =>
-				new Set(m.toLowerCase()).size >= 8 ? "[REDACTED]" : m,
-			)
+			.replace(/\b[A-Za-z]{12,}\b/g, (m) => {
+				if (!/[a-z]/.test(m) || !/[A-Z]/.test(m)) return m;
+				if (isWordShapedId(m)) return isCamelPassphrase(m) ? "[REDACTED]" : m;
+				return "[REDACTED]";
+			})
+			.replace(/\b[A-Za-z]{20,}\b/g, (m) => {
+				// Word-shaped identifiers stay preserved at any length;
+				// only non-word-shaped long tokens redact here.
+				if (isWordShapedId(m) && !isCamelPassphrase(m)) return m;
+				return new Set(m.toLowerCase()).size >= 8 ? "[REDACTED]" : m;
+			})
 			// Bare opaque secrets: mixed letter+digit tokens, incl. base64
 			// bodies ending in +/= padding at a boundary. Short (>=6) bare
 			// credentials in pasted blobs are redacted too — no keyword

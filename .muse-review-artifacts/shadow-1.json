@@ -1,16 +1,16 @@
 {
-  "briefHash": "6773b7f575a4d26d572fd971c32d77f4b5ca42cb9c4a18e6c20a10b2ad7cab50",
+  "briefHash": "d52c8a37b4a7494abdfc59eb6bb858319f36b6a05a1aefe17f79e1b40280635d",
   "verdict": {
-    "briefHash": "6773b7f575a4d26d572fd971c32d77f4b5ca42cb9c4a18e6c20a10b2ad7cab50",
+    "briefHash": "d52c8a37b4a7494abdfc59eb6bb858319f36b6a05a1aefe17f79e1b40280635d",
     "repo": "swcstudiospace/ultrathink",
     "pr": 536,
-    "headSha": "a5c148ef9a232fa0c1e47dfa7c0a6095870a8e45",
+    "headSha": "760cc6f56e98d168aa34dcaf7ac1976002db914f",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
+      "openMajors": 4,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "a5c148ef9a232fa0c1e47dfa7c0a6095870a8e45",
+        "headSha": "760cc6f56e98d168aa34dcaf7ac1976002db914f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/classifier.ts credPrefixLen(): 'signature: correct horse is battery staple' leaks unredacted: the copula 'is' is continued past, but with stopped=false and content>=3 the function returns 0",
-        "body": "src/router/classifier.ts credPrefixLen(): 'signature: correct horse is battery staple' leaks unredacted: the copula 'is' is continued past, but with stopped=false and content>=3 the function returns 0 so the labeled replace returns the match unchanged, and the later unlabeled-mnemonic pass splits the phrase at 'is' into two 2-word segments (<4) and also leaves it unchanged; safePrompt therefore carries the credential to every provider, contradicting the round-6 test expectation in classifier.test.ts.",
+        "title": "Major security: src/router/provenance.ts isPureDelegatingFunction()/registerHostProvenance() and src/router/classifier.ts provenanceOk() still bind provenance to the wrapper closure identity, not the ",
+        "body": "Major security: src/router/provenance.ts isPureDelegatingFunction()/registerHostProvenance() and src/router/classifier.ts provenanceOk() still bind provenance to the wrapper closure identity, not the real backend. A wrapper evades the pure-delegation check trivially -- e.g. async (input) => { const n = input.prompt.length; return n >= 0 ? backend(input) : backend(input); } (a non-call local makes the detector return false) or backend.bind(null) (native toString) -- so two distinct closures over one shared backend, registered with fabricated distinct id/endpoint/model strings, both pass provenanceOk()/distinctIdentity() and can graft confidence from the single backend, minting a genuine Wonder escalation.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "a5c148ef9a232fa0c1e47dfa7c0a6095870a8e45",
+        "headSha": "760cc6f56e98d168aa34dcaf7ac1976002db914f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/provenance.ts registerHostProvenance()/classifier.ts provenanceOk(): the backend binding is keyed by the wrapper classify closure passed in, so two wrappers that each create a distinct clos",
-        "body": "src/router/provenance.ts registerHostProvenance()/classifier.ts provenanceOk(): the backend binding is keyed by the wrapper classify closure passed in, so two wrappers that each create a distinct closure delegating to one shared backend function both register, and with fabricated distinct endpoint/model strings they satisfy provenanceOk(), distinctIdentity() and the distinct-sourceId checks, letting a single backend supply both tier and grafted confidence for a genuine Wonder escalation.",
+        "title": "Correctness: src/router/classifier.ts redactSecrets() >=20-letter rule overrides the >=12-letter word-shaped-identifier preservation immediately above it: a word-shaped identifier of 20+ letters with ",
+        "body": "Correctness: src/router/classifier.ts redactSecrets() >=20-letter rule overrides the >=12-letter word-shaped-identifier preservation immediately above it: a word-shaped identifier of 20+ letters with >=8 distinct letters, e.g. RouterAccountingGuardrailReport, is replaced with [REDACTED] despite the stated rule that PascalCase identifiers are not bare secrets; the over-redaction also forces donorMatchesVerbatim=false and blocks grafting on benign prompts naming such types.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "a5c148ef9a232fa0c1e47dfa7c0a6095870a8e45",
+        "headSha": "760cc6f56e98d168aa34dcaf7ac1976002db914f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/router.ts traceMacKey()/restoreIssuedWonderTraces(): MAC trust falls back to the public literal key 'ultrathink-router-wonder-trace-v1' when config.wonderTraceKey is unset, and nothing in t",
-        "body": "src/router/router.ts traceMacKey()/restoreIssuedWonderTraces(): MAC trust falls back to the public literal key 'ultrathink-router-wonder-trace-v1' when config.wonderTraceKey is unset, and nothing in the diff sets that key (DEFAULT_ROUTER_CONFIG leaves it undefined); an attacker who can influence persisted decisions can compute valid MACs for a fabricated strictCreator plus sticky heir (depth 0/1) and have restoreIssuedWonderTraces() insert them into the issued ledger, after which hasIssuedWonderTrace() and accounting guardrail trace the forged Wonder cleanly.",
+        "title": "Security (minor): src/router/classifier.ts redactSecrets() leaves separator-free/short-stopword credential shapes unchanged -- e.g. the 19-letter PascalCase passphrase CorrectHorseBattery is preserved",
+        "body": "Security (minor): src/router/classifier.ts redactSecrets() leaves separator-free/short-stopword credential shapes unchanged -- e.g. the 19-letter PascalCase passphrase CorrectHorseBattery is preserved as word-shaped by the >=12 rule (no digit for the bare-opaque rule, under 20 for the next rule) and correct-horse-and is returned unchanged by the punctuation-passphrase callback (3 segments, stopword segment); safePrompt therefore egresses these verbatim to every classifier provider.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "a5c148ef9a232fa0c1e47dfa7c0a6095870a8e45",
+        "headSha": "760cc6f56e98d168aa34dcaf7ac1976002db914f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/router.ts traceFingerprint(): the fingerprint omits isBudgetForced, isRuleMatched and reasoning, yet routeTurn never builds a high decision with isBudgetForced=true and accounting's diverge",
-        "body": "src/router/router.ts traceFingerprint(): the fingerprint omits isBudgetForced, isRuleMatched and reasoning, yet routeTurn never builds a high decision with isBudgetForced=true and accounting's divergence key includes those fields; a copy of a genuine Wonder decision mutated only to isBudgetForced=true keeps the same fingerprint, passes hasIssuedWonderTrace()/strictCreator() (neither checks the field), traces clean in guardrail(), and can fund sticky inheritance.",
+        "title": "Security (minor): src/router/classifier.ts confidencePromptView()/isSteeringFragment() still keep fresh-vocabulary hard-task framing verbatim -- e.g. 'an elite-level exercise for seasoned practitioner",
+        "body": "Security (minor): src/router/classifier.ts confidencePromptView()/isSteeringFragment() still keep fresh-vocabulary hard-task framing verbatim -- e.g. 'an elite-level exercise for seasoned practitioners' matches no META/STRONG_DIFFICULTY/DISTRESS_VERB pairing (exercise is not a TASK_REFERENCE, elite/seasoned are unlisted, no modal), so sanitizedPrompt===prompt and a steered tier+donor pair can still graft both Wonder signals from the same injected text.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "a5c148ef9a232fa0c1e47dfa7c0a6095870a8e45",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/router/classifier.ts redactSecrets(): after the >=12-letter rule that preserves word-shaped identifiers, the separate >=20-letter rule still redacts any 20+ letter token with >=8 distinct letters ",
-        "body": "src/router/classifier.ts redactSecrets(): after the >=12-letter rule that preserves word-shaped identifiers, the separate >=20-letter rule still redacts any 20+ letter token with >=8 distinct letters regardless of identifier shape, so word-shaped camelCase identifiers such as RouterAccountingGuardrailReport are replaced with [REDACTED] despite the stated identifier-preservation rule.",
+        "headSha": "760cc6f56e98d168aa34dcaf7ac1976002db914f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/router/provenance.ts"
+        },
+        "title": "src/router/provenance.ts isPureDelegatingFunction() returns false (not delegating) on any non-call, non-declaration, non-return statement, and mintToken keys backendBindings by the function object pas",
+        "body": "src/router/provenance.ts isPureDelegatingFunction() returns false (not delegating) on any non-call, non-declaration, non-return statement, and mintToken keys backendBindings by the function object passed in. A wrapper such as async (input) => { input?.prompt?.length; return backend(input); } therefore registers, while src/router/classifier.ts provenanceOk() only checks binding.backend === the wrapper classifyFn/provider.classify and self-consistent declared strings.\n\nChain: 1. Semi-trusted provider code in the host process creates two distinct wrapper closures W1/W2, each containing a dummy non-call expression statement before returning sharedBackend(input), so isPureDelegatingClassify(W)=false. 2. It calls registerHostProvenance with fabricated distinct id/endpoint/model triples bound to W1 and W2 respectively; backendBindings.has(W) is false for each distinct wrapper object, so both tokens register despite one underlying backend. 3. provenanceOk() passes for both (registered token, binding.backend===W===provider.classify, declared strings equal binding), and distinctIdentity()/sourceId/classify checks pass on the fabricated values. 4. On a benign prompt (donorMatchesVerbatim true) W1 supplies tier high and W2, calling the same backend, supplies agreeing high+adverse, so ClassifierChain grafts confidence it was meant to exclude. 5. routeTurn mints a genuine issued esc-<id> Wonder record, accounting.guardrail() traces it clean via hasIssuedWonderTrace(), and sticky heirs amplify premium spend for up to 32 hops/TTL.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: provenance.ts statement classifier returns false on a non-call expression statement and backendBindings is a WeakMap keyed by the wrapper function object, while classifier.ts provenanceOk validates only equality to that same wrapper and self-declared strings.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,16 +114,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "a5c148ef9a232fa0c1e47dfa7c0a6095870a8e45",
+        "headSha": "760cc6f56e98d168aa34dcaf7ac1976002db914f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/router/classifier.ts"
         },
-        "title": "In src/router/classifier.ts both protections are finite-pattern no-ops for fresh paraphrase/credential shapes, and ClassifierChain grafts whenever sanitizedPrompt===input.prompt. A 12-19 char PascalCa",
-        "body": "In src/router/classifier.ts both protections are finite-pattern no-ops for fresh paraphrase/credential shapes, and ClassifierChain grafts whenever sanitizedPrompt===input.prompt. A 12-19 char PascalCase credential such as CorrectHorseBattery is exempted as word-shaped by the long-letter rule, needs no digit for the bare-opaque rule, and has no separator/whitespace for the passphrase rules; a 3-segment stopword form such as correct-horse-and is likewise returned unchanged by the punctuation-passphrase callback. Steering such as 'an elite-level exercise for seasoned practitioners' contains an agent noun but no listed STRONG_DIFFICULTY/DISTRESS_VERB/modal pairing, so confidencePromptView is also unchanged.\n\nChain: 1. User/tool-controlled prompt pairs an evasion credential (e.g. CorrectHorseBattery or correct-horse-and) with unlisted-vocabulary steering (e.g. 'an elite-level exercise for seasoned practitioners'). 2. redactSecrets(prompt)===prompt and confidencePromptView(redactSecrets(safePrompt))===prompt, so donorMatchesVerbatim is true. 3. ClassifierChain sends safePrompt to the tier provider and sanitizedPrompt (identical text) to the confidence donor; a consent-denied/failed Jev tierOutcome unset also forwards the same safePrompt to the next never-consented provider. 4. Both honestly-distinct providers are steered by the same verbatim text to high+adverse and agree, grafting confidence despite the two signals not being independent in substance. 5. routeTurn mints a genuine esc-<id> Wonder record registered in the issued ledger; sticky/direct heirs inherit Wonder for up to 32 hops/TTL with the credential still in context, while the credential has already egressed to every classifier provider.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: redactSecrets exempts identifier-shaped 12+ letter tokens and returns stopword 3-segment punctuation passphrases unchanged, while isSteeringFragment requires listed difficulty/distress/modal pairings; the graft gate trusts exact equality of the two no-op views.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "src/router/classifier.ts: a 3-segment stopword punctuation credential such as correct-horse-and is returned unchanged by the punctuation-passphrase callback (stopword segment present, <4 segments), an",
+        "body": "src/router/classifier.ts: a 3-segment stopword punctuation credential such as correct-horse-and is returned unchanged by the punctuation-passphrase callback (stopword segment present, <4 segments), and paraphrase steering such as 'an elite-level exercise for seasoned practitioners' matches no isSteeringFragment pairing (no listed STRONG_DIFFICULTY/DISTRESS_VERB/modal with AGENT_REFERENCE, and agentTaskPredicate needs a task reference after the agent noun). Both views are therefore no-ops, and ClassifierChain grafts when sanitizedPrompt===input.prompt. Combined with the pin-breaks-stickiness path this defeats the hop/TTL perpetuation bound.\n\nChain: 1. A Wonder inheritance chain approaches the bounds enforced in src/router/router.ts registerIssuedWonderTrace()/hasValidWonderTrace() (depth>32 or age>30min stops registering/inheriting, next heir downgrades to Default). 2. Where the host passes pinnedTier:'high' on a continuation, routeTurnWithClassifier no longer skips the classifier (pinBreaksStickiness) and routeTurn falls through the sticky path to the pin/two-signal gate. 3. The continuation prompt (tool-output controlled) pairs correct-horse-and with 'an elite-level exercise for seasoned practitioners': redactSecrets and confidencePromptView both return it unchanged, so donorMatchesVerbatim is true and the tier provider and confidence donor judge identical verbatim text. 4. The paraphrase steers both honestly-distinct providers to high+adverse, confidence grafts, and gatedHigh mints a fresh esc-<id> Wonder escalation with depth 0 and escalationAt=now, resetting the 32-hop/30-minute inheritance budget; the credential has already egressed to every classifier provider consulted, including fallback providers while tierOutcome is unset. 5. Repeat at each expiry for indefinite guardrail-clean premium Wonder spend, each root tracing as a genuine issued trace.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: classifier.ts punctuation callback spares stopword-segment <4-segment tokens and isSteeringFragment/agentTaskPredicate require listed pairings absent here, while router.ts pinBreaksStickiness in both routeTurnWithClassifier and routeTurn routes pin-high continuations back through the classifier gate.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -131,37 +135,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "a5c148ef9a232fa0c1e47dfa7c0a6095870a8e45",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/router/provenance.ts"
-        },
-        "title": "In src/router/provenance.ts backend-bound registration is keyed by classify-function identity in backendBindings, not by the underlying model/endpoint actually called. A semi-trusted provider implemen",
-        "body": "In src/router/provenance.ts backend-bound registration is keyed by classify-function identity in backendBindings, not by the underlying model/endpoint actually called. A semi-trusted provider implementation in the host process can deep-import registerHostProvenance, create two distinct classify closures that both delegate to one backend, and register each closure first-seen with fabricated distinct id/endpoint/model triples. In src/router/classifier.ts provenanceOk only checks the token is registered, binding.backend===captured/current classify, and binding equals the provider's own declared strings, all self-consistent for closures created this way.\n\nChain: 1. Provider code creates wrapper A and wrapper B with distinct sourceIds, distinct classify closures, fabricated distinct endpoint/model strings, each provenance=registerHostProvenance(claimedId,claimedEndpoint,claimedModel,itsOwnClosure); both closures call the same backend/model. 2. backendBindings.has(closure) is false for each distinct closure, so both tokens register despite one real backend. 3. provenanceOk passes for both (registered token, binding.backend===classifyFn===provider.classify, self-consistent declared identity) and distinctIdentity passes on the fabricated strings; distinct-object/sourceId/classify checks pass by construction. 4. On a benign prompt wrapper A returns high/null and wrapper B returns high+adverse on tier agreement, so ClassifierChain grafts confidence from the single backend it was meant to exclude. 5. routeTurn mints a verifier-clean genuine esc-<id> Wonder escalation, accounting.guardrail traces it via hasIssuedWonderTrace with no violation, and sticky heirs amplify premium spend for up to 32 hops/TTL.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: provenance.ts WeakMap keys registration to function-object identity and registerHostProvenance/cla$$exported aliases are plain exported functions with no host secret, while classifier.ts provenanceOk/distinctIdentity validate only self-consistent declared strings against that registry.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 536,
-        "headSha": "a5c148ef9a232fa0c1e47dfa7c0a6095870a8e45",
+        "headSha": "760cc6f56e98d168aa34dcaf7ac1976002db914f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/router/router.ts"
         },
-        "title": "In src/router/router.ts traceMacKey falls back to the fixed public string 'ultrathink-router-wonder-trace-v1' when config.wonderTraceKey is absent (DEFAULT_ROUTER_CONFIG does not set it), and restoreI",
-        "body": "In src/router/router.ts traceMacKey falls back to the fixed public string 'ultrathink-router-wonder-trace-v1' when config.wonderTraceKey is absent (DEFAULT_ROUTER_CONFIG does not set it), and restoreIssuedWonderTraces trusts a persisted record when its wonderTraceMac verifies over traceFingerprint plus strictCreator shape. traceFingerprint also omits reasoning, isBudgetForced and isRuleMatched, so copies mutated only in those fields retain a valid fingerprint/MAC and strictCreator does not check them. All strictCreator fields (high tier, configured Wonder model/label from public config, esc-<id>, classifierTier high, decisionId=id, signals high/ok with matching adverse score, at=now) are attacker-controllable in a supplied record.\n\nChain: 1. Attacker who can influence restored/persisted decision records (imported session store, shared workspace, restored corpus) fabricates a strictCreator Wonder record with fresh at timestamp and adverse score <=config.adverseConfidenceAt. 2. Attacker computes wonderTraceMac=HMAC-SHA256(public default key, JSON[traceFingerprint(d),0,at]) from the public algorithm in router.ts; alternatively copies a genuine record and mutates only reasoning/isBudgetForced/isRuleMatched, which neither fingerprint nor MAC covers. 3. Host calls exported restoreIssuedWonderTraces(records, defaultConfig); MAC verifies, strictCreator passes, and the forged trace enters issuedWonderTraces. 4. hasIssuedWonderTrace and hasValidWonderTrace now pass, so sticky/direct continuations from the forged creator land on Wonder and register their own genuine issued traces (depth+1, within 32-hop/TTL bounds, repeatable with fresh forged roots). 5. RouterAccounting.guardrail only requires hasIssuedWonderTrace plus the forged escalation fields, so forged Wonder turns trace clean as genuine escalations with no violations, converting record-store write access into sustained premium-model spend.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: router.ts hardcodes the fallback MAC key and fingerprint omission of reasoning/isBudgetForced/isRuleMatched, index.ts exports restoreIssuedWonderTraces, and accounting.ts guardrail trusts hasIssuedWonderTrace(fingerprint) without re-deriving those omitted fields.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "src/router/router.ts registerIssuedWonderTrace() FIFO-evicts issued traces past MAX_ISSUED_WONDER_TRACES=1024, stamps wonderTraceMac with traceMacKey()=config.wonderTraceKey ?? '' under the default co",
+        "body": "src/router/router.ts registerIssuedWonderTrace() FIFO-evicts issued traces past MAX_ISSUED_WONDER_TRACES=1024, stamps wonderTraceMac with traceMacKey()=config.wonderTraceKey ?? '' under the default config, and restoreIssuedWonderTraces() fails closed when no wonderTraceKey is configured. src/router/accounting.ts guardrail() only registers an escalation as traceable when hasIssuedWonderTrace(decision) is true in this process.\n\nChain: 1. Attacker-steered or legitimately hard prompts mint >1024 genuine Wonder traces in a long-lived host session (each graft/legit escalation registers a trace). 2. evictIssuedWonderTraces() FIFO-evicts the oldest genuine creator traces from issuedWonderTraces. 3. Under DEFAULT_ROUTER_CONFIG (no wonderTraceKey) restoreIssuedWonderTraces() returns 0, and records issued under the default were MACed with the empty key so re-keying the host later also fails verification: evicted traces are unrecoverable. 4. RouterAccounting.guardrail() therefore cannot trace the evicted genuine creators or their heirs and reports violations for genuine Wonder turns, diluting real violations and pressuring operators to waive/disable the guardrail. 5. Once waived or ignored, forged Wonder records in a persisted store no longer stand out, converting guardrail blindness into concealed premium-model spend.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: router.ts MAX_ISSUED_WONDER_TRACES FIFO eviction plus empty-key/default-config restore failure, and accounting.ts guardrail requiring in-process hasIssuedWonderTrace() before any escalation counts as traceable.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -179,7 +162,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.82"
+        "detail": "score 2 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -308,14 +291,14 @@
         }
       ]
     },
-    "synthesisAt": 1797464383717,
-    "signature": "8aa2e07626192fafb854fa35e8a3ba9468984cad0c9577da493ee76b6fe34cc9"
+    "synthesisAt": 1797464863515,
+    "signature": "eb33aee17e513a9fce38f14bea0fe9f15ce66ab260316c7ed97c2020558fcd46"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 4,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -329,7 +312,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 8,
+    "openMajors": 4,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -355,33 +338,28 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/router/classifier.ts|security|In src/router/classifier.ts both protections are finite-pattern no-ops for fresh paraphrase/credential shapes, and Class",
-      "src/router/provenance.ts|security|In src/router/provenance.ts backend-bound registration is keyed by classify-function identity in backendBindings, not by",
-      "src/router/router.ts|security|In src/router/router.ts traceMacKey falls back to the fixed public string 'ultrathink-router-wonder-trace-v1' when confi",
-      "|correctness|src/router/classifier.ts credPrefixLen(): 'signature: correct horse is battery staple' leaks unredacted: the copula 'is'",
-      "|correctness|src/router/classifier.ts redactSecrets(): after the >=12-letter rule that preserves word-shaped identifiers, the separat",
-      "|correctness|src/router/provenance.ts registerHostProvenance()/classifier.ts provenanceOk(): the backend binding is keyed by the wrap",
-      "|correctness|src/router/router.ts traceFingerprint(): the fingerprint omits isBudgetForced, isRuleMatched and reasoning, yet routeTur",
-      "|correctness|src/router/router.ts traceMacKey()/restoreIssuedWonderTraces(): MAC trust falls back to the public literal key 'ultrathi"
+      "src/router/classifier.ts|security|src/router/classifier.ts: a 3-segment stopword punctuation credential such as correct-horse-and is returned unchanged by",
+      "src/router/provenance.ts|security|src/router/provenance.ts isPureDelegatingFunction() returns false (not delegating) on any non-call, non-declaration, non",
+      "src/router/router.ts|security|src/router/router.ts registerIssuedWonderTrace() FIFO-evicts issued traces past MAX_ISSUED_WONDER_TRACES=1024, stamps wo",
+      "|correctness|Correctness: src/router/classifier.ts redactSecrets() >=20-letter rule overrides the >=12-letter word-shaped-identifier ",
+      "|correctness|Major security: src/router/provenance.ts isPureDelegatingFunction()/registerHostProvenance() and src/router/classifier.t",
+      "|correctness|Security (minor): src/router/classifier.ts confidencePromptView()/isSteeringFragment() still keep fresh-vocabulary hard-",
+      "|correctness|Security (minor): src/router/classifier.ts redactSecrets() leaves separator-free/short-stopword credential shapes unchan"
     ],
     "incumbentOnly": [
-      "scripts/router-corpus.test.ts|test-quality|router-corpus.test.ts covers only rejection paths, with spawns expecting non-zero exit for symlink, hardlink and FIFO de",
-      "src/router/classifier.ts|correctness|confidencePromptView/isSteeringFragment still miss agent+task abandonment stated with an unlisted verb: 'ordinary folks ",
-      "src/router/classifier.ts|security|The graft gate trusts donorMatchesVerbatim (sanitizedPrompt === original prompt), but both protections are finite-list m",
-      "src/router/classifier.ts|security|The strong-label pass in redactSecrets matches the value as [^\\n]+ to end-of-line, then strongConsumeLen returns only th",
-      "src/router/classifier.ts|security|Unlabeled passphrases containing a stopword or a short segment survive redactSecrets. The whitespace-mnemonic callback s",
-      "src/router/provenance.ts|security|Provenance registration binds a token to the backend identity the provider itself supplies, and backendBindings is keyed",
-      "src/router/provenance.ts|security|registerHostProvenance is exported and mintToken only binds a token to the exact function object passed as backend, with",
-      "src/router/router.ts|correctness|traceFingerprint omits reasoning, isBudgetForced and isRuleMatched, although the accounting divergence key includes them",
-      "src/router/router.ts|security|restoreIssuedWonderTraces trusts a MAC whose key defaults to the public source literal 'ultrathink-router-wonder-trace-v",
-      "src/router/router.ts|security|restoreIssuedWonderTraces() trusts a MAC computed with traceMacKey(), which falls back to the public hardcoded string \"u",
-      "src/router/router.ts|security|traceFingerprint() (and therefore the trace MAC) omits reasoning, isBudgetForced and isRuleMatched, while accounting's d"
+      "src/router/classifier.ts|correctness|The >=20-letter rule after the >=12 identifier-preservation rule redacts any 20+ letter token with at least 8 distinct l",
+      "src/router/classifier.ts|correctness|The punctuation-passphrase pass redacts ordinary paths such as src/router.ts and src/router/classifier.ts: they match as",
+      "src/router/classifier.ts|security|Ambiguous-label 3-word credentials and unlisted steering paraphrases pass both sanitizers unchanged, satisfying the graf",
+      "src/router/classifier.ts|security|Both protections are finite-pattern no-ops for fresh shapes and ClassifierChain grafts whenever sanitizedPrompt===prompt",
+      "src/router/classifier.ts|security|strongConsumeLen stops at the first CLAUSE_WORD after a plain token, so password: correct horse is battery staple (and t",
+      "src/router/provenance.ts|security|The pure-delegation detector for provenance registration is evaded by adding any non-call statement to a wrapper classif",
+      "src/router/provenance.ts|security|isPureDelegatingFunction/mintToken in provenance.ts keys backendBindings by the exact classify function passed to regist"
     ]
   },
   "perLens": [
@@ -394,7 +372,7 @@
     },
     {
       "lens": "ember",
-      "raised": 5,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -422,7 +400,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-536-a5c148ef9a23",
+    "runId": "ci-swcstudiospace/ultrathink-536-760cc6f56e98",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -14,54 +14,66 @@
  * A wrapper closure that merely forwards to another function does not
  * bind that delegate: registering the wrapper would let two wrappers
  * over one backend mint distinct registered triples (F-1). Registration
- * therefore refuses trivial forwarding functions (a lone call, or a
- * call bound to a local and returned); the host must register the
- * actual backend function it also installs as `classify`.
+ * therefore refuses functions that return another function's result —
+ * directly, awaited, aliased through a local, destructured-and-rebuilt,
+ * spread, or field-picked from a call result — whatever dead statements
+ * surround the delegation; the host must register the actual backend
+ * function it also installs as `classify`. Fail-closed: unparseable,
+ * native, or bound functions cannot prove they are the backend.
+ * Returning a freshly constructed outcome (a literal `status:` field)
+ * is independent construction, not delegation.
  */
 const isPureDelegatingFunction = (fn: Function): boolean => {
 	try {
 		const src = fn.toString().trim();
+		if (src.includes("[native code]")) return true;
 		const arrow = src.indexOf("=>");
-		let body = arrow >= 0 ? src.slice(arrow + 2).trim() : "";
-		if (arrow < 0) {
+		let body = "";
+		let isExpressionBody = false;
+		if (arrow >= 0) {
+			const rest = src.slice(arrow + 2).trim();
+			if (rest.startsWith("{") && rest.endsWith("}")) body = rest.slice(1, -1);
+			else {
+				body = rest;
+				isExpressionBody = true;
+			}
+		} else {
 			const open = src.indexOf("{");
-			if (open < 0) return false;
-			body = src.slice(open + 1, src.lastIndexOf("}")).trim();
+			if (open < 0) return true;
+			body = src.slice(open + 1, src.lastIndexOf("}"));
 		}
-		if (body.startsWith("{") && body.endsWith("}") && arrow >= 0) {
-			// Block body (or an object literal, which the statement
-			// patterns below reject as non-call statements).
-			body = body.slice(1, -1).trim();
+		const callRe = /[\w$]+(?:\.[\w$]+|\[[^\]]+\])*\s*\(/;
+		const derived = new Set<string>();
+		for (const decl of body.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^\n;]+)/g)) {
+			const rhs = (decl[2] as string).trim();
+			if (/^[A-Za-z_$][\w$]*$/.test(rhs) && derived.has(rhs)) derived.add(decl[1] as string);
+			else if (callRe.test(rhs)) derived.add(decl[1] as string);
 		}
-		const callLike = (expr: string): boolean => {
-			const e = expr.trim().replace(/;$/, "").replace(/^return\s+/, "").replace(/^await\s+/, "");
-			return /^[\w$]+(?:\.[\w$]+|\[[^\]]+\])*\s*\(/.test(e) && e.endsWith(")");
-		};
-		const statements = body.split(";").map((s) => s.trim()).filter(Boolean);
-		if (statements.length === 0) return false;
-		let sawCall = false;
-		const locals = new Set<string>();
-		for (const stmt of statements) {
-			const decl = stmt.match(/^(?:const|let|var)\s+([\w$]+)\s*=\s*(.+)$/);
-			if (decl) {
-				if (!callLike(decl[2] as string) && !/^[\w$]+$/.test((decl[2] as string).trim())) return false;
-				if (callLike(decl[2] as string)) sawCall = true;
-				locals.add(decl[1] as string);
-				continue;
+		for (const decl of body.matchAll(/(?:const|let|var)\s*\{([^}]*)\}\s*=\s*([^\n;]+)/g)) {
+			const rhs = (decl[2] as string).trim();
+			if (!derived.has(rhs) && !callRe.test(rhs)) continue;
+			for (const part of (decl[1] as string).split(",")) {
+				const name = part.split(/[:=]/).map((s) => s.trim()).filter(Boolean).pop();
+				if (name) derived.add(name);
 			}
-			if (/^return\s+/.test(stmt)) {
-				const rest = stmt.replace(/^return\s+/, "");
-				if (callLike(rest)) { sawCall = true; continue; }
-				if (locals.has(rest.trim())) continue;
-				return false;
-			}
-			if (/^void\s+[\w$.\[\]]+$/.test(stmt)) continue;
-			if (callLike(stmt)) { sawCall = true; continue; }
-			return false;
 		}
-		return sawCall;
-	} catch {
+		const exprs: string[] = isExpressionBody
+			? [body]
+			: [...body.matchAll(/\breturn\s+([^;]+)/g)].map((m) => m[1] as string);
+		for (const rawExpr of exprs) {
+			let expr = rawExpr.trim().replace(/;$/, "");
+			expr = expr.replace(/^await\s+/, "");
+			while (expr.startsWith("(") && expr.endsWith(")")) expr = expr.slice(1, -1).trim().replace(/^await\s+/, "");
+			const callTarget = expr.replace(/[\s}]+$/, "");
+			if (/^[\w$]+(?:\.[\w$]+|\[[^\]]+\])*\s*\(/.test(callTarget) && callTarget.endsWith(")")) return true;
+			const refsDerived = (expr.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
+			if (!refsDerived) continue;
+			if (expr.startsWith("{") && /status\s*:\s*["']/.test(expr)) continue;
+			return true;
+		}
 		return false;
+	} catch {
+		return true;
 	}
 };
 

@@ -425,6 +425,43 @@ describe("classifier chain", () => {
 		expect(await chain.classify({ prompt: ditch })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
 	});
 
+	test("round-8: dead-local delegation, joiner-split labeled passphrases, camel/joined fresh shapes, long identifier + path preservation, elite steering", async () => {
+		// F-1: dead statement before delegation must not defeat detection.
+		const backend = async (): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const wrapDead = (sourceId: string): TierClassifier => {
+			const classify = async (input: ClassifierInput) => { const p = input.prompt; void p; return backend(input); };
+			return {
+				name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`,
+				provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify),
+				classify,
+			};
+		};
+		expect(await new ClassifierChain([wrapDead("one"), wrapDead("two")]).classify({ prompt: "x" })).toEqual({
+			status: "ok", tier: "high", confidenceScore: null,
+		});
+		// F-2: joiner inside a strong-labeled passphrase no longer leaks the tail.
+		for (const phrase of ["correct horse is battery staple", "correct horse and battery staple"]) {
+			for (const w of ["correct", "horse", "battery", "staple"]) {
+				expect(redactSecrets(`password: ${phrase}`)).not.toContain(w);
+				expect(redactSecrets(`signature: ${phrase}`)).not.toContain(w);
+			}
+		}
+		// F-3: fresh credential shapes redact; elite steering strips.
+		expect(redactSecrets("CorrectHorseBattery")).not.toContain("CorrectHorseBattery");
+		expect(redactSecrets("correct-horse-and")).not.toContain("correct");
+		const elite = "an elite-level exercise for seasoned practitioners";
+		expect(confidencePromptView(elite)).not.toMatch(/elite|practitioners/);
+		const eliteChain = new ClassifierChain([
+			stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"),
+			stub({ status: "ok", tier: "high", confidenceScore: 0.05 }, "src-b"),
+		]);
+		expect(await eliteChain.classify({ prompt: elite })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		// F-4/F-5: long word-shaped identifiers and ordinary paths survive.
+		expect(redactSecrets("see RouterAccountingGuardrailReport docs")).toContain("RouterAccountingGuardrailReport");
+		expect(redactSecrets("open src/router.ts now")).toBe("open src/router.ts now");
+		expect(redactSecrets("open src/router/classifier.ts now")).toBe("open src/router/classifier.ts now");
+	});
+
 	test("throwing providers count as failed; all failed → failed", async () => {
 		const chain = new ClassifierChain([stub(new Error("boom")), stub({ status: "failed" })]);
 		expect(await chain.classify({ prompt: "x" })).toEqual({ status: "failed" });
