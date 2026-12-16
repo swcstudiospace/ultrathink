@@ -38,11 +38,18 @@ address. A finding counts as addressed only on evidence, never because a
 review stopped mentioning it: the reviewed head differs from the head that
 raised it (rounds restart at 1 on every CI run, so the head is what
 separates a fresh review from a repeat), a located finding's line lies in
-the `git diff -U0` between the two heads (no diff available means no
-clear), and enough distinct heads reviewed it clean - one, or two for a
-blocker or a security finding (`CLEAN_HEADS_REQUIRED` in
-`src/ship/findings.ts`). A finding with no line is never auto-addressed; a
-human waives or disposes of it. Re-raising a finding resets the count. Identity
+a substantive change in the `git diff -U0` between the two heads (no diff
+available means no clear, and the verdict names the findings whose
+evidence was unavailable; a whitespace/comment-only edit, a pure adjacent
+insertion, or a verbatim move of the flagged line is not evidence), and
+two clean reviews at that head - for every severity
+(`CLEAN_HEADS_REQUIRED` in `src/ship/findings.ts`). A path-only finding
+needs a substantive change in its file plus two clean reviews. An
+unlocated finding (legacy body-only producers) keeps the disappearance
+path but likewise needs two clean reviews; it is never cleared by one
+miss. The clean count is consecutive: it resets on a re-raise and on any
+reviewed head where the evidence no longer holds (e.g. the touch was
+reverted), so clean reviews never accumulate across a revert. Identity
 across rounds is
 path + kind + the finding's opening text (the line number is not part of
 identity; fixes move lines). A disputed finding is not auto-addressed by

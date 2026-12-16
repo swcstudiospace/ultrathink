@@ -454,6 +454,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// The most recent round's security-stage run records, for the verdict's
 	// stage line (Greptile-Parity Phase 4). Empty until a round reconciles.
 	let lastStageRuns: StageRun[] = [];
+	let lastEvidenceUnavailable: string[] = [];
 	// The most recent round's five-suite record, for the verdict's
 	// shadow section. Empty until a round reconciles.
 	let lastCiSuitesInfo: CiSuitesVerdictInfo | undefined;
@@ -495,7 +496,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				`muse-ci: no diff ${raisedHead.slice(0, 12)}..${reviewedHead.slice(0, 12)}; findings raised on ${raisedHead.slice(0, 12)} stay open`,
 			);
 		}
-		changedCache.set(key, ranges);
+		if (ranges) changedCache.set(key, ranges);
 		return ranges;
 	};
 	const reconcile = async (result: ReviewResult, round: number): Promise<void> => {
@@ -531,11 +532,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const shadowRaws: RawFinding[] = [...raws];
 		lastStageRuns = security.stageRuns;
 		const reviewedHead = result.headSha ?? head;
-		const { raised } = reconcileRound(ledger, raws, {
+		const { raised, evidenceUnavailable } = reconcileRound(ledger, raws, {
 			round,
 			headSha: reviewedHead,
 			changedSince: (raisedHead) => changedSince(raisedHead, reviewedHead),
 		});
+		lastEvidenceUnavailable = evidenceUnavailable.map((f) => f.id);
 		// Accepted-risk waivers (Phase 4, SCA): applied to the reconciled
 		// records before scoring, so a waived introduction is on the ledger
 		// with its reason and out of the arithmetic - recorded, not skipped.
@@ -794,7 +796,18 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				body: buildVerdictComment({
 					rounds,
 					outcome,
-					...(stopNote ? { stopNote } : {}),
+					...((stopNote || lastEvidenceUnavailable.length > 0)
+						? {
+								stopNote: [
+									stopNote,
+									lastEvidenceUnavailable.length > 0
+										? `Change evidence unavailable for ${lastEvidenceUnavailable.join(", ")} (git diff failed); findings kept open and retried on the next head.`
+										: "",
+								]
+									.filter(Boolean)
+									.join(" "),
+							}
+						: {}),
 					ledger,
 					...(driverScore ? { driverScore } : {}),
 					driverScoreGate: driverScoreGateMode(config),
@@ -891,9 +904,25 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		headSha: head,
 		now,
 		review: async (headSha) => {
-			const result = await review(headSha);
+			let result = await review(headSha);
 			rounds.push(result);
 			await reconcile(result, rounds.length);
+			// Confirmation reviews: a clean review whose driver score is still
+			// pending the second clean review (CLEAN_HEADS_REQUIRED=2 for all)
+			// gets fresh independent reviews of the same fixed head, rather
+			// than stopping needs-fixes with nothing left for a fixer to fix.
+			for (
+				let i = 0;
+				i < 2 && result.status === "completed" && result.comments.length === 0 &&
+				result.driverScore && result.driverScore.score < config.minScore;
+				i++
+			) {
+				const again = await review(headSha);
+				rounds.push(again);
+				await reconcile(again, rounds.length);
+				result = again;
+				if (again.driverScore && again.driverScore.score >= config.minScore) break;
+			}
 			return result;
 		},
 		fix: async (findings, headSha, round) => {
