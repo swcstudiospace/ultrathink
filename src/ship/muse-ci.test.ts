@@ -114,10 +114,9 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		expect(parseGhJsonObjects('log line\n{"filename":"src/a.ts","patch":"x"}')).toEqual([]);
 		expect(parseGhJsonObjects('warning: hi\n{"filename":"src/a.ts","patch":"x"}\n')).toEqual([]);
 		// First-unit and NDJSON shapes (no preceding log text) still parse.
-		expect(parseGhJsonObjects('{"filename":"src/a.ts","patch":"x"}\n{"filename":"src/b.ts"}')).toEqual([
-			{ filename: "src/a.ts", patch: "x" },
-			{ filename: "src/b.ts" },
-		]);
+		expect(
+			parseGhJsonObjects('{"filename":"src/a.ts","patch":"x"}\n{"filename":"src/b.ts"}'),
+		).toEqual([{ filename: "src/a.ts", patch: "x" }, { filename: "src/b.ts" }]);
 	});
 
 	test("comment-first insertion block still anchors when a later line is code (F-10)", () => {
