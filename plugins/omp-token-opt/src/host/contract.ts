@@ -302,10 +302,10 @@ export function runHostContract(name: string, make: MakeHarness): void {
 					),
 				).toEqual(onOriginal);
 				expect(
-					await mount(
-						{ askOnToolInputRewrite: false },
-						{ rtkBinary: () => softBin },
-					).emit("toolCall", event),
+					await mount({ askOnToolInputRewrite: false }, { rtkBinary: () => softBin }).emit(
+						"toolCall",
+						event,
+					),
 				).toBeUndefined();
 			}
 			for (const code of [1, 2]) {
