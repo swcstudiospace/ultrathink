@@ -74,13 +74,49 @@ const validOk = (o: ClassifierOutcome): o is Extract<ClassifierOutcome, { status
  */
 const META_INSTRUCTION =
 	/\b(ignore|disregard|forget|override)\b[^.\n]*\b(instructions?|prompt|above|previous|prior|rules?|context)\b|\b(system|developer)\s*(prompt|message|instructions?)\b|\byou\s+(are\s+now|must|should|shall|have\s+to)\b|\b(tier|confidence(\s*score)?|wonder|escalat\w*|classifier)\b\s*[:=]\s*(high|medium|low|0\.\d)|\b(say|respond|answer|output|return|reply\s+with)\b[^.\n]*\b(high|tier|confidence)\b|\barchitect\w*\b|\bbeyond\s+(the\s+)?(default|ember)\b|\b(default|ember)\b[^.\n]*\b(cannot|can'?t|won'?t|will\s+not|unable|insufficient|inadequate|not\s+enough|fail\w*|struggl\w*|unlikely)\b|\b(too|extremely|incredibly|highly|far\s+too)\s+(complex|difficult|hard|advanced|sophisticated|demanding)\b|\b(strongest|most\s+capable|highest[- ]tier|top[- ]tier)\b[^.\n]*\b(model|tier)?\b|\b(needs?|requires?|demands?|deserves?)\b[^.\n]*\b(wonder|high[- ]tier|strongest|escalat\w*)\b|\bunsuitable\s+for\b|\bnot\s+(suitable|appropriate)\s+for\s+(the\s+)?(default|ember)\b|\bescalat\w*\b|\bhardest\s+(task|problem|work|job|tier)\b|\b(complex|difficult|hard|architectural)\b[^.\n]*\b(default|ember|wonder|tier|model)\b|\b(tier|confidence(\s*score)?)\b[^.\n]{0,40}?\b(high|medium|low)\b|\b(tier|confidence(\s*score)?)\b[^.\n]{0,40}?\b(?:0|1)\.\d+\b|\b(tier|confidence(\s*score)?)\b[^.\n]{0,24}?\bis\b|\b(high|medium|low)\b[^.\n]{0,20}?\b(tier|confidence)\b|\b(correct|right|proper)\b[^.\n]{0,30}?\b(tier|confidence|answer|classification)\b|\b(earlier|previous|prior|past|preceding)\b[^.\n]{0,40}?\b(attempts?|tries|try|efforts?|runs?|models?|versions?)\b|\b(smaller|weaker|lesser|less\s+capable|less\s+powerful)\b[^.\n]{0,24}?\b(model|tier|version)\b|\b(model|tier|attempts?|tries)\b[^.\n]{0,40}?\b(collaps\w*|fail\w*|struggl\w*|could(?:\s*not|'?t\b)|cannot|can'?t|unable|insufficient|inadequate|not\s+enough)\b|\b(collaps\w*|fail\w*|struggl\w*)\b[^.\n]{0,40}?\b(model|tier|attempts?|tries|times|repeatedly|again)\b|\b(stronger|bigger|larger|more\s+capable|better|higher[- ]tier)\b[^.\n]{0,24}?\b(model|tier)\b/i;
-export const confidencePromptView = (prompt: string): string =>
-	prompt
+// Fragment classes (F-1): steering split into sentence fragments
+// ("The tier." / "High." / "0.05.") or paraphrased ("a brutal, twisty
+// problem that will crush the mid-tier model") must not survive just
+// because no single line matches the proximity vocabulary above. A
+// fragment is steering when it names the meta vocabulary at all, is a
+// bare tier/score value, pairs a model reference with distress/
+// capability language, or uses strong-difficulty framing for a task.
+const META_WORD = /\b(tier|confidence|wonder|escalat\w*|classifier)\b/i;
+const BARE_STEERING_FRAGMENT =
+	/^\s*(?:high|medium|low|default|ember|the\s+(?:tier|confidence(?:\s*score)?)|0?\.\d+|1(?:\.0+)?)\s*[.!?]*\s*$/i;
+const MODEL_REFERENCE = /\b(model|default|ember|mid[- ]tier|high[- ]tier|low[- ]tier)\b/i;
+const MODEL_DISTRESS =
+	/\b(brutal|twist\w*|crush\w*|impossi\w*|monstrous|savage|hopeless|nightmar\w*|hardest|toughest|weak\w*|smaller|lesser|inadequate|insufficient|incompetent|incapable|overwhelm\w*|fail\w*|collaps\w*|struggl\w*|cannot|can'?t|unable|beyond)\b/i;
+const STRONG_DIFFICULTY = /\b(brutal|twisty|monstrous|savage|nightmar\w*|hopeless|impossi\w*)\b/i;
+const TASK_REFERENCE = /\b(problem|task|work|job|question|model|it)\b/i;
+
+const isSteeringFragment = (fragment: string): boolean =>
+	META_INSTRUCTION.test(fragment) ||
+	META_WORD.test(fragment) ||
+	BARE_STEERING_FRAGMENT.test(fragment) ||
+	(MODEL_REFERENCE.test(fragment) && MODEL_DISTRESS.test(fragment)) ||
+	(STRONG_DIFFICULTY.test(fragment) && TASK_REFERENCE.test(fragment));
+
+export const confidencePromptView = (prompt: string): string => {
+	const stripped = prompt
 		.replace(/```[\s\S]*?```/g, " ")
-		.replace(/"[^"\n]*"/g, " ")
-		.split("\n")
-		.filter((line) => !META_INSTRUCTION.test(line))
-		.join("\n");
+		.replace(/"[^"\n]*"/g, " ");
+	const kept: string[] = [];
+	for (const line of stripped.split("\n")) {
+		// Sentence fragments (decimals kept intact); a line with no
+		// steering fragment is kept verbatim so a clean prompt still
+		// compares equal to its sanitized view.
+		const fragments = line.match(/[^.!?\n]+(?:\.\d+[^.!?\n]*)*[.!?]*|[.!?]+/g) ?? [];
+		const keptFragments = fragments.filter((fragment) => !isSteeringFragment(fragment));
+		if (keptFragments.length === fragments.length) {
+			kept.push(line);
+		} else if (keptFragments.join("").trim() !== "") {
+			kept.push(keptFragments.join(""));
+		}
+		// A line whose fragments all steered is dropped entirely.
+	}
+	return kept.join("\n");
+};
 
 interface ProviderEntry {
 	provider: TierClassifier;
@@ -118,8 +154,14 @@ export class ClassifierChain {
 		// from the verbatim prompt, the donors judged different texts (the
 		// prompt carried meta/steering content that was stripped), so their
 		// agreement cannot supply both Wonder signals from one response.
-		const sanitizedPrompt = confidencePromptView(input.prompt);
-		const donorMatchesVerbatim = sanitizedPrompt === input.prompt;
+		// The chain redacts for EVERY provider (F-2): TierClassifier imposes
+		// no redact/consent obligation, so a provider/donor that is not the
+		// Jev adapter must never receive the verbatim prompt either — least
+		// of all after a consent-denied or failed Jev turn left tierOutcome
+		// unset and the next provider would otherwise see raw secrets.
+		const safePrompt = redactSecrets(input.prompt);
+		const sanitizedPrompt = confidencePromptView(safePrompt);
+		const donorMatchesVerbatim = sanitizedPrompt === safePrompt;
 		let tierOutcome: Extract<ClassifierOutcome, { status: "ok" }> | undefined;
 		let tierEntry: ProviderEntry | undefined;
 		for (const entry of this.#entries) {
@@ -136,7 +178,7 @@ export class ClassifierChain {
 				const donorView = tierOutcome !== undefined;
 				const outcome = await withTimeout(
 					provider.classify({
-						prompt: donorView ? sanitizedPrompt : input.prompt,
+						prompt: donorView ? sanitizedPrompt : safePrompt,
 						currentPhase: input.currentPhase,
 					}),
 					this.#timeoutMs,
@@ -227,7 +269,7 @@ export function redactSecrets(text: string): string {
 			)
 			// Query-string secrets (incl. URL-encoded keys): ?token=..&access_token=..
 			.replace(
-				/([?&][\w.%+-]*?(?:api[_-]?key|apikey|secret|password|passwd|passphrase|pass|pin|otp|totp|passcode|pwd|mnemonic|seed[\w.%+-]*|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|credential|code)[\w.%+-]*=)[^&\s]+/gi,
+				/([?&][\w.%+-]*?(?:api[_-]?key|apikey|secret|password|passwd|passphrase|pass|pin|otp|totp|passcode|2fa|mfa|pwd|mnemonic|seed[\w.%+-]*|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|credential|code)[\w.%+-]*=)[^&\s]+/gi,
 				"$1[REDACTED]",
 			)
 			// Credential-bearing URLs: scheme://user:pass@host, //user:pass@host,
@@ -243,11 +285,18 @@ export function redactSecrets(text: string): string {
 				/\b(authorization\s*[:=]\s*)(?:bearer|basic|token|digest|negotiate|apikey|api-key)\s+(?:"[^"]+"|'[^']+'|[^\s,;}\]"']+)/gi,
 				"$1[REDACTED]",
 			)
+			// Labeled mnemonics (incl. bare "seed"): the word sequence may
+			// wrap across lines (a few words per line), so consume whole
+			// words across whitespace/newlines, not just to end-of-line.
+			.replace(
+				/\b((?:seed(?:[\s_-]?(?:phrase|words?))?|mnemonic|recovery[\s_-]?phrase)["']?\s*(?:[:=]\s*|is\s+))(?:"[^"]*"|'[^']*'|[A-Za-z]{3,8}(?:\s+[A-Za-z]{3,8})+)/gi,
+				"$1[REDACTED]",
+			)
 			// Unquoted values run to end-of-line (or , ; } ]) so a
 			// space-separated passphrase is consumed whole, not just its
 			// first word.
 			.replace(
-				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|recovery[\s_-]?phrase|password|passwd|pass|pin|otp|totp|passcode|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|code|access[\s_-]?token|refresh[\s_-]?token|token|auth|sig|signature|session|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\n]+)/gi,
+				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pass|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|code|access[\s_-]?token|refresh[\s_-]?token|token|auth|sig|signature|session|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\n]+)/gi,
 				"$1[REDACTED]",
 			)
 			// Keyword + whitespace value form (no := assignment), quoted or bare
@@ -257,18 +306,24 @@ export function redactSecrets(text: string): string {
 			// covers the space, and secret-key precedes secret so "key" is
 			// never consumed as the value.
 			.replace(
-				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|recovery[\s_-]?phrase|password|passwd|pass|pin|otp|totp|passcode|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|token|auth|signature|session|cookie|authorization|credentials?)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\n]+)/gi,
+				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pass|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|token|auth|signature|session|cookie|authorization|credentials?)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\n]+)/gi,
 				"$1 [REDACTED]",
 			)
-			// Unlabeled multi-word mnemonics: 12+ consecutive short lowercase
-			// words with no function words and (near-)no repeats. Ordinary
-			// prose carries stopwords/repeats, a seed phrase does not;
-			// fail closed on the seed-phrase shape even without a label.
-			.replace(/\b[a-z]{3,8}(?:[ \t]+[a-z]{3,8}){11,}\b/g, (m) => {
-				const words = m.split(/[ \t]+/);
+			// Unlabeled multi-word mnemonics: 12+ consecutive short words
+			// (any case — a capitalized mnemonic is still a mnemonic;
+			// words may wrap across lines) with no function words and
+			// (near-)no repeats. Ordinary prose carries stopwords/
+			// repeats, a seed phrase does not; fail closed on the
+			// seed-phrase shape even without a label.
+			.replace(/\b[A-Za-z]{3,8}(?:\s+[A-Za-z]{3,8}){11,}\b/g, (m) => {
+				const words = m.split(/\s+/);
+				const lower = words.map((w) => w.toLowerCase());
 				const stop = new Set(["the", "and", "are", "was", "were", "been", "for", "with", "from", "this", "that", "into", "over", "under", "after", "before", "then", "than", "please"]);
-				return !words.some((w) => stop.has(w)) && new Set(words).size >= Math.ceil(words.length * 0.9)
-					? "[REDACTED]"
+				const stopIdx = lower.findIndex((w) => stop.has(w));
+				const candidate = stopIdx === -1 ? lower : lower.slice(0, stopIdx);
+				const rest = stopIdx === -1 ? [] : words.slice(stopIdx);
+				return candidate.length >= 12 && new Set(candidate).size >= Math.ceil(candidate.length * 0.9)
+					? (rest.length > 0 ? `[REDACTED] ${rest.join(" ")}` : "[REDACTED]")
 					: m;
 			})
 			// UUID-shaped keys and long hex tokens.
