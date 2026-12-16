@@ -21,6 +21,7 @@
  * to finding ids, and a finding counts as addressed only when a later
  * round, reviewing the fixed head, no longer raises it.
  */
+import { type ChangedRanges, locationChanged } from "./finding-evidence.ts";
 import { GREPTILE_MAX_SCORE } from "./types.ts";
 
 /** Rubric version stamped on every finding and computed score. Changes are owner-only. */
@@ -298,16 +299,28 @@ export interface ReconcileResult {
  * Folds one round's raw findings into the ledger. A raw finding matching an
  * open ledger finding (same match key) re-raises it: location and head move
  * to the new round's values, identity and disposition stay. An unmatched
- * raw finding becomes a new record with the next id. An open finding from
- * an earlier round that this round does not raise counts as addressed -
- * the fix landed, and the re-review of the fixed head no longer sees it.
- * Disputed findings are exempt from that auto-transition: a dispute is a
- * human stance, and disappearance alone does not settle it.
+ * raw finding becomes a new record with the next id.
+ *
+ * An open finding this round does not raise is addressed only on evidence,
+ * never on disappearance alone (a reviewer miss must not launder a finding):
+ * the reviewed head differs from the head that raised it and its location is
+ * in the diff between the two heads (`changedSince`; absent evidence keeps a
+ * located finding open). A finding citing only a file clears on any change in
+ * that file; a finding citing no file has nothing to check and is never
+ * auto-addressed (a human waives or disposes of it). Rounds restart at 1 on
+ * every CI run, so the head, not the round number, is what
+ * separates a fresh review from a repeat. Disputed findings are exempt: a
+ * dispute is a human stance.
  */
 export function reconcileRound(
 	ledger: FindingLedger,
 	raws: readonly RawFinding[],
-	input: { round: number; headSha: string },
+	input: {
+		round: number;
+		headSha: string;
+		/** Raised-head line ranges changed between `raisedHead` and this round's head, when a diff is available. */
+		changedSince?: (raisedHead: string) => ChangedRanges | undefined;
+	},
 ): ReconcileResult {
 	const openByKey = new Map<string, Finding>();
 	for (const finding of ledger.findings) {
@@ -369,16 +382,35 @@ export function reconcileRound(
 		seen.add(finding.id);
 	}
 	const addressed: Finding[] = [];
+	// One diff lookup per distinct raised head per round, however many open
+	// findings share it; unlocated and path-only findings never look one up.
+	const rangesByHead = new Map<string, ChangedRanges | undefined>();
+	const rangesFor = (raisedHead: string): ChangedRanges | undefined => {
+		if (!rangesByHead.has(raisedHead))
+			rangesByHead.set(raisedHead, input.changedSince?.(raisedHead));
+		return rangesByHead.get(raisedHead);
+	};
 	for (const finding of ledger.findings) {
 		if (
-			finding.disposition.status === "open" &&
-			finding.roundRaised < input.round &&
-			!seen.has(finding.id)
+			finding.disposition.status !== "open" ||
+			seen.has(finding.id) ||
+			finding.headSha === input.headSha
 		) {
-			finding.disposition = { status: "addressed", round: input.round };
-			finding.roundResolved = input.round;
-			addressed.push(finding);
+			continue;
 		}
+		const location = finding.location;
+		if (!location) continue;
+		const ranges = rangesFor(finding.headSha);
+		// A cited line must itself have changed; a finding that cites only a file
+		// settles for any change in that file.
+		const lineCited = location.lineStart !== undefined;
+		const changed = lineCited
+			? locationChanged(ranges, location.path, location.lineStart)
+			: ranges?.has(location.path) === true;
+		if (!changed) continue;
+		finding.disposition = { status: "addressed", round: input.round };
+		finding.roundResolved = input.round;
+		addressed.push(finding);
 	}
 	return { raised, addressed };
 }
