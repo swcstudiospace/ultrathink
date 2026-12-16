@@ -103,7 +103,12 @@ describe("buildVerdictComment", () => {
 					provenance: "incumbent",
 				},
 			],
-			{ round: 2, headSha: SHA },
+			{
+				round: 2,
+				headSha: "b".repeat(40),
+				// The fix rewrote src/c.ts:9, the cache-race finding's line.
+				changedSince: () => new Map([["src/c.ts", [[9, 9] as const]]]),
+			},
 		);
 		const driverScore = computeDriverScore(ledger.findings, [
 			{ stage: "incumbent", status: "ran" },
