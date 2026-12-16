@@ -49,7 +49,7 @@ const BASH_LINES: readonly string[] = [
 ];
 
 const REPEAT_LINES: readonly string[] = [
-	"src/index.ts:17:const EVENT = \"token-opt:savings\";",
+	'src/index.ts:17:const EVENT = "token-opt:savings";',
 	"src/index.ts:18:const RTK_TIMEOUT_MS = 2_000;",
 	"src/index.ts:19:const DEDUPE_MIN_CHARS = 200;",
 	"src/index.ts:22:export const PREFIX_POLICY = { injectSystemPrompt: false as const };",
@@ -83,15 +83,18 @@ function bashLog(offset: number): string {
 		lines.push(line);
 	}
 	const log = lines.join("\n");
-	if (log.length < MIN_BASH_LOG_CHARS) throw new Error(`bash log is ${log.length} chars; need ${MIN_BASH_LOG_CHARS}`);
+	if (log.length < MIN_BASH_LOG_CHARS)
+		throw new Error(`bash log is ${log.length} chars; need ${MIN_BASH_LOG_CHARS}`);
 	return log;
 }
 
 function buildFixtures(): Record<string, ToolResultFixture> {
 	const indexSource = readFileSync(join(PLUGIN_ROOT, "src", "index.ts"), "utf8");
-	if (indexSource.length < MIN_SOURCE_CHARS) throw new Error(`src/index.ts is ${indexSource.length} chars; need ${MIN_SOURCE_CHARS}`);
+	if (indexSource.length < MIN_SOURCE_CHARS)
+		throw new Error(`src/index.ts is ${indexSource.length} chars; need ${MIN_SOURCE_CHARS}`);
 	const repeat = REPEAT_LINES.join("\n");
-	if (repeat.length < MIN_REPEAT_CHARS) throw new Error(`repeat fixture is ${repeat.length} chars; need ${MIN_REPEAT_CHARS}`);
+	if (repeat.length < MIN_REPEAT_CHARS)
+		throw new Error(`repeat fixture is ${repeat.length} chars; need ${MIN_REPEAT_CHARS}`);
 	const repeated: ToolResultFixture = {
 		toolName: "grep",
 		input: { pattern: "DEDUPE_MIN_CHARS|const|function", path: "src" },
@@ -99,15 +102,30 @@ function buildFixtures(): Record<string, ToolResultFixture> {
 		content: text(repeat),
 	};
 	return {
-		"bash-long-log": { toolName: "bash", input: { command: "bun test src" }, isError: false, content: text(bashLog(0)) },
-		"bash-long-log-b": { toolName: "bash", input: { command: "bun build src" }, isError: false, content: text(bashLog(5)) },
+		"bash-long-log": {
+			toolName: "bash",
+			input: { command: "bun test src" },
+			isError: false,
+			content: text(bashLog(0)),
+		},
+		"bash-long-log-b": {
+			toolName: "bash",
+			input: { command: "bun build src" },
+			isError: false,
+			content: text(bashLog(5)),
+		},
 		"empty-grep": {
 			toolName: "grep",
 			input: { pattern: "zz_no_such_symbol", path: "src" },
 			isError: false,
 			content: text("No matches found"),
 		},
-		"read-src-index": { toolName: "read", input: { path: "src/index.ts" }, isError: false, content: text(indexSource) },
+		"read-src-index": {
+			toolName: "read",
+			input: { path: "src/index.ts" },
+			isError: false,
+			content: text(indexSource),
+		},
 		"repeat-first": repeated,
 		"repeat-second": repeated,
 	};
@@ -126,10 +144,14 @@ function main(): void {
 	for (const file of readdirSync(TOOL_RESULT_DIR)) {
 		if (file.endsWith(".json") && !wanted.has(file)) rmSync(join(TOOL_RESULT_DIR, file));
 	}
-	for (const [name, fixture] of Object.entries(fixtures)) writeIfChanged(join(TOOL_RESULT_DIR, `${name}.json`), fixture);
-	if (QUESTIONS.length < MIN_QUESTIONS) throw new Error(`need at least ${MIN_QUESTIONS} graph questions`);
+	for (const [name, fixture] of Object.entries(fixtures))
+		writeIfChanged(join(TOOL_RESULT_DIR, `${name}.json`), fixture);
+	if (QUESTIONS.length < MIN_QUESTIONS)
+		throw new Error(`need at least ${MIN_QUESTIONS} graph questions`);
 	writeIfChanged(QUESTIONS_FILE, { questions: [...QUESTIONS] });
-	console.log(`wrote ${Object.keys(fixtures).length} tool-result fixtures and graph-questions.json (${QUESTIONS.length} questions)`);
+	console.log(
+		`wrote ${Object.keys(fixtures).length} tool-result fixtures and graph-questions.json (${QUESTIONS.length} questions)`,
+	);
 }
 
 main();
