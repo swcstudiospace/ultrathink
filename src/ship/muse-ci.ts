@@ -969,8 +969,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// its original stderr classification above stands.
 				// F-10: unknown expiry also refreshes (no-op without a remint
 				// seam) so a missed classification cannot latch evidence.
-				const nearExpiry =
-					botExpiresAt === undefined ? true : now() >= botExpiresAt - 60_000;
+				const nearExpiry = botExpiresAt === undefined ? true : now() >= botExpiresAt - 60_000;
 				// F-13: only on positive auth evidence or a known near-expiry,
 				// and never when run() threw (listing undefined) - a
 				// deterministic local throw would just throw again.
