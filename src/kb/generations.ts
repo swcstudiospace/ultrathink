@@ -3932,9 +3932,15 @@ export async function applyGeneration(
 					// fail closed like a regular file swapped to a directory,
 					// not exempt as legitimately unindexed. Only a genuinely
 					// dangling link (stat throws) stays exempt below.
+					// F-28: a directory target is the legitimate shape of a
+					// HEAD-recorded directory symlink (its canonical files are
+					// walked under their real names, as in a full build), so
+					// it falls through to the recorded-symlink exemption
+					// below instead of refusing as a non-regular target.
 					try {
 						const followed = statSync(join(probeRootReal, ...item.entry.path.split("/")));
-						if (!followed.isFile()) throw new GenerationError(refused);
+						if (!followed.isFile() && !followed.isDirectory())
+							throw new GenerationError(refused);
 					} catch (followError) {
 						if (followError instanceof GenerationError) throw followError;
 						// Dangling/looping target: fall through to the recorded-symlink exemption.
