@@ -53,6 +53,8 @@ describe("readSkimSpan matches the split-based reference", () => {
 		body
 			.split("\n")
 			.slice(start - 1, Math.min(end, start + 199))
+			// The 200-line cap holds on every path, including negative and fractional arguments.
+			.slice(0, 200)
 			.join("\n");
 	const bodies = ["", "a", "a\n", "a\nb", "a\nb\n", "\n\n", `${"x\n".repeat(450)}tail`];
 	test("agrees on empty, trailing-newline and long bodies for in-range, past-end and capped spans", () => {
