@@ -1202,6 +1202,8 @@ describe("verdict post resilience", () => {
 			...h,
 			bot: {
 				token: "stale-token",
+				// F-14: known-fresh expiry; the 401 below is the trigger.
+				expiresAt: Date.now() + 3_600_000,
 				author: museBotAuthor("6102545"),
 				remint: async () => {
 					remints++;
@@ -1277,6 +1279,8 @@ describe("verdict post resilience", () => {
 			...h,
 			bot: {
 				token: "t",
+				// F-14: known-fresh expiry isolates the non-auth path.
+				expiresAt: Date.now() + 3_600_000,
 				author: museBotAuthor("6102545"),
 				remint: async () => {
 					remints++;
@@ -1306,6 +1310,8 @@ describe("verdict post resilience", () => {
 			...h,
 			bot: {
 				token: "stale",
+				// F-14: known-fresh expiry; the auth loss drives the remint.
+				expiresAt: Date.now() + 3_600_000,
 				author: museBotAuthor("6102545"),
 				remint: async () => {
 					remints++;
@@ -1352,6 +1358,8 @@ describe("verdict post resilience", () => {
 			...h,
 			bot: {
 				token: "stale",
+				// F-14: known-fresh expiry; the 401 drives the remint.
+				expiresAt: Date.now() + 3_600_000,
 				author: museBotAuthor("6102545"),
 				remint: async () => {
 					remints++;
@@ -1534,6 +1542,8 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 			...h,
 			bot: {
 				token: "t",
+				// F-14: known-fresh expiry isolates the non-auth compare.
+				expiresAt: Date.now() + 3_600_000,
 				author: museBotAuthor("6102545"),
 				remint: async () => {
 					remints++;

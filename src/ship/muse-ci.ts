@@ -333,8 +333,7 @@ export function touchedRangesFromPatch(patch: string): {
 		if (line.startsWith("+")) {
 			if (newLine >= 1) out.push({ lineStart: newLine, lineEnd: newLine, side: "RIGHT" });
 			// F-9: raised-head anchor for this insertion (see doc above).
-			if (oldLine >= 1)
-				out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT" });
+			if (oldLine >= 1) out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT" });
 			newLine++;
 		} else if (line.startsWith("-")) {
 			if (oldLine >= 1) out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT" });

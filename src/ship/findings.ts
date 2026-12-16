@@ -550,8 +550,8 @@ export function reconcileRound(
 		const located = typeof locatedPath === "string" && locatedPath.trim().length > 0;
 		const touchedForFinding = located
 			? input.touchedPathsByHead !== undefined
-				? ((touchedPathsByHead.get(finding.headSha)?.has(locatedPath) ??
-						touchedPathsByHead.get(finding.headSha)?.has(locatedPath.trim())) ??
+				? (touchedPathsByHead.get(finding.headSha)?.has(locatedPath) ??
+					touchedPathsByHead.get(finding.headSha)?.has(locatedPath.trim()) ??
 					false)
 				: touchedPaths.has(locatedPath) || touchedPaths.has(locatedPath.trim())
 			: false;
