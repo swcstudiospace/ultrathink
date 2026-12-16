@@ -739,6 +739,22 @@ describe("markShipMerged", () => {
 		expect(readShip(statePath)?.updatedAt).toBe(300);
 	});
 
+	test("F-4: a head-change rebind strips carried history provenance like the finished/corrective paths", () => {
+		seed({
+			ship: {
+				phase: "pr-open", rounds: [], pr: PR7,
+				history: [{ phase: "merged", rounds: [{ source: "cli", status: "completed", score: 5, comments: [], headSha: PR8.head, at: 1 }], pr: PR8, mergedAt: 9, attempts: [{ at: 1, step: "merge", headSha: PR8.head, outcome: "passed" }], updatedAt: 2 }],
+				updatedAt: 5,
+			},
+		});
+		const result = bindShip(statePath, { ...PR7, head: "c".repeat(40) }, {}, 100);
+		expect(result.outcome).toBe("updated");
+		const entry = result.ship?.history?.[0] as Record<string, unknown> | undefined;
+		expect(entry?.rounds).toEqual([]);
+		expect(entry).not.toHaveProperty("mergedAt");
+		expect(entry).not.toHaveProperty("attempts");
+	});
+
 	test("F-5/F-8: a non-SHA recorded merge token is no recorded SHA, and a finished-prior archive drops forged assessment/extras", () => {
 		seed({
 			ship: {

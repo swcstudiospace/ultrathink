@@ -2133,14 +2133,19 @@ let sessionsPinFailure: string | undefined;
 const ANCHOR_RECOVERY =
 	"sessions anchor (.sessions-anchor.json) is missing, corrupt, or mismatched; recover by re-running with ULTRA" +
 	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one and removing .sessions-anchor.json if it is corrupt or mismatched";
+/** Burns the one-shot anchor reset for this process (F-6): any surfaced/missing/symlink failure consumes it, so a long-lived importer's inherited env cannot later re-anchor an attacker-swapped mirror. */
+function burnAnchorReset(): void {
+	if (sessionsAnchorReset()) anchorResetConsumed = true;
+}
 function sessionsFailureOutput(reason: string): Output {
 	// Consume the failure so a later unrelated refusal in the same invocation cannot surface it (F-6).
 	const failure = sessionsPinFailure;
 	sessionsPinFailure = undefined;
-	// F-7: surfacing a failure does not consume the one-shot reset — only a
-	// successful re-anchor in sessionsPin() does (anchorResetConsumed = true
-	// there). Latching here would burn the reset on an unrelated corrupt-anchor
-	// failure and block a later legitimate recovery in a long-lived importer.
+	// F-6: surfacing a failure burns the one-shot reset for this process —
+	// otherwise it stays armed until a successful pin and a later attacker
+	// mirror (anchor deleted, dir swapped) could re-anchor and stick.
+	// Recovery needs a fresh operator action (env unset, then set again).
+	burnAnchorReset();
 	return failure
 		? { ok: false, done: false, reason: `${reason}: ${failure}`, next: failure }
 		: { ok: false, done: false, reason };
@@ -2284,6 +2289,7 @@ function sessionsPin(): SessionsPin | undefined {
 			retainLastPin(lexical, cached);
 			sessionsPins.delete(lexical);
 		}
+		burnAnchorReset();
 		return undefined;
 	}
 	if (cached) {
@@ -2299,11 +2305,11 @@ function sessionsPin(): SessionsPin | undefined {
 		sessionsPins.delete(lexical);
 		return undefined;
 	}
-	if (lst.isSymbolicLink() || !lst.isDirectory()) { sessionsPinFailure = undefined; return undefined; }
+	if (lst.isSymbolicLink() || !lst.isDirectory()) { sessionsPinFailure = undefined; burnAnchorReset(); return undefined; }
 	// F-6: no symlink component (except exact OS links) anywhere, ancestors included —
 	// a pre-planted ancestor symlink makes lexical/real/anchor all resolve to the attacker dir.
 	// A symlink refusal is not an anchor failure: clear any reason explicitly (F-6).
-	if (hasSymlinkComponent(lexical)) { sessionsPinFailure = undefined; return undefined; }
+	if (hasSymlinkComponent(lexical)) { sessionsPinFailure = undefined; burnAnchorReset(); return undefined; }
 	let fd: number | undefined;
 	try {
 		const real = realpathSync(lexical);
@@ -2880,7 +2886,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			// the live slot matches, else every matching history entry's head.
 			// A null/different live PR must neither skip nor spuriously fail it.
 			const { status, authUser } = cachedVerify();
-			const historyEntries: PrRef[] = [];
+			const historyEntries: { entry: Record<string, unknown>; pr: PrRef }[] = [];
 			if (Array.isArray(ship?.history))
 				for (const entry of ship.history) {
 					const entryPr =
@@ -2893,7 +2899,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						validatedEntry.number === prNumber &&
 						prRepo(validatedEntry)?.toLowerCase() === repo.toLowerCase()
 					)
-						historyEntries.push(validatedEntry);
+						historyEntries.push({ entry: entry as Record<string, unknown>, pr: validatedEntry });
 				}
 			// F-8: verify the reported entry like bind/mark-merged — head, author
 			// continuity, authenticated user, non-fork, and record-proven origin.
@@ -2908,12 +2914,34 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				status.author !== undefined &&
 				authUser !== undefined &&
 				status.author.toLowerCase() === authUser.toLowerCase() &&
-				// F-7/F-9: an author-less entry carries no bind-time author continuity and never verifies.
-				entry.author !== undefined &&
-				status.author.toLowerCase() === entry.author.toLowerCase();
+				// F-8: a legacy author-less entry has no bind-time author to continue;
+				// like mark-merged, head/url + status.author === authenticated user verifies it.
+				(entry.author === undefined ||
+					status.author.toLowerCase() === entry.author.toLowerCase());
 			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive) : false;
 			// F-9: verify the live slot and history independently — a live slot naming this PR but failing verification (stale/author-less) must not suppress a history entry that verifies; report whichever slot verified.
-			historyOk = historyEntries.some(verifyEntry);
+			// F-5: a finished history entry's recorded merge provenance must match GitHub
+			// when present — a forged mergedAt/merge attempt copying a genuine PR ref
+			// must not verify on ref fields (incl. public author) alone.
+			const verifyHistory = (h: { entry: Record<string, unknown>; pr: PrRef }): boolean => {
+				if (!verifyEntry(h.pr)) return false;
+				const e = h.entry;
+				if (e.mergedAt !== undefined) {
+					const ghMs = status?.mergedAt ? Date.parse(status.mergedAt) : NaN;
+					if (typeof e.mergedAt !== "number" || !Number.isFinite(e.mergedAt) || !Number.isFinite(ghMs) || e.mergedAt !== ghMs)
+						return false;
+				}
+				if (Array.isArray(e.attempts)) {
+					const ghSha = status?.mergeSha ?? status?.mergeCommitSha;
+					for (const a of e.attempts as { detail?: unknown }[]) {
+						const tok = typeof a?.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
+						if (tok !== undefined && /^[0-9a-f]{7,64}$/i.test(tok) && (!ghSha || !headsCompatible(tok, ghSha)))
+							return false;
+					}
+				}
+				return true;
+			};
+			historyOk = historyEntries.some(verifyHistory);
 			const entriesOk = liveOk || historyOk;
 			if (
 				!status ||

@@ -678,16 +678,21 @@ export function bindShip(
 								// History entries for this same PR were recorded against the old head:
 								// drop them so find/history cannot attribute the old head's reviewed
 								// record to the session now bound to the unreviewed new head.
-								history: prior.history.filter((entry) => {
-									const entryPr = entry?.pr;
-									if (!entryPr || typeof entryPr !== "object" || entryPr.number !== pr.number)
-										return true;
-									// Same PR number: drop only when it is this PR in this repo, or
-									// when either repo is unproven (cannot prove it is another repo's PR).
-									const entryRepo = prRepo(entryPr);
-									if (entryRepo === undefined || incomingRepo === undefined) return false;
-									return entryRepo !== incomingRepo;
-								}),
+								// F-4: carried history is stripped like every other path —
+								// filtering alone would persist forged rounds/attempts/mergedAt
+								// verbatim as verified history.
+								history: prior.history
+									.filter((entry) => {
+										const entryPr = entry?.pr;
+										if (!entryPr || typeof entryPr !== "object" || entryPr.number !== pr.number)
+											return true;
+										// Same PR number: drop only when it is this PR in this repo, or
+										// when either repo is unproven (cannot prove it is another repo's PR).
+										const entryRepo = prRepo(entryPr);
+										if (entryRepo === undefined || incomingRepo === undefined) return false;
+										return entryRepo !== incomingRepo;
+									})
+									.map((entry) => ({ ...cleanPriorShip(entry), rounds: [] })),
 							}
 						: {}),
 					updatedAt: now,
