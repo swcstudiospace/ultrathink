@@ -337,10 +337,19 @@ function markedOmittedFor(s: string, originalLength: number): number {
 	if (o < 0 || !s.includes(`\n… omitted ${o} chars …\n`)) return -1;
 	return o;
 }
-/** Trusted omitted for caller-generated marked text of known original length (F-1): never solely the closest marker's claim - a forged marker at the exact split with a small claim must not beat the genuine one, so max against the length-derived claims as the error paths do, or -1. */
+/** Trusted omitted for caller-generated marked text of known original length (F-1), derived only from lengths/provenance: never read any in-text marker claim (neither the closest-to-60/40 marker's nor a length-matching one), so a forged marker with a huge or small claim cannot move the prior. Solves omitted = originalLength - (s.length - markerLength(omitted)) by fixed point from originalLength - s.length; -1 when lengths are invalid or no non-negative fixed point exists. */
 function genuineMarkedOmittedFor(s: string, originalLength: number): number {
-	// F-3: provenance/length-derived only — never the closest-to-60/40 marker's claim, which a forged marker at the split with a huge claim could win.
-	return Math.max(originalLength - s.length, markedOmittedFor(s, originalLength));
+	if (typeof s !== "string" || !Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
+	let o = originalLength - s.length;
+	if (o < 0) return -1;
+	for (let i = 0; i < 4; i += 1) {
+		const ml = `\n… omitted ${o} chars …\n`.length;
+		const next = originalLength - (s.length - ml);
+		if (next === o) break;
+		o = next;
+		if (o < 0 || !Number.isSafeInteger(o)) return -1;
+	}
+	return o >= 0 && Number.isSafeInteger(o) ? o : -1;
 }
 /** Char index of the marker in `s` whose claim exactly satisfies the length derivation against `originalLength`, or -1 (F-3). */
 function genuineMarkerIndexFor(s: string, originalLength: number): number {
@@ -349,13 +358,18 @@ function genuineMarkerIndexFor(s: string, originalLength: number): number {
 	const idx = s.indexOf(`\n… omitted ${o} chars …\n`);
 	return idx;
 }
-/** Omitted claim of the marker closest to the 60/40 split in text a caller just generated (shrink/headTail), or -1 (F-5). */
-function genuineMarkedOmitted(s: string): number {
-	const idx = closestMarkerIndex(s);
-	if (idx < 0) return -1;
-	const m = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)][idx];
-	const n = m ? Number(m[1]) : NaN;
-	return Number.isSafeInteger(n) && n >= 0 ? n : -1;
+/** Adds a known prior omission to the genuine marker in already-generated text (F-3): provenance index when threaded, else the closest-to-60/40 marker; appends a marker-only disclosure when none exists so a fits-cap return never drops the prior. The prior is trusted caller-supplied provenance, never read from the in-text claim. */
+function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): string {
+	if (!Number.isSafeInteger(prior) || prior <= 0) return s;
+	const ms = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)];
+	const gm =
+		genuineMarkerIndex >= 0
+			? ms.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex)
+			: undefined;
+	const ci = closestMarkerIndex(s);
+	const target = gm ?? (ci >= 0 ? ms[ci] : undefined) ?? ms[ms.length - 1];
+	if (!target) return `${s}\n… omitted ${prior} chars …\n`;
+	return s.slice(0, target.index) + `\n… omitted ${Number(target[1]) + prior} chars …\n` + s.slice(target.index + target[0].length);
 }
 /** Repairs grapheme-split boundaries (F-2): unsafe head/tail ends at the last omitted marker and at the text end, adjusting the omitted count by dropped chars. Returns `text` unchanged when no boundary is unsafe. `drops[i]` is the chars dropped adjacent to marker i, so callers can advance a known prior by exactly the genuine marker's drop. */
 function repairGraphemeBoundaries(text: string): { text: string; drops: number[] } {
@@ -412,6 +426,8 @@ function repairGraphemeBoundaries(text: string): { text: string; drops: number[]
 }
 /** Evict skim entries for every string value nested anywhere in a mutating tool's input (F-4: alternate/nested path fields), plus mentioned paths, plus targets named inside a script a bash command runs. Fails closed: a mention or unreadable script evicts by basename/content mention. */
 function evictSkimForInput(input: unknown, toolName?: string): void {
+	// F-4: empty archive — nothing to evict, so skip the input walk, token canonicalization (realpathSync per token) and script reads entirely; the only forgone side effect is clearSkimArchive on overflow, a no-op for an empty archive.
+	if (skimArchiveSize() === 0) return;
 	const strs: string[] = [];
 	let overflow = false;
 	const walk = (v: unknown, d: number): void => {
@@ -1605,6 +1621,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		prefixHash = null;
 		toolsHash = null;
 		seenResults.clear();
+		spanDedupe.clear();
 		clearSkimArchive();
 		budget = openBudget();
 		try {
@@ -2187,7 +2204,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (repaired0.text !== text || hasLoneSurrogateIn(text)) {
 			const gi = closestMarkerIndex(repaired0.text);
 			const adj = (priorOmitted ?? 0) + (gi >= 0 ? (repaired0.drops[gi] ?? 0) : 0);
-			return finalizeChecked(repaired0.text, cap, adj);
+			// F-3: pre-bump the genuine marker by the known prior so a fits-cap finalizeChecked return (which ignores adj when nothing recuts) cannot drop it.
+			return finalizeChecked(bumpMarkerByPrior(repaired0.text, priorOmitted ?? 0, genuineMarkerIndex), cap, adj);
 		}
 		// Balance-only closure (F-4): never re-run normalizeCheckedOutput here - it strips
 		// shrink-inserted balanced PDIs/re-openers, re-wraps runs fresh, and can expand past
@@ -2213,7 +2231,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (repairedDone.text !== done || hasLoneSurrogateIn(done)) {
 			const gi = closestMarkerIndex(repairedDone.text);
 			const adj = (priorOmitted ?? 0) + (gi >= 0 ? (repairedDone.drops[gi] ?? 0) : 0);
-			return finalizeChecked(repairedDone.text, cap, adj);
+			return finalizeChecked(bumpMarkerByPrior(repairedDone.text, priorOmitted ?? 0, genuineMarkerIndex), cap, adj);
 		}
 		// F-3: a balance trim to cap cuts the text end (not a marker-adjacent end,
 		// so repairGraphemeBoundaries never sees it): a dangling ZWJ or lone RI
@@ -2241,20 +2259,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 		// F-1: when no over-cap recut ran, priorOmitted (stripped-by-normalize + pre-cap chars counted against the normalized length by shrink/preCapRaw) is not yet in the in-text marker claim — add it to the genuine marker (provenance index when threaded, else the closest genuine split) so the common cap-fitting case does not understate omission.
 		if (!recutApplied && priorOmitted !== undefined && priorOmitted > 0) {
-			const ms = [...done.matchAll(/\n… omitted (\d+) chars …\n/g)];
-			const gm =
-				genuineMarkerIndex >= 0
-					? ms.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex)
-					: undefined;
-			const target = gm ?? (closestMarkerIndex(done) >= 0 ? ms[closestMarkerIndex(done)] : ms[ms.length - 1]);
-			if (target) {
-				const bumped =
-					done.slice(0, target.index) +
-					`\n… omitted ${Number(target[1]) + priorOmitted} chars …\n` +
-					done.slice(target.index + target[0].length);
-				if (bumped.length <= cap) return bumped;
-				return balanceDirectionalIsolates(recutMarkedOmitted(done, cap, priorOmitted, genuineMarkerIndex), cap);
-			}
+			// F-3: apply the prior even when `done` carries no marker (bumpMarkerByPrior appends the disclosure) and recut the bumped text so the prior survives the over-cap path too.
+			const bumped = bumpMarkerByPrior(done, priorOmitted, genuineMarkerIndex);
+			if (bumped.length <= cap) return bumped;
+			return balanceDirectionalIsolates(recutMarkedOmitted(bumped, cap, priorOmitted, genuineMarkerIndex), cap);
 		}
 		return done;
 	}
@@ -2334,18 +2342,20 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// carry the exact stripped count (never net-length arithmetic, which TAB
 		// expansion/isolate wraps can clamp to 0) as the prior for recut/finalize
 		// so stripped retained chars are not lost from the final claim.
+		// F-6: keep the no-marker fallback separate from adjustedOmitted (which means "already written into normalized's genuine marker") — assigning it unconditionally made the undefined branch in the final bump dead and conflated the two cases.
+		let fallbackOmitted: number | undefined;
 		if (adjustedOmitted === undefined) {
-			adjustedOmitted =
+			fallbackOmitted =
 				strippedByNormalize(preNorm, false, boundedInfo.omitted > 0 ? boundedInfo.headAppendedPdi : syntheticTrailingPdi(preNorm)) +
 				boundedInfo.omitted +
 				(priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted : 0);
 		}
 		if (normalized.length > cap && /\n… omitted \d+ chars …\n/.test(normalized)) {
 			// Raw-derived text (F-5): any marker here is attacker content, never a trusted add-back; recompute from the true normalized length. An adjusted genuine marker instead supplies its true omission.
-			const recut = recutMarkedOmitted(normalized, cap, adjustedOmitted ?? priorOmitted ?? -1);
+			const recut = recutMarkedOmitted(normalized, cap, adjustedOmitted ?? fallbackOmitted ?? priorOmitted ?? -1);
 			if (!/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(recut)) return recut;
 		}
-		const finalized = finalizeChecked(normalized, cap, adjustedOmitted ?? priorOmitted ?? -1);
+		const finalized = finalizeChecked(normalized, cap, adjustedOmitted ?? fallbackOmitted ?? priorOmitted ?? -1);
 		// F-2: finalizeChecked re-normalizes/recuts from the stripped text, so chars it strips (or drops before any marker existed) must still be counted in the claim: bump the final marker by the uncounted retained delta (finalize's own recut drops are already in its claim, hence the subtraction), or by the pre-sanitize stripped+prior+pre-cap total when no adjusted marker was carried in.
 		{
 			const findM = (s: string): RegExpExecArray | null => {
@@ -2364,21 +2374,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const fm = findM(finalized);
 			if (fm !== null && Number.isSafeInteger(Number(fm[1]))) {
 				const nm = findM(normalized);
+				// F-6: one consistent rule — add back exactly what finalizeChecked could not have carried: the adjusted total when its marker was neutralized (untrusted) or absent from normalized (fallback total when adjustedOmitted was never written into a marker); when normalized's genuine marker already carries adjustedOmitted, only the exact second-pass stripped count is new.
 				let add = 0;
-				if (adjustedOmitted !== undefined && nm === null) {
-					// F-7: normalized carried no marker (finalizeChecked creates one via headTailWithin, ignoring the prior), so the adjustedOmitted total (stripped+preCap+prior) must be added here — it was assigned unconditionally above, leaving the undefined-only branch below dead.
-					add = adjustedOmitted;
-				} else if (adjustedOmitted !== undefined && nm !== null) {
-					// F-4: exact second-pass stripped count, never net-length diff
-					// (TAB expansion/isolate wraps cancel real stripping there).
-					add = strippedByNormalize(normalized, false, syntheticTrailingPdi(normalized));
-				} else if (adjustedOmitted === undefined) {
-					// F-2: exact stripped count, never the net length diff (TAB expansion/isolate wraps in normalized cancel real stripping and undercount when the raw text fit pre-cap but expands past cap).
-					add = strippedByNormalize(preNorm, false, boundedInfo.omitted > 0 ? boundedInfo.headAppendedPdi : syntheticTrailingPdi(preNorm)) + boundedInfo.omitted + (priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted : 0);
-				}
-				// else: adjustedOmitted already carried into finalizeChecked above (F-4), so the final claim already includes it; adding it again would double-count.
-				// F-1: with an untrusted marker neutralized above, finalize's headTail claim excludes adjustedOmitted (no genuine marker carried it in), so add it back exactly once.
-				if (untrustedMarker) add = adjustedOmitted ?? add;
+				if (untrustedMarker) add = adjustedOmitted ?? 0;
+				else if (nm === null) add = fallbackOmitted ?? adjustedOmitted ?? 0;
+				else add = strippedByNormalize(normalized, false, syntheticTrailingPdi(normalized));
 				if (add > 0)
 					return finalized.slice(0, fm.index) + `\n… omitted ${Number(fm[1]) + add} chars …\n` + finalized.slice(fm.index + fm[0].length);
 			}
@@ -2600,11 +2600,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// F-8: an identical repeat span (same path/range/body) returns the already-booked emission without spending again; a tightened tier (cached text over the current cap) misses and re-cuts.
 				const spanKey = `${path}|${start}|${end}|${skimContentHashOf(path) ?? ""}`;
 				const spanHit = spanDedupe.get(spanKey);
+				// F-7: LRU refresh on hit + a 64-entry bound (was 8, FIFO): rotating a handful of distinct spans no longer evicts a repeatedly-verified span back into a full re-spend each cycle.
 				if (spanHit !== undefined && spanHit.length <= spanCap) {
+					spanDedupe.delete(spanKey);
+					spanDedupe.set(spanKey, spanHit);
 					return { content: [{ type: "text", text: spanHit }] };
 				}
 				spanDedupe.set(spanKey, capped);
-				while (spanDedupe.size > 8) spanDedupe.delete(spanDedupe.keys().next().value as string);
+				while (spanDedupe.size > 64) spanDedupe.delete(spanDedupe.keys().next().value as string);
 				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
 				// telescoping contract as tool results, so capNow() tiers actually tighten.
 				try {
@@ -2857,7 +2860,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const emitted = sanitizeFlagOff(
 							errTextOff,
 							cap,
-							errEmissionOff ? errEmissionOff.omitted : Math.max(genuineMarkedOmitted(errTextOff), b.length - errTextOff.length, markedOmittedFor(errTextOff, b.length)),
+							errEmissionOff ? errEmissionOff.omitted : genuineMarkedOmittedFor(errTextOff, b.length),
 						);
 						const errBaseline = Math.ceil(b.length / 4);
 						bookTelescoped(errBaseline, errBaseline, emitted);
@@ -2885,7 +2888,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 							const emittedE = sanitizeFlagOff(
 								errTextE,
 								capE,
-								errEmissionE ? errEmissionE.omitted : Math.max(genuineMarkedOmitted(errTextE), be.length - errTextE.length, markedOmittedFor(errTextE, be.length)),
+								errEmissionE ? errEmissionE.omitted : genuineMarkedOmittedFor(errTextE, be.length),
 							);
 							const beBaseline = Math.ceil(be.length / 4);
 							bookTelescoped(beBaseline, beBaseline, emittedE);
@@ -3261,7 +3264,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const emitted = sanitizeFlagOff(
 						rbText,
 						cap,
-						rbEmission ? rbEmission.omitted : Math.max(genuineMarkedOmitted(rbText), rb.length - rbText.length, markedOmittedFor(rbText, rb.length)),
+						rbEmission ? rbEmission.omitted : genuineMarkedOmittedFor(rbText, rb.length),
 					);
 					const rbBaseline = Math.ceil(rb.length / 4);
 					bookTelescoped(rbBaseline, rbBaseline, emitted);

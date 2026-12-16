@@ -154,11 +154,9 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 			kept = kept.slice(0, target);
 			const last = kept.charCodeAt(kept.length - 1);
 			if (last >= 0xd800 && last <= 0xdbff) kept = kept.slice(0, -1);
+			// F-5: count retained code points in original meta coordinates (metaOutEnd), never by rescanning kept — a code-unit slice can split a pair and kept may recombine points dropped as stray PDIs/lone surrogates, misaligning boundInput.
 			let cps = 0;
-			for (let i = 0; i < kept.length; ) {
-				i += (kept.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
-				cps += 1;
-			}
+			while (cps < metaOutEnd.length && (metaOutEnd[cps] as number) <= kept.length) cps += 1;
 			bestInput = boundInput[cps] ?? kept.length;
 		}
 		// F-4: no escape trim by rescanning kept/out - dropped stray PDIs can recombine an introducer with following text there and alias payload boundaries/depth. The meta-based trim below cuts in original coordinates.
@@ -169,11 +167,9 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 			// Meta-based escape trim: a kept prefix ending inside (or at the introducer
 			// of) an escape sequence in original coordinates cuts to its introducer,
 			// regardless of what a rescan of `out`/`kept` would recombine.
+			// F-5: meta-index count (see clamp above), not a rescan of kept.
 			let keptCps = 0;
-			for (let i = 0; i < kept.length; ) {
-				i += (kept.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
-				keptCps += 1;
-			}
+			while (keptCps < metaOutEnd.length && (metaOutEnd[keptCps] as number) <= kept.length) keptCps += 1;
 			if (keptCps > 0 && keptCps <= metaCp.length) {
 				const lastK = keptCps - 1;
 				if (metaInEsc[lastK] === true || metaIntro[lastK] === true) {

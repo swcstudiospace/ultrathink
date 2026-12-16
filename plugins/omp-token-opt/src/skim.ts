@@ -321,10 +321,8 @@ export function readSkimSpan(
 		// their retained prefix (bounded read), non-truncated the whole body.
 		// Without O_NONBLOCK a FIFO swapped in at the canonical path would block
 		// openSync forever (F-3): fail closed instead of opening by pathname.
-		const pinFp = `${now.mtimeMs}:${now.size}:${now.dev}:${now.ino}`;
-		// F-8: a cached successful pin for this exact fingerprint + retained-body contentHash skips the per-span fd read+SHA-256; the cache is cleared with the archive and on any eviction of this entry, and a changed body (new contentHash) always misses to the fd hash below.
 		{
-			// No pin-cache hit (F-2): the stat fingerprint is forgeable (same-size edit + restored mtime), so every span re-reads and re-hashes the on-disk body by fd below.
+			// F-2: no pin-cache hit — the stat fingerprint is forgeable (same-size edit + restored mtime on the same inode), so every span re-reads and re-hashes the on-disk body by fd below and only a contentHash match serves the archived body.
 			if (constants.O_NONBLOCK === undefined) return null;
 			try {
 				const fd = openSync(
@@ -348,8 +346,7 @@ export function readSkimSpan(
 					}
 					const content = buf.subarray(0, filled).toString("utf8");
 					const ok = filled === toRead && (entry.truncated ? skimHash(content.slice(0, entry.body.length)) === entry.prefixHash : skimHash(content) === entry.contentHash);
-					skimPinCache.set(key, { fp: pinFp, contentHash: entry.contentHash, ok });
-					if (skimPinCache.size > 64) skimPinCache.delete(skimPinCache.keys().next().value as string);
+					// F-2: deliberately not cached — a fingerprint-keyed success would serve a stale body after a same-size/mtime-restored edit.
 					if (!ok) {
 						return null;
 					}

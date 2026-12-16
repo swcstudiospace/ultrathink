@@ -7,7 +7,7 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_CAP, shrinkToolText } from "../src/compress.ts";
+import { DEFAULT_CAP, headTailWithin } from "../src/compress.ts";
 import { estimateTokens } from "../src/estimate.ts";
 import { normalizeOutput } from "../src/normalize.ts";
 
@@ -16,16 +16,18 @@ const DIR = join(fileURLToPath(new URL(".", import.meta.url)), "fixtures", "tool
 function pipeline(text: string, on: boolean): number {
 	// F-4: the arms must differ. Flag-off: the raw text as the host would emit it without normalizeOutput, capped by shrink alone (escapes retained and counted). Flag-on: normalizeOutput(text) then the same cap. (Core's flag-off sanitize of dirty text normalizes too, which is exactly why that path cannot serve as the off arm: it makes offTokens === onTokens by construction and the gate unmeasurable.)
 	const input = on ? normalizeOutput(text) : text;
-	const shrunk = shrinkToolText(input, DEFAULT_CAP, true);
-	return estimateTokens(shrunk.saved > 0 ? shrunk.text : input);
+	// F-8: cap both arms cap-inclusively with headTailWithin — shrinkToolText returns its input unchanged oversize when saved<=0 (and with capInclusive=false emits cap+marker), so either fallback made off/on tokens incomparable whenever normalized text crossed the cap differently.
+	return estimateTokens(headTailWithin(input, DEFAULT_CAP));
 }
 
 function median(text: string, on: boolean): number {
-	for (let i = 0; i < 30; i += 1) pipeline(text, on);
+	// F-8: time only the step that differs between arms (normalizeOutput), not the shared cap — timing the full pipeline let the common shrink/headTail cost mask the normalize overhead the gate is about.
+	const step = on ? (): string => normalizeOutput(text) : (): string => text;
+	for (let i = 0; i < 30; i += 1) step();
 	const samples: number[] = [];
 	for (let i = 0; i < 200; i += 1) {
 		const t0 = performance.now();
-		pipeline(text, on);
+		step();
 		samples.push(performance.now() - t0);
 	}
 	samples.sort((a, b) => a - b);
@@ -56,7 +58,7 @@ for (const file of readdirSync(DIR)
 }
 const out = JSON.stringify(
 	{
-		method: "estimateTokens, DEFAULT_CAP in both arms (off: raw text capped by shrink alone, escapes retained; on: normalizeOutput then same cap); median of 200 after 30 warm-up",
+		method: "estimateTokens, DEFAULT_CAP in both arms (off: raw text capped cap-inclusively by headTailWithin, escapes retained; on: normalizeOutput then same cap); p50 times only the differing step (normalizeOutput vs identity), median of 200 after 30 warm-up",
 		rows,
 	},
 	null,
