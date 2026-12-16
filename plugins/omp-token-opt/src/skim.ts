@@ -6,9 +6,9 @@ const SKIM_MAX_LINES = 80;
 const SKIM_ARCHIVE_CAP = 8;
 /** Cap applied via the end bound for in-contract spans; the fallback preserves slice semantics. */
 const SPAN_MAX_LINES = 200;
-/** Bounded skim scan / archive retention (F-1): multi-megabyte bodies are scanned and kept only up to this prefix. */
-const SKIM_SCAN_MAX = 65_536;
-const SKIM_ARCHIVE_MAX_BODY = 65_536;
+/** Bounded skim scan / archive retention (F-1): multi-megabyte bodies are scanned and kept only up to this cap-independent prefix, independent of the caller's tier cap so declarations after a collapsed cap prefix are still seen (F-4). */
+export const SKIM_SCAN_MAX = 262_144;
+const SKIM_ARCHIVE_MAX_BODY = 262_144;
 const skimArchive = new Map<string, string>();
 
 /** Drop in-memory skim bodies. Does not touch the ledger or disk. */

@@ -866,7 +866,10 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			col += charWidth(
 				cp,
 				prevCp,
-				prevSignificantCp,
+				// Emitted neighbour (F-6): width adjacency uses the last emitted code point, the same
+				// notion as the ZWJ/FE0F preservation above, not a mark-skipping significant predecessor
+				// that can preserve a skin-tone/modifier as if it directly followed its emoji base.
+				prevCp,
 				afterZwj,
 				afterVirama,
 				nextSig?.cp ?? null,
@@ -895,6 +898,7 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 		}
 		i += 1;
 	}
+	void prevSignificantCp;
 	const neutralized = neutralizeMixedDirection(out);
 	if (neutralized.runs > 0) sanitized = true;
 	return { text: neutralized.text, sanitized };

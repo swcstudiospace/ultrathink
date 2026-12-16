@@ -218,6 +218,14 @@ export function headTail(text: string, cap: number): string {
 			if (isRI(cp) || !leadingOrphan(cp)) break;
 			tailStart += cpLen(cp);
 		}
+		// A ZWJ-joined RI is not a flag-pair component (F-5): drop it before parity/splice counting,
+		// otherwise the splice below mis-pairs the following run.
+		if (
+			tailStart < text.length &&
+			isRI(text.codePointAt(tailStart) ?? 0) &&
+			decodeLast(tailStart)?.cp === 0x200d
+		)
+			tailStart += 2;
 		// Tail RI parity, symmetric with the head: pair up RIs from the start of their run in the original
 		// text. A tail RI that is the second half of a pair split across the cut is dropped (orphan); a
 		// tail starting on a pair boundary keeps its pairs, and a leftover lone RI at the run's end drops.
@@ -417,6 +425,14 @@ export function headTailWithin(text: string, cap: number): string {
 			if (isRI(cp) || !leadingOrphan(cp)) break;
 			tailStart += cpLen(cp);
 		}
+		// A ZWJ-joined RI is not a flag-pair component (F-5): drop it before parity/splice counting,
+		// otherwise the splice below mis-pairs the following run.
+		if (
+			tailStart < text.length &&
+			isRI(text.codePointAt(tailStart) ?? 0) &&
+			decodeLast(tailStart)?.cp === 0x200d
+		)
+			tailStart += 2;
 		// Tail RI parity, symmetric with the head: pair up RIs from the start of their run in the original
 		// text. A tail RI that is the second half of a pair split across the cut is dropped (orphan); a
 		// tail starting on a pair boundary keeps its pairs, and a leftover lone RI at the run's end drops.

@@ -735,6 +735,36 @@ describe("normalizeOutput through the core", () => {
 		expect(reply?.text.includes("Q")).toBe(false);
 		expect(reply?.text).toContain("tail-ok");
 	});
+	test("on: bounded tail inside an OSC whose introducer is in the omitted middle leaks no payload (F-2)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f2-bounded-osc" });
+		const joined = `${"a".repeat(50_000)}\x1b]8;;${"Q".repeat(20_000)}\x07LEGIT-TAIL\n${"z".repeat(1000)}`;
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [joined] });
+		expect(reply?.text.includes("Q")).toBe(false);
+		expect(reply?.text).toContain("LEGIT-TAIL");
+	});
+	test("on: oversize results differing only in the omitted middle are not deduped (F-3)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f3-dedupe-middle" });
+		const mk = (word: string): string => `${"a".repeat(50_000)}${word}${"b".repeat(60000 - 50_000 - word.length)}`;
+		await host.emit("toolResult", { toolName: "bash", texts: [mk("PASS")] });
+		const again = await host.emit("toolResult", { toolName: "bash", texts: [mk("FAIL")] });
+		expect(again?.text.includes("repeated")).toBe(false);
+	});
+	test("on: skim sees declarations after the bounded prefix (F-4)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f4-skim-late" });
+		const body = `${"const filler = 1;\n".repeat(3000)}export function lateDecl() {\n${"x".repeat(20_000)}\n}\n`;
+		const reply = await host.emit("toolResult", {
+			toolName: "read",
+			input: { path: "src/late.ts" },
+			texts: [body],
+		});
+		expect(reply?.text).toContain("export function lateDecl() {");
+	});
+	test("width uses the emitted neighbour for a skin tone after a combining mark (F-6)", () => {
+		expect(normalizeOutput("\u{1f600}\u0301\u{1f3fd}\tb")).toBe("\u{1f600}\u0301\u{1f3fd}    b");
+	});
 	test("on: mixed-direction long result is capped and isolate-balanced after finalize (F-2/F-4)", async () => {
 		const host = mount(true);
 		await host.emit("sessionStart", { sessionId: "norm-f2f4-finalize" });

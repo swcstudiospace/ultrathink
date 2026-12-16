@@ -20,6 +20,7 @@ import {
 	clearSkimArchive,
 	readSkimSpan,
 	rememberSkim,
+	SKIM_SCAN_MAX,
 	skimArchiveSize,
 	skimSource,
 } from "./skim.ts";
@@ -470,6 +471,52 @@ function joinedSlice(texts: string[], from: number, to: number): string {
  * bound) and a true-tail slice are materialized, so per-call work stays bounded
  * even as capNow() collapses. `length` is always the true joined length.
  */
+/** Last `tailLen` chars of the virtual join, walking segments backward instead of scanning every segment from the head (F-8). */
+function joinedTailSlice(texts: string[], tailLen: number): string {
+	let out = "";
+	let remaining = tailLen;
+	for (let idx = texts.length - 1; idx >= 0 && remaining > 0; idx -= 1) {
+		const t = texts[idx] ?? "";
+		const take = Math.min(t.length, remaining);
+		if (take > 0) {
+			out = t.slice(t.length - take) + out;
+			remaining -= take;
+		}
+		if (remaining > 0 && idx > 0) {
+			out = "\n" + out;
+			remaining -= 1;
+		}
+	}
+	return out;
+}
+
+/**
+ * Virtual tail start advanced past any escape/C1 sequence spanning the cut (F-2): the omitted
+ * middle may contain the introducer, so a forward native-search scan over introducers (jumping
+ * over each sequence, exactly as the normalize scanner walks) finds a spanning sequence wherever
+ * it starts; segment-local ends are exact because the "\n" separator aborts a sequence at a
+ * segment boundary just as it does in the joined text.
+ */
+function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
+	let segOff = 0;
+	for (let s = 0; s < texts.length; s += 1) {
+		const seg = texts[s] ?? "";
+		if (segOff >= tailStart) break;
+		ESCAPE_INTRO_RE.lastIndex = 0;
+		let m: RegExpExecArray | null;
+		while ((m = ESCAPE_INTRO_RE.exec(seg)) !== null) {
+			const introV = segOff + m.index;
+			if (introV >= tailStart) return tailStart;
+			const seqEnd = escapeSequenceEndAt(seg, m.index);
+			if (segOff + seqEnd > tailStart) return segOff + seqEnd;
+			ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
+		}
+		ESCAPE_INTRO_RE.lastIndex = 0;
+		segOff += seg.length + 1;
+	}
+	return tailStart;
+}
+
 function boundedJoined(
 	texts: string[],
 	headLen: number,
@@ -481,7 +528,11 @@ function boundedJoined(
 		return { text, length, truncated: false, prefix: text };
 	}
 	const prefix = joinedSlice(texts, 0, headLen);
-	const tail = tailLen > 0 ? joinedSlice(texts, length - tailLen, length) : "";
+	const rawTailStart = Math.max(0, length - tailLen);
+	// Never splice a tail fragment that began inside an escape sequence whose introducer was
+	// omitted (F-2): advance past the spanning sequence so its payload cannot reappear as text.
+	const tailStart = tailLen > 0 ? escapeAdjustedTailStart(texts, rawTailStart) : length;
+	const tail = tailStart < length ? joinedTailSlice(texts, length - tailStart) : "";
 	return { text: `${prefix}\n${tail}`, length, truncated: true, prefix };
 }
 
@@ -804,8 +855,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// window unless its payload runs past it without BEL/ST/abort, in which case
 			// the retained tail fragment is payload-free text the normalize scan re-checks.
 			// Native search jumps between introducers inside the window.
-			const scanWindowStart = Math.max(0, tailStart - Math.min(65_536, Math.max(4096, cap * 8)));
-			ESCAPE_INTRO_RE.lastIndex = scanWindowStart;
+			// Scan from the start (F-2): a spanning sequence may begin arbitrarily far before
+			// the cut; native search jumps between introducers and each sequence is jumped over.
+			ESCAPE_INTRO_RE.lastIndex = 0;
 			let m: RegExpExecArray | null;
 			while ((m = ESCAPE_INTRO_RE.exec(text)) !== null && m.index < tailStart) {
 				const seqEnd = escapeSequenceEndAt(text, m.index);
@@ -883,6 +935,19 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const cp0 = text.codePointAt(tailStart) ?? 0;
 				if (cp0 < 0x1f1e6 || cp0 > 0x1f1ff) break;
 				tailStart += 2;
+			}
+			// Parity recheck after the ZWJ-joined drop above shifted tailStart (F-5): the splice
+			// below judges pairs from the new start, so re-derive offset from the original run.
+			if (tailStart < text.length && isRI(text.codePointAt(tailStart) ?? 0)) {
+				let offset = 0;
+				for (let e = tailStart; e > 0; ) {
+					const d = decodePrev(e);
+					if (!d || !isRI(d.cp)) break;
+					if (decodePrev(d.start)?.cp === 0x200d) break;
+					offset += 1;
+					e = d.start;
+				}
+				if (offset % 2 === 1) tailStart += 2;
 			}
 			let lead = 0;
 			while (tailStart + lead * 2 < text.length) {
@@ -1342,7 +1407,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const joined = bounded ? bounded.text : texts.join("\n");
 			const joinedLength = bounded ? bounded.length : joined.length;
 			const baselineTokens = Math.ceil(joinedLength / 4);
-			const skimSubject = bounded ? bounded.prefix : joined;
+			// Skim/archive subject is skim's own cap-independent bound (F-4), never the tier-collapsed
+			// joined prefix: declarations after headBound are seen and later archived lines returnable.
+			const skimSubject = bounded
+				? joinedSlice(texts as string[], 0, SKIM_SCAN_MAX)
+				: joined;
 			const toolName = event.toolName ?? "tool";
 			if (joinedLength <= 8192 && isEmptyToolResult(joined)) {
 				const pointer = `token-opt: ${toolName} empty`;
@@ -1361,18 +1430,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					seen = new BoundedSet(SEEN_MAX_ENTRIES);
 					seenResults.set(sessionId, seen);
 				}
-				const hashSubject =
-					bounded?.truncated || joinedLength > DEDUPE_HASH_MAX_CHARS
-						? `${bounded ? bounded.text : joined}\0${joinedLength}`
-						: joined;
-				const hash = createHash("sha256")
-					.update(sessionId)
-					.update("\0")
-					.update(toolName)
-					.update("\0")
-					.update(hashSubject)
-					.digest("hex");
-				if (seen.has(hash)) {
+				// Hash every segment of the true joined content (F-3), never the bounded head+tail
+				// view: distinct omitted middles must not collide into a repeated-result pointer.
+				const hash = createHash("sha256");
+				hash.update(sessionId).update("\0").update(toolName).update("\0");
+				if (bounded) {
+					for (const t of texts as string[]) hash.update(t).update("\0");
+				} else {
+					hash.update(joined);
+				}
+				const digest = hash.digest("hex");
+				if (seen.has(digest)) {
 					// Name the call so the model can re-run it after the original result left its context.
 					const rawSubject = str(event.input?.path) || str(event.input?.command);
 					const subject = flags.normalizeOutput
@@ -1386,7 +1454,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					compressRecord(baseline, current, gated.text);
 					return gated;
 				}
-				seen.add(hash);
+				seen.add(digest);
 			}
 			if (
 				event.toolName === "bash" &&
@@ -1433,9 +1501,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// per-code-point work, so it stays bounded, whereas normalizing first would
 				// preCapRaw-truncate the middle and lose kept lines there. Normalize only the
 				// skimmed result, then shrink to cap so estimates match the emitted text.
-				const skimmedRaw = skimSource(skimSubject, event.input.path, headBound);
+				const skimmedRaw = skimSource(skimSubject, event.input.path);
 				if (skimmedRaw.length < skimSubject.length) {
-					rememberSkim(event.input.path, skimSubject, headBound);
+					rememberSkim(event.input.path, skimSubject);
 					const skimChecked = flags.normalizeOutput
 						? normalizeCheckedBounded(skimmedRaw, capNow())
 						: null;
@@ -1467,10 +1535,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = baselineTokens;
 			const emitted = rewrite(out, true);
+			// Returning undefined makes the host emit the FULL original, so this is allowed only when
+			// the true joined length fits the cap and the bounded view is the whole text (F-1);
+			// spendBudget(text) then charges exactly the emitted original.
 			if (
 				!sanitized &&
 				!preCapped &&
 				shrunk.saved === 0 &&
+				!bounded?.truncated &&
 				text.length <= capNow() &&
 				joinedLength <= capNow()
 			) {
@@ -1500,10 +1572,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const checkedNorm = normalizeCheckedBounded(raw, cap);
 					const normalized = checkedNorm.text;
 					const shrunk = shrinkToolText(normalized, cap, flags.normalizeOutput);
-					let out = shrunk.saved > 0 ? shrunk.text : normalized;
-					if (out.length > cap) out = hardCapFinal(out, cap);
-					// F-1: close with the final normalize pass (re-shrinking inside if it expands
-					// past cap) instead of emitting balance-inserted PDIs unscanned.
+					const out = shrunk.saved > 0 ? shrunk.text : normalized;
+					// F-7: never emit a balance-only hardCapFinal result: close through the checked
+					// normalize/hard-cap loop, which re-scans after every recombining cut/join.
 					const emitted = finalizeAlreadyNormalized(out, cap);
 					try {
 						bookTelescoped(
