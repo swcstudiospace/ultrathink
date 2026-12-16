@@ -597,8 +597,11 @@ export function validateBranchSelection(
 									const contiguousFromOne = parsed.every((k, i) => k === i + 1);
 									return contiguousFromOne ? [] : parsed;
 								}
+								// F-26: partially indexed/injected openings (some index attributes, not all) fall back to the stamp's contiguous 1..count, never inflate past it.
+								if (openings > 0 && indexed > 0)
+									return Array.from({ length: request.candidateCount ?? 0 }, (_, i) => i + 1);
 								if (openings > 0) return [];
-								// F-27: index-less/count-only payloads fail closed -- a positional 1..count reply cannot be mapped over allocated indexes (e.g. [2,5,7]) by the resumed parseSelectionReply without installing the wrong branch.
+								// F-27: purely index-less/count-only payloads fail closed -- a positional 1..count reply cannot be mapped over allocated indexes (e.g. [2,5,7]) by the resumed parseSelectionReply without installing the wrong branch.
 								return [];
 							})()
 						: []

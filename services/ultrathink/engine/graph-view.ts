@@ -411,6 +411,11 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			selections += item.selectionAttempts ?? 0;
 		}
 		if (!stampedAny) return undefined;
+		// F-30: over-ceiling stamp sums reject like host/view measuredPromptAccounting, so GraphView never displays a stamped sum PlanView derives away.
+		if (branches > 48) {
+			view.branchBudgetExceeded = true;
+			return undefined;
+		}
 		// F-28: stamp sums below the trim-aware derived floor are laundered low spend -- enforced against derivedLine below (a flat 5/node floor rejected genuine partial-stamp records).
 		// F-28: a recorded line mismatching the stamp sums is unauthenticated,
 		// exactly as host/view measuredPromptAccounting treats it: fall back
