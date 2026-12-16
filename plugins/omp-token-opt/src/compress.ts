@@ -132,16 +132,23 @@ export function balanceDirectionalIsolates(text: string, maxLen?: number): strin
 	}
 }
 
-/** Openers of isolates still open at `end` in `text`, outermost first (F-5 tail re-openers). */
-function isolateOpenersBefore(text: string, end: number): string {
+const ISOLATE_RE = /[\u2066-\u2069]/g;
+/** Last tail RI run already parity-judged (F-4): recounting in original coordinates after dropping an orphan RI would count it again and drop a valid pair. */
+let riParityText: string | null = null;
+let riParityRunStart = -1;
+/** Openers of isolates still open at `end`, outermost first (F-5 tail re-openers), capped at `maxOpeners` (F-8): the tail balance budget can never emit more, so stop scanning once saturated instead of materializing every opener in attacker text. Native search jumps between isolates. */
+function isolateOpenersBefore(text: string, end: number, maxOpeners = 1024): string {
 	const stack: string[] = [];
-	for (let i = 0; i < end && i < text.length; ) {
-		const cp = text.codePointAt(i) ?? 0;
-		const len = cp > 0xffff ? 2 : 1;
-		if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) stack.push(text.slice(i, i + len));
-		else if (cp === 0x2069) stack.pop();
-		i += len;
+	const capOpen = Math.max(0, maxOpeners);
+	if (capOpen === 0) return "";
+	ISOLATE_RE.lastIndex = 0;
+	let m: RegExpExecArray | null;
+	while ((m = ISOLATE_RE.exec(text)) !== null && m.index < end) {
+		if (m[0] === "\u2069") stack.pop();
+		else stack.push(m[0]);
+		if (stack.length >= capOpen) break;
 	}
+	ISOLATE_RE.lastIndex = 0;
 	return stack.join("");
 }
 
@@ -217,22 +224,24 @@ export function headTail(text: string, cap: number): string {
 		// text. A tail RI that is the second half of a pair split across the cut is dropped (orphan); a
 		// tail starting on a pair boundary keeps its pairs, and a leftover lone RI at the run's end drops.
 		if (tailStart < text.length && isRI(text.codePointAt(tailStart) ?? 0)) {
+			let runStart = tailStart;
 			let offset = 0;
 			for (let end = tailStart; end > 0; ) {
 				const d = decodeLast(end);
 				if (!d || !isRI(d.cp)) break;
 				const before = decodeLast(d.start);
 				if (before?.cp === 0x200d) break;
+				runStart = d.start;
 				offset += 1;
 				end = d.start;
 			}
-			if (offset % 2 === 1) tailStart += 2;
-			let lead = 0;
-			while (
-				tailStart + lead * 2 < text.length &&
-				isRI(text.codePointAt(tailStart + lead * 2) ?? 0)
-			)
-				lead += 1;
+			// Judge parity once per run (F-4): after dropping the orphan, a recount in
+			// original coordinates counts it again and would drop a valid pair.
+			if (!(riParityText === text && riParityRunStart === runStart)) {
+				riParityText = text;
+				riParityRunStart = runStart;
+				if (offset % 2 === 1) tailStart += 2;
+			}
 			// Odd run (F-1): keep even pairs; drop only the trailing lone RI when slicing the tail below.
 		}
 		if (tailStart === beforeTail) break;
@@ -420,22 +429,24 @@ export function headTailWithin(text: string, cap: number): string {
 		// text. A tail RI that is the second half of a pair split across the cut is dropped (orphan); a
 		// tail starting on a pair boundary keeps its pairs, and a leftover lone RI at the run's end drops.
 		if (tailStart < text.length && isRI(text.codePointAt(tailStart) ?? 0)) {
+			let runStart = tailStart;
 			let offset = 0;
 			for (let end = tailStart; end > 0; ) {
 				const d = decodeLast(end);
 				if (!d || !isRI(d.cp)) break;
 				const before = decodeLast(d.start);
 				if (before?.cp === 0x200d) break;
+				runStart = d.start;
 				offset += 1;
 				end = d.start;
 			}
-			if (offset % 2 === 1) tailStart += 2;
-			let lead = 0;
-			while (
-				tailStart + lead * 2 < text.length &&
-				isRI(text.codePointAt(tailStart + lead * 2) ?? 0)
-			)
-				lead += 1;
+			// Judge parity once per run (F-4): after dropping the orphan, a recount in
+			// original coordinates counts it again and would drop a valid pair.
+			if (!(riParityText === text && riParityRunStart === runStart)) {
+				riParityText = text;
+				riParityRunStart = runStart;
+				if (offset % 2 === 1) tailStart += 2;
+			}
 			// Odd run (F-1): keep the even flag pairs here; only the trailing lone RI
 			// is dropped when the tail is sliced below, not the complete pairs before it.
 		}

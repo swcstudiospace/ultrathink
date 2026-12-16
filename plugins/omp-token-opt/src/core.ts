@@ -813,10 +813,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// with normalizeCheckedOutput by construction.
 		const dropTail = false;
 		{
-			// F-5: jump between introducers with native search instead of a per-code-unit
-			// forward scan from 0 over attacker-sized text; sequences are still walked
-			// exactly as the normalize scanner walks them.
-			ESCAPE_INTRO_RE.lastIndex = 0;
+			// F-3: bound the tail escape scan to a fixed window before the cut instead of
+			// walking every introducer from offset 0 over unbounded attacker text on every
+			// call. Only a sequence spanning the cut matters: it must start within the
+			// window unless its payload runs past it without BEL/ST/abort, in which case
+			// the retained tail fragment is payload-free text the normalize scan re-checks.
+			// Native search jumps between introducers inside the window.
+			const scanWindowStart = Math.max(0, tailStart - 65_536);
+			ESCAPE_INTRO_RE.lastIndex = scanWindowStart;
 			let m: RegExpExecArray | null;
 			while ((m = ESCAPE_INTRO_RE.exec(text)) !== null && m.index < tailStart) {
 				const seqEnd = escapeSequenceEndAt(text, m.index);
@@ -848,6 +852,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				}
 				return { cp: last, start: e - 1 };
 			};
+			// Parity is judged once per RI run (F-4): re-counting in original-text
+			// coordinates after dropping the orphan would count that dropped RI again
+			// and drop a valid pair, so remember the run start already judged.
+			let riParityRunStart = -1;
 			for (;;) {
 				const before = tailStart;
 				while (tailStart < text.length) {
@@ -863,21 +871,20 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					tailStart += cp > 0xffff ? 2 : 1;
 				}
 				if (tailStart < text.length && isRI(text.codePointAt(tailStart) ?? 0)) {
-					let offset = 0;
+					let runStart = tailStart;
+					let count = 0;
 					for (let e = tailStart; e > 0; ) {
 						const d = decodePrev(e);
 						if (!d || !isRI(d.cp)) break;
 						if (decodePrev(d.start)?.cp === 0x200d) break;
-						offset += 1;
+						runStart = d.start;
+						count += 1;
 						e = d.start;
 					}
-					if (offset % 2 === 1) tailStart += 2;
-					let lead = 0;
-					while (
-						tailStart + lead * 2 < text.length &&
-						isRI(text.codePointAt(tailStart + lead * 2) ?? 0)
-					)
-						lead += 1;
+					if (runStart !== riParityRunStart) {
+						riParityRunStart = runStart;
+						if (count % 2 === 1) tailStart += 2;
+					}
 					// Odd run (F-1): keep the even flag pairs here; only the trailing
 					// lone RI is dropped when the tail is sliced below.
 				}
@@ -961,7 +968,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const excess = normalized.length - budget;
 			budget = Math.max(0, budget - excess - 8);
 			cur = hardCapFinal(normalized, budget);
-			if (budget === 0) return normalizeCheckedOutput(cur).text;
+			if (budget === 0) {
+				const checked = normalizeCheckedOutput(cur).text;
+				return checked.length <= cap ? checked : "";
+			}
 		}
 		const finished = normalizeCheckedOutput(cur).text;
 		return finished.length <= cap ? finished : "";
@@ -997,12 +1007,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 */
 	function finalizeAlreadyNormalized(text: string, cap: number): string {
 		if (!flags.normalizeOutput) return text;
+		// Balance-only output is never returned directly (F-2): shrink joins can recombine
+		// an escape/Cf sequence and balance inserts fresh PDIs, so close through the checked
+		// normalize/hard-cap loop, which returns only text that just passed a fresh scan.
 		let cur = text;
 		for (let i = 0; i < 3; i += 1) {
-			if (cur.length <= cap) return balanceDirectionalIsolates(cur, cap);
+			if (cur.length <= cap) return finalizeChecked(balanceDirectionalIsolates(cur, cap), cap);
 			cur = shrinkToolText(cur, cap, flags.normalizeOutput).text;
 		}
-		return hardCapFinal(cur, cap);
+		return finalizeChecked(hardCapFinal(cur, cap), cap);
 	}
 
 	function activeSession(): string {
@@ -1315,18 +1328,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					? alreadyNormalized
 						? finalizeAlreadyNormalized(text, capNow())
 						: finalizeNormalized(normalizeBounded(text, capNow()), capNow())
-					: text,
+					: // Flag-off oversize (incl. editable-source) text is still capped (F-1).
+						(text.length > capNow() ? headTailWithin(text, capNow()) : text),
 			});
 			// Bounded join first (F-3): cap-independent full joins/scans (empty check,
 			// dedupe hash, skim, baseline) must not run over unbounded attacker text
 			// before preCapRaw. Head bound shrinks with capNow(); the read/skim path
 			// keeps skim's own 262k scan bound via skimSubject (the true prefix).
 			const capForJoin = capNow();
-			const isReadSkimPath =
-				event.toolName === "read" && typeof event.input?.path === "string";
-			const headBound = isReadSkimPath
-				? Math.max(262_144, capForJoin)
-				: Math.max(capForJoin, Math.min(DEDUPE_HASH_MAX_CHARS, capForJoin * 8));
+			// Cap-independent bounds collapse with the tier (F-3/F-7): never floor the head
+			// bound at skim's old 262k scan size, read path included.
+			const headBound = Math.max(capForJoin, Math.min(DEDUPE_HASH_MAX_CHARS, capForJoin * 8));
 			const allStrings = texts.every((t) => typeof t === "string");
 			const bounded = allStrings
 				? boundedJoined(texts as string[], headBound, capForJoin)
@@ -1346,23 +1358,24 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				else spendBudget(gated.text);
 				return gated;
 			}
-			if (
-				joinedLength > DEDUPE_MIN_CHARS &&
-				joinedLength <= DEDUPE_HASH_MAX_CHARS &&
-				!bounded?.truncated
-			) {
+			// Oversize repeats hash only the bounded head+tail view (F-1), never full text.
+			if (joinedLength > DEDUPE_MIN_CHARS) {
 				const sessionId = activeSession();
 				let seen = seenResults.get(sessionId);
 				if (!seen) {
 					seen = new BoundedSet(SEEN_MAX_ENTRIES);
 					seenResults.set(sessionId, seen);
 				}
+				const hashSubject =
+					bounded?.truncated || joinedLength > DEDUPE_HASH_MAX_CHARS
+						? `${bounded ? bounded.text : joined}\0${joinedLength}`
+						: joined;
 				const hash = createHash("sha256")
 					.update(sessionId)
 					.update("\0")
 					.update(toolName)
 					.update("\0")
-					.update(joined)
+					.update(hashSubject)
 					.digest("hex");
 				if (seen.has(hash)) {
 					// Name the call so the model can re-run it after the original result left its context.

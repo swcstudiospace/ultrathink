@@ -118,7 +118,7 @@ function codePointAt(text: string, index: number): { cp: number; len: number } |
 const LETTER_RE = unicodeRegExp("\\p{L}");
 const DIGIT_RE = unicodeRegExp("\\p{Nd}");
 const RTL_SCRIPT_RE = unicodeRegExp(
-	"\\p{Script=Arabic}|\\p{Script=Hebrew}|\\p{Script=Syriac}|\\p{Script=Thaana}|\\p{Script=Nko}|\\p{Script=Samaritan}|\\p{Script=Mandaic}|\\p{Script=Adlam}|\\p{Script=Hanifi_Rohingya}|\\p{Script=Yezidi}|\\p{Script=Chorasmian}|\\p{Script=Phoenician}|\\p{Script=Palmyrene}|\\p{Script=Hatran}|\\p{Script=Nabataean}|\\p{Script=Old_South_Arabian}|\\p{Script=Old_North_Arabian}|\\p{Script=Manichaean}|\\p{Script=Avestan}|\\p{Script=Pahlavi}|\\p{Script=Psalter_Pahlavi}|\\p{Script=Old_Hungarian}|\\p{Script=Old_Turkic}|\\p{Script=Imperial_Aramaic}|\\p{Script=Parthian}|\\p{Script=Inscriptional_Parthian}|\\p{Script=Inscriptional_Pahlavi}|\\p{Script=Garay}|\\p{Script=Kharoshthi}|\\p{Script=Old_Sogdian}|\\p{Script=Old_Uyghur}",
+	"\\p{Script=Arabic}|\\p{Script=Hebrew}|\\p{Script=Syriac}|\\p{Script=Thaana}|\\p{Script=Nko}|\\p{Script=Samaritan}|\\p{Script=Mandaic}|\\p{Script=Adlam}|\\p{Script=Hanifi_Rohingya}|\\p{Script=Yezidi}|\\p{Script=Chorasmian}|\\p{Script=Phoenician}|\\p{Script=Palmyrene}|\\p{Script=Hatran}|\\p{Script=Nabataean}|\\p{Script=Old_South_Arabian}|\\p{Script=Old_North_Arabian}|\\p{Script=Manichaean}|\\p{Script=Avestan}|\\p{Script=Pahlavi}|\\p{Script=Psalter_Pahlavi}|\\p{Script=Old_Hungarian}|\\p{Script=Old_Turkic}|\\p{Script=Imperial_Aramaic}|\\p{Script=Parthian}|\\p{Script=Inscriptional_Parthian}|\\p{Script=Inscriptional_Pahlavi}|\\p{Script=Garay}|\\p{Script=Kharoshthi}|\\p{Script=Old_Sogdian}|\\p{Script=Old_Uyghur}|\\p{Script=Old_Persian}",
 );
 
 /** Strong RTL letters (Hebrew/Arabic/Syriac/Thaana/Nko/Samaritan/Mandaic/Adlam, Hanifi Rohingya, Yezidi, Chorasmian and other RTL blocks, plus presentation forms). */
@@ -133,6 +133,7 @@ function isStrongRtl(cp: number): boolean {
 		(cp >= 0x0800 && cp <= 0x086f) ||
 		(cp >= 0x0870 && cp <= 0x089f) ||
 		(cp >= 0x08a0 && cp <= 0x08ff) ||
+		(cp >= 0x10380 && cp <= 0x1039f) ||
 		(cp >= 0x10840 && cp <= 0x1085f) ||
 		(cp >= 0x10860 && cp <= 0x1087f) ||
 		(cp >= 0x10870 && cp <= 0x108af) ||
@@ -777,14 +778,19 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			// nextSignificantCp(false) skips only dropped points, so a ZWJ flanked
 			// by an emitted mark (or a dropped escape's neighbours in the output)
 			// is judged by the neighbours the terminal actually renders.
-			const next = nextSignificantCp(text, i + 1, false);
+			const next = nextSignificantCp(text, i + 1);
 			const preserved =
-				!afterZwj && isEmojiCodePoint(prevCp) && next !== null && isEmojiCodePoint(next.cp);
+				!afterZwj &&
+				isEmojiCodePoint(prevSignificantCp) &&
+				next !== null &&
+				isEmojiCodePoint(next.cp);
 			if (!preserved) {
 				sanitized = true;
+				expectLowSurrogate = false;
 				i += 1;
 				continue;
 			}
+			expectLowSurrogate = false;
 			// Preserved: fall through to the output branch, which counts it zero-width and joins the next point.
 		} else if (code >= 0xfe00 && code <= 0xfe0f) {
 			const keycapFe0f =
@@ -870,7 +876,6 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			if (isRegionalIndicator(cp)) {
 				unpairedRegionalIndicator = !afterZwj && !unpairedRegionalIndicator;
 			}
-			afterZwj = cp === 0x200d;
 			prevCp = cp;
 			const isMarkOrSelector =
 				cp === 0x200d ||
@@ -878,6 +883,9 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 				isSupplementaryVariationSelector(cp) ||
 				hasProperty(MARK_RE, cp) ||
 				hasProperty(SPACE_MARK_RE, cp);
+			// A preserved ZWJ join survives an intervening emitted mark: the following
+			// emoji is still the same grapheme cluster and must count zero cells (F-5).
+			afterZwj = cp === 0x200d || (isMarkOrSelector && afterZwj);
 			if (isVirama(cp)) afterVirama = true;
 			else if (!isMarkOrSelector) afterVirama = false;
 			if (!isMarkOrSelector) {

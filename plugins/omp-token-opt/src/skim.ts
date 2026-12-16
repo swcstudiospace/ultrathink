@@ -7,8 +7,8 @@ const SKIM_ARCHIVE_CAP = 8;
 /** Cap applied via the end bound for in-contract spans; the fallback preserves slice semantics. */
 const SPAN_MAX_LINES = 200;
 /** Bounded skim scan / archive retention (F-1): multi-megabyte bodies are scanned and kept only up to this prefix. */
-const SKIM_SCAN_MAX = 262_144;
-const SKIM_ARCHIVE_MAX_BODY = 262_144;
+const SKIM_SCAN_MAX = 65_536;
+const SKIM_ARCHIVE_MAX_BODY = 65_536;
 const skimArchive = new Map<string, string>();
 
 /** Drop in-memory skim bodies. Does not touch the ledger or disk. */
@@ -23,11 +23,10 @@ export function skimArchiveSize(): number {
 /** Keep the original body for a path that was actually shortened. Oldest path drops at 8. */
 export function rememberSkim(path: string, original: string): void {
 	if (typeof path !== "string" || path.length === 0 || typeof original !== "string") return;
+	// Never archive a truncated oversize body (F-7): read_span would re-scan it per call.
+	if (original.length > SKIM_ARCHIVE_MAX_BODY) return;
 	if (skimArchive.has(path)) skimArchive.delete(path);
-	skimArchive.set(
-		path,
-		original.length > SKIM_ARCHIVE_MAX_BODY ? original.slice(0, SKIM_ARCHIVE_MAX_BODY) : original,
-	);
+	skimArchive.set(path, original);
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
 		const oldest = skimArchive.keys().next().value;
 		if (oldest === undefined) break;

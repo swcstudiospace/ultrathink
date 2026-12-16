@@ -618,6 +618,11 @@ describe("normalizeOutput through the core", () => {
 			expect(normalizeOutput(`PASS ${rtl} file`)).toContain(`\u2067${rtl}\u2069`);
 		}
 	});
+	test("Old Persian runs are isolate-wrapped (F-6)", () => {
+		for (const rtl of ["\u{10380}", "\u{1039f}"]) {
+			expect(normalizeOutput(`PASS ${rtl} file`)).toContain(`\u2067${rtl}\u2069`);
+		}
+	});
 	test("digits continue an RTL isolate run (F-5)", () => {
 		const he = "\u05e9\u05dc\u05d5\u05dd";
 		expect(normalizeOutput(`PASS ${he}123 file`)).toContain(`\u2067${he}123\u2069`);
