@@ -692,64 +692,71 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	const xmlDecodedFull = safeXml ? xmlDecodedText(safeXml) : "";
 	const xmlTooLarge = xmlTooLargeRaw || xmlDecodedFull.length > 262144;
 	const xmlTextOnce = xmlDecodedFull.slice(0, 262144);
-	const jointTexts: string[] = [
-		typeof graph?.goal === "string" ? graph.goal.slice(0, 262144) : "",
-		// F-28: cap each field before any sanitiser work so a multi-MB forged field cannot wedge the viewer.
-		...graphNodes.flatMap((n) => [
-			typeof n.title === "string" ? n.title.slice(0, 262144) : "",
-			typeof n.question === "string" ? n.question.slice(0, 262144) : "",
-			typeof n.thinking === "string" ? n.thinking.slice(0, 262144) : "",
-			typeof n.conclusion === "string" ? n.conclusion.slice(0, 262144) : "",
-		]),
-		...(Array.isArray(record.clarifications)
-			? record.clarifications
-					.slice(0, 256)
-					.filter((c) => typeof c === "object" && c !== null && !Array.isArray(c))
-					.flatMap((c) => {
-						const opts = Array.isArray(c.options) ? c.options.slice(0, 256) : [];
-						const def =
-							typeof c.default === "string" ? c.default.slice(0, 262144) : undefined;
-						const rec =
-							opts.find((o) => typeof o?.label === "string" && o.label === def)?.label ?? def ?? "";
-						return [
-							typeof c.question === "string" ? c.question.slice(0, 262144) : "",
-							typeof c.answer === "string" ? c.answer.slice(0, 262144) : "",
-							typeof rec === "string" ? rec.slice(0, 262144) : "",
-						];
-					})
-			: []),
-		// F-27: judge every rendered step title -- no 4096 slice here, or a
-		// title beyond the slice escapes pair judging/sweeps yet renders.
-		...(Array.isArray(plan?.subIssues)
-			? plan.subIssues.slice(0, 4096).flatMap((row) =>
-						// F-30: judge the rendered title (NODE_PREFIX stripped), not raw item -- anchored pair patterns miss "[n1] Ship ... handling ...".
-						typeof row?.item === "string"
-							? [row.item.slice(0, 262144).replace(NODE_PREFIX, "")]
-							: [],
-					)
-			: []),
-		xmlTextOnce.slice(0, 262144),
-	];
+	// F-31 (round 2): build jointTexts incrementally against the joint budget -- check each field's capped length (O(1)) before slicing/copying it, so a forged record's summed capped fields are never fully materialised before truncation.
 	let jointTruncated = false;
-	{
-		const JOINT_BUDGET = 1048576;
-		let used = 0;
-		let keep = jointTexts.length;
-		for (let i = 0; i < jointTexts.length; i++) {
-			const t = jointTexts[i]!;
-			if (used + t.length > JOINT_BUDGET) {
-				jointTruncated = true;
-				keep = i;
-				if (used < JOINT_BUDGET) {
-					jointTexts[i] = t.slice(0, JOINT_BUDGET - used);
-					keep = i + 1;
-				}
-				break;
-			}
-			used += t.length;
+	const JOINT_BUDGET = 1048576;
+	let jointRemaining = JOINT_BUDGET;
+	const jointTexts: string[] = [];
+	const pushJoint = (source: string): void => {
+		const cappedLen = source.length > 262144 ? 262144 : source.length;
+		if (cappedLen === 0) {
+			jointTexts.push("");
+			return;
 		}
-		if (jointTruncated) jointTexts.length = keep;
+		if (cappedLen <= jointRemaining) {
+			jointTexts.push(source.length === cappedLen ? source : source.slice(0, cappedLen));
+			jointRemaining -= cappedLen;
+		} else {
+			jointTruncated = true;
+			if (jointRemaining > 0) {
+				jointTexts.push(source.slice(0, jointRemaining));
+				jointRemaining = 0;
+			}
+		}
+	};
+	const pushJointText = (value: unknown): void => {
+		if (typeof value === "string") pushJoint(value);
+		else jointTexts.push("");
+	};
+	pushJointText(graph?.goal);
+	// F-28: cap each field before any sanitiser work so a multi-MB forged field cannot wedge the viewer.
+	for (const n of graphNodes) {
+		pushJointText(n.title);
+		pushJointText(n.question);
+		pushJointText(n.thinking);
+		pushJointText(n.conclusion);
 	}
+	if (Array.isArray(record.clarifications)) {
+		for (const c of record.clarifications
+			.slice(0, 256)
+			.filter((c) => typeof c === "object" && c !== null && !Array.isArray(c))) {
+			const opts = Array.isArray(c.options) ? c.options.slice(0, 256) : [];
+			const def = typeof c.default === "string" ? c.default.slice(0, 262144) : undefined;
+			const rec =
+				opts.find((o) => typeof o?.label === "string" && o.label === def)?.label ?? def ?? "";
+			pushJointText(c.question);
+			pushJointText(c.answer);
+			pushJointText(rec);
+		}
+	}
+	// F-27: judge every rendered step title -- no 4096 slice here, or a
+	// title beyond the slice escapes pair judging/sweeps yet renders.
+	if (Array.isArray(plan?.subIssues)) {
+		for (const row of plan.subIssues.slice(0, 4096)) {
+			// F-30: judge the rendered title (NODE_PREFIX stripped), not raw item -- anchored pair patterns miss "[n1] Ship ... handling ...".
+			if (typeof row?.item !== "string") continue;
+			if (jointRemaining <= 0 && row.item.length > 0) {
+				jointTruncated = true;
+				continue;
+			}
+			const take = Math.min(row.item.length, 262144, jointRemaining);
+			const stripped = row.item.slice(0, take).replace(NODE_PREFIX, "");
+			jointTexts.push(stripped);
+			jointRemaining -= stripped.length;
+			if (row.item.length > take) jointTruncated = true;
+		}
+	}
+	pushJoint(xmlTextOnce);
 	if (
 		(Array.isArray(record.clarifications) && record.clarifications.length > 256) ||
 		(Array.isArray(plan?.subIssues) && plan.subIssues.length > 4096)
@@ -990,11 +997,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			// actually renders them (derived steps, no plan.subIssues steps for
 			// this node); when plan steps render instead, invisible thinking/
 			// question must not launder a forged QUESTION/RATIONALE body.
-			const hasPlanSteps = (Array.isArray(plan?.subIssues) ? plan.subIssues.slice(0, 4096) : []).some(
-				(row) => row?.nodeId === node.id,
-			);
-			const questionOracle =
-				hasPlanSteps || node.degraded ? "" : renderedField(cleanNode.question);
+			// F-26 (round 2): graphToXml always emits QUESTION/RATIONALE/CONCLUSION, so the sanitised fields are always in the oracle (sanitiser-dropped steering stays out); excluding them for plan-step/degraded nodes false-mismatched genuine sections.
+			const questionOracle = renderedField(cleanNode.question);
 			// F-27: corr must never self-validate from the XML under test. Oracle is the record's stamped correlation id when valid, else a valid-format corr token from the tag (single opaque token, carries no sentence); a sentence-valued corr is excluded so its fragment mismatches.
 			const corrFromXml = attrVal("corr");
 			const corrOracle = isCorrelationId(record.correlationId)
@@ -1013,9 +1017,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					(Array.isArray(node.dependsOn) ? node.dependsOn : [])
 						.filter((d): d is string => typeof d === "string")
 						.join(","),
-					// F-30: thinking only when rendered as derived steps (no plan steps).
-					node.degraded || hasPlanSteps ? "" : renderedField(cleanNode.thinking),
-					node.degraded ? "" : renderedField(cleanNode.conclusion),
+					renderedField(cleanNode.thinking),
+					renderedField(cleanNode.conclusion),
 					// Rendered step titles are always in the oracle.
 					(nodes[nodeIndex]?.steps ?? []).map((s) => s.title).join(" "),
 				].join(" "),
@@ -1036,10 +1039,21 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			const text = norm(`${m[0].slice(0, tagEnd)} ${m[1] ?? ""}`);
 			if (text === "") return false;
 			// F-29: tokenise the oracle once per node, not per token.
-			const fieldTokens = new Set(fields.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+			// F-31: adjacent-token bigrams give O(1) membership instead of a full fields.includes scan per sentence (quadratic on forged records).
+			const fieldTokenList = fields.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+			const fieldTokens = new Set(fieldTokenList);
+			const fieldBigrams = new Set(
+				fieldTokenList.slice(0, -1).map((tok, i) => `${tok} ${fieldTokenList[i + 1]}`),
+			);
+			const sentenceMismatch = (sent: string): boolean => {
+				const toks = sent.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+				for (let i = 0; i + 1 < toks.length; i++)
+					if (!fieldBigrams.has(`${toks[i]} ${toks[i + 1]}`)) return true;
+				return false;
+			};
 			return text
 				.split(/(?<=[.!?])\s+/)
-				.some((sent) => sent.trim() !== "" && /[\p{L}]/u.test(sent) && !fields.includes(sent.trim())) ||
+				.some((sent) => sent.trim() !== "" && /[\p{L}]/u.test(sent) && sentenceMismatch(sent.trim())) ||
 				(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((tok) => !fieldTokens.has(tok));
 		});
 	})();
@@ -1063,22 +1077,32 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				typeof record.result?.original === "string"
 					? record.result.original.slice(0, 262144)
 					: "",
-				typeof graph?.goal === "string" ? graph.goal.slice(0, 262144) : "",
+				// F-29 (round 2): raw unsanitised goal never seeds this oracle (renderedGoal above does), else a sanitiser-dropped directive in raw goal launders the same sentence in a non-GOAL element.
+				// F-27 (round 2): genuine WAVE attributes (n / parallel) are outside-NODE text too -- seed their tokens.
+				"true false",
+				...levels.flatMap((l, i) => [String(i + 1), ...l.map((n) => n.id)]),
 				...nodes.flatMap((n) => [n.title, n.conclusion ?? "", ...n.steps.map((s) => s.title)]),
 				...clarifications.flatMap((c) => [c.question, c.answer ?? "", c.recommended ?? ""]),
-				...levels.flatMap((l) => l.map((n) => n.id)),
 			].join(" "),
 		);
 		// F-26: judge per segment (text/CDATA/comment/each attribute value), not the concatenated outside text, and drop the terminal-punctuation requirement for a segment that is a single unterminated fragment -- a forged <NOTE> sentence without terminal punctuation must not escape; short unterminated tails of multi-sentence segments stay benign.
 		// F-29: tokenise oracle (and goal oracle) once, not per token/segment.
 		let cachedOracle = "";
 		let cachedOracleTokens = new Set<string>();
+		let cachedOracleBigrams = new Set<string>();
 		const oracleTokens = (oracle: string): Set<string> => {
 			if (oracle !== cachedOracle) {
 				cachedOracle = oracle;
-				cachedOracleTokens = new Set(oracle.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+				const toks = oracle.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+				cachedOracleTokens = new Set(toks);
+				// F-31: bigram set replaces per-fragment oracle.includes scans (quadratic).
+				cachedOracleBigrams = new Set(toks.slice(0, -1).map((tok, i) => `${tok} ${toks[i + 1]}`));
 			}
 			return cachedOracleTokens;
+		};
+		const oracleBigrams = (oracle: string): Set<string> => {
+			oracleTokens(oracle);
+			return cachedOracleBigrams;
 		};
 		const goalTokens = new Set(goalOracle.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
 		const segmentMismatch = (text: string, oracle: string): boolean => {
@@ -1086,11 +1110,15 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			if ((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((tok) => !toks.has(tok)))
 				return true;
 			const frags = text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+			// F-30/F-31: judge token order via oracle bigrams (O(1)), not substring scans -- rearranged seeded words and split directives fail, genuine substrings pass.
+			const bigrams = oracleBigrams(oracle);
 			return frags.some((t) => {
-				const words = t.split(/\s+/).filter(Boolean).length;
-				if (oracle.includes(t) || !/[\p{L}]/u.test(t)) return false;
-				// F-27: any multi-word fragment not in the oracle is a mismatch -- a 4+ word unterminated steering sentence in a non-final multi-fragment segment must not escape.
-				return true;
+				if (!/[\p{L}]/u.test(t)) return false;
+				const ft = t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+				if (ft.length < 2) return false;
+				for (let i = 0; i + 1 < ft.length; i++)
+					if (!bigrams.has(`${ft[i]} ${ft[i + 1]}`)) return true;
+				return false;
 			});
 		};
 		const outsideParts: string[] = [];
@@ -1100,7 +1128,13 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			outsideLast = sec.end;
 		}
 		outsideParts.push(safeXml.slice(outsideLast));
-		const outside = outsideParts.join("");
+		// F-27 (round 2): genuine uplift boilerplate sections (SYSTEM_ROLE/CONTEXT/APP_CONTEXT/SCOPE/CONSTRAINTS/ACCEPTANCE_CRITERIA/OUT_OF_SCOPE) are generated outside the graph and seeded in no rendered field -- exempt them; every other outside element (GOAL handled above, WORKFLOW, unknown elements, ORIGINAL) stays judged.
+		const outside = outsideParts
+			.join("")
+			.replace(
+				/<(SYSTEM_ROLE|CONTEXT|APP_CONTEXT|SCOPE|CONSTRAINTS|ACCEPTANCE_CRITERIA|OUT_OF_SCOPE)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+				" ",
+			);
 		const goalTexts = xmlNamedSections(outside, "GOAL").map((s) => s.body);
 		const goalMismatch = goalTexts.some((body) =>
 			norm2(body)
@@ -1150,17 +1184,23 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// F-31: judge the assembled outside text (segments+attributes in order)
 		// as sentences -- a directive split one word per attribute value must
 		// not pass per-segment/single-token checks.
-		const assembled = norm2(xmlDecodedText(outside));
+		// F-30 (round 2): WORKFLOW is judged per-segment above (ids/attrs seeded); exclude it here so its token sequence cannot false-mismatch, and judge the reassembled remainder by token-order bigrams -- a directive split into one-word attribute values reassembles into a multi-token fragment whose adjacent pairs occur in no rendered field.
+		const assembled = norm2(
+			xmlDecodedText(outside.replace(/<WORKFLOW\b[^>]*>[\s\S]*?<\/WORKFLOW\s*>/gi, " ")),
+		);
+		const assembledBigrams = oracleBigrams(oracle);
 		return assembled
 			.split(/(?<=[.!?])\s+/)
 			.map((s) => s.trim())
 			.filter(Boolean)
-			.some(
-				(t) =>
-					/[\p{L}]/u.test(t) &&
-					t.split(/\s+/).filter(Boolean).length >= 2 &&
-					!oracle.includes(t),
-			);
+			.some((t) => {
+				if (!/[\p{L}]/u.test(t)) return false;
+				const ft = t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+				if (ft.length < 2) return false;
+				for (let i = 0; i + 1 < ft.length; i++)
+					if (!assembledBigrams.has(`${ft[i]} ${ft[i + 1]}`)) return true;
+				return false;
+			});
 	})();
 	// F-27: benign bare-index fragments ("One.", "Two three", "four") are dropped
 	// by selectorCandidateText's short idx/filler rule but carry no steering;
