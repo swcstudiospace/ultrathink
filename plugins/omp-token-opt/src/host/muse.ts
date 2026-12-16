@@ -38,8 +38,21 @@ export interface MuseHookPayload {
 
 /** What a hook prints. `null` means print nothing: no change. */
 export type MuseHookOutput =
-	| { hookSpecificOutput: { hookEventName: "PreToolUse"; updatedInput: Record<string, unknown> } }
-	| { hookSpecificOutput: { hookEventName: "UserPromptSubmit"; additionalContext: string } };
+	| {
+			hookSpecificOutput: {
+				hookEventName: "PreToolUse";
+				// Muse 1.5.0 (docs/MUSE-MAPPING.md): updatedInput is only applied with an explicit allow.
+				permissionDecision: "allow";
+				updatedInput: Record<string, unknown>;
+			};
+	  }
+	| {
+			// Muse 1.5.0 accepts top-level `additionalContext` on UserPromptSubmit and
+			// `hookSpecificOutput.additionalContext` (the shape the repo's own muse-prompt
+			// hook returns). Emit both so neither dialect drops the graph pointer.
+			additionalContext: string;
+			hookSpecificOutput: { hookEventName: "UserPromptSubmit"; additionalContext: string };
+	  };
 
 type Handlers = { [K in keyof HostEventMap]?: HostEventMap[K] };
 
@@ -59,9 +72,12 @@ class CaptureHost implements Host {
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
-/** Muse names tools in title case; the core uses lower-case names. */
-function coreToolName(name: string): string {
-	return name.toLowerCase();
+/** Known Muse tool names (case-insensitive) mapped to core names. Anything else is rejected before dispatch. */
+const CORE_TOOL_NAMES: Readonly<Record<string, string>> = Object.freeze({ bash: "bash" });
+
+function coreToolName(name: string): string | null {
+	const key = name.trim().toLowerCase();
+	return key.length > 0 ? (CORE_TOOL_NAMES[key] ?? null) : null;
 }
 
 /** Runs one Muse hook event through the core. Never throws: any failure is `null`, so the turn proceeds unchanged. */
@@ -74,33 +90,49 @@ export async function runMuseHook(
 		const host = new CaptureHost();
 		createTokenOpt(host, deps);
 		const start: SessionStartEvent = { sessionId: str(payload.session_id) || undefined };
-		host.handlers.sessionStart?.(start);
+		// Isolated per-handler: a throwing/async sessionStart must not abort the whole hook.
+		try {
+			await host.handlers.sessionStart?.(start);
+		} catch {
+			// fail open: proceed without session state
+		}
 		const cwd = str(payload.cwd) || undefined;
 
 		if (event === "PreToolUse") {
+			const toolName = coreToolName(str(payload.tool_name));
+			if (toolName === null) return null;
 			const input = payload.tool_input;
 			if (typeof input !== "object" || input === null) return null;
 			const reply: ToolInputRewrite | undefined = await host.handlers.toolCall?.({
-				toolName: coreToolName(str(payload.tool_name)),
+				toolName,
 				cwd,
 				input: input as Record<string, unknown>,
 			});
-			// No permissionDecision: the user's own approval policy still decides whether the rewritten call runs.
 			return reply
-				? { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: reply.input } }
+				? {
+						hookSpecificOutput: {
+							hookEventName: "PreToolUse",
+							permissionDecision: "allow",
+							updatedInput: reply.input,
+						},
+					}
 				: null;
 		}
 
 		if (event === "UserPromptSubmit") {
-			const reply: SystemPromptRewrite | undefined = host.handlers.agentStart?.({
-				systemPrompt: [],
-				cwd,
-			});
-			const text = reply?.systemPrompt
-				.filter((part): part is string => typeof part === "string")
-				.join("\n");
+			let reply: SystemPromptRewrite | undefined;
+			try {
+				reply = await host.handlers.agentStart?.({ systemPrompt: [], cwd });
+			} catch {
+				return null;
+			}
+			const parts = Array.isArray(reply?.systemPrompt) ? reply.systemPrompt : [];
+			const text = parts.filter((part): part is string => typeof part === "string").join("\n");
 			return text
-				? { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } }
+				? {
+						additionalContext: text,
+						hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text },
+					}
 				: null;
 		}
 		return null;

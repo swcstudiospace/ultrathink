@@ -191,6 +191,15 @@ export function runHostContract(name: string, make: MakeHarness): void {
 				const h = mount({}, { rtkBinary: () => script(code, code === 2) });
 				expect(await h.emit("toolCall", event)).toBeUndefined();
 			}
+			// Exit 3 with a multiline diagnostic (even if line 1 starts with "rtk ") is not a rewrite.
+			const diagBin = join(tempDir("token-opt-contract-bin-"), "rtk");
+			writeFileSync(
+				diagBin,
+				'#!/bin/sh\nif [ "$1" = rewrite ]; then echo "rtk fake $2"; echo "diagnostic line"; exit 3; fi\n',
+				{ mode: 0o755 },
+			);
+			const diag = mount({}, { rtkBinary: () => diagBin });
+			expect(await diag.emit("toolCall", event)).toBeUndefined();
 		});
 
 		test("a bash command is rewritten through rtk unless the host cannot take a new input", async () => {

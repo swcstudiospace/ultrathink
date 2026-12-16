@@ -44,7 +44,19 @@ describe("muse binding", () => {
 		expect(out).toBeNull();
 	});
 
-	test("PreToolUse for a shell command never sets a permission decision", async () => {
+	test("PreToolUse with a missing or unknown tool_name dispatches nothing", async () => {
+		useHome();
+		for (const tool_name of [undefined, "", "   ", "UnknownTool"]) {
+			expect(
+				await runMuseHook(
+					{ hook_event_name: "PreToolUse", session_id: "s", cwd: "/tmp", tool_name, tool_input: { command: "echo hi" } },
+					deps(),
+				),
+			).toBeNull();
+		}
+	});
+
+	test("PreToolUse for a shell command sets permissionDecision allow alongside updatedInput", async () => {
 		useHome();
 		const out = await runMuseHook(
 			{
@@ -56,9 +68,36 @@ describe("muse binding", () => {
 			},
 			deps(),
 		);
-		// Without a working rtk the command is left alone; if it is rewritten, only updatedInput may be present.
-		if (out !== null)
-			expect(Object.keys(out.hookSpecificOutput).sort()).toEqual(["hookEventName", "updatedInput"]);
+		// Without a working rtk the command is left alone; if rewritten, allow + updatedInput (Muse 1.5.0 requires allow).
+		if (out !== null) {
+			expect(Object.keys(out.hookSpecificOutput).sort()).toEqual([
+				"hookEventName",
+				"permissionDecision",
+				"updatedInput",
+			]);
+			expect(out.hookSpecificOutput.permissionDecision).toBe("allow");
+		}
+	});
+
+	test("UserPromptSubmit with graphPointer on emits both additionalContext dialects", async () => {
+		useHome();
+		const { mkdirSync, writeFileSync } = await import("node:fs");
+		const { join } = await import("node:path");
+		const { tempDir } = await import("../index-test-helpers.ts");
+		const cwd = tempDir("token-opt-muse-graph-");
+		mkdirSync(join(cwd, "graphify-out"));
+		writeFileSync(join(cwd, "graphify-out", "graph.json"), "{}");
+		const out = await runMuseHook(
+			{ hook_event_name: "UserPromptSubmit", session_id: "s", cwd },
+			deps({ graphPointer: true }),
+		);
+		expect(out).not.toBeNull();
+		if (out && "additionalContext" in out) {
+			expect(out.additionalContext).toContain("graphify");
+			expect(out.hookSpecificOutput.additionalContext).toBe(out.additionalContext);
+		} else {
+			throw new Error("expected UserPromptSubmit additionalContext output");
+		}
 	});
 
 	test("UserPromptSubmit prints nothing while graphPointer is off", async () => {

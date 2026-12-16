@@ -332,8 +332,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// rtk exits 0 (rewrite, allow rules cover it) or 3 (rewrite, defer approval to the host). Both are rewrites; 1 and 2 are not.
 		const stdout = await runRtk([bin, "rewrite", command], cwd, [0, 3]);
 		if (stdout === null) return null;
+		// Single-line purity (exit 0 and 3 alike): exactly one line, no CR/LF, no leading
+		// whitespace — a multiline diagnostic whose first line starts with "rtk " is not a command.
 		const line = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
-		if (line.length === 0 || line.includes("\n") || !line.startsWith("rtk ")) return null;
+		if (
+			line.length === 0 ||
+			line.includes("\n") ||
+			line.includes("\r") ||
+			line !== line.trim() ||
+			!line.startsWith("rtk ")
+		)
+			return null;
 		return line;
 	}
 

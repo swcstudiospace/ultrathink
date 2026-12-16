@@ -3,7 +3,7 @@
 	"name": "token-opt",
 	"displayName": "Token opt",
 	"version": "0.4.0",
-	"description": "Token savings for Muse: shell-command rewriting before a tool runs and a graph pointer at prompt time. Every feature is off unless its TOKEN_OPT_FF_* flag is set.",
+	"description": "Token savings for Muse: shell-command rewriting before a tool runs and a graph pointer at prompt time. Every feature is off unless its TOKEN_OPT_FF_* flag is set. Hook commands are manifest-relative and Muse spawns them with cwd at the plugin root; the hook scripts also resolve the plugin root from $0/cwd fallbacks.",
 	"compat": { "source": "native", "manifestDir": ".muse-plugin" },
 	"capabilities": {
 		"skills": [],
