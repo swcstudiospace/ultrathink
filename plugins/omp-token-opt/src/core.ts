@@ -725,7 +725,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (!caps.rewriteToolResult) return undefined;
 			const texts = event.texts;
 			if (texts.length === 0) return undefined;
-			const rewrite = (text: string) => ({ text });
+			// Central gate (F-2): every rewrite return for bash passes through normalizeOutput when the flag is
+			// on, so no branch (empty/dedupe pointers, rtk, skim, main) can emit raw ESC/C1/CR for a bash result.
+			// Skim is read-only today, so its rewrite(skimmed) is a no-op here; the gate keeps it safe if that changes.
+			const rewrite = (text: string) => ({
+				text:
+					flags.normalizeOutput && event.toolName === "bash" ? normalizeOutput(text) : text,
+			});
 			const joined = texts.join("\n");
 			const toolName = event.toolName ?? "tool";
 			if (isEmptyToolResult(joined)) {
@@ -813,15 +819,18 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const normalizedText =
 				flags.normalizeOutput && event.toolName === "bash" ? normalizeOutput(joined) : joined;
 			// A CRLF-only difference is not an escape strip: keep the verbatim joined text (and book no normalize
-			// point) so line endings survive exactly as before normalization existed.
-			const text = normalizedText !== joined.replace(/\r\n/g, "\n") ? normalizedText : joined;
+			// point) so line endings survive exactly as before normalization existed. Any other difference (ESC/C1/
+			// C0 stripped, or a bare CR folded to LF) is sanitization and rewrites unconditionally (F-3): it must
+			// not be gated on estimateTokens(out) < estimateTokens(joined), which a short escape may not cross.
+			const sanitized = normalizedText !== joined.replace(/\r\n/g, "\n");
+			const text = sanitized ? normalizedText : joined;
 			const shrunk = budget
 				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP))
 				: shrinkToolText(text);
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = estimateTokens(joined);
 			const current = estimateTokens(out);
-			if (current >= baseline) {
+			if (current >= baseline && !sanitized) {
 				spendBudget(joined);
 				return undefined;
 			}

@@ -1,7 +1,8 @@
 /**
  * normalizeOutput (default off, TOKEN_OPT_FF_NORMALIZE_OUTPUT): strips terminal control sequences from a tool result before the length cap.
- * Colour, cursor and hyperlink sequences carry nothing the model reads but cost tokens. CRLF becomes LF; a bare CR is left
- * untouched, so classic-Mac/CSV separators and progress-overwrite bytes are preserved verbatim rather than split into lines.
+ * Colour, cursor and hyperlink sequences carry nothing the model reads but cost tokens. CRLF and a bare CR both become
+ * LF: a bare CR is a line separator (classic-Mac/CSV), and folding it to LF keeps every frame on its own line instead
+ * of letting CR (like BS, already dropped as a C0 control) overwrite earlier output in a terminal or log renderer.
  * Nothing else is changed apart from the control bytes removed by the scanner below.
  */
 
@@ -75,8 +76,10 @@ function scanOtherEsc(text: string, start: number): number {
 
 /**
  * Stateful scanner (not a regex) so aborted sequences cannot recombine with following text into a live escape: every
- * ESC and C1 introducer is consumed with its sequence, stray C1 controls and C0 controls other than TAB/LF/CR are
- * dropped, and TAB/LF/CR aborting a sequence are preserved as ordinary text.
+ * ESC and C1 introducer is consumed with its sequence, stray C1 controls and C0 controls other than TAB/LF are
+ * dropped, and TAB/LF aborting a sequence are preserved as ordinary text while CR (bare or in CRLF) folds to LF.
+ * A scanner abort returns the aborting ESC/C1 unconsumed only so the main loop re-scans it as its own sequence and
+ * strips it there; that index is never copied to the output, so no live escape can survive via recombination.
  */
 export function normalizeOutput(text: string): string {
 	let out = "";
@@ -103,12 +106,17 @@ export function normalizeOutput(text: string): string {
 			i = scanString(text, i + 1);
 			continue;
 		}
-		if (isC1(code) || code === 0x7f || (code < 0x20 && code !== TAB && code !== LF && code !== CR)) {
+		if (code === CR) {
+			out += "\n";
+			i += i + 1 < text.length && text.charCodeAt(i + 1) === LF ? 2 : 1;
+			continue;
+		}
+		if (isC1(code) || code === 0x7f || (code < 0x20 && code !== TAB && code !== LF)) {
 			i += 1;
 			continue;
 		}
 		out += text[i];
 		i += 1;
 	}
-	return out.replace(/\r\n/g, "\n");
+	return out;
 }

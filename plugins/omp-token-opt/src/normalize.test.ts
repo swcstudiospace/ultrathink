@@ -14,12 +14,15 @@ describe("normalizeOutput", () => {
 		);
 		expect(normalizeOutput("\x1b[2K\x1b[1Gdone\x1b(B")).toBe("done");
 	});
-	test("leaves bare carriage returns untouched and only folds CRLF to LF", () => {
+	test("folds bare carriage returns to LF so they cannot overwrite a line", () => {
 		expect(normalizeOutput("progress 10%\rFAIL hidden\rprogress 100%\n")).toBe(
-			"progress 10%\rFAIL hidden\rprogress 100%\n",
+			"progress 10%\nFAIL hidden\nprogress 100%\n",
 		);
-		expect(normalizeOutput("a\rb,c\rd")).toBe("a\rb,c\rd");
+		expect(normalizeOutput("FAIL...\rPASS...")).toBe("FAIL...\nPASS...");
+		expect(normalizeOutput("a\rb,c\rd")).toBe("a\nb,c\nd");
 		expect(normalizeOutput("a\r\nb")).toBe("a\nb");
+		expect(normalizeOutput("a\r\r\nb")).toBe("a\n\nb");
+		expect(normalizeOutput("a\b\bb")).toBe("ab");
 	});
 	test("a lone ESC cannot recombine with following text into a live escape", () => {
 		expect(normalizeOutput("\x1b\x1b[0m[31mRED")).toBe("[31mRED");
@@ -41,7 +44,7 @@ describe("normalizeOutput", () => {
 	test("CSI aborted by a control drops the control but keeps following text and newlines", () => {
 		expect(normalizeOutput("\x1b[31\x07RED")).toBe("RED");
 		expect(normalizeOutput("\x1b[31\nred")).toBe("\nred");
-		expect(normalizeOutput("\x1b[31\rred")).toBe("\rred");
+		expect(normalizeOutput("\x1b[31\rred")).toBe("\nred");
 		expect(normalizeOutput("a\x07b\x18c\x1ad\x00e\x7ff")).toBe("abcdef");
 	});
 	test("malformed CSI (parameter byte after intermediates) consumes the printable payload to the abort", () => {
@@ -59,6 +62,56 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("a\u009b31mb\u009b0mc")).toBe("abc");
 		expect(normalizeOutput("\u009d8;;https://e.test\u009clink")).toBe("link");
 		expect(normalizeOutput("a\u0085b\u009cc")).toBe("abc");
+	});
+	test("aborted sequences cannot recombine with a following ESC/C1 escape", () => {
+		const cases: [string, string][] = [
+			["\x1b]8;;x\x1b[31mRED", "RED"],
+			["\x1b]8;;x\x1b]8;;y\x07RED", "RED"],
+			["\x1b]pay\x1b\x1b[31mRED", "RED"],
+			["\x1b[31 \x1b]8;;y\x07ok", "ok"],
+			["\x1b[31 32mRED\x1b[0mok", "ok"],
+			["\x1b[31 32mRED\nnext", "\nnext"],
+			["\x1b[31 32mRED", ""],
+			["\x1b]pay\u009b31mRED", "RED"],
+			["\x1b[31\u009b0mRED", "RED"],
+			["\u009d8;;x\x1b[31mRED", "RED"],
+			["\u009b31\x1b[0mRED", "RED"],
+			["\u009b31 32mRED\x1b[0mok", "ok"],
+			["\x1b]pay\x1b\\RED", "RED"],
+			["\x1b[31\x1b", ""],
+		];
+		for (const [input, expected] of cases) expect(normalizeOutput(input)).toBe(expected);
+	});
+	test("every C1 introducer is stripped at EOF and on BEL/ST/LF/CR/CAN/ESC/C1 aborts", () => {
+		for (const code of [0x90, 0x98, 0x9d, 0x9e, 0x9f]) {
+			const c = String.fromCharCode(code);
+			expect(normalizeOutput(`${c}payload\u009cok`)).toBe("ok");
+			expect(normalizeOutput(`${c}payload\x07ok`)).toBe("ok");
+			expect(normalizeOutput(`${c}payload`)).toBe("");
+			expect(normalizeOutput(`${c}payload\nok`)).toBe("\nok");
+			expect(normalizeOutput(`${c}payload\rok`)).toBe("\nok");
+			expect(normalizeOutput(`${c}payload\x18ok`)).toBe("ok");
+			expect(normalizeOutput(`${c}payload\x1b[31mok`)).toBe("ok");
+			expect(normalizeOutput(`${c}payload\u009b31mok`)).toBe("ok");
+		}
+		for (const intro of ["\x1b[", "\u009b"]) {
+			expect(normalizeOutput(`${intro}31mok`)).toBe("ok");
+			expect(normalizeOutput(`${intro}31m`)).toBe("");
+			expect(normalizeOutput(`${intro}31`)).toBe("");
+			expect(normalizeOutput(`${intro}31\nok`)).toBe("\nok");
+			expect(normalizeOutput(`${intro}31\rok`)).toBe("\nok");
+			expect(normalizeOutput(`${intro}31\x07ok`)).toBe("ok");
+			expect(normalizeOutput(`${intro}31\x1b[0mok`)).toBe("ok");
+			expect(normalizeOutput(`${intro}31\u009b0mok`)).toBe("ok");
+			expect(normalizeOutput(`${intro}31 32mRED\nok`)).toBe("\nok");
+			expect(normalizeOutput(`${intro}31 32mRED`)).toBe("");
+			expect(normalizeOutput(`${intro}31 32mRED\x1b[0mok`)).toBe("ok");
+		}
+		const intros = new Set([0x90, 0x98, 0x9b, 0x9d, 0x9e, 0x9f]);
+		for (let code = 0x80; code <= 0x9f; code += 1) {
+			if (intros.has(code)) continue;
+			expect(normalizeOutput(`a${String.fromCharCode(code)}b`)).toBe("ab");
+		}
 	});
 });
 
@@ -112,6 +165,31 @@ describe("normalizeOutput through the core", () => {
 		const points = host.savings().at(-1)?.points ?? [];
 		expect(points.some((p) => p.source === "normalize" && p.saved > 0)).toBe(true);
 		expect(points.some((p) => p.source === "compress")).toBe(false);
+	});
+
+	test("on: sanitization rewrites even when it saves no tokens", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-gate" });
+		// Same length/tokens after folding: CR must still not reach the transcript.
+		const cr = await host.emit("toolResult", { toolName: "bash", texts: ["FAIL hidden\rPASS shown"] });
+		expect(cr?.text).toBe("FAIL hidden\nPASS shown");
+		// 12 chars -> 11 chars both estimate to 3 tokens; the lone ESC must still be stripped.
+		const esc = await host.emit("toolResult", { toolName: "bash", texts: ["0123456789a\x1b"] });
+		expect(esc?.text).toBe("0123456789a");
+	});
+
+	test("on: a repeated bash result pointer carries no escapes or bare CR", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-dedupe" });
+		const cmd = "\x1b[31mevil\x1b[0m cmd";
+		await host.emit("toolResult", { toolName: "bash", input: { command: cmd }, texts: [coloured] });
+		const again = await host.emit("toolResult", {
+			toolName: "bash",
+			input: { command: cmd },
+			texts: [coloured],
+		});
+		expect(again?.text.includes("\x1b")).toBe(false);
+		expect(again?.text.includes("\r")).toBe(false);
 	});
 
 	test("on: a result with nothing to strip is not rewritten", async () => {
