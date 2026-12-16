@@ -41,6 +41,17 @@ describe("accounting", () => {
 		expect(totals.byClassifier["classifier+confidence"]?.turns).toBe(1);
 	});
 
+	test("F-4: re-recording under one id with changed escalation confidence/timestamp is divergent", () => {
+		const accounting = new RouterAccounting();
+		const d = routeTurn({ prompt: "a", classifier: ok("high", 0.1) }, cfg, { id: "div1" });
+		accounting.record(d);
+		accounting.record({
+			...d, timestamp: d.timestamp + 1,
+			escalation: d.escalation ? { ...d.escalation, confidenceScore: 0.99 } : d.escalation,
+		});
+		expect(accounting.guardrail().violations.some((v) => v.includes("div1"))).toBe(true);
+	});
+
 	test("recording the same decision twice does not double-count the turn", () => {
 		const accounting = new RouterAccounting();
 		const d = routeTurn({ prompt: "a", classifier: { status: "unavailable" } }, cfg, { id: "a" });

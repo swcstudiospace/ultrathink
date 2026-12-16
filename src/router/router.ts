@@ -63,17 +63,16 @@ const sanitizeScore = (score: number | null | undefined): number | null =>
 	typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1 ? score : null;
 
 /**
- * Ledger of Wonder traces this module actually issued (F-1/F-2/F-10).
- * One fingerprint per decision id (bounded: at most 4096 ids, oldest
- * evicted first). The fingerprint binds the executed model/label/phase, so
- * a recorded copy mutated to a foreign model no longer matches. For
- * inheritance checks the supplied model/phase are normalized to the
- * configured Wonder values first, because sticky/direct re-derive them
- * from config and never execute the supplied copies (F-2 test).
- * Cross-restart: the host re-registers persisted genuine decisions via
- * restoreIssuedWonderTraces() after strict validation; a fully
- * self-consistent first-hop creator/heir is also accepted by
- * hasValidWonderTrace() so a restored C14 chain survives restart.
+ * Ledger of Wonder traces this module actually issued in this process.
+ * One fingerprint per decision id, never evicted: evicting an early entry
+ * would retroactively make a legitimate creator/heir untraceable merely
+ * because later traces were registered. The fingerprint binds the actual
+ * model/label/phase (and every other guardrail-relevant field), so a
+ * recorded copy mutated in any of them no longer matches. Inheritance
+ * checks the supplied decision as-is against this ledger — no
+ * normalization, and no self-consistency fallback: a fabricated
+ * strictCreator/first-hop heir from restored records carries no
+ * secret/MAC/session binding and must not be trusted.
  */
 const TRACE_FIELD_SEPARATOR = "";
 const traceFingerprint = (d: RoutingDecision): string =>
@@ -100,7 +99,6 @@ const traceFingerprint = (d: RoutingDecision): string =>
 		d.signals?.heuristicRule ?? "",
 	].join(TRACE_FIELD_SEPARATOR);
 
-const MAX_ISSUED_TRACES = 4096;
 const issuedWonderTraces = new Map<string, string>();
 
 const registerIssuedWonderTrace = (d: RoutingDecision): void => {
@@ -117,11 +115,9 @@ const registerIssuedWonderTrace = (d: RoutingDecision): void => {
 	}
 	issuedWonderTraces.delete(d.id);
 	issuedWonderTraces.set(d.id, traceFingerprint(d));
-	while (issuedWonderTraces.size > MAX_ISSUED_TRACES) {
-		const oldest = issuedWonderTraces.keys().next().value;
-		if (oldest === undefined) break;
-		issuedWonderTraces.delete(oldest);
-	}
+	// Never evict: an evicted creator/heir entry would retroactively turn
+	// legitimate early Wonder turns into untraceable guardrail violations
+	// and downgrade deeper sticky chains in a long-lived process.
 };
 
 /** True iff this module minted this exact Wonder trace in this process (accounting guardrail consumes this). */
@@ -133,14 +129,7 @@ export function hasIssuedWonderTrace(d: RoutingDecision): boolean {
 	}
 }
 
-const normalizedForInheritance = (config: RouterConfig) => (d: RoutingDecision): RoutingDecision => ({
-	...d,
-	model: config.tiers.high.model,
-	modelLabel: config.tiers.high.label,
-	phase: "planning",
-});
-
-/** Strict shape checks shared by restore and inheritance fallback. */
+/** Strict shape check for a creator record (used alongside the issued ledger). */
 const strictCreator = (d: RoutingDecision, config: RouterConfig): boolean => {
 	const esc = d.escalation;
 	if (!esc) return false;
@@ -163,59 +152,21 @@ const strictCreator = (d: RoutingDecision, config: RouterConfig): boolean => {
 	);
 };
 
-const strictFirstHopHeir = (d: RoutingDecision): boolean =>
-	d.tier === "high" &&
-	!d.escalation &&
-	typeof d.inheritedFromId === "string" &&
-	d.inheritedFromId.length > 0 &&
-	d.inheritedFromId !== d.id &&
-	(d.decidingClassifier === "sticky" || d.decidingClassifier === "direct-rule") &&
-	d.escalationId === `esc-${d.inheritedFromId}`;
-
 /**
- * Re-register persisted genuine Wonder decisions after a restart (F-1).
- * Only strict creators and first-hop heirs (or heirs whose creator is also
- * in the restored set, walked via inheritedFromId) are registered.
+ * Re-register persisted Wonder decisions after a restart. Deliberately a
+ * no-op: restored records are untrusted and self-consistency (a fabricated
+ * esc-<id> creator with high tier and an adverse score, plus a first-hop
+ * heir naming it) is forgeable end-to-end with no secret/MAC/session
+ * binding, so registering them would mint genuine sticky heirs and a clean
+ * guardrail trace for forged Wonder execution. Cross-restart Wonder
+ * inheritance therefore fails closed; only traces this process minted
+ * (via routeTurn) are in the issued ledger.
  */
 export function restoreIssuedWonderTraces(
-	decisions: readonly RoutingDecision[],
-	config: RouterConfig = DEFAULT_ROUTER_CONFIG,
+	_decisions: readonly RoutingDecision[],
+	_config: RouterConfig = DEFAULT_ROUTER_CONFIG,
 ): number {
-	let restored = 0;
-	for (const d of decisions) {
-		if (!d || d.tier !== "high") continue;
-		const heirChain =
-			!d.escalation &&
-			typeof d.inheritedFromId === "string" &&
-			(d.decidingClassifier === "sticky" || d.decidingClassifier === "direct-rule") &&
-			typeof d.escalationId === "string" &&
-			d.escalationId.length > 0 &&
-			d.escalationId !== `esc-${d.id}` &&
-			decisions.some(
-				(c) => c.id === d.inheritedFromId && c.escalation?.id === d.escalationId,
-			);
-		void heirChain;
-		if (strictCreator(d, config) || strictFirstHopHeir(d)) {
-			registerIssuedWonderTrace(d);
-			restored += 1;
-		}
-	}
-	// Second pass: deeper heirs whose immediate predecessor was restored.
-	for (const d of decisions) {
-		if (!d || d.tier !== "high" || d.escalation || !d.inheritedFromId) continue;
-		if (hasIssuedWonderTrace(d)) continue;
-		const pred = decisions.find((c) => c.id === d.inheritedFromId);
-		if (
-			pred &&
-			hasIssuedWonderTrace(pred) &&
-			pred.escalationId === d.escalationId &&
-			(d.decidingClassifier === "sticky" || d.decidingClassifier === "direct-rule")
-		) {
-			registerIssuedWonderTrace(d);
-			restored += 1;
-		}
-	}
-	return restored;
+	return 0;
 }
 
 export function routeTurn(
@@ -281,27 +232,22 @@ export function routeTurn(
 	const hasValidWonderTrace = (prev: RoutingDecision): boolean => {
 		if (!prev || !isRouterTier(prev.tier) || prev.tier !== "high" || !prev.escalationId)
 			return false;
-		// F-1/F-10: issued-ledger binding (model-normalized, since build
-		// re-derives model/phase and never executes supplied copies), plus
-		// strict shape checks on every branch. Cross-restart fallback: a
-		// strict creator, or a first-hop heir whose escalationId is exactly
-		// esc-<inheritedFromId>, is accepted so restored sticky chains
-		// survive restart (hosts may also pre-register via
-		// restoreIssuedWonderTraces). Deeper heirs need the ledger.
-		const issued = hasIssuedWonderTrace(normalizedForInheritance(config)(prev));
+		// Issued-ledger binding on the decision AS SUPPLIED (actual
+		// model/label/phase in the fingerprint — a copy mutated to a foreign
+		// model must not inherit), plus strict shape checks. No
+		// self-consistency fallback: fabricated strict creators / first-hop
+		// heirs from restored records are forgeable without a MAC.
+		const issued = hasIssuedWonderTrace(prev);
+		if (!issued) return false;
 		const esc = prev.escalation;
-		if (esc) {
-			if (!strictCreator({ ...normalizedForInheritance(config)(prev) }, config)) return false;
-			return issued || strictCreator(prev, config);
-		}
+		if (esc) return strictCreator(prev, config);
 		const heirShape =
 			typeof prev.inheritedFromId === "string" &&
 			prev.inheritedFromId.length > 0 &&
 			prev.inheritedFromId !== prev.id &&
 			prev.escalationId !== `esc-${prev.id}` &&
 			(prev.decidingClassifier === "sticky" || prev.decidingClassifier === "direct-rule");
-		if (!heirShape) return false;
-		return issued || strictFirstHopHeir(prev);
+		return heirShape;
 	};
 
 	const noSignals: RoutingSignals = {
@@ -434,7 +380,14 @@ export function routeTurn(
 		budgetExceeded: false,
 	});
 
-	const classifier = input.classifier;
+	// Fail closed on a malformed classifier answer (bogus tier or
+	// non-finite/out-of-range score): treat it as total failure (-> Default)
+	// instead of letting a non-high/non-medium tier fall through to Budget.
+	const classifier: ClassifierOutcome =
+		input.classifier.status === "ok" &&
+		!isRouterTier(input.classifier.tier)
+			? { status: "failed" }
+			: input.classifier;
 	const confidenceScore =
 		classifier.status === "ok" ? sanitizeScore(classifier.confidenceScore) : null;
 	const signals: RoutingSignals = {

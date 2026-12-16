@@ -11,8 +11,9 @@ import {
 import type { ClassifierOutcome, RouterClassifierConfig } from "./types.ts";
 import type { JevDecideRequest, JevDecideResult } from "./classifier.ts";
 
-const stub = (outcome: ClassifierOutcome | Error): TierClassifier => ({
+const stub = (outcome: ClassifierOutcome | Error, sourceId?: string): TierClassifier => ({
 	name: "stub",
+	sourceId,
 	async classify() {
 		if (outcome instanceof Error) throw outcome;
 		return outcome;
@@ -50,10 +51,34 @@ describe("classifier chain", () => {
 			confidenceScore: null,
 		});
 		const agree = new ClassifierChain([
+			stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"),
+			stub({ status: "ok", tier: "low", confidenceScore: 0.1 }, "src-b"),
+			stub({ status: "ok", tier: "high", confidenceScore: 0.1 }, "src-c"),
+		]);
+		// F-3: absent sourceIds cannot prove independence — no graft.
+		const unproven = new ClassifierChain([
 			stub({ status: "ok", tier: "high", confidenceScore: null }),
-			stub({ status: "ok", tier: "low", confidenceScore: 0.1 }),
 			stub({ status: "ok", tier: "high", confidenceScore: 0.1 }),
 		]);
+		expect(await unproven.classify({ prompt: "x" })).toEqual({
+			status: "ok", tier: "high", confidenceScore: null,
+		});
+		// F-5: malformed ok (bogus tier / NaN score) is a failed provider.
+		const malformed = new ClassifierChain([
+			stub({ status: "ok", tier: "enormous" as never, confidenceScore: Number.NaN }),
+			stub({ status: "ok", tier: "low", confidenceScore: 0.9 }),
+		]);
+		expect(await malformed.classify({ prompt: "x" })).toEqual({
+			status: "ok", tier: "low", confidenceScore: 0.9,
+		});
+		// F-6: a hanging provider times out instead of hanging the turn.
+		const hanging: TierClassifier = {
+			name: "hang", sourceId: "hang",
+			classify: () => new Promise<ClassifierOutcome>(() => {}),
+		};
+		expect(await new ClassifierChain([hanging], { timeoutMs: 20 }).classify({ prompt: "x" })).toEqual({ status: "failed" });
+		// F-7: bare short credential with no keyword is redacted.
+		expect(redactSecrets("pasted blob Zx9Qw7Ab end")).not.toContain("Zx9Qw7Ab");
 		expect(await agree.classify({ prompt: "x" })).toEqual({
 			status: "ok",
 			tier: "high",

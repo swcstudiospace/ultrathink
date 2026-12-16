@@ -71,7 +71,15 @@ export interface GuardrailReport {
 }
 
 const decisionDivergenceKey = (d: RoutingDecision): string =>
-	[d.tier, d.model, d.modelLabel, d.decidingClassifier, d.escalationId ?? "", d.escalation?.id ?? ""].join("|");
+	[
+		d.tier, d.model, d.modelLabel, d.phase, d.decidingClassifier,
+		d.escalationId ?? "", d.inheritedFromId ?? "", String(d.stickinessOverride),
+		String(d.isBudgetForced ?? ""), String(d.isRuleMatched ?? ""), String(d.timestamp),
+		d.signals?.heuristicTier ?? "", d.signals?.heuristicRule ?? "",
+		d.signals?.classifierTier ?? "", d.signals?.classifierStatus ?? "", String(d.signals?.confidenceScore ?? ""),
+		d.escalation?.id ?? "", d.escalation?.decisionId ?? "", d.escalation?.classifierTier ?? "",
+		String(d.escalation?.confidenceScore ?? ""), String(d.escalation?.at ?? ""),
+	].join("|");
 
 export class RouterAccounting {
 	readonly #decisions: RoutingDecision[] = [];

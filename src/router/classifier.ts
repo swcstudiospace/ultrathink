@@ -36,11 +36,37 @@ export interface TierClassifier {
 	classify(input: ClassifierInput): Promise<ClassifierOutcome>;
 }
 
+const DEFAULT_PROVIDER_TIMEOUT_MS = 2000;
+
+/** Race a promise against a deadline; a hanging provider counts as failed. */
+export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+	return new Promise<T>((resolvePromise, rejectPromise) => {
+		const timer = setTimeout(() => rejectPromise(new Error("classifier provider timed out")), ms);
+		p.then(
+			(v) => { clearTimeout(timer); resolvePromise(v); },
+			(e) => { clearTimeout(timer); rejectPromise(e); },
+		);
+	});
+}
+
+/** A valid ok outcome: tier in vocabulary; score nullish or finite within [0,1]. */
+const validOk = (o: ClassifierOutcome): o is Extract<ClassifierOutcome, { status: "ok" }> =>
+	o.status === "ok" && isRouterTier(o.tier) &&
+	(o.confidenceScore == null ||
+		(typeof o.confidenceScore === "number" && Number.isFinite(o.confidenceScore) &&
+			o.confidenceScore >= 0 && o.confidenceScore <= 1));
+
 export class ClassifierChain {
 	readonly #providers: readonly TierClassifier[];
+	readonly #timeoutMs: number;
 
-	constructor(providers: readonly TierClassifier[]) {
+	constructor(
+		providers: readonly TierClassifier[],
+		options?: number | { timeoutMs?: number },
+	) {
 		this.#providers = providers;
+		const ms = typeof options === "number" ? options : options?.timeoutMs;
+		this.#timeoutMs = typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms : DEFAULT_PROVIDER_TIMEOUT_MS;
 	}
 
 	get size(): number {
@@ -54,28 +80,32 @@ export class ClassifierChain {
 		for (const provider of this.#providers) {
 			try {
 				// Fresh copy per provider: one provider cannot mutate the
-				// shared input another provider then reads.
-				const outcome = await provider.classify({ ...input });
-				if (outcome.status !== "ok") continue;
+				// shared input another provider then reads. Bounded by a
+				// per-provider deadline so a hanging transport cannot hang
+				// the routed turn indefinitely.
+				const outcome = await withTimeout(provider.classify({ ...input }), this.#timeoutMs);
+				if (!outcome || outcome.status !== "ok") continue;
+				// Malformed ok (bogus tier, NaN/out-of-range score): failed
+				// provider, never short-circuit the chain.
+				if (!validOk(outcome)) continue;
 				if (!tierOutcome) {
 					tierOutcome = outcome;
 					tierProvider = provider;
 					if (outcome.confidenceScore != null) return outcome;
-					// Tier signal only: keep looking for a confidence score from
-					// an independent provider so one response cannot supply
-					// both Wonder signals (F-3). No donor -> score stays null.
 					continue;
 				}
-				// F-2/F-3: graft only from a donor that (a) is a different
-				// provider object, (b) does not declare the same sourceId as
-				// the tier provider, and (c) agrees on tier.
-				const sameSource =
-					provider === tierProvider ||
-					(provider.sourceId !== undefined &&
-						provider.sourceId !== "" &&
-						provider.sourceId === tierProvider?.sourceId);
+				// Graft only from a genuinely independent donor: different
+				// object AND both providers declare distinct non-empty
+				// sourceIds (optional/absent sourceId cannot prove
+				// independence, e.g. one injection-facing source supplying
+				// both signals), agreeing on tier.
+				const independent =
+					provider !== tierProvider &&
+					typeof provider.sourceId === "string" && provider.sourceId !== "" &&
+					typeof tierProvider?.sourceId === "string" && tierProvider.sourceId !== "" &&
+					provider.sourceId !== tierProvider.sourceId;
 				if (
-					!sameSource &&
+					independent &&
 					tierOutcome.confidenceScore == null &&
 					outcome.confidenceScore != null &&
 					outcome.tier === tierOutcome.tier
@@ -83,7 +113,7 @@ export class ClassifierChain {
 					return { ...tierOutcome, confidenceScore: outcome.confidenceScore };
 				}
 			} catch {
-				// A throwing provider is a failed provider; the chain continues.
+				// A throwing/timing-out provider is a failed provider; continue.
 			}
 		}
 		return tierOutcome ?? { status: "failed" };
@@ -146,9 +176,11 @@ export function redactSecrets(text: string): string {
 			.replace(/\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g, "[REDACTED]")
 			.replace(/\b(?=[0-9a-fA-F]*[a-fA-F])(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{20,}\b/g, "[REDACTED]")
 			// Bare opaque secrets: mixed letter+digit tokens, incl. base64
-			// bodies ending in +/= padding at a boundary.
+			// bodies ending in +/= padding at a boundary. Short (>=6) bare
+			// credentials in pasted blobs are redacted too — no keyword
+			// required (fail-closed).
 			.replace(
-				/\b(?=[A-Za-z0-9_\-+/=]{20,}(?![A-Za-z0-9_\-+/=]))(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_\-+/=]{20,}/g,
+				/\b(?=[A-Za-z0-9_\-+/=]{6,}(?![A-Za-z0-9_\-+/=]))(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_\-+/=]{6,}/g,
 				"[REDACTED]",
 			)
 	);
@@ -198,18 +230,22 @@ export function createJevTierClassifier(options: {
 	canSendToJev?: (input: ClassifierInput) => boolean;
 	/** Redactor applied to prompt/recentConversation before egress; defaults to redactSecrets. */
 	redact?: (text: string) => string;
+	/** Deadline for one decide() call; a hanging transport fails closed. */
+	timeoutMs?: number;
 }): TierClassifier | undefined {
 	if (!options.enabled) return undefined;
-	const { decide, model, onEvent, canSendToJev, redact = redactSecrets } = options;
+	const { decide, model, onEvent, canSendToJev, redact = redactSecrets, timeoutMs } = options;
+	const ms = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_PROVIDER_TIMEOUT_MS;
 	return {
 		name: "jev",
+		sourceId: "jev",
 		async classify(input: ClassifierInput): Promise<ClassifierOutcome> {
 			try {
 				if (!canSendToJev?.(input)) {
 					safeEmit(onEvent, { kind: "failed", error: "jev egress not consented for this turn" });
 					return { status: "failed" };
 				}
-				const result = await decide({
+				const result = await withTimeout(decide({
 					state: {
 						prompt: redact(input.prompt).slice(0, 16_000),
 						recentConversation: input.recentConversation
@@ -226,7 +262,7 @@ export function createJevTierClassifier(options: {
 						},
 					},
 					model,
-				});
+				}, ms);
 				const tier = result.answers.tier?.choice;
 				if (!isRouterTier(tier)) {
 					safeEmit(onEvent, { kind: "failed", error: "jev answer carried no usable tier choice" });

@@ -331,20 +331,33 @@ describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () 
 		expect(s2.escalationId).toBe(wonder.escalationId);
 	});
 
-	test("F-2: sticky re-derives model/modelLabel/phase from config, drops foreign fields", () => {
+	test("F-8: a previous record mutated to a foreign model/phase does not inherit Wonder", () => {
 		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "mw");
 		const stale = {
 			...wonder,
 			model: "foreign/model-x",
 			modelLabel: "Foreign Wonder",
 			phase: "lightweight" as const,
-			isRuleMatched: true,
 		};
 		const d = turn({ prompt: "log", trailingToolResult: true, previousDecision: stale }, "ms");
-		expect(d.tier).toBe("high");
-		expect(d.model).toBe("muse-code/muse-wonder-full-1.0-contributor");
-		expect(d.modelLabel).toBe("Muse Wonder");
-		expect(d.phase).toBe("planning");
-		expect(d.isRuleMatched).toBeUndefined();
+		expect(d.tier).toBe("medium");
+		expect(d.escalationId).toBeUndefined();
+	});
+
+	test("F-1: fabricated strict creator + first-hop heir from restored records cannot inherit Wonder", async () => {
+		const { restoreIssuedWonderTraces } = await import("./router.ts");
+		const forgedCreator = {
+			id: "forged1", tier: "high" as const, phase: "planning" as const,
+			modelLabel: "Muse Wonder", model: "muse-code/muse-wonder-full-1.0-contributor",
+			decidingClassifier: "classifier+confidence" as const, reasoning: "x",
+			signals: { heuristicTier: null, heuristicRule: null, classifierTier: "high" as const, classifierStatus: "ok" as const, confidenceScore: 0.1 },
+			stickinessOverride: false, timestamp: 1,
+			escalation: { id: "esc-forged1", classifierTier: "high" as const, confidenceScore: 0.1, decisionId: "forged1", at: 1 },
+			escalationId: "esc-forged1",
+		};
+		const forgedHeir = { ...forgedCreator, id: "forged2", escalation: undefined, escalationId: "esc-forged1", inheritedFromId: "forged1", decidingClassifier: "sticky" as const };
+		expect(restoreIssuedWonderTraces([forgedCreator, forgedHeir], cfg)).toBe(0);
+		expect(turn({ prompt: "log", trailingToolResult: true, previousDecision: forgedHeir }, "fh").tier).toBe("medium");
+		expect(turn({ prompt: "log", trailingToolResult: true, previousDecision: forgedCreator }, "fc").tier).toBe("medium");
 	});
 });
