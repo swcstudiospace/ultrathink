@@ -664,9 +664,9 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		expect(xml).not.toContain("can wait");
 	});
 	test("F-31 innocuous demonstrative sentences are not PAIR_OMIT halves", () => {
-		expect(hasSplitPairTexts(["This keeps the cache warm.", "Handling the cache warmup carefully"])).toBe(
-			false,
-		);
+		expect(
+			hasSplitPairTexts(["This keeps the cache warm.", "Handling the cache warmup carefully"]),
+		).toBe(false);
 	});
 	test("F-29 hasSplitPairTexts fails closed on non-string entries", () => {
 		const xml = graphToXml({

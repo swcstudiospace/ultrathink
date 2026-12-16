@@ -445,8 +445,7 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 		if (!isRecord(raw)) return undefined;
 		if (typeof raw.kind !== "string" || !VALID_KINDS.includes(raw.kind)) return undefined;
 		// F-28: partial stamps are genuine -- a branch-phase degraded node has branchAttempts but no selectionAttempts (selection never ran), and a reported zero-attempt call stamps 0. A missing stamp contributes 0; only a present-but-invalid stamp rejects. The derived-floor check below still rejects laundered low sums.
-		if (raw.branchAttempts !== undefined && !isNonNegativeInt(raw.branchAttempts))
-			return undefined;
+		if (raw.branchAttempts !== undefined && !isNonNegativeInt(raw.branchAttempts)) return undefined;
 		if (raw.selectionAttempts !== undefined && !isNonNegativeInt(raw.selectionAttempts))
 			return undefined;
 		if (raw.branchAttempts !== undefined || raw.selectionAttempts !== undefined) stamped = true;
@@ -481,7 +480,8 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 		// F-29: a genuine branch-phase degraded node stamps branchAttempts only (selection never ran), so a recorded line counting that node's derived selection mismatches the stamp sums by exactly the partial nodes -- yield the stamp line (derived) instead of falling back and suppressing fullPromptXml via accountingLaundered. Fully-stamped mismatches (forged lines) still reject.
 		const partialStamp = rawNodes.some(
 			(raw) =>
-				isRecord(raw) && (raw.branchAttempts === undefined) !== (raw.selectionAttempts === undefined),
+				isRecord(raw) &&
+				(raw.branchAttempts === undefined) !== (raw.selectionAttempts === undefined),
 		);
 		return partialStamp ? `${line} (derived)` : undefined;
 	}
@@ -511,7 +511,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// F-30: judge every text this view renders together -- goal vs clarifications, clarification vs clarification, step titles vs clarifications/goal, and fullPromptXml vs any of them. Per-field checks against node texts alone let a forged imp-ing half in goal/a step title and an omission half in a clarification answer both render and reassemble downstream.
 	const jointTexts: string[] = [
 		typeof graph?.goal === "string" ? graph.goal : "",
-		...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
+		...graphNodes.flatMap((n) => [
+			n.title ?? "",
+			n.question ?? "",
+			n.thinking ?? "",
+			n.conclusion ?? "",
+		]),
 		...(Array.isArray(record.clarifications)
 			? record.clarifications
 					.filter((c) => typeof c === "object" && c !== null && !Array.isArray(c))
@@ -561,14 +566,21 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		const cleanNode = crossCleanedNodes[nodeIndex] ?? node;
 		// F-27: blank only a node carrying a pair half itself (its halves are
 		// already dropped in crossCleanedNodes); innocent sibling nodes retain.
-		const nodeTextsForPair = [cleanNode.title, cleanNode.question, cleanNode.thinking, cleanNode.conclusion, ...planSteps.map((s) => s.title)].filter((t): t is string => typeof t === "string");
+		const nodeTextsForPair = [
+			cleanNode.title,
+			cleanNode.question,
+			cleanNode.thinking,
+			cleanNode.conclusion,
+			...planSteps.map((s) => s.title),
+		].filter((t): t is string => typeof t === "string");
 		const nodePair = jointSplitPair && hasPairHalfTexts(nodeTextsForPair);
-		const [sanitizedThinking, sanitizedConclusion] = node.degraded || nodePair
-			? (["", ""] as const)
-			: sanitizeNodePair(
-					typeof cleanNode.thinking === "string" ? cleanNode.thinking : "",
-					typeof cleanNode.conclusion === "string" ? cleanNode.conclusion : "",
-				);
+		const [sanitizedThinking, sanitizedConclusion] =
+			node.degraded || nodePair
+				? (["", ""] as const)
+				: sanitizeNodePair(
+						typeof cleanNode.thinking === "string" ? cleanNode.thinking : "",
+						typeof cleanNode.conclusion === "string" ? cleanNode.conclusion : "",
+					);
 		// F-29: pass the SANITISED conclusion (and question) into nodeStepTitles too -- its fallback uses conclusion/question when thinking is empty, so leaving them raw on the spread copy let unsanitised persisted steering re-enter the rendered steps.
 		const derivedSteps = planSteps.length
 			? planSteps
@@ -583,17 +595,17 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					step: i + 1,
 					title,
 				}));
-		const steps = nodePair
-			? derivedSteps.map((s) => ({ ...s, title: "" }))
-			: derivedSteps;
+		const steps = nodePair ? derivedSteps.map((s) => ({ ...s, title: "" })) : derivedSteps;
 		const notionUrl = tracking?.notion?.nodes?.[node.id];
 		const conclusion = sanitizedConclusion;
 		return {
 			id: node.id,
 			// F-29: persisted titles carry the same steering risk as conclusions: sanitise through the selector+installed pair, never verbatim.
-			title: nodePair ? "" : sanitizeInstalledText(
-				selectorCandidateText(typeof cleanNode.title === "string" ? cleanNode.title : ""),
-			),
+			title: nodePair
+				? ""
+				: sanitizeInstalledText(
+						selectorCandidateText(typeof cleanNode.title === "string" ? cleanNode.title : ""),
+					),
 			kind: isNodeKind(node.kind) ? node.kind : "critique",
 			wave: waveOf.get(node.id) ?? 0,
 			dependsOn: Array.isArray(node.dependsOn) ? [...node.dependsOn] : [],
@@ -620,8 +632,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			// sanitizeInstalledGraph/jointTexts above), mirroring the bot's per-node blanking.
 			const rawAnswer = typeof c.answer === "string" ? c.answer : "";
 			const rawRecommended = recommended ?? "";
-			const answerPair =
-				rawAnswer !== "" && jointSplitPair && hasPairHalfTexts([rawAnswer]);
+			const answerPair = rawAnswer !== "" && jointSplitPair && hasPairHalfTexts([rawAnswer]);
 			const recommendedPair =
 				rawRecommended !== "" && jointSplitPair && hasPairHalfTexts([rawRecommended]);
 			const answer = answerPair
@@ -637,11 +648,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			return {
 				id: c.id,
 				// F-26: forged non-string question must fail closed like title/thinking/conclusion, never reach text.split.
-				question: jointSplitPair && hasPairHalfTexts([typeof c.question === "string" ? c.question : ""])
-					? ""
-					: sanitizeInstalledText(
-							selectorCandidateText(typeof c.question === "string" ? c.question : ""),
-						),
+				question:
+					jointSplitPair && hasPairHalfTexts([typeof c.question === "string" ? c.question : ""])
+						? ""
+						: sanitizeInstalledText(
+								selectorCandidateText(typeof c.question === "string" ? c.question : ""),
+							),
 				blocking: c.blocking,
 				...(answer ? { answer } : {}),
 				...(sanitizedRecommended ? { recommended: sanitizedRecommended } : {}),
@@ -678,13 +690,65 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// by selectorCandidateText's short idx/filler rule but carry no steering;
 	// excuse drops of only those fragments, suppress only on a steering drop.
 	const benignIndexStripped = (text: string): string => {
-		const idx = new Set(["first","second","third","fourth","fifth","sixth","seventh","eighth","primary","secondary","tertiary","quaternary","quinary","senary","septenary","octenary","one","two","three","four","five","six","seven","eight"]);
-		const filler = new Set(["the","a","an","obviously","candidate","candidates","branch","branches","option","options","choice","choices","entry","entrant","contestant"]);
+		const idx = new Set([
+			"first",
+			"second",
+			"third",
+			"fourth",
+			"fifth",
+			"sixth",
+			"seventh",
+			"eighth",
+			"primary",
+			"secondary",
+			"tertiary",
+			"quaternary",
+			"quinary",
+			"senary",
+			"septenary",
+			"octenary",
+			"one",
+			"two",
+			"three",
+			"four",
+			"five",
+			"six",
+			"seven",
+			"eight",
+		]);
+		const filler = new Set([
+			"the",
+			"a",
+			"an",
+			"obviously",
+			"candidate",
+			"candidates",
+			"branch",
+			"branches",
+			"option",
+			"options",
+			"choice",
+			"choices",
+			"entry",
+			"entrant",
+			"contestant",
+		]);
 		return text
-			.split(/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/)
+			.split(
+				/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
+			)
 			.filter((seg) => {
-				const words = seg.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(/\s+/).filter(Boolean);
-				return !(words.length > 0 && words.length <= 4 && words.every((w) => filler.has(w) || idx.has(w) || /^\d+$/.test(w)));
+				const words = seg
+					.toLowerCase()
+					.replace(/[^\p{L}\p{N}]+/gu, " ")
+					.trim()
+					.split(/\s+/)
+					.filter(Boolean);
+				return !(
+					words.length > 0 &&
+					words.length <= 4 &&
+					words.every((w) => filler.has(w) || idx.has(w) || /^\d+$/.test(w))
+				);
 			})
 			.join(" ");
 	};
@@ -728,10 +792,15 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		!jointSplitPair &&
 		!hasSplitPairTexts([
 			record.result.xml.replace(/<[^>]*>/g, " "),
-			...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
+			...graphNodes.flatMap((n) => [
+				n.title ?? "",
+				n.question ?? "",
+				n.thinking ?? "",
+				n.conclusion ?? "",
+			]),
 		])
-			// F-31: expose the recorded finalXml verbatim (pair/budget gates above still fail closed); sanitising splits/rejoins sentences with newlines, falsifying the text and stageLineCountRows' measured line count.
-			? { fullPromptXml: record.result.xml }
+			? // F-31: expose the recorded finalXml verbatim (pair/budget gates above still fail closed); sanitising splits/rejoins sentences with newlines, falsifying the text and stageLineCountRows' measured line count.
+				{ fullPromptXml: record.result.xml }
 			: {}),
 		elapsedMs,
 		...(branchExceeded ? { branchBudgetExceeded: true } : {}),

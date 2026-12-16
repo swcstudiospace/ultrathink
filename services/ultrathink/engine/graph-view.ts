@@ -227,7 +227,13 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			const id = byRaw.get(str(dep).trim());
 			if (id !== undefined && id !== own && !deps.includes(id)) deps.push(id);
 		}
-		return { id: own, title: "", kind: isNodeKind(item.kind) ? item.kind : "critique", question: "", dependsOn: deps };
+		return {
+			id: own,
+			title: "",
+			kind: isNodeKind(item.kind) ? item.kind : "critique",
+			question: "",
+			dependsOn: deps,
+		};
 	});
 
 	// Dependencies first; nodes caught in a cycle come last, in input order, so a back edge is detectable by position.
@@ -299,23 +305,28 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		// render only after the independent installed-text sanitisation.
 		const nodeJoint =
 			jointSplitPair &&
-			hasPairHalfTexts([str(source.title), str(source.question), str(source.thinking), str(source.conclusion)]);
+			hasPairHalfTexts([
+				str(source.title),
+				str(source.question),
+				str(source.thinking),
+				str(source.conclusion),
+			]);
 		const [sanThinking, sanConclusion] = sanitizeNodePair(thinking, block(source.conclusion));
 		thinking = nodeJoint ? "" : sanThinking;
 		const conclusion = source.degraded || nodeJoint ? "" : sanConclusion;
 		// F-27: persisted question text is unauthenticated steering surface
 		// exactly like thinking/conclusion: sanitise before it can ride
 		// verbatim into nodeSteps or the rendered question field.
-		const question = nodeJoint ? "" : sanitizeInstalledText(selectorCandidateText(flat(source.question)));
+		const question = nodeJoint
+			? ""
+			: sanitizeInstalledText(selectorCandidateText(flat(source.question)));
 		const steps = nodeSteps(thinking, conclusion, question);
 		if (steps.length > STEPS_MAX) ctx.truncated = true;
 		const node: GraphViewNode = {
 			id,
-			title: nodeJoint ? "" : bound(
-				sanitizeInstalledText(selectorCandidateText(flat(source.title))),
-				TITLE_MAX,
-				ctx,
-			),
+			title: nodeJoint
+				? ""
+				: bound(sanitizeInstalledText(selectorCandidateText(flat(source.title))), TITLE_MAX, ctx),
 			kind: isNodeKind(source.kind) ? source.kind : "critique",
 			question: bound(question, QUESTION_MAX, ctx),
 			dependsOn: [...(dependsById.get(id) ?? [])],
@@ -442,8 +453,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				);
 			// F-29: partial stamps (branch-phase degraded node: branchAttempts only) mismatch a recorded line counting its derived selection by exactly the partial nodes -- yield the stamp line instead of falling back to derived accounting, matching src/host/view.ts. Fully-stamped mismatches still reject.
 			const partialStamp = read.some(
-				(item) =>
-					(item.branchAttempts === undefined) !== (item.selectionAttempts === undefined),
+				(item) => (item.branchAttempts === undefined) !== (item.selectionAttempts === undefined),
 			);
 			if (
 				!partialStamp &&
@@ -462,7 +472,12 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	const unstamped = read
 		.map((item, i) => ({ item, i }))
 		.filter(({ item }) => {
-			if (Array.isArray(item) || typeof item.id !== "string" || item.id === "" || seenRawIds.has(item.id))
+			if (
+				Array.isArray(item) ||
+				typeof item.id !== "string" ||
+				item.id === "" ||
+				seenRawIds.has(item.id)
+			)
 				return false;
 			seenRawIds.add(item.id);
 			return true;
@@ -472,29 +487,29 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				...(item as unknown as Record<string, unknown>),
 				id: ids[i],
 			};
-		// F-27: judge degraded on the ORIGINAL node (see src/host/view.ts): forged degraded on a filled/evidenced node is stripped so its kind default counts; only genuinely empty degraded keeps promptAccounting's zero exemption.
-		const origHasFill =
-			(typeof copy.conclusion === "string" && copy.conclusion.trim() !== "") ||
-			(typeof copy.thinking === "string" && copy.thinking.trim() !== "") ||
-			(Array.isArray(copy.branches) && copy.branches.length > 0) ||
-			(typeof copy.totEvidence === "object" && copy.totEvidence !== null);
-		delete copy.branchAttempts;
-		delete copy.selectionAttempts;
-		delete copy.allocatedBranches;
-		delete copy.branches;
-		delete copy.totEvidence;
-		delete copy.selectedBranch;
-		if (origHasFill) delete copy.degraded;
-		// F-29: strip degraded (see src/host/view.ts unstampedNodes):
-		// promptAccounting counts a genuinely empty degraded node as zero
-		// (branches/evidence stripped above, so no fill resurrects it), while
-		// a forged degraded stamp on a filled node still counts its kind
-		// default. Deleting it here made the partial-stamp fallback diverge.
-		// F-28: a bogus/missing kind floors to critique (max default), matching
-		// src/host/view.ts unstampedNodes, never MIN_BRANCHES via deletion.
-		if (!isNodeKind(copy.kind)) copy.kind = "critique";
-		return copy;
-	}) as unknown as ThoughtNode[];
+			// F-27: judge degraded on the ORIGINAL node (see src/host/view.ts): forged degraded on a filled/evidenced node is stripped so its kind default counts; only genuinely empty degraded keeps promptAccounting's zero exemption.
+			const origHasFill =
+				(typeof copy.conclusion === "string" && copy.conclusion.trim() !== "") ||
+				(typeof copy.thinking === "string" && copy.thinking.trim() !== "") ||
+				(Array.isArray(copy.branches) && copy.branches.length > 0) ||
+				(typeof copy.totEvidence === "object" && copy.totEvidence !== null);
+			delete copy.branchAttempts;
+			delete copy.selectionAttempts;
+			delete copy.allocatedBranches;
+			delete copy.branches;
+			delete copy.totEvidence;
+			delete copy.selectedBranch;
+			if (origHasFill) delete copy.degraded;
+			// F-29: strip degraded (see src/host/view.ts unstampedNodes):
+			// promptAccounting counts a genuinely empty degraded node as zero
+			// (branches/evidence stripped above, so no fill resurrects it), while
+			// a forged degraded stamp on a filled node still counts its kind
+			// default. Deleting it here made the partial-stamp fallback diverge.
+			// F-28: a bogus/missing kind floors to critique (max default), matching
+			// src/host/view.ts unstampedNodes, never MIN_BRANCHES via deletion.
+			if (!isNodeKind(copy.kind)) copy.kind = "critique";
+			return copy;
+		}) as unknown as ThoughtNode[];
 	// F-28: allocate (trimming kind defaults to the 48 ceiling) BEFORE deriving
 	// the displayed line, so the displayed (derived) accounting and the >48
 	// flag below read the same trim-aware total for a compliant 8-node graph.

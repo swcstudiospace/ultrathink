@@ -601,7 +601,9 @@ export function validateBranchSelection(
 								const parsed = presentedCandidateIndices(request.user ?? "");
 								const section = candidateSection(request.user ?? "");
 								const openings = section ? (section.match(/<candidate(?=[\s>])/g)?.length ?? 0) : 0;
-								const indexed = section ? (section.match(/<candidate index="\d+"/g)?.length ?? 0) : 0;
+								const indexed = section
+									? (section.match(/<candidate index="\d+"/g)?.length ?? 0)
+									: 0;
 								if (openings > 0 && indexed === openings)
 									// Fully indexed but no valid presented index (e.g. only
 									// index 9 over MAX_BRANCHES): fail closed, never invent

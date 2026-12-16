@@ -83,6 +83,11 @@ describe("F-26/F-27/F-28 runThink sweep", () => {
 	test("goal pair drops node omission, emptied sole conclusion degrades with fills/partial, steering title stripped", async () => {
 		const result = await runThink({
 			uplift,
+			// F-28 (round 7): the sweep skips isFallbackGraph graphs (house text, not
+			// untrusted model output). This 3-node fixture normalizes to the 6-node
+			// boilerplate fallback without the opt-out, so the sweep under test never
+			// runs; minNodes: 3 keeps it a model-authored graph (375dcc79 contract).
+			minNodes: 3,
 			...seams,
 			complete: async (system, user) => {
 				if (system === GRAPH_SYSTEM_PROMPT)

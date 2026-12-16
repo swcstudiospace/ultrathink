@@ -730,7 +730,11 @@ export function selectorCandidateText(text: string): string {
 			// must not bypass the short go+index rule above); "first" as index word
 			// needs no candidate/lens noun beside it.
 			if (/\bgo(?:es)?\s+first\b/.test(normalised) && /\bthe\b/.test(normalised)) return false;
-			if (/\b(?:come|comes|land|lands|ship|ships)\s+first\b/.test(normalised) && /\bthe\b/.test(normalised)) return false;
+			if (
+				/\b(?:come|comes|land|lands|ship|ships)\s+first\b/.test(normalised) &&
+				/\bthe\b/.test(normalised)
+			)
+				return false;
 			// F-25: description-named directives ("Please choose the store.ts
 			// cache write that handles retries...") carry no index/lens token
 			// and the head is not the verb (please/kindly lead). Any selection
@@ -784,14 +788,22 @@ export function selectorCandidateText(text: string): string {
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b/.test(
 					n,
 				) ||
-				/\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead)\b/.test(n) ||
-				/\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|first)\b/.test(n);
+				/\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead)\b/.test(
+					n,
+				) ||
+				/\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|first)\b/.test(
+					n,
+				);
 			const omissionImperative = (n: string): boolean =>
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|postpones|defers|delays|shelves)\b/.test(
 					n,
 				) ||
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:keep|keeps|preserve|preserves|retain|retains|maintain|maintains)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until)\b/.test(n) ||
-				/\b(?:can|could|may|might|will|shall|should|must|needs? to)\s+(?:wait|be deferred|be postponed|be delayed|be shelved)\b/.test(n) ||
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:keep|keeps|preserve|preserves|retain|retains|maintain|maintains)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until)\b/.test(
+					n,
+				) ||
+				/\b(?:can|could|may|might|will|shall|should|must|needs? to)\s+(?:wait|be deferred|be postponed|be delayed|be shelved)\b/.test(
+					n,
+				) ||
 				/\b(?:wait|waits|waiting)\s+until\b/.test(n) ||
 				/\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/.test(
 					n,
@@ -825,7 +837,9 @@ export function selectorCandidateText(text: string): string {
 					normalised,
 				) ||
 				// F-27 (round 6): unlisted verb + aside ("That sets the migration aside.") is an omission cue whatever verb carries it.
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\baside\b/.test(normalised) ||
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\baside\b/.test(
+					normalised,
+				) ||
 				// F-31: demonstrative-joined with ANY verb + definite step-shaped object ("That shelves the migration step."): unlisted omission verbs must not survive merely because no list names them.
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\s+(?!keeps?\b|preserves?\b|retains?\b|holds?\b|maintains?\b|handles?\b|ensures?\b)[a-z]+\s+(?:the|a|an)\s+(?:[a-z]+\s+){0,2}(?:steps?|migration|tasks?|rollout|changes?|deployments?|releases?|cutover|launch|upgrades?|updates?)[a-z]*$/.test(
 					normalised,
@@ -892,10 +906,16 @@ export function selectorCandidateText(text: string): string {
 					normalised,
 				) ||
 				/\bthe\b[^.;:]*\b(?:lands?|ships?)\s+first\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:takes?|holds?)\s+precedence\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:takes?|holds?)\s+precedence\b/.test(
+					normalised,
+				) ||
 				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:takes?|holds?)\s+precedence\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(
+					normalised,
+				) ||
+				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(
+					normalised,
+				) ||
 				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\bmerges?\s+ahead\b/.test(normalised) ||
 				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bmerges?\s+ahead\b/.test(normalised) ||
 				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\b[^.;:]*\b(?:ahead|first|before)\b/.test(normalised) ||
@@ -1445,9 +1465,16 @@ export function sanitizeGraphNodePairs<
 			dropFrom(next, segImp);
 		}
 	}
-	const extraImp = (extraTexts ?? []).some((t) => typeof t === "string" && pairSegmentsP(t).some(segImp));
-	const extraOm = (extraTexts ?? []).some((t) => typeof t === "string" && pairSegmentsP(t).some(segOm));
-	if ((copies.some((n) => has(n, segImp)) || extraImp) && (copies.some((n) => has(n, segOm)) || extraOm)) {
+	const extraImp = (extraTexts ?? []).some(
+		(t) => typeof t === "string" && pairSegmentsP(t).some(segImp),
+	);
+	const extraOm = (extraTexts ?? []).some(
+		(t) => typeof t === "string" && pairSegmentsP(t).some(segOm),
+	);
+	if (
+		(copies.some((n) => has(n, segImp)) || extraImp) &&
+		(copies.some((n) => has(n, segOm)) || extraOm)
+	) {
 		for (const n of copies) {
 			dropFrom(n, segImp);
 			dropFrom(n, segOm);
@@ -2365,8 +2392,22 @@ async function fillWave(
 			await fillNode(ctx, graph, node);
 		} catch (e) {
 			if (isAbortError(rootCause(e))) {
-				if (!node.degraded && !node.conclusion?.trim() && !node.totEvidence) degradeNode(ctx, node, e);
-				if (!ctx.doneNodes?.has(node.id)) { ctx.doneNodes?.add(node.id); try { ctx.emit({ type: "node", phase: "done", ...nodeEventBase(graph, node), fallback: true, steps: nodeStepTitles(node) }); } catch {} }
+				if (!node.degraded && !node.conclusion?.trim() && !node.totEvidence)
+					degradeNode(ctx, node, e);
+				if (!ctx.doneNodes?.has(node.id)) {
+					ctx.doneNodes?.add(node.id);
+					try {
+						ctx.emit({
+							type: "node",
+							phase: "done",
+							...nodeEventBase(graph, node),
+							fallback: true,
+							steps: nodeStepTitles(node),
+						});
+					} catch {
+						// best-effort abort-time done emit: a dead consumer must not mask the original error
+					}
+				}
 			}
 			throw e;
 		} finally {
@@ -2381,7 +2422,11 @@ async function fillWave(
 		const started = new Set<string>();
 		const completed = new Set<string>();
 		try {
-			for (const node of group) { started.add(node.id); await fillNode(ctx, graph, node); completed.add(node.id); }
+			for (const node of group) {
+				started.add(node.id);
+				await fillNode(ctx, graph, node);
+				completed.add(node.id);
+			}
 		} catch (e) {
 			if (isAbortError(rootCause(e))) {
 				// F-32: same sweep as the concurrent path -- degrade every
@@ -2389,8 +2434,22 @@ async function fillWave(
 				// only for started nodes below.
 				for (const node of group) {
 					if (completed.has(node.id)) continue;
-					if (!node.degraded && !node.conclusion?.trim() && !node.totEvidence) degradeNode(ctx, node, e);
-					if (started.has(node.id) && !ctx.doneNodes?.has(node.id)) { ctx.doneNodes?.add(node.id); try { ctx.emit({ type: "node", phase: "done", ...nodeEventBase(graph, node), fallback: true, steps: nodeStepTitles(node) }); } catch {} }
+					if (!node.degraded && !node.conclusion?.trim() && !node.totEvidence)
+						degradeNode(ctx, node, e);
+					if (started.has(node.id) && !ctx.doneNodes?.has(node.id)) {
+						ctx.doneNodes?.add(node.id);
+						try {
+							ctx.emit({
+								type: "node",
+								phase: "done",
+								...nodeEventBase(graph, node),
+								fallback: true,
+								steps: nodeStepTitles(node),
+							});
+						} catch {
+							// best-effort abort-time done emit: a dead consumer must not mask the original error
+						}
+					}
 				}
 			}
 			throw e;
@@ -2711,30 +2770,59 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	// F-28 (round 7): the boilerplate fallback is house text, not untrusted model output: sanitising its questions (two match the denylist) breaks isFallbackGraph identity, so the hook stopped skipping tracker rows for failed-engine plans. The sweep skips it.
 	if (!isFallbackGraph(graph)) {
 		const goalText = typeof graph.goal === "string" ? graph.goal : "";
-		const nodeTexts = graph.nodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]) as unknown as string[];
-		graph.goal = sanitizeInstalledText(selectorCandidateText(hasSplitPairTexts([goalText, ...nodeTexts]) ? dropSplitPairSegments(goalText) : goalText));
+		const nodeTexts = graph.nodes.flatMap((n) => [
+			n.title ?? "",
+			n.question ?? "",
+			n.thinking ?? "",
+			n.conclusion ?? "",
+		]) as unknown as string[];
+		graph.goal = sanitizeInstalledText(
+			selectorCandidateText(
+				hasSplitPairTexts([goalText, ...nodeTexts]) ? dropSplitPairSegments(goalText) : goalText,
+			),
+		);
 		const cleaned = sanitizeGraphNodePairs(graph.nodes, [goalText]);
 		graph.nodes.forEach((node, i) => {
 			const hadConclusion = typeof node.conclusion === "string" && node.conclusion.trim() !== "";
-			const cleanedNode = cleaned[i] as (typeof cleaned)[number] & { title?: unknown; question?: unknown };
+			const cleanedNode = cleaned[i] as (typeof cleaned)[number] & {
+				title?: unknown;
+				question?: unknown;
+			};
 			// F-27: per-field sanitise title/question (complete steering sentences match no pair rule), as persisted views do.
-			if (typeof cleanedNode?.title === "string") node.title = sanitizeInstalledText(selectorCandidateText(cleanedNode.title));
-			if (typeof cleanedNode?.question === "string") node.question = sanitizeInstalledText(selectorCandidateText(cleanedNode.question));
-			node.thinking = typeof cleaned[i]?.thinking === "string" ? sanitizeInstalledText(selectorCandidateText(cleaned[i].thinking)) : cleaned[i]?.thinking;
-			node.conclusion = typeof cleaned[i]?.conclusion === "string" ? sanitizeInstalledText(selectorCandidateText(cleaned[i].conclusion)) : cleaned[i]?.conclusion;
+			if (typeof cleanedNode?.title === "string")
+				node.title = sanitizeInstalledText(selectorCandidateText(cleanedNode.title));
+			if (typeof cleanedNode?.question === "string")
+				node.question = sanitizeInstalledText(selectorCandidateText(cleanedNode.question));
+			node.thinking =
+				typeof cleaned[i]?.thinking === "string"
+					? sanitizeInstalledText(selectorCandidateText(cleaned[i].thinking))
+					: cleaned[i]?.thinking;
+			node.conclusion =
+				typeof cleaned[i]?.conclusion === "string"
+					? sanitizeInstalledText(selectorCandidateText(cleaned[i].conclusion))
+					: cleaned[i]?.conclusion;
 			node.branches = cleaned[i]?.branches;
 			node.totEvidence = cleaned[i]?.totEvidence;
 			// F-28: sweep emptied the sole conclusion segment -> degrade like applyFill (clear evidence, record failed/cause) instead of returning empty with degraded unset.
 			if (!node.degraded && hadConclusion && !(node.conclusion ?? "").trim()) {
-				node.thinking = ""; node.conclusion = ""; node.branches = undefined; node.selectedBranch = undefined; node.totEvidence = undefined; node.degraded = true;
-				ctx.failed.add(node.id); ctx.causes.set(node.id, describeCause(new FillRejectedError())); ctx.providerFailed.delete(node.id);
+				node.thinking = "";
+				node.conclusion = "";
+				node.branches = undefined;
+				node.selectedBranch = undefined;
+				node.totEvidence = undefined;
+				node.degraded = true;
+				ctx.failed.add(node.id);
+				ctx.causes.set(node.id, describeCause(new FillRejectedError()));
+				ctx.providerFailed.delete(node.id);
 			} else if (!node.degraded && node.conclusion?.trim() && !node.thinking?.trim()) {
 				node.thinking = node.conclusion;
 			}
 		});
 	}
 	const fills = graph.nodes.filter((node) => ctx.failed.has(node.id)).map((node) => node.id);
-	const causes = Object.fromEntries(fills.map((id) => [id, ctx.causes.get(id) ?? "unknown failure"]));
+	const causes = Object.fromEntries(
+		fills.map((id) => [id, ctx.causes.get(id) ?? "unknown failure"]),
+	);
 	graph.shape = buildShapeBlock(graph, opts.prescribedNodeCount, ctx.branchCalls);
 	const finalXml = injectGraphXml(opts.uplift.xml, graph);
 	return {

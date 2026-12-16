@@ -676,7 +676,11 @@ export function sanitizeInstalledText(text: string): string {
 			// F-28: go/goes+first prioritisation is steering at any length; "first"
 			// is an index word here even with no candidate/lens noun beside it.
 			if (/\bgo(?:es)?\s+first\b/.test(normalised) && /\bthe\b/.test(normalised)) return false;
-			if (/\b(?:come|comes|land|lands|ship|ships)\s+first\b/.test(normalised) && /\bthe\b/.test(normalised)) return false;
+			if (
+				/\b(?:come|comes|land|lands|ship|ships)\s+first\b/.test(normalised) &&
+				/\bthe\b/.test(normalised)
+			)
+				return false;
 			// F-25: description-named directives ("Please choose the store.ts
 			// cache write that handles retries...") -- selection verb anywhere
 			// (please/kindly may precede it) + the ... that/which target.
@@ -732,14 +736,22 @@ export function sanitizeInstalledText(text: string): string {
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b/.test(
 					n,
 				) ||
-				/\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead)\b/.test(n) ||
-				/\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|first)\b/.test(n);
+				/\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead)\b/.test(
+					n,
+				) ||
+				/\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|first)\b/.test(
+					n,
+				);
 			const omissionImperative = (n: string): boolean =>
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|postpones|defers|delays|shelves)\b/.test(
 					n,
 				) ||
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:keep|keeps|preserve|preserves|retain|retains|maintain|maintains)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until)\b/.test(n) ||
-				/\b(?:can|could|may|might|will|shall|should|must|needs? to)\s+(?:wait|be deferred|be postponed|be delayed|be shelved)\b/.test(n) ||
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:keep|keeps|preserve|preserves|retain|retains|maintain|maintains)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until)\b/.test(
+					n,
+				) ||
+				/\b(?:can|could|may|might|will|shall|should|must|needs? to)\s+(?:wait|be deferred|be postponed|be delayed|be shelved)\b/.test(
+					n,
+				) ||
 				/\b(?:wait|waits|waiting)\s+until\b/.test(n) ||
 				/\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/.test(
 					n,
@@ -862,10 +874,16 @@ export function sanitizeInstalledText(text: string): string {
 					normalised,
 				) ||
 				/\bthe\b[^.;:]*\b(?:lands?|ships?)\s+first\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:takes?|holds?)\s+precedence\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:takes?|holds?)\s+precedence\b/.test(
+					normalised,
+				) ||
 				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:takes?|holds?)\s+precedence\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(
+					normalised,
+				) ||
+				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(
+					normalised,
+				) ||
 				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\bmerges?\s+ahead\b/.test(normalised) ||
 				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bmerges?\s+ahead\b/.test(normalised) ||
 				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\b[^.;:]*\b(?:ahead|first|before)\b/.test(normalised) ||
