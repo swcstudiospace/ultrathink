@@ -182,8 +182,12 @@ describe("buildPlanView", () => {
 		(r.graph!.nodes[0] as unknown as Record<string, unknown>).title = 42;
 		(r.graph!.nodes[0] as unknown as Record<string, unknown>).question = { x: 1 };
 		r.plan!.subIssues![0]!.item = "[n1] Ship cache write handling retries";
-		(r.clarifications![0] as unknown as Record<string, unknown>).answer = "Leave the migration step out.";
-		const xml = "<x>One. Two three</x>\n<y>four</y>";
+		(r.clarifications![0] as unknown as Record<string, unknown>).answer =
+			"Leave the migration step out.";
+		// Post-7c653095 contract: the verbatim-exposure fixture must carry text the
+		// selector sanitizer keeps -- bare number words ("One.", "Two three") read as
+		// presented-index tokens and trip xmlSanitizedDrops, suppressing fullPromptXml.
+		const xml = "<x>Alpha. Beta section</x>\n<y>gamma</y>";
 		r.result.xml = xml;
 		const view = buildPlanView(r, 0);
 		expect(view.nodes[0]?.steps.map((s) => s.title)).toEqual(["", ""]);
