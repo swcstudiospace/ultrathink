@@ -276,6 +276,71 @@ describe("reconcileRound", () => {
 		expect(done.addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
 
+	test("an unlocated finding never clears on disappearance, however many clean heads", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({ path: undefined, line: undefined, severity: "minor" })], {
+			round: 1,
+			headSha: "a".repeat(40),
+		});
+		for (const head of ["b", "c"]) {
+			const { addressed } = reconcileRound(ledger, [], {
+				round: 1,
+				headSha: head.repeat(40),
+				changedSince: () => changed("src/a.ts", 12, 12),
+			});
+			expect(addressed).toEqual([]);
+		}
+		expect(ledger.findings[0]?.cleanHeads).toBeUndefined();
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+	});
+
+	test("a path-only finding never clears on a change anywhere in its file", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({ line: undefined, severity: "minor" })], {
+			round: 1,
+			headSha: "a".repeat(40),
+		});
+		for (const head of ["b", "c"]) {
+			const { addressed } = reconcileRound(ledger, [], {
+				round: 1,
+				headSha: head.repeat(40),
+				changedSince: () => changed("src/a.ts", 1, 99),
+			});
+			expect(addressed).toEqual([]);
+		}
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+	});
+
+	test("a located finding whose line moved outside the ranges clears after two clean heads", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({ severity: "minor" })], { round: 1, headSha: "a".repeat(40) });
+		// The file changed (insertion above moved line 12) but no range covers it.
+		const moved = { changedSince: () => changed("src/a.ts", 1, 5) };
+		const first = reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40), ...moved });
+		expect(first.addressed).toEqual([]);
+		const second = reconcileRound(ledger, [], { round: 1, headSha: "c".repeat(40), ...moved });
+		expect(second.addressed.map((f) => f.id)).toEqual(["F-1"]);
+	});
+
+	test("changedSince is looked up once per distinct raised head per round", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[raw({ severity: "minor" }), raw({ body: "second", severity: "minor" })],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		let calls = 0;
+		reconcileRound(ledger, [], {
+			round: 1,
+			headSha: "b".repeat(40),
+			changedSince: () => {
+				calls++;
+				return changed("src/other.ts", 1, 1);
+			},
+		});
+		expect(calls).toBe(1);
+	});
+
 	test("a disputed finding is not auto-addressed by disappearance", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });

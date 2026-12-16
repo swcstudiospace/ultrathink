@@ -316,6 +316,15 @@ function cleanHeadsRequired(finding: Finding): number {
 }
 
 /**
+ * Clean heads that overcome a missed range for a located finding whose file
+ * changed but whose raised-head line falls outside the `-U0` ranges (the line
+ * moved, or the fix landed as insert+delete around it): two distinct heads
+ * that reviewed the moved code and did not re-raise it. Without this floor a
+ * genuine fix stranding outside the ranges would block the gate forever.
+ */
+const CLEAN_HEADS_MOVED_LINE = 2;
+
+/**
  * Folds one round's raw findings into the ledger. A raw finding matching an
  * open ledger finding (same match key) re-raises it: location and head move
  * to the new round's values, identity and disposition stay. An unmatched
@@ -326,9 +335,13 @@ function cleanHeadsRequired(finding: Finding): number {
  * the reviewed head differs from the head that raised it, its location is in
  * the diff between the two heads (`changedSince`; absent evidence keeps a
  * located finding open), and enough distinct heads have reviewed it clean
- * (CLEAN_HEADS_REQUIRED). Rounds restart at 1 on every CI run, so the head,
- * not the round number, is what separates a fresh review from a repeat.
- * Disputed findings are exempt: a dispute is a human stance.
+ * (CLEAN_HEADS_REQUIRED). A located finding whose line moved outside those
+ * ranges while its file changed clears only after CLEAN_HEADS_MOVED_LINE
+ * distinct clean heads, so a genuine fix is never stranded forever. Findings
+ * without a location, and path-only findings without a line, have no evidence
+ * to check and are never auto-addressed. Rounds restart at 1 on every CI run,
+ * so the head, not the round number, is what separates a fresh review from a
+ * repeat. Disputed findings are exempt: a dispute is a human stance.
  */
 export function reconcileRound(
 	ledger: FindingLedger,
@@ -401,6 +414,13 @@ export function reconcileRound(
 		seen.add(finding.id);
 	}
 	const addressed: Finding[] = [];
+	// One diff lookup per distinct raised head per round, however many open
+	// findings share it; unlocated and path-only findings never look one up.
+	const rangesByHead = new Map<string, ChangedRanges | undefined>();
+	const rangesFor = (raisedHead: string): ChangedRanges | undefined => {
+		if (!rangesByHead.has(raisedHead)) rangesByHead.set(raisedHead, input.changedSince?.(raisedHead));
+		return rangesByHead.get(raisedHead);
+	};
 	for (const finding of ledger.findings) {
 		if (
 			finding.disposition.status !== "open" ||
@@ -409,20 +429,18 @@ export function reconcileRound(
 		) {
 			continue;
 		}
-		if (
-			finding.location &&
-			!locationChanged(
-				input.changedSince?.(finding.headSha),
-				finding.location.path,
-				finding.location.lineStart,
-			)
-		) {
-			continue;
-		}
+		const location = finding.location;
+		if (!location || location.lineStart === undefined) continue;
+		const ranges = rangesFor(finding.headSha);
+		const evidence = locationChanged(ranges, location.path, location.lineStart);
+		if (!evidence && !(ranges?.has(location.path) ?? false)) continue;
 		const heads = finding.cleanHeads ?? [];
 		if (!heads.includes(input.headSha)) heads.push(input.headSha);
 		finding.cleanHeads = heads;
-		if (heads.length < cleanHeadsRequired(finding)) continue;
+		const required = evidence
+			? cleanHeadsRequired(finding)
+			: Math.max(cleanHeadsRequired(finding), CLEAN_HEADS_MOVED_LINE);
+		if (heads.length < required) continue;
 		finding.disposition = { status: "addressed", round: input.round };
 		finding.roundResolved = input.round;
 		addressed.push(finding);

@@ -52,9 +52,45 @@ describe("locationChanged", () => {
 		expect(locationChanged(ranges, "src/b.ts", 11)).toBe(false);
 	});
 
-	test("a path-only finding counts any change in its file", () => {
-		expect(locationChanged(ranges, "src/a.ts", undefined)).toBe(true);
+	test("a path-only finding never counts a change anywhere in its file", () => {
+		expect(locationChanged(ranges, "src/a.ts", undefined)).toBe(false);
 		expect(locationChanged(ranges, "src/b.ts", undefined)).toBe(false);
+	});
+
+	test("a removed '-- ' comment line is hunk body, not a file header", () => {
+		const sql = changedRangesFromDiff(
+			[
+				"diff --git a/src/x.sql b/src/x.sql",
+				"--- a/src/x.sql",
+				"+++ b/src/x.sql",
+				"@@ -1 +1 @@",
+				"--- comment removed",
+				"+select 1",
+				"@@ -10 +10 @@",
+				"-old",
+				"+new",
+			].join("\n"),
+		);
+		expect(sql.get("src/x.sql")).toEqual([
+			[1, 1],
+			[10, 10],
+		]);
+		expect(sql.has("comment removed")).toBe(false);
+	});
+
+	test("a pure insertion at file start marks line 1, never line 0", () => {
+		const top = changedRangesFromDiff(
+			[
+				"diff --git a/src/top.ts b/src/top.ts",
+				"--- a/src/top.ts",
+				"+++ b/src/top.ts",
+				"@@ -0,0 +1,1 @@",
+				"+first",
+			].join("\n"),
+		);
+		expect(top.get("src/top.ts")).toEqual([[1, 1]]);
+		expect(locationChanged(top, "src/top.ts", 0)).toBe(false);
+		expect(locationChanged(top, "src/top.ts", 1)).toBe(true);
 	});
 
 	test("no diff at all is no evidence", () => {

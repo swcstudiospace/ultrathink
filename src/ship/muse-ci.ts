@@ -469,9 +469,18 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// local `git diff` per pair. Missing commits or a failed diff yield no
 	// evidence: findings raised on that head stay open rather than clear.
 	const changedCache = new Map<string, ChangedRanges | undefined>();
+	// Raised heads whose diff already failed (typically absent locally): any
+	// later pair from such a head fails identically, so neither respawn nor
+	// re-log per pair. Seeded ledgers can carry many distinct raised heads.
+	const failedHeads = new Set<string>();
 	const changedSince = (raisedHead: string, reviewedHead: string): ChangedRanges | undefined => {
+		if (raisedHead === reviewedHead) return new Map();
 		const key = `${raisedHead}..${reviewedHead}`;
 		if (changedCache.has(key)) return changedCache.get(key);
+		if (failedHeads.has(raisedHead)) {
+			changedCache.set(key, undefined);
+			return undefined;
+		}
 		const diff = run(
 			[
 				"git",
@@ -487,6 +496,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		);
 		const ranges = diff.exitCode === 0 ? changedRangesFromDiff(diff.stdout) : undefined;
 		if (!ranges) {
+			failedHeads.add(raisedHead);
 			console.error(
 				`muse-ci: no diff ${raisedHead.slice(0, 12)}..${reviewedHead.slice(0, 12)}; findings raised on ${raisedHead.slice(0, 12)} stay open`,
 			);

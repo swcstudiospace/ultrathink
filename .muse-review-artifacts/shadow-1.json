@@ -1,38 +1,81 @@
 {
-  "briefHash": "6cc03a9154cf88e91b806a162bb128c8d1806035a3c52f103e8a9f9280079bdc",
+  "briefHash": "de167571151ff0697a3e27bb67d6cd98bccb55514e95d2c93fbc93f8f8c9c757",
   "verdict": {
-    "briefHash": "6cc03a9154cf88e91b806a162bb128c8d1806035a3c52f103e8a9f9280079bdc",
+    "briefHash": "de167571151ff0697a3e27bb67d6cd98bccb55514e95d2c93fbc93f8f8c9c757",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 514,
-    "headSha": "fcb20ef955affc4136acb93ef224e3304c59ee5c",
+    "pr": 521,
+    "headSha": "270b5f00a8bd48627e77ad219d1972b5a878f425",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 0,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "270b5f00a8bd48627e77ad219d1972b5a878f425",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/finding-evidence.ts",
+          "lineStart": 25,
+          "side": "RIGHT"
+        },
+        "title": "changedRangesFromDiff treats any line starting with '--- ' as a file header, including a removed content line inside a hunk ('-' prefix plus content '-- a/<path>'), and then attributes subsequent hunk",
+        "body": "changedRangesFromDiff treats any line starting with '--- ' as a file header, including a removed content line inside a hunk ('-' prefix plus content '-- a/<path>'), and then attributes subsequent hunk headers to that spoofed path. An attacker who can land two successive PR heads can therefore forge 'location changed' evidence for a vulnerable file they never touch, defeating this PR's evidence gate: a reviewer miss on two distinct heads then auto-addresses even a security finding and lifts the merge gate with the vulnerability intact.\n\nChain: 1) Raised head A contains the vulnerable file src/e.ts:40 and a fixture/sample file whose line 1 is the bare text '-- a/src/e.ts' (e.g. inside a template literal), padded with filler lines past line 40. Reviewer raises a located security finding F-1 at src/e.ts:40 on A; gate blocks. 2) Attacker pushes head B deleting that line 1 of the fixture and tweaking its line 40 (separated by unchanged lines, so git diff -U0 emits two hunks). The diff contains '@@ -1 +1 @@' then the removed line '--- a/src/e.ts', then '@@ -40 +40 @@'. The parser sets path=src/junk.ts for hunk 1, then the removed content line resets path to src/e.ts, so hunk 2 is recorded as range [40,40] for src/e.ts even though src/e.ts is byte-identical. 3) Reviewer does not re-raise F-1 on B (the ordinary stochastic miss this evidence check exists to guard against); reconcileRound sees locationChanged(src/e.ts,40)=true and records clean head B. 4) Attacker pushes trivial head C; cumulative diff A..C still contains the forged hunks, reviewer misses again, second clean head satisfies CLEAN_HEADS_REQUIRED.strict=2 for security findings, F-1 is marked addressed, openMajors drops and the gate arms for merge with the src/e.ts:40 vulnerability intact.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal is the reviewer's clean (non-re-raising) verdict on two distinct heads counted as cleanHeads in reconcileRound; the forged diff range is the other signal the PR requires. No deterministic D-ref or kb-pack on record, so capped at minor.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "270b5f00a8bd48627e77ad219d1972b5a878f425",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts"
+        },
+        "title": "reconcileRound only checks diff evidence when finding.location is set ('if (finding.location && !locationChanged(...)) continue'). A finding recorded without a location (no path/line from the reviewer",
+        "body": "reconcileRound only checks diff evidence when finding.location is set ('if (finding.location && !locationChanged(...)) continue'). A finding recorded without a location (no path/line from the reviewer) skips the evidence check entirely and clears purely on disappearance plus a different head SHA — exactly the 'reviewer merely stopped mentioning it' path the PR claims to close — and locationChanged's own path-only rule (any change in the file) is never consulted.\n\nChain: 1) Reviewer raises a security finding with no path/line (e.g. a config/dependency-level issue reported as body+kind only) on head A; ledger record has no location. 2) Attacker pushes head B with a trivial unrelated change (e.g. README) that does not touch the flagged code/config at all; no diff evidence is required because the location check is skipped. 3) Reviewer omits the finding on B (and on a further trivial head C if kind=security requires two clean heads); cleanHeads accumulates on head difference alone and F-1 is auto-addressed, lifting the gate while the flagged issue remains unfixed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal is the headSha-difference / cleanHeads counting in reconcileRound itself, which treats any new head plus reviewer silence as sufficient for unlocated findings. No deterministic D-ref or kb-pack on record, so capped at minor.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "3 parts across 6 files"
+        "detail": "2 parts across 8 files"
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 5 confidence 0.9"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -42,7 +85,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -52,17 +95,17 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,33 +204,31 @@
         }
       ]
     },
-    "synthesisAt": 1797348056929,
-    "signature": "84506c15fc1bf64cc977dee7eeb485915068707141cfc7b995a4b82236eedb1c"
+    "synthesisAt": 1797403809109,
+    "signature": "840a5e3731dd6b14ed7ba2d1b3d226b551062390367e1e94ae28617ca62a1a95"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 0,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 0,
+    "openMajors": 6,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -205,18 +246,30 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
-    "incumbentOnly": []
+    "panelOnly": [
+      "src/ship/finding-evidence.ts|security|changedRangesFromDiff treats any line starting with '--- ' as a file header, including a removed content line inside a h",
+      "src/ship/findings.ts|security|reconcileRound only checks diff evidence when finding.location is set ('if (finding.location && !locationChanged(...)) c"
+    ],
+    "incumbentOnly": [
+      "src/ship/finding-evidence.ts|correctness|Path-only findings (location present but lineStart undefined) clear on ANY change anywhere in the file via locationChang",
+      "src/ship/finding-evidence.ts|correctness|Pure-insertion range misses a finding on the line after the insertion when the insertion lands between N and N+1 but the",
+      "src/ship/finding-evidence.ts|security|Parser state hijack via removed-line content: changedRangesFromDiff treats any line starting '--- ' as a new file header",
+      "src/ship/finding-evidence.ts|security|Path-only findings (path set, lineStart undefined) count any change anywhere in the file as evidence, and pure insertion",
+      "src/ship/findings.ts|correctness|Findings without location bypass the evidence check entirely (`if (finding.location && !locationChanged(...)) continue;`",
+      "src/ship/findings.ts|correctness|reconcileRound now clears a located finding only if locationChanged(changedSince(raisedHead), location.path, location.li",
+      "src/ship/findings.ts|security|Unlocated findings bypass the evidence requirement entirely: reconcileRound only consults locationChanged when finding.l",
+      "src/ship/muse-ci.ts|optimisation|changedSince is invoked per finding head via a cache keyed `${raisedHead}..${reviewedHead}` in muse-ci.ts, but reconcile"
+    ]
   },
   "perLens": [
     {
@@ -242,9 +295,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -256,7 +309,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-514-fcb20ef955af",
+    "runId": "ci-swcstudiospace/ultrathink-521-270b5f00a8bd",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
