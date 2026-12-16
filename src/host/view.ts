@@ -484,7 +484,11 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 			// hook-persisted shape -- honour it. Self-consistency is not
 			// authentication, but rejecting it only suppresses genuine records
 			// (a forger evades by omitting the line/stamp); other gates judge xml.
-			return line;
+			// F-29: label it (derived) exactly like GraphView's stampedLine and
+			// the adjusted/no-line cases below -- stamps+line from one
+			// unauthenticated record are not authentication, and both views
+			// must present the same measured-spend attestation.
+			return `${line} (derived)`;
 		// F-29: a genuine branch-phase degraded node stamps branchAttempts only (selection never ran), so a recorded line counting that node's derived selection mismatches the stamp sums by exactly the partial nodes -- yield the stamp line (derived) instead of falling back and suppressing fullPromptXml via accountingLaundered. Fully-stamped mismatches (forged lines) still reject.
 		let missingBranch = 0;
 		let missingSelection = 0;
@@ -954,6 +958,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	const xmlNodeTextMismatch = ((): boolean => {
 		if (xmlTooLarge) return true;
 		if (safeXml === "") return false;
+		// F-28: when an earlier gate already suppresses fullPromptXml, skip the
+		// per-section decode/scan entirely -- a forged record at the field caps
+		// must not allocate/scan ~1MiB oracles per NODE before suppression.
+		if (branchExceeded || accountingLaundered || hasDroppedRawNodes || hasPhantomXmlNodes || jointSplitPair)
+			return false;
 		const xml = safeXml;
 		const sections: string[][] = xmlNamedSections(xml, "NODE").map((s) => [s.full, s.body]);
 		if (sections.length !== xmlNodeIds.length) return true;
@@ -1063,6 +1072,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	const xmlOutsideNodeTextMismatch = ((): boolean => {
 		if (xmlTooLarge) return true;
 		if (safeXml === "") return false;
+		// F-28: as xmlNodeTextMismatch -- skip GOAL/oracle scans when already suppressed.
+		if (branchExceeded || accountingLaundered || hasDroppedRawNodes || hasPhantomXmlNodes || jointSplitPair)
+			return false;
 		const norm2 = (s: string): string =>
 			xmlDecodedText(s).normalize("NFC").replace(/\s+/g, " ").trim();
 		const renderedGoal =
@@ -1145,12 +1157,20 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		}
 		outsideParts.push(safeXml.slice(outsideLast));
 		// F-27 (round 2): genuine uplift boilerplate sections (SYSTEM_ROLE/CONTEXT/APP_CONTEXT/SCOPE/CONSTRAINTS/ACCEPTANCE_CRITERIA/OUT_OF_SCOPE) are generated outside the graph and seeded in no rendered field -- exempt them; every other outside element (GOAL handled above, WORKFLOW, unknown elements, ORIGINAL) stays judged.
-		const outside = outsideParts
-			.join("")
-			.replace(
-				/<(SYSTEM_ROLE|CONTEXT|APP_CONTEXT|SCOPE|CONSTRAINTS|ACCEPTANCE_CRITERIA|OUT_OF_SCOPE)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
-				" ",
-			);
+		const outsideRaw = outsideParts.join("");
+		// F-27: boilerplate sections are exempt from the oracle only when they
+		// carry no pair-half steering -- a forged directive in <SCOPE> (the-
+		// anchored patterns miss article-less placement) must mismatch here
+		// rather than be replaced away verbatim in fullPromptXml.
+		for (const m of outsideRaw.matchAll(
+			/<(SYSTEM_ROLE|CONTEXT|APP_CONTEXT|SCOPE|CONSTRAINTS|ACCEPTANCE_CRITERIA|OUT_OF_SCOPE)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi,
+		)) {
+			if (hasPairHalfTexts([norm2(m[2] ?? "")])) return true;
+		}
+		const outside = outsideRaw.replace(
+			/<(SYSTEM_ROLE|CONTEXT|APP_CONTEXT|SCOPE|CONSTRAINTS|ACCEPTANCE_CRITERIA|OUT_OF_SCOPE)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+			" ",
+		);
 		const goalTexts = xmlNamedSections(outside, "GOAL").map((s) => s.body);
 		const goalMismatch = goalTexts.some((body) =>
 			norm2(body)
@@ -1304,7 +1324,32 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// F-29: cap the gate scan -- a forged persisted record with a huge xml
 	// must fail closed (suppress fullPromptXml) without running both
 	// sanitisers over the whole text.
+	// F-26: one-word period-terminated fragments anywhere in the decoded xml
+	// (NODE body, outside text/attributes, separated by filler sentences)
+	// reassemble in document order -- judge the joined fragment sequence with
+	// the pair patterns, since per-segment/per-section oracles give single-
+	// token fragments no bigram to check.
+	const xmlFragmentTokens = xmlText
+		.split(/(?<=[.!?])\s+/)
+		.flatMap((s) => {
+			const w = s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+			return w.length === 1 ? w : [];
+		});
+	// F-28: when an earlier gate already suppresses fullPromptXml, skip the
+	// fragment scan and both sanitiser passes over the decoded xml entirely.
+	const xmlAlreadySuppressed =
+		branchExceeded ||
+		accountingLaundered ||
+		hasDroppedRawNodes ||
+		hasPhantomXmlNodes ||
+		jointSplitPair ||
+		xmlTooLarge;
+	const xmlFragmentPair =
+		!xmlAlreadySuppressed &&
+		xmlFragmentTokens.length >= 2 &&
+		hasPairHalfTexts([xmlFragmentTokens.join(" ")]);
 	const xmlSanitizedDrops =
+		!xmlAlreadySuppressed &&
 		xmlText.trim() !== "" &&
 		(xmlText.length > 262144 ||
 			sanitizeInstalledText(selectorCandidateText(xmlText)).replace(/\s+/g, " ").trim() !==
@@ -1345,6 +1390,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		!xmlOutsideNodeTextMismatch &&
 		!xmlTooLarge &&
 		!xmlSanitizedDrops &&
+		!xmlFragmentPair &&
 		!jointSplitPair &&
 		!hasSplitPairTexts([
 			xmlText.slice(0, 262144),

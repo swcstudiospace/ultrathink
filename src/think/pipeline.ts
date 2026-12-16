@@ -1735,12 +1735,12 @@ async function attemptBranch(
 	// itself is still live; no late-settlement handler stamps it.
 	let released = false;
 	const stamp = (count = 1, _late = false): void => {
-		// F-28/F-29: a call that settled billed counts exactly once however it
-		// settled (main try, error path, or late handler after race loss);
-		// suppressing a settled success here under-counted billed spend. A
-		// late settlement from the late handler stamps even when the tree
-		// race was lost / opts.signal aborted -- it was invoked and billed.
-		if (!_late && raceState?.lost) return;
+		// F-30: a race/abort-abandoned settlement must not stamp the partial
+		// graph, however it settles (late handler included): the _late path
+		// used to bypass the race-lost/aborted checks and mutate the node
+		// carried by the abort error.
+		void _late;
+		if (raceState?.lost || opts.signal?.aborted) return;
 		if (stamped) return;
 		stamped = true;
 		// F-24/F-29: charge `count` uncapped (see chargeCalls), release the reservation exactly once; finally-release below covers abort paths that never stamp.
@@ -1832,11 +1832,10 @@ async function attemptSelection(
 	// never stamped (no late-settlement handler).
 	let released = false;
 	const stamp = (count = 1, _late = false): void => {
-		// F-28/F-29: as attemptBranch -- a settled billed call counts exactly
-		// once via any path, including the late handler after the abort
-		// watcher won (raceLost / opts.signal aborted); only the main path
-		// is suppressed once the race outcome is decided.
-		if (!_late && raceLost) return;
+		// F-30: as attemptBranch -- a late settlement after the abort watcher
+		// won (or opts.signal aborted) must not stamp the partial graph.
+		void _late;
+		if (raceLost || opts.signal?.aborted) return;
 		if (stamped) return;
 		stamped = true;
 		// F-24/F-29: charge `count` uncapped, release exactly once; finally-release covers abort paths that never stamp.

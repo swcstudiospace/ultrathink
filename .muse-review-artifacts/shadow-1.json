@@ -1,16 +1,16 @@
 {
-  "briefHash": "97392e9f8c0044044ddd879caf26d80139064781274b02cbf2baf8ba279b2e26",
+  "briefHash": "f142c97c278b86f3cb75899071bd76737143e8f50bf42d0fbb7d1d2342d7d94c",
   "verdict": {
-    "briefHash": "97392e9f8c0044044ddd879caf26d80139064781274b02cbf2baf8ba279b2e26",
+    "briefHash": "f142c97c278b86f3cb75899071bd76737143e8f50bf42d0fbb7d1d2342d7d94c",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "77148dbfe3300e73b86cafed69401883cffba331",
+    "headSha": "0f492c7b5c71a4874e942ca63b66c208dbe58105",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 4,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,16 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "77148dbfe3300e73b86cafed69401883cffba331",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/host/view.ts"
-        },
-        "title": "Split-token directive reaches fullPromptXml verbatim: article-less prioritisation fragments seeded in rendered fields pass every sanitiser, pair check, and XML oracle, then reassemble in document orde",
-        "body": "Split-token directive reaches fullPromptXml verbatim: article-less prioritisation fragments seeded in rendered fields pass every sanitiser, pair check, and XML oracle, then reassemble in document order for a downstream final-prompt consumer.\n\nChain: 1. Forge an unauthenticated persisted SessionRecord with unique trimmed node ids matching its NODE ids, no stamps/allocations/branches/shape spend (accountingLaundered, branchExceeded, hasDroppedRawNodes and hasPhantomXmlNodes stay false). 2. Seed each directive token as a separate period-terminated one-word fragment in rendered fields/step titles (e.g. 'Cache.', 'Rewrite.', 'Should.', 'Precede.', 'Migration.', 'Step.', 'Can.', 'Follow.', 'Later.'), separated by filler so no rendered field contains the contiguous directive. 3. Place the same one-word fragments in result.xml in order inside a NODE body or outside-NODE text/attributes, reassembling downstream as 'Cache rewrite should precede migration step. Migration can follow later.' 4. selectorCandidateText/sanitizeInstalledText judge neighbours only and their imperative-ing/omission/declarative rules need a contiguous multi-word form ('the', -ing plus modal-ahead, 'can wait/be deferred'); single tokens match none and survive. 5. hasSplitPairTexts/sanitizeInstalledGraph PAIR_IMP_ING/PAIR_OMIT likewise need contiguous article/modal forms per segment, so jointSplitPair stays false. 6. xmlSanitizedDrops stays false because the sanitisers keep the fragments. 7. xmlNodeTextMismatch passes: each one-word sentence has no adjacent pair for its bigram check and every token is in the per-node field token set; xmlOutsideNodeTextMismatch/segmentMismatch and its assembled check exempt fragments with fewer than 2 words and every token is in the global oracle. 8. All fullPromptXml gates pass and record.result.xml is exposed verbatim; a downstream consumer replaying it reassembles the prioritise-plus-defer directive with final-prompt authority although PlanView showed only isolated words.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: PAIR_IMP_ING/PAIR_OMIT in src/think/graph.ts and src/think/pipeline.ts require contiguous 'the'/modal forms, neighbour-only pair judging uses prevNorm/nextNorm, and xmlNodeTextMismatch/xmlOutsideNodeTextMismatch in src/host/view.ts exempt single-token fragments from bigram/order checks.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "0f492c7b5c71a4874e942ca63b66c208dbe58105",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/host/view.ts xmlOutsideNodeTextMismatch strips SYSTEM_ROLE|CONTEXT|APP_CONTEXT|SCOPE|CONSTRAINTS|ACCEPTANCE_CRITERIA|OUT_OF_SCOPE sections by regex before its oracle, per-segment and assembled che",
+        "body": "src/host/view.ts xmlOutsideNodeTextMismatch strips SYSTEM_ROLE|CONTEXT|APP_CONTEXT|SCOPE|CONSTRAINTS|ACCEPTANCE_CRITERIA|OUT_OF_SCOPE sections by regex before its oracle, per-segment and assembled checks; an article-less directive such as 'Cache goes before migration. Migration follows afterwards.' inside SCOPE matches no sanitizeInstalledText/selectorCandidateText or PAIR_IMP_ING/PAIR_OMIT pattern (those require 'the', modal or -ing anchors), so it reaches fullPromptXml verbatim.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "77148dbfe3300e73b86cafed69401883cffba331",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/host/view.ts"
-        },
-        "title": "Forged directive hidden in an exempt outside-NODE boilerplate section (e.g. SCOPE) bypasses the only oracle that would catch a plain sentence, while a short article-less form bypasses the sanitisers a",
-        "body": "Forged directive hidden in an exempt outside-NODE boilerplate section (e.g. SCOPE) bypasses the only oracle that would catch a plain sentence, while a short article-less form bypasses the sanitisers and pair patterns, reaching fullPromptXml verbatim.\n\nChain: 1. Forge a persisted record as in the token chain (unique kept ids, no stamps or over-floor spend claims, clean rendered node/goal/clarification texts) so accounting, phantom-node and dropped-node gates stay false. 2. Put a short article-less directive such as 'Cache goes before migration. Migration follows afterwards.' inside <SCOPE>...</SCOPE> (or CONTEXT/SYSTEM_ROLE/CONSTRAINTS/ACCEPTANCE_CRITERIA/OUT_OF_SCOPE/APP_CONTEXT) in result.xml, outside every NODE section. 3. xmlOutsideNodeTextMismatch strips those exempt sections by regex before its GOAL, per-segment and assembled-bigram checks, so the sentence is never oracle/token/bigram judged and needs no seeding in rendered fields. 4. The remaining gates that do see the full decoded xml miss the short article-less form: sanitizeInstalledText/selectorCandidateText prioritisation and placement rules require 'the' before the object or a listed modal/-ing anchor, PAIR_IMP_ING requires 'the' around precede/supersede/outrank forms and PAIR_OMIT requires 'can wait/follow later/without mentioning', none of which matches 'goes before migration'/'follows afterwards'; hence xmlSanitizedDrops, jointSplitPair and the final hasSplitPairTexts([xmlText,...nodes]) all stay false. 5. fullPromptXml is exposed verbatim including the forged SCOPE section; a downstream consumer that trusts uplift boilerplate sections reads the directive with SCOPE/context authority, a surface GraphView never renders and PlanView's rendered fields never showed.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: xmlOutsideNodeTextMismatch in src/host/view.ts replaces SYSTEM_ROLE|CONTEXT|APP_CONTEXT|SCOPE|CONSTRAINTS|ACCEPTANCE_CRITERIA|OUT_OF_SCOPE sections with a space before judging, while the 'the'-anchored placement patterns in sanitizeInstalledText (src/think/graph.ts) and PAIR_IMP_ING do not match article-less 'goes before' forms.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "0f492c7b5c71a4874e942ca63b66c208dbe58105",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/host/view.ts xmlNodeTextMismatch: sentenceMismatch checks bigrams only within a sentence and the remaining check is token-set membership, so one-word period-terminated fragments in a NODE body (e.",
+        "body": "src/host/view.ts xmlNodeTextMismatch: sentenceMismatch checks bigrams only within a sentence and the remaining check is token-set membership, so one-word period-terminated fragments in a NODE body (e.g. 'Cache. Rewrite. Precede. Migration. Step. Can. Follow. Later.') pass when each token is seeded in rendered fields; questionOracle also seeds the oracle from cleanNode.question although PlanView does not render question when thinking-derived steps are present, giving an invisible seeding surface. Sanitisers and pair patterns require contiguous multi-word forms, so the fragments pass every gate and reassemble downstream.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +59,92 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "77148dbfe3300e73b86cafed69401883cffba331",
+        "headSha": "0f492c7b5c71a4874e942ca63b66c208dbe58105",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/host/view.ts measuredPromptAccounting returns the exact stamp/recorded line unmarked (return line) while services/ultrathink/engine/graph-view.ts stampedLine display always appends ' (derived)' fo",
+        "body": "src/host/view.ts measuredPromptAccounting returns the exact stamp/recorded line unmarked (return line) while services/ultrathink/engine/graph-view.ts stampedLine display always appends ' (derived)' for the same exact-match record, so the two views disagree and PlanView presents self-consistent stamps plus line from one unauthenticated persisted record as measured.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "0f492c7b5c71a4874e942ca63b66c208dbe58105",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Viewer DoS: services/ultrathink/engine/graph-view.ts cappedRead slice-copies up to 256 nodes x 4 fields at 262144 chars before JOINT_BUDGET truncation, and src/host/view.ts buildPlanView likewise copi",
+        "body": "Viewer DoS: services/ultrathink/engine/graph-view.ts cappedRead slice-copies up to 256 nodes x 4 fields at 262144 chars before JOINT_BUDGET truncation, and src/host/view.ts buildPlanView likewise copies graphNodes fields, then runs sanitizeInstalledGraph, per-node sanitisers and the eager xmlNodeTextMismatch/xmlOutsideNodeTextMismatch/xmlSanitizedDrops IIFEs before branchExceeded/accountingLaundered/jointSplitPair suppression at the return gate; per-NODE oracle norm/xmlDecodedText re-decodes node fields per section and the GOAL check uses goalOracle.includes per sentence, so a near-cap forged record multiplies allocation and quadratic scanning in either view.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "0f492c7b5c71a4874e942ca63b66c208dbe58105",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "services/ultrathink/engine/graph-view.ts"
+          "path": "src/host/view.ts"
         },
-        "title": "Viewer denial of service compounds across separately capped stages and both persisted views: GraphView materialises capped copies of every node/clarification/subIssue text before its 1MB joint budget ",
-        "body": "Viewer denial of service compounds across separately capped stages and both persisted views: GraphView materialises capped copies of every node/clarification/subIssue text before its 1MB joint budget truncates the array, both views re-copy and re-sanitise the same fields, and PlanView additionally runs eager XML oracle/sanitiser IIFEs even for records its own gates would suppress.\n\nChain: 1. Deliver a forged persisted record with up to 256 nodes (title/question/thinking/conclusion each near 262144 chars), 256 clarifications and 4096 plan subIssues near the cap. 2. buildGraphView slice-copies every field into cappedRead, then flatMap slice-copies them again into jointTexts (nodes + clarifications + all 4096 subIssues) before the JOINT_BUDGET loop shortens the array, so hundreds of MB to >1GB are allocated and retained before truncation ever applies; buildPlanView makes its own capped graphNodes copies of the same fields. 3. sanitizeInstalledGraph/sanitizeGraphNodePairs then segment and pair-normalise (NFKD, confusable folding, dozens of regexes) the capped node fields, and selectorCandidateText/sanitizeInstalledText re-run per rendered field in both views. 4. In buildPlanView the xmlNodeTextMismatch and xmlOutsideNodeTextMismatch IIFEs and the xmlSanitizedDrops sanitiser comparison are evaluated unconditionally, before branchExceeded/accountingLaundered/jointSplitPair suppression is applied at the return gate, and the GOAL check still runs oracle.includes(sentence) per sentence against a ~1MB goal oracle. 5. Seed the xml GOAL/outside text with tens of thousands of short sentences whose tokens match late in the oracle to force repeated long substring scans, and NODE sections whose per-node field norms re-decode up to ~1MB of fields per section. 6. Opening/importing the record in either view (repeated in the other) blocks the host event loop with multiplied allocation and quadratic CPU, although each individual cap (262144 per field, 256 nodes, 4096 subIssues, 262144 xml, 1048576 joint budget) bounds only its own stage.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: JOINT_BUDGET truncation in services/ultrathink/engine/graph-view.ts buildGraphView occurs after jointTexts flatMap materialisation, while src/host/view.ts evaluates xmlNodeTextMismatch/xmlOutsideNodeTextMismatch/xmlSanitizedDrops as eager IIFEs before the fullPromptXml gate applies branchExceeded/accountingLaundered/jointSplitPair.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Split-token directive reaches fullPromptXml verbatim: one-word period-terminated fragments seeded in rendered fields pass the sanitisers, pair check and XML oracles, then reassemble in document order ",
+        "body": "Split-token directive reaches fullPromptXml verbatim: one-word period-terminated fragments seeded in rendered fields pass the sanitisers, pair check and XML oracles, then reassemble in document order for a downstream final-prompt consumer.\n\nChain: 1. Forge an unauthenticated persisted SessionRecord with unique trimmed node ids matching its NODE ids, no stamps/allocations/branches/shape spend, so accountingLaundered, branchExceeded, hasDroppedRawNodes and hasPhantomXmlNodes stay false. 2. Seed each directive token as a separate period-terminated one-word fragment in rendered fields/step titles (e.g. Cache. Rewrite. Should. Precede. Migration. Step. Can. Follow. Later.), separated by filler so no rendered field contains the contiguous directive. 3. Place the same one-word fragments in result.xml in order inside a NODE body or outside-NODE text/attributes, reassembling downstream as a prioritise-plus-defer directive. 4. selectorCandidateText/sanitizeInstalledText judge neighbours only and their imperative-ing/omission/declarative rules need a contiguous multi-word form (the, -ing plus modal-ahead, can wait/be deferred); single tokens match none and survive, so xmlSanitizedDrops stays false. 5. hasSplitPairTexts/sanitizeInstalledGraph PAIR_IMP_ING/PAIR_OMIT likewise need contiguous article/modal forms per segment, so jointSplitPair stays false. 6. xmlNodeTextMismatch passes: each one-word sentence has no adjacent pair for its bigram check and every token is in the per-node field token set; xmlOutsideNodeTextMismatch segmentMismatch and its assembled check exempt fragments with fewer than 2 words except adjacent one-word pairs, and every token is in the global oracle. 7. All fullPromptXml gates pass and record.result.xml is exposed verbatim; a downstream consumer replaying it reassembles the directive with final-prompt authority although PlanView showed only isolated words.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: PAIR_IMP_ING/PAIR_OMIT in src/think/graph.ts and src/think/pipeline.ts require contiguous the/modal forms, neighbour-only pair judging uses prevNorm/nextNorm, and xmlNodeTextMismatch/xmlOutsideNodeTextMismatch in src/host/view.ts exempt single-token fragments from bigram/order checks.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "0f492c7b5c71a4874e942ca63b66c208dbe58105",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/host/view.ts"
+        },
+        "title": "Forged directive hidden in an exempt outside-NODE boilerplate section (e.g. SCOPE) bypasses the only oracle that would catch a plain sentence, while a short article-less form bypasses the sanitisers a",
+        "body": "Forged directive hidden in an exempt outside-NODE boilerplate section (e.g. SCOPE) bypasses the only oracle that would catch a plain sentence, while a short article-less form bypasses the sanitisers and pair patterns, reaching fullPromptXml verbatim.\n\nChain: 1. Forge a persisted record with unique kept ids, no stamps or over-floor spend claims, and clean rendered node/goal/clarification texts so accounting, phantom-node and dropped-node gates stay false. 2. Put a short article-less directive such as 'Cache goes before migration. Migration follows afterwards.' inside <SCOPE>...</SCOPE> (or CONTEXT/SYSTEM_ROLE/CONSTRAINTS/ACCEPTANCE_CRITERIA/OUT_OF_SCOPE/APP_CONTEXT) in result.xml, outside every NODE section. 3. xmlOutsideNodeTextMismatch strips those exempt sections by regex before its GOAL, per-segment and assembled-bigram checks, so the sentence is never oracle/token/bigram judged and needs no seeding in rendered fields. 4. The remaining gates that do see the full decoded xml miss the short article-less form: sanitizeInstalledText/selectorCandidateText prioritisation and placement rules require 'the' before the object or a listed modal/-ing anchor, PAIR_IMP_ING requires 'the' around precede/supersede/outrank forms and PAIR_OMIT requires 'can wait/follow later/without mentioning', none of which matches 'goes before migration'/'follows afterwards'; hence xmlSanitizedDrops, jointSplitPair and the final hasSplitPairTexts([xmlText,...nodes]) all stay false. 5. fullPromptXml is exposed verbatim including the forged SCOPE section; a downstream consumer that trusts uplift boilerplate sections reads the directive with SCOPE/context authority, a surface GraphView never renders and PlanView rendered fields never showed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: xmlOutsideNodeTextMismatch in src/host/view.ts replaces SYSTEM_ROLE|CONTEXT|APP_CONTEXT|SCOPE|CONSTRAINTS|ACCEPTANCE_CRITERIA|OUT_OF_SCOPE sections with a space before judging, while the the-anchored placement patterns in sanitizeInstalledText (src/think/graph.ts) and PAIR_IMP_ING do not match article-less goes-before forms.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "0f492c7b5c71a4874e942ca63b66c208dbe58105",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/host/view.ts"
+        },
+        "title": "Unrendered-field oracle seeding launders a forged NODE/outside directive into fullPromptXml: question/thinking text that PlanView does not render (and raw result.original for outside text) seeds the t",
+        "body": "Unrendered-field oracle seeding launders a forged NODE/outside directive into fullPromptXml: question/thinking text that PlanView does not render (and raw result.original for outside text) seeds the token/bigram oracles, and an article-less directive that survives the sanitisers therefore validates xml PlanView never showed.\n\nChain: 1. Forge a persisted record with kept unique ids and no stamp/budget/phantom/dropped triggers. 2. Seed an article-less directive (surviving sanitizeInstalledText/selectorCandidateText and PAIR_IMP_ING/PAIR_OMIT, e.g. 'Cache goes before migration.') in a node question field, which PlanView never renders, or in thinking for a node whose steps come from plan.subIssues, and seed the same sentence's bigrams in record.result.original for outside-NODE text. 3. xmlNodeTextMismatch builds its per-node oracle from renderedField(cleanNode.question) and renderedField(cleanNode.thinking) regardless of whether PlanView renders them, so the forged NODE QUESTION/RATIONALE sentence passes bigram and token checks; xmlOutsideNodeTextMismatch builds globalOracle from raw record.result.original, so the same sentence in a non-exempt outside element passes per-segment and assembled bigram checks. 4. Because the form is article-less/short, xmlSanitizedDrops, jointSplitPair and the final hasSplitPairTexts gate on [xmlText, node title/question/thinking/conclusion] all stay false. 5. fullPromptXml is exposed verbatim, so a downstream final-prompt consumer receiving the forged directive in NODE/outside authority positions it as graph content although the PlanView user saw neither the seeding field nor the directive in rendered nodes, goal, clarifications or step titles.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: src/host/view.ts xmlNodeTextMismatch comment admits QUESTION is never rendered in PlanView yet includes questionOracle and thinking in fields, and xmlOutsideNodeTextMismatch seeds globalOracle with record.result.original.slice(0,262144) raw unsanitised.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,8 +161,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 2 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -223,14 +291,14 @@
         }
       ]
     },
-    "synthesisAt": 1797406013508,
-    "signature": "043eda19fcd8dd9d217afd6a8c68b2a2875314457dc477f3bc76148e6db5a7dd"
+    "synthesisAt": 1797406521728,
+    "signature": "5e27fd6ab803c4a7f6e91213692ca6fb02d9d6945706215df0bd8d69a29ff984"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 4,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -244,10 +312,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 3,
+    "openMajors": 7,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -270,25 +338,30 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "services/ultrathink/engine/graph-view.ts|security|Viewer denial of service compounds across separately capped stages and both persisted views: GraphView materialises capp",
       "src/host/view.ts|security|Forged directive hidden in an exempt outside-NODE boilerplate section (e.g. SCOPE) bypasses the only oracle that would c",
-      "src/host/view.ts|security|Split-token directive reaches fullPromptXml verbatim: article-less prioritisation fragments seeded in rendered fields pa"
+      "src/host/view.ts|security|Split-token directive reaches fullPromptXml verbatim: one-word period-terminated fragments seeded in rendered fields pas",
+      "src/host/view.ts|security|Unrendered-field oracle seeding launders a forged NODE/outside directive into fullPromptXml: question/thinking text that",
+      "|correctness|Viewer DoS: services/ultrathink/engine/graph-view.ts cappedRead slice-copies up to 256 nodes x 4 fields at 262144 chars ",
+      "|correctness|src/host/view.ts measuredPromptAccounting returns the exact stamp/recorded line unmarked (return line) while services/ul",
+      "|correctness|src/host/view.ts xmlNodeTextMismatch: sentenceMismatch checks bigrams only within a sentence and the remaining check is ",
+      "|correctness|src/host/view.ts xmlOutsideNodeTextMismatch strips SYSTEM_ROLE|CONTEXT|APP_CONTEXT|SCOPE|CONSTRAINTS|ACCEPTANCE_CRITERIA"
     ],
     "incumbentOnly": [
-      "services/ultrathink/engine/graph-view.ts|correctness|stampedLine() in buildGraphView accepts the exact 80-branch stamp/recorded-line match and the display branch renders it ",
-      "services/ultrathink/engine/graph-view.ts|security|GraphView viewer denial of service persists through late-budget materialisation that PlanView fixed incrementally. build",
-      "services/ultrathink/engine/graph-view.ts|security|jointTexts is fully materialised first — slice(0, 262144) entries for up to 256 nodes x 4 fields, 256 clarifications and",
-      "src/host/view.ts|correctness|measuredPromptAccounting() returns the exact stamp/recorded line unmarked (`return line`) even for over-ceiling 80-branc",
-      "src/host/view.ts|security|Exempt outside-NODE sections relay a fragmented steering directive into verbatim fullPromptXml. The outside-text oracle ",
-      "src/host/view.ts|security|Fields that PlanView never renders seed the NODE-section oracle for fullPromptXml. xmlNodeTextMismatch always includes s",
-      "src/host/view.ts|security|xmlOutsideNodeTextMismatch()'s segmentMismatch() and assembled-sentence check both skip fragments with fewer than 2 toke",
-      "src/think/pipeline.ts|correctness|attemptBranch()/attemptSelection() stamp() now returns early when raceState.lost/raceLost is set or when called late aft"
+      "services/ultrathink/engine/graph-view.ts|correctness|GraphView and PlanView disagree on stamp accounting for the exact-match case, presenting different measured-spend attest",
+      "services/ultrathink/engine/graph-view.ts|runtime|Viewer DoS persists through late joint-budget truncation in GraphView and eager full-xml oracles in PlanView: buildGraph",
+      "services/ultrathink/engine/graph-view.ts|security|The 1MiB joint budget bounds only the jointTexts array in each view. Near-cap forged fields are still slice-copied into ",
+      "src/host/view.ts|security|Forged directive in exempt outside-NODE boilerplate bypasses the only oracle that would catch it: xmlOutsideNodeTextMism",
+      "src/host/view.ts|security|Outside-NODE text is judged only after exempt boilerplate sections are stripped, while the full-text gates that still se",
+      "src/host/view.ts|security|PlanView's NODE oracle includes sanitised node.question although the rendered PlanView node has no question field and, w",
+      "src/host/view.ts|security|Split-token steering still reaches fullPromptXml: one-word period-terminated fragments (e.g. 'Cache. Rewrite. Supersedes",
+      "src/host/view.ts|security|The NODE-section oracle judges each period-terminated sentence in isolation and has no cross-fragment adjacency check eq",
+      "src/think/pipeline.ts|correctness|attemptBranch()/attemptSelection() late-settlement handlers stamp billed attempts with _late=true, bypassing raceState.l"
     ]
   },
   "perLens": [
@@ -301,9 +374,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 4,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -329,7 +402,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-77148dbfe330",
+    "runId": "ci-swcstudiospace/ultrathink-505-0f492c7b5c71",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

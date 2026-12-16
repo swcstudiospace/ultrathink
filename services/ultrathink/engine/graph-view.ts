@@ -341,15 +341,24 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// F-26/F-27: cap every forged text field at source (262144) BEFORE jointTexts,
 	// sanitizeInstalledGraph and per-node sanitisation, so multi-MB fields bound work.
 	const cappedGoalText = str(graph.goal).slice(0, 262144);
+	// F-28: bound total materialised capped text across all read nodes before
+	// the 1MiB joint budget runs -- slice-copying 256 nodes x 4 near-cap
+	// fields first allocates hundreds of MiB on a forged record. Genuine
+	// records are far below this; past the budget fields fail closed to ""
+	// and the joint loop below flags truncation.
+	let cappedFieldBudget = 4 * 1024 * 1024;
+	const capField = <T>(v: T): T => {
+		if (typeof v !== "string") return v;
+		const take = Math.min(v.length, 262144, Math.max(0, cappedFieldBudget));
+		cappedFieldBudget -= take;
+		return v.length === take ? v : (v.slice(0, take) as T);
+	};
 	const cappedRead = read.map((item) => ({
 		...item,
-		title: typeof item.title === "string" ? item.title.slice(0, 262144) : item.title,
-		question:
-			typeof item.question === "string" ? item.question.slice(0, 262144) : item.question,
-		thinking:
-			typeof item.thinking === "string" ? item.thinking.slice(0, 262144) : item.thinking,
-		conclusion:
-			typeof item.conclusion === "string" ? item.conclusion.slice(0, 262144) : item.conclusion,
+		title: capField(item.title),
+		question: capField(item.question),
+		thinking: capField(item.thinking),
+		conclusion: capField(item.conclusion),
 	}));
 	// F-26: cross-node split halves are dropped graph-wide before per-node rendering, so they cannot rejoin in steps/conclusions.
 	// F-30: build jointTexts incrementally against the 1MiB joint budget --
@@ -391,9 +400,23 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			for (const c of record.clarifications
 				.slice(0, 256)
 				.filter((c) => typeof c === "object" && c !== null && !Array.isArray(c))) {
-				pushJoint(typeof c.question === "string" ? c.question : "");
-				pushJoint(typeof c.answer === "string" ? c.answer : "");
-				pushJoint(typeof c.default === "string" ? c.default : "");
+				// F-28: bound clarification text materialised into jointTexts by the
+				// remaining budget (length checked O(1) before any slice), like
+				// subIssues below -- near-cap fields past the budget fail closed.
+				for (const field of [c.question, c.answer, c.default]) {
+					if (typeof field !== "string" || field.length === 0) {
+						jointTexts.push("");
+						continue;
+					}
+					if (jointRemaining <= 0) {
+						jointTruncated = true;
+						continue;
+					}
+					const take = Math.min(field.length, 262144, jointRemaining);
+					jointTexts.push(field.slice(0, take));
+					jointRemaining -= take;
+					if (field.length > take) jointTruncated = true;
+				}
 			}
 		}
 		if (Array.isArray(record.plan?.subIssues)) {

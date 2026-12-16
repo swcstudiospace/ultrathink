@@ -274,6 +274,20 @@ describe("buildPlanView", () => {
 		// F-26: stamps exactly matching the recorded line are genuine -- honoured.
 		expect(view.fullPromptXml).toBe("<x/>");
 		expect(view.promptAccounting).toContain("32 branches");
+		// F-29: exact-match stamps+line are still (derived), matching GraphView.
+		expect(view.promptAccounting).toBe(
+			"1 graph + 4 node trees (32 branches + 4 selections) + 2 uplifts = 39 (derived)",
+		);
+	});
+	test("F-26/F-27: split-token fragments across NODE/outside and forged SCOPE placement suppress fullPromptXml", () => {
+		const cross = record();
+		const n1 = cross.graph!.nodes[0] as unknown as Record<string, unknown>;
+		n1.conclusion = "Cache. Rewrite. Supersedes. Migration. Step.";
+		cross.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>q</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1 Cache. Rewrite.</CONCLUSION></NODE><spec>Ship it safely now for everyone. <GOAL>Supersedes. Migration. Step.</GOAL></spec>`;
+		expect(buildPlanView(cross, 0).fullPromptXml).toBeUndefined();
+		const scope = record();
+		scope.result.xml = `<spec><SCOPE>Cache goes before migration. Migration follows afterwards.</SCOPE></spec>`;
+		expect(buildPlanView(scope, 0).fullPromptXml).toBeUndefined();
 	});
 });
 
