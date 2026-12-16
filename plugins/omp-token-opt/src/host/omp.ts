@@ -178,6 +178,12 @@ export function ompCoreDeps(): CoreDeps {
  * omp itself supports all of them.
  */
 export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities> = {}): Host {
+	// omp cannot ask by default; an explicit caller override is honoured (spread last).
+	const caps: HostCapabilities = {
+		...FULL_CAPABILITIES,
+		askOnToolInputRewrite: false,
+		...capabilities,
+	};
 	const on: { [K in keyof HostEventMap]: (handler: HostEventMap[K]) => void } = {
 		sessionStart(handler) {
 			const listener = (event: unknown, ctx: unknown) =>
@@ -198,8 +204,8 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 					cwd: typeof event.cwd === "string" ? event.cwd : undefined,
 					input: event.input,
 				});
-				// omp cannot ask before applying a rewritten input and drops requiresApproval, so forwarding a requiresApproval reply verbatim would run the original (possibly dangerous) command under omp's normal allow rules with no plugin-forced approval. Block instead: a host that cannot ask must not be handed the original unchecked.
-				if (reply?.requiresApproval)
+				// A cannot-ask host blocks requiresApproval replies (dangerous originals; suppressed/missing rewrites return no reply from the core and fall through to omp's own flow). A host declared able to ask has its reply forwarded verbatim.
+				if (reply?.requiresApproval && !caps.askOnToolInputRewrite)
 					return { block: true, reason: "token-opt: command requires approval, unavailable on this host" };
 				return reply;
 			});
@@ -247,8 +253,7 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 	};
 
 	return {
-		// omp's tool_call reply has no way to ask before applying a rewritten input, so approval-deferred (rtk exit 3) rewrites are suppressed by the core.
-		capabilities: { ...FULL_CAPABILITIES, ...capabilities, askOnToolInputRewrite: false },
+		capabilities: caps,
 		setLabel: (label) => pi.setLabel(label),
 		emitSavings: (snapshot) => {
 			pi.events?.emit(SAVINGS_EVENT, snapshot);

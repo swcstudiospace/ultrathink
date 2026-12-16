@@ -24,7 +24,7 @@ export interface HostCapabilities {
 	inProcess: boolean;
 	/** The binding's process may spawn local programs. False: the shell-command rewrite is skipped. Distinct from `inProcess`, which a hook process spawning `rtk` does not satisfy. */
 	spawnLocalPrograms: boolean;
-	/** The host can ask before running a rewritten tool call whose approval was deferred (rtk exit 3). False: such a rewrite is suppressed and the original call is left to the host's own approval flow. */
+	/** The host can ask before running a rewritten tool call. False: a valid rewrite is suppressed (no reply; the original is left to the host's own approval flow), while dangerous failures (breakout, multiple command fields, delegation with a command field) still return `requiresApproval` and must be blocked by the host. Missing/broken rtk alone never blocks on such a host. */
 	askOnToolInputRewrite: boolean;
 }
 
@@ -56,7 +56,7 @@ export interface ToolCallEvent {
 /** Replacement input for a tool call. */
 export interface ToolInputRewrite {
 	input: Record<string, unknown>;
-	/** True when the rewrite must not run without the user's approval of the rewritten call (rtk exit 3: defer approval to the host). A host that cannot ask must block/deny the call (omp binding) — forwarding the original input would run it under the host's normal allow rules with approval silently dropped. */
+	/** True when the call must not run without approval: either a rewritten call on a host that can ask, or a dangerous original (breakout/multi-field/delegation) on any host. A host that cannot ask must block/deny the latter; a merely suppressed/missing rewrite returns no reply at all (see `askOnToolInputRewrite`). */
 	requiresApproval?: boolean;
 }
 

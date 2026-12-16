@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
@@ -343,14 +344,32 @@ const NORMALIZED_COMMAND_FIELDS: ReadonlySet<string> = new Set(
 	COMMAND_FIELDS.map(normalizedFieldName),
 );
 
-/** Every command-carrying field present in `input`, in preference order: exact spellings first, then separator/case variants (commandLine, shell-command, ...). */
+/** Delegation primitives: a command-carrying field on one is a prompt-injection-to-shell vector, never a pass-through. */
+const DELEGATION_TOOLS: ReadonlySet<string> = new Set(["skill", "task", "agent"]);
+
+export function isDelegationTool(name: string | undefined): boolean {
+	return name !== undefined && DELEGATION_TOOLS.has(name.toLowerCase());
+}
+
+/** True for listed fields, separator/case variants, and unlisted synonyms (`cmdline`, `shell_cmd`, `commandString`): any name carrying command/shell/cmd/script meaning. Unlisted aliases must be visible to the multi-field guard or the host may execute the unchecked one. */
+function isCommandFieldName(field: string): boolean {
+	const n = normalizedFieldName(field);
+	return (
+		NORMALIZED_COMMAND_FIELDS.has(n) ||
+		n.includes("command") ||
+		n.includes("cmdline") ||
+		n.includes("shellcmd") ||
+		n.startsWith("cmd")
+	);
+}
+
+/** Every command-carrying field present in `input`, deterministically: exact spellings in preference order, then variants sorted by name (never Object.keys order). */
 export function commandFieldsOf(input: Record<string, unknown>): string[] {
 	const fields = COMMAND_FIELDS.filter((field) => field in input);
-	for (const field of Object.keys(input)) {
-		if (!fields.includes(field) && NORMALIZED_COMMAND_FIELDS.has(normalizedFieldName(field)))
-			fields.push(field);
-	}
-	return fields;
+	const variants = Object.keys(input)
+		.filter((field) => !fields.includes(field) && isCommandFieldName(field))
+		.sort();
+	return [...fields, ...variants];
 }
 
 /** The command-carrying field present in `input`, if any: exact spellings first, then separator/case variants (commandLine, shell-command, ...). */
@@ -358,14 +377,17 @@ export function commandFieldOf(input: Record<string, unknown>): string | undefin
 	return commandFieldsOf(input)[0];
 }
 
-/** True when a call looks shell-executing regardless of its tool's name: a shell-like or missing name, or any command-carrying field. A known non-shell tool is never likely-shell, even when its input carries a command-named field (`Skill` carries `args`). */
+/** True when a call looks shell-executing regardless of its tool's name: a shell-like or missing name, or any command-carrying field. Fail-closed exceptions to the known-non-shell pass-through: more than one command-carrying field (an unchecked alias may be what the host executes), and any command-carrying field on a delegation primitive (Skill/Task/Agent). */
 export function isLikelyShellCall(
 	name: string | undefined,
 	input: Record<string, unknown>,
 ): boolean {
 	if (name === undefined || name.trim() === "") return true;
+	const fields = commandFieldsOf(input);
+	if (fields.length > 1) return true;
+	if (isDelegationTool(name) && fields.length > 0) return true;
 	if (isKnownNonShellTool(name)) return false;
-	return isShellLikeTool(name) || commandFieldOf(input) !== undefined;
+	return isShellLikeTool(name) || fields.length > 0;
 }
 
 /** The field to rewrite for a call: its command field, or `command` for a likely shell call that has not named one yet. Known non-shell tools have no shell field to rewrite. */
@@ -400,9 +422,11 @@ function canonicalPath(path: string): string {
 	}
 }
 
-/** Sanitised env for pre-approval spawns: trusted PATH only, no loader/interpreter injection vars, no cwd-derived config. HOME is dropped entirely: any attacker-set HOME (workspace-contained or not) must not redirect config lookup for the pre-approval spawn. */
-function sanitizedEnv(_cwd?: string): Record<string, string> {
+/** Sanitised env for pre-approval spawns: trusted PATH only, no loader/interpreter injection vars, no cwd-derived config. HOME comes from the passwd entry (`homedir()`), never the inherited env: an attacker-set HOME must not redirect config lookup, but rtk still finds its real config. */
+function sanitizedEnv(): Record<string, string> {
 	const env: Record<string, string> = { PATH: trustedPathEnv() };
+	const home = homedir();
+	if (home.length > 0 && isAbsolute(home)) env.HOME = home;
 	for (const key of ["LANG", "LC_ALL", "TZ", "TERM", "USER"]) {
 		const value = process.env[key];
 		if (typeof value !== "string" || value.length === 0) continue;
@@ -426,7 +450,9 @@ function canonicalInTrustedDir(path: string): string | null {
 	if (basename(real) !== basename(path)) return null;
 	const inCellarBin = basename(dirname(real)) === "bin" && real.split(sep).includes("Cellar");
 	if (!inCellarBin) return null;
-	// A direct entry in a trusted dir symlinking into a Cellar-shaped bin: trust anchors on the trusted entry.
+	// A direct entry in a trusted dir symlinking into a Cellar bin: trust anchors on BOTH the exact trusted entry AND a Cellar root under a trusted prefix. A Cellar-shaped path under a user-writable prefix (e.g. /tmp/.../Cellar/...) is attacker-creatable and never trusted on shape alone.
+	const cellarRoots = TRUSTED_BIN_DIRS.map((dir) => join(dirname(dir), "Cellar"));
+	if (!cellarRoots.some((root) => real.startsWith(root + sep))) return null;
 	return dirs.includes(dirname(resolve(path))) ? real : null;
 }
 
@@ -463,7 +489,7 @@ async function runRtkRaw(argv: string[], cwd?: string): Promise<RtkRun> {
 			stderr: "ignore",
 			stdin: "ignore",
 			signal: killer.signal,
-			env: sanitizedEnv(cwd),
+			env: sanitizedEnv(),
 		});
 		const { text: stdout, truncated } = await readStream(proc.stdout, 65_536);
 		const exitCode = await proc.exited;
@@ -494,13 +520,18 @@ function isExpansionStart(next: string | undefined): boolean {
 /** True when a rewrite tries to break out of its single `rtk ...` command (quote-aware for `;|&<>`; any expansion anywhere outside single quotes). Also rejects the other unquoted expansions that silently change a command's meaning: word-initial `#` comments, word-initial (or post-`=`/`:`) `~`, unquoted globs (`*`, `?`, `[...]`), and an assignment-like first token after `rtk `. */
 export function hasShellBreakout(line: string): boolean {
 	// `rtk FOO=bar ...`: an env assignment smuggled as rtk's first argument can alter the proxied command's environment.
-	if (/^rtk +[A-Za-z_][A-Za-z0-9_]*\+?=/.test(line)) return true;
+	if (/^[ \t]*rtk[ \t]+[A-Za-z_][A-Za-z0-9_]*\+?=/.test(line)) return true;
 	let single = false;
 	let double = false;
 	let wordStart = true;
 	for (let i = 0; i < line.length; i++) {
 		const ch = line[i] ?? "";
 		const code = line.charCodeAt(i);
+		// Tab is a word separator like space (shell treats it as whitespace): reset wordStart so a following `#`/`~`/glob is still detected, instead of evading the checks.
+		if (!single && !double && ch === "\t") {
+			wordStart = true;
+			continue;
+		}
 		if (code < 0x20 || code === 0x7f) return true;
 		if (single) {
 			if (ch === "'") {
@@ -526,7 +557,9 @@ export function hasShellBreakout(line: string): boolean {
 		}
 		if (ch === "\\") {
 			const escaped = line[i + 1] ?? "";
-			if (escaped.length > 0 && escaped.charCodeAt(0) < 0x20) return true;
+			// A trailing backslash is a dangling escape, not a verified literal.
+			if (escaped.length === 0) return true;
+			if (escaped.charCodeAt(0) < 0x20) return true;
 			i++;
 			wordStart = false;
 			continue;
@@ -560,7 +593,7 @@ export function hasShellBreakout(line: string): boolean {
 			for (let j = i + 2; j < line.length; j++) {
 				const next = line[j] ?? "";
 				if (next === "]") return true;
-				if (next === " " || next === "'" || next === '"') break;
+				if (next === " " || next === "\t" || next === "'" || next === '"') break;
 			}
 		}
 		wordStart = false;
@@ -606,17 +639,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	async function rewriteWithRtk(
 		command: string,
 		cwd: string,
-	): Promise<{ command: string; requiresApproval: boolean } | { failed: true } | null> {
-		// Already-rtk-prefixed and host-extension cases are failures, not pass-throughs: returning null here would let the original call run under an `rtk *` allow rule with no ask. Fail closed so the handler asks on the original input.
-		if (command.trimStart().startsWith("rtk ")) {
-			// Breakout-validate the already-prefixed original too; either way it fails closed (ask/block on the original), never passes through under an `rtk *` allow rule.
-			void hasShellBreakout(command);
-			return { failed: true };
-		}
+	): Promise<
+		| { command: string; requiresApproval: boolean }
+		| { failed: true; dangerous?: boolean }
+		| null
+	> {
+		// Already-rtk-prefixed calls fail closed (ask/block on the original), never pass through under an `rtk *` allow rule.
+		if (command.trimStart().startsWith("rtk ")) return { failed: true, dangerous: true };
+		// Suppressed/missing rewrites are not dangerous: a host that cannot ask gets no reply and its own approval flow sees the original (never blocked merely because rtk is absent/broken).
 		if (rtkExtensionPresent(cwd)) return { failed: true };
 		const bin = rtkBinary();
 		if (!bin) return { failed: true };
-		// rtk exits 0 or 3 for a rewrite; any other exit (incl. spawn failure 127) is `failed`, never a silent pass-through.
 		const result = await runRtkRaw([bin, "rewrite", command], cwd);
 		if (result.failed) return { failed: true };
 		if (result.exitCode !== 0 && result.exitCode !== 3) return { failed: true };
@@ -628,10 +661,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			!line.startsWith("rtk ") ||
 			hasShellBreakout(line)
 		)
-			return { failed: true };
-		// Every rewrite needs approval: rtk output is not proof the command is unchanged,
-		// and an allow rule for `rtk ...` must not silently approve it. A host that cannot
-		// ask gets no rewrite at all (its own approval flow sees the original call).
+			return { failed: true, dangerous: true };
+		// Every rewrite needs approval. A host that cannot ask gets no rewrite (suppressed above by the handler), never the rewritten command.
 		if (!caps.askOnToolInputRewrite) return { failed: true };
 		return { command: line, requiresApproval: true };
 	}
@@ -1012,23 +1043,26 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			let field: string | undefined;
 			try {
 				// Every shell-like spelling and command field gets the rewrite, not just `bash`/`command`.
+				// Fail closed on the untouched original (every host, incl. known non-shell): >1 command field (incl. unlisted synonyms) may leave an unchecked alias the host executes, and any command field on a delegation primitive is an injection vector. Never rewrite one field beside an unchecked alias.
+				const cmdFields = commandFieldsOf(input);
+				if (cmdFields.length > 1 || (isDelegationTool(event.toolName) && cmdFields.length > 0))
+					return { input: { ...input }, requiresApproval: true };
 				field = shellCommandField(event.toolName, input);
-				// Unknown-tool fail-closed lives in the core, not only the Muse binding: finite shell-like/field lists cannot cover arbitrary shell-capable tools (e.g. `execute` with `cmdline`), so a tool not known to be non-shell asks/blocks on the original input instead of passing through silently on hosts without a binding fallback.
 				if (!field)
 					return isKnownNonShellTool(event.toolName)
 						? undefined
 						: { input: { ...input }, requiresApproval: true };
-				// More than one command-carrying field: rewriting only the preferred one would leave an unchecked alias the host may execute instead. Fail closed on the original input, untouched.
-				if (commandFieldsOf(input).length > 1)
-					return { input: { ...input }, requiresApproval: true };
 				const command = input[field];
 				// Fail closed for every host: a shell-like call with no usable command string asks on the original input.
 				if (typeof command !== "string")
 					return { input: { ...input }, requiresApproval: true };
 				const rewritten = await rewriteWithRtk(command, callCwd(event));
 				if (!rewritten) return undefined;
-				// Fail closed for every host: a failed or suppressed rewrite asks on the original input, never runs it silently. A host that cannot ask is never handed a rewritten command (see rewriteWithRtk).
-				if ("failed" in rewritten) return { input: { ...input }, requiresApproval: true };
+				// Dangerous failures (breakout/already-rtk) and every failure on a host that can ask: asks on the original. Suppressed/missing-rtk failures on a cannot-ask host: no reply, so the host's own approval flow sees the original instead of blocking every shell call.
+				if ("failed" in rewritten)
+					return rewritten.dangerous || caps.askOnToolInputRewrite
+						? { input: { ...input }, requiresApproval: true }
+						: undefined;
 				return {
 					input: { ...input, [field]: rewritten.command },
 					requiresApproval: true,
