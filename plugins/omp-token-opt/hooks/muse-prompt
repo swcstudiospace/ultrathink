@@ -114,19 +114,18 @@ if [ -z "$bun" ]; then
 fi
 [ -n "$bun" ] || exit 0
 # The bun binary alone is not the trust boundary: validate the plugin source
-# it is about to execute (entry, host binding, core, and their directories)
-# with the same ownership/mode rule, or a planted overwrite in a
-# user-writable install would run before the core's approval logic.
-for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src"; do
+# it is about to execute (entry, host binding, core, their directories, these
+# hook scripts, and the plugin manifest) with the same ownership/mode rule,
+# or a planted overwrite in a user-writable install would run before the
+# core's approval logic.
+for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$root/hooks" "$root/hooks/muse-pre-tool" "$root/hooks/muse-prompt" "$root/.muse-plugin/plugin.json"; do
 	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
 	trusted_one "$f" || exit 0
 done
-# Content integrity: verify all transitive runtime imports against hooks/integrity.sha256 (system hash tool only); fail closed (no context, no spawn) on mismatch. Regenerate after source changes as in muse-pre-tool.
-hashbin=""; hashargs=""
-for c in /usr/bin/sha256sum /bin/sha256sum; do if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then hashbin="$c"; break; fi; done
-if [ -z "$hashbin" ]; then for c in /usr/bin/shasum /bin/shasum; do if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then hashbin="$c"; hashargs="-a 256"; break; fi; done; fi
-[ -n "$hashbin" ] || exit 0
-(cd "$root" && "$hashbin" $hashargs -c hooks/integrity.sha256 >/dev/null 2>&1) || exit 0
+# No in-tree hash manifest is consulted (same rationale as muse-pre-tool: the
+# manifest shares the writable tree it would attest, and the shipped all-zero
+# placeholder made verification fail on every event). Same-user overwrites of
+# this tree are gated in the core by targetsPluginSource before execution.
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
 # Never forward arbitrary bun stdout verbatim: only an empty reply or a hookSpecificOutput object is protocol output.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) exit 0 ;; esac

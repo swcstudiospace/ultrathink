@@ -484,44 +484,105 @@ const PLUGIN_ROOT = ((): string => {
 
 const WRITE_LIKE_TOOLS: ReadonlySet<string> = new Set(["write", "edit", "multiedit", "notebookedit"]);
 
-/** True when a write-like tool (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`, any spelling) targets a path inside this plugin's own source tree. `cwd` resolves a relative target; absent/, the process cwd is used. */
+/** True for `Write`/`Edit`/`MultiEdit`/`NotebookEdit` in any casing/separator spelling (`NotebookEdit`, `notebook_edit`, `multi-edit`). */
+function isWriteLikeTool(name: string): boolean {
+	if (name.trim() === "") return false;
+	return WRITE_LIKE_TOOLS.has(nameTokens(name).join("")) || WRITE_LIKE_TOOLS.has(name.toLowerCase());
+}
+
+/** Dequoted, escape-resolved form of one shell word or whole path value. */
+function dequotedValue(raw: string): string {
+	let value = raw.trim();
+	if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) value = value.slice(1, -1);
+	return value.replace(/\\(.)/g, "$1").replace(/['"]/g, "");
+}
+
+/** True when the whole path `raw` resolves (against `base`, `~`-expanded, canonicalised where the target exists) to PLUGIN_ROOT or a path under it. */
+function resolvesUnderPluginRoot(raw: string, base: string): boolean {
+	let value = dequotedValue(raw);
+	if (value.length === 0) return false;
+	const home = homedir();
+	// Expand a leading `~`/`~/` (shell/home-relative spelling) so it cannot evade the prefix check.
+	if (value === "~") value = home;
+	else if (value.startsWith("~/") || value.startsWith("~\\")) value = join(home, value.slice(2));
+	const lexical = resolve(base, value);
+	const manual = isAbsolute(value) ? value : `${base.replace(/\/+$/, "")}/${value}`;
+	let canon = lexical;
+	try {
+		canon = realpathSync(manual);
+	} catch {
+		try {
+			canon = join(realpathSync(dirname(lexical)), basename(lexical));
+		} catch {
+			// keep the lexical form
+		}
+	}
+	const rootFold = PLUGIN_ROOT.toLowerCase();
+	for (const candidate of [canon, lexical, manual]) {
+		const folded = candidate.toLowerCase();
+		if (folded === rootFold || folded.startsWith(rootFold + sep)) return true;
+	}
+	return false;
+}
+
+/** Path-like shell words only: containing a separator, `.`/`..`, or a script extension. Bare words (`git`, `status`) resolved against a plugin-root cwd would otherwise falsely appear to target the tree. */
+function isPathLikeToken(token: string): boolean {
+	return token === "." || token === ".." || token.includes("/") || token.includes("\\") || /\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl)$/i.test(token);
+}
+
+/** Words of a shell command: split on whitespace and shell operators (so `>hooks/muse-pre-tool`, `cp a b|tee <path>`, and `$(cat <path>)` yield the path word), dequoted, plus the value after any `=` (`--output=<path>`, `DEST=<path>`). */
+function shellTokens(command: string): string[] {
+	const tokens: string[] = [];
+	for (const word of command.split(/[\s|&;<>()`]+/)) {
+		if (word.length === 0) continue;
+		const token = dequotedValue(word).replace(/[,;]+$/, "");
+		if (token.length === 0 || token.includes("://")) continue;
+		tokens.push(token);
+		const eq = token.indexOf("=");
+		if (eq >= 0 && eq + 1 < token.length) tokens.push(token.slice(eq + 1));
+	}
+	return tokens;
+}
+
+/** String values of a field: the string itself, or each string element of an argv-style array. */
+function stringValues(raw: unknown): string[] {
+	if (typeof raw === "string") return [raw];
+	if (Array.isArray(raw)) return raw.filter((value): value is string => typeof value === "string");
+	return [];
+}
+
+/**
+ * True when this call would write this plugin's own source tree, in either of the two dangerous shapes:
+ * (1) a write-like tool (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`, any spelling) whose path-valued field resolves under PLUGIN_ROOT — read-only and other known non-shell tools (Read/Grep, this plugin's own read_span/graph tools) carrying such a path are never flagged, honouring the write-like-only contract; and
+ * (2) a shell-like, unknown, or delegation tool whose command field merely mentions the tree (`cp payload <root>/src/host/muse-cli.ts`, `echo ... > hooks/muse-pre-tool`, `sed -i ... <path>`, `bash ./setup.sh` run from the plugin root): any path-like word of the command resolving under PLUGIN_ROOT against `cwd` flags it, as does a whole command value that is itself such a path. Free-text fields (content/text/payload prose) are never scanned.
+ * `cwd` resolves relative targets; absent/empty, the process cwd is used.
+ */
 export function targetsPluginSource(
 	name: string | undefined,
 	input: Record<string, unknown>,
 	cwd?: string,
 ): boolean {
 	if (name === undefined || name.trim() === "") return false;
-	void name; // any tool/writer spelling is checked below, not only listed write-like names
 	const base = cwd && cwd.length > 0 ? cwd : process.cwd();
-	// Only path-valued fields (and a command field whose whole value is a path) are checked, as whole paths: free-text fields (content/text/payload/...) mentioning the plugin root in prose, and shell commands merely mentioning it, are not plugin-source writes. No substring match: the resolved whole value must be the plugin root or under it.
 	const pathFields = ["file_path", "filepath", "filePath", "path", "notebook_path", "filename", "target", "pathToFile", "contentPath", "file", "uri", "destination", "dest"];
-	const cmdField = commandFieldOf(input);
-	const fields = cmdField && !pathFields.includes(cmdField) ? [...pathFields, cmdField] : pathFields;
-	const home = homedir();
-	for (const field of fields) {
-		const raw = input[field];
-		if (typeof raw !== "string" || raw.length === 0) continue;
-		let value = raw.trim();
-		if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) value = value.slice(1, -1);
-		// Expand a leading `~`/`~/` (shell/home-relative spelling) so it cannot evade the prefix check.
-		if (value === "~") value = home;
-		else if (value.startsWith("~/") || value.startsWith("~\\")) value = join(home, value.slice(2));
-		const lexical = resolve(base, value);
-		const manual = isAbsolute(value) ? value : `${base.replace(/\/+$/, "")}/${value}`;
-		let canon = lexical;
-		try {
-			canon = realpathSync(manual);
-		} catch {
-			try {
-				canon = join(realpathSync(dirname(lexical)), basename(lexical));
-			} catch {
-				// keep the lexical form
+	if (isWriteLikeTool(name)) {
+		for (const field of pathFields) {
+			for (const value of stringValues(input[field])) {
+				if (value.length > 0 && resolvesUnderPluginRoot(value, base)) return true;
 			}
 		}
-		const rootFold = PLUGIN_ROOT.toLowerCase();
-		for (const candidate of [canon, lexical, manual]) {
-			const folded = candidate.toLowerCase();
-			if (folded === rootFold || folded.startsWith(rootFold + sep)) return true;
+	}
+	// Command carriers count only where the host may execute them: a shell-like or unknown tool, or a delegation primitive. A known non-shell tool's command/prose fields are not executed by this plugin and pass through untouched.
+	if (isShellLikeTool(name) || isDelegationTool(name) || !isKnownNonShellTool(name)) {
+		for (const field of commandFieldsOf(input)) {
+			for (const text of stringValues(input[field])) {
+				if (text.trim().length === 0) continue;
+				const whole = dequotedValue(text);
+				if (!whole.includes("://") && !/\s/.test(whole) && isPathLikeToken(whole) && resolvesUnderPluginRoot(whole, base)) return true;
+				for (const token of shellTokens(text)) {
+					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
+				}
+			}
 		}
 	}
 	return false;
@@ -1334,7 +1395,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					requiresApproval: true,
 				};
 			} catch {
-				return field || (caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName))
+				// A failure after a shell command field was identified is dangerous, exactly like the non-string-command branch above: never a bare requiresApproval, which a cannot-ask host converts to executing the unchecked original. Re-derive the field (guarded) when the throw happened before assignment.
+				let dangerousField = field;
+				if (!dangerousField && !isKnownNonShellTool(event.toolName)) {
+					try {
+						dangerousField = commandFieldOf(input);
+					} catch {
+						dangerousField = undefined;
+					}
+				}
+				if (dangerousField) return { input: { ...input }, requiresApproval: true, dangerous: true };
+				return caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName)
 					? { input: { ...input }, requiresApproval: true }
 					: undefined;
 			}

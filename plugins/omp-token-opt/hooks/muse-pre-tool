@@ -114,20 +114,24 @@ if [ -z "$bun" ]; then
 fi
 if [ -z "$bun" ]; then printf '%s' "$ask"; exit 0; fi
 # The bun binary alone is not the trust boundary: validate the plugin source
-# it is about to execute (entry, host binding, core, and their directories)
-# with the same ownership/mode rule, or a planted overwrite in a
-# user-writable install would run before the core's approval logic and could
-# forge permissionDecision/updatedInput or suppress the ask fallback.
-for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src"; do
+# it is about to execute (entry, host binding, core, their directories, these
+# hook scripts, and the plugin manifest) with the same ownership/mode rule,
+# or a planted overwrite in a user-writable install would run before the
+# core's approval logic and could forge permissionDecision/updatedInput or
+# suppress the ask fallback.
+for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$root/hooks" "$root/hooks/muse-pre-tool" "$root/hooks/muse-prompt" "$root/.muse-plugin/plugin.json"; do
 	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
 	trusted_one "$f" || { printf '%s' "$ask"; exit 0; }
 done
-# Content integrity (not just owner/mode, which a same-user overwrite preserves): verify every transitive runtime import against hooks/integrity.sha256 with a system hash tool; fail closed (ask, no spawn) on any mismatch/missing tool. Regenerate the manifest after any source change: cd <plugin> && find src -name '*.ts' ! -name '*.test.ts' ! -name 'index-test-helpers.ts' | sort | xargs sha256sum > hooks/integrity.sha256
-hashbin=""; hashargs=""
-for c in /usr/bin/sha256sum /bin/sha256sum; do if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then hashbin="$c"; break; fi; done
-if [ -z "$hashbin" ]; then for c in /usr/bin/shasum /bin/shasum; do if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then hashbin="$c"; hashargs="-a 256"; break; fi; done; fi
-[ -n "$hashbin" ] || { printf '%s' "$ask"; exit 0; }
-(cd "$root" && "$hashbin" $hashargs -c hooks/integrity.sha256 >/dev/null 2>&1) || { printf '%s' "$ask"; exit 0; }
+# No in-tree hash manifest is consulted: hooks/integrity.sha256 and the
+# sources share one writable tree, so a same-user overwrite that replaces
+# the source can rewrite the manifest to match (a manifest also cannot
+# attest to itself), and a shipped all-zero placeholder manifest made this
+# verification fail on every event, leaving the integration dead. A
+# same-user overwrite of this tree is instead gated before execution in
+# the core: targetsPluginSource asks/blocks write-like tools aimed at the
+# tree and shell/script commands that merely mention it, and the
+# ownership/mode check above is defence in depth.
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim: only an empty pass-through or a hookSpecificOutput object is protocol output; anything else asks on the original.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac
