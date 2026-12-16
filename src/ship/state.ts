@@ -745,7 +745,7 @@ export function bindShip(
 			if (priorPr && samePr && !isFinished(prior)) {
 				if (sameHead(priorPr.head, pr.head)) {
 					// Same PR at the same head: an idempotent re-bind keeps the ship's own
-					// review state (phase, rounds, attempts, waiver, pending/waiting) —
+					// review state (phase, rounds, attempts, waiver, pending/waiting):
 					// nothing about the reviewed head changed. Two exceptions: the merge
 					// stamp never carries (markShipMerged alone sets it, under GitHub
 					// verification), and history is carried stripped like every other

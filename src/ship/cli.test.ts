@@ -1375,7 +1375,7 @@ describe("runShip", () => {
 			expect(readShip(statePath)).toMatchObject({ phase: "blocked", blockedReason: reason });
 			expect(comments).toHaveLength(1);
 			expect(comments[0]).toContain("Attempts:");
-			expect(comments[0]).toContain("review abc1234 failed — Greptile review FAILED");
+			expect(comments[0]).toContain("review abc1234 failed \u2014 Greptile review FAILED");
 		});
 	});
 
@@ -1585,7 +1585,7 @@ describe("runShip", () => {
 			expect(comments).toHaveLength(1);
 			expect(comments[0]).toContain("merge still not possible");
 			expect(comments[0]).toContain("Attempts:");
-			expect(comments[0]).toContain("merge abc1234 waiting — CI checks pending (6 poll(s))");
+			expect(comments[0]).toContain("merge abc1234 waiting \u2014 CI checks pending (6 poll(s))");
 			await ship("merge", pending);
 			expect(comments).toHaveLength(1);
 			expect(calls.some((c) => c.startsWith("merge:"))).toBe(false);
