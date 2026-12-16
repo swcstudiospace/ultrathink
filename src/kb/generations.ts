@@ -2977,17 +2977,22 @@ export async function applyGeneration(
 	const root = resolve(opts.repoRoot);
 	const normalizedBase = normalizeShaArg(root, opts.baseSha);
 	const normalizedHead = normalizeShaArg(root, opts.headSha);
-	if (normalizedBase === "" || normalizedHead === "") {
-		// F-18: a well-formed 40-hex base that does not resolve (git
-		// rev-parse failed) is still a wrong-base refusal when it differs
-		// from the current generation head, not a generic resolution
-		// error. Read the pointer (read-only, no writes) to classify.
-		// F-27: no pre-lock pointer classification (it races a concurrent bootstrap/apply changing the current head); the in-lock check below is authoritative.
+	if (normalizedHead === "") {
 		throw new GenerationError(
 			`kb generation apply needs resolvable base/head commit shas, got base ${opts.baseSha} head ${opts.headSha}`,
 		);
 	}
-	opts = { ...opts, baseSha: normalizedBase, headSha: normalizedHead };
+	// F-16/F-18: an unresolvable base must not fail here with the generic
+	// error: a well-formed hex base that differs from the current head is a
+	// WrongBaseError. Defer that classification to the in-lock check below
+	// (F-27: no pre-lock pointer read, which would race a concurrent
+	// bootstrap/apply); keep the raw lowercased value for comparison.
+	const baseForComparison = normalizedBase !== "" ? normalizedBase : opts.baseSha.toLowerCase();
+	opts = {
+		...opts,
+		baseSha: normalizedBase !== "" ? normalizedBase : opts.baseSha,
+		headSha: normalizedHead,
+	};
 	const oversizeFraction = opts.oversizeFraction ?? DEFAULT_OVERSIZE_FRACTION;
 	const lock = acquireLock(dir, pid, now);
 	try {
@@ -2999,7 +3004,21 @@ export async function applyGeneration(
 			throw new GenerationError(
 				`current generation ${pointer.currentGeneration} bundle is missing or pruned`,
 			);
-		if (current.headSha !== opts.baseSha) throw new WrongBaseError(opts.baseSha, current.headSha);
+		if (
+			current.headSha !== baseForComparison &&
+			!current.headSha.startsWith(baseForComparison)
+		) {
+			// F-16: a well-formed hex base that normalizeShaArg could not
+			// resolve (well-formed but nonexistent) is still a wrong base
+			// when it differs from the current head, not the generic error.
+			// A malformed (non-hex) base keeps the generic error below.
+			if (normalizedBase !== "" || /^[0-9a-fA-F]{4,64}$/.test(opts.baseSha))
+				throw new WrongBaseError(baseForComparison, current.headSha);
+		}
+		if (normalizedBase === "")
+			throw new GenerationError(
+				`kb generation apply needs resolvable base/head commit shas, got base ${opts.baseSha} head ${opts.headSha}`,
+			);
 		assertCheckoutAtHead(root, opts.headSha);
 
 		const derivedChangedSet = opts.changedSet === undefined;
