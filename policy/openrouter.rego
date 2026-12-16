@@ -20,6 +20,14 @@
 # has no OpenRouter path, so any services/ hit is a violation. Tests (*.test.ts), docs and *.md are never scanned.
 #
 #   file                         kinds             why it references OpenRouter
+#
+# F-16 note: src/ship/boot/pipeline.ts and src/ship/boot/variants.ts name the
+# openrouter BOOT LEG only as unquoted bare words (identifiers/comments), which
+# collect.ts deliberately does NOT count as references (only host, the key
+# variable, the quoted provider id, or the symbols do). Verified by running
+# policy/collect.ts --root . : the only boot-tree files with refs are the two
+# allow-listed below, so no entries are missing for pipeline/variants.
+#
 #   scripts/render-env-docs.ts   symbol            env reference renderer: its head text names the Jev key variable ULTRATHINK_OPENROUTER_KEY
 #   src/decisions/cli.ts         provider, symbol  `decisions check` no-key message, provider branch, ULTRATHINK_OPENROUTER_KEY
 #   src/decisions/client.ts      host              URL guard: ULTRATHINK_DECISIONS_URL must be openrouter.ai or loopback

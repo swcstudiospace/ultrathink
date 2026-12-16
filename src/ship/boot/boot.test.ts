@@ -14,6 +14,7 @@ import {
 	resolveBootConfig,
 	resolveSnapshotPath,
 } from "./config.ts";
+import type { KbPackResult } from "../../review/kb-context.ts";
 import {
 	attachBootManifest,
 	type BootManifest,
@@ -41,15 +42,19 @@ function fixtureConfig(): Record<string, unknown> {
 	tools.substrate!.snapshotPath = SNAPSHOT_PATH;
 	return raw;
 }
-const kbPackOk = async () => ({
+// F-17: the canonical seam fixtures are typed as KbPackResult, so contract
+// drift in buildKbPack's return shape fails tsc here instead of hiding behind
+// `as never`. `as never` stays only on INTENTIONALLY non-conforming seams
+// (hostile getters, malformed chunks), which are marked as such at their site.
+const kbPackOk = async (): Promise<KbPackResult> => ({
 	pack: { chunks: [{ path: "src/ship/muse-ci.ts", score: 0.9 }], buildSha: "abc123" },
 	truncated: 0,
 	cause: null,
 });
-const kbPackMissing = async () => ({
-	pack: null as never,
-	truncated: 0 as const,
-	cause: { code: "index_missing" as const, detail: "no unified-index build state" },
+const kbPackMissing = async (): Promise<KbPackResult> => ({
+	pack: null,
+	truncated: 0,
+	cause: { code: "index_missing", detail: "no unified-index build state" },
 });
 
 describe("boot config resolver (fail-closed, zero defaults)", () => {
@@ -201,7 +206,7 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 					changedFiles: [],
 					diff: "",
 					now: NOW,
-					kbPack: kbPackOk as never,
+					kbPack: kbPackOk,
 					spawn: (async () => out) as never,
 				}),
 			).rejects.toThrow(/spawn.*empty output|empty output/);
@@ -415,7 +420,7 @@ describe("offline assembly proof: all three legs", () => {
 				changedFiles: ["src/ship/muse-ci.ts"],
 				diff: "diff --git a/src/ship/muse-ci.ts b/src/ship/muse-ci.ts",
 				now: NOW,
-				kbPack: kbPackOk as never,
+				kbPack: kbPackOk,
 				spawn: async (_prompt, ch) => {
 					spawnedChannel = ch;
 					return "ok";
@@ -424,7 +429,10 @@ describe("offline assembly proof: all three legs", () => {
 			expect(spawnedChannel).toBe(channel);
 			expect(result.prompt).toContain("<ci_uplift>");
 			expect(result.prompt).toContain(sig);
-			expect(result.prompt).toContain("- src/ship/muse-ci.ts");
+			// F-25: changed-file names reach the prompt as base64 data, not readable text.
+			expect(result.prompt).toContain(
+				`- base64:${Buffer.from("src/ship/muse-ci.ts", "utf8").toString("base64")}`,
+			);
 			expect(result.manifest.leg).toBe(leg);
 			expect(result.manifest.configVersion).toBe("1.0.0");
 			expect(result.manifest.swarmVariant).toBe(mode);
@@ -435,6 +443,9 @@ describe("offline assembly proof: all three legs", () => {
 				mode: "snapshot",
 				snapshotAgeSeconds: 3600,
 				integrity: "unverified-unsigned",
+				// F-26: snapshot-derived fields carry the explicit not-review-evidence provenance.
+				provenance:
+					"snapshot-derived metadata, self-asserted and unsigned: not verified review evidence",
 			});
 			expect(result.manifest.core.mode).toBe("off");
 			expect(result.manifest.spawnChannel).toBe(channel);
@@ -463,7 +474,7 @@ describe("offline assembly proof: all three legs", () => {
 			changedFiles: [],
 			diff: "",
 			now: NOW,
-			kbPack: kbPackMissing as never,
+			kbPack: kbPackMissing,
 			spawn: async () => "ok",
 		});
 		expect(result.manifest.kb).toEqual({ mode: "index-unavailable", extractBytes: 0, sources: [] });
@@ -480,11 +491,50 @@ describe("offline assembly proof: all three legs", () => {
 			changedFiles: [],
 			diff: "",
 			now: () => Date.parse("2027-01-01T00:00:00.000Z"),
-			kbPack: kbPackOk as never,
+			kbPack: kbPackOk,
 			spawn: async () => "ok",
 		});
 		expect(result.manifest.substrate.mode).toBe("snapshot-unavailable");
 		expect(result.manifest.stages.find((s) => s.name === "substrate")?.detail).toContain("stale");
+	});
+	test("F-9: a calendar-invalid rolled-over generatedAt fails closed, never anchors age", async () => {
+		// NOW = 2026-12-11T01:00:00Z, maxAgeSeconds 86400 in the fixture. A
+		// rolled-forward invalid date (e.g. 2027-02-30 -> Mar 2) must be
+		// rejected as not a real UTC instant instead of ageing through it.
+		// Month/day 13/32 variants parse to NaN (covered by the unparseable
+		// guard); these roll-over to a different real day in V8, which is the
+		// cross-engine bypass F-9 closes.
+		for (const forged of [
+			"2027-02-30T00:00:00Z",
+			"2026-04-31T10:00:00Z",
+			"2026-02-31T00:00:00.500Z",
+		]) {
+			const result = await runBootPipeline({
+				config: fixtureConfig(),
+				leg: "muse",
+				repo: "acme/widgets",
+				prNumber: 42,
+				headSha: "abc",
+				changedFiles: [],
+				diff: "",
+				now: NOW,
+				kbPack: kbPackOk,
+				spawn: async () => "ok",
+				readSnapshot: () =>
+					JSON.stringify({
+						repo: "acme/widgets",
+						generatedAt: forged,
+						decisions: [],
+						conventions: [],
+						priorReviewOutcomes: [],
+					}),
+			});
+			expect(result.manifest.substrate.mode).toBe("snapshot-unavailable");
+			expect(result.manifest.substrate.snapshotAgeSeconds).toBeUndefined();
+			expect(result.manifest.stages.find((s) => s.name === "substrate")?.detail).toContain(
+				"calendar",
+			);
+		}
 	});
 	test("F-23 (round-1): non-finite now() clock fails the snapshot closed (no NaN age)", async () => {
 		for (const badNow of [NaN, Infinity, -Infinity] as const) {
@@ -497,7 +547,7 @@ describe("offline assembly proof: all three legs", () => {
 				changedFiles: [],
 				diff: "",
 				now: () => badNow,
-				kbPack: kbPackOk as never,
+				kbPack: kbPackOk,
 				spawn: async () => "ok",
 			});
 			expect(result.manifest.substrate.mode).toBe("snapshot-unavailable");
@@ -517,7 +567,7 @@ describe("offline assembly proof: all three legs", () => {
 			changedFiles: [] as string[],
 			diff: "",
 			now: NOW,
-			kbPack: kbPackOk as never,
+			kbPack: kbPackOk,
 			spawn: async () => "ok",
 		};
 		const future = await runBootPipeline({
@@ -655,6 +705,7 @@ describe("offline assembly proof: all three legs", () => {
 		expect(framed.prompt).toContain('integrity="unverified-unsigned"');
 		expect(framed.manifest.substrate.integrity).toBe("unverified-unsigned");
 		expect(framed.summary).toContain("substrate.integrity=unverified-unsigned");
+		expect(framed.summary).toContain("substrate.provenance=");
 		expect(framed.manifest.stages.find((s) => s.name === "substrate")?.detail).toContain(
 			"integrity=unverified-unsigned",
 		);
@@ -699,7 +750,7 @@ describe("offline assembly proof: all three legs", () => {
 			changedFiles: [] as string[],
 			diff: "",
 			now: NOW,
-			kbPack: kbPackOk as never,
+			kbPack: kbPackOk,
 			spawn: async () => "ok",
 		};
 		// Fixture uplift policy is abort: each non-string field aborts the
@@ -743,7 +794,7 @@ describe("offline assembly proof: all three legs", () => {
 			changedFiles: [] as string[],
 			diff: "",
 			now: NOW,
-			kbPack: kbPackOk as never,
+			kbPack: kbPackOk,
 			spawn: async () => "ok",
 		};
 		for (const prNumber of ["42", 0, -1, 1.5, NaN, Infinity, null, {}] as never[]) {
@@ -842,17 +893,25 @@ describe("offline assembly proof: all three legs", () => {
 			changedFiles: [] as string[],
 			diff: "",
 			now: NOW,
-			kbPack: kbPackOk as never,
+			kbPack: kbPackOk,
 			spawn: async () => "ok",
 			snapshotBaseDir: FIXTURES,
 		};
 		// Valid repo string + uplift degraded for prNumber: substrate still proceeds.
 		const degUplift = fixtureConfig();
 		(degUplift.tools as Record<string, Record<string, unknown>>).uplift!.failure = "degrade-loud";
-		const proceeded = await runBootPipelineRaw({ ...base, config: degUplift, prNumber: 0 } as never);
+		const proceeded = await runBootPipelineRaw({
+			...base,
+			config: degUplift,
+			prNumber: 0,
+		} as never);
 		expect(proceeded.manifest.substrate.mode).toBe("snapshot");
 		// Non-string repo: substrate names its own cause, not a bare mismatch.
-		const invalidRepo = await runBootPipelineRaw({ ...base, config: degUplift, repo: 42 as never } as never);
+		const invalidRepo = await runBootPipelineRaw({
+			...base,
+			config: degUplift,
+			repo: 42 as never,
+		} as never);
 		expect(invalidRepo.manifest.substrate.mode).toBe("snapshot-unavailable");
 		expect(invalidRepo.manifest.stages.find((s) => s.name === "substrate")!.detail).toContain(
 			"reviewed repo is not a readable string",
@@ -867,7 +926,7 @@ describe("offline assembly proof: all three legs", () => {
 			changedFiles: [] as string[],
 			diff: "",
 			now: NOW,
-			kbPack: kbPackOk as never,
+			kbPack: kbPackOk,
 			spawn: async () => "ok",
 		};
 		// F-24: resolveBootConfig does not rewrite the caller's raw snapshotPath.
@@ -955,7 +1014,7 @@ describe("offline assembly proof: all three legs", () => {
 			changedFiles: [] as string[],
 			diff: "",
 			now: NOW,
-			kbPack: kbPackOk as never,
+			kbPack: kbPackOk,
 			spawn: async () => "ok",
 		};
 		// F-27/F-33: omitting snapshotBaseDir fails closed - there is no
@@ -1000,7 +1059,7 @@ describe("offline assembly proof: all three legs", () => {
 		rt.uplift!.order = 3;
 		let caught: unknown;
 		try {
-			await runBootPipeline({ ...base, config: reordered, kbPack: kbPackMissing as never });
+			await runBootPipeline({ ...base, config: reordered, kbPack: kbPackMissing });
 		} catch (e) {
 			caught = e;
 		}
@@ -1040,7 +1099,7 @@ describe("offline assembly proof: all three legs", () => {
 			changedFiles: [] as string[],
 			diff: "",
 			now: NOW,
-			kbPack: kbPackOk as never,
+			kbPack: kbPackOk,
 			spawn: async () => "ok",
 		};
 		const stageNames = (e: unknown) =>
@@ -1051,7 +1110,7 @@ describe("offline assembly proof: all three legs", () => {
 		(kbAbortCfg.tools as Record<string, Record<string, unknown>>).kb!.failure = "abort";
 		let kbErr: unknown;
 		try {
-			await runBootPipeline({ ...base, config: kbAbortCfg, kbPack: kbPackMissing as never });
+			await runBootPipeline({ ...base, config: kbAbortCfg, kbPack: kbPackMissing });
 		} catch (e) {
 			kbErr = e;
 		}
@@ -1135,7 +1194,7 @@ describe("offline assembly proof: all three legs", () => {
 				...base,
 				config: fixtureConfig(),
 				leg: "bogus" as never,
-				kbPack: kbPackOk as never,
+				kbPack: kbPackOk,
 			});
 		} catch (e) {
 			caught = e;
@@ -1248,7 +1307,7 @@ describe("offline assembly proof: all three legs", () => {
 		at.uplift!.order = 3;
 		let e4: unknown;
 		try {
-			await runBootPipeline({ ...base, config: abortCfg, kbPack: kbPackMissing as never });
+			await runBootPipeline({ ...base, config: abortCfg, kbPack: kbPackMissing });
 		} catch (e) {
 			e4 = e;
 		}
@@ -1257,7 +1316,7 @@ describe("offline assembly proof: all three legs", () => {
 		e4Stages[0]!.detail = "mutated-by-caller";
 		let e5: unknown;
 		try {
-			await runBootPipeline({ ...base, config: abortCfg, kbPack: kbPackMissing as never });
+			await runBootPipeline({ ...base, config: abortCfg, kbPack: kbPackMissing });
 		} catch (e) {
 			e5 = e;
 		}
@@ -1269,7 +1328,7 @@ describe("offline assembly proof: all three legs", () => {
 		await runBootPipeline({
 			...base,
 			config: fixtureConfig(),
-			kbPack: kbPackOk as never,
+			kbPack: kbPackOk,
 			readSnapshot: (p: string) => {
 				seenPath = p;
 				return JSON.stringify({
@@ -1563,7 +1622,7 @@ describe("offline assembly proof: all three legs", () => {
 				changedFiles: [],
 				diff: "",
 				now: NOW,
-				kbPack: kbPackOk as never,
+				kbPack: kbPackOk,
 				spawn: async () => "ok",
 			}),
 		).rejects.toThrow(/uplift field repo/);
@@ -1577,7 +1636,7 @@ describe("offline assembly proof: all three legs", () => {
 			changedFiles: [] as string[],
 			diff: "",
 			now: NOW,
-			kbPack: kbPackOk as never,
+			kbPack: kbPackOk,
 			spawn: async () => "ok",
 		};
 		for (const leg of [
@@ -1773,7 +1832,9 @@ describe("offline assembly proof: all three legs", () => {
 		});
 		// Raw pipeline (no spreading wrapper): the getter survives to the pipeline's single cached read.
 		const result = await runBootPipelineRaw(input as never);
-		expect(result.prompt).toContain("Goal: ship it");
+		expect(result.prompt).toContain(
+			`Goal: base64:${Buffer.from("ship it", "utf8").toString("base64")}`,
+		);
 		expect(goalReads).toBe(1);
 	});
 	test("F-26: Stage-2 fields cached once; throwing/changed accessors fail or stay validated", async () => {
@@ -1821,7 +1882,7 @@ describe("offline assembly proof: all three legs", () => {
 		const result = await runBootPipelineRaw(changed as never);
 		expect(repoReads).toBe(1);
 		expect(fileReads).toBe(1);
-		expect(result.prompt).toContain("- a.ts");
+		expect(result.prompt).toContain(`- base64:${Buffer.from("a.ts", "utf8").toString("base64")}`);
 		expect(result.prompt).not.toContain("evil.ts");
 	});
 	test("F-26: throwing spawn accessor fails as BootStageError via the spawn abort path", async () => {

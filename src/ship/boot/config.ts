@@ -50,8 +50,8 @@ export interface ResolveBootConfigOptions {
 /** Maximum snapshot size in bytes; enforced from the opened fd's stat before any read. */
 export const MAX_SNAPSHOT_BYTES = 65_536;
 
-/** Realpath of the deepest existing ancestor plus the remaining suffix (F-23). */
-function realpathOrResolve(p: string): string {
+/** Realpath of the deepest existing ancestor plus the remaining suffix (F-23). `label` names the BootConfigError key so a base-directory failure is never misattributed to snapshotPath (F-15). */
+function realpathOrResolve(p: string, label: string = "tools.substrate.snapshotPath"): string {
 	let cur = resolve(p);
 	const suffix: string[] = [];
 	for (;;) {
@@ -69,19 +69,13 @@ function realpathOrResolve(p: string): string {
 				// Nonexistent segment: not a symlink, safe to climb past.
 			}
 			if (isLink)
-				throw new BootConfigError(
-					"tools.substrate.snapshotPath",
-					"must not contain a dangling symlink (fail-closed)",
-				);
+				throw new BootConfigError(label, "must not contain a dangling symlink (fail-closed)");
 			const parent = dirname(cur);
 			// F-23: no existing ancestor - fail closed instead of silently
 			// returning the lexical resolve(p), which claims a canonical form
 			// no realpath ever verified.
 			if (parent === cur)
-				throw new BootConfigError(
-					"tools.substrate.snapshotPath",
-					"must resolve inside the allowed snapshot directory",
-				);
+				throw new BootConfigError(label, "must resolve inside the allowed snapshot directory");
 			suffix.unshift(basename(cur));
 			cur = parent;
 		}
@@ -139,7 +133,8 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
 			"tools.substrate.snapshotPath",
 			"must not contain NUL bytes (fail-closed)",
 		);
-	const base = realpathOrResolve(resolve(baseDir));
+	// F-15: base-resolution failures name snapshotBaseDir, not snapshotPath.
+	const base = realpathOrResolve(resolve(baseDir), "snapshotBaseDir");
 	return resolveSnapshotPathFromBase(snapshotPath, base);
 }
 
@@ -165,7 +160,11 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
  * and the read is rejected without unbounded allocation. Reading via the
  * fd means a later swap cannot redirect the bytes actually read.
  */
-function readResolvedSnapshotFd(resolved: string, base: string, openPath: string = resolved): string {
+function readResolvedSnapshotFd(
+	resolved: string,
+	base: string,
+	openPath: string = resolved,
+): string {
 	// F-28: capture the intended inode BEFORE open. Post-open pathname
 	// re-stats (statSync(resolved)) only prove the pathname at check time,
 	// not at open time: an intermediate swapped out before open and restored
@@ -252,7 +251,7 @@ function readResolvedSnapshotFd(resolved: string, base: string, openPath: string
 			!rel.startsWith(`..${sep}`) &&
 			!isAbsolute(rel);
 		if (!identityOk) {
-			// F-25: non-Linux hosts have no /proc/self/fd whose realpath
+			// F-14/F-25: non-Linux hosts have no /proc/self/fd whose realpath
 			// resolves to the file path, so requiring it fails every
 			// legitimate snapshot read there. Degrade only the TOCTOU
 			// binding off Linux: the pathname must still realpath to
@@ -276,8 +275,7 @@ function readResolvedSnapshotFd(resolved: string, base: string, openPath: string
 						// F-28: bind to the PRE-open inode captured above, not a
 						// post-open pathname stat (which a swap-and-restore defeats).
 						const fdStat = fstatSync(fd, { bigint: true });
-						fallbackOk =
-							fdStat.isFile() && fdStat.dev === preOpenDev && fdStat.ino === preOpenIno;
+						fallbackOk = fdStat.isFile() && fdStat.dev === preOpenDev && fdStat.ino === preOpenIno;
 					}
 				} catch {
 					fallbackOk = false;
@@ -312,8 +310,12 @@ function readResolvedSnapshotFd(resolved: string, base: string, openPath: string
 					"must resolve inside the allowed snapshot directory",
 				);
 		}
-		// F-22: bounded read - at most MAX+1 bytes, so growth after the
-		// fstat above cannot force an unbounded allocation before rejection.
+		// F-5/F-22: bounded read - at most MAX+1 bytes, so growth after the
+		// fstat above cannot force an unbounded allocation before rejection;
+		// the total check below rejects the over-grown fd read itself (the
+		// size limit cannot be bypassed by a concurrent writer appending
+		// after the fstat), and the pipeline re-checks byteLength on seam
+		// reads, which is the only path not fd-bound.
 		const buf = Buffer.alloc(MAX_SNAPSHOT_BYTES + 1);
 		let total = 0;
 		while (total < buf.length) {
@@ -360,7 +362,8 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 			"tools.substrate.snapshotPath",
 			"must not contain NUL bytes (fail-closed)",
 		);
-	const base = realpathOrResolve(resolve(baseDir));
+	// F-15: a bad base names snapshotBaseDir, not snapshotPath.
+	const base = realpathOrResolve(resolve(baseDir), "snapshotBaseDir");
 	// F-27: open the lexical contained path so O_NOFOLLOW guards its final component.
 	return readResolvedSnapshotFd(
 		resolveSnapshotPathFromBase(snapshotPath, base),
@@ -386,7 +389,8 @@ export function readResolvedSnapshotFile(resolvedPath: string, baseDir?: string)
 			"tools.substrate.snapshotPath",
 			"must resolve inside the allowed snapshot directory",
 		);
-	const base = realpathOrResolve(resolve(baseDir));
+	// F-15: a bad base names snapshotBaseDir, not snapshotPath.
+	const base = realpathOrResolve(resolve(baseDir), "snapshotBaseDir");
 	// F-23/F-25(r2): canonicalize the caller path first (resolve() inside
 	// realpathOrResolve normalizes ./.. segments; realpath resolves a
 	// historically non-canonical/symlinked base component). Containment
@@ -750,6 +754,13 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 			) {
 				resolvedSnapshotPath = resolveSnapshotPath(snapshotPath, snapshotBaseDir);
 			}
+			// F-6 (accepted design): storing the canonical ABSOLUTE contained path is
+			// deliberate - resolve-time containment and read-time fd binding must name
+			// ONE path, and re-deriving the host layout per read reopens the TOCTOU gap
+			// the F-26-r4 pinned-base comments close. The path never reaches the
+			// manifest/summary (BootManifest has no snapshotPath field), BootConfigError
+			// sanitizes it, and re-resolution against a different base cannot silently
+			// succeed because the containment root is pinned non-enumerably below.
 			entry.snapshotPath = resolvedSnapshotPath;
 			entry.maxAgeSeconds =
 				typeof maxAgeSeconds === "number" &&
@@ -782,7 +793,8 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		typeof snapshotBaseDir === "string"
 	)
 		Object.defineProperty(result, "snapshotBaseDir", {
-			value: realpathOrResolve(resolve(snapshotBaseDir)),
+			// F-15: a bad base names snapshotBaseDir, not snapshotPath.
+			value: realpathOrResolve(resolve(snapshotBaseDir), "snapshotBaseDir"),
 			enumerable: false,
 		});
 	return result;

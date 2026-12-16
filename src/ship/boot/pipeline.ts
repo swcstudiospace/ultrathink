@@ -38,7 +38,7 @@ export interface BootManifest {
 	stages: BootStageRecord[];
 	swarmVariant: string;
 	kb: { mode: string; extractBytes: number; sources: string[] };
-	substrate: { mode: string; snapshotAgeSeconds?: number; integrity?: string };
+	substrate: { mode: string; snapshotAgeSeconds?: number; integrity?: string; provenance?: string };
 	core: { mode: string };
 	spawnChannel: string;
 }
@@ -173,7 +173,12 @@ function errorReason(error: unknown): string {
 	const s = safeString(error);
 	return s !== "" ? s : "non-Error throw (unprintable)";
 }
-/** Collapses/escapes/truncates manifest detail so file content cannot leak into it (F-18). */
+/**
+ * Collapses/escapes/truncates manifest detail so file content cannot leak into it.
+ * F-18/F-30: the control collapse covers ALL C0/C1 controls and U+2028/U+2029
+ * (not only CR/LF), and renderBootSummary's singleLine collapses the same set,
+ * so no detail value can break the single-line summary guarantee.
+ */
 function sanitizeDetail(v: string): string {
 	// F-30: lone surrogates (incl. a lone low surrogate a cut could leave
 	// behind) are replaced up front so no truncation can emit one.
@@ -244,7 +249,7 @@ function renderBootSummary(manifest: BootManifest): string {
 		`Boot manifest (${singleLine(manifest.leg)}, config ${sanitizeDetail(manifest.configVersion)}):`,
 		`swarm.mode=${singleLine(manifest.swarmVariant)}`,
 		`kb.mode=${singleLine(manifest.kb.mode)} kb.extractBytes=${manifest.kb.extractBytes} kb.sources=${manifest.kb.sources.map((s) => escapeXmlText(s)).join(",") || "(none)"}`,
-		`substrate.mode=${singleLine(manifest.substrate.mode)}${manifest.substrate.integrity ? ` substrate.integrity=${singleLine(manifest.substrate.integrity)}` : ""}${manifest.substrate.snapshotAgeSeconds !== undefined ? ` substrate.snapshotAgeSeconds=${manifest.substrate.snapshotAgeSeconds}` : ""}`,
+		`substrate.mode=${singleLine(manifest.substrate.mode)}${manifest.substrate.integrity ? ` substrate.integrity=${singleLine(manifest.substrate.integrity)}` : ""}${manifest.substrate.provenance ? ` substrate.provenance=${singleLine(manifest.substrate.provenance)}` : ""}${manifest.substrate.snapshotAgeSeconds !== undefined ? ` substrate.snapshotAgeSeconds=${manifest.substrate.snapshotAgeSeconds} (unverified, snapshot-derived)` : ""}`,
 		`core.mode=${singleLine(manifest.core.mode)}`,
 		`spawnChannel=${singleLine(manifest.spawnChannel)}`,
 		...manifest.stages.map(
@@ -301,7 +306,9 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 			try {
 				const desc = Object.getOwnPropertyDescriptor(artefact, k);
 				Object.defineProperty(out, k, {
-					value: artefact[k],
+					// F-17 (tsc): Reflect.ownKeys yields symbols too; Reflect.get
+					// reads them without the symbol-as-index type error.
+					value: Reflect.get(artefact, k),
 					enumerable: desc?.enumerable ?? true,
 					writable: true,
 					configurable: true,
@@ -611,7 +618,11 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		v === variant.name || v === `${variant.name}@${variant.version}`;
 	const wantedVariant =
 		swarmTool.promptVariant === "per-leg" ? legConfig.promptVariant : swarmTool.promptVariant;
-	// F-28: a disabled/off swarm's placeholder variant is not validated.
+	// F-12/F-28: variant validation is gated on the swarm being LIVE
+	// (enabled and not off): a pipeline that intentionally turns swarm off
+	// records the off stage and never aborts resolve-config over an unused
+	// placeholder variant; the minimum-scrutiny floor is enforced by the
+	// uplift+swarm-both-off config rule (config.ts).
 	const swarmLive = swarmTool.enabled && swarmTool.transport !== "off";
 	if (swarmLive && swarmTool.promptVariant !== "per-leg" && !isOwnVariant(wantedVariant)) {
 		throw new BootStageError(
@@ -648,6 +659,14 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	}
 
 	// Stage 4: KB. Attempt load via existing buildKbPack machinery; never fabricate.
+	// F-13 (documented design): input.diff feeds ONLY the KB stage below; the
+	// assembled boot prompt deliberately carries no raw diff - the reviewing
+	// leg receives the diff through its own proven spawn channel (muse
+	// prompt-file / qwen stdin / openrouter file-attachment), exactly as the
+	// pre-boot legs do (see this module's header: FORENSIC-W3 honesty rules).
+	// The manifest spawn stage names the channel, not an in-prompt diff, so
+	// there is no silent regression: a boot spawn sees the same diff surface
+	// a direct leg spawn sees.
 	const kbTool = config.tools.kb;
 	let kb: BootManifest["kb"] = { mode: "index-unavailable", extractBytes: 0, sources: [] };
 	if (!kbTool.enabled || kbTool.transport === "off") {
@@ -673,20 +692,13 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			} catch {
 				throw new Error("kb input is not readable (fail-closed)");
 			}
-			if (typeof cachedDiff !== "string")
-				throw new Error("kb diff must be a string (fail-closed)");
+			if (typeof cachedDiff !== "string") throw new Error("kb diff must be a string (fail-closed)");
 			if (cachedKbPack != null && typeof cachedKbPack !== "function")
 				throw new Error("kbPack must be a function (fail-closed)");
-			if (
-				cachedKbDeps != null &&
-				(typeof cachedKbDeps !== "object" || Array.isArray(cachedKbDeps))
-			)
+			if (cachedKbDeps != null && (typeof cachedKbDeps !== "object" || Array.isArray(cachedKbDeps)))
 				throw new Error("kbDeps must be an object (fail-closed)");
 			const result = await (
-				(cachedKbPack ?? buildKbPack) as (
-					diff: string,
-					deps?: KbPackDeps,
-				) => Promise<KbPackResult>
+				(cachedKbPack ?? buildKbPack) as (diff: string, deps?: KbPackDeps) => Promise<KbPackResult>
 			)(cachedDiff, (cachedKbDeps ?? {}) as KbPackDeps);
 			// F-26: cache pack/cause/truncated (and below cause.code/detail)
 			// exactly once, before building or pushing any section, so a
@@ -708,7 +720,10 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 					new Error(
 						"kb pack is malformed (chunks must be a non-empty array of at most 50 {path:string,score:finite number})",
 					);
-				// F-27: bound chunk count (cf. ci-uplift 50-file cap) before any allocation from chunk paths.
+				// F-8/F-27: bounded inputs - chunk count <= 50, buildSha <= 128,
+				// path <= 1024, score finite (cf. ci-uplift 50-file cap) - so no
+				// attacker-controlled index can bloat the prompt unboundedly; the
+				// extract total is capped at 65536 bytes below (F-8).
 				if (
 					typeof buildSha !== "string" ||
 					buildSha.length > 128 ||
@@ -737,8 +752,9 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 						throw malformed();
 					validated.push({ path, score });
 				}
-				// F-22: storage is data - single-line only, no HTML-escaping (a&b.ts stays a&b.ts);
-				// escaping happens at render (prompt extract above, summary in renderBootSummary).
+				// F-22/F-11: storage is data - single-line only, no HTML-escaping (a&b.ts stays a&b.ts),
+				// so manifest.kb.sources keeps the raw (unescaped) path contract for downstream
+				// consumers; escaping happens only at render (prompt extract above, summary in renderBootSummary).
 				const sources = validated.map((c) => truncateSource(singleLine(c.path)));
 				const extract = [
 					`<boot_kb buildSha="${escapeXmlAttr(buildSha)}">`,
@@ -873,6 +889,22 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			const generatedAt = Date.parse(snapshot.generatedAt);
 			if (Number.isNaN(generatedAt))
 				throw new Error("snapshot generatedAt is missing or unparseable");
+			// F-9: the shape regex accepts calendar-invalid instants (e.g.
+			// 2026-02-30) that Date.parse ROLLS OVER to a different day, so a
+			// forged date could shift the computed age past maxAgeSeconds and
+			// parse differently across engines. Require the parsed instant to
+			// round-trip to the exact UTC wall-clock fields the string names.
+			{
+				const d = new Date(generatedAt);
+				const p2 = (n: number): string => String(n).padStart(2, "0");
+				const roundtrip =
+					`${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}T` +
+					`${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}`;
+				if (roundtrip !== snapshot.generatedAt.slice(0, 19))
+					throw new Error(
+						"snapshot generatedAt is not a real UTC calendar instant (rolled-over date)",
+					);
+			}
 			// F-23 (round-1): fail closed on a non-finite clock like the
 			// generatedAt NaN guard above - NaN/Infinity ageMs would make both
 			// age comparisons false and record snapshotAgeSeconds NaN.
@@ -946,16 +978,23 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			// validated above and recorded in the manifest, never prompted).
 			const extract = `<boot_substrate_snapshot repo="${escapeXmlAttr(cachedRepo)}" integrity="unverified-unsigned">\nSnapshot content, counts, hashes and priorReviewOutcomes are omitted from this prompt by design: this snapshot is unverified, self-asserted data with no integrity check, so its values must not anchor this review.\n</boot_substrate_snapshot>`;
 			pushSection("substrate", extract);
+			// F-26: every field below is snapshot-derived metadata, NOT verified
+			// review evidence: a snapshot is caller-supplied, self-asserted and
+			// unsigned, so the manifest carries an explicit provenance marker
+			// and downstream artefact consumers must not treat substrate.mode,
+			// snapshotAgeSeconds or integrity as attested facts.
 			substrate = {
 				mode: "snapshot",
 				snapshotAgeSeconds: ageSeconds,
 				integrity: "unverified-unsigned",
+				provenance:
+					"snapshot-derived metadata, self-asserted and unsigned: not verified review evidence",
 			};
 			stages.push({
 				name: "substrate",
 				mode: "snapshot",
 				status: "ok",
-				detail: `substrate.mode=snapshot integrity=unverified-unsigned (unverified, unsigned) age ${ageSeconds}s`,
+				detail: `substrate.mode=snapshot integrity=unverified-unsigned provenance=snapshot-derived-unverified (self-asserted, unsigned; not review evidence) age ${ageSeconds}s`,
 			});
 		} catch (error) {
 			const reason = errorReason(error);
