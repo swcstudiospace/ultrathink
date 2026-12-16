@@ -73,7 +73,7 @@ function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 	if (bounded && maxLen !== undefined && out.length + stack.length > maxLen) {
 		let bestPos = 0;
 		let bestDepth = 0;
-		let bestInput = 0;
+		let bestBoundary = 0;
 		let depth = 0;
 		let boundary = 0;
 		for (let i = 0; i < out.length; ) {
@@ -86,10 +86,29 @@ function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 			if (i + depth <= maxLen) {
 				bestPos = i;
 				bestDepth = depth;
-				bestInput = boundInput[boundary] ?? i;
+				bestBoundary = boundary;
 			}
 		}
-		const kept = out.slice(0, bestPos);
+		let kept = out.slice(0, bestPos);
+		let bestInput = boundInput[bestBoundary] ?? bestPos;
+		// Stray PDIs dropped from `out` just past the retained prefix are balance, not a cut:
+		// when the retained depth is 0 a following input PDI can only be stray, so cover it.
+		if (bestDepth === 0) {
+			while (bestInput < text.length && text.codePointAt(bestInput) === 0x2069) bestInput += 1;
+		}
+		// Defensive clamp (F-2): kept+closers fits by construction; never emit over maxLen.
+		if (kept.length + bestDepth > maxLen) {
+			const target = Math.max(0, maxLen - bestDepth);
+			kept = kept.slice(0, target);
+			const last = kept.charCodeAt(kept.length - 1);
+			if (last >= 0xd800 && last <= 0xdbff) kept = kept.slice(0, -1);
+			let cps = 0;
+			for (let i = 0; i < kept.length; ) {
+				i += (kept.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
+				cps += 1;
+			}
+			bestInput = boundInput[cps] ?? kept.length;
+		}
 		return {
 			text: kept + "\u2069".repeat(bestDepth),
 			retainedOut: kept,

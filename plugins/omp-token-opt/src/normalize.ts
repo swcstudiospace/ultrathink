@@ -117,6 +117,9 @@ function codePointAt(text: string, index: number): { cp: number; len: number } |
 
 const LETTER_RE = unicodeRegExp("\\p{L}");
 const DIGIT_RE = unicodeRegExp("\\p{Nd}");
+const RTL_SCRIPT_RE = unicodeRegExp(
+	"\\p{Script=Arabic}|\\p{Script=Hebrew}|\\p{Script=Syriac}|\\p{Script=Thaana}|\\p{Script=Nko}|\\p{Script=Samaritan}|\\p{Script=Mandaic}|\\p{Script=Adlam}|\\p{Script=Hanifi_Rohingya}|\\p{Script=Yezidi}|\\p{Script=Chorasmian}|\\p{Script=Phoenician}|\\p{Script=Palmyrene}|\\p{Script=Hatran}|\\p{Script=Nabataean}|\\p{Script=Old_South_Arabian}|\\p{Script=Old_North_Arabian}|\\p{Script=Manichaean}|\\p{Script=Avestan}|\\p{Script=Pahlavi}|\\p{Script=Psalter_Pahlavi}|\\p{Script=Old_Hungarian}|\\p{Script=Old_Turkic}|\\p{Script=Imperial_Aramaic}|\\p{Script=Parthian}|\\p{Script=Inscriptional_Parthian}|\\p{Script=Inscriptional_Pahlavi}|\\p{Script=Garay}",
+);
 
 /** Strong RTL letters (Hebrew/Arabic/Syriac/Thaana/Nko/Samaritan/Mandaic/Adlam, Hanifi Rohingya, Yezidi, Chorasmian and other RTL blocks, plus presentation forms). */
 function isStrongRtl(cp: number): boolean {
@@ -127,28 +130,36 @@ function isStrongRtl(cp: number): boolean {
 		(cp >= 0x0750 && cp <= 0x077f) ||
 		(cp >= 0x0780 && cp <= 0x07bf) ||
 		(cp >= 0x07c0 && cp <= 0x07ff) ||
-		(cp >= 0x0800 && cp <= 0x085f) ||
+		(cp >= 0x0800 && cp <= 0x086f) ||
 		(cp >= 0x0870 && cp <= 0x089f) ||
 		(cp >= 0x08a0 && cp <= 0x08ff) ||
 		(cp >= 0x10840 && cp <= 0x1085f) ||
 		(cp >= 0x10860 && cp <= 0x1087f) ||
+		(cp >= 0x10870 && cp <= 0x108af) ||
 		(cp >= 0x108e0 && cp <= 0x108ff) ||
+		(cp >= 0x10900 && cp <= 0x1091f) ||
 		(cp >= 0x10a60 && cp <= 0x10a7f) ||
 		(cp >= 0x10a80 && cp <= 0x10a9f) ||
 		(cp >= 0x10ac0 && cp <= 0x10aff) ||
 		(cp >= 0x10b00 && cp <= 0x10b3f) ||
 		(cp >= 0x10b40 && cp <= 0x10b5f) ||
 		(cp >= 0x10b60 && cp <= 0x10b7f) ||
+		(cp >= 0x10b80 && cp <= 0x10baf) ||
+		(cp >= 0x10c00 && cp <= 0x10c4f) ||
 		(cp >= 0x10c80 && cp <= 0x10cff) ||
 		(cp >= 0x10d00 && cp <= 0x10d8f) ||
 		(cp >= 0x10e80 && cp <= 0x10ebf) ||
+		(cp >= 0x10efd && cp <= 0x10eff) ||
 		(cp >= 0x10fb0 && cp <= 0x10fdf) ||
 		(cp >= 0x1e800 && cp <= 0x1e8df) ||
 		(cp >= 0x1e900 && cp <= 0x1e95f) ||
 		(cp >= 0xfb1d && cp <= 0xfb4f) ||
 		(cp >= 0xfb50 && cp <= 0xfdff) ||
 		(cp >= 0xfe70 && cp <= 0xfeff);
-	return inRange && (LETTER_RE === null || hasProperty(LETTER_RE, cp));
+	return (
+		(inRange || hasProperty(RTL_SCRIPT_RE, cp)) &&
+		(LETTER_RE === null || hasProperty(LETTER_RE, cp))
+	);
 }
 
 /**
@@ -208,24 +219,25 @@ function neutralizeMixedDirection(text: string): { text: string; runs: number } 
 // CSI body after ESC[ or U+009B: parameter bytes (0x30-0x3F), intermediates (0x20-0x2F), one final byte (0x40-0x7E).
 // A parameter byte after intermediates is malformed: consume the printable payload to the next abort (ESC, C1, a C0/DEL
 // control, or EOF) so payload bytes never leak as text. Any other non-final byte aborts the sequence unconsumed.
-function scanCsi(text: string, start: number): number {
+function scanCsi(text: string, start: number, maxEnd?: number): number {
+	const lim = maxEnd === undefined ? text.length : Math.min(Math.max(maxEnd, start), text.length);
 	let i = start;
-	while (i < text.length) {
+	while (i < lim) {
 		const code = text.charCodeAt(i);
 		if (code < 0x30 || code > 0x3f) break;
 		i += 1;
 	}
 	const intermediatesStart = i;
-	while (i < text.length) {
+	while (i < lim) {
 		const code = text.charCodeAt(i);
 		if (code < 0x20 || code > 0x2f) break;
 		i += 1;
 	}
-	if (i >= text.length) return i;
+	if (i >= lim) return i;
 	const code = text.charCodeAt(i);
 	if (code >= 0x40 && code <= 0x7e) return i + 1;
 	if (i > intermediatesStart && code >= 0x30 && code <= 0x3f) {
-		while (i < text.length) {
+		while (i < lim) {
 			const next = text.charCodeAt(i);
 			if (next < 0x20 || next > 0x7e) break;
 			i += 1;
@@ -237,12 +249,13 @@ function scanCsi(text: string, start: number): number {
 // String body after ESC]/P/X/^_ or a C1 string introducer (U+009D/U+0090/U+0098/U+009E/U+009F). Terminated by BEL or ST
 // (ESC\ or U+009C, consumed); aborted unconsumed by ESC, a C1 control, or any C0/DEL control (CAN, SUB, LF, ...) so an
 // unterminated sequence eats at most the rest of its own line instead of all following output.
-function scanString(text: string, start: number): number {
+function scanString(text: string, start: number, maxEnd?: number): number {
+	const lim = maxEnd === undefined ? text.length : Math.min(Math.max(maxEnd, start), text.length);
 	let i = start;
-	while (i < text.length) {
+	while (i < lim) {
 		const code = text.charCodeAt(i);
 		if (code === BEL || code === 0x9c) return i + 1;
-		if (code === ESC) return i + 1 < text.length && text.charCodeAt(i + 1) === 0x5c ? i + 2 : i;
+		if (code === ESC) return i + 1 < lim && text.charCodeAt(i + 1) === 0x5c ? i + 2 : i;
 		if (code < 0x20 || code === 0x7f || isC1(code)) return i;
 		i += 1;
 	}
@@ -251,14 +264,15 @@ function scanString(text: string, start: number): number {
 
 // Other ESC sequence after ESC: intermediates (0x20-0x2F), then one final byte (0x30-0x7E). A non-final byte aborts
 // the sequence unconsumed.
-function scanOtherEsc(text: string, start: number): number {
+function scanOtherEsc(text: string, start: number, maxEnd?: number): number {
+	const lim = maxEnd === undefined ? text.length : Math.min(Math.max(maxEnd, start), text.length);
 	let i = start;
-	while (i < text.length) {
+	while (i < lim) {
 		const code = text.charCodeAt(i);
 		if (code < 0x20 || code > 0x2f) break;
 		i += 1;
 	}
-	if (i >= text.length) return i;
+	if (i >= lim) return i;
 	const code = text.charCodeAt(i);
 	return code >= 0x30 && code <= 0x7e ? i + 1 : i;
 }
@@ -553,18 +567,19 @@ function charWidth(
  * strips it there; that index is never copied to the output, so no live escape can survive via recombination.
  */
 /** End index (exclusive) of the escape/C1 sequence whose introducer is at `start`, per the scanners above. */
-export function escapeSequenceEndAt(text: string, start: number): number {
+export function escapeSequenceEndAt(text: string, start: number, maxEnd?: number): number {
+	const lim = maxEnd === undefined ? text.length : Math.min(Math.max(maxEnd, start), text.length);
 	const code = text.charCodeAt(start);
 	if (code === ESC) {
-		if (start + 1 >= text.length) return start + 1;
+		if (start + 1 >= lim) return start + 1;
 		const next = text.charCodeAt(start + 1);
-		if (next === 0x5b) return scanCsi(text, start + 2);
+		if (next === 0x5b) return scanCsi(text, start + 2, lim);
 		if (next === 0x5d || next === 0x50 || next === 0x58 || next === 0x5e || next === 0x5f)
-			return scanString(text, start + 2);
-		return scanOtherEsc(text, start + 1);
+			return scanString(text, start + 2, lim);
+		return scanOtherEsc(text, start + 1, lim);
 	}
-	if (code === 0x9b) return scanCsi(text, start + 1);
-	return scanString(text, start + 1);
+	if (code === 0x9b) return scanCsi(text, start + 1, lim);
+	return scanString(text, start + 1, lim);
 }
 
 /**

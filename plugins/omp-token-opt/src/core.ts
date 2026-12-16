@@ -412,7 +412,7 @@ function graphemeSafeSlice(text: string, limit: number): string {
 		const isIntro =
 			c === 0x1b || c === 0x9b || c === 0x9d || c === 0x90 || c === 0x98 || c === 0x9e || c === 0x9f;
 		if (isIntro) {
-			const seqEnd = escapeSequenceEndAt(text, j);
+			const seqEnd = escapeSequenceEndAt(text, j, escEnd + 1);
 			if (seqEnd > escEnd) {
 				escEnd = j;
 				break;
@@ -703,7 +703,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * keeps the cut honest. Inputs at or under the raw limit are untouched.
 	 */
 	function preCapRaw(text: string, cap: number): string {
-		const rawLimit = Math.max(cap, DEFAULT_CAP);
+		// Bound raw by the tier cap itself (F-4): flooring at DEFAULT_CAP kept expansion
+		// work and TAB/isolate growth at the normal-tier size after the tier tightened.
+		const rawLimit = Number.isSafeInteger(cap) && cap > 0 ? cap : DEFAULT_CAP;
 		if (text.length <= rawLimit) return text;
 		const headLen = Math.floor(rawLimit * 0.6);
 		const tailLen = rawLimit - headLen;
@@ -872,9 +874,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function hardCapFinal(text: string, cap: number): string {
 		const limit = cap;
 		if (text.length <= limit) return balanceDirectionalIsolates(text, limit);
+		// headTail emits budget + omitted marker (F-5): shrink its budget by the marker
+		// length (re-measured as the omitted count shifts) so the total never exceeds cap.
 		let cut = headTail(text, cap);
+		for (let i = 0; i < 3 && cut.length > limit; i += 1) {
+			const marker = cut.match(/\n… omitted \d+ chars …\n/)?.[0] ?? "";
+			if (marker.length === 0) break;
+			cut = headTail(text, Math.max(0, limit - marker.length));
+		}
 		if (cut.length > limit) cut = graphemeSafeSlice(cut, limit);
-		return balanceDirectionalIsolates(cut, limit);
+		const balanced = balanceDirectionalIsolates(cut, limit);
+		return balanced.length <= limit ? balanced : graphemeSafeSlice(balanced, limit);
 	}
 
 	function finalizeNormalized(text: string, cap: number): string {
@@ -887,7 +897,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// then (F-2), so TAB/isolate expansion is bounded at every budget tier.
 			let sized =
 				normalized.length > cap ? shrinkToolText(normalized, cap).text : normalized;
-			if (sized.length > cap) sized = headTail(sized, cap);
+			if (sized.length > cap) sized = hardCapFinal(sized, cap);
 			if (sized === cur) return hardCapFinal(sized, cap);
 			cur = sized;
 		}
@@ -1282,7 +1292,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						sanitized,
 						preCapped,
 					} = normalizeCheckedBounded(joined, rtkCap);
-					if (sanitized || preCapped) {
+					if (sanitized || preCapped || joined.length > rtkCap) {
 						const baseline = estimateTokens(joined);
 						const normalizedTokens = estimateTokens(normalized);
 						const shrunk = normalized.length > rtkCap ? shrinkToolText(normalized, rtkCap) : null;
@@ -1338,7 +1348,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = estimateTokens(joined);
 			const emitted = rewrite(out, true);
-			if (!sanitized && !preCapped && shrunk.saved === 0) {
+			if (
+				!sanitized &&
+				!preCapped &&
+				shrunk.saved === 0 &&
+				(!flags.normalizeOutput || text.length <= capNow())
+			) {
 				spendBudget(joined);
 				return undefined;
 			}
