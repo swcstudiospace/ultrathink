@@ -2048,8 +2048,26 @@ export async function buildUnifiedIndex(
 					// in-tree path: only a contained target may exempt via the
 					// !isWalkIndexablePath branch, else a pinned path swapped to
 					// an out-of-tree symlink silently escapes the HEAD-text check.
+					// F-28: an on-disk final-component symlink only exempts when HEAD
+					// recorded that path as a symlink (when the recorded set is
+					// supplied); a swapped-in final symlink to a walked/excluded
+					// target must fail the pin check below. A regular final
+					// component under recorded ancestor symlinks stays exempt.
+					let finalSymlinkOk = true;
+					try {
+						const finalSt = lstatSync(rawRepoJoin(rootReal, repoRelSegs(path)));
+						if (
+							finalSt.isSymbolicLink() &&
+							deps.pinnedHeadSymlinkPaths !== undefined &&
+							!deps.pinnedHeadSymlinkPaths.has(path)
+						)
+							finalSymlinkOk = false;
+					} catch {
+						finalSymlinkOk = false;
+					}
 					canonicalCovered =
 						ancestorsOk &&
+						finalSymlinkOk &&
 						isContainedPath(rootReal, targetReal) &&
 						(localPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel));
 					} catch {
@@ -2116,6 +2134,9 @@ export async function buildUnifiedIndex(
 								// submodule dir (its own .git) counts as a gitlink.
 								exempt = gitlinks === undefined && existsSync(join(rawPath, ".git"));
 							} else if (st.isSymbolicLink()) {
+								// F-28: only a HEAD-recorded final symlink is legitimately
+								// unindexed here when the recorded set is supplied; an
+								// unrecorded swapped-in link must fail closed below.
 								// F-25: any symlink is legitimately unindexed here.
 								// Reaching this branch means probeSize is null: the
 								// target is dangling/looping, resolves to a directory,
@@ -2128,7 +2149,9 @@ export async function buildUnifiedIndex(
 								// at the pinnedHeadText check above), and the
 								// incremental generations coverage exempts the same
 								// links, so a pinned symlink must not refuse the build.
-								exempt = true;
+								exempt =
+									deps.pinnedHeadSymlinkPaths === undefined ||
+									deps.pinnedHeadSymlinkPaths.has(path);
 							}
 						} catch {
 							// Missing entry: a legacy pin (no gitlink set) treats a

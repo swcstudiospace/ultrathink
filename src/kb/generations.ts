@@ -3832,7 +3832,14 @@ export async function applyGeneration(
 					// in-tree: only a contained target may exempt, else a pinned
 					// file swapped to an out-of-tree symlink is treated as
 					// legitimately unindexed and its rows deleted.
+					// F-29: an on-disk final-component symlink only exempts when HEAD
+					// recorded that path as a symlink; a regular final component
+					// under recorded ancestor symlinks stays exempt.
+					const finalSt = lstatSync(join(rootReal, ...item.entry.path.split("/")));
+					const finalSymlinkOk =
+						!finalSt.isSymbolicLink() || headPin.symlinks.has(item.entry.path);
 					canonicalCovered =
+						finalSymlinkOk &&
 						!hasUnrecordedSymlinkAncestor(rootReal, item.entry.path, headPin.symlinks) &&
 						isContainedPath(rootReal, targetReal) &&
 						(walkedPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel));
@@ -3891,6 +3898,9 @@ export async function applyGeneration(
 							`${item.entry.path} is ${targetSize} bytes (maxFileBytes=${DEFAULT_MAX_FILE_BYTES})`,
 						);
 					if (targetSize !== null) throw new GenerationError(refused);
+					// F-29: only a HEAD-recorded final symlink stays exempt.
+					if (!headPin.symlinks.has(item.entry.path))
+						throw new GenerationError(refused);
 					continue;
 				}
 				// F-16: only a gitlink directory stays exempt; FIFOs/devices/socket,
