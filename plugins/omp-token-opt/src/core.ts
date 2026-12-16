@@ -300,11 +300,15 @@ async function runRtk(
 
 const SHELL_PAYLOAD_MARKERS = [";", "|", "&", "<", ">", "`", "$(", "${"] as const;
 
+/** The only tokens rtk may insert between `rtk ` and the original command (its proxy subcommand). */
+const RTK_INSERTED_PREFIX_TOKENS: readonly string[] = ["proxy"];
+
 /**
- * True when the text after `rtk ` is the original command, optionally preceded by plain
- * word tokens rtk inserted (for example a proxy subcommand). A rewrite that appends a
- * shell payload (`; <payload>`, pipes, substitutions) or trailing arguments, or that
- * drops part of the original, does not correspond and must not be substituted.
+ * True when the text after `rtk ` is the original command, optionally preceded only by
+ * the known rtk-inserted token(s) above. Any other inserted word would change the
+ * program rtk runs, so it does not correspond. A rewrite that appends a shell payload
+ * (`; <payload>`, pipes, substitutions) or trailing arguments, or that drops part of
+ * the original, likewise must not be substituted.
  */
 function rtkRewriteCorresponds(remainder: string, command: string): boolean {
 	const original = command.trim();
@@ -316,7 +320,12 @@ function rtkRewriteCorresponds(remainder: string, command: string): boolean {
 	const remainderTokens = remainder.split(/\s+/).filter((token) => token.length > 0);
 	if (remainderTokens.length < originalTokens.length) return false;
 	const prefix = remainderTokens.slice(0, remainderTokens.length - originalTokens.length);
-	if (!prefix.every((token) => /^[A-Za-z0-9._-]+$/.test(token))) return false;
+	if (
+		prefix.length !== 0 &&
+		(prefix.length !== RTK_INSERTED_PREFIX_TOKENS.length ||
+			!prefix.every((token, i) => token === RTK_INSERTED_PREFIX_TOKENS[i]))
+	)
+		return false;
 	const suffix = remainderTokens.slice(remainderTokens.length - originalTokens.length);
 	return suffix.join(" ") === originalTokens.join(" ");
 }

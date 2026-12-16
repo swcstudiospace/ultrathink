@@ -377,7 +377,7 @@ describe("tokenOpt gap fixes", () => {
 		const bin = tempDir("token-opt-bin-");
 		writeFileSync(
 			join(bin, "rtk"),
-			["#!/bin/sh", 'if [ "$1" = rewrite ]; then', '  printf "rtk fake %s\\n" "$2"', "fi", ""].join(
+			["#!/bin/sh", 'if [ "$1" = rewrite ]; then', '  printf "rtk proxy %s\\n" "$2"', "fi", ""].join(
 				"\n",
 			),
 			{ mode: 0o755 },
@@ -386,7 +386,7 @@ describe("tokenOpt gap fixes", () => {
 		const rewritten = (await toolCallInChild({ home, path: bin, cwd, command: "git status" })) as {
 			input: { command: string };
 		} | null;
-		expect(rewritten?.input.command).toBe("rtk fake git status");
+		expect(rewritten?.input.command).toBe("rtk proxy git status");
 	});
 
 	// Bun.which reads PATH once at process start, so the rtk lookup is exercised in a child process with its own PATH.

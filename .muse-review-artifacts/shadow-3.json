@@ -1,0 +1,301 @@
+{
+  "briefHash": "568ef56c5cf58a850ec48a78b5e2cdab1bbc49fc2acb636d2b8cbbdf4296c5ae",
+  "verdict": {
+    "briefHash": "568ef56c5cf58a850ec48a78b5e2cdab1bbc49fc2acb636d2b8cbbdf4296c5ae",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 529,
+    "headSha": "bd9822ad641fdd72701d4c0e8511b5dd94de3029",
+    "round": 3,
+    "score": {
+      "score": 3,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 2,
+      "openMinors": 0,
+      "openNits": 0,
+      "minorDeduction": 0,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 529,
+        "headSha": "bd9822ad641fdd72701d4c0e8511b5dd94de3029",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Security (minor): rtkRewriteCorresponds in plugins/omp-token-opt/src/core.ts accepts any plain-word prefix before the original command (prefix tokens are only checked against /^[A-Za-z0-9._-]+$/), so ",
+        "body": "Security (minor): rtkRewriteCorresponds in plugins/omp-token-opt/src/core.ts accepts any plain-word prefix before the original command (prefix tokens are only checked against /^[A-Za-z0-9._-]+$/), so a crafted rewrite such as 'rtk python3 evil.py git status' for original command 'git status' passes all checks and, on rtk exit 0, host/muse.ts emits it with permissionDecision 'allow' — the executed program/argv can differ materially from the approved command rather than merely gaining a known rtk proxy token. Restrict the prefix to the specific token(s) rtk legitimately inserts.",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 529,
+        "headSha": "bd9822ad641fdd72701d4c0e8511b5dd94de3029",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Manifest text mismatch: plugins/omp-token-opt/.muse-plugin/plugin.json still describes the hook scripts as resolving the plugin root from '$0/cwd fallbacks', but hooks/muse-pre-tool and hooks/muse-pro",
+        "body": "Manifest text mismatch: plugins/omp-token-opt/.muse-plugin/plugin.json still describes the hook scripts as resolving the plugin root from '$0/cwd fallbacks', but hooks/muse-pre-tool and hooks/muse-prompt now resolve only from $0 (exiting on a bare $0) with no cwd candidates; update the description to match the implemented behavior.",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "1 parts across 8 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 4 confidence 0.78"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "0 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "0 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797415248767,
+    "signature": "4a81dc1bb2709387397e751f98074ff0e873bea8894f517f5735f842db9ace69"
+  },
+  "panelScore": {
+    "score": 3,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 2,
+    "openMinors": 0,
+    "openNits": 0,
+    "minorDeduction": 0,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 2,
+    "openNits": 1,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (11 file(s) scanned, engine cache)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "0 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "|correctness|Manifest text mismatch: plugins/omp-token-opt/.muse-plugin/plugin.json still describes the hook scripts as resolving the",
+      "|correctness|Security (minor): rtkRewriteCorresponds in plugins/omp-token-opt/src/core.ts accepts any plain-word prefix before the or"
+    ],
+    "incumbentOnly": [
+      "plugins/omp-token-opt/.muse-plugin/plugin.json|pattern-consistency|The plugin.json description still says the hook scripts 'resolve the plugin root from $0/cwd fallbacks', but both hook s",
+      "plugins/omp-token-opt/src/core.ts|security|rtkRewriteCorresponds accepts any number of unrestricted plain-word prefix tokens before the original command (the prefi",
+      "plugins/omp-token-opt/src/host/muse.test.ts|test-quality|The 'PreToolUse for a shell command sets permissionDecision allow alongside updatedInput' test only asserts inside `if ("
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-529-bd9822ad641f",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

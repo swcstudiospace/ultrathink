@@ -176,19 +176,19 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			const cwd = tempDir("token-opt-contract-cwd-");
 			const script = (code: number, prints: boolean) => {
 				const bin = join(tempDir("token-opt-contract-bin-"), "rtk");
-				const body = prints ? `echo "rtk fake $2"; exit ${code}` : `exit ${code}`;
+				const body = prints ? `echo "rtk proxy $2"; exit ${code}` : `exit ${code}`;
 				writeFileSync(bin, `#!/bin/sh\nif [ "$1" = rewrite ]; then ${body}; fi\n`, { mode: 0o755 });
 				return bin;
 			};
 			const event = { toolName: "bash", cwd, input: { command: "git status" } };
 			const exit0 = mount({}, { rtkBinary: () => script(0, true) });
 			expect(await exit0.emit("toolCall", event)).toEqual({
-				input: { command: "rtk fake git status" },
+				input: { command: "rtk proxy git status" },
 			});
 			// Exit 3 defers approval to the host: the rewrite is marked, never presented as pre-approved.
 			const exit3 = mount({}, { rtkBinary: () => script(3, true) });
 			expect(await exit3.emit("toolCall", event)).toEqual({
-				input: { command: "rtk fake git status" },
+				input: { command: "rtk proxy git status" },
 				deferApproval: true,
 			});
 			// A rewrite that appends a shell payload does not correspond to the original command.
@@ -208,7 +208,7 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			const diagBin = join(tempDir("token-opt-contract-bin-"), "rtk");
 			writeFileSync(
 				diagBin,
-				'#!/bin/sh\nif [ "$1" = rewrite ]; then echo "rtk fake $2"; echo "diagnostic line"; exit 3; fi\n',
+				'#!/bin/sh\nif [ "$1" = rewrite ]; then echo "rtk proxy $2"; echo "diagnostic line"; exit 3; fi\n',
 				{ mode: 0o755 },
 			);
 			const diag = mount({}, { rtkBinary: () => diagBin });
@@ -219,7 +219,7 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			const bin = join(tempDir("token-opt-contract-bin-"), "rtk");
 			writeFileSync(
 				bin,
-				'#!/bin/sh\nif [ "$1" = rewrite ]; then echo "rtk fake $2"; else exit 1; fi\n',
+				'#!/bin/sh\nif [ "$1" = rewrite ]; then echo "rtk proxy $2"; else exit 1; fi\n',
 				{ mode: 0o755 },
 			);
 			const cwd = tempDir("token-opt-contract-cwd-");
@@ -227,7 +227,7 @@ export function runHostContract(name: string, make: MakeHarness): void {
 
 			const full = mount({}, { rtkBinary: () => bin });
 			expect(await full.emit("toolCall", event)).toEqual({
-				input: { command: "rtk fake git status" },
+				input: { command: "rtk proxy git status" },
 			});
 			expect(
 				await full.emit("toolCall", { toolName: "read", cwd, input: { path: "a.ts" } }),

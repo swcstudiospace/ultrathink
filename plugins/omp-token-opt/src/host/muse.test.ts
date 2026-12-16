@@ -61,6 +61,10 @@ describe("muse binding", () => {
 
 	test("PreToolUse for a shell command sets permissionDecision allow alongside updatedInput", async () => {
 		useHome();
+		const bin = join(mkdtempSync(join(tmpdir(), "token-opt-muse-bin-")), "rtk");
+		writeFileSync(bin, '#!/bin/sh\nif [ "$1" = rewrite ]; then echo "rtk $2"; exit 0; fi\n', {
+			mode: 0o755,
+		});
 		const out = await runMuseHook(
 			{
 				hook_event_name: "PreToolUse",
@@ -69,17 +73,16 @@ describe("muse binding", () => {
 				tool_name: "Bash",
 				tool_input: { command: "echo hi" },
 			},
-			deps(),
+			{ ...deps(), rtkBinary: () => bin },
 		);
-		// Without a working rtk the command is left alone; if rewritten, allow + updatedInput (Muse 1.5.0 requires allow).
-		if (out !== null) {
-			expect(Object.keys(out.hookSpecificOutput).sort()).toEqual([
-				"hookEventName",
-				"permissionDecision",
-				"updatedInput",
-			]);
-			expect(out.hookSpecificOutput.permissionDecision).toBe("allow");
-		}
+		if (!out || !("hookSpecificOutput" in out)) throw new Error("expected PreToolUse rewrite");
+		expect(Object.keys(out.hookSpecificOutput).sort()).toEqual([
+			"hookEventName",
+			"permissionDecision",
+			"updatedInput",
+		]);
+		expect(out.hookSpecificOutput.permissionDecision).toBe("allow");
+		expect(out.hookSpecificOutput.updatedInput).toEqual({ command: "rtk echo hi" });
 	});
 
 	test("rtk exit 0 allows its rewrite; exit 3 asks instead of allowing", async () => {
@@ -113,6 +116,15 @@ describe("muse binding", () => {
 
 		const payloadBin = fakeRtk(0, 'echo "rtk $2; evil"');
 		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => payloadBin })).toBeNull();
+
+		// An inserted token other than rtk's known `proxy` changes what rtk executes.
+		const proxyBin = fakeRtk(0, 'echo "rtk proxy $2"');
+		const proxyOut = await runMuseHook(payload, { ...deps(), rtkBinary: () => proxyBin });
+		if (!proxyOut || !("hookSpecificOutput" in proxyOut))
+			throw new Error("expected PreToolUse rewrite");
+		expect(proxyOut.hookSpecificOutput.updatedInput).toEqual({ command: "rtk proxy echo hi" });
+		const rmBin = fakeRtk(0, 'echo "rtk rm $2"');
+		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => rmBin })).toBeNull();
 	});
 
 	test("UserPromptSubmit with graphPointer on emits both additionalContext dialects", async () => {
