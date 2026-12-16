@@ -265,7 +265,7 @@ async function runRtk(
 	argv: string[],
 	cwd?: string,
 	okExitCodes: readonly number[] = [0],
-): Promise<string | null> {
+): Promise<{ text: string; exitCode: number } | null> {
 	const killer = new AbortController();
 	const timer = setTimeout(() => killer.abort(), RTK_TIMEOUT_MS);
 	try {
@@ -280,7 +280,7 @@ async function runRtk(
 		const exitCode = await proc.exited;
 		// A clipped output is incomplete: a clipped rewrite is a different command, and clipped JSON cannot parse.
 		if (truncated || !okExitCodes.includes(exitCode)) return null;
-		return stdout;
+		return { text: stdout, exitCode };
 	} catch {
 		return null;
 	} finally {
@@ -323,25 +323,30 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	const rtkBinary = deps.rtkBinary ?? (() => Bun.which("rtk"));
 	const caps = host.capabilities;
 
-	async function rewriteWithRtk(command: string, cwd: string): Promise<string | null> {
+	async function rewriteWithRtk(
+		command: string,
+		cwd: string,
+	): Promise<{ command: string; requiresApproval: boolean } | null> {
 		if (command.trimStart().startsWith("rtk ")) return null;
 		if (rtkExtensionPresent(cwd)) return null;
 		const bin = rtkBinary();
 		if (!bin) return null;
 		// rtk exits 0 (rewrite, allow rules cover it) or 3 (rewrite, defer approval to the host). Both are rewrites; 1 and 2 are not.
-		const stdout = await runRtk([bin, "rewrite", command], cwd, [0, 3]);
-		if (stdout === null) return null;
+		// Exit 3 must keep its approval debt: the host has to ask before running the rewritten call.
+		const result = await runRtk([bin, "rewrite", command], cwd, [0, 3]);
+		if (result === null) return null;
+		const stdout = result.text;
 		const line = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
 		if (line.length === 0 || line.includes("\n") || !line.startsWith("rtk ")) return null;
-		return line;
+		return { command: line, requiresApproval: result.exitCode === 3 };
 	}
 
 	async function readRtkTotalSaved(): Promise<number | null> {
 		if (!caps.inProcess) return null;
 		const bin = rtkBinary();
 		if (!bin) return null;
-		const stdout = await runRtk([bin, "gain", "--all", "--format", "json"]);
-		return stdout === null ? null : parseRtkTotalSaved(stdout);
+		const result = await runRtk([bin, "gain", "--all", "--format", "json"]);
+		return result === null ? null : parseRtkTotalSaved(result.text);
 	}
 
 	const ledger: Ledger = createLedger({
@@ -714,7 +719,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (typeof command !== "string") return undefined;
 				const rewritten = await rewriteWithRtk(command, callCwd(event));
 				if (!rewritten) return undefined;
-				return { input: { ...event.input, command: rewritten } };
+				return {
+					input: { ...event.input, command: rewritten.command },
+					...(rewritten.requiresApproval ? { requiresApproval: true } : {}),
+				};
 			} catch {
 				return undefined;
 			}

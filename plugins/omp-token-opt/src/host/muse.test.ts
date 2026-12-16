@@ -67,6 +67,39 @@ describe("muse binding", () => {
 			expect(Object.keys(out.hookSpecificOutput).sort()).toEqual(["hookEventName", "updatedInput"]);
 	});
 
+	test("PreToolUse for an rtk exit-3 rewrite asks for approval; exit 0 does not", async () => {
+		useHome();
+		const script = (code: number) => {
+			const bin = join(tempDir("token-opt-muse-rtk-"), "rtk");
+			writeFileSync(
+				bin,
+				`#!/bin/sh\nif [ "$1" = rewrite ]; then echo "rtk fake $2"; exit ${code}; fi\n`,
+				{ mode: 0o755 },
+			);
+			return bin;
+		};
+		const payload = {
+			hook_event_name: "PreToolUse",
+			session_id: "s",
+			cwd: "/tmp",
+			tool_name: "Bash",
+			tool_input: { command: "git status" },
+		};
+		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => script(3) })).toEqual({
+			hookSpecificOutput: {
+				hookEventName: "PreToolUse",
+				updatedInput: { command: "rtk fake git status" },
+				permissionDecision: "ask",
+			},
+		});
+		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => script(0) })).toEqual({
+			hookSpecificOutput: {
+				hookEventName: "PreToolUse",
+				updatedInput: { command: "rtk fake git status" },
+			},
+		});
+	});
+
 	test("a failing bun still exits 0 from both hook scripts", () => {
 		const bin = tempDir("token-opt-muse-bin-");
 		writeFileSync(join(bin, "bun"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });

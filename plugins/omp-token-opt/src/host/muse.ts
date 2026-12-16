@@ -39,13 +39,20 @@ export interface MuseHookPayload {
 
 /** What a hook prints. `null` means print nothing: no change. */
 export type MuseHookOutput =
-	| { hookSpecificOutput: { hookEventName: "PreToolUse"; updatedInput: Record<string, unknown> } }
+	| {
+			hookSpecificOutput: {
+				hookEventName: "PreToolUse";
+				updatedInput: Record<string, unknown>;
+				permissionDecision?: "ask";
+			};
+	  }
 	| { hookSpecificOutput: { hookEventName: "UserPromptSubmit"; additionalContext: string } };
 
 type Handlers = { [K in keyof HostEventMap]?: HostEventMap[K] };
 
 class CaptureHost implements Host {
-	readonly capabilities = MUSE_CAPABILITIES;
+	// The hook process itself spawns rtk locally, so the rewrite path runs here even though Muse is not in-process for the core's other features.
+	readonly capabilities = { ...MUSE_CAPABILITIES, inProcess: true };
 	readonly handlers: Handlers = {};
 	registerTool(_tool: HostTool): void {
 		// Muse hooks cannot register tools.
@@ -86,10 +93,16 @@ export async function runMuseHook(
 				cwd,
 				input: input as Record<string, unknown>,
 			});
-			// No permissionDecision: the user's own approval policy still decides whether the rewritten call runs.
-			return reply
-				? { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: reply.input } }
-				: null;
+			if (!reply) return null;
+			// Exit-3 rewrites deferred approval to the host: ask, so an allow rule for the rewritten `rtk ...` input cannot silently approve them.
+			// Otherwise no permissionDecision: the user's own approval policy still decides whether the rewritten call runs.
+			return {
+				hookSpecificOutput: {
+					hookEventName: "PreToolUse",
+					updatedInput: reply.input,
+					...(reply.requiresApproval ? { permissionDecision: "ask" as const } : {}),
+				},
+			};
 		}
 
 		if (event === "UserPromptSubmit") {
