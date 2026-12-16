@@ -83,29 +83,43 @@ export function routeTurn(
 	});
 
 	// Fail-closed Wonder-trace validation (F-1): a previous high decision may
-	// be inherited (direct/sticky) only when its escalation trace is genuine -
-	// the carried record's id matches escalationId, its classifier tier is
-	// high, its score is a finite adverse score, and it names this decision as
-	// its creator. A decision that itself inherited the trace (sticky/direct
-	// inheritor: no embedded record, but an inheritedFromId link) may carry
-	// the id forward; a bare escalationId='esc-x' with neither is forged.
+	// be inherited only on independent in-record evidence, never on a
+	// self-asserted link. A creator must carry the record this module issued
+	// for it (`esc-<id>`), naming itself, with its own signals corroborating
+	// the two signals (classifier high, same adverse score) and the high
+	// tier's configured model. An inheritor (no embedded record) must name
+	// the creator it inherited from, carry that creator's issued id
+	// (`esc-<inheritedFromId>`), and show the sticky/direct heir shape this
+	// module stamps (decider, high model). A bare escalationId/inheritedFromId
+	// pairing such as esc-x/anything satisfies none of this and cannot
+	// perpetuate Wonder through heirs it stamps.
 	const hasValidWonderTrace = (prev: RoutingDecision): boolean => {
-		if (!prev.escalationId) return false;
+		if (!prev.escalationId || prev.tier !== "high") return false;
+		const highModel = config.tiers.high;
+		const onWonderModel = prev.model === highModel.model && prev.modelLabel === highModel.label;
 		const esc = prev.escalation;
 		if (esc) {
 			const score = sanitizeScore(esc.confidenceScore);
 			return (
 				esc.id === prev.escalationId &&
+				esc.id === `esc-${prev.id}` &&
 				esc.classifierTier === "high" &&
 				esc.decisionId === prev.id &&
 				score !== null &&
-				score <= config.adverseConfidenceAt
+				score <= config.adverseConfidenceAt &&
+				prev.signals?.classifierStatus === "ok" &&
+				prev.signals.classifierTier === "high" &&
+				prev.signals.confidenceScore === esc.confidenceScore &&
+				onWonderModel
 			);
 		}
 		return (
 			typeof prev.inheritedFromId === "string" &&
 			prev.inheritedFromId.length > 0 &&
-			prev.inheritedFromId !== prev.id
+			prev.inheritedFromId !== prev.id &&
+			prev.escalationId === `esc-${prev.inheritedFromId}` &&
+			(prev.decidingClassifier === "sticky" || prev.decidingClassifier === "direct-rule") &&
+			onWonderModel
 		);
 	};
 

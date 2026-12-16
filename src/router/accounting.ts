@@ -99,15 +99,34 @@ export class RouterAccounting {
 			bucket.inputTokens += usage?.inputTokens ?? 0;
 			bucket.outputTokens += usage?.outputTokens ?? 0;
 		};
+		// F-3: restored decisions carry attacker-influenced keys. Bucket by
+		// model/classifier in Maps (never plain-object indexing, so a key like
+		// "__proto__" cannot resolve to or mutate Object.prototype), validate
+		// the tier vocabulary before bucketing, then materialise with
+		// Object.fromEntries (own data properties, no prototype setter).
+		const byModel = new Map<string, BucketTotals>();
+		const byClassifier = new Map<string, BucketTotals>();
+		const bucketFor = (map: Map<string, BucketTotals>, key: string): BucketTotals => {
+			let bucket = map.get(key);
+			if (!bucket) {
+				bucket = emptyBucket();
+				map.set(key, bucket);
+			}
+			return bucket;
+		};
 		for (const decision of this.#decisions) {
 			const usage = this.#usage.get(decision.id);
 			totals.turns += 1;
 			totals.inputTokens += usage?.inputTokens ?? 0;
 			totals.outputTokens += usage?.outputTokens ?? 0;
-			add(totals.byTier[decision.tier], usage);
-			add((totals.byModel[decision.modelLabel] ??= emptyBucket()), usage);
-			add((totals.byClassifier[decision.decidingClassifier] ??= emptyBucket()), usage);
+			if (decision.tier === "high" || decision.tier === "medium" || decision.tier === "low") {
+				add(totals.byTier[decision.tier], usage);
+			}
+			add(bucketFor(byModel, decision.modelLabel), usage);
+			add(bucketFor(byClassifier, decision.decidingClassifier), usage);
 		}
+		totals.byModel = Object.fromEntries(byModel);
+		totals.byClassifier = Object.fromEntries(byClassifier);
 		return totals;
 	}
 
@@ -128,6 +147,7 @@ export class RouterAccounting {
 			if (
 				esc &&
 				esc.id &&
+				esc.id === `esc-${decision.id}` &&
 				esc.decisionId === decision.id &&
 				esc.classifierTier === "high" &&
 				typeof esc.confidenceScore === "number" &&
@@ -165,7 +185,15 @@ export class RouterAccounting {
 					);
 				}
 			}
-			if (decision.tier === "high") {
+			// F-2: a Wonder turn is whatever actually ran the Wonder model,
+			// not only what tier claims. A medium/low decision whose
+			// model/modelLabel is the configured Wonder selector counts as a
+			// Wonder turn and must trace like any other; a traced turn whose
+			// tier and model disagree is a mismatch violation.
+			const wonderModel = DEFAULT_ROUTER_CONFIG.tiers.high;
+			const onWonderModel =
+				decision.model === wonderModel.model || decision.modelLabel === wonderModel.label;
+			if (decision.tier === "high" || onWonderModel) {
 				wonderTurns += 1;
 				const escalationId = decision.escalationId;
 				if (!escalationId || !escalations.has(escalationId)) {
@@ -182,6 +210,11 @@ export class RouterAccounting {
 					classifierTier: record?.classifierTier ?? null,
 					confidenceScore: record?.confidenceScore ?? null,
 				});
+				if (decision.tier !== "high" || !onWonderModel) {
+					violations.push(
+						`decision ${decision.id}: tier ${decision.tier} does not match the model actually executed (${decision.modelLabel ?? decision.model})`,
+					);
+				}
 			}
 		}
 		const decisions = this.#decisions.length;

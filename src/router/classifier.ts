@@ -96,8 +96,8 @@ export function redactSecrets(text: string): string {
 			"[REDACTED]",
 		)
 		.replace(
-			/\b(api[_-]?key|apikey|secret|password|passwd|token|authorization)\b(\s*[:=]\s*)\S+/gi,
-			"$1$2[REDACTED]",
+			/((?:["']?[\w.-]*?(?:api[_-]?key|apikey|secret|password|passwd|token|authorization|private[_-]?key|access[_-]?key)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
+			"$1[REDACTED]",
 		);
 }
 
@@ -122,10 +122,11 @@ const isRouterTier = (value: unknown): value is RouterTier =>
  * enabled by configuration - the chain then has no providers and reports
  * "unavailable", leaving heuristics as the live path.
  *
- * The adapter asks Jev two questions per turn: the tier choice, and the
- * probability that Default (Ember) completes the turn well - the confidence
- * signal the two-signal Wonder gate consumes. A malformed or failed answer
- * is a failed classification, never a guessed tier.
+ * The adapter asks Jev one question per turn: the tier choice only. It
+ * always returns confidenceScore null - the confidence signal the two-signal
+ * Wonder gate consumes must come from an independent provider (the chain
+ * merges it from a different provider), never from the same Jev response. A
+ * malformed or failed answer is a failed classification, never a guessed tier.
  */
 export function createJevTierClassifier(options: {
 	enabled: boolean;
