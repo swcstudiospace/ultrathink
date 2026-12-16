@@ -51,11 +51,26 @@ trusted_one() {
 	if [ "$_u" != 0 ]; then [ -n "$me_uid" ] && [ "$_u" = "$me_uid" ] || return 1; fi
 }
 # Like core.ts hasTrustedOwnershipAndMode: every ancestor up to the trusted-bin or Cellar root must also pass trusted_one, so a bun reached through a group/world-writable or other-owned ancestor is rejected even if the file itself looks clean.
+# Pre-approval spawn binaries (bun) must be root-owned, file and every ancestor: a user-owned Homebrew prefix is current-user-writable by design, so location+current-user ownership alone would let a planted bun run before approval. Plugin source (trusted_one below) keeps root-or-current-user, as installs are user-owned.
+trusted_root_one() {
+	[ -n "$statbin" ] || return 1
+	_u=$("$statbin" -c %u "$1" 2>/dev/null)
+	case "$_u" in ''|*[!0-9]*) _u=$("$statbin" -f %u "$1" 2>/dev/null) ;; esac
+	[ "$_u" = 0 ] || return 1
+	_m=$("$statbin" -c %a "$1" 2>/dev/null)
+	case "$_m" in ''|*[!0-9]*) _m=$("$statbin" -f %Lp "$1" 2>/dev/null) ;; esac
+	[ -n "$_m" ] || return 1
+	while [ ${#_m} -gt 3 ]; do case "$_m" in 0?*) _m=${_m#?} ;; *) return 1 ;; esac; done
+	while [ ${#_m} -lt 3 ]; do _m="0$_m"; done
+	_rest=${_m#?}; _g=${_rest%?}; _w=${_m#??}
+	case "$_g" in [2367]) return 1 ;; esac
+	case "$_w" in [2367]) return 1 ;; esac
+}
 trusted_meta() {
-	trusted_one "$1" || return 1
+	trusted_root_one "$1" || return 1
 	_d=${1%/*}; case "$_d" in '') _d=/ ;; esac; [ "$_d" = "$1" ] && _d=/
 	while :; do
-		trusted_one "$_d" || return 1
+		trusted_root_one "$_d" || return 1
 		case "$_d" in /usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin) return 0 ;; esac
 		[ "${_d##*/}" = Cellar ] && return 0
 		[ "$_d" = / ] && return 1

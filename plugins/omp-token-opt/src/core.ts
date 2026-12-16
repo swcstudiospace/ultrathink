@@ -509,11 +509,21 @@ const WRITE_LIKE_TOOLS: ReadonlySet<string> = new Set([
 	"notebookedit",
 ]);
 
-/** True for `Write`/`Edit`/`MultiEdit`/`NotebookEdit` in any casing/separator spelling (`NotebookEdit`, `notebook_edit`, `multi-edit`). */
+/** True for `Write`/`Edit`/`MultiEdit`/`NotebookEdit` in any casing/separator spelling (`NotebookEdit`, `notebook_edit`, `multi-edit`), including compound names (`write_file`, `file_edit`, `mcp_write_file`, `writefile`). */
 function isWriteLikeTool(name: string): boolean {
 	if (name.trim() === "") return false;
+	const tokens = nameTokens(name);
+	const joined = tokens.join("");
+	if (WRITE_LIKE_TOOLS.has(joined) || WRITE_LIKE_TOOLS.has(name.toLowerCase())) return true;
+	if (tokens.some((t) => t === "write" || t === "edit" || t === "multiedit" || t === "notebookedit"))
+		return true;
+	// Single-token compounds with no separator to tokenise.
 	return (
-		WRITE_LIKE_TOOLS.has(nameTokens(name).join("")) || WRITE_LIKE_TOOLS.has(name.toLowerCase())
+		joined.startsWith("write") ||
+		joined.startsWith("multiedit") ||
+		joined.startsWith("notebookedit") ||
+		joined.endsWith("write") ||
+		joined.endsWith("edit")
 	);
 }
 
@@ -602,25 +612,96 @@ export function targetsPluginSource(
 ): boolean {
 	if (name === undefined || name.trim() === "") return false;
 	const base = cwd && cwd.length > 0 ? cwd : process.cwd();
-	const pathFields = [
-		"file_path",
+	// Path-field spellings are matched normalised (separators/case removed, plus any `path` token), so `target_path`/`output_path`/`file-path`/`destPath` cannot evade the exact-spelling list.
+	const PATH_FIELDS_NORMALIZED: ReadonlySet<string> = new Set([
 		"filepath",
-		"filePath",
 		"path",
-		"notebook_path",
+		"notebookpath",
 		"filename",
 		"target",
-		"pathToFile",
-		"contentPath",
+		"targetpath",
+		"outputpath",
+		"pathtofile",
+		"contentpath",
 		"file",
+		"filename",
 		"uri",
 		"destination",
+		"destinationpath",
 		"dest",
-	];
+		"destpath",
+		"outputfile",
+		"targetfile",
+		"fileuri",
+		"outfile",
+		"infile",
+		"sourcepath",
+		"newpath",
+	]);
+	const isPathField = (field: string): boolean =>
+		PATH_FIELDS_NORMALIZED.has(normalizedFieldName(field)) ||
+		nameTokens(field).includes("path");
+	// Interpreter/direct execution of a script file: the script's contents were written earlier (free text in a Write) and are not in this command, so executing it can target the plugin tree at runtime even when no command token mentions it.
+	const SCRIPT_EXT = /\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua)$/i;
+	const INTERPRETERS: ReadonlySet<string> = new Set([
+		"python",
+		"python3",
+		"bash",
+		"sh",
+		"zsh",
+		"fish",
+		"node",
+		"bun",
+		"deno",
+		"ruby",
+		"perl",
+		"php",
+		"lua",
+		"source",
+	]);
+	const isScriptExecution = (text: string): boolean => {
+		const toks = shellTokens(text);
+		let i = 0;
+		while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(toks[i] ?? "")) i++;
+		while (["sudo", "env", "time", "nice", "nohup"].includes((toks[i] ?? "").toLowerCase().split("/").pop() ?? "")) i++;
+		const first = (toks[i] ?? "").toLowerCase();
+		const firstBase = first.split("/").pop() ?? "";
+		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return true;
+		if (first === "." || INTERPRETERS.has(firstBase)) {
+			for (let j = i + 1; j < toks.length; j++) {
+				const t = toks[j] ?? "";
+				if (t.startsWith("-")) continue;
+				return SCRIPT_EXT.test(t) || isPathLikeToken(t);
+			}
+		}
+		return false;
+	};
 	if (isWriteLikeTool(name)) {
-		for (const field of pathFields) {
+		for (const field of Object.keys(input)) {
+			if (!isPathField(field)) continue;
 			for (const value of stringValues(input[field])) {
 				if (value.length > 0 && resolvesUnderPluginRoot(value, base)) return true;
+			}
+		}
+		// Scan the written content too: a script/text payload naming this tree (literal plugin root or a plugin-internal relative path, or a shell token resolving under it) would overwrite hooks/source when later executed, even though its own path is outside the tree.
+		const SENSITIVE = [
+			"hooks/muse-pre-tool",
+			"hooks/muse-prompt",
+			"src/host/muse-cli",
+			"src/host/muse",
+			"src/core.ts",
+			".muse-plugin/plugin.json",
+		];
+		const rootFold = PLUGIN_ROOT.toLowerCase();
+		for (const field of Object.keys(input)) {
+			if (isPathField(field)) continue;
+			for (const value of stringValues(input[field])) {
+				if (value.length === 0) continue;
+				const folded = value.toLowerCase();
+				if (folded.includes(rootFold) || SENSITIVE.some((s) => folded.includes(s))) return true;
+				for (const token of shellTokens(value)) {
+					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
+				}
 			}
 		}
 	}
@@ -640,6 +721,7 @@ export function targetsPluginSource(
 				for (const token of shellTokens(text)) {
 					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
 				}
+				if (isScriptExecution(text)) return true;
 			}
 		}
 	}
@@ -658,7 +740,8 @@ export function isLikelyShellCall(
 	if (fields.length > 1) return true;
 	if (isDelegationTool(name) && fields.length > 0) return true;
 	if (isKnownNonShellTool(name)) return false;
-	return isShellLikeTool(name) || commandFieldsOf(input).length > 0;
+	// A sole bare payload/code/input/body/content field on an unknown (or shell-like) tool may be what the host executes: count it here too, not only for the >1/delegation guards, so a cannot-ask host fails closed instead of executing the original.
+	return isShellLikeTool(name) || fields.length > 0;
 }
 
 /** The field to rewrite for a call: its command field, or `command` for a likely shell call that has not named one yet. Known non-shell tools have no shell field to rewrite. */
@@ -668,7 +751,12 @@ export function shellCommandField(
 	cwd?: string,
 ): string | undefined {
 	if (isKnownNonShellTool(toolName)) return undefined;
-	return commandFieldOf(input) ?? (isLikelyShellCall(toolName, input, cwd) ? "command" : undefined);
+	const direct = commandFieldOf(input);
+	if (direct) return direct;
+	// Sole bare payload carrier on an unknown/shell-like tool (see isLikelyShellCall): name the actual field instead of an inferred `command` that is absent.
+	const bare = commandFieldsOf(input, true)[0];
+	if (bare && isLikelyShellCall(toolName, input, cwd)) return bare;
+	return isLikelyShellCall(toolName, input, cwd) ? "command" : undefined;
 }
 
 function trustedPathEnv(): string {
@@ -731,8 +819,8 @@ function currentUid(): number | null {
 /** The canonical target must not be group/world-writable, must be owned by root or the current user, and no ancestor up to the trusted/Cellar root may be group/world-writable or owned by anyone else. Root-or-current-user (never a third party) is what makes a standard Homebrew install reachable: `/opt/homebrew`, its `bin`, and Cellar bun/rtk files are owned by the installing user by design, so root-only ownership would reject every normal macOS Homebrew install and silently disable the rewrite. A prompt-injected same-user overwrite is instead closed by targetsPluginSource (write-like tools aimed at this plugin's own source ask) plus the hooks' source-tree ownership/mode check. */
 function hasTrustedOwnershipAndMode(real: string): boolean {
 	try {
-		const me = currentUid();
-		const owns = (owner: number): boolean => owner === 0 || (me !== null && owner === me);
+		// Root-owned only for pre-approval spawn binaries: a user-owned Homebrew prefix is writable by the current user by design, so location+current-user ownership would let a planted rtk/bun run before approval. No hash is pinned for user-owned binaries; they are simply not trusted for the pre-approval spawn (fail closed: no rewrite).
+		const owns = (owner: number): boolean => owner === 0;
 		const file = statSync(real);
 		if ((file.mode & 0o022) !== 0 || !owns(file.uid)) return false;
 		let dir = dirname(real);
@@ -1437,7 +1525,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Every shell-like spelling and command field gets the rewrite, not just `bash`/`command`.
 				// Fail closed on the untouched original (every host, incl. known non-shell): >1 command field (incl. unlisted synonyms) may leave an unchecked alias the host executes, and any command field on a delegation primitive is an injection vector. Never rewrite one field beside an unchecked alias.
 				const cmdFields = commandFieldsOf(input, true);
-				if (cmdFields.length > 1 || (isDelegationTool(event.toolName) && cmdFields.length > 0))
+				// Sole bare payload carrier on a non-known tool: no listed command field to rewrite/verify, so fail closed (dangerous) rather than letting a cannot-ask host execute the original.
+				if (
+					cmdFields.length > 1 ||
+					(isDelegationTool(event.toolName) && cmdFields.length > 0) ||
+					(cmdFields.length === 1 &&
+						commandFieldsOf(input).length === 0 &&
+						!isKnownNonShellTool(event.toolName))
+				)
 					return { input: { ...input }, requiresApproval: true, dangerous: true };
 				if (targetsPluginSource(event.toolName, input, event.cwd))
 					return { input: { ...input }, requiresApproval: true, dangerous: true };
