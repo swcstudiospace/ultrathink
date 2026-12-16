@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import type { ChangedRanges } from "./finding-evidence.ts";
+import { changedRangesFromDiff, type ChangedRanges } from "./finding-evidence.ts";
 import {
 	computeDriverScore,
 	createLedger,
@@ -314,12 +314,37 @@ describe("reconcileRound", () => {
 	test("a located finding whose line moved outside the ranges clears after two clean heads", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({ severity: "minor" })], { round: 1, headSha: "a".repeat(40) });
-		// The file changed (insertion above moved line 12) but no range covers it.
-		const moved = { changedSince: () => changed("src/a.ts", 1, 5) };
+		// Insertion above displaces raised line 12 (maps to 14); no range covers it.
+		const diff =
+			"diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -0,0 +1,2 @@\n+x\n+y\n";
+		const moved = { changedSince: () => changedRangesFromDiff(diff) };
 		const first = reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40), ...moved });
 		expect(first.addressed).toEqual([]);
 		const second = reconcileRound(ledger, [], { round: 1, headSha: "c".repeat(40), ...moved });
 		expect(second.addressed.map((f) => f.id)).toEqual(["F-1"]);
+	});
+
+	test("a same-file edit that does not displace the raised line never clears it as moved", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[raw({ severity: "blocker", kind: "security" })],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		// Same-size rewrite above (and a change below): line 12 maps to 12, byte-identical.
+		const diff =
+			"diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n-a\n-b\n+a2\n+b2\n@@ -20 +20 @@\n-old\n+new\n";
+		const trivial = { changedSince: () => changedRangesFromDiff(diff) };
+		for (const head of ["b", "c", "d"]) {
+			const { addressed } = reconcileRound(ledger, [], {
+				round: 1,
+				headSha: head.repeat(40),
+				...trivial,
+			});
+			expect(addressed).toEqual([]);
+		}
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+		expect(ledger.findings[0]?.cleanHeads).toBeUndefined();
 	});
 
 	test("changedSince is looked up once per distinct raised head per round", () => {

@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { changedRangesFromDiff, locationChanged } from "./finding-evidence.ts";
+import {
+	changedRangesFromDiff,
+	lineMovedThroughHunks,
+	locationChanged,
+	mapLineThroughHunks,
+} from "./finding-evidence.ts";
 
 const DIFF = [
 	"diff --git a/src/a.ts b/src/a.ts",
@@ -95,5 +100,57 @@ describe("locationChanged", () => {
 
 	test("no diff at all is no evidence", () => {
 		expect(locationChanged(undefined, "src/a.ts", 11)).toBe(false);
+	});
+
+	test("C-quoted old-side paths are unquoted to the reviewer's path", () => {
+		const quoted = changedRangesFromDiff(
+			[
+				'diff --git "a/src/weird\\"name.ts" "b/src/weird\\"name.ts"',
+				'--- "a/src/weird\\"name.ts"',
+				'+++ "b/src/weird\\"name.ts"',
+				"@@ -12 +12 @@",
+				"-old",
+				"+new",
+				'diff --git "a/src/back\\\\slash.ts" "b/src/back\\\\slash.ts"',
+				'--- "a/src/back\\\\slash.ts"',
+				'+++ "b/src/back\\\\slash.ts"',
+				"@@ -3 +3 @@",
+				"-old",
+				"+new",
+			].join("\n"),
+		);
+		expect(quoted.get('src/weird"name.ts')).toEqual([[12, 12]]);
+		expect(locationChanged(quoted, 'src/weird"name.ts', 12)).toBe(true);
+		expect(quoted.get("src/back\\slash.ts")).toEqual([[3, 3]]);
+		expect(locationChanged(quoted, "src/back\\slash.ts", 3)).toBe(true);
+	});
+
+	test("a raised line maps through hunks only when the hunks displace it", () => {
+		const inserted = changedRangesFromDiff(
+			[
+				"diff --git a/src/a.ts b/src/a.ts",
+				"--- a/src/a.ts",
+				"+++ b/src/a.ts",
+				"@@ -0,0 +1,2 @@",
+				"+x",
+				"+y",
+			].join("\n"),
+		);
+		expect(mapLineThroughHunks(inserted, "src/a.ts", 12)).toBe(14);
+		expect(lineMovedThroughHunks(inserted, "src/a.ts", 12)).toBe(true);
+		const sameSizeAbove = changedRangesFromDiff(
+			[
+				"diff --git a/src/a.ts b/src/a.ts",
+				"--- a/src/a.ts",
+				"+++ b/src/a.ts",
+				"@@ -1,2 +1,2 @@",
+				"-a",
+				"-b",
+				"+a",
+				"+b",
+			].join("\n"),
+		);
+		expect(mapLineThroughHunks(sameSizeAbove, "src/a.ts", 12)).toBe(12);
+		expect(lineMovedThroughHunks(sameSizeAbove, "src/a.ts", 12)).toBe(false);
 	});
 });

@@ -21,7 +21,7 @@
  * to finding ids, and a finding counts as addressed only when a later
  * round, reviewing the fixed head, no longer raises it.
  */
-import { type ChangedRanges, locationChanged } from "./finding-evidence.ts";
+import { type ChangedRanges, lineMovedThroughHunks, locationChanged } from "./finding-evidence.ts";
 import { GREPTILE_MAX_SCORE } from "./types.ts";
 
 /** Rubric version stamped on every finding and computed score. Changes are owner-only. */
@@ -433,7 +433,8 @@ export function reconcileRound(
 		if (!location || location.lineStart === undefined) continue;
 		const ranges = rangesFor(finding.headSha);
 		const evidence = locationChanged(ranges, location.path, location.lineStart);
-		if (!evidence && !(ranges?.has(location.path) ?? false)) continue;
+		const moved = !evidence && lineMovedThroughHunks(ranges, location.path, location.lineStart);
+		if (!evidence && !moved) continue;
 		const heads = finding.cleanHeads ?? [];
 		if (!heads.includes(input.headSha)) heads.push(input.headSha);
 		finding.cleanHeads = heads;
