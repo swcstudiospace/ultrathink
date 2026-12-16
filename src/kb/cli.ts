@@ -949,8 +949,13 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				.digest("hex");
 			const cacheKey = [cwdKey, envDigest, ...identities.map((i) => i.id)].join("\0");
 			let cfg = configCredCache.get(cacheKey);
-			if (cfg === undefined && !identities.some((i) => i.blocked)) {
-				cfg = loadConfig(configSources);
+			// F-18: a blocked source (non-regular/oversize/unstable/EAGAIN)
+			// must not suppress harvesting from the remaining readable
+			// sources (loadConfig would hang/risk on the blocked one, so
+			// load only the unblocked subset).
+			const readableSources = configSources.filter((_, i) => !identities[i]?.blocked);
+			if (cfg === undefined && readableSources.length > 0) {
+				cfg = loadConfig(readableSources);
 				configCredCache.set(cacheKey, cfg);
 				while (configCredCache.size > CONFIG_CRED_CACHE_MAX) {
 					const oldest = configCredCache.keys().next().value;

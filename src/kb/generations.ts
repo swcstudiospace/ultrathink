@@ -62,6 +62,7 @@ import {
 	deleteIndexedFile,
 	indexOneFile,
 	insertIndexedFile,
+	isContainedPath,
 	isWalkIndexablePath,
 	KB_BUILDER_VERSION,
 	normalizeLineEndings,
@@ -2401,7 +2402,12 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 			return false;
 		}
 	};
-	const tokenOf = (raw: string): string | undefined => /token=([0-9a-fA-F-]+)/.exec(raw)?.[1];
+	// F-20: require the full UUID shape plus a terminator, so a torn/
+	// truncated pid write (e.g. `token=abc` prefix of ours) never validates.
+	const tokenOf = (raw: string): string | undefined =>
+		/token=([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?![0-9a-fA-F-])/.exec(
+			raw,
+		)?.[1];
 	// Revalidate immediately before the wx pid write, not only after it:
 	// if our pid-less dir was reclaimed and lockPath recreated by a
 	// successor while we were suspended past the stale threshold, the wx
@@ -3597,11 +3603,32 @@ export async function applyGeneration(
 				// refuses as OverBudget, a missing entry fails closed, and
 				// only a dangling symlink/gitlink stays exempt.
 				const refused = `file ${item.entry.path} is in the HEAD pin at ${opts.headSha} but was not walked/read during apply; refusing to treat it as deleted`;
-				let probe: ReturnType<typeof lstatSync>;
+				// F-19: probe under the canonical root and require the
+				// resolved target to stay contained before trusting
+				// isFile()/isDirectory(): an intermediate symlink to an
+				// out-of-tree directory must fail closed, not be exempted
+				// by the !isFile continue below (a final-component symlink
+				// keeps its dangling/out-of-tree exemption via statContained).
+				let probeRootReal: string;
 				try {
-					probe = lstatSync(join(root, ...item.entry.path.split("/")));
+					probeRootReal = repoRealpathSync(resolve(root));
 				} catch {
 					throw new GenerationError(refused);
+				}
+				let probe: ReturnType<typeof lstatSync>;
+				try {
+					probe = lstatSync(join(probeRootReal, ...item.entry.path.split("/")));
+				} catch {
+					throw new GenerationError(refused);
+				}
+				if (!probe.isSymbolicLink()) {
+					let canonical: string;
+					try {
+						canonical = repoRealpathSync(join(probeRootReal, ...item.entry.path.split("/")));
+					} catch {
+						throw new GenerationError(refused);
+					}
+					if (!isContainedPath(probeRootReal, canonical)) throw new GenerationError(refused);
 				}
 				if (probe.isSymbolicLink()) {
 					const targetSize = statContainedRepoFileSize(root, item.entry.path);

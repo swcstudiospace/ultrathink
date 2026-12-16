@@ -605,7 +605,11 @@ export function statContainedRepoFileSize(root: string, relPath: string): number
 		);
 		const opened = fstatSync(fd);
 		if (!opened.isFile()) return null;
-		if (validated.dev !== opened.dev || validated.ino !== opened.ino) return null;
+		// F-16: do not reject solely because the inode changed between the
+		// pre-open stat and open (a same-tree replacement in that window):
+		// the post-open re-resolution below binds the fd to the currently
+		// contained target by dev/ino, so a readable contained file is
+		// sized from the opened fd instead of being silently skipped.
 		const again = repoRealpathSync(target);
 		if (!isContainedPath(rootReal, again)) return null;
 		const reopened = statSync(again);
@@ -708,7 +712,12 @@ export function readContainedRepoFile(
 		const opened = fstatSync(fd);
 		if (!opened.isFile()) return null;
 		if (opened.size > maxBytes) return null;
-		if (validated.dev !== opened.dev || validated.ino !== opened.ino) return null;
+		// F-16: a same-tree replacement between the pre-open stat and open
+		// changes the inode; do not reject on that alone. The fd is bound
+		// below by post-open containment + dev/ino against both the
+		// re-resolved target and the walked path (and /proc where present),
+		// and pinned callers hash-pin the bytes, so reading the opened fd
+		// is safe where a bare stat-then-read would not be.
 		const again = repoRealpathSync(target);
 		if (!isContainedPath(rootReal, again)) return null;
 		// F-18 r2: always resolve the walked path (not only in nofollow
@@ -1384,9 +1393,48 @@ export function migrateIndexDb(db: Database): void {
 				}
 				expectedChunks ??=
 					db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM chunks").get()?.n ?? 0;
-				// O(1) healthy case: SUM vs stamp alone decides; the detailed
-				// per-path GROUP BY scan must not run on every open.
-				needsBackfill = kbSum !== expectedChunks;
+				// F-17: SUM-vs-stamp alone misses permuted per-path counts
+				// (sum still matches while ingest rows attribute chunks to
+				// the wrong paths). Also probe for any per-path mismatch:
+				// a chunk path missing from kb_files, a kb_files count that
+				// disagrees with its chunks GROUP BY count, or a stale
+				// positive kb_files row with no chunks. Zero-chunk rows
+				// with no chunks stay healthy.
+				let perPathMismatch = false;
+				try {
+					perPathMismatch =
+						db
+							.query<{ n: number }, []>(
+								`SELECT 1 AS n FROM (
+									SELECT path FROM chunks GROUP BY path
+									UNION ALL SELECT path FROM kb_files WHERE chunk_count > 0
+								) p
+								WHERE NOT EXISTS (
+									SELECT 1 FROM kb_files k
+									JOIN (SELECT path, COUNT(*) AS n FROM chunks GROUP BY path) c
+										ON c.path = k.path
+									WHERE k.path = p.path AND k.chunk_count = c.n
+								) LIMIT 1`,
+							)
+							.get() !== null &&
+						db
+							.query<{ n: number }, []>(
+								`SELECT 1 AS n FROM (
+									SELECT path FROM chunks GROUP BY path
+									UNION ALL SELECT path FROM kb_files WHERE chunk_count > 0
+								) p
+								WHERE NOT EXISTS (
+									SELECT 1 FROM kb_files k
+									JOIN (SELECT path, COUNT(*) AS n FROM chunks GROUP BY path) c
+										ON c.path = k.path
+									WHERE k.path = p.path AND k.chunk_count = c.n
+								) LIMIT 1`,
+							)
+							.get() !== null;
+				} catch {
+					perPathMismatch = true;
+				}
+				needsBackfill = kbSum !== expectedChunks || perPathMismatch;
 			}
 		}
 		if (needsBackfill) {
