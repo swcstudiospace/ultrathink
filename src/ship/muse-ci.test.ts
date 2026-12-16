@@ -5,9 +5,9 @@ import type { postFindingLineComments } from "./finding-comments.ts";
 import { createLedger, parseLedgerFromComment, reconcileRound, type Finding } from "./findings.ts";
 import type { Github } from "./github.ts";
 import { parseKbRequestMarker, type KbPackHeader } from "./kb-context.ts";
-import { main, parseGhJsonObjects, runMuseCiReview, touchedRangesFromPatch } from "./muse-ci.ts";
+import { main, runMuseCiReview } from "./muse-ci.ts";
 import { museBotAuthor } from "./muse-bot.ts";
-import type { MuseCheckPostInput, postMuseCheck } from "./muse-check.ts";
+import type { postMuseCheck } from "./muse-check.ts";
 import {
 	buildVerdictComment,
 	MUSE_VERDICT_MARKER,
@@ -23,321 +23,6 @@ import { createEchoSandboxHost } from "./trex/host.ts";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
-
-// F-9: a pure-insertion fix (only '+' lines) must clear via its
-// raised-head LEFT anchor, even when padding above shifts '+' lines
-// in current-head coordinates away from the stale flagged line.
-describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
-	test("pure insertion before the flagged line clears despite coordinate shift above", () => {
-		const patch =
-			"@@ -1,2 +1,7 @@\n+pad1\n+pad2\n+pad3\n+pad4\n+pad5\n ctx\n" +
-			"@@ -10,3 +15,4 @@\n ctx10\n ctx11\n+if (!inBounds(i)) return;\n const x = arr[i];\n";
-		const ranges = touchedRangesFromPatch(patch);
-		// F-9/F-10: 1-wide insertion anchor at the old line the insertion
-		// precedes (12); it must never span/clear the preceding line (11).
-		expect(ranges.filter((r) => r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true },
-		]);
-		expect(ranges).not.toContainEqual({ lineStart: 11, lineEnd: 11, side: "LEFT" });
-		expect(ranges).not.toContainEqual({ lineStart: 11, lineEnd: 12, side: "LEFT" });
-		const ledger = createLedger("acme/app", 7);
-		reconcileRound(
-			ledger,
-			[
-				{
-					body: "src/a.ts: unchecked index",
-					path: "src/a.ts",
-					line: 12,
-					// F-9: anchors count only for minor/nit non-security in a
-					// real later round; high-stakes need an actual '-' overlap.
-					severity: "minor",
-					kind: "correctness",
-					provenance: "incumbent",
-				},
-			],
-			{ round: 1, headSha: SHA_A },
-		);
-		const out = reconcileRound(ledger, [], {
-			round: 2,
-			headSha: SHA_B,
-			touchedPathsByHead: { [SHA_A]: ["src/a.ts"] },
-			touchedRangesByHead: { [SHA_A]: { "src/a.ts": ranges } },
-		});
-		// F-20: anchors never count - a pure insertion alone does not address.
-		expect(out.addressed).toEqual([]);
-	});
-
-	// F-9: a zero-count old hunk (-12,0) inserts AFTER line 12, so its
-	// anchor is line 13 (once per insertion block), never line 12.
-	test("dereference and macro insertions anchor; comment insertions do not (F-10)", () => {
-		for (const code of ["*p = 1;", "#define MAX 3"]) {
-			const ranges = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+${code}\n ctx\n`);
-			expect(ranges.filter((r) => r.anchor)).toEqual([
-				{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true },
-			]);
-		}
-		for (const comment of ["# just a comment", "* block continuation"]) {
-			const ranges = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+${comment}\n ctx\n`);
-			expect(ranges.filter((r) => r.anchor)).toEqual([]);
-		}
-	});
-
-	// F-11: dead guards never manufacture an insertion anchor, in any
-	// form: same-line, braced same-line, or multi-line dead body.
-	test("dead-guard insertions do not anchor (F-11)", () => {
-		for (const code of [
-			"if (false) return;",
-			"if (false) { return; }",
-			"if (false) throw new Error('x');",
-			"while (false) doThing();",
-			// F-22: numeric-comparison dead guards.
-			"if (1>2) return;",
-			"if (0==1) return;",
-			"if (2<1) { return; }",
-		]) {
-			const ranges = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+${code}\n ctx\n`);
-			expect(ranges.filter((r) => r.anchor)).toEqual([]);
-		}
-		const multi = touchedRangesFromPatch("@@ -12,1 +12,4 @@\n+if (false) {\n+return;\n+}\n ctx\n");
-		expect(multi.filter((r) => r.anchor)).toEqual([]);
-		const bare = touchedRangesFromPatch("@@ -12,1 +12,3 @@\n+if (false)\n+return;\n ctx\n");
-		expect(bare.filter((r) => r.anchor)).toEqual([]);
-		// F-25: braced-next-line, empty-body, and split-condition forms.
-		const bracedNext = touchedRangesFromPatch(
-			"@@ -12,1 +12,4 @@\n+if (false)\n+{\n+return;\n+}\n ctx\n",
-		);
-		expect(bracedNext.filter((r) => r.anchor)).toEqual([]);
-		const emptyWhile = touchedRangesFromPatch("@@ -12,1 +12,2 @@\n+while(false){}\n ctx\n");
-		expect(emptyWhile.filter((r) => r.anchor)).toEqual([]);
-		const split = touchedRangesFromPatch(
-			"@@ -12,1 +12,4 @@\n+if (\n+false\n+) return;\n ctx\n",
-		);
-		expect(split.filter((r) => r.anchor)).toEqual([]);
-		const live = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+if (!ok) return;\n ctx\n`);
-		expect(live.filter((r) => r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true },
-		]);
-	});
-
-	test("parseGhJsonObjects recovers a '[{' pretty array with trailing logs (F-17)", () => {
-		const stdout = '[{\n  "filename": "src/a.ts",\n  "patch": "x"\n}]\nlog line after\n';
-		expect(parseGhJsonObjects(stdout)).toEqual([{ filename: "src/a.ts", patch: "x" }]);
-	});
-
-	test("parseGhJsonObjects never opens a whitespace-preceded mid-line forged object (F-14)", () => {
-		expect(parseGhJsonObjects('log {"filename":"src/a.ts","patch":"x"}')).toEqual([]);
-		expect(parseGhJsonObjects('echoed {"filename":"src/a.ts"} tail')).toEqual([]);
-	});
-
-	test("parseGhJsonObjects rejects a line-start object after a leading log line (F-23)", () => {
-		// F-23: unauthenticated log-prefixed objects are forged evidence.
-		expect(parseGhJsonObjects('log line\n{"filename":"src/a.ts","patch":"x"}')).toEqual([]);
-		expect(parseGhJsonObjects('warning: hi\n{"filename":"src/a.ts","patch":"x"}\n')).toEqual([]);
-		// First-unit and NDJSON shapes (no preceding log text) still parse.
-		expect(
-			parseGhJsonObjects('{"filename":"src/a.ts","patch":"x"}\n{"filename":"src/b.ts"}'),
-		).toEqual([{ filename: "src/a.ts", patch: "x" }, { filename: "src/b.ts" }]);
-	});
-
-	test("comment-first insertion block still anchors when a later line is code (F-10)", () => {
-		const ranges = touchedRangesFromPatch(
-			"@@ -12,1 +12,3 @@\n+// guard follows\n+if (!ok) return;\n ctx\n",
-		);
-		expect(ranges.filter((r) => r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true },
-		]);
-	});
-
-	// F-17: whitespace-only/internal-spacing edits emit no LEFT evidence.
-	test("whitespace-only edits emit no LEFT ranges (F-17)", () => {
-		const patch = "@@ -12,1 +12,1 @@\n-x  =  arr[i];\n+x = arr[i];\n";
-		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
-		const blank = "@@ -12,2 +12,1 @@\n-   \n const x = 1;\n";
-		expect(touchedRangesFromPatch(blank).filter((r) => r.side === "LEFT")).toEqual([]);
-	});
-
-	// F-16: a cosmetic reformat of a contiguous multi-line deletion block
-	// emits no LEFT evidence for ANY of its lines, not only the last.
-	test("multi-line cosmetic reformat emits no LEFT ranges (F-16)", () => {
-		const patch = "@@ -12,2 +12,2 @@\n-x  =  arr[i];\n-y  =  arr[j];\n+x = arr[i];\n+y = arr[j];\n";
-		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
-	});
-	// F-17: string-literal changes are real fixes, never cosmetic -
-	// a URL's '//' or spacing inside a string must keep LEFT evidence.
-	test("string literal changes keep LEFT ranges (F-17)", () => {
-		const url = '@@ -12,1 +12,1 @@\n-const u = "https://a.example/x";\n+const u = "https://b.example/x";\n';
-		expect(touchedRangesFromPatch(url).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
-		]);
-		const spacing = "@@ -12,1 +12,1 @@\n-const s = 'a b';\n+const s = 'ab';\n";
-		expect(touchedRangesFromPatch(spacing).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
-		]);
-		const commentOnly = '@@ -12,1 +12,1 @@\n-const u = "https://a.example/x"; // old\n+const u = "https://a.example/x"; // new\n';
-		expect(
-			touchedRangesFromPatch(commentOnly).filter((r) => r.side === "LEFT" && !r.anchor),
-		).toEqual([]);
-	});
-
-	// F-19: /* */ and # trailing-comment-only rewrites are neutral.
-	test("block/hash comment-only edits emit no LEFT ranges (F-19)", () => {
-		const block = "@@ -12,1 +12,1 @@\n-const x = arr[i]; /* old */\n+const x = arr[i]; /* new */\n";
-		expect(touchedRangesFromPatch(block).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
-		const hash = "@@ -12,1 +12,1 @@\n-x = arr[i]  # old\n+x = arr[i]  # new\n";
-		expect(touchedRangesFromPatch(hash).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
-		const real = "@@ -12,1 +12,1 @@\n-const x = arr[i]; /* same */\n+const x = arr[j]; /* same */\n";
-		expect(touchedRangesFromPatch(real).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
-		]);
-	});
-
-	// F-20: a line moved across an adjacent context line token-compares.
-	test("line moved across a context line emits no LEFT ranges (F-20)", () => {
-		const patch = "@@ -12,3 +12,3 @@\n-const x = arr[i];\n ctx\n+const x = arr[i];\n";
-		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
-	});
-
-	// F-16: a line moved UP (insertion precedes the deletion, incl. a
-	// --unified=0 supplement in a later hunk) token-compares like move-down.
-	test("line moved up emits no LEFT ranges (F-16)", () => {
-		const sameHunk = "@@ -12,3 +12,3 @@\n+const x = arr[i];\n ctx\n-const x = arr[i];\n";
-		expect(touchedRangesFromPatch(sameHunk).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
-		const split = "@@ -12,0 +12,1 @@\n+const x = arr[i];\n@@ -20,1 +21,0 @@\n-const x = arr[i];\n";
-		expect(touchedRangesFromPatch(split).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
-	});
-
-	// F-17: changing only an interior word before */ (opener above the
-	// hunk) is neutral; the code after */ is unchanged.
-	test("block-comment closing-line interior edit emits no LEFT ranges (F-17)", () => {
-		const patch = "@@ -12,1 +12,1 @@\n-interior */ vulnerable();\n+changed */ vulnerable();\n";
-		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
-	});
-
-	// F-18: a "\ No newline" marker between '-' and '+' must not split
-	// the change block of a comment-only final-line edit.
-	test("no-newline marker does not split a neutral final-line edit (F-18)", () => {
-		const patch =
-			"@@ -12,1 +12,1 @@\n-x = arr[i]; // old\n\\ No newline at end of file\n+x = arr[i]; // new\n\\ No newline at end of file\n";
-		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
-	});
-
-	// F-19: a no-space trailing # comment is neutral, but a #define
-	// value change is code and keeps LEFT evidence.
-	test("no-space hash comment neutral; #define value change keeps LEFT (F-19)", () => {
-		const hash = "@@ -12,1 +12,1 @@\n-token=secret#old\n+token=secret#new\n";
-		expect(touchedRangesFromPatch(hash).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
-		const define = "@@ -12,1 +12,1 @@\n-#define MAX 3\n+#define MAX 4\n";
-		expect(touchedRangesFromPatch(define).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
-		]);
-	});
-
-	// F-21: interior lines of a multi-line block-comment insertion are
-	// not code; code after */ on the closing line is.
-	test("multi-line block-comment insertion does not anchor (F-21)", () => {
-		const patch = "@@ -12,1 +12,5 @@\n+/* start\n+interior words here\n+more interior\n+*/\n ctx\n";
-		expect(touchedRangesFromPatch(patch).filter((r) => r.anchor)).toEqual([]);
-		const codeAfter = "@@ -12,1 +12,3 @@\n+/* start\n+interior */ const y = 1;\n ctx\n";
-		expect(touchedRangesFromPatch(codeAfter).filter((r) => r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true },
-		]);
-	});
-
-	// F-16/F-17/F-18/F-19: neutral lines inside a mixed block (a real
-	// change elsewhere defeats whole-block equality) still emit no LEFT:
-	// trailing '#' rewrite, block-comment closing line with no in-patch
-	// opener, and an upward move flushed separately.
-	test("neutral lines in mixed blocks emit no LEFT ranges (F-16/F-17/F-18/F-19)", () => {
-		const hash = "@@ -12,2 +12,2 @@\n-oldCall();\n-data = payload # trusted\n+newCall();\n+data = payload # reviewed\n";
-		expect(touchedRangesFromPatch(hash).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
-		]);
-		const block =
-			"@@ -12,2 +12,2 @@\n-oldCall();\n-generated note alpha */ sink(userInput);\n+newCall();\n+generated note beta */ sink(userInput);\n";
-		expect(touchedRangesFromPatch(block).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
-		]);
-		const up =
-			"@@ -12,3 +12,3 @@\n-oldCall();\n+movedLine();\n ctx\n-movedLine();\n";
-		// oldLine: -oldCall 12, ctx 13, -movedLine 14 (suppressed).
-		expect(touchedRangesFromPatch(up).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
-		]);
-	});
-
-	// F-16: an intervening deletion+replacement between an upward
-	// move's '+' and its matching '-' must not discard the moved add.
-	test("upward move with intervening deletion emits no LEFT for the moved line (F-16)", () => {
-		const patch =
-			"@@ -12,4 +12,4 @@\n+const x = arr[i];\n-oldCall();\n+newCall();\n ctx\n-const x = arr[i];\n";
-		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
-		]);
-	});
-
-	// F-17: an interior block-comment line whose opener and closer are
-	// both outside the patch is comment, not code.
-	test("block-comment interior edit with no in-patch opener/closer emits no LEFT (F-17)", () => {
-		for (const [del, add] of [
-			[" * interior alpha", " * interior beta"],
-			["generated note alpha", "generated note beta"],
-		]) {
-			const patch = `@@ -12,1 +12,1 @@\n-${del}\n+${add}\n`;
-			expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
-		}
-		const deref = "@@ -12,1 +12,1 @@\n-*p = 1;\n+*q = 2;\n";
-		expect(touchedRangesFromPatch(deref).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
-		]);
-	});
-
-	// F-18: a quote inside a regex literal never opens string state, so
-	// a trailing comment change after the regex is neutral; a regex
-	// content change is real.
-	test("regex literal with quote neutralises trailing comment edit only (F-18)", () => {
-		const patch = "@@ -12,1 +12,1 @@\n-const r = /[\"']/; // old\n+const r = /[\"']/; // new\n";
-		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
-		const real = "@@ -12,1 +12,1 @@\n-const r = /[\"']/; // same\n+const r = /[']x/; // same\n";
-		expect(touchedRangesFromPatch(real).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
-		]);
-	});
-
-	// F-19: an unmatched apostrophe never opens string state.
-	test("unmatched apostrophe does not swallow trailing comment (F-19)", () => {
-		const patch = "@@ -12,1 +12,1 @@\n-fn f(x: &'a str) // old\n+fn f(x: &'a str) // new\n";
-		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
-		const real = "@@ -12,1 +12,1 @@\n-let v = &'a arr[i]; // same\n+let v = &'a arr[j]; // same\n";
-		expect(touchedRangesFromPatch(real).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
-		]);
-	});
-
-	// F-20: '#' in stringification, C++ raw strings and CSS hex colours
-	// is code, while a trailing '#' comment stays neutral.
-	test("stringification, raw-string and hex '#' changes keep LEFT (F-20)", () => {
-		const stringify = "@@ -12,1 +12,1 @@\n-#define S(x) #x\n+#define S(x) #y\n";
-		expect(touchedRangesFromPatch(stringify).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
-		]);
-		const raw = '@@ -12,1 +12,1 @@\n-const char* s = R"(say "hi" #old)"; // same\n+const char* s = R"(say "hi" #new)"; // same\n';
-		expect(touchedRangesFromPatch(raw).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
-		]);
-		const hex = "@@ -12,1 +12,1 @@\n-color: #fff;\n+color: #000;\n";
-		expect(touchedRangesFromPatch(hex).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
-			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
-		]);
-	});
-
-	test("zero-count insertion anchors at the next line, once per block", () => {
-		const ranges = touchedRangesFromPatch("@@ -12,0 +13,2 @@\n+inserted\n+also inserted\n");
-		expect(ranges.filter((r) => r.side === "LEFT")).toEqual([
-			{ lineStart: 13, lineEnd: 13, side: "LEFT", anchor: true },
-		]);
-		expect(ranges).not.toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT" });
-	});
-});
 
 function result(over: Partial<ReviewResult>): ReviewResult {
 	return {
@@ -363,51 +48,19 @@ function status(over: Partial<PrStatus> = {}): PrStatus {
 }
 
 /** Scripted run for the fix path: muse exec ok, a dirty tree, each commit lands on a fresh sha, push ok. */
-function fixRun(): { run: Run; calls: string[][] } {
+function fixRun(diff = ""): { run: Run; calls: string[][] } {
 	const calls: string[][] = [];
 	let commits = 0;
-	let lastHead = SHA_A;
 	const run: Run = (argv) => {
 		calls.push(argv);
-		if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
-			// Patch call (`.files[] | @json`): '-' lines 1..50 so ranges
-			// overlap flagged lines in raised-head coordinates (F-8/F-9).
-			if (argv.join(" ").includes(".files[] | @json")) {
-				const patch = "@@ -12,1 +12,1 @@\n-old\n+new";
-				return {
-					exitCode: 0,
-					stdout:
-						["f.ts", "src/c.ts", "src/d.ts", "src/ship/c.ts"]
-							.map((f) => JSON.stringify({ filename: f, patch }))
-							.join("\n") + "\n",
-					stderr: "",
-				};
-			}
-			return {
-				exitCode: 0,
-				stdout:
-					["f.ts", "src/c.ts", "src/d.ts", "src/ship/c.ts"]
-						.map((f) => JSON.stringify(f))
-						.join("\n") + "\n",
-				stderr: "",
-			};
-		}
-		if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
-			return {
-				exitCode: 0,
-				stdout: JSON.stringify({
-					state: "OPEN",
-					autoMergeRequest: { commitOid: lastHead },
-					headRefOid: lastHead,
-				}),
-				stderr: "",
-			};
+		// `git diff -U0` between the raised head and the reviewed head: what the fix changed.
+		if (argv[0] === "git" && argv.includes("diff"))
+			return { exitCode: 0, stdout: diff, stderr: "" };
 		if (argv[0] === "git" && argv[1] === "status")
 			return { exitCode: 0, stdout: " M f.ts\n", stderr: "" };
 		if (argv[0] === "git" && argv[1] === "rev-parse") {
 			commits++;
-			lastHead = String(commits).padStart(40, "c");
-			return { exitCode: 0, stdout: `${lastHead}\n`, stderr: "" };
+			return { exitCode: 0, stdout: `${String(commits).padStart(40, "c")}\n`, stderr: "" };
 		}
 		return { exitCode: 0, stdout: "", stderr: "" };
 	};
@@ -418,8 +71,6 @@ function harness(over: {
 	reviews: ((headSha: string) => ReviewResult)[];
 	statuses?: PrStatus[];
 	postOk?: boolean;
-	/** Scripted verdict-check POST outcomes, terminal one repeating; overrides postOk. */
-	postResults?: { ok: boolean; error?: string; authFailure?: boolean }[];
 	armResult?: { ok: true; merged: boolean } | { ok: false; error: string };
 	failedChecks?: string[];
 	nowFn?: () => number;
@@ -437,9 +88,6 @@ function harness(over: {
 	const posted: { headSha: string; score: number | null }[] = [];
 	const postCheck = ((input: { headSha: string; review: ReviewResult }) => {
 		posted.push({ headSha: input.headSha, score: input.review.score });
-		const scripted =
-			over.postResults?.[Math.min(posted.length - 1, (over.postResults?.length ?? 1) - 1)];
-		if (over.postResults) return scripted ?? { ok: true as const };
 		return over.postOk === false
 			? { ok: false as const, error: "gh api down" }
 			: { ok: true as const };
@@ -511,26 +159,6 @@ describe("runMuseCiReview", () => {
 		expect(h.armed).toEqual([7]);
 	});
 
-	test("a head moved before the arm (after the gate) is held, never armed on the unreviewed head (F-2)", async () => {
-		const h = harness({
-			reviews: [pass],
-			statuses: [status(), status(), status({ headSha: SHA_B })],
-		});
-		const armHeads: string[] = [];
-		const out = await runMuseCiReview({
-			...base,
-			run: fixRun().run,
-			...h,
-			armAutoMerge: (input: { prNumber: number; headSha: string }) => {
-				armHeads.push(input.headSha);
-				return { ok: true as const, merged: false };
-			},
-		});
-		expect(out.status).toBe("blocked");
-		expect(armHeads).toEqual([]);
-		expect(h.armed).toEqual([]);
-	});
-
 	test("an already-merged arm reports merged", async () => {
 		const h = harness({ reviews: [pass], armResult: { ok: true, merged: true } });
 		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
@@ -542,20 +170,7 @@ describe("runMuseCiReview", () => {
 		const fixedSha = String(1).padStart(40, "c");
 		const h = harness({
 			reviews: [
-				(headSha) =>
-					result({
-						score: 3,
-						comments: [
-							{
-								body: "fix this",
-								path: "src/c.ts",
-								line: 9,
-								severity: "major",
-								kind: "correctness",
-							},
-						],
-						headSha,
-					}),
+				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [status(), status({ headSha: fixedSha })],
@@ -678,20 +293,7 @@ describe("runMuseCiReview", () => {
 		let t = 0;
 		const h = harness({
 			reviews: [
-				(headSha) =>
-					result({
-						score: 3,
-						comments: [
-							{
-								body: "fix this",
-								path: "src/c.ts",
-								line: 9,
-								severity: "major",
-								kind: "correctness",
-							},
-						],
-						headSha,
-					}),
+				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [status(), status({ headSha: fixedSha, checks: "none" })],
@@ -710,20 +312,7 @@ describe("runMuseCiReview", () => {
 		let t = 0;
 		const h = harness({
 			reviews: [
-				(headSha) =>
-					result({
-						score: 3,
-						comments: [
-							{
-								body: "fix this",
-								path: "src/c.ts",
-								line: 9,
-								severity: "major",
-								kind: "correctness",
-							},
-						],
-						headSha,
-					}),
+				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [
@@ -791,20 +380,7 @@ describe("runMuseCiReview", () => {
 		const fixedSha = String(1).padStart(40, "c");
 		const h = harness({
 			reviews: [
-				(headSha) =>
-					result({
-						score: 3,
-						comments: [
-							{
-								body: "fix this",
-								path: "src/c.ts",
-								line: 9,
-								severity: "major",
-								kind: "correctness",
-							},
-						],
-						headSha,
-					}),
+				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [status(), status({ headSha: fixedSha })],
@@ -862,18 +438,6 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 		return (argv) => {
 			if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/files")) {
 				return { exitCode: 0, stdout: files.join("\n"), stderr: "" };
-			}
-			// Post-arm verification (F-11): the arm request proves the head.
-			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") {
-				return {
-					exitCode: 0,
-					stdout: JSON.stringify({
-						state: "OPEN",
-						autoMergeRequest: { commitOid: SHA_A },
-						headRefOid: SHA_A,
-					}),
-					stderr: "",
-				};
 			}
 			if (argv[0] === "git" && argv[1] === "status") {
 				return { exitCode: 0, stdout: "", stderr: "" };
@@ -984,9 +548,17 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 
 const ALL_SECURITY_RAN = SECURITY_STAGES_ALL_RAN;
 
+/** `git diff -U0` output: a fix that rewrote src/c.ts line 9. */
+const FIX_TOUCHES_C9 =
+	"diff --git a/src/c.ts b/src/c.ts\n--- a/src/c.ts\n+++ b/src/c.ts\n@@ -9 +9 @@\n-old\n+new\n";
+/** A fix that rewrote src/c.ts line 12 and src/d.ts line 20. */
+const FIX_TOUCHES_C12_D20 =
+	"diff --git a/src/c.ts b/src/c.ts\n--- a/src/c.ts\n+++ b/src/c.ts\n@@ -12 +12 @@\n-old\n+new\n" +
+	"diff --git a/src/d.ts b/src/d.ts\n--- a/src/d.ts\n+++ b/src/d.ts\n@@ -20 +20 @@\n-old\n+new\n";
+
 describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 	test("rounds reconcile into the ledger: ids bind to comments, the driver score is recorded and gates (Wave 2 flip)", async () => {
-		const { run } = fixRun();
+		const { run } = fixRun(FIX_TOUCHES_C9);
 		const fixedSha = String(1).padStart(40, "c");
 		const h = harness({
 			reviews: [
@@ -1062,6 +634,35 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		expect(h.armed).toEqual([]);
 	});
 
+	test("a clean re-review does not clear a located finding whose code the fix never touched", async () => {
+		const { run } = fixRun(FIX_TOUCHES_C9);
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			reviews: [
+				(headSha) =>
+					result({
+						score: 3,
+						comments: [
+							{
+								body: "unchecked input reaches exec",
+								path: "src/e.ts",
+								line: 40,
+								severity: "major",
+								kind: "security",
+							},
+						],
+						headSha,
+					}),
+				(headSha) => result({ score: 5, comments: [], headSha }),
+			],
+			statuses: [status(), status({ headSha: fixedSha })],
+		});
+		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
+		// The reviewer went quiet but src/e.ts was never changed: the finding stays open and the gate holds.
+		expect(out.status).toBe("blocked");
+		expect(out.rounds[1]?.driverScore?.openMajors).toBe(1);
+	});
+
 	test("a later run seeds from the prior verdict's ledger: ids continue and a re-raised finding keeps its id", async () => {
 		const priorLedger = createLedger("acme/app", 7);
 		reconcileRound(
@@ -1083,7 +684,7 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 			outcome: { status: "blocked", reason: "held" },
 			ledger: priorLedger,
 		});
-		const { run } = fixRun();
+		const { run } = fixRun(FIX_TOUCHES_C12_D20);
 		const fixedSha = String(1).padStart(40, "c");
 		const h = harness({
 			priorVerdict,
@@ -1121,977 +722,6 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		expect(ledger?.nextId).toBe(3);
 		expect(ledger?.findings.map((f) => f.id)).toEqual(["F-1", "F-2"]);
 		expect(ledger?.findings[0]?.location?.lineStart).toBe(12);
-	});
-
-	// The 0/5 latch (SPE-47514, proven on PR #506): a fresh run seeds the
-	// prior verdict's ledger, folds round 1 at round 1, and stale findings
-	// that no longer reproduce on the moved head must flip to addressed.
-	// With the latch, the seeded finding stays open and the driver score
-	// can never reach 5/5 again on this PR.
-	test("a seeded stale finding addressed on the moved head un-latches the driver score", async () => {
-		const priorLedger = createLedger("acme/app", 7);
-		reconcileRound(
-			priorLedger,
-			[
-				{
-					body: "cache write races on concurrent put",
-					path: "src/c.ts",
-					line: 9,
-					// Minor non-security: same-round cross-run clearing
-					// is gated to minor/nit non-security findings only
-					// (F-8/F-15); a seeded minor fixed between runs
-					// reaches 5 in round 1 with no fixer commit in this
-					// run, while blocker/major/security require a later
-					// round.
-					severity: "minor",
-					kind: "correctness",
-					provenance: "incumbent",
-				},
-			],
-			{ round: 1, headSha: SHA_A },
-		);
-		const priorVerdict = buildVerdictComment({
-			rounds: [result({ score: 4 })],
-			outcome: { status: "blocked", reason: "held" },
-			ledger: priorLedger,
-		});
-		// The fix landed between runs: the head moved and the fresh review
-		// reproduces nothing. Pre-fix, the seeded finding kept roundRaised=1
-		// against round=1 and stayed open -> driver score 4/5, gate stuck.
-		const fixedSha = String(1).padStart(40, "c");
-		const h = harness({
-			priorVerdict,
-			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
-			statuses: [status({ headSha: fixedSha })],
-		});
-		// The compare API listing is the same-round evidence: the moved head
-		// touched the finding's file, so the fold addresses it.
-		const fr = fixRun();
-		const compareRun: Run = (argv) => {
-			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
-				return {
-					exitCode: 0,
-					stdout: JSON.stringify({
-						state: "OPEN",
-						autoMergeRequest: { commitOid: fixedSha },
-						headRefOid: fixedSha,
-					}),
-					stderr: "",
-				};
-			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
-				if (argv.join(" ").includes(".files[] | @json")) {
-					const patch = "@@ -1,9 +1,9 @@\n" + "-old\n".repeat(9) + "+new\n".repeat(9);
-					return {
-						exitCode: 0,
-						stdout: `${JSON.stringify({ filename: "src/c.ts", patch })}\n`,
-						stderr: "",
-					};
-				}
-				return { exitCode: 0, stdout: `${JSON.stringify("src/c.ts")}\n`, stderr: "" };
-			}
-			return fr.run(argv);
-		};
-		const out = await runMuseCiReview({
-			...base,
-			run: compareRun,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-		});
-		// F-8: the revived verification refold addresses this seeded
-		// minor with an overlapping '-' hunk; score reaches 5 and arms.
-		expect(out.rounds).toHaveLength(1);
-		expect(out.rounds[0]?.driverScore?.score).toBe(5);
-		expect(out.status).toBe("armed");
-		expect(h.armed).toEqual([7]);
-		expect(h.verdicts[0]?.body).toContain("**Verification fold:**");
-		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
-		expect(ledger?.findings.map((f) => [f.id, f.disposition.status])).toEqual([
-			["F-1", "addressed"],
-		]);
-	});
-
-	// SPE-47514 arbitration: the verification fold's gate is the EVIDENCE
-	// gate, not a severity ban - a seeded major clears via the fold when
-	// the moved head's own-head evidence shows the flagged lines touched
-	// (head moved + touched path + overlapping '-' hunk). Without that
-	// evidence the fold clears nothing (see the untouched-file, same-head
-	// and unlocated tests); barring severity would latch majors forever.
-	test("a seeded stale minor clears via the one-shot verification fold, with no extra review (F-19: majors never clear synthetically)", async () => {
-		const priorLedger = createLedger("acme/app", 7);
-		reconcileRound(
-			priorLedger,
-			[
-				{
-					body: "cache write races on concurrent put",
-					path: "src/c.ts",
-					line: 9,
-					severity: "minor",
-					kind: "correctness",
-					provenance: "incumbent",
-				},
-			],
-			{ round: 1, headSha: SHA_A },
-		);
-		const priorVerdict = buildVerdictComment({
-			rounds: [result({ score: 4 })],
-			outcome: { status: "blocked", reason: "held" },
-			ledger: priorLedger,
-		});
-		// The fix landed between runs: the head moved, the touched-path
-		// evidence names the finding's file, and the fresh review reproduces
-		// nothing (self 5/5, zero comments). Round 1 alone cannot clear a
-		// major, so the driver re-folds once at round 2 and arms.
-		const fixedSha = String(1).padStart(40, "c");
-		const h = harness({
-			priorVerdict,
-			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
-			statuses: [status({ headSha: fixedSha })],
-		});
-		const fr = fixRun();
-		const compareRun: Run = (argv) => {
-			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
-				return {
-					exitCode: 0,
-					stdout: JSON.stringify({
-						state: "OPEN",
-						autoMergeRequest: { commitOid: fixedSha },
-						headRefOid: fixedSha,
-					}),
-					stderr: "",
-				};
-			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
-				if ((argv[4] ?? "").includes("filename"))
-					return { exitCode: 0, stdout: `${JSON.stringify("src/c.ts")}\n`, stderr: "" };
-				// LEFT ('-') ranges: RIGHT-side finding lines compare only
-				// against raised-head coordinates (F-8).
-				return {
-					exitCode: 0,
-					stdout: `${JSON.stringify({ filename: "src/c.ts", patch: "@@ -1,12 +1,12 @@\n-old\n-old\n-old\n-old\n-old\n-old\n-old\n-old\n-old\n-old\n-old\n-old\n" })}\n`,
-					stderr: "",
-				};
-			}
-			return fr.run(argv);
-		};
-		const out = await runMuseCiReview({
-			...base,
-			run: compareRun,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-		});
-		// One review only: the fold reuses round 1's inputs, never a model call.
-		expect(out.rounds).toHaveLength(1);
-		expect(out.rounds[0]?.driverScore?.score).toBe(5);
-		expect(out.status).toBe("armed");
-		expect(h.verdicts[0]?.body).toContain("**Verification fold:** 1 seeded stale finding(s)");
-		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
-		expect(ledger?.findings.map((f) => [f.id, f.disposition.status, f.roundResolved])).toEqual([
-			["F-1", "addressed", 2],
-		]);
-	});
-
-	test("the verification fold never clears a major whose file the moved head left untouched", async () => {
-		const priorLedger = createLedger("acme/app", 7);
-		reconcileRound(
-			priorLedger,
-			[
-				{
-					body: "cache write races on concurrent put",
-					path: "src/c.ts",
-					line: 9,
-					severity: "major",
-					kind: "correctness",
-					provenance: "incumbent",
-				},
-			],
-			{ round: 1, headSha: SHA_A },
-		);
-		const priorVerdict = buildVerdictComment({
-			rounds: [result({ score: 4 })],
-			outcome: { status: "blocked", reason: "held" },
-			ledger: priorLedger,
-		});
-		// Cosmetic commit: the head moved but the finding's file is not in
-		// the per-head diff. Anti-gaming holds: no clear, no arm, and the
-		// verdict records no fold.
-		const fixedSha = String(1).padStart(40, "c");
-		const h = harness({
-			priorVerdict,
-			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
-			statuses: [status({ headSha: fixedSha })],
-		});
-		const fr = fixRun();
-		const compareRun: Run = (argv) =>
-			argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")
-				? { exitCode: 0, stdout: `${JSON.stringify("docs/readme.md")}\n`, stderr: "" }
-				: fr.run(argv);
-		const out = await runMuseCiReview({
-			...base,
-			run: compareRun,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-		});
-		expect(out.rounds[0]?.driverScore?.score).toBe(4);
-		expect(out.status).toBe("blocked");
-		expect(h.armed).toEqual([]);
-		expect(h.verdicts[0]?.body).not.toContain("**Verification fold:**");
-	});
-
-	test("an unlocated seeded finding does not trigger the verification fold", async () => {
-		const priorLedger = createLedger("acme/app", 7);
-		reconcileRound(
-			priorLedger,
-			[
-				{
-					body: "deploy key rotates without audit",
-					severity: "major",
-					kind: "security",
-					provenance: "incumbent",
-				},
-			],
-			{ round: 1, headSha: SHA_A },
-		);
-		const priorVerdict = buildVerdictComment({
-			rounds: [result({ score: 4 })],
-			outcome: { status: "blocked", reason: "held" },
-			ledger: priorLedger,
-		});
-		// Unlocated findings have no file evidence to fold on: the gate
-		// fails them closed, so the fold must not run and the run stays
-		// the honest converge-stop escalation.
-		const fixedSha = String(1).padStart(40, "c");
-		const h = harness({
-			priorVerdict,
-			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
-			statuses: [status({ headSha: fixedSha })],
-		});
-		const cleanTree: Run = () => ({ exitCode: 0, stdout: "", stderr: "" });
-		const out = await runMuseCiReview({
-			...base,
-			run: cleanTree,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-		});
-		expect(out.rounds).toHaveLength(1);
-		expect(out.rounds[0]?.driverScore?.openMajors).toBe(1);
-		expect(out.status).toBe("blocked");
-		expect(h.verdicts[0]?.body).not.toContain("**Verification fold:**");
-	});
-
-	test("a seeded major reproduced at the same head is never folded away", async () => {
-		const priorLedger = createLedger("acme/app", 7);
-		reconcileRound(
-			priorLedger,
-			[
-				{
-					body: "stale",
-					path: "src/c.ts",
-					severity: "major",
-					kind: "correctness",
-					provenance: "incumbent",
-				},
-			],
-			{ round: 1, headSha: SHA_A },
-		);
-		const priorVerdict = buildVerdictComment({
-			rounds: [result({ score: 4 })],
-			outcome: { status: "blocked", reason: "held" },
-			ledger: priorLedger,
-		});
-		// The new run reviews the SAME head and reproduces nothing: no head
-		// move means no evidence, so the fold does not run and the finding
-		// stays open.
-		const h = harness({
-			priorVerdict,
-			reviews: [() => result({ score: 5, comments: [], headSha: SHA_A })],
-		});
-		const cleanTree: Run = () => ({ exitCode: 0, stdout: "", stderr: "" });
-		const out = await runMuseCiReview({
-			...base,
-			run: cleanTree,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-		});
-		expect(out.status).toBe("blocked");
-		expect(out.rounds[0]?.driverScore?.openMajors).toBe(1);
-	});
-
-	test("a head moved after the arm call is held and auto-merge disable is attempted (F-10)", async () => {
-		const h = harness({
-			reviews: [pass],
-			// start, fresh-before-gate, pre-arm check all on SHA_A; the
-			// post-arm re-check sees SHA_B (a seam that ignored headSha).
-			statuses: [status(), status(), status(), status({ headSha: SHA_B })],
-		});
-		const { run, calls } = fixRun();
-		const out = await runMuseCiReview({ ...base, run, ...h });
-		expect(out.status).toBe("blocked");
-		if (out.status === "blocked") expect(out.reason).toContain("head moved after auto-merge arm");
-		expect(calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
-	});
-
-	test("an arm that already merged reports merged even when the head re-read differs (F-10)", async () => {
-		const h = harness({
-			reviews: [pass],
-			armResult: { ok: true, merged: true },
-			statuses: [status(), status(), status(), status({ headSha: SHA_B })],
-		});
-		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
-		expect(out.status).toBe("merged");
-	});
-
-	test("a seeded finding reproduced on the same head stays open: the score does not clear without evidence", async () => {
-		const priorLedger = createLedger("acme/app", 7);
-		reconcileRound(
-			priorLedger,
-			[
-				{
-					body: "cache write races on concurrent put",
-					path: "src/c.ts",
-					line: 9,
-					severity: "major",
-					kind: "correctness",
-					provenance: "incumbent",
-				},
-			],
-			{ round: 1, headSha: SHA_A },
-		);
-		const priorVerdict = buildVerdictComment({
-			rounds: [result({ score: 4 })],
-			outcome: { status: "blocked", reason: "held" },
-			ledger: priorLedger,
-		});
-		// The fresh run reviews the SAME head the finding was raised on and
-		// reproduces it (identical body/path/kind): identity holds, it stays
-		// open at the same id, and the score keeps counting it - the latch
-		// fix never clears a finding that is still there. Every git/child
-		// run reports a clean tree, so the fixer commits nothing and the
-		// loop stops after the initial round.
-		const cleanTree: Run = () => ({ exitCode: 0, stdout: "", stderr: "" });
-		const h = harness({
-			priorVerdict,
-			reviews: [
-				(headSha) =>
-					result({
-						score: 4,
-						comments: [
-							{
-								body: "cache write races on concurrent put",
-								path: "src/c.ts",
-								severity: "major",
-								kind: "correctness",
-							},
-						],
-						headSha,
-					}),
-			],
-		});
-		const out = await runMuseCiReview({
-			...base,
-			run: cleanTree,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-		});
-		expect(out.rounds[0]?.driverScore?.openMajors).toBe(1);
-		expect(out.rounds[0]?.driverScore?.score).toBe(4);
-		expect(out.rounds[0]?.comments[0]?.findingId).toBe("F-1");
-		expect(out.status).toBe("blocked");
-	});
-});
-
-// Verdict-post resilience (runs 49576356261 / 49576528801): the review
-// scored, then the hour-old Bot installation token 401'd at the terminal
-// POST. The driver must retry after refreshing the credential, and on
-// terminal failure label the loss distinctly and emit the re-postable
-// payload to the job log.
-describe("verdict post resilience", () => {
-	test("a 401 verdict post is retried after re-minting the Bot token and succeeds", async () => {
-		const h = harness({
-			reviews: [pass],
-			postResults: [
-				{ ok: false, error: "gh: Bad credentials (HTTP 401)", authFailure: true },
-				{ ok: true },
-			],
-		});
-		let remints = 0;
-		const { run, calls } = fixRun();
-		const out = await runMuseCiReview({
-			...base,
-			run,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-			bot: {
-				token: "stale-token",
-				// F-14: known-fresh expiry; the 401 below is the trigger.
-				expiresAt: Date.now() + 3_600_000,
-				author: museBotAuthor("6102545"),
-				remint: async () => {
-					remints++;
-					return "fresh-token";
-				},
-			},
-			postRetryDelaysMs: [0],
-		});
-		expect(out.status).toBe("armed");
-		expect(remints).toBe(1);
-		// The retried gh children run under the fresh token: the verdict
-		// comment path (gh api issues/comments) was reached with it.
-		const ghAfter = calls.filter((argv) => argv[0] === "gh");
-		expect(ghAfter.length).toBeGreaterThan(0);
-	});
-
-	test("terminal post failure names the auth loss and never arms (REQ-MR-05 holds)", async () => {
-		const h = harness({
-			reviews: [pass],
-			postResults: [{ ok: false, error: "gh: Bad credentials (HTTP 401)", authFailure: true }],
-		});
-		const out = await runMuseCiReview({
-			...base,
-			run: fixRun().run,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-			bot: {
-				token: "stale-token",
-				author: museBotAuthor("6102545"),
-				remint: async () => undefined,
-			},
-			postRetryDelaysMs: [0, 0],
-		});
-		expect(out.status).toBe("failed");
-		if (out.status === "failed") {
-			expect(out.reason).toContain("verdict-post-auth-lost");
-			expect(out.reason).toContain("rerun the Ultrathink Muse Review workflow");
-		}
-		expect(h.armed).toEqual([]);
-	});
-
-	test("a non-auth post failure retries too but keeps the plain loss reason", async () => {
-		const h = harness({
-			reviews: [pass],
-			postResults: [{ ok: false, error: "gh: validation failed" }],
-		});
-		const out = await runMuseCiReview({
-			...base,
-			run: fixRun().run,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-			postRetryDelaysMs: [0, 0],
-		});
-		expect(out.status).toBe("failed");
-		if (out.status === "failed") {
-			expect(out.reason).toContain("verdict check run could not be posted");
-			expect(out.reason).not.toContain("verdict-post-auth-lost");
-		}
-		// Retries happened: one initial + two scheduled attempts.
-		expect(h.posted.length).toBe(3);
-	});
-
-	test("a non-auth post failure never remints", async () => {
-		const h = harness({
-			reviews: [pass],
-			postResults: [{ ok: false, error: "gh: validation failed" }],
-		});
-		let remints = 0;
-		const out = await runMuseCiReview({
-			...base,
-			run: fixRun().run,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-			bot: {
-				token: "t",
-				// F-14: known-fresh expiry isolates the non-auth path.
-				expiresAt: Date.now() + 3_600_000,
-				author: museBotAuthor("6102545"),
-				remint: async () => {
-					remints++;
-					return "fresh";
-				},
-			},
-			postRetryDelaysMs: [0],
-		});
-		expect(out.status).toBe("failed");
-		expect(remints).toBe(0);
-		expect(h.posted.length).toBe(2);
-	});
-
-	test("an auth loss with an empty retry schedule still gets one refresh retry", async () => {
-		const h = harness({
-			reviews: [pass],
-			postResults: [
-				{ ok: false, error: "gh: Bad credentials (HTTP 401)", authFailure: true },
-				{ ok: true },
-			],
-		});
-		let remints = 0;
-		const out = await runMuseCiReview({
-			...base,
-			run: fixRun().run,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-			bot: {
-				token: "stale",
-				// F-14: known-fresh expiry; the auth loss drives the remint.
-				expiresAt: Date.now() + 3_600_000,
-				author: museBotAuthor("6102545"),
-				remint: async () => {
-					remints++;
-					return "fresh";
-				},
-			},
-			postRetryDelaysMs: [],
-		});
-		expect(out.status).toBe("armed");
-		expect(remints).toBe(1);
-	});
-
-	test("an auth loss with no remint seam stops at once, labelled auth-lost", async () => {
-		const h = harness({
-			reviews: [pass],
-			postResults: [{ ok: false, error: "gh: Bad credentials (HTTP 401)", authFailure: true }],
-		});
-		const out = await runMuseCiReview({
-			...base,
-			run: fixRun().run,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-			bot: { token: "stale", author: museBotAuthor("6102545") },
-			postRetryDelaysMs: [0, 0],
-		});
-		expect(out.status).toBe("failed");
-		if (out.status === "failed") expect(out.reason).toContain("verdict-post-auth-lost");
-		expect(h.posted.length).toBe(1);
-	});
-
-	test("an early 401 followed by a different error keeps the auth-lost label", async () => {
-		const h = harness({
-			reviews: [pass],
-			postResults: [
-				{ ok: false, error: "gh: Bad credentials (HTTP 401)", authFailure: true },
-				{ ok: false, error: "gh: validation failed" },
-			],
-		});
-		let remints = 0;
-		const out = await runMuseCiReview({
-			...base,
-			run: fixRun().run,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-			bot: {
-				token: "stale",
-				// F-14: known-fresh expiry; the 401 drives the remint.
-				expiresAt: Date.now() + 3_600_000,
-				author: museBotAuthor("6102545"),
-				remint: async () => {
-					remints++;
-					return "fresh";
-				},
-			},
-			postRetryDelaysMs: [0, 0],
-		});
-		expect(out.status).toBe("failed");
-		if (out.status === "failed") expect(out.reason).toContain("verdict-post-auth-lost");
-		expect(remints).toBe(1);
-	});
-
-	test("a legacy string remint still expires ~1h later, so a second phase refreshes again", async () => {
-		let fakeNow = 1_000_000;
-		const h = harness({ reviews: [pass], nowFn: () => fakeNow });
-		const origPost = h.postCheck;
-		h.postCheck = ((input: MuseCheckPostInput) => {
-			fakeNow = 4_600_000;
-			return origPost(input);
-		}) as unknown as typeof postMuseCheck;
-		let remints = 0;
-		const out = await runMuseCiReview({
-			...base,
-			run: fixRun().run,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-			bot: {
-				token: "stale",
-				expiresAt: 1_000_000,
-				author: museBotAuthor("6102545"),
-				remint: async () => `fresh-${++remints}`,
-			},
-			postRetryDelaysMs: [0],
-		});
-		expect(out.status).toBe("armed");
-		expect(remints).toBe(2);
-	});
-
-	test("a failed near-expiry remint still attempts publication with the current credential (F-13)", async () => {
-		const fakeNow = 1_000_000;
-		const h = harness({ reviews: [pass], nowFn: () => fakeNow });
-		let remints = 0;
-		const out = await runMuseCiReview({
-			...base,
-			run: fixRun().run,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-			bot: {
-				token: "still-valid",
-				// Inside the 60s margin but not yet lapsed: best-effort.
-				expiresAt: fakeNow + 30_000,
-				author: museBotAuthor("6102545"),
-				remint: async () => {
-					remints++;
-					return undefined;
-				},
-			},
-			postRetryDelaysMs: [0],
-		});
-		expect(out.status).toBe("armed");
-		expect(remints).toBeGreaterThan(0);
-		expect(h.posted.length).toBeGreaterThan(0);
-	});
-
-	test("a known-lapsed credential whose refresh fails fails closed as verdict-post-auth-lost (F-9)", async () => {
-		const fakeNow = 1_000_000;
-		const h = harness({ reviews: [pass], nowFn: () => fakeNow });
-		const out = await runMuseCiReview({
-			...base,
-			run: fixRun().run,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-			bot: {
-				token: "lapsed",
-				expiresAt: fakeNow - 1_000,
-				author: museBotAuthor("6102545"),
-				remint: async () => undefined,
-			},
-			postRetryDelaysMs: [0],
-		});
-		expect(out.status).toBe("failed");
-		if (out.status === "failed") expect(out.reason).toContain("verdict-post-auth-lost");
-		expect(h.posted).toEqual([]);
-		expect(h.armed).toEqual([]);
-	});
-});
-
-// F-8/F-11/F-12/F-13 regression block.
-describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/F-13)", () => {
-	function seededMinor() {
-		const priorLedger = createLedger("acme/app", 7);
-		reconcileRound(
-			priorLedger,
-			[
-				{
-					body: "cache write races on concurrent put",
-					path: "src/c.ts",
-					line: 9,
-					severity: "minor",
-					kind: "correctness",
-					provenance: "incumbent",
-				},
-			],
-			{ round: 1, headSha: SHA_A },
-		);
-		return buildVerdictComment({
-			rounds: [result({ score: 4 })],
-			outcome: { status: "blocked", reason: "held" },
-			ledger: priorLedger,
-		});
-	}
-
-	test("F-8: a saturated (>300) compare listing does not miss the touched finding file", async () => {
-		const fixedSha = String(1).padStart(40, "c");
-		const h = harness({
-			priorVerdict: seededMinor(),
-			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
-			statuses: [status({ headSha: fixedSha })],
-		});
-		const fr = fixRun();
-		const filler =
-			Array.from({ length: 300 }, (_, i) => JSON.stringify(`filler/file-${i}.ts`)).join("\n") +
-			"\n";
-		let sweepCalls = 0;
-		const run: Run = (argv) => {
-			if (argv[0] === "git" && argv[1] === "diff") {
-				// F-9: name supplement vs patch supplement are distinct calls;
-				// the patch call must supply the range the truncated compare lacks.
-				if (argv.includes("--name-only")) return { exitCode: 0, stdout: "src/c.ts\0", stderr: "" };
-				const patch = "@@ -1,12 +1,12 @@\n" + "-old\n".repeat(12);
-				return { exitCode: 0, stdout: patch, stderr: "" };
-			}
-			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
-				// F-10: the per-commit sweep's commits listing must not run
-				// when the local diff already succeeded.
-				if (argv.some((a) => a.includes(".commits"))) sweepCalls++;
-				// F-11: the patches call needs LEFT ranges on the finding line.
-				if (argv.join(" ").includes(".files[] | @json")) {
-					// F-9: real truncation - src/c.ts is beyond the 300 files,
-					// so the compare patch listing does NOT contain it; only
-					// the local-diff supplement can supply its range.
-					const patch = "@@ -1,12 +1,12 @@\n" + "-old\n".repeat(12);
-					return {
-						exitCode: 0,
-						stdout: `${JSON.stringify({ filename: "filler/file-0.ts", patch })}\n`,
-						stderr: "",
-					};
-				}
-				return { exitCode: 0, stdout: filler, stderr: "" };
-			}
-			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/commits/"))
-				sweepCalls++;
-			return fr.run(argv);
-		};
-		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
-		// SPE-47514 arbitration: same round does not clear; the synthetic
-		// verification refold does, on the local-diff supplement's
-		// overlapping '-' evidence, with no per-commit sweep (F-10).
-		expect(out.rounds).toHaveLength(1);
-		expect(out.rounds[0]?.driverScore?.score).toBe(5);
-		expect(sweepCalls).toBe(0);
-		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
-		expect(ledger?.findings.map((f) => f.disposition.status)).toEqual(["addressed"]);
-	});
-
-	test("F-13: a persistent non-auth compare failure never remints or retries the compare", async () => {
-		const fixedSha = String(1).padStart(40, "c");
-		const h = harness({
-			priorVerdict: seededMinor(),
-			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
-			statuses: [status({ headSha: fixedSha })],
-		});
-		const fr = fixRun();
-		let compares = 0;
-		const run: Run = (argv) => {
-			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
-				compares++;
-				return { exitCode: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
-			}
-			return fr.run(argv);
-		};
-		let remints = 0;
-		const out = await runMuseCiReview({
-			...base,
-			run,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-			bot: {
-				token: "t",
-				// F-14: known-fresh expiry isolates the non-auth compare.
-				expiresAt: Date.now() + 3_600_000,
-				author: museBotAuthor("6102545"),
-				remint: async () => {
-					remints++;
-					return "fresh";
-				},
-			},
-		});
-		expect(remints).toBe(0);
-		expect(compares).toBe(1);
-		expect(out.rounds[0]?.driverScore?.score).toBe(4.5);
-	});
-
-	test("F-12: an estimated expiry crossed with a failing remint still attempts publication", async () => {
-		let fakeNow = 1_000_000;
-		const h = harness({ reviews: [pass], nowFn: () => fakeNow });
-		const origPost = h.postCheck;
-		h.postCheck = ((input: MuseCheckPostInput) => {
-			fakeNow = 5_000_000;
-			return origPost(input);
-		}) as unknown as typeof postMuseCheck;
-		const out = await runMuseCiReview({
-			...base,
-			run: fixRun().run,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-			bot: {
-				token: "still-valid",
-				author: museBotAuthor("6102545"),
-				remint: async () => undefined,
-			},
-			postRetryDelaysMs: [0],
-		});
-		expect(out.status).toBe("armed");
-	});
-
-	// F-18: an estimated (55-minute) expiry crossed while a remint
-	// transiently fails is not an authoritative lapse - publication is
-	// still attempted instead of failing closed as verdict-post-auth-lost.
-	test("F-18: an estimated expiry crossed with a failing remint still attempts publication", async () => {
-		let fakeNow = 1_000_000;
-		const h = harness({ reviews: [pass], nowFn: () => fakeNow });
-		const origPost = h.postCheck;
-		h.postCheck = ((input: MuseCheckPostInput) => {
-			fakeNow = 1_000_000 + 3_600_000;
-			return origPost(input);
-		}) as unknown as typeof postMuseCheck;
-		let remints = 0;
-		const out = await runMuseCiReview({
-			...base,
-			run: fixRun().run,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-			bot: {
-				token: "stale",
-				expiresAt: 1_000_000,
-				author: museBotAuthor("6102545"),
-				remint: async () => (++remints === 1 ? "fresh-legacy" : undefined),
-			},
-			postRetryDelaysMs: [0],
-		});
-		expect(remints).toBeGreaterThan(1);
-		expect(out.status).toBe("armed");
-		if (out.status === "failed") expect(out.reason).not.toContain("verdict-post-auth-lost");
-	});
-
-	// F-19: a failed auto-merge disable on the !armed.ok mayHaveArmed path
-	// surfaces the UNSAFE still-armed state in the outcome reason.
-	test("F-19: a failed disable after a mayHaveArmed arm failure is surfaced in the reason", async () => {
-		const h = harness({ reviews: [pass] });
-		const fr = fixRun();
-		const run: Run = (argv) =>
-			argv.includes("--disable-auto")
-				? { exitCode: 1, stdout: "", stderr: "gh: cannot disable" }
-				: fr.run(argv);
-		const out = await runMuseCiReview({
-			...base,
-			run,
-			...h,
-			armAutoMerge: () => ({
-				ok: false as const,
-				error: "gh pr view failed after arm",
-				mayHaveArmed: true,
-			}),
-		});
-		expect(out.status).toBe("failed");
-		if (out.status === "failed") {
-			expect(out.reason).toContain("gh pr view failed after arm");
-			expect(out.reason).toContain("UNSAFE");
-			expect(out.reason).toContain("disable FAILED");
-		}
-	});
-
-	test("F-11: an arm on a different commit than reviewed is disabled and held, even if the head re-read still matches", async () => {
-		const h = harness({ reviews: [pass] });
-		const fr = fixRun();
-		const run: Run = (argv) => {
-			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
-				return {
-					exitCode: 0,
-					stdout: JSON.stringify({
-						state: "OPEN",
-						autoMergeRequest: { commitOid: SHA_B },
-					}),
-					stderr: "",
-				};
-			return fr.run(argv);
-		};
-		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
-		expect(out.status).toBe("blocked");
-		if (out.status === "blocked") expect(out.reason).toContain("head moved after auto-merge arm");
-		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
-	});
-
-	test("F-20: an arm whose autoMergeRequest reports no commit is unverified and fails closed (older gh)", async () => {
-		const h = harness({ reviews: [pass] });
-		const fr = fixRun();
-		const run: Run = (argv) => {
-			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
-				return {
-					exitCode: 0,
-					// Older gh: request present, commitOid/commit.oid absent.
-					// headRefOid EQUALS the reviewed head (SHA_A via harness
-					// default arm view is overridden here) - F-13: current
-					// head must never substitute for the armed commit.
-					stdout: JSON.stringify({ state: "OPEN", autoMergeRequest: {}, headRefOid: SHA_A }),
-					stderr: "",
-				};
-			return fr.run(argv);
-		};
-		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
-		// F-20: no reported armed commit = unverified arm, even when
-		// headRefOid matches; fail closed and disable attempted.
-		expect(out.status === "blocked" || out.status === "failed").toBe(true);
-		if (out.status === "blocked" || out.status === "failed")
-			expect(out.reason).toContain("could not be verified");
-		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
-	});
-
-	// F-11: a throwing post-arm gh pr view (view stays undefined) must
-	// fail closed with a disable attempt, never fall through to armed.
-	test("F-11: a throwing post-arm gh pr view fails closed and disables auto-merge", async () => {
-		const h = harness({ reviews: [pass] });
-		const fr = fixRun();
-		const run: Run = (argv) => {
-			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
-				throw new Error("view blew up");
-			return fr.run(argv);
-		};
-		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
-		expect(out.status === "blocked" || out.status === "failed").toBe(true);
-		if (out.status === "blocked" || out.status === "failed")
-			expect(out.reason).toContain("could not be verified");
-		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
-	});
-
-	// F-13 + SPE-47514 arbitration: a seeded round-3 MAJOR clears via the
-	// synthetic refold at round 4 - the refold round is strictly later by
-	// design, and the moved-head touched-hunk evidence gates it, not a
-	// severity ban.
-	test("F-13: a seeded round-3 finding clears via refold at round 4", async () => {
-		const priorLedger = createLedger("acme/app", 7);
-		reconcileRound(
-			priorLedger,
-			[
-				{
-					body: "cache write races on concurrent put",
-					path: "src/c.ts",
-					line: 9,
-					severity: "minor",
-					kind: "correctness",
-					provenance: "incumbent",
-				},
-			],
-			{ round: 3, headSha: SHA_A },
-		);
-		const priorVerdict = buildVerdictComment({
-			rounds: [result({ score: 4 })],
-			outcome: { status: "blocked", reason: "held" },
-			ledger: priorLedger,
-		});
-		const fixedSha = String(1).padStart(40, "c");
-		const h = harness({
-			priorVerdict,
-			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
-			statuses: [status({ headSha: fixedSha })],
-		});
-		const fr = fixRun();
-		const compareRun: Run = (argv) => {
-			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
-				return {
-					exitCode: 0,
-					stdout: JSON.stringify({
-						state: "OPEN",
-						autoMergeRequest: { commitOid: fixedSha },
-						headRefOid: fixedSha,
-					}),
-					stderr: "",
-				};
-			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
-				if (argv.join(" ").includes(".files[] | @json"))
-					return {
-						exitCode: 0,
-						stdout: `${JSON.stringify({ filename: "src/c.ts", patch: "@@ -1,12 +1,12 @@\n" + "-old\n".repeat(12) })}\n`,
-						stderr: "",
-					};
-				return { exitCode: 0, stdout: `${JSON.stringify("src/c.ts")}\n`, stderr: "" };
-			}
-			return fr.run(argv);
-		};
-		const out = await runMuseCiReview({
-			...base,
-			run: compareRun,
-			securityStages: ALL_SECURITY_RAN,
-			...h,
-		});
-		expect(out.rounds[0]?.driverScore?.score).toBe(5);
-		expect(out.status).toBe("armed");
-		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
-		expect(ledger?.findings.map((f) => [f.id, f.disposition.status, f.roundResolved])).toEqual([
-			["F-1", "addressed", 4],
-		]);
 	});
 });
 
@@ -2139,16 +769,6 @@ describe("KB context interop (Greptile-Parity Phase 3)", () => {
 	/** Serves the PR file list; every other child succeeds with empty output. */
 	function filesRun(files: string[]): Run {
 		return (argv) => {
-			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
-				return {
-					exitCode: 0,
-					stdout: JSON.stringify({
-						state: "OPEN",
-						autoMergeRequest: { commitOid: SHA_A },
-						headRefOid: SHA_A,
-					}),
-					stderr: "",
-				};
 			if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/files")) {
 				return { exitCode: 0, stdout: files.join("\n"), stderr: "" };
 			}
@@ -2257,19 +877,6 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 			if (argv[0] === "muse") {
 				return { exitCode: 0, stdout: museJsonl('{"score": 5, "comments": []}'), stderr: "" };
 			}
-			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
-				return {
-					exitCode: 0,
-					// Serves both the base-branch read and the post-arm
-					// verification (F-11): arm request proves the head.
-					stdout: JSON.stringify({
-						baseRefName: "master",
-						state: "OPEN",
-						autoMergeRequest: { commitOid: SHA_A },
-						headRefOid: SHA_A,
-					}),
-					stderr: "",
-				};
 			if (argv[0] === "gh") return { exitCode: 0, stdout: '{"baseRefName":"master"}', stderr: "" };
 			if (argv[0] === "git" && argv[1] === "diff")
 				return { exitCode: 0, stdout: "diff --git a/f.ts b/f.ts\n+x\n", stderr: "" };

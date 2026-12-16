@@ -21,6 +21,7 @@
  * to finding ids, and a finding counts as addressed only when a later
  * round, reviewing the fixed head, no longer raises it.
  */
+import { type ChangedRanges, locationChanged } from "./finding-evidence.ts";
 import { GREPTILE_MAX_SCORE } from "./types.ts";
 
 /** Rubric version stamped on every finding and computed score. Changes are owner-only. */
@@ -81,38 +82,6 @@ export interface FindingLocation {
 	side?: "LEFT" | "RIGHT";
 }
 
-/**
- * One changed hunk's line span in a per-head diff, covering both the old-side
- * and new-side ranges of the hunk (so a flagged old line deleted by the fix
- * still overlaps). High-stakes findings (blocker/major/security) clear only
- * when such a range overlaps the flagged line(s) - a same-file touch elsewhere
- * (e.g. a comment-only edit far from the flagged code) is not evidence.
- */
-export interface TouchedRange {
-	lineStart: number;
-	lineEnd: number;
-	/**
-	 * Side of the inter-head patch that produced the range: "LEFT" = '-'
-	 * lines (raised-head coordinates), "RIGHT" = '+' lines (current-head
-	 * coordinates). Untagged ranges supplied directly by a caller are
-	 * treated as raised-head coordinates. A RIGHT-side finding line lives
-	 * in raised-head coordinates, so only LEFT/untagged ranges are
-	 * comparable to it; RIGHT ('+') ranges are in shifted current-head
-	 * coordinates and must never overlap a stale line numerically.
-	 */
-	side?: "LEFT" | "RIGHT";
-	/**
-	 * Insertion anchor emitted for a '+' block (see touchedRangesFromPatch):
-	 * proves only proximity to the flagged line, not that the flagged code
-	 * changed. Never sufficient evidence for high-stakes findings
-	 * (blocker/major/security) in any round, nor for any finding in the
-	 * synthetic verification refold; both require an actual '-' overlap.
-	 * It never counts for any finding in any round (F-12/F-14):
-	 * an insertion cannot prove the flagged code changed.
-	 */
-	anchor?: boolean;
-}
-
 /** One located, first-class finding record. The full text lives in `body`; nothing truncates it. */
 export interface Finding {
 	/** Stable per PR ("F-1", "F-2", ...), never reused within the PR. */
@@ -147,6 +116,12 @@ export interface Finding {
 	 * ablation can compare rounds with and without a pack on record.
 	 */
 	kbPackPresent?: boolean;
+	/**
+	 * Distinct heads, other than the one that raised this finding, whose full
+	 * review did not re-raise it while its location had changed. Reset when the
+	 * finding is raised again; see CLEAN_HEADS_REQUIRED.
+	 */
+	cleanHeads?: string[];
 }
 
 /** A raw finding as one review round produces it, before ledger reconciliation assigns identity. */
@@ -327,223 +302,44 @@ export interface ReconcileResult {
 }
 
 /**
+ * Clean reviews of changed code a finding needs before it clears: blockers and
+ * security findings need two distinct heads, everything else one. Majors stay
+ * at one deliberately: a fix loop produces one fixer commit per round, so a
+ * second clean head would stop every fix loop one review short of arming.
+ */
+export const CLEAN_HEADS_REQUIRED = { strict: 2, other: 1 } as const;
+
+function cleanHeadsRequired(finding: Finding): number {
+	return finding.severity === "blocker" || finding.kind === "security"
+		? CLEAN_HEADS_REQUIRED.strict
+		: CLEAN_HEADS_REQUIRED.other;
+}
+
+/**
  * Folds one round's raw findings into the ledger. A raw finding matching an
  * open ledger finding (same match key) re-raises it: location and head move
  * to the new round's values, identity and disposition stay. An unmatched
- * raw finding becomes a new record with the next id. An open finding this
- * round does not raise counts as addressed when the fold carries evidence
- * that the finding no longer reproduces:
- * - the fold reviews a LATER round of this ledger (`roundRaised < round`)
- *   at a DIFFERENT head with touched-path evidence for the finding's
- *   file (a fold over the same head clears nothing), or
- * - the fold is at the SAME round but a DIFFERENT head, AND the caller
- *   supplies `touchedPaths` evidence that the diff since the finding was
- *   raised touched the finding's file. This is the cross-run case: a fresh
- *   driver run seeds its ledger from the prior verdict comment and folds
- *   its first round at round 1, where the same-round rule alone could
- *   never address anything - stale already-fixed findings would latch the
- *   driver score down forever (the 0/5 latch, SPE-47514).
- * Anti-gaming: a head change ALONE is never evidence - a
- * trivial/cosmetic commit that moves `headSha` without touching the
- * finding's file, followed by a reviewer who stochastically misses the
- * unchanged code, must not clear it at any severity. A located finding
- * clears only on a moved head whose per-head diff touched its file
- * plus non-reproduction, and any fold over the same head clears
- * nothing. Every located finding at every severity also requires a
- * later round: a same-round cross-run fold never clears
- * on touched-path evidence alone, because a cosmetic touch plus a
- * stochastic reviewer miss is not a semantic fix (a misclassified
- * security defect must not launder to 5/5 either). F-17/F-21: this is
- * the severity contract everywhere - blocker/major/security findings
- * never clear on touched-path evidence alone in any fold (main or
- * synthetic); they require a supplied ranges channel with an
- * overlapping '-' hunk in a real later round, and never clear through
- * the synthetic refold at all. Callers supplying
- * touched-path evidence fail
- * closed for located findings when it does not show their file touched;
- * callers supplying NO evidence (neither field) fail closed unless they
- * explicitly opt into the legacy later-round rule
- * (`allowLegacyLaterRoundWithoutEvidence`).
- * Unlocated findings never auto-address by disappearance when any
- * evidence channel is supplied, at every severity (later round + moved
- * head alone is never evidence); the legacy disappearance rule applies
- * only on explicit opt-in with no evidence supplied.
- * Disputed
- * findings are exempt from the auto-transition either way: a dispute is a
- * human stance, and disappearance alone does not settle it.
- */
-/**
- * Ranges-aware eligibility shared by reconcileRound's later-round rule and
- * the driver's verification-fold candidate filter (F-8): the flagged lines
- * must overlap a LEFT/untagged range from the finding's own head entry.
- * A missing per-head ranges entry fails closed - it must never downgrade
- * to touched-path evidence alone (the driver sets a present-but-empty
- * entry on patch-fetch failure, so absence means ranges were skipped or
- * unavailable for that head, bypassing the hunk-overlap gate).
- * Ledger paths are matched trimmed as well as exactly, so surrounding
- * whitespace in a seeded ledger path cannot silently miss exact
- * JSON-parsed filenames.
+ * raw finding becomes a new record with the next id.
  *
- * LEFT-side findings: a finding anchored to the base (LEFT) side carries
- * its line in base coordinates, which are not comparable to the
- * raised-head coordinates of inter-head '-' ranges without mapping the
- * line through the PR diff, and no such mapping is supplied here. A
- * LEFT finding WITH a line therefore fails closed unconditionally and
- * never auto-addresses short of a manual waived/false-positive
- * disposition - this permanent latch is deliberate fail-closed
- * behaviour, not an oversight, and is pinned by tests. (A path-only
- * LEFT finding has no base line to map and follows the path-only rule.)
- * Insertion anchors never suffice here (see findingEvidenceEligible's
- * comparable filter), matching the high-stakes '-' requirement in
- * reconcileRound.
- *
- * Severity: the synthetic refold carries NO new review, so content-blind
- * '-' overlap alone (a cosmetic edit can yield one) must never clear a
- * blocker/major/security finding - those require a real later round that
- * re-reviews the moved head. Only minor/nit non-security located
- * findings qualify here, on moved head + own-head touched path +
- * overlapping '-' hunk. Unlocated findings have no file evidence to fold
- * on and fail closed at every severity; only an explicit human
- * disposition (or the legacy no-evidence opt-in in reconcileRound)
- * resolves them.
+ * An open finding this round does not raise is addressed only on evidence,
+ * never on disappearance alone (a reviewer miss must not launder a finding):
+ * the reviewed head differs from the head that raised it, its location is in
+ * the diff between the two heads (`changedSince`; absent evidence keeps a
+ * located finding open), and enough distinct heads have reviewed it clean
+ * (CLEAN_HEADS_REQUIRED). Rounds restart at 1 on every CI run, so the head,
+ * not the round number, is what separates a fresh review from a repeat.
+ * Disputed findings are exempt: a dispute is a human stance.
  */
-export function findingEvidenceEligible(
-	finding: Finding,
-	touchedPathsByHead: Readonly<Record<string, readonly string[]>>,
-	touchedRangesByHead: Readonly<Record<string, Readonly<Record<string, readonly TouchedRange[]>>>>,
-	currentHeadSha?: string,
-	round?: number,
-): boolean {
-	// F-13: mirror reconcileRound's predicate for the refold round: only an
-	// OPEN finding, strictly earlier than the fold round, on a moved head.
-	// The synthetic refold carries no new review, so the severity ban
-	// below is the contract: blocker/major/security NEVER clear here.
-	if (finding.disposition.status !== "open") return false;
-	if (round !== undefined && round <= finding.roundRaised) return false;
-	// Rubric: the synthetic refold carries no new review, so
-	// blocker/major/security findings NEVER clear through it; they
-	// require a real later round. Only minor/nit non-security qualify.
-	if (
-		finding.severity === "blocker" ||
-		finding.severity === "major" ||
-		finding.kind === "security"
-	)
-		return false;
-	if (!finding.headSha) return false;
-	const rawPath = finding.location?.path;
-	const path = typeof rawPath === "string" ? rawPath.trim() : "";
-	if (path.length === 0) {
-		// F-21: unlocated findings have no file evidence to fold on, so a
-		// moved head alone (laterRound && headMoved) is never evidence -
-		// an unrelated commit plus a reviewer miss must not launder them.
-		// Fail closed at every severity; only an explicit human
-		// waived/false-positive disposition (or the legacy no-evidence
-		// opt-in in reconcileRound) resolves them.
-		return false;
-	}
-	if (typeof rawPath !== "string") return false;
-	// F-8: the candidate predicate must match reconcileRound's eligible
-	// predicate: the finding's own head must appear in the per-head touched
-	// paths (exact or trimmed) and, when a current head is supplied, it must
-	// differ from the raised head. Ranges presence alone is not enough.
-	if (currentHeadSha !== undefined && finding.headSha === currentHeadSha) return false;
-	const own = (o: unknown, k: string): boolean =>
-		typeof o === "object" && o !== null && Object.prototype.hasOwnProperty.call(o, k);
-	// F-18: own-property + Array guard - a plain-object record keyed by an
-	// attacker-controlled headSha ("toString", "__proto__", ...) must never
-	// surface an inherited Object.prototype member here.
-	const touchedForHead = own(touchedPathsByHead, finding.headSha)
-		? touchedPathsByHead[finding.headSha]
-		: undefined;
-	if (
-		!Array.isArray(touchedForHead) ||
-		!(touchedForHead.includes(rawPath) || touchedForHead.includes(path))
-	)
-		return false;
-	const rangesForHead = own(touchedRangesByHead, finding.headSha)
-		? touchedRangesByHead[finding.headSha]
-		: undefined;
-	if (typeof rangesForHead === "object" && rangesForHead !== null) {
-		const ownRanges = own(rangesForHead, rawPath)
-			? rangesForHead[rawPath]
-			: own(rangesForHead, path)
-				? rangesForHead[path]
-				: undefined;
-		const ranges = Array.isArray(ownRanges) ? ownRanges : [];
-		// F-12: insertion anchors never suffice for the verification fold.
-		const comparable = ranges.filter(
-			(r) =>
-				Number.isFinite(r.lineStart) &&
-				Number.isFinite(r.lineEnd) &&
-				r.lineStart >= 1 &&
-				r.lineEnd >= r.lineStart &&
-				(r.side === undefined || r.side === "LEFT") &&
-				!r.anchor,
-		);
-		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
-		const fEnd = finding.location?.lineEnd ?? finding.location?.lineStart;
-		// F-9: a path-only finding has no flagged line to overlap, so any
-		// comparable hunk anywhere in its file is unrelated-edit evidence;
-		// the refold filter fails closed for path-only findings entirely
-		// (a real later round still governs minor/nit path-only clears).
-		if (fStart === undefined || fEnd === undefined) return false;
-		if (finding.location?.side === "LEFT") return false;
-		return comparable.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
-	}
-	// F-8: no ranges entry for this head - fail closed, never fall back
-	// to touched-path evidence alone (see doc above).
-	return false;
-}
-
 export function reconcileRound(
 	ledger: FindingLedger,
 	raws: readonly RawFinding[],
 	input: {
 		round: number;
 		headSha: string;
-		/**
-		 * Paths changed between a finding's raised head and `headSha`.
-		 * Required evidence for the same-round head-change address;
-		 * absent/empty fails closed. Prefer `touchedPathsByHead` (keyed by
-		 * the finding's raised headSha) so one head's diff cannot clear a
-		 * finding raised on another head; `touchedPaths` (union) is the
-		 * legacy fallback when no per-head map is supplied.
-		 */
-		touchedPaths?: readonly string[];
-		touchedPathsByHead?: Readonly<Record<string, readonly string[]>>;
-		/**
-		 * Changed-hunk line ranges per path (union fallback, cf. touchedPaths).
-		 * Required evidence for high-stakes located findings when a ranges
-		 * channel is supplied: the range must overlap the flagged line(s);
-		 * a supplied channel with no overlap fails closed. When NO ranges
-		 * channel is supplied at all, touched-path evidence suffices.
-		 */
-		touchedRanges?: Readonly<Record<string, readonly TouchedRange[]>>;
-		/** Per-head form of `touchedRanges`, keyed by the finding's raised headSha. */
-		touchedRangesByHead?: Readonly<
-			Record<string, Readonly<Record<string, readonly TouchedRange[]>>>
-		>;
-		/**
-		 * Explicit opt-in ONLY for the legacy no-evidence rule (later round +
-		 * moved head clears a located finding). Default (absent) is fail-closed:
-		 * no touched-file evidence clears nothing located. The shipped driver
-		 * never sets this.
-		 */
-		allowLegacyLaterRoundWithoutEvidence?: boolean;
-		/** F-12: when true (verification refold), '+' insertion anchors do not count as overlap. */
-		excludeInsertionAnchors?: boolean;
+		/** Raised-head line ranges changed between `raisedHead` and this round's head, when a diff is available. */
+		changedSince?: (raisedHead: string) => ChangedRanges | undefined;
 	},
 ): ReconcileResult {
-	// F-8: empty/blank entries are not evidence for any file; filtering
-	// them out stops an unlocated finding (no path) matching "".
-	const nonEmpty = (paths: readonly string[]): string[] =>
-		paths.filter((p) => typeof p === "string" && p.trim().length > 0);
-	const touchedPaths = new Set(nonEmpty(input.touchedPaths ?? []));
-	const touchedPathsByHead = new Map<string, Set<string>>();
-	if (input.touchedPathsByHead) {
-		for (const [h, paths] of Object.entries(input.touchedPathsByHead))
-			touchedPathsByHead.set(h, new Set(nonEmpty(paths)));
-	}
 	const openByKey = new Map<string, Finding>();
 	for (const finding of ledger.findings) {
 		if (finding.disposition.status === "open" || finding.disposition.status === "disputed") {
@@ -565,6 +361,7 @@ export function reconcileRound(
 		if (existing) {
 			if (seen.has(existing.id)) continue; // the round raised it twice; one record stands
 			existing.headSha = input.headSha;
+			delete existing.cleanHeads;
 			if (raw.path) {
 				existing.location = {
 					path: raw.path,
@@ -604,198 +401,31 @@ export function reconcileRound(
 		seen.add(finding.id);
 	}
 	const addressed: Finding[] = [];
-	// Evidence-channel presence: the driver always supplies per-head touched
-	// paths (possibly empty/failed-closed). F-9: when NO evidence is supplied
-	// the default is fail-closed (nothing located clears); the legacy
-	// later-round rule applies only behind explicit opt-in.
-	const evidenceSupplied =
-		input.touchedPaths !== undefined ||
-		input.touchedPathsByHead !== undefined ||
-		input.touchedRanges !== undefined ||
-		input.touchedRangesByHead !== undefined;
-	const rangesOverlapFinding = (finding: Finding, path: string): boolean => {
-		// F-9: union ranges must never supply per-head evidence when a
-		// per-head touched-path channel was supplied - another head's union
-		// hunk overlapping the flagged line would bypass per-head isolation.
-		// F-12: union ranges are used ONLY by a ranges-only caller (no path
-		// channel at all). Any supplied path channel (per-head or union)
-		// bypasses the union ranges, so another head's ranges can never
-		// supply evidence alongside per-head touched paths.
-		const ownArr = (
-			rec: Readonly<Record<string, readonly TouchedRange[]>> | undefined,
-			k: string,
-		): readonly TouchedRange[] | undefined => {
-			if (rec === undefined || !Object.prototype.hasOwnProperty.call(rec, k)) return undefined;
-			const v = rec[k];
-			return Array.isArray(v) ? v : undefined;
-		};
-		const perHeadRangesByHead =
-			input.touchedRangesByHead !== undefined &&
-			Object.prototype.hasOwnProperty.call(input.touchedRangesByHead, finding.headSha)
-				? input.touchedRangesByHead[finding.headSha]
-				: undefined;
-		// F-18: union ranges are the fallback whenever no per-head ranges
-		// channel is supplied and no per-head PATH channel demands
-		// isolation. A union touchedPaths caller supplies union ranges
-		// too; suppressing them whenever any path channel exists made
-		// the documented fallback unusable.
-		// F-17: union ranges never supply evidence alongside ANY supplied
-		// path channel (per-head or union); only a ranges-only caller may
-		// use them, and touchedPathOk still requires a path entry there.
-		// F-18: union ranges (input.touchedRanges) NEVER supply evidence -
-		// not alongside any path channel, and not for ranges-only callers.
-		// Only the finding's own-head per-head ranges entry counts, so
-		// ranges evidence can never substitute for a missing per-head
-		// touched-path entry nor leak across heads.
-		const perHead =
-			input.touchedRangesByHead !== undefined
-				? (ownArr(perHeadRangesByHead, path) ?? ownArr(perHeadRangesByHead, path.trim()))
-				: undefined;
-		const valid = (perHead ?? []).filter(
-			(r) =>
-				Number.isFinite(r.lineStart) &&
-				Number.isFinite(r.lineEnd) &&
-				r.lineStart >= 1 &&
-				r.lineEnd >= r.lineStart,
-		);
-		if (valid.length === 0) return false;
-		// F-8: a RIGHT (raised-head) finding line is comparable only to
-		// patch '-' ranges (LEFT, raised-head coordinates) or untagged
-		// caller ranges (raised-head coordinates by contract). Patch '+'
-		// ranges (RIGHT) are in current-head coordinates: padding above
-		// the flagged code shifts them, so a numeric overlap with the
-		// stale line proves nothing. A LEFT (base-side) finding line is
-		// in neither inter-head coordinate system (its line is in base
-		// coordinates, unmapped through the PR diff): a LEFT finding
-		// with a line never auto-addresses here - manual
-		// waived/false-positive disposition only. See the LEFT note on
-		// findingEvidenceEligible; the latch is deliberate and tested.
-		// (Checked below, after the path-only branch, so a path-only
-		// LEFT finding - no base line to map - follows the path-only
-		// rule exactly as in findingEvidenceEligible.)
-		// Anchors never count for any finding in any round (rubric:
-		// an insertion proves only proximity, not that flagged code
-		// changed); excludeInsertionAnchors is therefore redundant but
-		// kept for the synthetic-refold call site.
-		const comparable = valid.filter(
-			(r) => (r.side === undefined || r.side === "LEFT") && !r.anchor,
-		);
-		if (comparable.length === 0) return false;
-		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
-		const fEnd = finding.location?.lineEnd ?? finding.location?.lineStart;
-		// F-9: a path-only finding has no flagged line, so any comparable
-		// hunk in its file (an unrelated edit plus one reviewer miss) is
-		// not evidence the flagged code changed: never overlaps, at any
-		// severity (reconcileRound likewise never auto-addresses it).
-		if (fStart === undefined || fEnd === undefined) return false;
-		if (finding.location?.side === "LEFT") return false;
-		return comparable.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
-	};
 	for (const finding of ledger.findings) {
-		const laterRound = finding.roundRaised < input.round;
-		// F-8: a missing/blank path is unlocated, never a path of "".
-		const locatedPath = finding.location?.path;
-		const located = typeof locatedPath === "string" && locatedPath.trim().length > 0;
-		// F-8: Set.has returns false (not nullish) on a miss, so the
-		// trimmed fallback must be a disjunction, never `??`.
-		const perHeadTouched = touchedPathsByHead.get(finding.headSha);
-		const touchedForFinding =
-			located && typeof locatedPath === "string"
-				? input.touchedPathsByHead !== undefined
-					? perHeadTouched !== undefined &&
-						(perHeadTouched.has(locatedPath) || perHeadTouched.has(locatedPath.trim()))
-					: touchedPaths.has(locatedPath) || touchedPaths.has(locatedPath.trim())
-				: false;
-		const headMoved =
-			Boolean(finding.headSha) && Boolean(input.headSha) && finding.headSha !== input.headSha;
-		// Severity gate (F-9): every located finding clears only in a
-		// later round - a same-round fold never clears on touched-path
-		// evidence alone at any severity, so a cosmetic touch plus a
-		// reviewer miss cannot launder a defect (even one misclassified
-		// minor/correctness) to 5/5 in the round it was raised. Unlocated
-		// blocker/major/security findings never auto-address; unlocated
-		// minor/nit non-security findings require a later round on a
-		// moved head. Any fold over the same head clears nothing.
-		const highStakes =
-			finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security";
-		// F-8/F-9: EVERY located finding requires a later round (same-round
-		// never clears on touch alone, any severity). F-10: when a ranges
-		// channel is supplied, high-stakes also require a touched hunk
-		// overlapping the flagged lines, not just the same path; with
-		// no ranges channel at all, touched-path evidence suffices.
-		// F-9: no evidence supplied fails closed unless legacy opted in.
-		// F-8/F-9 (round 2): ranges evidence NEVER substitutes for a missing
-		// per-head touched-path entry. It may satisfy the path part only when
-		// NO path channel was supplied at all (ranges-only caller; overlap is
-		// then already per-head-keyed). High-stakes with both channels therefore
-		// require BOTH the finding's own head's touched path AND an overlapping
-		// hunk from that same head's ranges; union ranges cannot clear via a
-		// per-head path channel that lacks the finding's head.
-		// F-12: ranges presence counts as an evidence channel, and ranges
-		// overlap NEVER substitutes for touched-path evidence. A ranges-only
-		// caller (union ranges, no per-head path entry) clears nothing.
-		const rangesChannelSupplied =
-			input.touchedRanges !== undefined || input.touchedRangesByHead !== undefined;
-		const rangesOverlap = located && rangesOverlapFinding(finding, locatedPath);
-		// F-17/F-12: touched-path evidence is mandatory from the path
-		// channel itself; ranges overlap NEVER substitutes for a missing
-		// per-head path entry (ranges-only callers clear nothing).
-		// F-17: ranges evidence never substitutes for a missing per-head
-		// touched-path entry - a ranges-only caller clears nothing located.
-		const touchedPathOk = touchedForFinding;
-		// F-8: ranges are mandatory whenever a ranges channel is supplied.
-		// With a per-head map, a missing entry for this head (ranges fetch
-		// skipped/unavailable, or recorded only paths) fails closed exactly
-		// like a present-but-empty entry: path evidence alone must never
-		// bypass the hunk-overlap gate. This matches findingEvidenceEligible.
-		// F-17: rangesOverlap is mandatory only when a ranges channel was
-		// supplied; with NO ranges channel at all, touched-path evidence
-		// suffices (rangesChannelSupplied gates it, not evidenceSupplied).
-		// F-10: a LEFT-side finding with a line never auto-addresses in any
-		// channel (ranges, touched-path-only, or legacy opt-in): its line
-		// is in base coordinates, incomparable to raised-head evidence.
-		// F-9: a path-only finding likewise never auto-addresses: with no
-		// flagged line there is no hunk whose overlap could evidence a fix.
-		const hasLine =
-			finding.location?.lineStart !== undefined || finding.location?.lineEnd !== undefined;
-		const leftLined = located && finding.location?.side === "LEFT" && hasLine;
-		const pathOnlyLocated = located && !hasLine;
-		const eligible =
-			located &&
-			!leftLined &&
-			!pathOnlyLocated
-				? evidenceSupplied
-				? headMoved &&
-				  touchedPathOk &&
-				  // Every located severity requires a later round; a
-				  // same-round fold never clears (rubric), matching
-				  // findingEvidenceEligible's round > roundRaised gate.
-				  laterRound &&
-				  // F-17: high-stakes (blocker/major/security) findings require
-				  // BOTH a supplied ranges channel AND an overlapping '-'
-				  // hunk in the main fold; touched-path evidence alone never
-				  // clears them. Manufactured cosmetic LEFT overlap is
-				  // suppressed at source in touchedRangesFromPatch (F-16).
-				  (highStakes
-					? rangesChannelSupplied && rangesOverlap
-					: !rangesChannelSupplied || rangesOverlap)
-					: input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
-				: !located &&
-				  !highStakes &&
-				  laterRound &&
-				  headMoved &&
-				  // F-21: with any evidence channel supplied, an unlocated
-				  // finding clears on NOTHING - there is no file evidence
-				  // to consult, so head movement alone never addresses it.
-				  // Legacy disappearance rule only on explicit opt-in with
-				  // no evidence supplied at all.
-				  !evidenceSupplied &&
-				  input.allowLegacyLaterRoundWithoutEvidence === true;
-		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {
-			finding.disposition = { status: "addressed", round: input.round };
-			finding.roundResolved = input.round;
-			addressed.push(finding);
+		if (
+			finding.disposition.status !== "open" ||
+			seen.has(finding.id) ||
+			finding.headSha === input.headSha
+		) {
+			continue;
 		}
+		if (
+			finding.location &&
+			!locationChanged(
+				input.changedSince?.(finding.headSha),
+				finding.location.path,
+				finding.location.lineStart,
+			)
+		) {
+			continue;
+		}
+		const heads = finding.cleanHeads ?? [];
+		if (!heads.includes(input.headSha)) heads.push(input.headSha);
+		finding.cleanHeads = heads;
+		if (heads.length < cleanHeadsRequired(finding)) continue;
+		finding.disposition = { status: "addressed", round: input.round };
+		finding.roundResolved = input.round;
+		addressed.push(finding);
 	}
 	return { raised, addressed };
 }
