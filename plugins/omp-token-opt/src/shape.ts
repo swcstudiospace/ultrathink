@@ -11,10 +11,16 @@ import { estimateTokens } from "./estimate.ts";
 // (charset selection, save/restore cursor, ...). CSI parameter bytes are
 // 0x30-0x3F (`0` to `?`, covering `:` sub-parameters and `> = < ?` privates),
 // intermediates 0x20-0x2F, final 0x40-0x7E.
-const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]/g;
+const ANSI =
+	/\x1b\[[0-?]*[ -/]*[@-~]|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\|(?=\x1b)|$)|\x1b(?:\[[0-?]*[ -/]*|[ -/]*)$|\x1b[ -/]*[0-~]/g;
 // Standard and base64url alphabets on a single line.
 const BASE64_RUN = /[A-Za-z0-9+/_-]{400,}={0,2}/g;
 const HEX_RUN = /\b[0-9a-fA-F]{400,}\b/g;
+// Wrapped dumps (base64 wrapped at 64/76 columns, PEM bodies, hex dumps):
+// consecutive pure-token lines whose stripped total reaches the single-line
+// threshold. The replacer re-checks the stripped length and alphabet.
+const WRAPPED_HEX = /^[0-9a-fA-F]{40,120}(?:\r?\n[0-9a-fA-F]{40,120})+/gm;
+const WRAPPED_B64 = /^[A-Za-z0-9+/_-]{40,120}={0,2}(?:\r?\n[A-Za-z0-9+/_-]{40,120}={0,2})+/gm;
 
 function elisionMarker(count: number, recoveryKey: string): string {
 	return `token-opt: ${count} blob(s) elided; full text: read_span path=${recoveryKey}`;
@@ -81,8 +87,23 @@ export function elideBlobs(text: string, recoveryKey: string): { text: string; c
 		count += 1;
 		return `[${kind} ${match.length} chars elided]`;
 	};
-	// Hex first: it is the stricter pattern, and every hex run also matches the base64 alphabet.
-	let out = text.replace(HEX_RUN, (match) =>
+	// Wrapped hex/base64 blocks first: a wrapped dump never matches the
+	// single-line runs below, so without this it would fall through to the
+	// irrecoverable cap instead of the recoverable marker path. Hex first:
+	// it is the stricter pattern, and every hex run also matches base64.
+	let out = text.replace(WRAPPED_HEX, (match) => {
+		const stripped = match.replace(/\s/g, "");
+		if (stripped.length < 400 || new Set(stripped).size < 4) return match;
+		count += 1;
+		return `[hex ${stripped.length} chars elided]`;
+	});
+	out = out.replace(WRAPPED_B64, (match) => {
+		const stripped = match.replace(/\s/g, "");
+		if (stripped.length < 400 || !looksLikeBase64(stripped)) return match;
+		count += 1;
+		return `[base64 ${stripped.length} chars elided]`;
+	});
+	out = out.replace(HEX_RUN, (match) =>
 		new Set(match).size >= 4 ? replace("hex")(match) : match,
 	);
 	out = out.replace(BASE64_RUN, (match) =>
@@ -110,6 +131,14 @@ export interface ShapedShrink {
 	baseline: number;
 	current: number;
 	elided: number;
+	/**
+	 * Post-normalize, pre-elision text: the only form a caller may archive
+	 * for recovery. When `normalizeOutput` is on this has every terminal
+	 * control sequence stripped, so recovery can never reintroduce payloads
+	 * (e.g. instruction text inside an APC/DCS/OSC string) that shaping
+	 * removed from the visible text.
+	 */
+	archivableText: string;
 }
 
 /** The whole non-read tool-result pipeline: shape, then cap. `baseline` is always measured on the original text. */
@@ -119,6 +148,7 @@ export function shapeAndShrink(
 	cap: number,
 	recoveryKey: string,
 ): ShapedShrink {
+	const archivableText = flags.normalizeOutput ? normalizeOutput(text) : text;
 	const shaped = shapeToolText(text, flags, recoveryKey);
 	const shrunk = shrinkToolText(shaped.text, cap);
 	let out = shrunk.saved > 0 ? shrunk.text : shaped.text;
@@ -136,11 +166,11 @@ export function shapeAndShrink(
 	if (current >= baseline) {
 		// Nothing saved: send the original unchanged and claim no recovery
 		// pointer, so callers never archive under a key that was not sent.
-		return { text, baseline, current: baseline, elided: 0 };
+		return { text, baseline, current: baseline, elided: 0, archivableText };
 	}
 	const elided =
 		shaped.elided > 0 && recoveryKey.length > 0 && hasElisionMarker(out, recoveryKey)
 			? shaped.elided
 			: 0;
-	return { text: out, baseline, current, elided };
+	return { text: out, baseline, current, elided, archivableText };
 }

@@ -221,20 +221,30 @@ export async function replayFixtures(
 async function replayInProcess(): Promise<FixtureReplay[]> {
 	const home = process.env.HOME;
 	if (home === undefined || home === "") throw new Error("replay child needs HOME");
-	const emitted: EmittedEvent[] = [];
-	const hooks = instantiate(emitted, home);
-	emitted.length = 0;
 	const replays: FixtureReplay[] = [];
 	for (const file of listFixtureFiles()) {
-		// No skim-archive state carries between fixtures.
+		// Fresh instance, fresh HOME (hence a fresh on-disk ledger), and no
+		// skim-archive state per fixture: each golden is reproducible in
+		// isolation, with no savings points or provider totals carried over
+		// from earlier fixtures on the shared host/session ledger.
 		clearSkimArchive();
-		const fixture = loadFixture(file);
+		const fixtureHome = mkdtempSync(join(home, "fixture-"));
+		const previousHome = process.env.HOME;
+		process.env.HOME = fixtureHome;
+		const emitted: EmittedEvent[] = [];
+		let hooks: Hooks;
+		try {
+			hooks = instantiate(emitted, fixtureHome);
+		} finally {
+			process.env.HOME = previousHome;
+		}
 		emitted.length = 0;
+		const fixture = loadFixture(file);
 		const before = textOf(fixture.content);
 		const toolCall = await hooks.toolCall({
 			toolName: fixture.toolName,
 			input: structuredClone(fixture.input),
-			cwd: home,
+			cwd: fixtureHome,
 		});
 		const toolResult = hooks.toolResult({
 			toolName: fixture.toolName,

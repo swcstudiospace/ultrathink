@@ -3,34 +3,9 @@
     {
       "event": "token-opt:savings",
       "payload": {
-        "baselineTokens": 28166,
-        "cacheHitPct": 0,
-        "currentTokens": 6411,
+        "baselineTokens": 7307,
+        "currentTokens": 384,
         "points": [
-          {
-            "baseline": 10677,
-            "current": 1507,
-            "saved": 9170,
-            "source": "compress"
-          },
-          {
-            "baseline": 1866,
-            "current": 1506,
-            "saved": 360,
-            "source": "compress"
-          },
-          {
-            "baseline": 4158,
-            "current": 1507,
-            "saved": 2651,
-            "source": "compress"
-          },
-          {
-            "baseline": 4158,
-            "current": 1507,
-            "saved": 2651,
-            "source": "compress"
-          },
           {
             "baseline": 7307,
             "current": 384,
@@ -38,11 +13,7 @@
             "source": "compress"
           }
         ],
-        "providerCacheRead": 0,
-        "providerCacheWrite": 0,
-        "providerInput": 21872,
-        "providerOutput": 0,
-        "savedTokens": 21755,
+        "savedTokens": 6923,
         "sessionId": "bench-session",
         "v": 1
       }
@@ -50,34 +21,10 @@
     {
       "event": "token-opt:savings",
       "payload": {
-        "baselineTokens": 28166,
+        "baselineTokens": 7307,
         "cacheHitPct": 0,
-        "currentTokens": 6411,
+        "currentTokens": 384,
         "points": [
-          {
-            "baseline": 10677,
-            "current": 1507,
-            "saved": 9170,
-            "source": "compress"
-          },
-          {
-            "baseline": 1866,
-            "current": 1506,
-            "saved": 360,
-            "source": "compress"
-          },
-          {
-            "baseline": 4158,
-            "current": 1507,
-            "saved": 2651,
-            "source": "compress"
-          },
-          {
-            "baseline": 4158,
-            "current": 1507,
-            "saved": 2651,
-            "source": "compress"
-          },
           {
             "baseline": 7307,
             "current": 384,
@@ -87,9 +34,9 @@
         ],
         "providerCacheRead": 0,
         "providerCacheWrite": 0,
-        "providerInput": 29179,
+        "providerInput": 7307,
         "providerOutput": 0,
-        "savedTokens": 21755,
+        "savedTokens": 6923,
         "sessionId": "bench-session",
         "v": 1
       }

@@ -33,6 +33,13 @@ describe("normalizeOutput", () => {
 	test("plain text is returned unchanged", () => {
 		expect(normalizeOutput("plain  text\n\n\n\n\nend ")).toBe("plain  text\n\n\n\n\nend ");
 	});
+	test("strips unterminated string sequences and incomplete sequences at end of text", () => {
+		expect(normalizeOutput("ok \x1b]8;;https://e.test")).toBe("ok ");
+		expect(normalizeOutput("ok\x1b[31")).toBe("ok");
+		expect(normalizeOutput("ok\x1b")).toBe("ok");
+		expect(normalizeOutput("ok\x1b(")).toBe("ok");
+		expect(normalizeOutput("\x1b_Gpayload\x1b\\visible")).toBe("visible");
+	});
 });
 
 describe("elideBlobs", () => {
@@ -50,6 +57,19 @@ describe("elideBlobs", () => {
 	test("leaves a long bare alphanumeric token alone", () => {
 		expect(elideBlobs(`id=${"a".repeat(500)}`, "k").count).toBe(0);
 	});
+	test("elides base64 and hex dumps wrapped at standard column widths", () => {
+		const wrappedB64 = b64(760).match(/.{76}/g)?.join("\n");
+		const out = elideBlobs(`head\n${wrappedB64}\ntail`, "result:bash:3");
+		expect(out.count).toBe(1);
+		expect(out.text).toContain("[base64 760 chars elided]");
+		expect(out.text).toContain("tail");
+		const wrappedHex = "ab12".repeat(120).match(/.{64}/g)?.join("\n");
+		const hexOut = elideBlobs(`head\n${wrappedHex}\ntail`, "result:bash:4");
+		expect(hexOut.count).toBe(1);
+		expect(hexOut.text).toContain("[hex 480 chars elided]");
+		const shortWrapped = b64(152).match(/.{76}/g)?.join("\n");
+		expect(elideBlobs(`head\n${shortWrapped}\ntail`, "k").count).toBe(0);
+	});
 	test("returns the text unchanged when there is nothing to elide", () => {
 		expect(elideBlobs("hello world", "k")).toEqual({ text: "hello world", count: 0 });
 	});
@@ -59,8 +79,9 @@ describe("elideBlobs", () => {
 		).toBe(false);
 	});
 	test("the archived original is recoverable by read_span", () => {
-		rememberSkim("result:bash:2", `line1\n${b64(600)}\nline3`);
-		expect(readSkimSpan("result:bash:2", 3, 3)).toBe("line3");
+		rememberSkim("result:bash:2", `line1\n${b64(600)}\nline3`, "owner-a");
+		expect(readSkimSpan("result:bash:2", 3, 3, "owner-a")).toBe("line3");
+		expect(readSkimSpan("result:bash:2", 3, 3)).toBeNull();
 	});
 });
 

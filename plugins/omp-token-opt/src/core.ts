@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
-import { hasElisionMarker, shapeAndShrink } from "./shape.ts";
+import { hasElisionMarker, normalizeOutput, shapeAndShrink } from "./shape.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
 import {
@@ -399,7 +399,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		prefixHash = null;
 		toolsHash = null;
 		seenResults.clear();
-		clearSkimArchive();
+		// Only the previous session's own entries: clearing the whole shared
+		// archive would also drop other instances'/sessions' recovery data.
+		clearSkimArchive(archiveOwner());
 		budget = openBudget();
 		try {
 			turnStartedAt = null;
@@ -564,7 +566,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				const capped = text.split("\n").slice(0, 200).join("\n");
+				// Defense in depth: recovery must never serve terminal control
+				// sequences the visible shaping stripped, whatever archived it.
+				const visible = flags.normalizeOutput ? normalizeOutput(text) : text;
+				const capped = visible.split("\n").slice(0, 200).join("\n");
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
 				return {
@@ -781,7 +786,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
 				let skimmed = skimSource(joined, event.input.path);
-				if (skimmed.length < joined.length) rememberSkim(event.input.path, joined, archiveOwner());
+				if (skimmed.length < joined.length)
+					rememberSkim(
+						event.input.path,
+						flags.normalizeOutput ? normalizeOutput(joined) : joined,
+						archiveOwner(),
+					);
 				if (budget) {
 					skimmed = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP)).text;
 				}
@@ -807,7 +817,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 			// Archive only when the recovery key verifiably survived shaping and the cap.
 			if (shaped.elided > 0 && hasElisionMarker(shaped.text, recoveryKey))
-				rememberSkim(recoveryKey, joined, archiveOwner());
+				rememberSkim(recoveryKey, shaped.archivableText, archiveOwner());
 			compressRecord(shaped.baseline, shaped.current, shaped.text);
 			return rewrite(shaped.text);
 		} catch {

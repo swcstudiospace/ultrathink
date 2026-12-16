@@ -3,105 +3,15 @@
     {
       "event": "token-opt:savings",
       "payload": {
-        "baselineTokens": 28260,
+        "baselineTokens": 0,
         "cacheHitPct": 0,
-        "currentTokens": 6426,
-        "points": [
-          {
-            "baseline": 10677,
-            "current": 1507,
-            "saved": 9170,
-            "source": "compress"
-          },
-          {
-            "baseline": 1866,
-            "current": 1506,
-            "saved": 360,
-            "source": "compress"
-          },
-          {
-            "baseline": 4158,
-            "current": 1507,
-            "saved": 2651,
-            "source": "compress"
-          },
-          {
-            "baseline": 4158,
-            "current": 1507,
-            "saved": 2651,
-            "source": "compress"
-          },
-          {
-            "baseline": 7307,
-            "current": 384,
-            "saved": 6923,
-            "source": "compress"
-          },
-          {
-            "baseline": 94,
-            "current": 15,
-            "saved": 79,
-            "source": "compress"
-          }
-        ],
+        "currentTokens": 0,
+        "points": [],
         "providerCacheRead": 0,
         "providerCacheWrite": 0,
-        "providerInput": 29273,
+        "providerInput": 94,
         "providerOutput": 0,
-        "savedTokens": 21834,
-        "sessionId": "bench-session",
-        "v": 1
-      }
-    },
-    {
-      "event": "token-opt:savings",
-      "payload": {
-        "baselineTokens": 28260,
-        "cacheHitPct": 0,
-        "currentTokens": 6426,
-        "points": [
-          {
-            "baseline": 10677,
-            "current": 1507,
-            "saved": 9170,
-            "source": "compress"
-          },
-          {
-            "baseline": 1866,
-            "current": 1506,
-            "saved": 360,
-            "source": "compress"
-          },
-          {
-            "baseline": 4158,
-            "current": 1507,
-            "saved": 2651,
-            "source": "compress"
-          },
-          {
-            "baseline": 4158,
-            "current": 1507,
-            "saved": 2651,
-            "source": "compress"
-          },
-          {
-            "baseline": 7307,
-            "current": 384,
-            "saved": 6923,
-            "source": "compress"
-          },
-          {
-            "baseline": 94,
-            "current": 15,
-            "saved": 79,
-            "source": "compress"
-          }
-        ],
-        "providerCacheRead": 0,
-        "providerCacheWrite": 0,
-        "providerInput": 29367,
-        "providerOutput": 0,
-        "savedTokens": 21834,
+        "savedTokens": 0,
         "sessionId": "bench-session",
         "v": 1
       }
@@ -110,15 +20,8 @@
   "fixture": "repeat-second.json",
   "tokens": {
     "baseline": 94,
-    "current": 15
+    "current": 94
   },
   "toolCall": null,
-  "toolResult": {
-    "content": [
-      {
-        "text": "token-opt: repeated grep result omitted (376 chars) for src",
-        "type": "text"
-      }
-    ]
-  }
+  "toolResult": null
 }

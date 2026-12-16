@@ -47,6 +47,19 @@ describe("blobElision through the core", () => {
 		expect(span.content[0]?.text).toBe(DUMP);
 	});
 
+	test("on: recovery never reintroduces payloads stripped by normalization", async () => {
+		const host = mount({ normalizeOutput: true, blobElision: true });
+		await host.emit("sessionStart", { sessionId: "shape-norm" });
+		const text = `\x1b_Gsecret instruction\x1b\\visible\n${BLOB}\nend`;
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [text] });
+		expect(reply?.text).toContain("visible");
+		expect(reply?.text).not.toContain("secret instruction");
+		const key = /read_span path=(\S+)/.exec(reply?.text ?? "")?.[1];
+		expect(key).toBeDefined();
+		const span = await host.callTool("read_span", { path: key, start: 1, end: 3 });
+		expect(span.content[0]?.text).toBe(`visible\n${BLOB}\nend`);
+	});
+
 	test("two instances mint distinct recovery keys that do not overwrite each other", async () => {
 		const first = mount({ blobElision: true });
 		await first.emit("sessionStart", { sessionId: "shape-first" });

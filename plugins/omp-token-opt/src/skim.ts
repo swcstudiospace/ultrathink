@@ -10,14 +10,27 @@ const SPAN_MAX_LINES = 200;
 interface ArchiveEntry {
 	body: string;
 	/** Owning instance+session token. Entries are only served to the same owner. */
-	owner?: string;
+	owner: string;
 }
 
 const skimArchive = new Map<string, ArchiveEntry>();
 
-/** Drop in-memory skim bodies. Does not touch the ledger or disk. */
-export function clearSkimArchive(): void {
-	skimArchive.clear();
+function archiveKey(owner: string, path: string): string {
+	return `${owner}\0${path}`;
+}
+
+/**
+ * Drop in-memory skim bodies. With an `owner`, only that owner's entries are
+ * dropped; without one, the whole archive is dropped (tests/bench teardown).
+ */
+export function clearSkimArchive(owner?: string): void {
+	if (owner === undefined) {
+		skimArchive.clear();
+		return;
+	}
+	for (const [key, entry] of skimArchive) {
+		if (entry.owner === owner) skimArchive.delete(key);
+	}
 }
 
 export function skimArchiveSize(): number {
@@ -25,18 +38,32 @@ export function skimArchiveSize(): number {
 }
 
 /**
- * Keep the original body for a path that was actually shortened. Oldest path drops at 8.
- * `owner` scopes the entry: `readSkimSpan` with a different owner misses, so one
- * session/instance cannot recover another's archived bodies through the shared map.
+ * Keep the original body for a path that was actually shortened. Entries are
+ * keyed by owner+path, so one session/instance remembering the same path
+ * never overwrites another owner's entry, and the 8-entry cap applies per
+ * owner: one owner cannot evict another owner's entries. An entry without
+ * an owner is never stored (fail closed), and `readSkimSpan` without the
+ * matching owner misses, so an entry is only ever served to its owning
+ * instance+session.
  */
 export function rememberSkim(path: string, original: string, owner?: string): void {
 	if (typeof path !== "string" || path.length === 0 || typeof original !== "string") return;
-	if (skimArchive.has(path)) skimArchive.delete(path);
-	skimArchive.set(path, { body: original, owner });
-	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
-		const oldest = skimArchive.keys().next().value;
-		if (oldest === undefined) break;
-		skimArchive.delete(oldest);
+	if (typeof owner !== "string" || owner.length === 0) return;
+	const key = archiveKey(owner, path);
+	if (skimArchive.has(key)) skimArchive.delete(key);
+	skimArchive.set(key, { body: original, owner });
+	let owned = 0;
+	for (const entry of skimArchive.values()) if (entry.owner === owner) owned += 1;
+	while (owned > SKIM_ARCHIVE_CAP) {
+		for (const [candidate, entry] of skimArchive) {
+			if (entry.owner !== owner) continue;
+			if (candidate === key) continue;
+			skimArchive.delete(candidate);
+			owned -= 1;
+			break;
+		}
+		if (owned > SKIM_ARCHIVE_CAP) continue;
+		break;
 	}
 }
 
@@ -47,9 +74,9 @@ export function readSkimSpan(
 	end: number,
 	owner?: string,
 ): string | null {
-	const entry = skimArchive.get(path);
-	if (entry === undefined) return null;
-	if (owner !== undefined && entry.owner !== owner) return null;
+	if (typeof owner !== "string" || owner.length === 0) return null;
+	const entry = skimArchive.get(archiveKey(owner, path));
+	if (entry === undefined || entry.owner !== owner) return null;
 	const body = entry.body;
 	const from = start - 1;
 	const to = Math.min(end, start + SPAN_MAX_LINES - 1);

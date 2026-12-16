@@ -39,11 +39,11 @@ describe("skimSource", () => {
 	test("keeps at most 8 original bodies and returns a bounded span", () => {
 		clearSkimArchive();
 		for (let i = 0; i < 9; i++)
-			rememberSkim(`src/f${i}.ts`, `export const n${i} = 1;\n${"z".repeat(20)}\n`);
+			rememberSkim(`src/f${i}.ts`, `export const n${i} = 1;\n${"z".repeat(20)}\n`, "cap-owner");
 		expect(skimArchiveSize()).toBe(8);
-		expect(readSkimSpan("src/f0.ts", 1, 1)).toBeNull();
-		expect(readSkimSpan("src/f8.ts", 1, 1)).toBe("export const n8 = 1;");
-		expect(readSkimSpan("src/f8.ts", 1, 400)?.split("\n").length).toBeLessThanOrEqual(200);
+		expect(readSkimSpan("src/f0.ts", 1, 1, "cap-owner")).toBeNull();
+		expect(readSkimSpan("src/f8.ts", 1, 1, "cap-owner")).toBe("export const n8 = 1;");
+		expect(readSkimSpan("src/f8.ts", 1, 400, "cap-owner")?.split("\n").length).toBeLessThanOrEqual(200);
 		clearSkimArchive();
 	});
 });
@@ -55,6 +55,21 @@ describe("skim archive ownership", () => {
 		expect(readSkimSpan("result:x:1", 1, 1, "instance-a:session-1")).toBe("secret-body");
 		expect(readSkimSpan("result:x:1", 1, 1, "instance-b:session-1")).toBeNull();
 		expect(readSkimSpan("result:x:1", 1, 1, "instance-a:session-2")).toBeNull();
+		expect(readSkimSpan("result:x:1", 1, 1)).toBeNull();
+		expect(readSkimSpan("result:x:1", 1, 1, "")).toBeNull();
+		clearSkimArchive();
+	});
+	test("missing owner fails closed and owners neither overwrite nor evict each other", () => {
+		clearSkimArchive();
+		rememberSkim("src/shared.ts", "a-body", "owner-a");
+		rememberSkim("src/shared.ts", "b-body", "owner-b");
+		rememberSkim("src/noowner.ts", "unscoped");
+		expect(readSkimSpan("src/shared.ts", 1, 1, "owner-a")).toBe("a-body");
+		expect(readSkimSpan("src/shared.ts", 1, 1, "owner-b")).toBe("b-body");
+		expect(readSkimSpan("src/noowner.ts", 1, 1, "owner-a")).toBeNull();
+		expect(readSkimSpan("src/shared.ts", 1, 1)).toBeNull();
+		for (let i = 0; i < 9; i++) rememberSkim(`src/b${i}.ts`, `b${i}`, "owner-b");
+		expect(readSkimSpan("src/shared.ts", 1, 1, "owner-a")).toBe("a-body");
 		clearSkimArchive();
 	});
 });
@@ -69,7 +84,7 @@ describe("readSkimSpan matches the split-based reference", () => {
 	test("agrees on empty, trailing-newline and long bodies for in-range, past-end and capped spans", () => {
 		for (const body of bodies) {
 			clearSkimArchive();
-			rememberSkim("src/ref.ts", body);
+			rememberSkim("src/ref.ts", body, "ref-owner");
 			for (const [start, end] of [
 				[1, 1],
 				[1, 2],
@@ -81,7 +96,7 @@ describe("readSkimSpan matches the split-based reference", () => {
 				[451, 460],
 				[900, 901],
 			] as const) {
-				expect(readSkimSpan("src/ref.ts", start, end)).toBe(reference(body, start, end));
+				expect(readSkimSpan("src/ref.ts", start, end, "ref-owner")).toBe(reference(body, start, end));
 			}
 		}
 	});
@@ -90,20 +105,20 @@ describe("readSkimSpan matches the split-based reference", () => {
 describe("readSkimSpan bounds", () => {
 	test("a valid integer span cannot return more than 200 lines", () => {
 		clearSkimArchive();
-		rememberSkim("src/big.ts", Array.from({ length: 1000 }, (_, i) => `l${i}`).join("\n"));
+		rememberSkim("src/big.ts", Array.from({ length: 1000 }, (_, i) => `l${i}`).join("\n"), "bounds-owner");
 		for (const [start, end] of [
 			[1, 900],
 			[5, 900],
 			[300, 600],
 		] as const) {
-			const out = readSkimSpan("src/big.ts", start, end);
+			const out = readSkimSpan("src/big.ts", start, end, "bounds-owner");
 			expect((out ?? "").split("\n").length).toBeLessThanOrEqual(200);
 		}
 	});
 
 	test("a negative, fractional or reversed bound returns nothing instead of a whole-body slice", () => {
 		clearSkimArchive();
-		rememberSkim("src/big.ts", Array.from({ length: 250 }, (_, i) => `l${i}`).join("\n"));
+		rememberSkim("src/big.ts", Array.from({ length: 250 }, (_, i) => `l${i}`).join("\n"), "bounds-owner");
 		for (const [start, end] of [
 			[1, -1],
 			[5, -2],
@@ -114,7 +129,7 @@ describe("readSkimSpan bounds", () => {
 			[10, 5],
 			[1, Number.NaN],
 		] as const) {
-			expect(readSkimSpan("src/big.ts", start, end)).toBe("");
+			expect(readSkimSpan("src/big.ts", start, end, "bounds-owner")).toBe("");
 		}
 	});
 });
