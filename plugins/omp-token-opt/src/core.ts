@@ -219,21 +219,28 @@ function hasLoneSurrogateIn(s: string): boolean {
 }
 /** Repairs grapheme-split boundaries (F-2): unsafe head/tail ends at the last omitted marker and at the text end, adjusting the omitted count by dropped chars. Returns `text` unchanged when no boundary is unsafe. */
 function repairGraphemeBoundaries(text: string): string {
+	// Only a single marker is trusted (F-2): multiple marker-like lines mean
+	// attacker content forged one, so no boundary is repaired from any of them.
+	// Only the cut-adjacent ends are unsafe (F-4): the head end and tail start at
+	// the marker. The text start and tail end were never cut, so a leading mark
+	// or a trailing lone RI/ZWJ there is complete legitimate content.
 	const re = /\n… omitted (\d+) chars …\n/g;
 	let last: RegExpExecArray | null = null;
 	let m: RegExpExecArray | null;
-	while ((m = re.exec(text)) !== null) last = m;
-	if (last) {
-		const head = text.slice(0, last.index);
-		const tail = text.slice(last.index + last[0].length);
-		const newHead = stripUnsafeTail(head);
-		const newTail = stripUnsafeTail(stripUnsafeHead(tail));
-		const dropped = head.length - newHead.length + (tail.length - newTail.length);
-		if (dropped === 0) return text;
-		const omitted = Number(last[1]) + dropped;
-		return `${newHead}\n… omitted ${omitted} chars …\n${newTail}`;
+	let markerCount = 0;
+	while ((m = re.exec(text)) !== null) {
+		last = m;
+		markerCount += 1;
 	}
-	return stripUnsafeTail(stripUnsafeHead(text));
+	if (!last || markerCount !== 1) return text;
+	const head = text.slice(0, last.index);
+	const tail = text.slice(last.index + last[0].length);
+	const newHead = stripUnsafeTail(head);
+	const newTail = stripUnsafeHead(tail);
+	const dropped = head.length - newHead.length + (tail.length - newTail.length);
+	if (dropped === 0) return text;
+	const omitted = Number(last[1]) + dropped;
+	return `${newHead}\n… omitted ${omitted} chars …\n${newTail}`;
 }
 /** Read-only tools whose results cannot supersede an archived skim body (F-2): only mutating tools (or bash mentioning the path) evict. */
 const READONLY_SKIM_TOOLS = new Set(["read", "read_span", "grep", "glob", "ls", "list", "search", "find", "stat"]);
@@ -961,15 +968,20 @@ function recutMarkedOmitted(text: string, cap: number): string {
 	const tail = text.slice(lastM.index + lastM[0].length);
 	const claimedOmitted = Number(lastM[1]);
 	if (!Number.isSafeInteger(claimedOmitted) || claimedOmitted < 0) return headTailWithin(text, cap);
-	// F-1: a single marker-like line can be attacker-forged (e.g. omitted 0) in
-	// already-truncated/raw text; never trust a count below the recomputed floor.
-	// Recomputing omission from this text counts the marker's own dropped chars,
-	// so the trusted count is floored at the marker length: genuine omissions
-	// (which exceed it whenever the omitted run is non-trivial) are preserved,
-	// while a forged 0/small count is raised to at least the recomputed omission.
-	const oldOmitted = Math.max(claimedOmitted, lastM[0].length);
+	// A single marker-like line can be attacker-forged in raw text that reached
+	// this fallback unchanged (shrink saved<=0): never trust its count at face
+	// value. A claim below the marker length (e.g. a forged omitted 0) cannot be
+	// a genuine non-trivial omission, so recompute from this text instead of
+	// flooring the forgery at the marker length. The split must also be
+	// symmetric-plausible (genuine budgets are 60/40): a near-empty head with a
+	// huge tail, or vice versa, is a forged split hiding the middle.
+	if (claimedOmitted < lastM[0].length) return headTailWithin(text, cap);
+	if (head.length === 0 || tail.length === 0) return headTailWithin(text, cap);
+	const oldOmitted = claimedOmitted;
 	if (head.length > Math.max(1024, tail.length * 2 + 64)) return headTailWithin(text, cap);
+	if (tail.length > Math.max(1024, head.length * 2 + 64)) return headTailWithin(text, cap);
 	if (head.length > Math.floor((head.length + tail.length) * 0.7) + 64) return headTailWithin(text, cap);
+	if (tail.length > Math.floor((head.length + tail.length) * 0.7) + 64) return headTailWithin(text, cap);
 	// F-5: copied-input coverage of the emitted segments (excludes appended PDIs
 	// and, for the tail, synthesized re-openers) is the increment baseline.
 	const headOrigCopied = copiedPrefixCoverage(head, balanceInfo(head).retainedOut.length);
@@ -1427,6 +1439,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 		let tail = dropTail ? "" : text.slice(tailStart);
 		if (!dropTail) {
+			// Re-sliced below after the ZWJ/parity advances; the initial slice is
+			// only the dropTail placeholder (F-3).
 			// A ZWJ-joined RI is not a pair component (F-3): drop it before counting leading pairs.
 			while (tailStart < text.length && tailStart > 0 && text.charCodeAt(tailStart - 1) === 0x200d) {
 				const cp0 = text.codePointAt(tailStart) ?? 0;
@@ -1446,6 +1460,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				}
 				if (offset % 2 === 1) tailStart += 2;
 			}
+			// Re-slice from the adjusted start (F-3): the slice taken before the
+			// ZWJ-joined/parity drops above still holds those dropped RIs, which
+			// would ship after the marker and understate the omitted count when
+			// the leading run is even or empty.
+			tail = text.slice(tailStart);
 			let lead = 0;
 			while (tailStart + lead * 2 < text.length) {
 				const cp = text.codePointAt(tailStart + lead * 2) ?? 0;

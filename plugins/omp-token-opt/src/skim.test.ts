@@ -12,10 +12,9 @@ import {
 	skimSource,
 } from "./skim.ts";
 
-/** Stat-less (virtual-path) entries fail closed even when pinned (F-2): expectedHash
- * is disclosed in the skim marker and is not an on-disk content pin, so this wrapper
- * no longer injects skimHashOf to serve virtual entries. Only real-file entries
- * (stat + content-pin path in skim.ts) serve spans. */
+/** Stat-less (virtual/resolver-blind path) entries serve from the archive while
+ * the path remains unresolved, and stale once the path appears on disk (F-1/F-4).
+ * Real-file entries additionally go through the stat + content-pin path. */
 const readSkimSpan = (
 	path: string,
 	start: number,
@@ -86,13 +85,14 @@ describe("skimSource", () => {
 		clearSkimArchive();
 	});
 
-	test("a stat-less span fails closed even when pinned by expectedHash (F-2)", () => {
+	test("a stat-less span serves while the path is unresolved and rejects a mismatched pin (F-1)", () => {
 		clearSkimArchive();
 		rememberSkim("src/virtual-only.ts", "export const a = 1;\nbody\n");
-		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1)).toBeNull();
-		// expectedHash is disclosed in the skim marker, so it is not a content
-		// pin: with no stat/content pin against disk a stat-less entry never serves.
-		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1, skimHashOf("src/virtual-only.ts") ?? "")).toBeNull();
+		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1)).toBe("export const a = 1;");
+		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1, skimHashOf("src/virtual-only.ts") ?? "")).toBe(
+			"export const a = 1;",
+		);
+		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1, "35:other")).toBeNull();
 		clearSkimArchive();
 	});
 
@@ -165,9 +165,11 @@ describe("readSkimSpan bounds", () => {
 	test("a stat-less span does not destroy the entry (F-7)", () => {
 		clearSkimArchive();
 		rememberSkim("src/virtual-kept.ts", "export const a = 1;\nbody\n");
-		expect(rawReadSkimSpan("src/virtual-kept.ts", 1, 1)).toBeNull();
-		// Still stat-less: even a pinned call fails closed (F-2) without evicting.
-		expect(rawReadSkimSpan("src/virtual-kept.ts", 1, 1, skimHashOf("src/virtual-kept.ts") ?? "")).toBeNull();
+		expect(rawReadSkimSpan("src/virtual-kept.ts", 1, 1)).toBe("export const a = 1;");
+		// Still stat-less and unresolved: a pinned call serves without evicting.
+		expect(rawReadSkimSpan("src/virtual-kept.ts", 1, 1, skimHashOf("src/virtual-kept.ts") ?? "")).toBe(
+			"export const a = 1;",
+		);
 		expect(skimArchiveSize()).toBe(1);
 		clearSkimArchive();
 	});

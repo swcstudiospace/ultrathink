@@ -174,10 +174,10 @@ export function readSkimSpan(
 	const entry = skimArchive.get(key);
 	if (entry === undefined) return null;
 	if (expectedHash !== undefined && entry.hash !== expectedHash) return null;
-	// F-2: stat-less entries fail closed even on a matching expectedHash — that
-	// hash is disclosed in the skim marker and is not an on-disk content pin.
-	// Serving requires the stat + content-pin path below; never destroy the entry.
-	if (entry.stat === null) return null;
+	// Stat-less entries (virtual/resolver-blind paths that cannot be statted from
+	// this cwd) serve from the archive while still unresolved below; the archived
+	// body is the only copy of that version. They stale only if the path appears
+	// on disk (see the stat-less branch below).
 	// External edits between archive and span (F-2): a real file whose stat moved (or vanished) stales the entry.
 	if (entry.stat !== null) {
 		const now = skimStat(key);
@@ -230,11 +230,11 @@ export function readSkimSpan(
 		} catch {
 			return null;
 		}
-	} else {
-		// Stat-less entry (F-4): expectedHash is disclosed in the skim marker, so it is
-		// not a content pin; with no stat/content pin against disk the archived body
-		// cannot be proven current (eviction is bypassable by indirection). Fail closed
-		// for this call without destroying the entry (F-5).
+	} else if (skimStat(key) !== null) {
+		// Stat-less at archive time but the path has since appeared on disk (F-4):
+		// the archived body cannot be proven to be that version, so it stales for
+		// this call without destroying the entry (F-5). While the path remains
+		// unresolved the archived body is served below.
 		return null;
 	}
 	const body = entry.body;
