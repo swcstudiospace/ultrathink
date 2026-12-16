@@ -335,6 +335,14 @@ export function isCredentialEnvName(name: string): boolean {
 		|| /(^|[_-])connection[_-]?string([_-]|$)/i.test(n)
 		|| /(^|[_-])(authorization|authorisation|bearer|cookie|passphrase|pwd|pass)([_-]|$)/i.test(n)
 		|| /basic[_-]?auth/i.test(n)
+		// F-51: unambiguous credential names with no token/secret/pass
+		// segment (JWT/API_JWT, MNEMONIC, SEED_PHRASE, TOTP, OTP).
+		|| /jwt/i.test(n)
+		|| /mnemonic/i.test(n)
+		|| /totp/i.test(n)
+		|| /(^|[_-])otp([_-]|$)/i.test(n)
+		|| /(^|[_-])seed([_-]|$)/i.test(n)
+		|| /seed[_-]?phrase/i.test(n)
 		|| n === "AUTH";
 }
 /** F-45: a required artifact must never be a CI-workflow, VCS, credential, or harness path -- writable binds there would persist PR writes into the collected patch. */

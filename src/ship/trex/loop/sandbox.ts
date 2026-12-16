@@ -664,6 +664,9 @@ const SHADOW_MAX_EMITTED = 512;
 export function discoverShadowPaths(cwd: string): string[] {
 	const out: string[] = [];
 	let seen = 0;
+	// F-50: bounded wall-clock for the synchronous walk (the async runner
+	// path additionally yields between its two discoveries).
+	const shadowDeadline = Date.now() + 10_000;
 	// F-45: no arbitrary depth cap -- credentials nested beyond the old
 	// 32 levels were simply never discovered. The entry/emitted budgets
 	// (which throw) bound the walk instead; real directories cannot cycle.
@@ -683,6 +686,8 @@ export function discoverShadowPaths(cwd: string): string[] {
 		// flooded walk must not leave a host secret readable at /work.
 		if (seen > SHADOW_MAX_ENTRIES)
 			throw new SandboxRefusal("shadow discovery truncated (entry budget); refusing run");
+		if (seen % 512 === 0 && Date.now() > shadowDeadline)
+			throw new SandboxRefusal("shadow discovery deadline exceeded; refusing run");
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(rel ? join(cwd, rel) : cwd, { withFileTypes: true });
@@ -1013,13 +1018,16 @@ export function createSandboxRunner(
 		// F-45: no host scratch dir is created -- buildTrexSandboxArgs mounts
 		// a fresh tmpfs at /tmp and /tmp/scratch (TMPDIR remapped there), so a
 		// host mkdtemp dir would be unused dead weight leaking on process death.
-		return await new Promise<SandboxedRunResult>((resolve, reject) => {
+		return await new Promise<SandboxedRunResult>(async (resolve, reject) => {
 			let child: ReturnType<typeof spawn>;
 			try {
 				// F-45: discover shadow binds, build args, then re-discover
 				// and re-validate writable containment immediately before
 				// spawn; any drift (new/vanished shadow path, symlink swap)
 				// refuses instead of binding a stale snapshot of the tree.
+				// F-50: yield so worktree-ownership heartbeat timers run
+				// between the two synchronous shadow discoveries.
+				await new Promise<void>((r) => setImmediate(r));
 				const shadowPaths = discoverShadowPaths(options.cwd);
 				const bwrapArgs = buildTrexSandboxArgs(command, {
 					cwd: options.cwd,
@@ -1029,6 +1037,7 @@ export function createSandboxRunner(
 					writablePaths: options.writablePaths ?? [],
 					binaryPaths: resolvedBinary ? [resolvedBinary] : [],
 				});
+				await new Promise<void>((r) => setImmediate(r));
 				const shadowAfter = discoverShadowPaths(options.cwd);
 				if (
 					shadowAfter.length !== shadowPaths.length ||

@@ -39,7 +39,7 @@
  * (scoring.ts). Findings inform; they do not block merges.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { redactSecrets } from "../../../redact.ts";
+import { redactSecrets, hasSecretShape } from "../../../redact.ts";
 import {
 	closeSync,
 	constants as fsConstants,
@@ -65,7 +65,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { isForbiddenRequiredArtifact, resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
+import { isCredentialEnvName, isForbiddenRequiredArtifact, resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
 import {
 	extractErrors,
 	missingArtifactError,
@@ -712,6 +712,41 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 		/* best-effort; in-memory set still quarantines this process */
 	}
 }
+/** F-48: clear quarantine for a cwd whose loop settled cleanly within
+ * grace after a timeout quarantine was written early for crash safety. */
+export function clearTrexQuarantineMarker(cwd: string): void {
+	unrestoredTrexCwds.delete(cwd);
+	try { unrestoredTrexCwds.delete(realpathSync(cwd)); } catch { /* lexical */ }
+	const hash = trexQuarantineCwdHash(cwd);
+	for (const p of [
+		trexQuarantineMarkerPath(cwd),
+		trexQuarantineMirrorPath(cwd),
+		trexQuarantineGitPointerPath(cwd),
+		trexQuarantineCachePath(cwd),
+		trexQuarantineGitFilePath(cwd),
+		trexQuarantineConfigPath(cwd),
+		trexQuarantineDataPath(cwd),
+		join(trexQuarantineBaseDir(), `.host-secret-${hash}`),
+	]) {
+		try { rmSync(p, { force: true }); } catch { /* best-effort */ }
+	}
+	try {
+		const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
+		const lines = readFileSync(journal, "utf8").split("\n").filter((l) => {
+			try { return (JSON.parse(l) as { cwdHash?: unknown }).cwdHash !== hash; } catch { return l.length > 0; }
+		});
+		writeFileNoFollow(journal, Buffer.from(lines.length ? `${lines.join("\n")}\n` : ""));
+	} catch { /* absent */ }
+	try {
+		const cfgPath = join(cwd, ".git", "config");
+		const cfg = readFileSync(cfgPath, "utf8");
+		const section = `trex-quarantine-${hash}`;
+		if (cfg.includes(section)) {
+			const cleaned = cfg.replace(new RegExp(`\\[ultrathink "${section}"\\]\\n\\tat = \\S+\\n`), "");
+			writeFileNoFollow(cfgPath, Buffer.from(cleaned));
+		}
+	} catch { /* absent */ }
+}
 /** F-46: only an authenticated, cwd-bound, unexpired marker quarantines -- a planted file at the predictable path (empty, forged, stale, or for another cwd) is ignored. */
 export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 	try {
@@ -760,6 +795,9 @@ export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 			trexQuarantineMirrorPath(cwd),
 			trexQuarantineGitPointerPath(cwd),
 			trexQuarantineConfigPath(cwd),
+			trexQuarantineCachePath(cwd),
+			trexQuarantineDataPath(cwd),
+			trexQuarantineGitFilePath(cwd),
 		];
 		return markerPaths.some((p) => secretsList.some((s) => validAt(p, s)));
 	} catch {
@@ -788,10 +826,25 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 	// primary is still ignored (PR-plantable shape, never honoured).
 	// F-46: bare anchors honour the same TTL as MAC markers -- an expired
 	// anchor must not permanently suppress TREX for the cwd.
-	if (freshFile(trexQuarantineMirrorPath(cwd))) return true;
-	if (freshFile(trexQuarantineGitPointerPath(cwd))) return true;
-	// F-48: per-cwd secret survives marker deletion -> fail closed.
-	if (freshFile(join(trexQuarantineBaseDir(), `.host-secret-${trexQuarantineCwdHash(cwd)}`))) return true;
+	// F-49: mirror/.git-pointer/cache/config/data/.git-file anchors are
+	// honoured only via trexQuarantineMarkerIsValid above (uid/mode/dir +
+	// content + MAC), never by lstat mtime alone -- a planted file at a
+	// predictable tmpdir path must not force quarantine.
+	void freshFile;
+	// F-48/F-49: per-cwd secret survives marker deletion -> fail closed,
+	// but only with strict dir/file uid+mode and hex-secret shape.
+	try {
+		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+		const dirSt = lstatSync(trexQuarantineBaseDir());
+		if (!dirSt.isSymbolicLink() && dirSt.isDirectory() && (euid === undefined || dirSt.uid === euid) && (dirSt.mode & 0o777) === 0o700) {
+			const sp = join(trexQuarantineBaseDir(), `.host-secret-${trexQuarantineCwdHash(cwd)}`);
+			const st = lstatSync(sp);
+			if (!st.isSymbolicLink() && st.isFile() && (euid === undefined || st.uid === euid) && (st.mode & 0o777) === 0o600 && fresh(st.mtimeMs)) {
+				const buf = Buffer.from(readFileSync(sp, "utf8").trim(), "hex");
+				if (buf.length >= 32) return true;
+			}
+		}
+	} catch { /* absent */ }
 	try {
 		const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
 		for (const line of readFileSync(journal, "utf8").split("\n")) {
@@ -810,8 +863,8 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 			if (m && fresh(Date.parse(m[1] as string))) return true;
 		}
 	} catch { /* absent */ }
-	for (const p of [trexQuarantineCachePath(cwd), trexQuarantineGitFilePath(cwd), trexQuarantineConfigPath(cwd), trexQuarantineDataPath(cwd)])
-		if (freshFile(p)) return true;
+	// F-49: cache/config/data/.git-file anchors require MAC validation
+	// (trexQuarantineMarkerIsValid above), not mtime freshness.
 	return false;
 }
 /** F-49: pids alive before the fixer session (Linux /proc; empty elsewhere). */
@@ -845,6 +898,8 @@ function isOwnDescendant(pid: number): boolean {
 	}
 	return false;
 }
+/** F-47: pids confirmed fixer-spawned (new own descendants at first sweep). */
+const fixerOwnedPids = new Set<number>();
 function killFixerSpawnedProcesses(before: Set<number>): boolean {
 	if (before.size === 0) return false;
 	const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
@@ -859,17 +914,36 @@ function killFixerSpawnedProcesses(before: Set<number>): boolean {
 			cur = ppid;
 		} catch { break; }
 	}
+	// F-47: fixer-owned roots recorded when first seen as new own
+	// descendants; their later (possibly reparented) descendants and the
+	// roots themselves stay victims, unrelated new processes never do.
+	const isDescendantOfOwned = (pid: number): boolean => {
+		let cur = pid;
+		for (let d = 0; d < 64; d += 1) {
+			if (fixerOwnedPids.has(cur)) return true;
+			try {
+				const stat = readFileSync(`/proc/${cur}/stat`, "utf8");
+				const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(/\s+/)[1]);
+				if (!Number.isInteger(ppid) || ppid <= 0) return false;
+				cur = ppid;
+			} catch { return false; }
+		}
+		return false;
+	};
 	const isVictim = (pid: number): boolean => {
 		if (pid === process.pid || ancestors.has(pid)) return false;
-		// F-48: own descendants, plus any same-uid pid spawned in the fixer
-		// window (absent from the original before-set) -- this catches
-		// orphans/setsid helpers whose ppid chain is broken.
-		if (!isOwnDescendant(pid) && before.has(pid)) return false;
+		const owned = fixerOwnedPids.has(pid) || isDescendantOfOwned(pid);
+		// F-47: only pids spawned in the fixer window (absent from `before`)
+		// that are own descendants (or fixer-owned) are victims. Pre-existing
+		// descendants and unrelated concurrent same-uid processes are spared.
+		if (before.has(pid) && !owned) return false;
+		if (!before.has(pid) && !owned && !isOwnDescendant(pid)) return false;
 		try {
 			const status = readFileSync(`/proc/${pid}/status`, "utf8");
 			const m = /^Uid:\s+(\d+)/m.exec(status);
 			if (euid !== undefined && m && Number(m[1]) !== euid) return false;
 		} catch { return false; }
+		if (!before.has(pid) && isOwnDescendant(pid)) fixerOwnedPids.add(pid);
 		return true;
 	};
 	// F-48: freeze (SIGSTOP) before SIGKILL so a forking helper cannot
@@ -2518,6 +2592,18 @@ function isKeptArtifactPath(path: string, requiredArtifacts: readonly string[]):
 }
 
 const FORBIDDEN_FIXER_BASENAMES = new Set([
+	// F-45: build/registry/submodule wiring that fetches or builds code on
+	// the next checkout/build when merged (sbt/flake/submodule/rustc
+	// runner/pnpm patchedDependencies/npm+yarn registry & script-shell).
+	"build.sbt",
+	"flake.nix",
+	".gitmodules",
+	".npmrc",
+	".yarnrc.yml",
+	".yarnrc.yaml",
+	".yarnrc",
+	"pnpm-workspace.yaml",
+	"pnpm-workspace.yml",
 	"package-lock.json",
 	"yarn.lock",
 	"pnpm-lock.yaml",
@@ -2578,6 +2664,10 @@ function isForbiddenFixerFile(path: string): boolean {
 	const segments = normalized.split("/").filter((segment) => segment.length > 0);
 	const base = segments[segments.length - 1] ?? normalized;
 	if (segments.includes("node_modules") || segments.includes(".git")) return true;
+	// F-45: .cargo/config.toml sets rustc wrapper/runner executed on build;
+	// any .cargo config under the checkout is build wiring, never a fix.
+	if (segments.includes(".cargo")) return true;
+	if (/^(?:build\.sbt|flake\.nix|\.gitmodules|\.npmrc|\.yarnrc(?:\.ya?ml)?|pnpm-workspace\.ya?ml)$/i.test(base)) return true;
 	// F-46: Taskfile/Rakefile/GNUmakefile execute as build/CI tasks.
 	if (/^(?:taskfile|rakefile|gnumakefile|makefile)(?:[._-].*)?$/i.test(base)) return true;
 	// F-47/F-48: named CI/environment entrypoints execute as CI-token
@@ -3584,8 +3674,27 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			touchesSymlinkPath(preFixerSnapshot, afterFixerSnapshot, p),
 		);
 		const transientFixer = transientDirTamperPaths(preFixerSnapshot, afterFixerSnapshot);
+		// F-46: scan CONTENTS of path-allowed edits for secret shapes / known
+		// host credential values newly introduced by the fixer, before RECHECK.
+		const snapshotText = (s: TreeSnapshot, p: string): string | null => {
+			const mem = s.contents.get(p);
+			if (mem) return mem.toString("utf8");
+			const sp = s.spilled.get(p);
+			if (sp) { try { return readFileSync(sp, "utf8").slice(0, 1_000_000); } catch { return null; } }
+			return null;
+		};
+		const hostSecretValues = Object.entries(process.env)
+			.filter(([k, v]) => typeof v === "string" && v.length >= 8 && isCredentialEnvName(k))
+			.map(([, v]) => v as string);
+		const secretEdit = actualChangedFiles.find((p) => {
+			const after = snapshotText(afterFixerSnapshot, p);
+			if (after === null) return false;
+			const before = snapshotText(preFixerSnapshot, p) ?? "";
+			if (hostSecretValues.some((s) => after.includes(s) && !before.includes(s))) return true;
+			return hasSecretShape(after) && !hasSecretShape(before);
+		});
 		const forbiddenEdit =
-			actualForbidden ?? reportedSymlink ?? reportedForbidden ?? [...transientFixer][0];
+			actualForbidden ?? secretEdit ?? reportedSymlink ?? reportedForbidden ?? [...transientFixer][0];
 		const fixerTruncated = preFixerSnapshot.truncated || afterFixerSnapshot.truncated;
 		if (forbiddenEdit !== undefined || fixerTruncated) {
 			const unrestoredFixer = await restorePaths(

@@ -88,6 +88,31 @@ function expectWellFormedArtefact(artefact: TrexLoopArtefact): void {
 	}
 }
 
+describe("F-45/F-46 fixer audit", () => {
+	const runFixerFile = async (name: string, content: string): Promise<TrexLoopArtefact> => {
+		const cwd = mkdtempSync(join(tmpdir(), "trex-f45-"));
+		try {
+			writeFileSync(join(cwd, "pay.ts"), "export const total = 1;");
+			const { runner } = scriptedRunner([errorRun(), cleanRun()]);
+			const fixer: TrexFixer = async () => {
+				writeFileSync(join(cwd, name), content);
+				return { patched: true, summary: "x" };
+			};
+			return await runTrexLoop({ config, repo: "acme/widgets", cwd, runner, fixer, now: clock() });
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	};
+	test("F-45: build wiring edit is forbidden even with a clean recheck", async () => {
+		const artefact = await runFixerFile("build.sbt", "lazy val x = 1");
+		expect(artefact.outcome).toBe("UNRESOLVED");
+	});
+	test("F-46: secret-shaped content in an allowed-path edit is forbidden", async () => {
+		const artefact = await runFixerFile("pay.ts", `export const k = "ghp_${"a1".repeat(12)}";`);
+		expect(artefact.outcome).toBe("UNRESOLVED");
+	});
+});
+
 describe("trex full loop fixtures", () => {
 	test("seeded-error PR: ERRORS_FOUND → TRACE → COMMENT → FIXER → RECHECK → RESOLVED", async () => {
 		const { runner } = scriptedRunner([errorRun(), cleanRun()]);

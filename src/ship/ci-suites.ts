@@ -93,6 +93,7 @@ import {
 } from "./trex/repo-plans.ts";
 import { evidenceComments, runRepro } from "./trex/reproduce.ts";
 import {
+	clearTrexQuarantineMarker,
 	trexQuarantineMarkerExists,
 	trexQuarantineMarkerIsValid,
 	writeTrexQuarantineMarker,
@@ -835,6 +836,12 @@ function quarantineCwdForUnrestored(cwd: string): void {
 	// the predictable tmpdir path, and never existence-only trust.
 	writeTrexQuarantineMarker(cwd);
 }
+/** F-48: a timeout quarantine is written early (crash safety); a loop that
+ * settles cleanly within grace must have it cleared, not poison the cwd. */
+function clearQuarantineCwd(cwd: string): void {
+	unrestoredTrexCwds.delete(cwd);
+	clearTrexQuarantineMarker(cwd);
+}
 
 export async function createCiSuitesSession(
 	options: CiSuitesSessionOptions,
@@ -1473,6 +1480,10 @@ export async function createCiSuitesSession(
 						quarantineCwdForUnrestored(cwd);
 						trexLoopQuarantined = true;
 						blockedThisRound = true;
+					} else if (graceOutcome === "settled") {
+						// F-48: clean grace settlement -- undo the early timeout quarantine.
+						clearQuarantineCwd(cwd);
+						trexLoopQuarantined = false;
 					}
 					if (graceOutcome !== "settled") {
 						abandoned = true;
