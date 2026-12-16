@@ -323,10 +323,8 @@ export function readSkimSpan(
 		// openSync forever (F-3): fail closed instead of opening by pathname.
 		const pinFp = `${now.mtimeMs}:${now.size}:${now.dev}:${now.ino}`;
 		// F-8: a cached successful pin for this exact fingerprint + retained-body contentHash skips the per-span fd read+SHA-256; the cache is cleared with the archive and on any eviction of this entry, and a changed body (new contentHash) always misses to the fd hash below.
-		const pinHit = skimPinCache.get(key);
-		if (pinHit !== undefined && pinHit.ok && pinHit.fp === pinFp && pinHit.contentHash === entry.contentHash) {
-			// fall through to serving the archived body below
-		} else {
+		{
+			// No pin-cache hit (F-2): the stat fingerprint is forgeable (same-size edit + restored mtime), so every span re-reads and re-hashes the on-disk body by fd below.
 			if (constants.O_NONBLOCK === undefined) return null;
 			try {
 				const fd = openSync(

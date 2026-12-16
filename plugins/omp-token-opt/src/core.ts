@@ -339,7 +339,15 @@ function markedOmittedFor(s: string, originalLength: number): number {
 }
 /** Trusted omitted for caller-generated marked text of known original length (F-1): never solely the closest marker's claim - a forged marker at the exact split with a small claim must not beat the genuine one, so max against the length-derived claims as the error paths do, or -1. */
 function genuineMarkedOmittedFor(s: string, originalLength: number): number {
-	return Math.max(genuineMarkedOmitted(s), originalLength - s.length, markedOmittedFor(s, originalLength));
+	// F-3: provenance/length-derived only — never the closest-to-60/40 marker's claim, which a forged marker at the split with a huge claim could win.
+	return Math.max(originalLength - s.length, markedOmittedFor(s, originalLength));
+}
+/** Char index of the marker in `s` whose claim exactly satisfies the length derivation against `originalLength`, or -1 (F-3). */
+function genuineMarkerIndexFor(s: string, originalLength: number): number {
+	const o = markedOmittedFor(s, originalLength);
+	if (o < 0) return -1;
+	const idx = s.indexOf(`\n… omitted ${o} chars …\n`);
+	return idx;
 }
 /** Omitted claim of the marker closest to the 60/40 split in text a caller just generated (shrink/headTail), or -1 (F-5). */
 function genuineMarkedOmitted(s: string): number {
@@ -419,7 +427,8 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 	if (overflow || strs.some((s) => s.length > 1024)) clearSkimArchive();
 	for (const s of strs) if (s.includes("/") || s.includes("\\") || s.includes(".")) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"));
-	if (toolName === "bash") {
+	// F-5: with an empty skim archive there is nothing to evict — skip the token canonicalization + script reads entirely.
+	if (toolName === "bash" && skimArchiveSize() > 0) {
 		// F-6: inline/dynamic bash (python -c with a fragmented path, heredocs) may
 		// mutate stat-less archived files while evading mention/script-token scans
 		// entirely, so any bash invocation evicts stat-less entries; stat-pinned
@@ -460,7 +469,11 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 						if (!st.isFile()) throw new Error("not a regular file");
 						const scriptFp = `${st.mtimeMs}:${st.size}:${st.dev}:${st.ino}`;
 						const cachedScript = scriptTextCache.get(canonTok);
-						if (st.size > scriptReadBudget) {
+						// F-5: an exact fingerprint hit reuses the cached mention sets without re-reading/re-decoding the whole script on every bash call.
+						if (cachedScript && cachedScript.fp === scriptFp) {
+							forgetSkimByMentionSets(cachedScript.canonical, cachedScript.basenames, cachedScript.overflow);
+							forgetStatLessSkim();
+						} else if (st.size > scriptReadBudget) {
 							clearSkimArchive();
 							break outer;
 						} else {
@@ -1352,7 +1365,7 @@ function emissionInfoFromBounded(
 function emissionFromBounded(bounded: { length: number; prefix: string; tail: string }, cap: number): string { return emissionInfoFromBounded(bounded, cap).text; }
 
 /** Re-cut an already-marked emission to a smaller cap preserving the true omitted count (F-2): the old marker's omission is added back instead of being recomputed from truncated text. */
-function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number): string {
+function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1): string {
 	// priorOmitted: undefined = trust the selected marker's claim (internal emissions only); >=0 = add-back supplied by a caller that knows the true prior omission (the claim in text is ignored); -1 = untrusted raw text, recompute omission from text.length (oldOmitted = marker length, so the forged claim contributes nothing) (F-1/F-2/F-5).
 	// F-6: parse the LAST marker (a fake marker line in the head must not win);
 	// reject implausible splits (legit head/tail budgets are 60/40).
@@ -1393,7 +1406,12 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number): s
 		const slack = Math.max(256, total * 0.25);
 		return Math.abs(h.length - total * 0.6) <= slack && Math.abs(t.length - total * 0.4) <= slack;
 	};
-	const candidates = matches.filter(plausible);
+	// F-3: a caller that knows the genuine marker by construction (preCapRaw/preCapMarkerIndex, shrink's own marker) governs by provenance, never by closest-to-60/40 deviation — a forged retained marker must not become the split.
+	const genuineM =
+		genuineMarkerIndex >= 0
+			? matches.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex)
+			: undefined;
+	const candidates = genuineM ? [genuineM] : matches.filter(plausible);
 	if (candidates.length === 0) return headTailWithin(text, cap);
 	// F-3: never select by claimed count - a forged huge plausible claim must
 	// not win beside the genuine marker. The genuine split is the one closest
@@ -2152,7 +2170,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * and oscillating to the iteration fallback. Shrink cuts of escape-free text cannot
 	 * recombine an escape, so balancing is the only closure these paths need.
 	 */
-	function finalizeAlreadyNormalized(text: string, cap: number, priorOmitted?: number): string {
+	function finalizeAlreadyNormalized(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1): string {
 		// F-4/F-9: balance-only closure is sound only for genuinely escape-free text. Any live introducer (recombined by a shrink/emission cut of raw archived text, e.g. read_span flag-off) closes through the checked normalize loop instead of shipping a payload suffix as trusted plain text.
 		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap, priorOmitted);
 		// F-5: marked text is evidence of a prior fragment-local cut whose introducer may live in a discarded fragment (payload suffix now looks plain); without a known prior proving full-context escape adjustment, close through a fresh checked scan instead of balance-only trust.
@@ -2176,16 +2194,21 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// cap or lose isolate pairing. Shrink/balance cuts of already-checked text cannot
 		// recombine an escape, so balancing plus a cap-inclusive shrink is the only closure.
 		let cur = balanceDirectionalIsolates(text);
+		let recutApplied = false;
+		const recutWithPrior = (t: string): string => {
+			recutApplied = true;
+			return recutMarkedOmitted(t, cap, priorOmitted, genuineMarkerIndex);
+		};
 		for (let i = 0; i < 3 && cur.length > cap; i += 1) {
 			const shrunk = /\n… omitted \d+ chars …\n/.test(cur)
-				? recutMarkedOmitted(cur, cap, priorOmitted)
+				? recutWithPrior(cur)
 				: shrinkToolText(cur, cap, true).text;
 			cur = balanceDirectionalIsolates(
-				shrunk.length < cur.length ? shrunk : recutMarkedOmitted(cur, cap, priorOmitted),
+				shrunk.length < cur.length ? shrunk : recutWithPrior(cur),
 				cap,
 			);
 		}
-		const done = cur.length <= cap ? cur : balanceDirectionalIsolates(recutMarkedOmitted(cur, cap, priorOmitted), cap);
+		const done = cur.length <= cap ? cur : balanceDirectionalIsolates(recutWithPrior(cur), cap);
 		const repairedDone = repairGraphemeBoundaries(done);
 		if (repairedDone.text !== done || hasLoneSurrogateIn(done)) {
 			const gi = closestMarkerIndex(repairedDone.text);
@@ -2214,6 +2237,23 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						`\n… omitted ${Number(last[1]) + dropped} chars …\n` +
 						adjusted.slice(last.index + last[0].length);
 				return finalizeChecked(adjusted, cap, (priorOmitted ?? 0) + dropped);
+			}
+		}
+		// F-1: when no over-cap recut ran, priorOmitted (stripped-by-normalize + pre-cap chars counted against the normalized length by shrink/preCapRaw) is not yet in the in-text marker claim — add it to the genuine marker (provenance index when threaded, else the closest genuine split) so the common cap-fitting case does not understate omission.
+		if (!recutApplied && priorOmitted !== undefined && priorOmitted > 0) {
+			const ms = [...done.matchAll(/\n… omitted (\d+) chars …\n/g)];
+			const gm =
+				genuineMarkerIndex >= 0
+					? ms.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex)
+					: undefined;
+			const target = gm ?? (closestMarkerIndex(done) >= 0 ? ms[closestMarkerIndex(done)] : ms[ms.length - 1]);
+			if (target) {
+				const bumped =
+					done.slice(0, target.index) +
+					`\n… omitted ${Number(target[1]) + priorOmitted} chars …\n` +
+					done.slice(target.index + target[0].length);
+				if (bumped.length <= cap) return bumped;
+				return balanceDirectionalIsolates(recutMarkedOmitted(done, cap, priorOmitted, genuineMarkerIndex), cap);
 			}
 		}
 		return done;
@@ -2325,7 +2365,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (fm !== null && Number.isSafeInteger(Number(fm[1]))) {
 				const nm = findM(normalized);
 				let add = 0;
-				if (adjustedOmitted !== undefined && nm !== null) {
+				if (adjustedOmitted !== undefined && nm === null) {
+					// F-7: normalized carried no marker (finalizeChecked creates one via headTailWithin, ignoring the prior), so the adjustedOmitted total (stripped+preCap+prior) must be added here — it was assigned unconditionally above, leaving the undefined-only branch below dead.
+					add = adjustedOmitted;
+				} else if (adjustedOmitted !== undefined && nm !== null) {
 					// F-4: exact second-pass stripped count, never net-length diff
 					// (TAB expansion/isolate wraps cancel real stripping there).
 					add = strippedByNormalize(normalized, false, syntheticTrailingPdi(normalized));
@@ -2531,7 +2574,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					}
 					const head = headLines.join("\n");
 					const tail = tailLines.join("\n");
-					return `${head}${head.length > 0 ? "\n" : ""}… omitted ${omitted} chars …${tail.length > 0 ? "\n" : ""}${tail}`;
+					// F-9: always newline-delimit the marker — with an empty joined head/tail the bare form does not match recutMarkedOmitted's marker regex and an over-cap recut would discard spanPrior.
+					return `${head}\n… omitted ${omitted} chars …\n${tail}`;
 				})();
 				// Re-cut preserving the true prior omission (F-1): when preCapRaw truncated the span or cappedLines inserted/adjusted the marker, its claim is ours (parsed here at generation); otherwise any marker in the normalized span is content and must be recomputed (-1), never trusted. shrinkToolText would recompute from the already-capped text and understate (and could discard marker/tail).
 				const cappedClaim = insertedOmitted;
@@ -3082,7 +3126,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						skimBase.length > capNow() &&
 						/\n… omitted \d+ chars …\n/.test(skimBase)
 							? {
-									text: recutMarkedOmitted(skimBase, capNow(), skimPrior),
+									text: recutMarkedOmitted(skimBase, capNow(), skimPrior, skimChecked?.preCapMarkerIndex ?? -1),
 									baseline: estimateTokens(skimBase),
 									current: 0,
 									saved: 1,
@@ -3121,7 +3165,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const alreadyMarked =
 				(bounded?.truncated || checked?.preCapped) && text.length > shrinkCap && /\n… omitted \d+ chars …\n/.test(text);
 			const shrunk = alreadyMarked
-				? { text: recutMarkedOmitted(text, shrinkCap, checked?.preCapped ? checked.priorOmitted : boundedEmission ? boundedEmission.omitted : flags.normalizeOutput ? undefined : -1), baseline: estimateTokens(text), current: 0, saved: 1 }
+				? { text: recutMarkedOmitted(text, shrinkCap, checked?.preCapped ? checked.priorOmitted : boundedEmission ? boundedEmission.omitted : flags.normalizeOutput ? undefined : -1, checked?.preCapMarkerIndex ?? -1), baseline: estimateTokens(text), current: 0, saved: 1 }
 				: shrinkToolText(text, shrinkCap, true);
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = baselineTokens;

@@ -9,14 +9,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_CAP, shrinkToolText } from "../src/compress.ts";
 import { estimateTokens } from "../src/estimate.ts";
-import { normalizeCheckedOutput, normalizeOutput } from "../src/normalize.ts";
+import { normalizeOutput } from "../src/normalize.ts";
 
 const DIR = join(fileURLToPath(new URL(".", import.meta.url)), "fixtures", "tool-results");
 
 function pipeline(text: string, on: boolean): number {
-	// F-4: replay core's actual paths. Flag-on: normalize then cap. Flag-off: clean text caps raw, but control-bearing text routes through sanitizeFlagOff (full normalizeCheckedOutput via rewrite()), so mirror that instead of shrinking raw text with escapes retained.
-	const checked = on ? null : normalizeCheckedOutput(text);
-	const input = on ? normalizeOutput(text) : checked?.sanitized ? checked.text : text;
+	// F-4: the arms must differ. Flag-off: the raw text as the host would emit it without normalizeOutput, capped by shrink alone (escapes retained and counted). Flag-on: normalizeOutput(text) then the same cap. (Core's flag-off sanitize of dirty text normalizes too, which is exactly why that path cannot serve as the off arm: it makes offTokens === onTokens by construction and the gate unmeasurable.)
+	const input = on ? normalizeOutput(text) : text;
 	const shrunk = shrinkToolText(input, DEFAULT_CAP, true);
 	return estimateTokens(shrunk.saved > 0 ? shrunk.text : input);
 }
@@ -57,7 +56,7 @@ for (const file of readdirSync(DIR)
 }
 const out = JSON.stringify(
 	{
-		method: "estimateTokens, DEFAULT_CAP in both arms (off mirrors core flag-off: control-bearing text via normalizeCheckedOutput/sanitizeFlagOff, clean text raw); median of 200 after 30 warm-up",
+		method: "estimateTokens, DEFAULT_CAP in both arms (off: raw text capped by shrink alone, escapes retained; on: normalizeOutput then same cap); median of 200 after 30 warm-up",
 		rows,
 	},
 	null,

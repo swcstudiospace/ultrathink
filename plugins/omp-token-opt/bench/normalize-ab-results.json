@@ -1,5 +1,5 @@
 {
-  "method": "estimateTokens, DEFAULT_CAP applied in both arms; median of 200 after 30 warm-up",
+  "method": "estimateTokens, DEFAULT_CAP in both arms (off: raw text capped by shrink alone, escapes retained; on: normalizeOutput then same cap); median of 200 after 30 warm-up",
   "rows": [
     {
       "fixture": "test-run-ansi",

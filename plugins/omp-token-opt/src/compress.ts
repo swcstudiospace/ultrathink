@@ -83,6 +83,8 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 		const intro = isIntro(cp);
 		if (intro) { escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len); curEscStart = metaCp.length; }
 		let copied = true;
+		// F-8: drop lone surrogates — copying a lone high, a dropped stray PDI, and a lone low adjacently would recombine them into an astral point never contiguous in the input (normalize's guard runs only later / not at all on flag-off paths).
+		if (len === 1 && cp >= 0xd800 && cp <= 0xdfff) copied = false;
 		if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) {
 			stack.push(cp);
 		} else if (cp === 0x2069) {
@@ -232,6 +234,12 @@ export function copiedPrefixCoverage(text: string, outLen: number): number {
 		const len = cp > 0xffff ? 2 : 1;
 		const inEsc = i < escapeEnd;
 		if (!inEsc && isIntroCp(cp)) escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len);
+		// F-8: lone surrogates are not copied by balanceInfo, so they do not count toward copied coverage here either.
+		if (len === 1 && cp >= 0xd800 && cp <= 0xdfff) {
+			i += len;
+			coverage = i;
+			continue;
+		}
 		if (!inEsc && cp === 0x2069 && depth === 0) {
 			i += len;
 			continue;

@@ -553,8 +553,17 @@ function charWidth(
 ): number {
 	if (afterZwj) return 0;
 	if ((afterVirama || isVirama(prevCp)) && (LETTER_RE === null || hasProperty(LETTER_RE, cp))) return 0;
-	// A skin-tone modifier extends the preceding emoji's single grapheme instead of adding a cell.
-	if (cp >= 0x1f3fb && cp <= 0x1f3ff && isEmojiCodePoint(prevSignificantCp)) return 0;
+	// A skin-tone modifier extends the preceding emoji's single grapheme instead of adding a cell (F-6: emitted adjacency — a mark between base and modifier breaks it, as in hasSkinBase; only prevCp itself or a preserved FE0F/selector/ZWJ directly on the base extends).
+	if (
+		cp >= 0x1f3fb &&
+		cp <= 0x1f3ff &&
+		(isEmojiCodePoint(prevCp) ||
+			((prevCp >= 0xfe00 && prevCp <= 0xfe0f) ||
+				(prevCp >= 0xe0100 && prevCp <= 0xe01ef) ||
+				prevCp === 0x200d) &&
+				isEmojiCodePoint(prevSignificantCp))
+	)
+		return 0;
 	if (hasProperty(SPACE_MARK_RE, cp)) {
 		const standalone =
 			prevCp === 0 ||
@@ -737,12 +746,11 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 		);
 	};
 	const hasSkinBase = (): boolean => {
-		// Emitted-grapheme adjacency: a skin tone extends the last significant base, skipping preserved extend points emitted on that base (FE0F/selectors, combining/spacing marks, ZWJ) exactly as keycap/FE0F handling skips them. prevSignificantCp still holds that base because extend points never update it.
+		// Emitted adjacency (F-6): only a directly preceding emoji base, a preserved FE0F/selector directly on it, or a preserved ZWJ directly after it extends; an intervening emitted mark breaks the sequence (prevCp is the mark), matching FE0F/ZWJ preservation.
 		const b =
 			prevCp === 0x200d ||
 			(prevCp >= 0xfe00 && prevCp <= 0xfe0f) ||
-			(prevCp >= 0xe0100 && prevCp <= 0xe01ef) ||
-			(prevCp > 0 && (hasProperty(MARK_RE, prevCp) || hasProperty(SPACE_MARK_RE, prevCp)))
+			(prevCp >= 0xe0100 && prevCp <= 0xe01ef)
 				? prevSignificantCp
 				: prevCp;
 		return b > 0 && !(b >= 0x1f3fb && b <= 0x1f3ff) && isEmojiCodePoint(b);
@@ -1008,11 +1016,11 @@ export function countStrippedUnits(text: string): number {
 		);
 	};
 	const hasSkinBase = (): boolean => {
+		// Mirror normalizeCheckedOutput emitted adjacency (F-6): an emitted mark between base and skin tone breaks it.
 		const b =
 			prevCp === 0x200d ||
 			(prevCp >= 0xfe00 && prevCp <= 0xfe0f) ||
-			(prevCp >= 0xe0100 && prevCp <= 0xe01ef) ||
-			(prevCp > 0 && (hasProperty(MARK_RE, prevCp) || hasProperty(SPACE_MARK_RE, prevCp)))
+			(prevCp >= 0xe0100 && prevCp <= 0xe01ef)
 				? prevSignificantCp
 				: prevCp;
 		return b > 0 && !(b >= 0x1f3fb && b <= 0x1f3ff) && isEmojiCodePoint(b);
