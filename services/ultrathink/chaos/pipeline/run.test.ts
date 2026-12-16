@@ -865,6 +865,9 @@ describe("heap tracing", () => {
 			now: NOW,
 			traceHeap: (line) => lines.push(line),
 			traceEvery: 1,
+			// F-31: skip the forced full GC per sample (the sampling cost that
+			// blew the default timeout); this test asserts lines/slope shape.
+			forceGc: () => undefined,
 		});
 
 		const samples = lines.filter((line) =>
