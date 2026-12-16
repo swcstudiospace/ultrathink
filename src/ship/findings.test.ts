@@ -532,7 +532,8 @@ describe("reconcileRound", () => {
 		}
 		for (const over of [{ severity: "minor" as const }, { severity: "nit" as const }]) {
 			const l = mk(over);
-			expect(fold(l, anchorOnly).addressed.map((f) => f.id)).toEqual(["F-1"]);
+			// F-20: anchors never count for any finding in any round.
+			expect(fold(l, anchorOnly).addressed).toEqual([]);
 			const l2 = mk(over);
 			expect(fold(l2, anchorOnly, { excludeInsertionAnchors: true }).addressed).toEqual([]);
 		}

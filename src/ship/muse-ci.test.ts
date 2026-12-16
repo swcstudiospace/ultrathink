@@ -63,7 +63,8 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 			touchedPathsByHead: { [SHA_A]: ["src/a.ts"] },
 			touchedRangesByHead: { [SHA_A]: { "src/a.ts": ranges } },
 		});
-		expect(out.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		// F-20: anchors never count - a pure insertion alone does not address.
+		expect(out.addressed).toEqual([]);
 	});
 
 	// F-9: a zero-count old hunk (-12,0) inserts AFTER line 12, so its

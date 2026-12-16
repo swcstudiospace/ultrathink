@@ -93,7 +93,7 @@ export function isCheckAuthFailure(text: string): boolean {
 	// F-8: the anchored shape counts among the first few (3) non-empty
 	// lines, so a warning/context line before it still classifies as an
 	// auth failure; deeper bare/anchored text stays echoed content.
-	if (anchoredGh.test((nonEmpty[0] ?? "").trim())) return true;
+	if (nonEmpty.slice(0, 3).some((l) => anchoredGh.test(l.trim()))) return true;
 	// JSON shape: the first balanced object beginning at a line start
 	// within the first few non-empty lines; trailing gh lines ignored.
 	let trimmed = text.trim();
@@ -278,7 +278,8 @@ export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCh
 				const raw = lines[li] as string;
 				if (raw.trim().length === 0) continue;
 				seen++;
-				if (seen > 3 || !raw.trimStart().startsWith("{")) break;
+				if (seen > 3) break;
+				if (!raw.trimStart().startsWith("{")) continue;
 				const span = lines.slice(li).join("\n").trim();
 				let depth = 0;
 				let inStr = false;

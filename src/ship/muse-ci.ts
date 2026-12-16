@@ -242,66 +242,51 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 	} catch {
 		// Not one JSON value: fall through to balanced-object scanning.
 	}
+	// F-25: strict unit scanner - only a sequence of JSON objects/arrays
+	// separated by whitespace/commas counts; any other top-level char
+	// stops the scan (units already collected stand, nothing after
+	// log/forged text is ever accepted).
 	const out: unknown[] = [];
-	let depth = 0;
-	let start = -1;
-	let inString = false;
-	let escaped = false;
-	let inTopArray = false;
-	let lastNonWsAtTop = "";
-	// F-11: any non-JSON log/text at top level pollutes the stream; a
-	// top-level object opening after such text (even at a line start,
-	// e.g. a forged line-start object in echoed stdout) never counts.
-	// Only a stream whose top level is JSON values/arrays/whitespace
-	// up to the object (first unit, NDJSON sequence, or array member)
-	// is accepted; trailing log text after a complete unit is ignored.
-	let polluted = false;
-	const atLineStart = (idx: number): boolean => {
-		for (let j = idx - 1; j >= 0; j--) {
-			const c = stdout[j] as string;
-			if (c === "\n") return true;
-			if (!/\s/.test(c)) return false;
-		}
-		return true;
-	};
-	for (let i = 0; i < stdout.length; i++) {
-		const ch = stdout[i] as string;
-		if (inString) {
-			if (escaped) escaped = false;
-			else if (ch === "\\") escaped = true;
-			else if (ch === '"') inString = false;
-			continue;
-		}
-		if (depth === 0 && ch !== "{" && ch !== "[" && ch !== "]" && ch !== "," && !/\s/.test(ch))
-			polluted = true;
-		if (depth === 0 && ch === "[" && !polluted) inTopArray = true;
-		if (depth === 0 && ch === "]") inTopArray = false;
-		if (ch === '"' && depth > 0) inString = true;
-		else if (ch === "{") {
-			if (depth === 0) {
-				// F-14: a top-level object opens only at a line start
-				// (modulo whitespace), adjacent to a just-closed object,
-				// or inside a top-level array started at a line start.
-				// Whitespace mid-line in echoed/log text never opens one.
-				const prev = i === 0 ? "" : (stdout[i - 1] as string);
-				const inArraySlot = inTopArray && (lastNonWsAtTop === "[" || lastNonWsAtTop === ",");
-				if (!polluted && (atLineStart(i) || inArraySlot)) {
-					start = i;
-					depth++;
-				}
-			} else depth++;
-		} else if (ch === "}" && depth > 0) {
-			depth--;
-			if (depth === 0 && start >= 0) {
-				try {
-					out.push(JSON.parse(stdout.slice(start, i + 1)));
-				} catch {
-					// Unbalanced/garbled span: contributes no evidence.
-				}
-				start = -1;
+	const scanSpan = (s: number): number => {
+		let d = 0;
+		let inS = false;
+		let esc = false;
+		for (let i = s; i < stdout.length; i++) {
+			const c = stdout[i] as string;
+			if (inS) {
+				if (esc) esc = false;
+				else if (c === "\\") esc = true;
+				else if (c === '"') inS = false;
+				continue;
+			}
+			if (c === '"') inS = true;
+			else if (c === "{" || c === "[") d++;
+			else if (c === "}" || c === "]") {
+				d--;
+				if (d === 0) return i + 1;
+				if (d < 0) return -1;
 			}
 		}
-		if (depth === 0 && !/\s/.test(ch)) lastNonWsAtTop = ch;
+		return -1;
+	};
+	let idx = 0;
+	while (idx < stdout.length) {
+		const c = stdout[idx] as string;
+		if (/\s/.test(c) || c === ",") {
+			idx++;
+			continue;
+		}
+		if (c !== "{" && c !== "[") break;
+		const end = scanSpan(idx);
+		if (end < 0) break;
+		try {
+			const v: unknown = JSON.parse(stdout.slice(idx, end));
+			if (Array.isArray(v)) out.push(...v);
+			else out.push(v);
+		} catch {
+			break;
+		}
+		idx = end;
 	}
 	return out;
 }
@@ -314,6 +299,11 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 function parseLocalDiffNames(stdout: string): string[] {
 	if (stdout.includes("\0")) return stdout.split("\0").filter((p) => p.length > 0);
 	return stdout.split("\n").filter((p) => p.length > 0);
+}
+
+/** F-17/F-24: a path may key evidence records only if it is exact and control-free. */
+function isSafeEvidencePath(p: unknown): p is string {
+	return typeof p === "string" && p.length > 0 && p.trim() === p && !/[\u0000-\u001f\u007f]/.test(p);
 }
 
 /**
@@ -363,6 +353,25 @@ export function touchedRangesFromPatch(patch: string): {
 	// code and must not set blockHasCode.
 	let deadDepth = 0;
 	let pendingDeadBody = false;
+	// F-18: whitespace-only edits must not emit LEFT evidence. Deletions
+	// are placeholders suppressed when an added line in the same change
+	// block has identical trimmed content.
+	let pendingDeletes: { ref: { lineStart: number; lineEnd: number; side: "LEFT" }; text: string }[] =
+		[];
+	let pendingAdds: string[] = [];
+	const flushChangeBlock = (): void => {
+		const counts = new Map<string, number>();
+		for (const t of pendingAdds) counts.set(t, (counts.get(t) ?? 0) + 1);
+		for (const d of pendingDeletes) {
+			const n = counts.get(d.text) ?? 0;
+			if (n > 0) {
+				counts.set(d.text, n - 1);
+				d.ref.lineStart = 0;
+			}
+		}
+		pendingDeletes = [];
+		pendingAdds = [];
+	};
 	const flushBlockAnchor = () => {
 		// Emit a raised-head LEFT anchor for a code insertion block;
 		// reconcileRound counts it only for minor/nit non-security.
@@ -377,6 +386,7 @@ export function touchedRangesFromPatch(patch: string): {
 	for (const line of patch.split("\n")) {
 		const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
 		if (m) {
+			flushChangeBlock();
 			flushBlockAnchor();
 			// F-9: a zero-count old hunk (-N,0) inserts AFTER line N, so
 			// the insertion gap precedes line N+1 - anchor there, never
@@ -393,6 +403,7 @@ export function touchedRangesFromPatch(patch: string): {
 		if (!inHunk || line.length === 0) continue;
 		if (line.startsWith("+")) {
 			if (newLine >= 1) out.push({ lineStart: newLine, lineEnd: newLine, side: "RIGHT" });
+			pendingAdds.push(line.slice(1).trim());
 			// F-9: raised-head anchor for this insertion (see doc above),
 			// emitted once per insertion block at the next old line.
 			// F-12: only a code insertion anchors; a blank/comment-only
@@ -455,20 +466,28 @@ export function touchedRangesFromPatch(patch: string): {
 			newLine++;
 		} else if (line.startsWith("-")) {
 			flushBlockAnchor();
-			if (oldLine >= 1) out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT" });
+			flushChangeBlock();
+			if (oldLine >= 1) {
+				const ref = { lineStart: oldLine, lineEnd: oldLine, side: "LEFT" as const };
+				out.push(ref);
+				pendingDeletes.push({ ref, text: line.slice(1).trim() });
+			}
 			oldLine++;
 		} else if (line.startsWith(" ")) {
+			flushChangeBlock();
 			flushBlockAnchor();
 			oldLine++;
 			newLine++;
 		} else {
 			// F-11: "\\ No newline..." and any other non-'+' line ends the block.
+			flushChangeBlock();
 			flushBlockAnchor();
 		}
 		// "\\ No newline at end of file" markers touch no line.
 	}
 	flushBlockAnchor();
-	return out;
+	flushChangeBlock();
+	return out.filter((r) => r.lineStart >= 1);
 }
 
 /**
@@ -1028,11 +1047,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// (cross-run) and later-round alike: paths changed between each
 		// finding's head and this head, via the compare API. Fail-closed:
 		// any listing failure contributes nothing, so no clear.
-		const touchedPathsByHead: Record<string, string[]> = {};
+		const touchedPathsByHead: Record<string, string[]> = Object.create(null);
 		const touchedRangesByHead: Record<
 			string,
 			Record<string, { lineStart: number; lineEnd: number }[]>
-		> = {};
+		> = Object.create(null);
 		const staleHeads = new Set(
 			ledger.findings
 				.filter(
@@ -1129,7 +1148,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// never newline-split/trimmed raw names (leading/trailing
 				// spaces or embedded newlines would forge a victim path).
 				const listedNames = parseGhFilenameListing(listing.stdout);
-				const touched = new Set(listedNames);
+				const touched = new Set(listedNames.filter(isSafeEvidencePath));
 				// F-15: saturation is judged on the RAW entry count (before
 				// dedupe drops): >300 true files whose listing carries
 				// duplicates must still supplement; exactly 300 is
@@ -1151,7 +1170,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						});
 						if (local.exitCode === 0) {
 							localDiffOk = true;
-							for (const p of parseLocalDiffNames(local.stdout)) touched.add(p);
+							for (const p of parseLocalDiffNames(local.stdout).filter(isSafeEvidencePath))
+								touched.add(p);
 						}
 					} catch {
 						// Local objects unavailable (shallow checkout): sweep below.
@@ -1169,7 +1189,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const sweptRanges: Record<
 					string,
 					{ lineStart: number; lineEnd: number; side: "LEFT" | "RIGHT" }[]
-				> = {};
+				> = Object.create(null);
 				if (listingSaturated && !localDiffOk) {
 					try {
 						const commits = run(
@@ -1194,7 +1214,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 									for (const o of parseGhJsonObjects(detail.stdout)) {
 										if (typeof o !== "object" || o === null) continue;
 										const rec = o as { filename?: unknown; patch?: unknown };
-										if (typeof rec.filename !== "string") continue;
+										if (!isSafeEvidencePath(rec.filename)) continue;
 										// F-10: actually supplement the truncated
 										// listing - swept paths join touched, and
 										// swept patch ranges are kept for wanted
@@ -1240,7 +1260,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							const ranges: Record<
 								string,
 								{ lineStart: number; lineEnd: number; side: "LEFT" | "RIGHT" }[]
-							> = {};
+							> = Object.create(null);
 							// F-14 (round 2): balanced-object parsing survives
 							// pretty-printed multi-line `--jq @json` output that
 							// per-line parsing would silently drop.
@@ -1310,11 +1330,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 										// Fail closed: no range entry for this path.
 									}
 								}
-								// F-10: local diff unavailable - supplement wanted
-								// paths still lacking ranges from the sweep.
-								for (const p of wanted) {
-									if (!ranges[p]?.length && sweptRanges[p]?.length) ranges[p] = [...sweptRanges[p]];
-								}
+								// F-16: swept per-commit ranges are in each
+								// intermediate commit's parent coordinates and
+								// must never be used as net-diff evidence.
 							}
 							// F-10: swept ranges merged above only where the
 							// net/local diff supplied none for a wanted path.
@@ -1974,15 +1992,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				currentHead = undefined;
 			}
 			if (currentHead !== o.headSha) {
+				// F-19: a moved/unreadable head after arming must still
+				// disable the arm - never leave auto-merge armed on an
+				// unreviewed head.
 				console.error(
-					`muse-ci: ${note}; PR head moved or is unreadable after arming - not disabling auto-merge (may belong to a newer head/human arm)`,
+					`muse-ci: ${note}; PR head moved or is unreadable after arming - disabling auto-merge fail-closed`,
 				);
-				return {
-					status: "blocked",
-					headSha: o.headSha,
-					rounds,
-					reason: `review passed; merge held: ${note}; PR head moved after arming, auto-merge not disabled to avoid tearing down a newer arm`,
-				};
 			}
 			const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 			return {
@@ -2068,6 +2083,18 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			if (!verdict.ok) {
 				console.error(`muse-ci: could not post the verdict comment: ${verdict.error}`);
 			}
+		}
+		// F-19: re-validate the head after all publication awaits before
+		// returning "armed" - a push during publication must disarm.
+		if (outcome.status === "armed") {
+			let cur: string | undefined;
+			try {
+				cur = github.prStatus(input.prNumber)?.headSha;
+			} catch {
+				cur = undefined;
+			}
+			if (cur !== undefined && cur !== outcome.headSha)
+				return holdArmedOutcome(outcome, "PR head moved after arming during publication");
 		}
 		// Substrate session close (fail-open inside the session): the
 		// terminal publication above is this run's last word.

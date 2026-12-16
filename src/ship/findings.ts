@@ -454,9 +454,17 @@ export function findingEvidenceEligible(
 		!(touchedForHead.includes(rawPath) || touchedForHead.includes(path))
 	)
 		return false;
-	const rangesForHead = touchedRangesByHead[finding.headSha];
+	const own = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+	const rangesForHead = own(touchedRangesByHead, finding.headSha)
+		? touchedRangesByHead[finding.headSha]
+		: undefined;
 	if (rangesForHead !== undefined) {
-		const ranges = rangesForHead[rawPath] ?? rangesForHead[path] ?? [];
+		const ownRanges = own(rangesForHead, rawPath)
+			? rangesForHead[rawPath]
+			: own(rangesForHead, path)
+				? rangesForHead[path]
+				: undefined;
+		const ranges = Array.isArray(ownRanges) ? ownRanges : [];
 		// F-12: insertion anchors never suffice for the verification fold.
 		const comparable = ranges.filter(
 			(r) =>
@@ -608,13 +616,25 @@ export function reconcileRound(
 		// channel at all). Any supplied path channel (per-head or union)
 		// bypasses the union ranges, so another head's ranges can never
 		// supply evidence alongside per-head touched paths.
+		const ownArr = (
+			rec: Readonly<Record<string, readonly TouchedRange[]>> | undefined,
+			k: string,
+		): readonly TouchedRange[] | undefined => {
+			if (rec === undefined || !Object.prototype.hasOwnProperty.call(rec, k)) return undefined;
+			const v = rec[k];
+			return Array.isArray(v) ? v : undefined;
+		};
+		const perHeadRangesByHead =
+			input.touchedRangesByHead !== undefined &&
+			Object.prototype.hasOwnProperty.call(input.touchedRangesByHead, finding.headSha)
+				? input.touchedRangesByHead[finding.headSha]
+				: undefined;
 		const perHead =
 			input.touchedRangesByHead !== undefined
-				? (input.touchedRangesByHead[finding.headSha]?.[path] ??
-					input.touchedRangesByHead[finding.headSha]?.[path.trim()])
+				? (ownArr(perHeadRangesByHead, path) ?? ownArr(perHeadRangesByHead, path.trim()))
 				: input.touchedPathsByHead !== undefined || input.touchedPaths !== undefined
 					? undefined
-					: (input.touchedRanges?.[path] ?? input.touchedRanges?.[path.trim()]);
+					: (ownArr(input.touchedRanges, path) ?? ownArr(input.touchedRanges, path.trim()));
 		const valid = (perHead ?? []).filter(
 			(r) =>
 				Number.isFinite(r.lineStart) &&
@@ -651,10 +671,10 @@ export function reconcileRound(
 		// pure-insertion fix can clear those instead of latching forever.
 		const highStakesHere =
 			finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security";
+		// F-20: insertion anchors never count for any finding in any round.
+		void highStakesHere;
 		const comparable = valid.filter(
-			(r) =>
-				(r.side === undefined || r.side === "LEFT") &&
-				(!r.anchor || (!highStakesHere && input.excludeInsertionAnchors !== true)),
+			(r) => (r.side === undefined || r.side === "LEFT") && !r.anchor,
 		);
 		if (comparable.length === 0) return false;
 		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
@@ -739,7 +759,7 @@ export function reconcileRound(
 					? headMoved &&
 					  touchedPathOk &&
 					  laterRound &&
-					  (!rangesChannelSupplied || rangesOverlap)
+					  rangesOverlap
 					: input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
 				: !located &&
 				  !highStakes &&
