@@ -922,14 +922,16 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     /// escalation. A run that wrote pages (e.g. 25 impacted pages at cap 12:
     /// 12 written, 12 more on the follow-up) is draining normally and must
     /// not be recorded as drift and downgraded to unrestricted full
-    /// regeneration. Unhandled-orphan follow-ups are the exception: writes
-    /// to other pages are not progress on the orphan, so they still count.</summary>
+    /// regeneration. Unhandled-orphan follow-ups never count: an orphan is
+    /// attacker-controlled input (a dropped new file), and counting it would
+    /// deterministically escalate confined scoped generation to unrestricted
+    /// full regeneration.</summary>
     internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten)
         => IsFollowUpStall(needsFollowUp, pagesWritten, hasUnhandledOrphans: false);
 
     internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten, bool hasUnhandledOrphans)
     {
-        return needsFollowUp && (pagesWritten == 0 || hasUnhandledOrphans);
+        return needsFollowUp && pagesWritten == 0 && !hasUnhandledOrphans;
     }
 
     /// <summary>F-5: drift escalation once consecutive failures reach the configured threshold.</summary>

@@ -330,11 +330,29 @@ public class WikiGeneratorIncrementalScopedTests
         Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 5));
-        // Unhandled-orphan follow-ups count even when other pages were
-        // written: writes elsewhere are not progress on the orphan.
-        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0, hasUnhandledOrphans: true));
-        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 5, hasUnhandledOrphans: true));
+        // Unhandled orphans never count toward drift escalation, with or
+        // without writes elsewhere: the orphan is attacker-controlled input,
+        // and counting it would downgrade confined scoped generation to
+        // unrestricted full regeneration.
+        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 0, hasUnhandledOrphans: true));
+        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 5, hasUnhandledOrphans: true));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 5, hasUnhandledOrphans: false));
+    }
+
+    [Fact]
+    public void SelectWrittenPathsForTip_OnlyExactTipExcluded()
+    {
+        // Chain-wide exclusion permanently skipped a page whose source
+        // changed again at a newer tip; only exact-tip rows exclude.
+        var rows = new (string, string?)[]
+        {
+            ("a", "tip-old"),
+            ("b", "tip-new"),
+            ("c", null)
+        };
+        Assert.Equal(["b"], WikiGenerator.SelectWrittenPathsForTip(rows, "tip-new"));
+        Assert.Empty(WikiGenerator.SelectWrittenPathsForTip(rows, null));
+        Assert.Empty(WikiGenerator.SelectWrittenPathsForTip(rows, "tip-other"));
     }
 
     [Fact]

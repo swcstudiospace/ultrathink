@@ -1127,17 +1127,24 @@ Execute the workflow now. The runtime context already contains the directory tre
             _logger.LogDebug("Re-adding {Count} deferred scout leaves for scoped generation.", deferredPages.Count);
         }
 
-        // F-11: exclude pages Written for this exact tip or anywhere in the
-        // withheld-baseline chain (PreviousCommitSha == baseline). Exact-tip
-        // only re-selected the first cap on every moving-tip follow-up.
-        var writtenPaths = await _context.WikiPageGenerationRecords
+        // F-11 chain rows (PreviousCommitSha == withheld baseline) stay
+        // visible for retired-recreated / unhandled-orphan checks, but only
+        // pages Written for this exact tip are excluded from generation:
+        // a page written at an older chain tip may have had its source
+        // changed again by the newer merge, and the cumulative
+        // baseline->tip diff cannot distinguish that case — excluding it
+        // would advance the baseline with stale content.
+        var writtenRows = await _context.WikiPageGenerationRecords
             .AsNoTracking()
             .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
                 && r.Status == WikiPageGenerationRecordStatus.Written
                 && (r.MergeCommitSha == workspace.CommitId
                     || (workspace.PreviousCommitId != null && r.PreviousCommitSha == workspace.PreviousCommitId)))
-            .Select(r => r.CatalogPath)
+            .Select(r => new { r.CatalogPath, r.MergeCommitSha })
             .ToListAsync(cancellationToken);
+        var writtenPaths = writtenRows.Select(r => r.CatalogPath).ToList();
+        var exactTipWrittenPaths = SelectWrittenPathsForTip(
+            writtenRows.Select(r => (r.CatalogPath, r.MergeCommitSha)), workspace.CommitId);
         // F-3: a scout leaf recreated at a different corresponding path for an
         // orphan already retired for this tip must not re-enter generation.
         var retiredRecreatedPathList = leavesAfterScout
@@ -1158,7 +1165,7 @@ Execute the workflow now. The runtime context already contains the directory tre
             await _context.SaveChangesAsync(cancellationToken);
             _logger.LogInformation("Removed {Count} scout-recreated leaves already retired for this tip; orphans are handled.", retiredRecreatedPathList.Count);
         }
-        pageImpacts = ExcludeAlreadyWritten(pageImpacts, writtenPaths.Concat(retiredRecreatedPathList));
+        pageImpacts = ExcludeAlreadyWritten(pageImpacts, exactTipWrittenPaths.Concat(retiredRecreatedPathList));
 
         if (pageImpacts.Count == 0)
         {
@@ -1642,6 +1649,19 @@ Execute the workflow now. The runtime context already contains the directory tre
 
     /// <summary>Excludes pages already Written for this merge so a capped follow-up
     /// run progresses past the first cap instead of regenerating the same pages (F-1).</summary>
+    /// <summary>Catalog paths Written for exactly this tip. Chain rows written
+    /// at an older tip are not excluded: their sources may have changed again
+    /// after that tip, which the cumulative diff cannot rule out.</summary>
+    internal static IReadOnlyList<string> SelectWrittenPathsForTip(
+        IEnumerable<(string CatalogPath, string? MergeCommitSha)> writtenRows, string? currentTip)
+    {
+        if (string.IsNullOrEmpty(currentTip)) return Array.Empty<string>();
+        return writtenRows
+            .Where(r => string.Equals(r.MergeCommitSha, currentTip, StringComparison.OrdinalIgnoreCase))
+            .Select(r => r.CatalogPath)
+            .ToList();
+    }
+
     internal static IReadOnlyList<PageImpact> ExcludeAlreadyWritten(
         IReadOnlyList<PageImpact> impacts, IEnumerable<string> writtenCatalogPaths)
     {
