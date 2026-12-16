@@ -366,6 +366,11 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 	for (const s of strs) if (s.includes("/") || s.includes("\\") || s.includes(".")) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"));
 	if (toolName === "bash") {
+		// F-6: inline/dynamic bash (python -c with a fragmented path, heredocs) may
+		// mutate stat-less archived files while evading mention/script-token scans
+		// entirely, so any bash invocation evicts stat-less entries; stat-pinned
+		// entries re-validate on disk at span time and survive.
+		forgetStatLessSkim();
 		// F-3: do not clear unconditionally (that made the script inspection below
 		// dead and evicted every entry on any bash result, incl. read-only
 		// listings): mentioned paths already evicted above; script targets are
@@ -1332,8 +1337,16 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number): s
 	const head = text.slice(0, lastM.index);
 	const tail = text.slice(lastM.index + lastM[0].length);
 	const claimedOmitted = Number(lastM[1]);
+	// The selected marker itself is not retained content in the recut output, so
+	// its length counts toward omission in every mode (F-8): without it a
+	// defined prior (incl. 0) understates true omission by the marker length
+	// and is not anchored to inputLength - retainedCopied.
 	const oldOmitted =
-		priorOmitted === undefined ? claimedOmitted : priorOmitted === -1 ? lastM[0].length : priorOmitted;
+		priorOmitted === undefined
+			? claimedOmitted + lastM[0].length
+			: priorOmitted === -1
+				? lastM[0].length
+				: priorOmitted + lastM[0].length;
 	// F-5: copied-input coverage of the emitted segments (excludes appended PDIs
 	// and, for the tail, synthesized re-openers) is the increment baseline.
 	const headOrigCopied = copiedPrefixCoverage(head, balanceInfo(head).retainedOut.length);
@@ -1953,7 +1966,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		return cut.length <= cap ? cut : "";
 	}
 
-	function finalizeNormalized(text: string, cap: number): string {
+	function finalizeNormalized(text: string, cap: number, priorOmitted?: number): string {
 		if (!flags.normalizeOutput) return text;
 		let cur = text;
 		for (let i = 0; i < 4; i += 1) {
@@ -1961,19 +1974,21 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// shrinkToolText can return its input unchanged oversize (saved<=0 once the
 			// omitted marker is counted, or editable-source no-op): force a headTail cut
 			// then (F-2), so TAB/isolate expansion is bounded at every budget tier.
+			// Thread the known prior (F-2/F-8): with it defined recut ignores any
+			// in-text marker claim instead of trusting a forged marker.
 			let sized =
 				normalized.length > cap
 					? /\n… omitted \d+ chars …\n/.test(normalized)
-						? recutMarkedOmitted(normalized, cap)
+						? recutMarkedOmitted(normalized, cap, priorOmitted)
 						: shrinkToolText(normalized, cap, flags.normalizeOutput).text
 					: normalized;
-			if (sized.length > cap) sized = hardCapFinal(sized, cap);
-			if (sized === cur) return finalizeChecked(sized, cap);
+			if (sized.length > cap) sized = hardCapFinal(sized, cap, priorOmitted);
+			if (sized === cur) return finalizeChecked(sized, cap, priorOmitted);
 			cur = sized;
 		}
 		// Iteration cap exhausted (F-2/F-4): never return a fresh normalize unchecked or
 		// a balance-only hard cap; close through the checked normalize/hard-cap loop.
-		return finalizeChecked(cur, cap);
+		return finalizeChecked(cur, cap, priorOmitted);
 	}
 
 	/**
@@ -1987,15 +2002,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// F-4/F-9: balance-only closure is sound only for genuinely escape-free text. Any live introducer (recombined by a shrink/emission cut of raw archived text, e.g. read_span flag-off) closes through the checked normalize loop instead of shipping a payload suffix as trusted plain text.
 		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap, priorOmitted);
 		// F-5: marked text is evidence of a prior fragment-local cut whose introducer may live in a discarded fragment (payload suffix now looks plain); without a known prior proving full-context escape adjustment, close through a fresh checked scan instead of balance-only trust.
-		if (priorOmitted === undefined && /\n… omitted \d+ chars …\n/.test(text)) return finalizeChecked(text, cap, priorOmitted);
+		if (priorOmitted === undefined) return finalizeChecked(text, cap, priorOmitted);
 		// Flag-off: the full control set (bare CR, VT/FF, NEL, U+2028/U+2029, bidi/format)
 		// must also escalate - balance-only closure would ship it raw (F-1/F-6). Flag-on
 		// already-normalized text legitimately carries balanced isolates, so it keeps
 		// the introducer-only gate above.
-		if (!flags.normalizeOutput && hasFlagOffControl(text)) return finalizeChecked(text, cap);
+		if (!flags.normalizeOutput && hasFlagOffControl(text)) return finalizeChecked(text, cap, priorOmitted);
 		// F-2: balance does not repair RI parity/ZWJ/lone surrogates from shrink cuts.
 		const repaired0 = repairGraphemeBoundaries(text);
-		if (repaired0 !== text || hasLoneSurrogateIn(text)) return finalizeChecked(repaired0, cap);
+		if (repaired0 !== text || hasLoneSurrogateIn(text)) return finalizeChecked(repaired0, cap, priorOmitted);
 		// Balance-only closure (F-4): never re-run normalizeCheckedOutput here - it strips
 		// shrink-inserted balanced PDIs/re-openers, re-wraps runs fresh, and can expand past
 		// cap or lose isolate pairing. Shrink/balance cuts of already-checked text cannot
@@ -2078,6 +2093,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const copied = balanceInfo(seg).retainedOut;
 					const body = isTail ? copied.replace(/^[\u2066-\u2068]+/, "") : copied;
 					let drops = 0;
+					let prevCp = -1;
+					let prev2Cp = -1;
 					for (let i = 0; i < body.length; ) {
 						const cu = body.charCodeAt(i);
 						if (cu === 0x1b || cu === 0x9b || cu === 0x9d || cu === 0x90 || cu === 0x98 || cu === 0x9e || cu === 0x9f) {
@@ -2089,24 +2106,59 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const cp = body.codePointAt(i) ?? 0;
 						const l = cp > 0xffff ? 2 : 1;
 						const ch = body.slice(i, i + l);
+						const skinBases = (p: number, p2: number): number => (p === 0xfe0f ? p2 : p);
 						// CRLF folds 2->1 (drop CR); bare CR/VT/FF/NEL/2028/2029 fold 1->1.
 						if (cp === 0x0d) { if (body.charCodeAt(i + l) !== 0x0a) drops += 0; else drops += 1; }
 						else if (cp === 0x09 || cp === 0x0a || cp === 0x0b || cp === 0x0c || cp === 0x85 || cp === 0x2028 || cp === 0x2029) { /* folded/expanded, not dropped */ }
+						else if (cp === 0x20e3) {
+							const ok = isKeycapBase(prevCp) || (prevCp === 0xfe0f && isKeycapBase(prev2Cp));
+							if (!ok) drops += l;
+						}
+						else if (cp >= 0x20d0 && cp <= 0x20ff) drops += l;
+						else if (cp >= 0x1f3fb && cp <= 0x1f3ff) {
+							const b = skinBases(prevCp, prev2Cp);
+							if (!(b >= 0 && !(b >= 0x1f3fb && b <= 0x1f3ff) && isEmojiCodePoint(b))) drops += l;
+						}
+						else if (MARK_ONLY_RE !== null && MARK_ONLY_RE.test(String.fromCodePoint(cp))) {
+							const onLetter =
+								prevCp >= 0 &&
+								LETTER_LIKE_RE !== null &&
+								(LETTER_LIKE_RE.test(String.fromCodePoint(prevCp)) ||
+									isEmojiCodePoint(prevCp) ||
+									isKeycapBase(prevCp) ||
+									(prevCp === 0xfe0f &&
+										prev2Cp >= 0 &&
+										LETTER_LIKE_RE.test(String.fromCodePoint(prev2Cp)) ||
+										isEmojiCodePoint(prev2Cp) ||
+										isKeycapBase(prev2Cp)));
+							const afterZwjLetter =
+								prevCp === 0x200d &&
+								prev2Cp >= 0 &&
+								LETTER_LIKE_RE !== null &&
+								LETTER_LIKE_RE.test(String.fromCodePoint(prev2Cp));
+							if (!onLetter && !afterZwjLetter) drops += l;
+						}
 						else if (FLAG_OFF_CONTROL_RE.test(ch) || (cp >= 0xfe00 && cp <= 0xfe0f && cp !== 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef) || (cp >= 0xd800 && cp <= 0xdfff)) drops += l;
 						else if (cp === 0x200d || cp === 0xfe0f) {
-							const prev = i > 0 ? (body.codePointAt(i - 1) ?? 0) : 0;
 							const next = i + l < body.length ? (body.codePointAt(i + l) ?? 0) : 0;
-							const keep = cp === 0x200d ? (isEmojiCodePoint(prev) && isEmojiCodePoint(next)) : isEmojiCodePoint(prev);
+							const keep = cp === 0x200d ? (isEmojiCodePoint(prevCp) && isEmojiCodePoint(next)) : isEmojiCodePoint(prevCp) || (isKeycapBase(prevCp) && next === 0x20e3);
 							if (!keep) drops += l;
 						}
+						prev2Cp = prevCp;
+						prevCp = cp;
 						i += l;
 					}
 					// Stray PDIs balance dropped from retainedOut were dropped by normalize too.
+					// Escape-aware (F-4): PDIs inside escape payloads are opaque, not drops.
 					let depth = 0;
+					let escEnd = -1;
 					for (let i = 0; i < seg.length; ) {
 						const cp = seg.codePointAt(i) ?? 0;
 						const l = cp > 0xffff ? 2 : 1;
-						if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
+						if (i < escEnd) { i += l; continue; }
+						if (cp === 0x1b || cp === 0x9b || cp === 0x9d || cp === 0x90 || cp === 0x98 || cp === 0x9e || cp === 0x9f)
+							escEnd = Math.max(escapeSequenceEndAt(seg, i), i + l);
+						else if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
 						else if (cp === 0x2069) { if (depth === 0) drops += 1; else depth -= 1; }
 						i += l;
 					}
@@ -2130,7 +2182,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const recut = recutMarkedOmitted(normalized, cap, adjustedOmitted ?? priorOmitted);
 			if (!/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(recut)) return recut;
 		}
-		const finalized = finalizeChecked(normalized, cap);
+		const finalized = finalizeChecked(normalized, cap, adjustedOmitted ?? priorOmitted);
 		// F-2: finalizeChecked re-normalizes/recuts from the stripped text, so chars it strips (or drops before any marker existed) must still be counted in the claim: bump the final marker by the uncounted retained delta (finalize's own recut drops are already in its claim, hence the subtraction), or by the pre-sanitize stripped+prior+pre-cap total when no adjusted marker was carried in.
 		{
 			const findM = (s: string): RegExpExecArray | null => {
@@ -2281,15 +2333,21 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Cap lines around the marker, adding dropped chars to its claim.
 				let lineCapDropped = 0;
 				let insertedOmitted = -1;
+				// Flag-off pre-cap omission computed once (F-5): sanitizeFlagOff may have
+				// inserted/adjusted a genuine marker even when the per-line regex or a
+				// re-run check below misses it (CR-folding/adjustment), so this true
+				// pre-cap amount must anchor spanPrior instead of the truncated length.
+				const flagOffPreInfo = !checkedSpan && !flags.normalizeOutput ? preCapRaw(text, spanCap) : null;
+				const flagOffPreOmitted = flagOffPreInfo?.omitted ?? 0;
 				const cappedLines = ((): string => {
 					const lines = normalized.split("\n");
 					if (lines.length <= 200) return normalized;
 					// F-2: flag-off sanitizeFlagOff may itself have pre-capped (inserting/adjusting a genuine marker) even though checkedSpan is null; only then is its marker genuine (preCapRaw on the raw span proves truncation). Otherwise any marker is content.
-					const flagOffPreCapped = !checkedSpan && !flags.normalizeOutput && preCapRaw(text, spanCap).omitted > 0;
+					const flagOffPreCapped = flagOffPreOmitted > 0;
 					const markerIdx = checkedSpan?.preCapped
 						? lines.findLastIndex((l) => l === `… omitted ${checkedSpan.priorOmitted} chars …`)
 						: flagOffPreCapped
-							? lines.findLastIndex((l) => /^… omitted \d+ chars …$/.test(l))
+							? lines.findLastIndex((l) => /^… omitted \d+ chars …$/.test(l.trim()))
 							: -1;
 					const markerLine = markerIdx >= 0 ? (lines[markerIdx] ?? "") : null;
 					const headAvail = markerIdx >= 0 ? lines.slice(0, markerIdx) : lines;
@@ -2312,9 +2370,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const noMarkerTail = lines.slice(lines.length - 79);
 						const noMarkerHead = lines.slice(0, 120);
 						const retained = noMarkerHead.join("\n").length + (noMarkerTail.length > 0 ? 1 + noMarkerTail.join("\n").length : 0);
-						lineCapDropped = Math.max(0, normalized.length - retained);
-						insertedOmitted = lineCapDropped;
-						return `${noMarkerHead.join("\n")}\n… omitted ${Math.max(0, normalized.length - retained)} chars …\n${noMarkerTail.join("\n")}`;
+						// F-5: when sanitizeFlagOff pre-capped, its omitted amount is already
+						// absent from `normalized`, so the claim must add it back rather
+						// than recomputing from the already-truncated length alone.
+						const baseDropped = Math.max(0, normalized.length - retained);
+						lineCapDropped = baseDropped;
+						insertedOmitted = baseDropped + (flagOffPreCapped ? flagOffPreOmitted : 0);
+						return `${noMarkerHead.join("\n")}\n… omitted ${insertedOmitted} chars …\n${noMarkerTail.join("\n")}`;
 					}
 					const head = headLines.join("\n");
 					const tail = tailLines.join("\n");
@@ -2329,7 +2391,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						? Number.isSafeInteger(cappedClaim) && cappedClaim >= 0
 							? cappedClaim
 							: lineCapDropped
-						: -1;
+						: flagOffPreOmitted > 0
+							? ((): number => {
+									const m = /\n… omitted (\d+) chars …\n/.exec(normalized);
+									const claimed = m ? Number(m[1]) : NaN;
+									return Number.isSafeInteger(claimed) && claimed >= flagOffPreOmitted ? claimed : flagOffPreOmitted;
+								})()
+							: -1;
 				const shrunkSpan =
 					cappedLines.length > spanCap ? recutMarkedOmitted(cappedLines, spanCap, spanPrior) : cappedLines;
 				const capped = finalizeAlreadyNormalized(
@@ -2563,7 +2631,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const shrunkErr =
 							checked.text.length > cap
 								? /\n… omitted \d+ chars …\n/.test(checked.text)
-									? { text: recutMarkedOmitted(checked.text, cap, checked.preCapped ? checked.priorOmitted : undefined), saved: 1 }
+									? { text: recutMarkedOmitted(checked.text, cap, checked.priorOmitted), saved: 1 }
 									: shrinkToolText(checked.text, cap, true)
 								: null;
 						const outErr = shrunkErr && shrunkErr.saved > 0 ? shrunkErr.text : checked.text;
@@ -2571,7 +2639,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						// balance-only pass — preCapRaw/emission re-cuts inside
 						// normalizeCheckedBounded can leave an introducer-free payload suffix
 						// that balance-only closure would ship as trusted plain text.
-						const emitted = finalizeChecked(outErr, cap);
+						const emitted = finalizeChecked(outErr, cap, checked.priorOmitted);
 						const errBaseline = Math.ceil(b.length / 4);
 						bookTelescoped(
 							errBaseline,
@@ -2664,7 +2732,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				text: flags.normalizeOutput
 					? alreadyNormalized
 						? finalizeAlreadyNormalized(text, capNow(), priorOmitted)
-						: finalizeNormalized(normalizeBounded(text, capNow()), capNow())
+						: (() => {
+								const checkedRaw = normalizeCheckedBounded(text, capNow());
+								return finalizeNormalized(checkedRaw.text, capNow(), checkedRaw.priorOmitted);
+							})()
 					: // Flag-off: ESC/C1/bare-CR payloads are sanitized even though the
 						// normalize feature is off (F-4); clean oversize text is still
 						// capped, and already-normalized marked text re-cuts
@@ -2778,7 +2849,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const shrunk =
 							normalized.length > rtkCap
 								? /\n… omitted \d+ chars …\n/.test(normalized)
-									? { text: recutMarkedOmitted(normalized, rtkCap, preCapped ? rtkPriorOmitted : undefined), saved: 1 }
+									? { text: recutMarkedOmitted(normalized, rtkCap, rtkPriorOmitted), saved: 1 }
 									: shrinkToolText(normalized, rtkCap, flags.normalizeOutput)
 								: null;
 						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
@@ -2929,12 +3000,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const checkedNorm = normalizeCheckedBounded(raw, cap, rawBounded?.truncated ? emissionInfoFromBounded(rawBounded, cap).omitted : 0);
 					const normalized = checkedNorm.text;
 					const shrunk = /\n… omitted \d+ chars …\n/.test(normalized) && normalized.length > cap
-						? { text: recutMarkedOmitted(normalized, cap, checkedNorm.preCapped ? checkedNorm.priorOmitted : undefined), saved: 1 }
+						? { text: recutMarkedOmitted(normalized, cap, checkedNorm.priorOmitted), saved: 1 }
 						: shrinkToolText(normalized, cap, flags.normalizeOutput);
 					const out = shrunk.saved > 0 ? shrunk.text : normalized;
 					// F-7: never emit a balance-only hardCapFinal result: close through the checked
 					// normalize/hard-cap loop, which re-scans after every recombining cut/join.
-					const emitted = finalizeChecked(out, cap);
+					const emitted = finalizeChecked(out, cap, checkedNorm.priorOmitted);
 					try {
 						// F-8: never book a normalize saving against the spliced
 						// emission view; a truncated retry books the true-length

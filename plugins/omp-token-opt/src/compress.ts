@@ -90,12 +90,15 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 		let boundary = 0;
 		let riRun = 0;
 		let prevCp = -1;
+		let escapeEnd = -1;
 		for (let i = 0; i < out.length; ) {
 			const cp = out.codePointAt(i) ?? 0;
 			const len = cp > 0xffff ? 2 : 1;
-			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
-			else if (cp === 0x2069 && depth > 0) depth -= 1;
-			if (cp >= 0x1f1e6 && cp <= 0x1f1ff) riRun = prevCp === 0x200d ? 0 : riRun + 1;
+			const inEsc = i < escapeEnd;
+			if (!inEsc && isIntro(cp)) escapeEnd = Math.max(escapeSequenceEndAt(out, i), i + len);
+			if (!inEsc && (cp === 0x2066 || cp === 0x2067 || cp === 0x2068)) depth += 1;
+			else if (!inEsc && cp === 0x2069 && depth > 0) depth -= 1;
+			if (!inEsc && cp >= 0x1f1e6 && cp <= 0x1f1ff) riRun = prevCp === 0x200d ? 0 : riRun + 1;
 			else riRun = 0;
 			i += len;
 			boundary += 1;
@@ -203,21 +206,26 @@ export function copiedPrefixCoverage(text: string, outLen: number): number {
 	let depth = 0;
 	let i = 0;
 	let coverage = 0;
+	let escapeEnd = -1;
+	const isIntroCp = (c: number): boolean =>
+		c === 0x1b || c === 0x9b || c === 0x9d || c === 0x90 || c === 0x98 || c === 0x9e || c === 0x9f;
 	while (i < text.length && copied < outLen) {
 		const cp = text.codePointAt(i) ?? 0;
 		const len = cp > 0xffff ? 2 : 1;
-		if (cp === 0x2069 && depth === 0) {
+		const inEsc = i < escapeEnd;
+		if (!inEsc && isIntroCp(cp)) escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len);
+		if (!inEsc && cp === 0x2069 && depth === 0) {
 			i += len;
 			continue;
 		}
-		if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
-		else if (cp === 0x2069) depth -= 1;
+		if (!inEsc && (cp === 0x2066 || cp === 0x2067 || cp === 0x2068)) depth += 1;
+		else if (!inEsc && cp === 0x2069) depth -= 1;
 		copied += len;
 		i += len;
 		coverage = i;
 	}
 	if (depth === 0) {
-		while (i < text.length && text.codePointAt(i) === 0x2069) i += 1;
+		while (i < text.length && i >= escapeEnd && text.codePointAt(i) === 0x2069) i += 1;
 		coverage = i;
 	}
 	return coverage;
@@ -232,19 +240,26 @@ function isolateOpenersBeforeInfo(
 	const capOpen = Math.max(0, maxOpeners);
 	if (capOpen === 0) return { openers: "", overflow: 0 };
 	let overflow = 0;
-	ISOLATE_RE.lastIndex = 0;
-	let m: RegExpExecArray | null;
-	while ((m = ISOLATE_RE.exec(text)) !== null && m.index < end) {
-		if (m[0] === "\u2069") {
+	let escapeEnd = -1;
+	const lim = Math.max(0, Math.min(end, text.length));
+	for (let i = 0; i < lim; ) {
+		const cp = text.codePointAt(i) ?? 0;
+		const len = cp > 0xffff ? 2 : 1;
+		if (i < escapeEnd) {
+			i += len;
+			continue;
+		}
+		if (cp === 0x1b || cp === 0x9b || cp === 0x9d || cp === 0x90 || cp === 0x98 || cp === 0x9e || cp === 0x9f)
+			escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len);
+		if (cp === 0x2069) {
 			if (overflow > 0) overflow -= 1;
 			else stack.pop();
-		} else if (overflow === 0 && stack.length < capOpen) {
-			stack.push(m[0]);
-		} else {
-			overflow += 1;
+		} else if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) {
+			if (overflow === 0 && stack.length < capOpen) stack.push(String.fromCodePoint(cp));
+			else overflow += 1;
 		}
+		i += len;
 	}
-	ISOLATE_RE.lastIndex = 0;
 	return { openers: stack.join(""), overflow };
 }
 
@@ -376,12 +391,21 @@ export function headTail(text: string, cap: number): string {
 	}
 	// Isolate depth at each head boundary (F-3/F-4): reserve room for the PDIs balance will append,
 	// so balancing never trims this grapheme-cleaned head (trimming could drop one RI of a pair).
+	// Escape-aware (F-1): isolates inside escape payloads are opaque, not real depth.
 	const headDepthAt: number[] = new Array<number>(headEnd + 1).fill(0);
 	{
 		let depth = 0;
+		let escapeEnd = -1;
 		for (let i = 0; i < headEnd; ) {
 			const cp = text.codePointAt(i) ?? 0;
 			const len = cp > 0xffff ? 2 : 1;
+			if (i < escapeEnd) {
+				i += len;
+				if (i <= headEnd) headDepthAt[i] = depth;
+				continue;
+			}
+			if (cp === 0x1b || cp === 0x9b || cp === 0x9d || cp === 0x90 || cp === 0x98 || cp === 0x9e || cp === 0x9f)
+				escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len);
 			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
 			else if (cp === 0x2069 && depth > 0) depth -= 1;
 			i += len;
@@ -602,12 +626,21 @@ export function headTailWithin(text: string, cap: number): string {
 	}
 	// Isolate depth at each head boundary (F-3/F-4): reserve room for the PDIs balance will append,
 	// so balancing never trims this grapheme-cleaned head (trimming could drop one RI of a pair).
+	// Escape-aware (F-1): isolates inside escape payloads are opaque, not real depth.
 	const headDepthAt: number[] = new Array<number>(headEnd + 1).fill(0);
 	{
 		let depth = 0;
+		let escapeEnd = -1;
 		for (let i = 0; i < headEnd; ) {
 			const cp = text.codePointAt(i) ?? 0;
 			const len = cp > 0xffff ? 2 : 1;
+			if (i < escapeEnd) {
+				i += len;
+				if (i <= headEnd) headDepthAt[i] = depth;
+				continue;
+			}
+			if (cp === 0x1b || cp === 0x9b || cp === 0x9d || cp === 0x90 || cp === 0x98 || cp === 0x9e || cp === 0x9f)
+				escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len);
 			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
 			else if (cp === 0x2069 && depth > 0) depth -= 1;
 			i += len;

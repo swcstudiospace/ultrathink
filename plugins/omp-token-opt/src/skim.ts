@@ -265,8 +265,11 @@ export function readSkimSpan(
 		// (its stat cannot be pinned against the archive-time stat, which
 		// never existed). Fail closed for this call without destroying the
 		// entry (F-5).
-		// F-4: caller-supplied expectedHash (copied from the skim marker) is no proof against a mutated on-disk file that evaded mention eviction; stat-less entries never serve a span.
-		return null;
+		// Stat-less entries serve only under an exact expectedHash pin (checked
+		// above) and only while the path stays unresolved on disk: a path that
+		// has since appeared stales the entry. Fail closed without destroying it.
+		if (expectedHash === undefined) return null;
+		if (skimStat(key) !== null) return null;
 	}
 	const body = entry.body;
 	// Truncated archive (F-7): spans reaching past the retained prefix fail closed
@@ -341,6 +344,13 @@ export function skimSource(
 		const memoKey = canonicalSkimPath(path);
 		const memoHit = subjectTruncated ? undefined : skimMemo.get(memoKey);
 		if (memoHit && memoHit.hash === bodyHash) return memoHit.result;
+		// F-3: a kept declaration line cannot be trusted when any escape
+		// introducer exists in the retained subject: an introducer on a dropped
+		// line may own the printable payload suffix on a kept line, and a
+		// fragment-local scan of the joined lines would ship it as plain text.
+		// Bail to the full body so the caller's full-text normalize scan judges
+		// every sequence in context.
+		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(retained)) return body;
 		const kept: string[] = [];
 		const scanLimit = retained.length;
 		for (let pos = 0; pos <= scanLimit && kept.length < SKIM_MAX_LINES; ) {
