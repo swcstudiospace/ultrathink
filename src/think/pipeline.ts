@@ -227,7 +227,7 @@ interface FillContext {
 	/** Ids of nodes whose fill is currently failed. */
 	failed: Set<string>;
 	selectionCalls: number;
-	/** F-24: completer-reported attempts over the 48 settlement cap; surfaced in shape used/flag, never in capped stamps. */
+	/** F-28: completer-reported attempts settled over the 48 ceiling (per pool, max); node stamps and ctx counters carry the full uncapped spend, and shape `used`/the exceeded flag derive from it. */
 	budgetOverflow?: number;
 	branchCalls: number;
 	/** F-26: branch calls launched but not yet stamped; branchCalls + branchLaunched is the measured spend a new reservation must fit under BRANCH_BUDGET. */
@@ -2159,18 +2159,19 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	else ctx.providerFailed.add(node.id);
 }
 
-/** F-28: settlement charges the completer-reported attempt count uncapped: node stamps and ctx counters attest real billed spend however many internal attempts a call reports. The 48 ceiling bounds summed allocation at launch (allocateBranches), never measured spend; excess over it surfaces only in the shape block's `used`/flag (branchCalls already includes it), never capped away here. Releases the caller's reservation exactly once. Pool counters stay separate (F-31): selection excess must never be added to branch spend. */
+/** F-28: settlement charges the completer-reported attempt count uncapped: node stamps and ctx counters attest real billed spend however many internal attempts a call reports. The 48 ceiling bounds summed allocation at launch (allocateBranches) and new reservations (the launch gates in fillNode/repairPass), never measured spend already incurred; excess over it surfaces in the shape block's `used`/flag (branchCalls already includes it) and in ctx.budgetOverflow, never capped away here. Releases the caller's reservation exactly once. Pool counters stay separate (F-31): selection excess must never be added to branch spend. */
 function chargeCalls(
 	ctx: FillContext,
 	kind: "branch" | "selection",
 	count: number,
 	reserved: number,
 ): number {
-	// F-31: cap settlement at the 48 ceiling per kind -- completer-reported internal attempts must not settle parallel launches to multiples of the ceiling.
-	const charged = Math.min(
-		Math.max(0, count),
-		Math.max(0, BRANCH_BUDGET - (kind === "branch" ? ctx.branchCalls : ctx.selectionCalls)),
-	);
+	// F-26/F-28: charge the reported count in full. Parallel launches each
+	// reserved one slot, so capping settlement at the remaining ceiling
+	// silently under-reported real billed spend (10 internal attempts per
+	// call settling to at most 48 total) and kept the exceeded flag from
+	// ever firing on actual spend over the ceiling.
+	const charged = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
 	if (kind === "branch") {
 		ctx.branchCalls += charged;
 		ctx.branchLaunched = Math.max(0, ctx.branchLaunched - reserved);
@@ -2178,6 +2179,13 @@ function chargeCalls(
 		ctx.selectionCalls += charged;
 		ctx.selectionLaunched = Math.max(0, ctx.selectionLaunched - reserved);
 	}
+	// F-28: attest the overflow in the pool that breached it (never summed
+	// across pools); shape derived from branchCalls flags it regardless.
+	const overflow = Math.max(
+		0,
+		(kind === "branch" ? ctx.branchCalls : ctx.selectionCalls) - BRANCH_BUDGET,
+	);
+	if (overflow > 0) ctx.budgetOverflow = Math.max(ctx.budgetOverflow ?? 0, overflow);
 	return charged;
 }
 
@@ -2492,12 +2500,12 @@ async function repairPass(
 	for (const node of graph.nodes) {
 		if (!ctx.failed.has(node.id) && !stale.has(node.id)) continue;
 		if (ctx.malformedFailed.has(node.id)) continue;
-		// F-24: no measured-spend gate in repair (failed nodes and stale
-		// successors alike): reserves below always launch, so a stale
-		// successor is refilled against its repaired predecessor even when
-		// malformed retries burned the 48 ceiling. Settlement still caps
-		// stamps at 48 via chargeCalls; excess surfaces as budgetOverflow
-		// in the shape block. MalformedFailed nodes are skipped above.
+		// F-24/F-28: repair launches are gated by the same launch ceiling as
+		// fillNode (reserves below), so no new call starts once settled plus
+		// in-flight spend reaches 48; spend already incurred by completer
+		// internal attempts settles uncapped via chargeCalls and surfaces
+		// as budgetOverflow / shape used over the ceiling, never capped
+		// away. MalformedFailed nodes are skipped above.
 		await ensureLive(opts.signal);
 		ctx.progress(`Repairing ${node.id} · ${node.kind}…`);
 		const snap = snapshotAttempts(node);

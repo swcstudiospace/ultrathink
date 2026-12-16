@@ -743,8 +743,8 @@ describe("grok-bot validators", () => {
 				gappedMismatched,
 			).ok,
 		).toBe(true);
-		// F-27: a count stamp alone never bounds contiguously 1..count for
-		// index-less payloads -- positional replies cannot map over allocated indexes.
+		// F-27: a count stamp bounds contiguously 1..count whenever no allocated
+		// indices are recoverable (index-less payload) -- the stamp is the contract.
 		const indexlessCountOnly = {
 			user: `<candidates><candidate>x</candidate><candidate>y</candidate><candidate>z</candidate></candidates>`,
 			candidateCount: 3,
@@ -753,6 +753,24 @@ describe("grok-bot validators", () => {
 			validateBranchSelection(
 				"<selection><selected>2</selected><reason>ok</reason></selection>",
 				indexlessCountOnly,
+			).ok,
+		).toBe(true);
+		// F-27: a fully indexed contiguous payload presents exactly 1..n, so a
+		// valid count stamp must not reject its own presented candidates.
+		const contiguousCountOnly = {
+			user: `<candidates>${[1, 2, 3].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
+			candidateCount: 3,
+		};
+		expect(
+			validateBranchSelection(
+				"<selection><selected>2</selected><reason>ok</reason></selection>",
+				contiguousCountOnly,
+			).ok,
+		).toBe(true);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>4</selected><reason>ok</reason></selection>",
+				contiguousCountOnly,
 			).ok,
 		).toBe(false);
 		expect(

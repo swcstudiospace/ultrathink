@@ -587,22 +587,27 @@ export function validateBranchSelection(
 					? Number.isInteger(request.candidateCount) &&
 						request.candidateCount >= 0 &&
 						request.candidateCount <= MAX_BRANCHES
-						? // F-26: parsed presented indices govern whenever every candidate opening in the section is indexed (gapped survivors 2,5,7 with a mismatched count stamp: reply 1 was never presented and must reprompt here, not degrade downstream; reply 7 is correct), whatever the stamp count; index-less/injected openings (indexed count != openings) fall back to the stamp's contiguous 1..count.
+						? // F-26/F-27: the structured stamp governs uniformly. A fully
+							// indexed payload presents recoverable allocated indices, so
+							// those govern whatever the stamp count (gapped survivors
+							// 2,5,7: reply 1 was never presented and must reprompt here,
+							// not degrade downstream; reply 7 is correct) -- including a
+							// contiguous 1..n payload, which presents exactly 1..n.
+							// Every other payload (partially indexed/injected openings,
+							// index-less, or no recoverable openings in the section) has
+							// no recoverable allocated indices, so the stamp's contiguous
+							// 1..count bound is the contract, never inflated past it.
 							(() => {
 								const parsed = presentedCandidateIndices(request.user ?? "");
 								const section = candidateSection(request.user ?? "");
 								const openings = section ? (section.match(/<candidate(?=[\s>])/g)?.length ?? 0) : 0;
 								const indexed = section ? (section.match(/<candidate index="\d+"/g)?.length ?? 0) : 0;
-								if (parsed.length > 0 && openings > 0 && indexed === openings) {
-									const contiguousFromOne = parsed.every((k, i) => k === i + 1);
-									return contiguousFromOne ? [] : parsed;
-								}
-								// F-26: partially indexed/injected openings (some index attributes, not all) fall back to the stamp's contiguous 1..count, never inflate past it.
-								if (openings > 0 && indexed > 0)
-									return Array.from({ length: request.candidateCount ?? 0 }, (_, i) => i + 1);
-								if (openings > 0) return [];
-								// F-27: purely index-less/count-only payloads fail closed -- a positional 1..count reply cannot be mapped over allocated indexes (e.g. [2,5,7]) by the resumed parseSelectionReply without installing the wrong branch.
-								return [];
+								if (openings > 0 && indexed === openings)
+									// Fully indexed but no valid presented index (e.g. only
+									// index 9 over MAX_BRANCHES): fail closed, never invent
+									// a contiguous candidate that was never presented.
+									return parsed;
+								return Array.from({ length: request.candidateCount ?? 0 }, (_, i) => i + 1);
 							})()
 						: []
 					: (() => {
