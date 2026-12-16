@@ -67,7 +67,6 @@ function resolveGraphify(): string | null {
 	return bin;
 }
 
-
 function cacheKey(cwd: string, args: readonly string[], stamp?: string): string {
 	return stamp === undefined ? JSON.stringify([cwd, args]) : JSON.stringify([cwd, args, stamp]);
 }
@@ -82,8 +81,13 @@ export function graphStamp(cwd: string): string {
 	}
 }
 
-function budgetArgv(command: string | undefined, args: readonly string[], budget: number | undefined): readonly string[] {
-	if (command !== "query" || budget === undefined || !Number.isSafeInteger(budget) || budget <= 0) return args;
+function budgetArgv(
+	command: string | undefined,
+	args: readonly string[],
+	budget: number | undefined,
+): readonly string[] {
+	if (command !== "query" || budget === undefined || !Number.isSafeInteger(budget) || budget <= 0)
+		return args;
 	return [...args, "--budget", String(budget)];
 }
 
@@ -115,7 +119,11 @@ function hasLease(l2: GraphL2Cache): l2 is GraphL2Lease {
  * timeout or throw (null), and any other value all spawn at once, so an L2 outage never stalls
  * a query.
  */
-async function singleflight(l2: GraphL2Lease, key: string, signal?: AbortSignal): Promise<string | null> {
+async function singleflight(
+	l2: GraphL2Lease,
+	key: string,
+	signal?: AbortSignal,
+): Promise<string | null> {
 	// The lease sits beside the result key, so the result key only ever holds graphify output.
 	const outcome = await boundedL2(() => l2.acquire(`${key}:lease`, LEASE_MS));
 	if (outcome !== "held") return null;
@@ -155,7 +163,7 @@ function aborted(signal: AbortSignal, started: number): GraphifyResult {
 /** Fire-and-forget L2 write. Never throws and is never awaited. */
 function writeL2(l2: GraphL2Cache, key: string, text: string): void {
 	try {
-		Promise.resolve(l2.set(key, text)).catch(() => {});
+		Promise.resolve(l2.set(key, text)).catch(() => undefined);
 	} catch {
 		// L2 is best-effort
 	}
@@ -175,8 +183,6 @@ function remember(key: string, text: string): void {
 		queryCache.delete(oldest);
 	}
 }
-
-
 
 /** Reads up to limit bytes, then cancels the stream. onCap runs as soon as the limit is reached, so the child can be stopped. */
 async function readCapped(
@@ -276,7 +282,12 @@ export async function runGraphify(
 	}
 	const bin = resolveGraphify();
 	if (!bin) {
-		return { text: "graphify: command not found", exitCode: 127, cached: false, ms: elapsed(started) };
+		return {
+			text: "graphify: command not found",
+			exitCode: 127,
+			cached: false,
+			ms: elapsed(started),
+		};
 	}
 	if (signal?.aborted) return aborted(signal, started);
 	if (useCache && l2 && hasLease(l2)) {
@@ -304,7 +315,8 @@ export async function runGraphify(
 			readCapped(proc.stderr, CAP, () => killer.abort()),
 		]);
 		const exitCode = await proc.exited;
-		const combined = stderr.length > 0 ? `${stdout}${stdout.length > 0 ? "\n" : ""}${stderr}` : stdout;
+		const combined =
+			stderr.length > 0 ? `${stdout}${stdout.length > 0 ? "\n" : ""}${stderr}` : stdout;
 		const text = combined.length <= CAP ? combined : combined.slice(0, CAP);
 		if (exitCode === 0 && useCache) {
 			remember(key, text);
@@ -316,12 +328,27 @@ export async function runGraphify(
 		if (message.includes("ENOENT") || message.includes("not found")) {
 			binFound = false;
 			resolvedBin = null;
-			return { text: "graphify: command not found", exitCode: 127, cached: false, ms: elapsed(started) };
+			return {
+				text: "graphify: command not found",
+				exitCode: 127,
+				cached: false,
+				ms: elapsed(started),
+			};
 		}
 		if (killer.signal.aborted && !signal?.aborted) {
-			return { text: "graphify timed out after 20s", exitCode: 124, cached: false, ms: elapsed(started) };
+			return {
+				text: "graphify timed out after 20s",
+				exitCode: 124,
+				cached: false,
+				ms: elapsed(started),
+			};
 		}
-		return { text: `graphify failed: ${message}`, exitCode: 1, cached: false, ms: elapsed(started) };
+		return {
+			text: `graphify failed: ${message}`,
+			exitCode: 1,
+			cached: false,
+			ms: elapsed(started),
+		};
 	} finally {
 		clearTimeout(timer);
 		signal?.removeEventListener("abort", onAbort);

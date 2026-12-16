@@ -62,7 +62,9 @@ function errorClassName(err: unknown): string {
 
 /** One warning per failed operation. Carries the error class only, never the message or URL. */
 function reportFailure(error: unknown): void {
-	process.emitWarning(`shared cache unavailable (${errorClassName(error)}); falling back`, { code: WARNING_CODE });
+	process.emitWarning(`shared cache unavailable (${errorClassName(error)}); falling back`, {
+		code: WARNING_CODE,
+	});
 }
 
 function withTimeout<T>(task: () => Promise<T>, ms: number): Promise<T> {
@@ -70,13 +72,23 @@ function withTimeout<T>(task: () => Promise<T>, ms: number): Promise<T> {
 	const timer = setTimeout(() => reject(new Error("shared cache timeout")), ms);
 	const work = (async () => task())();
 	// A late rejection after the deadline has already won must not go unhandled.
-	work.catch(() => {});
+	work.catch(() => undefined);
 	return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
 }
 
 export function createSharedCache(options: SharedCacheOptions = {}): SharedCache {
-	const ttlSeconds = requireInteger("ttlSeconds", options.ttlSeconds ?? DEFAULT_TTL_SECONDS, 1, MAX_TIMER_MS);
-	const timeoutMs = requireInteger("timeoutMs", options.timeoutMs ?? DEFAULT_TIMEOUT_MS, 1, MAX_TIMER_MS);
+	const ttlSeconds = requireInteger(
+		"ttlSeconds",
+		options.ttlSeconds ?? DEFAULT_TTL_SECONDS,
+		1,
+		MAX_TIMER_MS,
+	);
+	const timeoutMs = requireInteger(
+		"timeoutMs",
+		options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+		1,
+		MAX_TIMER_MS,
+	);
 	const breakerThreshold = requireInteger(
 		"breakerThreshold",
 		options.breakerThreshold ?? DEFAULT_BREAKER_THRESHOLD,
