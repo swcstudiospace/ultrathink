@@ -61,6 +61,96 @@ describe("promptAccounting", (): void => {
 			"1 graph + 5 node trees (5 branches + 1 selection each) + 2 uplifts = 33",
 		);
 	});
+
+	test("F-30: forged non-object / bogus-kind nodes fall back instead of throwing", (): void => {
+		const nodes = graph(2).nodes as unknown[];
+		nodes[0] = null;
+		(nodes[1] as { kind: string }).kind = "bogus-kind";
+		expect(() => promptAccounting(nodes as never)).not.toThrow();
+		// F-32 (later than this test): the null entry is dropped from the safe
+		// count, so the line reports the one surviving node tree, not two.
+		expect(promptAccounting(nodes as never)).toContain("1 node trees");
+	});
+
+	test("F-25: non-numeric forged attempts/allocation fall back instead of string/NaN accounting", (): void => {
+		const nodes = graph(2).nodes as unknown[];
+		(nodes[0] as Record<string, unknown>).branchAttempts = "x";
+		(nodes[0] as Record<string, unknown>).allocatedBranches = { bad: true };
+		(nodes[0] as Record<string, unknown>).selectionAttempts = "x";
+		(nodes[1] as Record<string, unknown>).branchAttempts = 3;
+		const out = promptAccounting(nodes as never);
+		expect(out).not.toContain("NaN");
+		expect(out).not.toContain("[object");
+		// node1: forged attempts/allocation fall through to the generate default (7);
+		// node2: measured branchAttempts=3 governs. 7 + 3 = 10 branches, 2 selections.
+		expect(out).toBe("1 graph + 2 node trees (10 branches + 2 selections) + 2 uplifts = 15");
+	});
+
+	test("F-23: negative/fractional forged attempts fall back instead of negative/fractional totals", (): void => {
+		const nodes = graph(2).nodes as unknown as Record<string, unknown>[];
+		nodes[0]!.branchAttempts = -3;
+		nodes[0]!.allocatedBranches = 6;
+		nodes[0]!.selectionAttempts = 1.5;
+		nodes[1]!.branchAttempts = 2.5;
+		nodes[1]!.allocatedBranches = 5;
+		nodes[1]!.selectionAttempts = -2;
+		expect(promptAccounting(nodes as never)).toBe(
+			"1 graph + 2 node trees (11 branches + 2 selections) + 2 uplifts = 16",
+		);
+		expect(promptAccounting(2, { branches: -1, selections: 1.5 })).toBe(
+			"1 graph + 2 node trees (0 branches + 0 selections) + 2 uplifts = 3",
+		);
+	});
+
+	test("F-25: degraded node with no branchAttempts but a present fill counts its allocation, not zero", (): void => {
+		const nodes = graph(2).nodes;
+		nodes[0]!.degraded = true;
+		nodes[0]!.allocatedBranches = 6;
+		nodes[0]!.branches = [{ thinking: "t", conclusion: "c" }];
+		nodes[0]!.totEvidence = {
+			allocatedBranches: 6,
+			branches: [{ index: 1, lens: "direct", steps: 5, conclusion: "c", survived: true }],
+			selectedBranch: null,
+		};
+		nodes[1]!.allocatedBranches = 5;
+		// F-25/F-33: degraded node with no branchAttempts counts its allocation
+		// (6), not survivor branches.length (1, which undercounts failed
+		// branches) and not zero; node2 (5) = 11 branches.
+		expect(promptAccounting(nodes)).toBe(
+			"1 graph + 2 node trees (11 branches + 1 selections) + 2 uplifts = 15",
+		);
+	});
+
+	test("derived: per-node selections count once each, zero-selection modes count zero (F-23)", (): void => {
+		const evidence = (
+			allocatedBranches: number,
+			selectorMode: "per-node" | "wave-bundled" | "selector-fallback" | "single-survivor-skip",
+		) => ({
+			allocatedBranches,
+			branches: [],
+			selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode },
+		});
+		const perNode = graph(2).nodes;
+		perNode[0]!.totEvidence = evidence(6, "per-node");
+		perNode[1]!.totEvidence = evidence(7, "per-node");
+		expect(promptAccounting(perNode)).toBe(
+			"1 graph + 2 node trees (13 branches + 2 selections) + 2 uplifts = 18",
+		);
+		const zero = graph(2).nodes;
+		zero[0]!.totEvidence = evidence(6, "selector-fallback");
+		zero[1]!.totEvidence = evidence(7, "single-survivor-skip");
+		expect(promptAccounting(zero)).toBe(
+			"1 graph + 2 node trees (13 branches + 1 selections) + 2 uplifts = 17",
+		);
+		// F-25: mixed record -- a verdict-less multi-branch node still counts one
+		// selection even though a sibling carries a verdict.
+		const mixed = graph(2).nodes;
+		mixed[0]!.totEvidence = evidence(6, "per-node");
+		mixed[1]!.allocatedBranches = 7;
+		expect(promptAccounting(mixed)).toBe(
+			"1 graph + 2 node trees (13 branches + 2 selections) + 2 uplifts = 18",
+		);
+	});
 });
 
 describe("buildStageMetrics (AC-53)", (): void => {

@@ -22,6 +22,73 @@ export interface CompletionReport {
 
 const REPORT_KEY = Symbol.for("ultrathink.completionReport");
 
+/** F-23: success-side attempt channel. A completer that retried internally before succeeding reports its billed attempts here (per-call AsyncLocalStorage context installed by the pipeline); `successAttemptCount` reads it back, falling back to a report attached to a boxed-string result, else 1. */
+import { AsyncLocalStorage } from "node:async_hooks";
+const successAttemptsStore = new AsyncLocalStorage<{ attempts?: number; settled?: boolean }>();
+/** F-24: a tracked completion carries the attempts its completer reported, snapshotted inside the ALS run (registered there, so it sees the store) onto the promise itself -- continuations the caller registers after `await` run outside the store and cannot read it back themselves. */
+export interface AttemptTrackedPromise<T> extends Promise<T> {
+	reportedAttempts?: number;
+}
+const ATTEMPT_STORE_KEY = Symbol.for("ultrathink.attemptStore");
+export function runWithAttemptReporting<T>(fn: () => Promise<T>): AttemptTrackedPromise<T> {
+	const store: { attempts?: number; settled?: boolean } = {};
+	let tracked: AttemptTrackedPromise<T>;
+	tracked = successAttemptsStore.run(store, () =>
+		fn().then(
+			(value) => {
+				// F-28: freeze at settlement; late reports after settlement never mutate the tracked promise.
+				store.settled = true;
+				if (store.attempts !== undefined) tracked.reportedAttempts = store.attempts;
+				return value;
+			},
+			(error: unknown) => {
+				store.settled = true;
+				// F-28: snapshot attempts on the tracked promise only. Attaching a bare
+				// {attempts} report here would make classifyFill treat an unclassified
+				// (e.g. transient) rejection as completer-classified and non-retryable.
+				if (store.attempts !== undefined) tracked.reportedAttempts = store.attempts;
+				throw error;
+			},
+		),
+	) as AttemptTrackedPromise<T>;
+	// F-24: keep a live reference to the store so reportedAttemptsOf can read
+	// attempts reported after settlement (late handlers) even when the
+	// settlement snapshot raced/missed the report.
+	try {
+		Object.defineProperty(tracked, ATTEMPT_STORE_KEY, { value: store, enumerable: false });
+	} catch {
+		// reason: a frozen promise cannot carry the store; the snapshot above still applies
+	}
+	return tracked;
+}
+/** Attempts snapshotted onto a tracked completion at settlement, if its completer reported any. */
+export function reportedAttemptsOf(promise: unknown): number | undefined {
+	if (typeof promise !== "object" || promise === null) return undefined;
+	const value = (promise as { reportedAttempts?: unknown }).reportedAttempts;
+	const snapshot =
+		typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : undefined;
+	// F-29: settlement snapshot only (no live-store re-read, so late cumulative reports cannot permanently inflate a settled tracked promise); uncapped -- a single logical call reporting >48 billed attempts must attest the full count, never stamped as exactly at the ceiling.
+	void ATTEMPT_STORE_KEY;
+	return snapshot;
+}
+export function reportedSuccessAttempts(): number | undefined {
+	return successAttemptsStore.getStore()?.attempts;
+}
+/** F-28: report billed attempted calls for a success-path completer that retried internally; inside `runWithAttemptReporting` this is what the settlement snapshot (`reportedAttemptsOf`) and the rejection-handler attach copy. Outside that ALS context (or for a non-positive/non-integer count) it is a no-op. */
+/** F-26: per-call reported attempts are stored uncapped: the billed attempts already happened inside the completer, so capping the report at 48 would attest less spend than was incurred and hide the ceiling breach. Settlement (chargeCalls) likewise charges the full count; the 48 ceiling then blocks every new launch. */
+export function reportSuccessAttempts(attempts: number): void {
+	const store = successAttemptsStore.getStore();
+	// F-31: each report charges the attempts that one internal try/report
+	// billed (a completer calling reportSuccessAttempts(1) per attempt
+	// attests 3 after three tries, never 1): reports SUM, uncapped, so
+	// per-attempt deltas cannot understate measured spend past
+	// chargeCalls/stamps/shape. Overstating (a cumulative-total reporter)
+	// fails closed toward the ceiling, never hides a breach.
+	// F-29: ignore post-settlement reports; store uncapped so a >48 single-call report attests the real breach (the 48 ceiling then blocks new launches at settlement, it never rewrites incurred spend).
+	if (store !== undefined && !store.settled && Number.isInteger(attempts) && attempts >= 1)
+		store.attempts = (store.attempts ?? 0) + attempts;
+}
+
 /**
  * Attaches a completion report to the error a completer throws, so the stage that catches it can say why the call failed.
  * Non-enumerable, so message snapshots and JSON stay clean; `Symbol.for` so two loaded copies of this module agree.
