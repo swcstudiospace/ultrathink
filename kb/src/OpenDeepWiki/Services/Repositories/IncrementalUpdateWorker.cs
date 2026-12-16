@@ -314,12 +314,18 @@ public class IncrementalUpdateWorker : BackgroundService
         // it and strand the Skipped pages (F-3).
         if (status == IncrementalUpdateStatus.Completed)
         {
-            var persistedStatus = await context.IncrementalUpdateTasks
+            var persisted = await context.IncrementalUpdateTasks
                 .AsNoTracking()
                 .Where(t => t.Id == task.Id)
-                .Select(t => (IncrementalUpdateStatus?)t.Status)
+                .Select(t => new { Status = (IncrementalUpdateStatus?)t.Status, t.ChangedPathsJson })
                 .FirstOrDefaultAsync(stoppingToken);
-            if (persistedStatus == IncrementalUpdateStatus.Pending)
+            // F-12: a richer ping payload persisted after this worker claimed
+            // the task must be reprocessed, not clobbered by Completed.
+            var payloadEnrichedAfterClaim = persisted is not null
+                && !IncrementalUpdateService.ChangedPathSetsEqual(
+                    WikiImpactMapper.DeserializeChangedPaths(persisted.ChangedPathsJson),
+                    WikiImpactMapper.DeserializeChangedPaths(task.ChangedPathsJson));
+            if (persisted?.Status == IncrementalUpdateStatus.Pending || payloadEnrichedAfterClaim)
             {
                 _logger.LogInformation(
                     "Task was requeued as follow-up during processing; preserving Pending instead of marking Completed. TaskId: {TaskId}", task.Id);

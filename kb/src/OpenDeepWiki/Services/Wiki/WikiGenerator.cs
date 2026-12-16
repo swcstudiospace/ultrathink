@@ -578,7 +578,7 @@ Execute the workflow now. The runtime context already contains the directory tre
             foreach (var pendingItem in scoutPendingItems)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                (string?, string?, string?) pendingBefore = (null, null, null);
+                (string?, string?, string?, string?) pendingBefore = (null, null, null, null);
                 try
                 {
                     var markerChangedPaths = WikiImpactMapper.DeserializeChangedPaths(scoutPendingByPath[pendingItem.Path]);
@@ -588,12 +588,12 @@ Execute the workflow now. The runtime context already contains the directory tre
                     var allowed = attributed.SelectMany(p => new[] { p.Path }.Concat(p.OldPath is null ? Array.Empty<string>() : new[] { p.OldPath })).Concat(pendingLeaf?.ParseSourceFiles() ?? Array.Empty<string>()).Distinct(StringComparer.Ordinal).ToList();
                     pendingBefore = await ReadSinglePageContentAsync(branchLanguage.Id, pendingItem.Path, cancellationToken);
                     var outcome = await GenerateDocumentContentAsync(workspace, branchLanguage, pendingItem.Path, DeriveCatalogTitleFromPath(pendingItem.Path), toolSnapshot, cancellationToken, scopedChangedPaths: attributed, scopedAllowedReadPaths: allowed);
-                    var (pendingDocId, _) = await ReadPageDocStateAsync(branchLanguage.Id, pendingItem.Path, cancellationToken);
+                    var (pendingDocId, _, _) = await ReadPageDocStateAsync(branchLanguage.Id, pendingItem.Path, cancellationToken);
                     if (string.IsNullOrEmpty(pendingDocId)) { scoutPendingFailed++; Interlocked.Decrement(ref skippedCount); continue; }
                     var provenance = FilterReadFilesForProvenance(outcome.ReadFiles, attributed).Distinct(StringComparer.Ordinal).ToList();
                     await RepairSourceFilesAsync(pendingDocId!, provenance, cancellationToken, attributed);
                     var merged = await _context.DocFiles.AsNoTracking().Where(d => d.Id == pendingDocId).Select(d => d.SourceFiles).FirstOrDefaultAsync(cancellationToken);
-                    if (!HasSourceProvenance(merged)) { scoutPendingFailed++; Interlocked.Decrement(ref skippedCount); _logger.LogWarning("Scout-pending page {Path} earned no attributed provenance; leaving it ungenerated.", pendingItem.Path); EfContextTransaction.ClearPendingChanges(_context); await RestorePageContentsAsync(new Dictionary<string, (string?, string?, string?)>(StringComparer.OrdinalIgnoreCase) { [pendingItem.Path] = pendingBefore }, branchLanguage.Id, CancellationToken.None); continue; }
+                    if (!HasSourceProvenance(merged)) { scoutPendingFailed++; Interlocked.Decrement(ref skippedCount); _logger.LogWarning("Scout-pending page {Path} earned no attributed provenance; leaving it ungenerated.", pendingItem.Path); EfContextTransaction.ClearPendingChanges(_context); await RestorePageContentsAsync(new Dictionary<string, (string?, string?, string?, string?)>(StringComparer.OrdinalIgnoreCase) { [pendingItem.Path] = pendingBefore }, branchLanguage.Id, CancellationToken.None); continue; }
                     var markers = await _context.WikiPageGenerationRecords.Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending" && r.CatalogPath == pendingItem.Path).ToListAsync(cancellationToken);
                     foreach (var marker in markers) { marker.IsDeleted = true; marker.DeletedAt = DateTime.UtcNow; marker.UpdateTimestamp(); }
                     pendingRecordService.Append(Guid.NewGuid().ToString(), branchLanguage.RepositoryBranchId, branchLanguage.Id, workspace.CommitId, workspace.PreviousCommitId, scoutPendingByPath[pendingItem.Path], pendingItem.Path, ImpactReason.OrphanAddition, WikiPageGenerationRecordStatus.Written, modelId: outcome.ModelId, toolCallCount: outcome.ToolCallCount);
@@ -602,7 +602,7 @@ Execute the workflow now. The runtime context already contains the directory tre
                     Interlocked.Decrement(ref skippedCount);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                catch (Exception ex) { scoutPendingFailed++; Interlocked.Decrement(ref skippedCount); EfContextTransaction.ClearPendingChanges(_context); try { await RestorePageContentsAsync(new Dictionary<string, (string?, string?, string?)>(StringComparer.OrdinalIgnoreCase) { [pendingItem.Path] = pendingBefore }, branchLanguage.Id, CancellationToken.None); } catch (Exception restoreEx) { _logger.LogError(restoreEx, "Failed to restore scout-pending page after failure. Path: {Path}", pendingItem.Path); } _logger.LogError(ex, "Scoped generation of scout-pending page failed; leaving it ungenerated. Path: {Path}", pendingItem.Path); }
+                catch (Exception ex) { scoutPendingFailed++; Interlocked.Decrement(ref skippedCount); EfContextTransaction.ClearPendingChanges(_context); try { await RestorePageContentsAsync(new Dictionary<string, (string?, string?, string?, string?)>(StringComparer.OrdinalIgnoreCase) { [pendingItem.Path] = pendingBefore }, branchLanguage.Id, CancellationToken.None); } catch (Exception restoreEx) { _logger.LogError(restoreEx, "Failed to restore scout-pending page after failure. Path: {Path}", pendingItem.Path); } _logger.LogError(ex, "Scoped generation of scout-pending page failed; leaving it ungenerated. Path: {Path}", pendingItem.Path); }
             }
         }
 
@@ -655,6 +655,17 @@ Execute the workflow now. The runtime context already contains the directory tre
     internal static bool IsToolAllowedForScopedPage(string? toolName)
     {
         return !string.IsNullOrWhiteSpace(toolName) && ScopedPageAllowedTools.Contains(toolName);
+    }
+
+    /// <summary>F-8: structural-scout allowlist, fail-closed on the snapshot-merged tool set.</summary>
+    private static readonly HashSet<string> StructuralScoutAllowedTools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ListFiles", "ReadCatalog", "EditCatalog"
+    };
+
+    internal static bool IsToolAllowedForStructuralScout(string? toolName)
+    {
+        return !string.IsNullOrWhiteSpace(toolName) && StructuralScoutAllowedTools.Contains(toolName);
     }
 
     /// <summary>F-2: pages whose (DocFileId, content hash) changed vs the pre-page
@@ -785,7 +796,7 @@ Execute the workflow now. The runtime context already contains the directory tre
             // (whose pending-skipped union re-adds paths, keeping them at/over
             // cap) could skip it forever, advancing the baseline past orphans.
             // Scout leaves beyond the cap are persisted Skipped below instead.
-            if ((!scoutAlreadyAttempted || !hasCorrespondingLeaf || hasUnrepresentedOrphan)
+            if ((!scoutAlreadyAttempted)
                 && ShouldRunStructuralScout(orphanAdditions.Count, HasTopLevelDirectoryRename(changedPaths), _incrementalUpdateOptions.MaxOrphanAddsBeforeScout)
                 && (hasUnrepresentedOrphan || (HasTopLevelDirectoryRename(changedPaths) && !hasCorrespondingLeaf)))
             {
@@ -817,6 +828,11 @@ Execute the workflow now. The runtime context already contains the directory tre
                 }
                 catch
                 {
+                    // F-5: on scout failure also delete rows the scout inserted
+                    // (incl. colliding duplicates under new Ids); the finally
+                    // revert below only restores pre-existing rows by Id.
+                    try { await DeleteScoutInsertedRowsAsync(preScoutCatalogs, preScoutDocFiles); }
+                    catch (Exception deleteEx) { _logger.LogError(deleteEx, "Failed to delete scout-inserted rows after scout failure."); }
                     throw;
                 }
                 finally
@@ -1098,14 +1114,15 @@ Execute the workflow now. The runtime context already contains the directory tre
             _logger.LogDebug("Re-adding {Count} deferred scout leaves for scoped generation.", deferredPages.Count);
         }
 
-        // F-3: exclude only pages Written for this exact tip. Matching on
-        // PreviousCommitSha would skip pages a newer merge (M2) changed again
-        // after a capped M1 run withheld the baseline, permanently losing M2.
+        // F-11: exclude pages Written for this exact tip or anywhere in the
+        // withheld-baseline chain (PreviousCommitSha == baseline). Exact-tip
+        // only re-selected the first cap on every moving-tip follow-up.
         var writtenPaths = await _context.WikiPageGenerationRecords
             .AsNoTracking()
             .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
                 && r.Status == WikiPageGenerationRecordStatus.Written
-                && r.MergeCommitSha == workspace.CommitId)
+                && (r.MergeCommitSha == workspace.CommitId
+                    || (workspace.PreviousCommitId != null && r.PreviousCommitSha == workspace.PreviousCommitId)))
             .Select(r => r.CatalogPath)
             .ToListAsync(cancellationToken);
         // F-3: a scout leaf recreated at a different corresponding path for an
@@ -1170,7 +1187,11 @@ Execute the workflow now. The runtime context already contains the directory tre
                 _logger.LogInformation("Removed {Count} scout-recreated leaves already retired for this tip; orphans are handled.", retiredRecreatedPaths.Count);
                 var leavesAfterRemoval = leavesAfterScout.Where(l => !retiredRecreatedPaths.Contains(l.Path, StringComparer.OrdinalIgnoreCase)).ToList();
                 var unhandledAfterRecreatedRemoval = HasUnhandledOrphans(leavesAfterRemoval, orphanAdditions, writtenPaths);
-                return new IncrementalPageUpdateResult { ScoutRan = scoutRan, HasUnhandledOrphans = unhandledAfterRecreatedRemoval, NeedsFollowUp = unhandledAfterRecreatedRemoval };
+                // F-15: deleting a recreated leaf this run is not stable handling
+                // evidence (retired-row correspondence alone must not advance);
+                // force one clean follow-up re-evaluation with no recreated leaf.
+                _logger.LogInformation("Recreated-leaf removal: unhandled={Unhandled}; withholding baseline for clean follow-up.", unhandledAfterRecreatedRemoval);
+                return new IncrementalPageUpdateResult { ScoutRan = scoutRan, HasUnhandledOrphans = true, NeedsFollowUp = true };
             }
             var unhandledAtZero = HasUnhandledOrphans(leavesAfterScout, orphanAdditions, writtenPaths);
             return new IncrementalPageUpdateResult { ScoutRan = scoutRan, HasUnhandledOrphans = unhandledAtZero, NeedsFollowUp = unhandledAtZero };
@@ -1258,8 +1279,28 @@ Execute the workflow now. The runtime context already contains the directory tre
                 .SelectMany(p => new[] { p.Path }.Concat(p.OldPath is null ? Array.Empty<string>() : new[] { p.OldPath }))
                 .Concat(isDeletionImpact && leaf is not null ? remainingSources : (leaf?.ParseSourceFiles() ?? Array.Empty<string>()))
                 .Distinct(StringComparer.Ordinal).ToList();
+            // F-6: an attributed symlink whose canonical target is in-repo (the
+            // file's renamed/new location) contributes that target as readable
+            // attributed source, so the page regenerates instead of retiring.
+            var allowedWithCanonicalTargets = new List<string>(allowedReadPaths);
+            foreach (var allowedPath in allowedReadPaths)
+            {
+                try
+                {
+                    var fullAllowed = Path.GetFullPath(Path.Combine(workspace.WorkingDirectory, allowedPath.Replace('\\', '/')));
+                    FileSystemInfo allowedInfo = Directory.Exists(fullAllowed) ? new DirectoryInfo(fullAllowed) : new FileInfo(fullAllowed);
+                    var resolvedTarget = allowedInfo.ResolveLinkTarget(returnFinalTarget: true);
+                    if (resolvedTarget is not null)
+                    {
+                        var targetRel = Path.GetRelativePath(Path.GetFullPath(workspace.WorkingDirectory), resolvedTarget.FullName).Replace('\\', '/');
+                        if (!targetRel.StartsWith("..", StringComparison.Ordinal)) allowedWithCanonicalTargets.Add(targetRel);
+                    }
+                }
+                catch { /* dangling link: probe/retire logic below handles it */ }
+            }
+            allowedReadPaths = allowedWithCanonicalTargets.Distinct(StringComparer.Ordinal).ToList();
 
-            var (beforeDocFileId, beforeSha) = await ReadPageDocStateAsync(branchLanguage.Id, impact.CatalogPath, cancellationToken);
+            var (beforeDocFileId, beforeSha, beforeUpdatedAt) = await ReadPageDocStateAsync(branchLanguage.Id, impact.CatalogPath, cancellationToken);
             var failedBefore = await ReadSinglePageContentAsync(branchLanguage.Id, impact.CatalogPath, cancellationToken);
 
             // F-1: when every attributed source exists only as a symlink whose
@@ -1287,7 +1328,7 @@ Execute the workflow now. The runtime context already contains the directory tre
                 // an escalation that advances the baseline past the stale page.
                 // Retire deterministically (established or not): throwing every
                 // run livelocks and escalates to unrestricted full regen.
-                if (retireDeleted || retireUnreadable)
+                if (retireDeleted || ShouldRetireForUnreadableSource(retireUnreadable, false, isEstablishedPage))
                 {
                     var retireCatalogs = await _context.DocCatalogs
                         .Where(c => c.BranchLanguageId == branchLanguage.Id && c.Path == impact.CatalogPath && !c.IsDeleted)
@@ -1371,7 +1412,17 @@ Execute the workflow now. The runtime context already contains the directory tre
                     throw new InvalidOperationException($"Scoped page generation read outside its attributed source set for '{impact.CatalogPath}'.");
                 }
 
-                var (afterDocFileId, afterSha) = await ReadPageDocStateAsync(branchLanguage.Id, impact.CatalogPath, cancellationToken);
+                var (afterDocFileId, afterSha, afterUpdatedAt) = await ReadPageDocStateAsync(branchLanguage.Id, impact.CatalogPath, cancellationToken);
+
+                // F-1: an established page whose content and update timestamp are
+                // both unchanged was not written (e.g. scoped DocTool refused);
+                // never record it Written or the baseline advances past the loss.
+                if (beforeDocFileId is not null && beforeSha is not null
+                    && string.Equals(beforeSha, afterSha, StringComparison.Ordinal)
+                    && Nullable.Equals(beforeUpdatedAt, afterUpdatedAt))
+                {
+                    throw new InvalidOperationException($"Scoped page generation for '{impact.CatalogPath}' did not persist a write (established content unchanged); refusing to accept it as written.");
+                }
 
                 // DocTool writes are fenced to the assigned page and reads are
                 // checked against the attributed set above; only the assigned
@@ -1480,7 +1531,7 @@ Execute the workflow now. The runtime context already contains the directory tre
                 // stale content with surviving provenance. Retry converges
                 // via exact-tip ExcludeAlreadyWritten skipping those pages;
                 // the service withholds the baseline on this throw.
-                var failedOnly = new Dictionary<string, (string?, string?, string?)>(StringComparer.OrdinalIgnoreCase) { [impact.CatalogPath] = failedBefore };
+                var failedOnly = new Dictionary<string, (string?, string?, string?, string?)>(StringComparer.OrdinalIgnoreCase) { [impact.CatalogPath] = failedBefore };
                 await RestorePageContentsAsync(failedOnly, branchLanguage.Id, CancellationToken.None);
 
                 recordService.Append(
@@ -1606,7 +1657,7 @@ Execute the workflow now. The runtime context already contains the directory tre
         var segment = WikiCatalogLeaf.NormalizePath(path).Split('/').LastOrDefault() ?? string.Empty;
         var stem = Path.GetFileNameWithoutExtension(segment);
         var title = Regex.Replace(stem.Replace('-', ' ').Replace('_', ' '), @"\s+", " ").Trim();
-        return string.IsNullOrEmpty(title) ? SanitizeUntrustedPath(segment) : title;
+        return string.IsNullOrEmpty(title) ? SanitizeUntrustedPath(segment, 4096) : title;
     }
 
     /// <summary>F-3: a scout leaf whose model-chosen title carries instruction
@@ -1743,9 +1794,11 @@ Execute the workflow now. The runtime context already contains the directory tre
     /// <summary>Unreadable-source retirement applies only to pages with no published
     /// content (scout-created leaves). Fully-deleted pages retire regardless.</summary>
     internal static bool ShouldRetireForUnreadableSource(bool hasNoReadableSource, bool isFullyDeleted, bool isEstablishedPage)
-        // Retire deterministically for both deleted and unreadable sources;
-        // failing every run livelocks and escalates to unrestricted full regen.
-        => isFullyDeleted || hasNoReadableSource;
+        // F-6: unreadable-source retirement applies only to pages with no
+        // published content (scout leaves). Established pages are regenerated
+        // from their attributed (possibly canonical-target) source instead
+        // of being deleted; fully-deleted pages retire regardless.
+        => isFullyDeleted || (hasNoReadableSource && !isEstablishedPage);
 
     /// <summary>
     /// Scout trigger decision (DESIGN §1.4): orphan additions above the threshold,
@@ -2024,24 +2077,29 @@ Exact attributed paths (JSON strings; decode escapes verbatim when calling tools
         return snapshot;
     }
 
-    private async Task<Dictionary<string, (string? DocFileId, string? Content, string? SourceFiles)>> SnapshotPageContentsAsync(string branchLanguageId, CancellationToken cancellationToken)
+    private async Task<Dictionary<string, (string? CatalogId, string? DocFileId, string? Content, string? SourceFiles)>> SnapshotPageContentsAsync(string branchLanguageId, CancellationToken cancellationToken)
     {
-        var catalogs = await _context.DocCatalogs.AsNoTracking().Where(c => c.BranchLanguageId == branchLanguageId && !c.IsDeleted).Select(c => new { c.Path, c.DocFileId }).ToListAsync(cancellationToken);
+        var catalogs = await _context.DocCatalogs.AsNoTracking().Where(c => c.BranchLanguageId == branchLanguageId && !c.IsDeleted).Select(c => new { c.Id, c.Path, c.DocFileId }).ToListAsync(cancellationToken);
         var ids = catalogs.Where(c => !string.IsNullOrEmpty(c.DocFileId)).Select(c => c.DocFileId!).Distinct().ToList();
         var docs = await _context.DocFiles.AsNoTracking().Where(d => ids.Contains(d.Id) && !d.IsDeleted).Select(d => new { d.Id, d.Content, d.SourceFiles }).ToListAsync(cancellationToken);
         var byId = docs.ToDictionary(d => d.Id, d => ((string?)d.Content, (string?)d.SourceFiles), StringComparer.OrdinalIgnoreCase);
-        var map = new Dictionary<string, (string?, string?, string?)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var c in catalogs) map[c.Path] = (c.DocFileId, c.DocFileId is not null && byId.TryGetValue(c.DocFileId, out var v) ? v.Item1 : null, c.DocFileId is not null && byId.TryGetValue(c.DocFileId, out var v2) ? v2.Item2 : null);
+        var map = new Dictionary<string, (string?, string?, string?, string?)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in catalogs) map[c.Path] = (c.Id, c.DocFileId, c.DocFileId is not null && byId.TryGetValue(c.DocFileId, out var v) ? v.Item1 : null, c.DocFileId is not null && byId.TryGetValue(c.DocFileId, out var v2) ? v2.Item2 : null);
         return map;
     }
 
-    private async Task RestorePageContentsAsync(Dictionary<string, (string? DocFileId, string? Content, string? SourceFiles)> before, string branchLanguageId, CancellationToken cancellationToken)
+    private async Task RestorePageContentsAsync(Dictionary<string, (string? CatalogId, string? DocFileId, string? Content, string? SourceFiles)> before, string branchLanguageId, CancellationToken cancellationToken)
     {
-        // F-3: scoped restore — only catalogs present in `before` are touched;
-        // every other page (including earlier pages committed this run) is
-        // left exactly as-is.
+        // F-3: scoped restore — only the exact catalog row captured at snapshot
+        // time is touched/resurrected; soft-deleted colliding duplicates at the
+        // same path (different Id) are never revived. Legacy snapshots without
+        // a CatalogId restore only the currently-live row at the path.
         var catalogs = (await _context.DocCatalogs.IgnoreQueryFilters().Where(c => c.BranchLanguageId == branchLanguageId).ToListAsync(cancellationToken))
-            .Where(c => before.ContainsKey(c.Path)).ToList();
+            .Where(c => before.TryGetValue(c.Path, out var prior)
+                        && (prior.CatalogId is not null
+                            ? string.Equals(c.Id, prior.CatalogId, StringComparison.OrdinalIgnoreCase)
+                            : !c.IsDeleted))
+            .ToList();
         var beforeDocIds = before.Values.Where(v => !string.IsNullOrEmpty(v.DocFileId)).Select(v => v.DocFileId!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var currentDocIds = catalogs.Where(c => !string.IsNullOrEmpty(c.DocFileId)).Select(c => c.DocFileId!).Distinct().ToList();
         var currentDocs = currentDocIds.Count == 0 ? new List<DocFile>() : await _context.DocFiles.IgnoreQueryFilters().Where(d => currentDocIds.Contains(d.Id)).ToListAsync(cancellationToken);
@@ -2060,7 +2118,7 @@ Exact attributed paths (JSON strings; decode escapes verbatim when calling tools
         await _context.SaveChangesAsync(cancellationToken);
     }
 
-    private async Task<(string? DocFileId, string? ContentSha)> ReadPageDocStateAsync(
+    private async Task<(string? DocFileId, string? ContentSha, DateTime? UpdatedAt)> ReadPageDocStateAsync(
         string branchLanguageId,
         string catalogPath,
         CancellationToken cancellationToken)
@@ -2071,30 +2129,6 @@ Exact attributed paths (JSON strings; decode escapes verbatim when calling tools
             .Select(c => c.DocFileId)
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (string.IsNullOrEmpty(docFileId))
-        {
-            return (null, null);
-        }
-
-        var content = await _context.DocFiles
-            .AsNoTracking()
-            .Where(d => d.Id == docFileId && !d.IsDeleted)
-            .Select(d => d.Content)
-            .FirstOrDefaultAsync(cancellationToken);
-
-        return (docFileId, content is null ? null : WikiContentHash.Sha256Hex(content));
-    }
-
-    private async Task<(string? DocFileId, string? Content, string? SourceFiles)> ReadSinglePageContentAsync(
-        string branchLanguageId,
-        string catalogPath,
-        CancellationToken cancellationToken)
-    {
-        var docFileId = await _context.DocCatalogs
-            .AsNoTracking()
-            .Where(c => c.BranchLanguageId == branchLanguageId && c.Path == catalogPath && !c.IsDeleted)
-            .Select(c => c.DocFileId)
-            .FirstOrDefaultAsync(cancellationToken);
         if (string.IsNullOrEmpty(docFileId))
         {
             return (null, null, null);
@@ -2103,9 +2137,38 @@ Exact attributed paths (JSON strings; decode escapes verbatim when calling tools
         var doc = await _context.DocFiles
             .AsNoTracking()
             .Where(d => d.Id == docFileId && !d.IsDeleted)
+            .Select(d => new { d.Content, d.UpdatedAt, d.CreatedAt })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (doc is null) return (docFileId, null, null);
+
+        return (docFileId, doc.Content is null ? null : WikiContentHash.Sha256Hex(doc.Content), doc.UpdatedAt ?? doc.CreatedAt);
+    }
+
+    private async Task<(string? CatalogId, string? DocFileId, string? Content, string? SourceFiles)> ReadSinglePageContentAsync(
+        string branchLanguageId,
+        string catalogPath,
+        CancellationToken cancellationToken)
+    {
+        var catalog = await _context.DocCatalogs
+            .AsNoTracking()
+            .Where(c => c.BranchLanguageId == branchLanguageId && c.Path == catalogPath && !c.IsDeleted)
+            .Select(c => new { c.Id, c.DocFileId })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (catalog is null)
+        {
+            return (null, null, null, null);
+        }
+        if (string.IsNullOrEmpty(catalog.DocFileId))
+        {
+            return (catalog.Id, null, null, null);
+        }
+
+        var doc = await _context.DocFiles
+            .AsNoTracking()
+            .Where(d => d.Id == catalog.DocFileId && !d.IsDeleted)
             .Select(d => new { d.Content, d.SourceFiles })
             .FirstOrDefaultAsync(cancellationToken);
-        return (docFileId, doc?.Content, doc?.SourceFiles);
+        return (catalog.Id, catalog.DocFileId, doc?.Content, doc?.SourceFiles);
     }
 
     private async Task RepairSourceFilesAsync(
@@ -2146,6 +2209,29 @@ Exact attributed paths (JSON strings; decode escapes verbatim when calling tools
     /// add/retarget catalog nodes (ReadCatalog/EditCatalog) but receives no document
     /// write tools, so it cannot rewrite unaffected page bodies.
     /// </summary>
+    /// <summary>F-5: scout-failure cleanup — soft-delete catalog/DocFile rows the
+    /// scout inserted (Ids absent from the pre-scout snapshot).</summary>
+    private async Task DeleteScoutInsertedRowsAsync(IReadOnlyList<DocCatalog> origCatalogs, IReadOnlyList<DocFile> origDocs)
+    {
+        if (origCatalogs.Count == 0) return;
+        var branchLanguageId = origCatalogs[0].BranchLanguageId;
+        var preIds = origCatalogs.Select(c => c.Id).ToList();
+        var inserted = await _context.DocCatalogs.IgnoreQueryFilters()
+            .Where(c => c.BranchLanguageId == branchLanguageId && !c.IsDeleted && !preIds.Contains(c.Id))
+            .ToListAsync(CancellationToken.None);
+        var preDocIds = origDocs.Select(d => d.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var insertedDocIds = inserted.Select(c => c.DocFileId)
+            .Where(id => !string.IsNullOrEmpty(id) && !preDocIds.Contains(id!))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var catalog in inserted) { catalog.IsDeleted = true; catalog.DeletedAt = DateTime.UtcNow; catalog.UpdateTimestamp(); }
+        if (insertedDocIds.Count > 0)
+        {
+            var docs = await _context.DocFiles.IgnoreQueryFilters().Where(d => insertedDocIds.Contains(d.Id)).ToListAsync(CancellationToken.None);
+            foreach (var doc in docs) { if (!doc.IsDeleted) { doc.IsDeleted = true; doc.DeletedAt = DateTime.UtcNow; doc.UpdateTimestamp(); } }
+        }
+        await _context.SaveChangesAsync(CancellationToken.None);
+    }
+
     private async Task RevertPreScoutMutationsAsync(IReadOnlyList<DocCatalog> origCatalogs, IReadOnlyList<DocFile> origDocs)
     {
         EfContextTransaction.ClearPendingChanges(_context);
@@ -2211,9 +2297,15 @@ Exact attributed paths (JSON strings; decode escapes verbatim when calling tools
         // tree/list tools emit raw attacker-chosen names outside any fence.
         var readOnlyGitTools = gitTool.GetTools()
             .Where(t => t.Name is "ListFiles");
+        // F-8: fail-closed filter on the snapshot-merged set (first tool per
+        // name wins) so a snapshot tool cannot shadow/dupe catalog/doc writers.
         var tools = BuildTools(
-            readOnlyGitTools.Concat(catalogTool.GetTools().Where(t => t.Name is "ReadCatalog" or "EditCatalog")),
-            toolSnapshot);
+                readOnlyGitTools.Concat(catalogTool.GetTools().Where(t => t.Name is "ReadCatalog" or "EditCatalog")),
+                toolSnapshot)
+            .GroupBy(t => t.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .Where(t => IsToolAllowedForStructuralScout(t.Name))
+            .ToArray();
 
         // F-2: scout prompt paths must not be truncated at 200 chars —
         // ScoutLeafCorresponds requires the exact full path, so a truncated
@@ -2475,6 +2567,7 @@ Please start executing the task.";
                     _options.MaxDocumentAppendOperations,
                     _options.MaxDocumentToolCalls);
 
+                var preWriteSnapshot = await ReadPersistedDocSnapshotAsync(branchLanguage.Id, catalogPath, cancellationToken);
                 var attemptStartedAt = DateTime.UtcNow.AddSeconds(-1);
                 var exploration = await ExecuteAgentWithRetryAsync(
                     contentAi,
@@ -2498,7 +2591,7 @@ Please start executing the task.";
                         attemptStartedAt,
                         ct));
 
-                if (await HasPersistedDocumentContentAsync(branchLanguage.Id, catalogPath, attemptStartedAt, cancellationToken))
+                if (await WasDocumentWrittenAfterSnapshotAsync(branchLanguage.Id, catalogPath, preWriteSnapshot, cancellationToken))
                 {
                     stopwatch.Stop();
                     _logger.LogInformation(
@@ -2582,7 +2675,7 @@ Please start executing the task.";
                     cancellationToken,
                     toolMode: ChatToolMode.RequireSpecific("WriteDoc"));
 
-                if (await HasPersistedDocumentContentAsync(branchLanguage.Id, catalogPath, attemptStartedAt, cancellationToken))
+                if (await WasDocumentWrittenAfterSnapshotAsync(branchLanguage.Id, catalogPath, preWriteSnapshot, cancellationToken))
                 {
                     stopwatch.Stop();
                     _logger.LogInformation(
@@ -2655,6 +2748,43 @@ Please start executing the task.";
             .ThenBy(file => file.RelativePath, StringComparer.OrdinalIgnoreCase)
             .Select(file => file.RelativePath)
             .FirstOrDefault();
+    }
+
+    /// <summary>F-1: pre-generation persisted state of one page, captured so a
+    /// refused write (unchanged id/sha/timestamps) cannot pass as persisted.</summary>
+    private async Task<(string? DocFileId, string? Sha, DateTime? UpdatedAt, DateTime? CreatedAt, bool HasContent)> ReadPersistedDocSnapshotAsync(
+        string branchLanguageId,
+        string catalogPath,
+        CancellationToken cancellationToken)
+    {
+        using var context = _contextFactory.CreateContext();
+        var docFileId = await context.DocCatalogs
+            .AsNoTracking()
+            .Where(c => c.BranchLanguageId == branchLanguageId && c.Path == catalogPath && !c.IsDeleted)
+            .Select(c => c.DocFileId)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (string.IsNullOrEmpty(docFileId)) return (null, null, null, null, false);
+        var doc = await context.DocFiles
+            .AsNoTracking()
+            .Where(d => d.Id == docFileId && !d.IsDeleted)
+            .Select(d => new { d.Content, d.CreatedAt, d.UpdatedAt })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (doc is null) return (docFileId, null, null, null, false);
+        return (docFileId, doc.Content is null ? null : WikiContentHash.Sha256Hex(doc.Content), doc.UpdatedAt, doc.CreatedAt, !string.IsNullOrWhiteSpace(doc.Content));
+    }
+
+    private async Task<bool> WasDocumentWrittenAfterSnapshotAsync(
+        string branchLanguageId,
+        string catalogPath,
+        (string? DocFileId, string? Sha, DateTime? UpdatedAt, DateTime? CreatedAt, bool HasContent) before,
+        CancellationToken cancellationToken)
+    {
+        var after = await ReadPersistedDocSnapshotAsync(branchLanguageId, catalogPath, cancellationToken);
+        return after.HasContent
+            && (!string.Equals(after.DocFileId, before.DocFileId, StringComparison.Ordinal)
+                || !string.Equals(after.Sha, before.Sha, StringComparison.Ordinal)
+                || after.UpdatedAt != before.UpdatedAt
+                || after.CreatedAt != before.CreatedAt);
     }
 
     private async Task<bool> HasPersistedDocumentContentAsync(

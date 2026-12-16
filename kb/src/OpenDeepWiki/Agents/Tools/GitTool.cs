@@ -93,7 +93,17 @@ public class GitTool
         var matches = _allowedReadFiles.Where(a =>
             string.Equals(SanitizeScopedListEntry(a), normalized, StringComparison.Ordinal)
             || string.Equals(Services.Wiki.WikiGenerator.SanitizeUntrustedPath(a, 4096), normalized, StringComparison.Ordinal)).Distinct(StringComparer.Ordinal).ToList();
-        return matches.Count == 1 ? matches[0] : null;
+        if (matches.Count != 1) return null;
+        // F-2: lossy sanitized matching must never alias a genuine distinct
+        // file. If the supplied clean path exists on disk as its own file,
+        // it is not the sanitized form of the attributed dirty-named file.
+        var suppliedFull = Path.GetFullPath(Path.Combine(_workingDirectory, normalized));
+        if ((File.Exists(suppliedFull) || Directory.Exists(suppliedFull))
+            && !string.Equals(Path.GetFullPath(Path.Combine(_workingDirectory, matches[0])), suppliedFull, StringComparison.Ordinal))
+        {
+            return null;
+        }
+        return matches[0];
     }
 
     public bool IsReadAllowed(string? relativePath)
@@ -148,7 +158,16 @@ public class GitTool
         {
             return false;
         }
-        if (_allowedReadFiles is null) return true;
+        if (_allowedReadFiles is null)
+        {
+            // F-14: unrestricted runs have no attribution set, so a symlink
+            // must not silently substitute a different in-repo file's content
+            // for the requested path. Only read when canonical == lexical.
+            var lexicalRoot = Path.GetFullPath(_workingDirectory);
+            var lexicalRel = Path.GetRelativePath(lexicalRoot, Path.GetFullPath(fullPath));
+            var expected = Path.GetFullPath(Path.Combine(canonicalRoot, lexicalRel));
+            return string.Equals(canonical, expected, StringComparison.Ordinal);
+        }
         var canonicalRel = Path.GetRelativePath(canonicalRoot, canonical).Replace('\\', '/');
         // Only the canonical target itself may be allowed (Ordinal — Linux git
         // trees are case-sensitive). Canonicalizing allowed entries too would

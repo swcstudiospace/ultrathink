@@ -342,16 +342,26 @@ public sealed class WikiImpactMapper
 
         foreach (var change in changedPaths)
         {
-            if (change.Status != ChangedPathStatus.Deleted && deletedPaths.Contains(WikiCatalogLeaf.NormalizePath(change.Path))) continue;
-        {
             var newSide = WikiCatalogLeaf.NormalizePath(change.Path);
             var oldSide = change.OldPath is null ? null : WikiCatalogLeaf.NormalizePath(change.OldPath);
 
-            var hit = pageSourcePaths.Any(s =>
-                string.Equals(s, newSide, StringComparison.Ordinal)
-                || (oldSide is not null && string.Equals(s, oldSide, StringComparison.Ordinal))
-                || (change.Status == ChangedPathStatus.Deleted
-                    && s.StartsWith(newSide + "/", StringComparison.Ordinal)));
+            var hitOldSide = oldSide is not null && pageSourcePaths.Any(s => string.Equals(s, oldSide, StringComparison.Ordinal));
+            // F-13: a new-side path deleted later in the union supersedes live
+            // entries for that path, but a Renamed entry whose old side hits
+            // this page still attributes (RenamedSourceMatch) — the page
+            // referenced the pre-rename source.
+            if (change.Status != ChangedPathStatus.Deleted
+                && deletedPaths.Contains(newSide)
+                && !hitOldSide)
+            {
+                continue;
+            }
+
+            var hit = hitOldSide
+                || pageSourcePaths.Any(s =>
+                    string.Equals(s, newSide, StringComparison.Ordinal)
+                    || (change.Status == ChangedPathStatus.Deleted
+                        && s.StartsWith(newSide + "/", StringComparison.Ordinal)));
 
             if (hit)
             {

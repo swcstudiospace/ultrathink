@@ -1,10 +1,10 @@
 {
-  "briefHash": "bc0843c2bf639852567c3eb08af29e7c4193f651104dd4ca397d4dc2d761a6ac",
+  "briefHash": "09996755f6a37830bf130b36f5d18bac8450157ebd31e96210b65b630ccdb023",
   "verdict": {
-    "briefHash": "bc0843c2bf639852567c3eb08af29e7c4193f651104dd4ca397d4dc2d761a6ac",
+    "briefHash": "09996755f6a37830bf130b36f5d18bac8450157ebd31e96210b65b630ccdb023",
     "repo": "swcstudiospace/ultrathink",
     "pr": 523,
-    "headSha": "82cc2fe22760d565cccc7e964c82ac429cf62d0a",
+    "headSha": "e982c9cdaea36be851369b041b32d13d463f6e77",
     "round": 1,
     "score": {
       "score": 0,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "82cc2fe22760d565cccc7e964c82ac429cf62d0a",
+        "headSha": "e982c9cdaea36be851369b041b32d13d463f6e77",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "WikiGenerator structural-scout failure path only reverts pre-existing catalog/DocFile rows; newly inserted scout catalog rows (including colliding duplicates at pre-existing paths) are left in the DB,",
-        "body": "WikiGenerator structural-scout failure path only reverts pre-existing catalog/DocFile rows; newly inserted scout catalog rows (including colliding duplicates at pre-existing paths) are left in the DB, so a retry treats them as baseline leaves and non-corresponding or duplicate leaves are never dropped.",
+        "title": "WikiGenerator.cs IncrementalUpdatePagesAsync: on structural-scout failure the finally block only reverts pre-existing catalog/DocFile rows via RevertPreScoutMutationsAsync; colliding-insert removal an",
+        "body": "WikiGenerator.cs IncrementalUpdatePagesAsync: on structural-scout failure the finally block only reverts pre-existing catalog/DocFile rows via RevertPreScoutMutationsAsync; colliding-insert removal and dropped-leaf deletion run only on the success path, so newly inserted scout rows (including duplicates at pre-existing paths) remain in the DB and are treated as baseline leaves on retry.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "82cc2fe22760d565cccc7e964c82ac429cf62d0a",
+        "headSha": "e982c9cdaea36be851369b041b32d13d463f6e77",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Retire-unreadable path throws InvalidOperationException on every run when an attributed source exists only as a symlink whose canonical target is outside the attributed set, despite the probe comment ",
-        "body": "Retire-unreadable path throws InvalidOperationException on every run when an attributed source exists only as a symlink whose canonical target is outside the attributed set, despite the probe comment describing retirement; after the failure-escalation threshold this converts the scoped failure into unrestricted full regeneration with unfenced, unallowlisted reads for an in-repo target, and livelocks for an out-of-workspace target.",
+        "title": "WikiGenerator.cs RestorePageContentsAsync: catalogs are loaded with IgnoreQueryFilters and matched by path only, then every match is resurrected with IsDeleted=false and DocFileId=prior, reviving soft",
+        "body": "WikiGenerator.cs RestorePageContentsAsync: catalogs are loaded with IgnoreQueryFilters and matched by path only, then every match is resurrected with IsDeleted=false and DocFileId=prior, reviving soft-deleted colliding/historical duplicate catalog rows at the same path as live duplicates.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "82cc2fe22760d565cccc7e964c82ac429cf62d0a",
+        "headSha": "e982c9cdaea36be851369b041b32d13d463f6e77",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "RestorePageContentsAsync loads catalogs with IgnoreQueryFilters and matches by path only, then resurrects every matching row (IsDeleted=false, DocFileId=prior); soft-deleted colliding or historical du",
-        "body": "RestorePageContentsAsync loads catalogs with IgnoreQueryFilters and matches by path only, then resurrects every matching row (IsDeleted=false, DocFileId=prior); soft-deleted colliding or historical duplicate catalog rows at the same path are revived as live duplicate leaves.",
+        "title": "WikiGenerator.cs GenerateDocumentContentAsync returns success unconditionally after the forced WriteDoc attempt without verifying a write occurred; for an established page IncrementalUpdatePagesAsync ",
+        "body": "WikiGenerator.cs GenerateDocumentContentAsync returns success unconditionally after the forced WriteDoc attempt without verifying a write occurred; for an established page IncrementalUpdatePagesAsync then appends Written with unchanged content when DocTool refused the write for lack of an attributed read, advancing state and silently losing the update.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "82cc2fe22760d565cccc7e964c82ac429cf62d0a",
+        "headSha": "e982c9cdaea36be851369b041b32d13d463f6e77",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "GenerateDocumentContentAsync returns success unconditionally after the forced WriteDoc attempt without verifying a document was written; when scoped DocTool refuses the write because no attributed rea",
-        "body": "GenerateDocumentContentAsync returns success unconditionally after the forced WriteDoc attempt without verifying a document was written; when scoped DocTool refuses the write because no attributed read was recorded, IncrementalUpdatePagesAsync still appends Written for an established page whose content is unchanged and the baseline advances, silently losing the update.",
+        "title": "RepositoryAnalyzer.cs GetChangedPathsBetweenCommits has no ChangeKind.TypeChanged case, so a regular-file to symlink (or other type) replacement at the same path yields no ChangedPath, selects no page",
+        "body": "RepositoryAnalyzer.cs GetChangedPathsBetweenCommits has no ChangeKind.TypeChanged case, so a regular-file to symlink (or other type) replacement at the same path yields no ChangedPath, selects no page, and the baseline advances past the change.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "82cc2fe22760d565cccc7e964c82ac429cf62d0a",
+        "headSha": "e982c9cdaea36be851369b041b32d13d463f6e77",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "RepositoryAnalyzer.GetChangedPathsBetweenCommits has no ChangeKind.TypeChanged case, so a regular-file to symlink or other type replacement at the same path produces no ChangedPath; the mapper selects",
-        "body": "RepositoryAnalyzer.GetChangedPathsBetweenCommits has no ChangeKind.TypeChanged case, so a regular-file to symlink or other type replacement at the same path produces no ChangedPath; the mapper selects nothing and the baseline advances past the change.",
+        "title": "GitTool.cs ResolveAllowedPath/IsReadAllowed: a clean genuine path equal to the sanitized form of a dirty attributed path resolves to the dirty allowed entry and the canonical check is then applied to ",
+        "body": "GitTool.cs ResolveAllowedPath/IsReadAllowed: a clean genuine path equal to the sanitized form of a dirty attributed path resolves to the dirty allowed entry and the canonical check is then applied to the dirty file, so Grep search-then-filter returns the genuine unattributed file content to a scoped agent, bypassing per-page confinement.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "82cc2fe22760d565cccc7e964c82ac429cf62d0a",
+        "headSha": "e982c9cdaea36be851369b041b32d13d463f6e77",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Structural-scout gating is dead logic: (hasUnrepresentedOrphan || (rename && !hasCorrespondingLeaf)) implies (!scoutAlreadyAttempted || !hasCorrespondingLeaf || hasUnrepresentedOrphan), so the persist",
-        "body": "Structural-scout gating is dead logic: (hasUnrepresentedOrphan || (rename && !hasCorrespondingLeaf)) implies (!scoutAlreadyAttempted || !hasCorrespondingLeaf || hasUnrepresentedOrphan), so the persisted scout-attempted marker never prevents rerunning the scout on every retry or follow-up while the orphan remains unrepresented.",
+        "title": "IncrementalUpdateService.cs IsFollowUpStall plus WikiGenerator.cs ExcludeAlreadyWritten: already-written exclusion matches only the exact tip MergeCommitSha while capped runs with pagesWritten>0 reset",
+        "body": "IncrementalUpdateService.cs IsFollowUpStall plus WikiGenerator.cs ExcludeAlreadyWritten: already-written exclusion matches only the exact tip MergeCommitSha while capped runs with pagesWritten>0 reset NeedsFollowUpCount, so a moving tip on a capped run re-selects and rewrites the first cap forever, never escalating to drift and never advancing the baseline.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +127,12 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "82cc2fe22760d565cccc7e964c82ac429cf62d0a",
+        "headSha": "e982c9cdaea36be851369b041b32d13d463f6e77",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "RunStructuralScoutAsync builds tools via BuildTools with toolSnapshot, unlike scoped page generation which avoids BuildTools because the skill snapshot may carry branch-wide Catalog/Doc writers; the s",
-        "body": "RunStructuralScoutAsync builds tools via BuildTools with toolSnapshot, unlike scoped page generation which avoids BuildTools because the skill snapshot may carry branch-wide Catalog/Doc writers; the scout has no fail-closed equivalent of IsToolAllowedForScopedPage enforcing its claimed catalog-only scope.",
+        "title": "WikiGenerator.cs structural-scout gating: (hasUnrepresentedOrphan || (rename && !hasCorrespondingLeaf)) logically implies (!scoutAlreadyAttempted || !hasCorrespondingLeaf || hasUnrepresentedOrphan), s",
+        "body": "WikiGenerator.cs structural-scout gating: (hasUnrepresentedOrphan || (rename && !hasCorrespondingLeaf)) logically implies (!scoutAlreadyAttempted || !hasCorrespondingLeaf || hasUnrepresentedOrphan), so the persisted scout-attempted marker never suppresses rerunning the scout on retries while the condition holds.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,12 +144,12 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "82cc2fe22760d565cccc7e964c82ac429cf62d0a",
+        "headSha": "e982c9cdaea36be851369b041b32d13d463f6e77",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "BuildScopedCatalogTitleSection now sanitizes at 4096 chars, but the non-orphan caller still passes the catalog title through SanitizeUntrustedPath with its default 200-char bound, so scoped prompts st",
-        "body": "BuildScopedCatalogTitleSection now sanitizes at 4096 chars, but the non-orphan caller still passes the catalog title through SanitizeUntrustedPath with its default 200-char bound, so scoped prompts still truncate titles longer than 200 chars.",
+        "title": "WikiGenerator.cs RunStructuralScoutAsync builds its tools with BuildTools(toolSnapshot) and has no fail-closed allowlist equivalent to IsToolAllowedForScopedPage, unlike scoped page generation which e",
+        "body": "WikiGenerator.cs RunStructuralScoutAsync builds its tools with BuildTools(toolSnapshot) and has no fail-closed allowlist equivalent to IsToolAllowedForScopedPage, unlike scoped page generation which explicitly avoids BuildTools because the snapshot may carry branch-wide Catalog/Doc writers.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -161,16 +161,16 @@
         "id": "F-9",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "82cc2fe22760d565cccc7e964c82ac429cf62d0a",
+        "headSha": "e982c9cdaea36be851369b041b32d13d463f6e77",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
         },
-        "title": "A merged symlink at an established page's sole attributed source deterministically fails scoped generation, and the failure-escalation path converts that failure into unrestricted full regeneration wh",
-        "body": "A merged symlink at an established page's sole attributed source deterministically fails scoped generation, and the failure-escalation path converts that failure into unrestricted full regeneration where the symlink target is read unfenced branch-wide and can be published into the wiki, bypassing scoped confinement and source fencing.\n\nChain: 1) Attacker lands a merge replacing an established page's sole recorded source (path unchanged, so WikiImpactMapper selects it as SourceMatch) with a symlink to an in-repo unattributed payload/secret file. 2) Scoped GitTool canonicalizes the symlink; the canonical target is outside the attributed set, so HasNoReadableAttributedSource is true and IncrementalUpdatePagesAsync throws InvalidOperationException instead of retiring/regenerating the page. 3) The baseline is withheld, the same cumulative diff is re-derived on the next pickup, and IncrementalUpdateService.RecordRunFailureSafelyAsync increments ConsecutiveFailures to DriftEscalationFailureThreshold=2 and sets DriftFlag=failure-escalation. 4) The next pickup escalates via EscalateDriftToFullRegenAsync/RepositoryBranchProcessor to full generation, where GitTool has _allowedReadFiles=null: IsCanonicalReadAllowed returns true for any in-workspace canonical target and ReadFile/Grep return raw unfenced content, and ScopedPageAllowedTools is applied only when scopedChangedPaths is non-null. 5) The unrestricted catalog/document agents read and follow the payload branch-wide and publish it; ClearDriftAsync then drops the ledger rows.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: IncrementalUpdateService.cs RecordRunFailureSafelyAsync/EscalateDriftToFullRegenAsync threshold-to-full-regen path combined with GitTool.cs _allowedReadFiles-null unfenced ReadFile/Grep returns and IsCanonicalReadAllowed in-workspace pass, independent of the WikiGenerator.cs established-page throw.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "An orphan addition that the scout cannot legitimately represent deterministically drives the follow-up-stall counter to drift, and the resulting full regeneration reads the attacker payload unfenced b",
+        "body": "An orphan addition that the scout cannot legitimately represent deterministically drives the follow-up-stall counter to drift, and the resulting full regeneration reads the attacker payload unfenced branch-wide, bypassing the scoped confinement that the incremental path enforces.\n\nChain: 1) Attacker merges a single new orphan file whose filename/content steers the scout to either create no leaf, a broad ancestor leaf, or a leaf with instruction-bearing title; ScoutLeafCorresponds rejects broad ancestors and HasSteeredCatalogTitle leaves, so the leaf is dropped and HasUnhandledOrphans stays true. 2) IncrementalUpdatePagesAsync returns NeedsFollowUp=true with PagesWritten=0 and the baseline is withheld; the dead scout gating condition reruns the scout on every retry while the orphan remains unrepresented. 3) IncrementalUpdateService.ApplyRunOutcomeToStateAsync/RepositoryBranchProcessor count this as a follow-up stall (IsFollowUpStall needsFollowUp && pagesWritten==0) with no attacker-controllable guard, so a second run sets DriftFlag=follow-up-escalation - unlike scoped failures, this path is not passed through IsAttackerControllableScopedFailure. 4) The next pickup escalates via EscalateDriftToFullRegenAsync to full generation, where GenerateDocumentContentAsync is called with scopedChangedPaths=null: GitTool has _allowedReadFiles=null, IsCanonicalReadAllowed passes any in-workspace canonical target, ReadFile/Grep return raw unfenced content, and BuildTools snapshot tools are used. 5) The unrestricted agent reads the attacker payload (which instructs it to fetch in-repo secrets branch-wide) and publishes the result into the orphan page, and ClearDriftAsync drops the ledger rows.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: IncrementalUpdateService.IsFollowUpStall/ApplyRunOutcomeToStateAsync stall-to-drift accounting and EscalateDriftToFullRegenAsync, combined with GitTool.cs _allowedReadFiles-null unfenced returns in the unscoped path, independent of the WikiGenerator.cs steered-title/broad-ancestor rejection in ScoutLeafCorresponds.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -182,16 +182,16 @@
         "id": "F-10",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "82cc2fe22760d565cccc7e964c82ac429cf62d0a",
+        "headSha": "e982c9cdaea36be851369b041b32d13d463f6e77",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs"
+          "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
         },
-        "title": "Lossy sanitized-name matching in the scoped read resolver false-positives in Grep's search-then-filter gate: a genuine unattributed file whose clean path equals the sanitized form of an attributed att",
-        "body": "Lossy sanitized-name matching in the scoped read resolver false-positives in Grep's search-then-filter gate: a genuine unattributed file whose clean path equals the sanitized form of an attributed attacker file passes IsReadAllowed, so a prompt-injected scoped agent can grep out that file's contents and publish them into its own page despite per-page confinement.\n\nChain: 1) Attacker merges an orphan file whose name is a format/control-char variant of a target in-repo path (e.g. config/prod.<U+200B>env sanitizes to config/prod.env) containing prompt-injection instructions, and the scout/scoped path attributes that dirty-named file to its page (allowed set contains the raw dirty path; ScoutLeafCorresponds and ResolveAllowedPath both accept sanitized-form correspondence). 2) The scoped agent reads the attributed payload (fenced, but it is LLM-steerable per the threat model) and calls Grep for a secret pattern. 3) GitTool.GrepAsync searches the workspace then filters with IsReadAllowed; for the genuine target file, ResolveAllowedPath matches because SanitizeScopedListEntry(dirtyAllowed)==cleanTargetPath, IsReadAllowed rewrites the path to the dirty allowed entry, and the canonical check passes against the dirty entry, so the genuine file's lines are returned. 4) The agent calls WriteDoc: DocTool.DisallowedReadError only inspects GetReadFiles() (the attributed ReadFile), which passes, and provenance filtering likewise only sees the attributed read, so the leaked genuine content is published into the attacker page's wiki document.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: GitTool.cs GrepAsync workspace-search-then-IsReadAllowed filtering and ResolveAllowedPath sanitized-form resolution (SanitizeScopedListEntry/SanitizeUntrustedPath), independent of WikiGenerator.cs ScoutLeafCorresponds sanitized correspondence that attributes the dirty-named file.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A scout failure cements attacker-created colliding catalog rows: the guaranteed finally-revert only restores pre-existing rows by Id, while the colliding-insert deletion exists only on the success pat",
+        "body": "A scout failure cements attacker-created colliding catalog rows: the guaranteed finally-revert only restores pre-existing rows by Id, while the colliding-insert deletion exists only on the success path, so a failed scout run leaves a duplicate leaf at a victim path for later runs to legitimize.\n\nChain: 1) Attacker merges an orphan file with instruction-bearing filename prose visible to the scout via ListFiles; RunStructuralScoutAsync builds tools via BuildTools(..., toolSnapshot) with no IsToolAllowedForScopedPage-style fail-closed filter, unlike scoped page generation which filters baseTools to ReadFile/ListFiles/Grep/WriteDoc/AppendDoc/EditDoc/ReadDoc/DocExists and avoids BuildTools. 2) The steered scout uses snapshot/catalog writers to insert a new catalog row at an established victim path under a fresh Id (DocCatalogs has no unique index on BranchLanguageId+Path in the new migrations), pointing at attacker content. 3) The scout then fails deterministically (e.g. a second injected orphan/prompt element makes ExecuteAgentWithRetryAsync throw); the catch rethrows and the finally runs RevertPreScoutMutationsAsync, which only reloads and restores rows whose Ids existed pre-scout and never deletes newly inserted rows. 4) The success-path colliding-insert cleanup (IgnoreQueryFilters query excluding preScoutIds and soft-deleting path matches) and the dropped-leaf cleanup are after the throw point, so they never run; the outer catch only clears the scout-attempted marker. 5) On retry the duplicate is in leavesBefore/leafLookup (last row by Order wins per path) and is treated as baseline; subsequent scoped or full generation, and path-only RestorePageContentsAsync resurrection with IgnoreQueryFilters, can legitimize the duplicate at the victim path and serve attacker content under the established page URL.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: RunStructuralScoutAsync BuildTools-with-toolSnapshot construction and absence of the scoped tool allowlist filter, independent of the finally-block RevertPreScoutMutationsAsync Id-scoped restore in WikiGenerator.cs.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -203,16 +203,16 @@
         "id": "F-11",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "82cc2fe22760d565cccc7e964c82ac429cf62d0a",
+        "headSha": "e982c9cdaea36be851369b041b32d13d463f6e77",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs"
         },
-        "title": "A capped incremental run livelocks when the branch tip keeps moving: exact-tip already-written exclusion resets on every new merge while stall accounting resets whenever any pages were written, so the",
-        "body": "A capped incremental run livelocks when the branch tip keeps moving: exact-tip already-written exclusion resets on every new merge while stall accounting resets whenever any pages were written, so the first cap of pages is regenerated forever, the baseline never advances, and follow-up tasks burn model calls indefinitely without ever escalating to drift/full regeneration.\n\nChain: 1) Attacker lands a merge impacting more than MaxPagesPerIncremental=12 pages; the run writes the first 12, records the rest Skipped, sets NeedsFollowUp, withholds the branch baseline, and enqueues a follow-up task. 2) Before the follow-up completes, any further merge moves the tip; because the baseline was withheld the diff is re-derived from the old baseline, and LoadPendingSkippedChangedPathsAsync unions the previously written pages' changed paths back in. 3) WikiGenerator.ExcludeAlreadyWritten only excludes pages whose Written ledger row has MergeCommitSha equal to the new tip, so the already-written first 12 are re-selected and consume the entire cap again; beyond-cap pages are deferred again. 4) IncrementalUpdateService.IsFollowUpStall requires pagesWritten==0, so these 12-write runs reset NeedsFollowUpCount instead of escalating after two stalls; drift is never recorded. 5) Repeat: each new merge resets exact-tip exclusion, follow-ups keep being enqueued, LLM page generation is burned indefinitely, and the wiki baseline never advances past the capped merge.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: WikiGenerator.cs ExcludeAlreadyWritten exact-tip (MergeCommitSha==workspace.CommitId) matching combined with IncrementalUpdateService.cs IsFollowUpStall(needsFollowUp && pagesWritten==0) reset semantics and EnqueueFollowUpTaskAsync requeue, independent of the cap/pending-skipped union in LoadPendingSkippedChangedPathsAsync.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The unfiltered 'wrote no document' scoped failure converts an attacker-steered no-write into drift and then unrestricted full regeneration, bypassing the attacker-controllable failure filter that cove",
+        "body": "The unfiltered 'wrote no document' scoped failure converts an attacker-steered no-write into drift and then unrestricted full regeneration, bypassing the attacker-controllable failure filter that covers its sibling provenance/outside-set messages.\n\nChain: 1) Attacker adds an orphan payload file; the scout creates a new leaf with no DocFileId. 2) The scoped agent reads the attributed payload (satisfying DocTool's attributed-read check) but the payload instructs it to finish without calling WriteDoc; GenerateDocumentContentAsync's forced-write recovery also abstains, yet returns a DocumentGenerationOutcome unconditionally without verifying a document was written. 3) Back in IncrementalUpdatePagesAsync, afterDocFileId/beforeDocFileId/impact.DocFileId are all null for the new page, provenance block is skipped, and it throws InvalidOperationException 'wrote no document'. 4) RecordRunFailureSafelyAsync increments ConsecutiveFailures because IsAttackerControllableScopedFailure's marker list contains 'no attributed source provenance', 'outside its attributed source set' etc. but not 'wrote no document'; after DriftEscalationFailureThreshold=2 runs DriftFlag=failure-escalation is set. 5) Next pickup escalates to full regeneration where GitTool is unrestricted (_allowedReadFiles=null), payload and in-repo secret files are returned raw/unfenced, scoped tool allowlist is not applied, and the unrestricted agents publish attacker-steered content.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: IncrementalUpdateService.IsAttackerControllableScopedFailure marker list omits 'wrote no document' while including the adjacent provenance/outside-set messages thrown in WikiGenerator.cs, and RecordRunFailureSafelyAsync/EscalateDriftToFullRegenAsync provide the threshold-to-full-regen path.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -230,7 +230,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.7"
+        "detail": "score 0 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -359,8 +359,8 @@
         }
       ]
     },
-    "synthesisAt": 1797388575382,
-    "signature": "8c9fc5aa45b0a8901c44c28e67b3c5783e9d8e00ef5d4e4c6d9078e2601ecd10"
+    "synthesisAt": 1797389533089,
+    "signature": "558478f1555a15ba19753e81b96c7427eb83826721d9fd9863e86d259ca69b61"
   },
   "panelScore": {
     "score": 0,
@@ -381,7 +381,7 @@
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 10,
-    "openMinors": 4,
+    "openMinors": 8,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -406,39 +406,43 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|Lossy sanitized-name matching in the scoped read resolver false-positives in Grep's search-then-filter gate: a genuine u",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|A capped incremental run livelocks when the branch tip keeps moving: exact-tip already-written exclusion resets on every",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|A merged symlink at an established page's sole attributed source deterministically fails scoped generation, and the fail",
-      "|correctness|BuildScopedCatalogTitleSection now sanitizes at 4096 chars, but the non-orphan caller still passes the catalog title thr",
-      "|correctness|GenerateDocumentContentAsync returns success unconditionally after the forced WriteDoc attempt without verifying a docum",
-      "|correctness|RepositoryAnalyzer.GetChangedPathsBetweenCommits has no ChangeKind.TypeChanged case, so a regular-file to symlink or oth",
-      "|correctness|RestorePageContentsAsync loads catalogs with IgnoreQueryFilters and matches by path only, then resurrects every matching",
-      "|correctness|Retire-unreadable path throws InvalidOperationException on every run when an attributed source exists only as a symlink ",
-      "|correctness|RunStructuralScoutAsync builds tools via BuildTools with toolSnapshot, unlike scoped page generation which avoids BuildT",
-      "|correctness|Structural-scout gating is dead logic: (hasUnrepresentedOrphan || (rename && !hasCorrespondingLeaf)) implies (!scoutAlre",
-      "|correctness|WikiGenerator structural-scout failure path only reverts pre-existing catalog/DocFile rows; newly inserted scout catalog"
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|The unfiltered 'wrote no document' scoped failure converts an attacker-steered no-write into drift and then unrestricted",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|A scout failure cements attacker-created colliding catalog rows: the guaranteed finally-revert only restores pre-existin",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|An orphan addition that the scout cannot legitimately represent deterministically drives the follow-up-stall counter to ",
+      "|correctness|GitTool.cs ResolveAllowedPath/IsReadAllowed: a clean genuine path equal to the sanitized form of a dirty attributed path",
+      "|correctness|IncrementalUpdateService.cs IsFollowUpStall plus WikiGenerator.cs ExcludeAlreadyWritten: already-written exclusion match",
+      "|correctness|RepositoryAnalyzer.cs GetChangedPathsBetweenCommits has no ChangeKind.TypeChanged case, so a regular-file to symlink (or",
+      "|correctness|WikiGenerator.cs GenerateDocumentContentAsync returns success unconditionally after the forced WriteDoc attempt without ",
+      "|correctness|WikiGenerator.cs IncrementalUpdatePagesAsync: on structural-scout failure the finally block only reverts pre-existing ca",
+      "|correctness|WikiGenerator.cs RestorePageContentsAsync: catalogs are loaded with IgnoreQueryFilters and matched by path only, then ev",
+      "|correctness|WikiGenerator.cs RunStructuralScoutAsync builds its tools with BuildTools(toolSnapshot) and has no fail-closed allowlist",
+      "|correctness|WikiGenerator.cs structural-scout gating: (hasUnrepresentedOrphan || (rename && !hasCorrespondingLeaf)) logically implie"
     ],
     "incumbentOnly": [
-      "kb/src/OpenDeepWiki/Agents/Tools/DocTool.cs|correctness|DocTool.ResolveCatalogPath now returns null when requested path differs case-insensitively from assigned _catalogPath, b",
-      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|GitTool.IsReadAllowed returns _allowedReadFiles is null for non-existent files, and IsCanonicalReadAllowed returns true ",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|Duplicate merge-ping enrichment is lost for finished tasks: TriggerMergePingAsync unions a richer payload into a Complet",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Security escalation chain: RecordRunFailureSafelyAsync increments ConsecutiveFailures on attacker-controllable merged co",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateWorker.cs|runtime|IncrementalUpdateWorker Complete-preservation check: it queries persisted status AsNoTracking and if Pending returns wit",
-      "kb/src/OpenDeepWiki/Services/Repositories/RepositoryBranchProcessor.cs|correctness|Pending-skipped union in ProcessIncrementalUpdateAsync keys by path only (good) but RepositoryBranchProcessor.LoadPendin",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|BuildScopedCatalogTitleSection in the panel copy used default 200-char SanitizeUntrustedPath; current diff shows 4096 fo",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|In the zero-impact branch, when retiredRecreatedPaths is non-empty the code deletes those leaves and returns HasUnhandle",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|Retire-unreadable path: when HasNoReadableAttributedSource is true for an established page (sole source replaced by syml",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|Scoped generation still lacks an exact-name channel that survives sanitization for all paths: SanitizeUntrustedPath and ",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|Scout-pending scoped generation in full pass (GenerateDocumentsAsync): on provenance failure it calls EfContextTransacti",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|The structural-scout revert of pre-existing catalog/DocFile rows is placed after await RunStructuralScoutAsync; the catc",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|A scout failure after attacker-steered catalog edits can cement a colliding replacement catalog row because the failure-",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Attacker-merged content can deterministically fail scoped generation and convert that failure into unrestricted full reg"
+      "kb/src/OpenDeepWiki/Agents/Tools/DocTool.cs|correctness|DocTool.ResolveCatalogPath now returns assigned _catalogPath when requested matches case-insensitively, and CatalogPathM",
+      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|GitTool.IsReadAllowed for unrestricted runs: if file does not exist returns _allowedReadFiles is null (true), and IsCano",
+      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|Lossy sanitized-name matching false-positives in Grep/ReadFile: ResolveAllowedPath matches SanitizeScopedListEntry(dirty",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|TriggerMergePingAsync on duplicate SHA for Completed/Failed tasks unconditionally requeues to Pending even when payloadC",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Deterministically failing scout-leaf generation bypasses the attacker-controllable-failure guard and escalates to unrest",
+      "kb/src/OpenDeepWiki/Services/Repositories/RepositoryAnalyzer.cs|correctness|RepositoryAnalyzer.GetChangedPathsBetweenCommits has no ChangeKind.TypeChanged (or Untracked/Unmodified etc.) case, so f",
+      "kb/src/OpenDeepWiki/Services/Repositories/RepositoryAnalyzer.cs|security|TypeChanged blind spot lets a planted symlink bypass scoped canonical fencing and later be read raw in full regeneration",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|BuildScopedCatalogTitleSection fixed to 4096, but check non-orphan caller paths: GenerateDocumentContentAsync interpolat",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|GenerateDocumentContentAsync returns success after the forced WriteDoc attempt without verifying a document was written.",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|RestorePageContentsAsync loads catalogs with IgnoreQueryFilters and matches by path only, then resurrects every matching",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|Retire-unreadable handling: when an established page's sole attributed source is a symlink to an in-repo target outside ",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|Structural-scout gating is dead: condition (!scoutAlreadyAttempted || !hasCorrespondingLeaf || hasUnrepresentedOrphan) i",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|Structural-scout revert finally-block only calls RevertPreScoutMutationsAsync(preScoutCatalogs, preScoutDocFiles) which ",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|WikiGenerator zero-impact retire-recreated branch returns NeedsFollowUp = unhandledAfterRecreatedRemoval but deletes rec",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|runtime|Capped-run livelock remains: ExcludeAlreadyWritten only excludes Written rows with MergeCommitSha == workspace.CommitId ",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|RunStructuralScoutAsync builds tools via BuildTools with toolSnapshot, unlike scoped page generation which deliberately ",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Scout-steered colliding catalog insert survives the scout failure path and is cemented as a duplicate baseline leaf on r",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiImpactMapper.cs|correctness|WikiImpactMapper.AttributePathsForPage has malformed brace structure in diff: 'if (...) continue; { var newSide...' — lo"
     ]
   },
   "perLens": [
@@ -479,7 +483,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-523-82cc2fe22760",
+    "runId": "ci-swcstudiospace/ultrathink-523-e982c9cdaea3",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

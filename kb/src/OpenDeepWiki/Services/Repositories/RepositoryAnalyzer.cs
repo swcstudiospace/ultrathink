@@ -1790,6 +1790,12 @@ public class RepositoryAnalyzer : IRepositoryAnalyzer
                 case ChangeKind.Modified:
                     changedPaths.Add(new ChangedPath(change.Path, ChangedPathStatus.Modified));
                     break;
+                case ChangeKind.TypeChanged:
+                    // F-4: file<->symlink (or blob<->link) replacement at the same
+                    // path is a content change; report as Modified so pages
+                    // referencing the path are selected.
+                    changedPaths.Add(new ChangedPath(change.Path, ChangedPathStatus.Modified));
+                    break;
                 case ChangeKind.Copied:
                     changedPaths.Add(new ChangedPath(change.Path, ChangedPathStatus.Added));
                     break;

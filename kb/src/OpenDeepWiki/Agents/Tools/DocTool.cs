@@ -511,7 +511,7 @@ Usage:
     {
         var requested = NormalizeCatalogPath(path);
         return _catalogPath is not null && requested is not null
-            && !string.Equals(requested, _catalogPath, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(requested, _catalogPath, StringComparison.Ordinal)
             ? $"ERROR: Catalog path '{requested}' does not match the assigned catalog item '{_catalogPath}'; refusing to write to a different page."
             : null;
     }
@@ -523,7 +523,7 @@ Usage:
         // a caller-supplied path for a different page is rejected (null),
         // never silently redirected to another branch-wide catalog path.
         if (_catalogPath is not null && requested is not null
-            && !string.Equals(requested, _catalogPath, StringComparison.OrdinalIgnoreCase))
+            && !string.Equals(requested, _catalogPath, StringComparison.Ordinal))
         {
             return null;
         }

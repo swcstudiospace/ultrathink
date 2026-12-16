@@ -725,13 +725,22 @@ public class IncrementalUpdateService : IIncrementalUpdateService
 
             if (existing.Status is IncrementalUpdateStatus.Completed or IncrementalUpdateStatus.Failed)
             {
-                existing.Status = IncrementalUpdateStatus.Pending;
-                existing.CompletedAt = null;
-                existing.ErrorMessage = null;
-                existing.UpdatedAt = DateTime.UtcNow;
-                if (payloadChanged) existing.ChangedPathsJson = mergedJson;
-                await _context.SaveChangesAsync(cancellationToken);
-                _logger.LogInformation("Duplicate merge ping requeued finished task. TaskId: {TaskId}", existing.Id);
+                // F-12: an identical replay must not requeue a finished task;
+                // only a richer payload earns reprocessing.
+                if (payloadChanged)
+                {
+                    existing.Status = IncrementalUpdateStatus.Pending;
+                    existing.CompletedAt = null;
+                    existing.ErrorMessage = null;
+                    existing.UpdatedAt = DateTime.UtcNow;
+                    existing.ChangedPathsJson = mergedJson;
+                    await _context.SaveChangesAsync(cancellationToken);
+                    _logger.LogInformation("Duplicate merge ping requeued finished task with enriched payload. TaskId: {TaskId}", existing.Id);
+                }
+                else
+                {
+                    _logger.LogInformation("Duplicate merge ping with identical payload; finished task not requeued. TaskId: {TaskId}, Status: {Status}", existing.Id, existing.Status);
+                }
             }
             else if (payloadChanged)
             {
@@ -915,11 +924,12 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     // starve beyond-cap pages indefinitely if capped runs kept resetting.
     internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten)
     {
-        // Only a capped run that wrote nothing stalled: a capped run that
-        // wrote pages made progress (the follow-up re-derives the remainder),
-        // so counting it toward drift would escalate a steadily progressing
-        // merge to unrestricted full regeneration.
-        return needsFollowUp && pagesWritten == 0;
+        // F-11: any capped run counts. Requiring pagesWritten == 0 reset the
+        // counter on every run that wrote any page, so a capped chain whose
+        // tip kept moving (re-selecting the first cap) never escalated and
+        // burned follow-ups indefinitely.
+        _ = pagesWritten;
+        return needsFollowUp;
     }
 
     /// <summary>F-5: drift escalation once consecutive failures reach the configured threshold.</summary>
@@ -1216,18 +1226,14 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 .ToListAsync(cancellationToken),
             StringComparer.OrdinalIgnoreCase);
 
-        // Capped run withheld the baseline: also re-drive Written pages' paths,
-        // so a later merge (e.g. deleting a just-added source) reselects a page
-        // written at M1 whose net diff no longer contains the path.
-        var writtenJsons = skippedRows.Count == 0 ? new List<string>() : await _context.WikiPageGenerationRecords
-            .AsNoTracking()
-            .Where(r => !r.IsDeleted && r.Status == WikiPageGenerationRecordStatus.Written
-                        && (r.MergeCommitSha == currentCommitId || (previousCommitId != null && r.PreviousCommitSha == previousCommitId))
-                        && branchLanguageIds.Contains(r.BranchLanguageId) && r.ChangedPathsJson != null)
-            .Select(r => r.ChangedPathsJson!).Distinct().ToListAsync(cancellationToken);
+        // F-11: do not union Written pages' paths back in. Their full-run
+        // ChangedPathsJson re-added the first cap's paths when the tip moved,
+        // re-selecting already-written pages ahead of the beyond-cap pages.
+        // Written pages are re-selected by the cumulative baseline->tip diff
+        // (or excluded baseline-chain-wide in the generator) as appropriate.
         var jsons = skippedRows
             .Where(r => !writtenPaths.Contains(r.CatalogPath))
-            .Select(r => r.ChangedPathsJson).Concat(writtenJsons)
+            .Select(r => r.ChangedPathsJson)
             .Distinct()
             .ToList();
 

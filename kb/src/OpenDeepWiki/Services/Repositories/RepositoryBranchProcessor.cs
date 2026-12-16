@@ -390,13 +390,10 @@ public sealed class RepositoryBranchProcessor(
                             && languageIds.Contains(r.BranchLanguageId))
                 .Select(r => r.CatalogPath).ToListAsync(cancellationToken),
             StringComparer.OrdinalIgnoreCase);
-        var writtenJsons = await context.WikiPageGenerationRecords.AsNoTracking()
-            .Where(r => !r.IsDeleted && r.Status == WikiPageGenerationRecordStatus.Written
-                        && (r.MergeCommitSha == currentCommitId || (previousCommitId != null && r.PreviousCommitSha == previousCommitId))
-                        && languageIds.Contains(r.BranchLanguageId) && r.ChangedPathsJson != null)
-            .Select(r => r.ChangedPathsJson!).Distinct().ToListAsync(cancellationToken);
+        // F-11: mirror IncrementalUpdateService — never union Written pages'
+        // paths back in; they re-selected the first cap when the tip moved.
         var pendingJsons = skippedRows.Where(r => !writtenPaths.Contains(r.CatalogPath)).Select(r => r.ChangedPathsJson);
-        foreach (var json in pendingJsons.Concat(writtenJsons).Distinct())
+        foreach (var json in pendingJsons.Distinct())
         {
             result.AddRange(WikiImpactMapper.DeserializeChangedPaths(json));
         }

@@ -322,10 +322,10 @@ public class WikiGeneratorIncrementalScopedTests
     [Fact]
     public void IsFollowUpStall_OnlyZeroWriteCappedRunsCount()
     {
-        // A capped run that wrote pages made progress; only a zero-write
-        // capped run stalls toward drift escalation.
-        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 24));
-        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 1));
+        // F-11: any capped run counts toward drift escalation; requiring zero
+        // writes reset the counter on progress and livelocked capped chains.
+        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 24));
+        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 1));
         Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 5));
@@ -494,5 +494,57 @@ public class WikiGeneratorIncrementalScopedTests
         Assert.Equal(IncrementalUpdateEndpoints.RepositoryAccessDecision.Forbidden, IncrementalUpdateEndpoints.DecideRepositoryAccess(true, true, false));
         Assert.Equal(IncrementalUpdateEndpoints.RepositoryAccessDecision.Allowed, IncrementalUpdateEndpoints.DecideRepositoryAccess(true, true, true));
         Assert.Equal(IncrementalUpdateEndpoints.RepositoryAccessDecision.Forbidden, IncrementalUpdateEndpoints.DecideRepositoryAccess(false, true, true));
+    }
+
+    [Fact]
+    public void AttributePathsForPage_RenamedNewSideLaterDeleted_KeepsOldSideAttribution()
+    {
+        var attributed = WikiImpactMapper.AttributePathsForPage(
+            ["src/old.cs"],
+            [
+                new ChangedPath("src/new.cs", ChangedPathStatus.Renamed, "src/old.cs"),
+                new ChangedPath("src/new.cs", ChangedPathStatus.Deleted)
+            ]);
+        Assert.Contains(attributed, p => p.Status == ChangedPathStatus.Renamed);
+    }
+
+    [Fact]
+    public void DeriveCatalogTitleFromPath_LongSegmentFallbackNotTruncatedAt200()
+    {
+        var segment = new string('-', 300) + ".cs";
+        Assert.Equal(segment.Length, WikiGenerator.DeriveCatalogTitleFromPath("src/" + segment).Length);
+    }
+
+    [Fact]
+    public async Task ScopedRead_SanitizedFormDoesNotAliasGenuineDistinctFile()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(dir.FullName, "a<b.cs"), "dirty");
+            await File.WriteAllTextAsync(Path.Combine(dir.FullName, "a＜b.cs"), "genuine");
+            var tool = new OpenDeepWiki.Agents.Tools.GitTool(dir.FullName);
+            tool.RestrictReadsTo(["a<b.cs"]);
+            Assert.True(tool.IsReadAllowed("a<b.cs"));
+            Assert.False(tool.IsReadAllowed("a＜b.cs"));
+            var read = await tool.ReadAsync("a＜b.cs");
+            Assert.Contains("ERROR", read);
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void UnrestrictedRead_SymlinkToInRepoTargetIsDenied()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            File.WriteAllText(Path.Combine(dir.FullName, "target.cs"), "x");
+            File.CreateSymbolicLink(Path.Combine(dir.FullName, "link.cs"), Path.Combine(dir.FullName, "target.cs"));
+            var tool = new OpenDeepWiki.Agents.Tools.GitTool(dir.FullName);
+            Assert.True(tool.IsReadAllowed("target.cs"));
+            Assert.False(tool.IsReadAllowed("link.cs"));
+        }
+        finally { dir.Delete(recursive: true); }
     }
 }
