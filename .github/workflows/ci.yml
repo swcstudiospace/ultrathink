@@ -66,6 +66,11 @@ jobs:
       - name: Install the OpenCode plugin dependencies
         run: cd plugins/ultrathink-opencode && bun install --no-save && rm -f bun.lock && bunx --package typescript@5.9.3 tsc --noEmit -p tsconfig.json
 
+      # omp-token-opt has its own package.json and bun.lock, and root `bun run check` excludes plugins/.
+      # Install it from the lockfile and typecheck it so the plugin is gated like the rest of the repo.
+      - name: omp-token-opt typecheck
+        run: cd plugins/omp-token-opt && bun install --frozen-lockfile && bun run typecheck
+
       # Phase 133: the OpenCode plugin ships as a deterministic allowlist zip (PKG-07/08).
       # Building the real archive here fails on a missing allowlist entry or a stray file,
       # and rebuilding proves the bytes are deterministic. The fixture and install tests

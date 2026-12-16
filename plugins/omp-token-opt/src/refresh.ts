@@ -10,7 +10,11 @@ export interface RefreshClock {
  * the window, so a change that arrives while the window is closed is still read when the calls stop.
  * `force` starts a read now unless one is already in flight, and returns it.
  */
-export function createTrailingRefresh(read: () => Promise<void>, minMs: number, clock: RefreshClock = {}): (force?: boolean) => Promise<void> {
+export function createTrailingRefresh(
+	read: () => Promise<void>,
+	minMs: number,
+	clock: RefreshClock = {},
+): (force?: boolean) => Promise<void> {
 	const now = clock.now ?? Date.now;
 	const setTimer =
 		clock.setTimer ??
@@ -34,7 +38,7 @@ export function createTrailingRefresh(read: () => Promise<void>, minMs: number, 
 			pending = Promise.reject(err);
 		}
 		inFlight = pending
-			.catch(() => {})
+			.catch(() => undefined)
 			.finally(() => {
 				inFlight = null;
 				lastAt = now();

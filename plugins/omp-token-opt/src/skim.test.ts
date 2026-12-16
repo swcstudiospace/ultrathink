@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { clearSkimArchive, readSkimSpan, rememberSkim, skimArchiveSize, skimSource } from "./skim.ts";
+import {
+	clearSkimArchive,
+	readSkimSpan,
+	rememberSkim,
+	skimArchiveSize,
+	skimSource,
+} from "./skim.ts";
 
 describe("skimSource", () => {
 	test("keeps an export line and drops a long body", () => {
@@ -32,7 +38,8 @@ describe("skimSource", () => {
 
 	test("keeps at most 8 original bodies and returns a bounded span", () => {
 		clearSkimArchive();
-		for (let i = 0; i < 9; i++) rememberSkim(`src/f${i}.ts`, `export const n${i} = 1;\n${"z".repeat(20)}\n`);
+		for (let i = 0; i < 9; i++)
+			rememberSkim(`src/f${i}.ts`, `export const n${i} = 1;\n${"z".repeat(20)}\n`);
 		expect(skimArchiveSize()).toBe(8);
 		expect(readSkimSpan("src/f0.ts", 1, 1)).toBeNull();
 		expect(readSkimSpan("src/f8.ts", 1, 1)).toBe("export const n8 = 1;");

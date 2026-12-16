@@ -7,7 +7,13 @@ import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } f
 import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
 import { estimateTokens } from "./estimate.ts";
 import { readFlags } from "./flags.ts";
-import { clearSkimArchive, readSkimSpan, rememberSkim, skimArchiveSize, skimSource } from "./skim.ts";
+import {
+	clearSkimArchive,
+	readSkimSpan,
+	rememberSkim,
+	skimArchiveSize,
+	skimSource,
+} from "./skim.ts";
 import { runGraphify } from "./graph.ts";
 import { GRAPH_POINTER, pointerFor } from "./pointer.ts";
 import { createTrailingRefresh } from "./refresh.ts";
@@ -113,13 +119,21 @@ const LEDGER_WARNING_CODE = "TOKEN_OPT_LEDGER";
 function reportLedgerDrop(drop: LedgerDrop): void {
 	switch (drop.kind) {
 		case "write-failed":
-			process.emitWarning(`ledger snapshot write failed (${drop.errorClass}); the snapshot was not saved`, { code: LEDGER_WARNING_CODE });
+			process.emitWarning(
+				`ledger snapshot write failed (${drop.errorClass}); the snapshot was not saved`,
+				{ code: LEDGER_WARNING_CODE },
+			);
 			return;
 		case "overflow":
-			process.emitWarning("ledger dropped a pending snapshot write past the pending-session limit", { code: LEDGER_WARNING_CODE });
+			process.emitWarning(
+				"ledger dropped a pending snapshot write past the pending-session limit",
+				{ code: LEDGER_WARNING_CODE },
+			);
 			return;
 		case "flush":
-			process.emitWarning(`ledger dropped ${drop.dropped} snapshot write(s) since the last flush`, { code: LEDGER_WARNING_CODE });
+			process.emitWarning(`ledger dropped ${drop.dropped} snapshot write(s) since the last flush`, {
+				code: LEDGER_WARNING_CODE,
+			});
 			return;
 	}
 }
@@ -150,8 +164,14 @@ interface PiLike {
 			ctx?: { cwd?: string },
 		) => Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }>;
 	}): void;
-	registerCommand(name: string, options: { description?: string; handler: (args: string, ctx: NotifyCtx) => Promise<void> }): void;
-	on(event: "session_start" | "session_switch", handler: (event: unknown, ctx: unknown) => unknown): void;
+	registerCommand(
+		name: string,
+		options: { description?: string; handler: (args: string, ctx: NotifyCtx) => Promise<void> },
+	): void;
+	on(
+		event: "session_start" | "session_switch",
+		handler: (event: unknown, ctx: unknown) => unknown,
+	): void;
 	on(event: "session_compact", handler: () => unknown): void;
 	on(event: "turn_start", handler: (event: unknown, ctx: unknown) => unknown): void;
 	on(event: "tool_call", handler: (event: ToolCallLike, ctx: unknown) => unknown): void;
@@ -159,7 +179,10 @@ interface PiLike {
 	on(event: "before_provider_request", handler: (event: { payload?: unknown }) => unknown): void;
 	on(event: "message_end", handler: (event: { message?: MessageLike }) => unknown): void;
 	on(event: "session_shutdown", handler: () => unknown): void;
-	on(event: "before_agent_start", handler: (event: { systemPrompt?: unknown }, ctx: { cwd?: unknown }) => unknown): void;
+	on(
+		event: "before_agent_start",
+		handler: (event: { systemPrompt?: unknown }, ctx: { cwd?: unknown }) => unknown,
+	): void;
 	events?: { emit(name: string, data: TokenSavingsSnapshot): void };
 }
 
@@ -168,13 +191,23 @@ function sessionIdFrom(event: unknown, ctx: unknown): string {
 	if (event && typeof event === "object") {
 		if ("sessionId" in event) candidates.push(event.sessionId);
 		if ("session_id" in event) candidates.push(event.session_id);
-		if ("session" in event && event.session && typeof event.session === "object" && "id" in event.session) {
+		if (
+			"session" in event &&
+			event.session &&
+			typeof event.session === "object" &&
+			"id" in event.session
+		) {
 			candidates.push(event.session.id);
 		}
 	}
 	if (ctx && typeof ctx === "object" && "sessionManager" in ctx) {
 		const manager = ctx.sessionManager;
-		if (manager && typeof manager === "object" && "getSessionId" in manager && typeof manager.getSessionId === "function") {
+		if (
+			manager &&
+			typeof manager === "object" &&
+			"getSessionId" in manager &&
+			typeof manager.getSessionId === "function"
+		) {
 			candidates.push(manager.getSessionId());
 		}
 	}
@@ -202,7 +235,8 @@ function graphDelta(text: string): { baseline: number; current: number; saved: n
 	if (!match) return null;
 	const baseline = Number(match[1]);
 	const current = Number(match[2]);
-	if (!Number.isSafeInteger(baseline) || !Number.isSafeInteger(current) || baseline < current) return null;
+	if (!Number.isSafeInteger(baseline) || !Number.isSafeInteger(current) || baseline < current)
+		return null;
 	return { baseline, current, saved: baseline - current };
 }
 
@@ -222,7 +256,9 @@ function formatStatus(snap: TokenSavingsSnapshot): string {
 		lines.push("no points");
 	} else {
 		for (const point of recent) {
-			lines.push(`${point.source} at ${point.at} baseline ${point.baseline} current ${point.current} saved ${point.saved}`);
+			lines.push(
+				`${point.source} at ${point.at} baseline ${point.baseline} current ${point.current} saved ${point.saved}`,
+			);
 		}
 	}
 	lines.push(snap.prefixChanged === 1 ? "prefix moved" : "prefix stable");
@@ -265,7 +301,8 @@ function toolNameList(tools: unknown[]): string[] {
 	const names: string[] = [];
 	for (const tool of tools) {
 		if (typeof tool === "string") names.push(tool);
-		else if (tool && typeof tool === "object" && "name" in tool && typeof tool.name === "string") names.push(tool.name);
+		else if (tool && typeof tool === "object" && "name" in tool && typeof tool.name === "string")
+			names.push(tool.name);
 	}
 	names.sort();
 	return names;
@@ -387,7 +424,8 @@ async function readRtkTotalSaved(): Promise<number | null> {
 
 function isEmptyToolResult(text: string): boolean {
 	const trimmed = text.trim();
-	if (trimmed === "" || trimmed === "No matches found" || trimmed === "No matches found.") return true;
+	if (trimmed === "" || trimmed === "No matches found" || trimmed === "No matches found.")
+		return true;
 	const lines = trimmed
 		.split("\n")
 		.map((line) => line.trim())
@@ -400,11 +438,13 @@ function l2Key(tenant: string, key: string): string {
 	return `tokopt:v1:${digest}`;
 }
 
-
 export default function tokenOpt(pi: PiLike): void {
 	pi.setLabel("Token opt");
 	const flags = readFlags();
-	const ledger: Ledger = createLedger({ asyncWrites: flags.asyncLedger, reporter: reportLedgerDrop });
+	const ledger: Ledger = createLedger({
+		asyncWrites: flags.asyncLedger,
+		reporter: reportLedgerDrop,
+	});
 	const tenant = process.env.TOKEN_OPT_TENANT || "local";
 	const sink: RemoteSink | null = flags.remoteSink
 		? createRemoteSink({
@@ -467,7 +507,7 @@ export default function tokenOpt(pi: PiLike): void {
 				.then((total) => {
 					if (epoch === rtkEpoch && total !== null) rtkBaseline = total;
 				})
-				.catch(() => {});
+				.catch(() => undefined);
 			loadSnapshot(sessionIdFrom(event, ctx));
 		} catch {
 			try {
@@ -520,9 +560,16 @@ export default function tokenOpt(pi: PiLike): void {
 		return ledger.snapshot()?.sessionId ?? "default";
 	}
 
-	async function runGraph(args: string[], signal: AbortSignal | undefined, ctx: { cwd?: string } | undefined) {
+	async function runGraph(
+		args: string[],
+		signal: AbortSignal | undefined,
+		ctx: { cwd?: string } | undefined,
+	) {
 		if (args[0] === "extract") {
-			return { content: [{ type: "text" as const, text: "graphify extract is not spawned" }], isError: true };
+			return {
+				content: [{ type: "text" as const, text: "graphify extract is not spawned" }],
+				isError: true,
+			};
 		}
 		const result = await runGraphify(ctx?.cwd ?? process.cwd(), args, signal, {
 			budget: graphBudget,
@@ -544,7 +591,13 @@ export default function tokenOpt(pi: PiLike): void {
 				const estimate = estimateTokens(result.text);
 				record(
 					measured
-						? { at: Date.now(), source: "graph", baseline: measured.baseline, current: measured.current, saved: measured.saved }
+						? {
+								at: Date.now(),
+								source: "graph",
+								baseline: measured.baseline,
+								current: measured.current,
+								saved: measured.saved,
+							}
 						: { at: Date.now(), source: "graph", baseline: estimate, current: estimate, saved: 0 },
 				);
 			}
@@ -585,19 +638,37 @@ export default function tokenOpt(pi: PiLike): void {
 				const start = typeof params.start === "number" ? params.start : Number(params.start);
 				const end = typeof params.end === "number" ? params.end : Number(params.end);
 				if (typeof path !== "string" || path.length === 0) {
-					return { content: [{ type: "text", text: "token-opt: read_span rejected" }], isError: true };
+					return {
+						content: [{ type: "text", text: "token-opt: read_span rejected" }],
+						isError: true,
+					};
 				}
-				if (!Number.isSafeInteger(start) || start < 1 || !Number.isSafeInteger(end) || end < start || end - start > 199) {
-					return { content: [{ type: "text", text: "token-opt: read_span rejected" }], isError: true };
+				if (
+					!Number.isSafeInteger(start) ||
+					start < 1 ||
+					!Number.isSafeInteger(end) ||
+					end < start ||
+					end - start > 199
+				) {
+					return {
+						content: [{ type: "text", text: "token-opt: read_span rejected" }],
+						isError: true,
+					};
 				}
 				const text = readSkimSpan(path, start, end);
 				if (text === null) {
-					return { content: [{ type: "text", text: "token-opt: path not in skim archive" }], isError: true };
+					return {
+						content: [{ type: "text", text: "token-opt: path not in skim archive" }],
+						isError: true,
+					};
 				}
 				const capped = text.split("\n").slice(0, 200).join("\n");
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
-				return { content: [{ type: "text", text: "token-opt: read_span rejected" }], isError: true };
+				return {
+					content: [{ type: "text", text: "token-opt: read_span rejected" }],
+					isError: true,
+				};
 			}
 		},
 	});
@@ -655,8 +726,13 @@ export default function tokenOpt(pi: PiLike): void {
 		if (ledger.snapshot()) publish(ledger.notePerf({ graphReady: graphReadyFlag(cwd) }));
 		const snap = ledger.snapshot();
 		const base = snap ? formatStatus(snap) : "token-opt: no session";
-		const budgetLine = budget ? `\nbudget ${budget.handle.tier()} used ${budget.handle.used()} limit ${budget.limit}` : "";
-		ctx.ui.notify(`${base}\nskim archive ${skimArchiveSize()}\n${graphStatusLine(cwd)}${budgetLine}`, "info");
+		const budgetLine = budget
+			? `\nbudget ${budget.handle.tier()} used ${budget.handle.used()} limit ${budget.limit}`
+			: "";
+		ctx.ui.notify(
+			`${base}\nskim archive ${skimArchiveSize()}\n${graphStatusLine(cwd)}${budgetLine}`,
+			"info",
+		);
 	}
 
 	pi.registerCommand("token-status", {
@@ -684,13 +760,23 @@ export default function tokenOpt(pi: PiLike): void {
 					await ctx.compact({
 						mode: "snapcompact",
 						onComplete: () => notifySafe(ctx, "compacted", "info"),
-						onError: (error) => notifySafe(ctx, `compact failed: ${error instanceof Error ? error.message : String(error)}`, "error"),
+						onError: (error) =>
+							notifySafe(
+								ctx,
+								`compact failed: ${error instanceof Error ? error.message : String(error)}`,
+								"error",
+							),
 					});
 					return;
 				}
 				await notifyStatus(ctx);
 			} catch (error) {
-				if (sub === "compact") notifySafe(ctx, `compact failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+				if (sub === "compact")
+					notifySafe(
+						ctx,
+						`compact failed: ${error instanceof Error ? error.message : String(error)}`,
+						"error",
+					);
 				else reportFailure(STATUS_WARNING_CODE, "status", error);
 			}
 		},
@@ -741,7 +827,9 @@ export default function tokenOpt(pi: PiLike): void {
 			if (event.isError) return;
 			const blocks = event.content;
 			if (!Array.isArray(blocks)) return;
-			const texts = blocks.filter((block) => block.type === "text" && typeof block.text === "string").map((block) => block.text ?? "");
+			const texts = blocks
+				.filter((block) => block.type === "text" && typeof block.text === "string")
+				.map((block) => block.text ?? "");
 			if (texts.length === 0) return;
 			// omp replaces the whole content array with the returned one, so non-text blocks (images) must be carried over.
 			const extras = blocks.filter((block) => block.type !== "text");
@@ -763,7 +851,13 @@ export default function tokenOpt(pi: PiLike): void {
 					seen = new BoundedSet(SEEN_MAX_ENTRIES);
 					seenResults.set(sessionId, seen);
 				}
-				const hash = createHash("sha256").update(sessionId).update("\0").update(toolName).update("\0").update(joined).digest("hex");
+				const hash = createHash("sha256")
+					.update(sessionId)
+					.update("\0")
+					.update(toolName)
+					.update("\0")
+					.update(joined)
+					.digest("hex");
 				if (seen.has(hash)) {
 					// Name the call so the model can re-run it after the original result left its context.
 					const subject = str(event.input?.path) || str(event.input?.command);
@@ -775,7 +869,12 @@ export default function tokenOpt(pi: PiLike): void {
 				}
 				seen.add(hash);
 			}
-			if (event.toolName === "bash" && String(event.input?.command ?? "").trimStart().startsWith("rtk ")) {
+			if (
+				event.toolName === "bash" &&
+				String(event.input?.command ?? "")
+					.trimStart()
+					.startsWith("rtk ")
+			) {
 				spendBudget(joined);
 				return;
 			}
@@ -812,9 +911,13 @@ export default function tokenOpt(pi: PiLike): void {
 			if (!message || message.role !== "assistant") return;
 			lastMessageEndAt = Date.now();
 			// omp assistant messages carry `responseId` (provider id, may be absent) but no `id`.
-			const responseId = typeof message.responseId === "string" && message.responseId.length > 0 ? message.responseId : null;
+			const responseId =
+				typeof message.responseId === "string" && message.responseId.length > 0
+					? message.responseId
+					: null;
 			if (responseId === null ? seenUnkeyed.has(message) : seenMessages.has(responseId)) return;
-			const timed = responseId === null ? seenTimingUnkeyed.has(message) : seenTiming.has(responseId);
+			const timed =
+				responseId === null ? seenTimingUnkeyed.has(message) : seenTiming.has(responseId);
 			if (!timed) {
 				const stamped = safeDuration(message.duration);
 				let wall: number | null = null;
@@ -827,7 +930,8 @@ export default function tokenOpt(pi: PiLike): void {
 				const perf: { lastTurnMs?: number; ttftMs?: number } = {};
 				if (lastTurnMs !== null) perf.lastTurnMs = lastTurnMs;
 				if (ttftMs !== null) perf.ttftMs = ttftMs;
-				if (perf.lastTurnMs !== undefined || perf.ttftMs !== undefined) publish(ledger.notePerf(perf));
+				if (perf.lastTurnMs !== undefined || perf.ttftMs !== undefined)
+					publish(ledger.notePerf(perf));
 				if (responseId === null) seenTimingUnkeyed.add(message);
 				else seenTiming.add(responseId);
 			}
@@ -853,7 +957,13 @@ export default function tokenOpt(pi: PiLike): void {
 						const oldest = sessionCosts.keys().next().value;
 						if (oldest !== undefined) sessionCosts.delete(oldest);
 					}
-					sink?.push({ at: Date.now(), sessionId: activeSession(), kind: "perf", field: "costCents", value: dollars * 100 });
+					sink?.push({
+						at: Date.now(),
+						sessionId: activeSession(),
+						kind: "perf",
+						field: "costCents",
+						value: dollars * 100,
+					});
 				}
 			}
 			publish(ledger.addProviderUsage(input, cacheRead, cacheWrite, output));
@@ -909,7 +1019,8 @@ export default function tokenOpt(pi: PiLike): void {
 				const cwd = ctx?.cwd;
 				const systemPrompt = event?.systemPrompt;
 				if (typeof cwd !== "string" || cwd.length === 0 || !Array.isArray(systemPrompt)) return;
-				if (systemPrompt.some((part) => typeof part === "string" && part.includes(GRAPH_POINTER))) return;
+				if (systemPrompt.some((part) => typeof part === "string" && part.includes(GRAPH_POINTER)))
+					return;
 				const pointer = pointerFor(cwd);
 				if (pointer === null) return;
 				return { systemPrompt: [...systemPrompt, pointer] };
