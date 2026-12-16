@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createHmac, randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -3219,9 +3220,17 @@ describe("session↔PR binding commands", () => {
 		const sdir = sessionsDir();
 		const dstat = lstatSync(sdir);
 		const pstat = lstatSync(bindStateDir);
+		const keyPath = join(bindStateDir, ".sessions-anchor.key");
+		let keyHex: string;
+		try { keyHex = readFileSync(keyPath, "utf8").trim(); } catch {
+			keyHex = randomBytes(32).toString("hex");
+			writeFileSync(keyPath, `${keyHex}\n`, { mode: 0o600 });
+		}
+		const core = { dev: dstat.dev, ino: dstat.ino, real: realpathSync(sdir), pdev: pstat.dev, pino: pstat.ino };
+		const mac = createHmac("sha256", Buffer.from(keyHex, "hex")).update(`${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`).digest("hex");
 		writeFileSync(
 			join(bindStateDir, ".sessions-anchor.json"),
-			`${JSON.stringify({ dev: dstat.dev, ino: dstat.ino, real: realpathSync(sdir), pdev: pstat.dev, pino: pstat.ino })}\n`,
+			`${JSON.stringify({ ...core, mac })}\n`,
 		);
 	}
 	const bindArgv = (extra: string[] = []) => [
@@ -4093,6 +4102,7 @@ describe("session↔PR binding commands", () => {
 			pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" },
 			updatedAt: 1,
 		});
+		// F-6: a recreated sessions dir (new inode) no longer re-anchors automatically — the seedSession-written anchor above names it, so first prove mismatch fails closed by corrupting to the old inode, then reset recovers.
 		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
 			ok: true,
 			done: true,
@@ -4108,7 +4118,8 @@ describe("session↔PR binding commands", () => {
 			mkdirSync(fdir, { recursive: true });
 			const fpath = join(fdir, "s.json");
 			writeFileSync(fpath, JSON.stringify({ sessionId: "s", at: 1, workRepos: ["o/r"], ship: { phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" }, updatedAt: 1 } }));
-			expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({ ok: false });
+			// F-7: fresh install (no anchor, no key) bootstraps on first use instead of bricking until the reset env var.
+			expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({ ok: true, pr: { number: 7 } });
 			process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
 			try {
 				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({ ok: true, pr: { number: 7 } });
@@ -4221,6 +4232,27 @@ describe("session↔PR binding commands", () => {
 		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ ok: true, matches: [] });
 		hist("abc1234", { number: 99, url: "https://github.com/o/r/pull/99", head: "abc1234", base: "main", repo: "o/r" });
 		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ matches: [{ session: "s", where: "history" }] });
+	});
+
+	test("F-4: find accepts [A,B] archived binds of one PR when GitHub reports B; F-9: short --merge-sha prefix is not merge proof", async () => {
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			history: [
+				{ phase: "merged", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "deadbeef", base: "main", repo: "o/r" }, updatedAt: 1 },
+				{ phase: "merged", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" }, updatedAt: 2 },
+			],
+			updatedAt: 3,
+		} as Record<string, unknown>);
+		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ ok: true, matches: [{ session: "s", where: "history" }] });
+		seedSession();
+		await runShip(bindArgv(), deps());
+		const shortSha = await runShip(
+			["mark-merged", "--state", bindPath(), "--merge-sha", "d".repeat(7)],
+			deps({ status: { state: "MERGED", headSha: "abc1234", mergeSha: "d".repeat(40) } }),
+		);
+		expect(shortSha.output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.phase).not.toBe("merged");
 	});
 
 	test("F-6: a file-level swap inside the sessions dir during the GitHub check mismatches the locked bind", async () => {

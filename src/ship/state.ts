@@ -26,11 +26,8 @@ function readRecord(statePath: string): Record<string, unknown> | undefined {
 	try {
 		let text: string;
 		if (constants.O_NOFOLLOW === undefined) {
-			// F-10: this unbound reader backs every ship read path, so on platforms
-			// without O_NOFOLLOW fall back to the pre-hardening plain read instead
-			// of degrading the whole CLI to missing-state. Bound readers (binding
-			// paths) still fail closed there.
-			text = readFileSync(statePath, "utf8");
+			// F-8: fail closed like the bound readers; a plain readFileSync here would follow a swapped-in symlink and regress confinement for every non-bound reader (readShip).
+			return undefined;
 		} else {
 			// O_NOFOLLOW so a symlink swapped in after the caller's confinement
 			// check fails the open instead of being followed on read paths.
@@ -197,7 +194,6 @@ function writeRecordConfined(
 	// The bound inode is preserved, so the post-write revalidation verifies the
 	// record landed at that inode — not merely that some file at the pathname parses.
 	if (bound && constants.O_NOFOLLOW !== undefined) {
-		let fd: number | undefined;
 		let dirFd: number | undefined;
 		try {
 			if (bound.dirDev !== undefined && bound.dirIno !== undefined) {
@@ -248,7 +244,6 @@ function writeRecordConfined(
 		} catch {
 			return false;
 		} finally {
-			if (fd !== undefined) closeSync(fd);
 			if (dirFd !== undefined) closeSync(dirFd);
 		}
 		return true;

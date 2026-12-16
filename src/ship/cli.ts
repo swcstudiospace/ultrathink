@@ -5,7 +5,7 @@
  * Prints one JSON object; always exits 0 except usage errors (2). Fails open; the merge gate on the phase record fails closed.
  * `phase verify` is read-only: it checks the phase record and never writes.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fsyncSync, fstatSync, linkSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, realpathSync, renameSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { withFileLock, writeFileAtomic } from "../claude/atomic.ts";
@@ -128,7 +128,7 @@ type ShipRecord = SessionRecord & { ship?: ShipState };
  * `phase verify` is read-only: it checks the session's phase record and never writes.
  */
 const USAGE =
-	"usage: ultrathink-ship assess|pr|review|merge|run|status --state <sessions/<id>.json> [--cwd <dir>] [--ignore-gsd] [--approve] [--strict-preflight] [--owner <name> --owner-override <reason>] | ultrathink-ship resolve <phase> --state <sessions/<id>.json> --owner <name> --evidence <text> [--cwd <dir>] | ultrathink-ship bind --state <sessions/<id>.json> --repo <owner/repo> --pr <n> --head <sha> [--base <branch>] [--url <url>] [--replace] | ultrathink-ship bound --state <sessions/<id>.json> | ultrathink-ship find --sessions-dir <dir> --repo <owner/repo> --pr <n> | ultrathink-ship mark-merged --state <sessions/<id>.json> [--merged-at <ms>] [--merge-sha <sha>] | ultrathink-ship phase repair-runtime --phase <phase> --session <sessionId> --reason <text> --owner <name> [--cwd <dir>] | ultrathink-ship phase verify --session <sessionId> [--cwd <dir>]";
+	"usage: ultrathink-ship assess|pr|review|merge|run|status --state <sessions/<id>.json> [--cwd <dir>] [--ignore-gsd] [--approve] [--strict-preflight] [--owner <name> --owner-override <reason>] | ultrathink-ship resolve <phase> --state <sessions/<id>.json> --owner <name> --evidence <text> [--cwd <dir>] | ultrathink-ship bind --state <sessions/<id>.json> --repo <owner/repo> --pr <n> --head <sha> [--base <branch>] [--url <url>] [--replace] | ultrathink-ship bound --state <sessions/<id>.json> | ultrathink-ship find --sessions-dir <dir> --repo <owner/repo> --pr <n> | ultrathink-ship mark-merged --state <sessions/<id>.json> [--merged-at <ms>] [--merge-sha <sha>] | ultrathink-ship phase repair-runtime --phase <phase> --session <sessionId> --reason <text> --owner <name> [--cwd <dir>] | ultrathink-ship phase verify --session <sessionId> [--cwd <dir>] | sessions anchor recovery: after verifying the sessions directory is legitimate, re-run with ULTRATHINK_SESSIONS_ANCHOR_RESET=1";
 const NEXT_FIX =
 	"fix the listed findings, commit only the files you edited, push, then run review again";
 const NEXT_PENDING =
@@ -2011,7 +2011,64 @@ async function stepRun(ctx: Ctx): Promise<Output> {
 // A pinned dir that was deleted (not renamed — /proc fd link shows "(deleted)")
 // may be legitimately recreated and re-pinned.
 interface SessionsPin { real: string; dev: number; ino: number; fd: number }
-interface SessionsAnchor { dev: number; ino: number; real: string; pdev: number; pino: number }
+interface SessionsAnchor { dev: number; ino: number; real: string; pdev: number; pino: number; mac?: string }
+/** Lexicals whose pin was proven deleted/replaced mid-invocation: latched failed for the rest of this invocation, never re-pinned to whatever now sits at the pathname (F-6). Cleared at the invocation boundary. */
+const poisonedPins = new Set<string>();
+/** HMAC key for the persistent anchor (F-5): stored owner-only beside the anchor; an attacker who can merely write the state dir (but not read 0600 files) cannot forge a self-consistent anchor. */
+function anchorKeyPath(lexical: string): string {
+	return join(dirname(lexical), ".sessions-anchor.key");
+}
+/** null = absent, undefined = corrupt/unreadable/wrong-mode (fail closed). */
+function readAnchorKeyFile(lexical: string): Buffer | null | undefined {
+	if (constants.O_NOFOLLOW === undefined) return undefined;
+	let fd: number | undefined;
+	try {
+		fd = openSync(anchorKeyPath(lexical), (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
+		const st = fstatSync(fd);
+		if (!st.isFile() || (st.size !== 64 && st.size !== 65) || (st.mode & 0o077) !== 0) return undefined;
+		const buf = Buffer.alloc(st.size);
+		let off = 0;
+		while (off < st.size) {
+			const n = readSync(fd, buf, off, st.size - off, off);
+			if (n <= 0) return undefined;
+			off += n;
+		}
+		const key = Buffer.from(buf.toString("utf8", 0, off).trim(), "hex");
+		return key.length === 32 ? key : undefined;
+	} catch (error) {
+		return (error as { code?: string })?.code === "ENOENT" ? null : undefined;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+/** Loads the anchor key, creating it (0600, exclusive) when absent; a corrupt key is recreated only on an operator reset. */
+function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | undefined {
+	const existing = readAnchorKeyFile(lexical);
+	if (existing) return existing;
+	if (existing === undefined && !replaceCorrupt) return undefined;
+	if (existing === undefined) { try { unlinkSync(anchorKeyPath(lexical)); } catch { /* already gone */ } }
+	const key = randomBytes(32);
+	let fd: number | undefined;
+	try {
+		fd = openSync(anchorKeyPath(lexical), (constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+		const bytes = Buffer.from(`${key.toString("hex")}\n`, "utf8");
+		let off = 0;
+		while (off < bytes.length) {
+			const n = writeSync(fd, bytes, off, bytes.length - off, off);
+			if (n <= 0) return undefined;
+			off += n;
+		}
+		fsyncSync(fd);
+		return key;
+	} catch {
+		return readAnchorKeyFile(lexical) ?? undefined;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+function anchorMac(key: Buffer, core: { dev: number; ino: number; real: string; pdev: number; pino: number }): string {
+	return createHmac("sha256", key).update(`${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`).digest("hex");
+}
 const sessionsPins = new Map<string, SessionsPin>();
 /** Pins from earlier calls with their fds retained (F-4): replacement needs fd deletion proof, which a renamed-aside (still linked) dir never gives — unlike the old unconditional dev/ino memory. */
 const lastSessionsPins = new Map<string, SessionsPin>();
@@ -2027,6 +2084,7 @@ function closeSessionsPins(): void {
 		retainLastPin(lexical, pin, true);
 	}
 	sessionsPins.clear();
+	poisonedPins.clear();
 }
 /** Operator-explicit anchor recovery (F-6): a legit delete/recreate or migration in a fresh process re-anchors only when the operator opts in for one run. */
 function sessionsAnchorReset(): boolean {
@@ -2066,10 +2124,16 @@ function readAnchor(lexical: string): SessionsAnchor | null | undefined {
 		}
 		const parsed: unknown = JSON.parse(buf.toString("utf8", 0, off));
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-		const { dev, ino, real, pdev, pino } = parsed as SessionsAnchor;
+		const { dev, ino, real, pdev, pino, mac } = parsed as SessionsAnchor;
 		if (typeof dev !== "number" || typeof ino !== "number" || typeof real !== "string" || !real) return undefined;
-		if (typeof pdev !== "number" || typeof pino !== "number") return undefined;
-		return { dev, ino, real, pdev, pino };
+		if (typeof pdev !== "number" || typeof pino !== "number" || typeof mac !== "string" || !mac) return undefined;
+		// F-5: an unauthenticated (or legacy mac-less) anchor is never trusted.
+		const key = readAnchorKeyFile(lexical);
+		if (!key) return undefined;
+		const expected = Buffer.from(anchorMac(key, { dev, ino, real, pdev, pino }), "utf8");
+		const given = Buffer.from(mac, "utf8");
+		if (given.length !== expected.length || !timingSafeEqual(given, expected)) return undefined;
+		return { dev, ino, real, pdev, pino, mac };
 	} catch (error) {
 		return (error as { code?: string })?.code === "ENOENT" ? null : undefined;
 	} finally {
@@ -2088,7 +2152,9 @@ function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean):
 	let landed = false;
 	try {
 		fd = openSync(tmp, (constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-		const bytes = Buffer.from(`${JSON.stringify(anchor)}\n`, "utf8");
+		const key = readAnchorKeyFile(lexical);
+		if (!key) return false;
+		const bytes = Buffer.from(`${JSON.stringify({ ...anchor, mac: anchorMac(key, anchor) })}\n`, "utf8");
 		let off = 0;
 		while (off < bytes.length) {
 			const n = writeSync(fd, bytes, off, bytes.length - off, off);
@@ -2139,11 +2205,15 @@ function sessionsPin(): SessionsPin | undefined {
 	sessionsPinFailure = undefined;
 	const lexical = resolve(join(defaultStateDir(), "sessions"));
 	let cached = sessionsPins.get(lexical);
+	if (poisonedPins.has(lexical) && !sessionsAnchorReset()) return undefined;
 	if (cached && pinWasDeleted(cached)) {
+		// F-6: a pin proven deleted mid-invocation poisons this invocation; never re-pin whatever replaced it at the pathname.
+		poisonedPins.add(lexical);
 		provenDeletedPins.set(lexical, { dev: cached.dev, ino: cached.ino, boundary: false });
 		try { closeSync(cached.fd); } catch { /* already closed */ }
 		sessionsPins.delete(lexical);
 		cached = undefined;
+		if (!sessionsAnchorReset()) return undefined;
 	}
 	let lst: ReturnType<typeof lstatSync>;
 	try {
@@ -2188,7 +2258,7 @@ function sessionsPin(): SessionsPin | undefined {
 		const anchor = readAnchor(lexical);
 		if (anchor === undefined) {
 			// F-6: a corrupt/truncated anchor is recoverable only via the operator reset, never a brick.
-			if (!sessionsAnchorReset() || !writeAnchor(lexical, candidate, true)) {
+			if (!sessionsAnchorReset() || !(ensureAnchorKey(lexical, true) && writeAnchor(lexical, candidate, true))) {
 				sessionsPinFailure = ANCHOR_RECOVERY;
 				closeSync(fd); fd = undefined; return undefined;
 			}
@@ -2204,10 +2274,9 @@ function sessionsPin(): SessionsPin | undefined {
 				// the operator reset env is the fresh-process recovery path.
 				// F-4: both proven paths require the parent check and a boundary-proven deletion;
 				// a pin deleted mid-invocation (active-pin proof) never repoints the anchor.
-				const mayReplace =
-					sessionsAnchorReset() ||
-					(proven !== undefined && proven.boundary && proven.dev === anchor.dev && proven.ino === anchor.ino && anchor.pdev === candidate.pdev && anchor.pino === candidate.pino) ||
-					(last !== undefined && lastPinAtBoundary.has(lexical) && pinWasDeleted(last) && last.dev === anchor.dev && last.ino === anchor.ino && anchor.pdev === candidate.pdev && anchor.pino === candidate.pino);
+				// F-6: proven deletion never licenses re-anchoring whatever now sits at the pathname (an attacker deleting the pinned dir during a GitHub call must not poison the persistent anchor); only the operator reset replaces a mismatched anchor.
+				const mayReplace = sessionsAnchorReset() && ensureAnchorKey(lexical, true) !== undefined;
+				void proven; void last;
 				if (!mayReplace || !writeAnchor(lexical, candidate, true)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd); fd = undefined; return undefined;
@@ -2216,7 +2285,9 @@ function sessionsPin(): SessionsPin | undefined {
 			// F-5: a missing anchor is never bootstrapped from whatever dir sits at the
 			// pathname (empty or not) — only the operator reset re-anchors (F-6);
 			// deleting the anchor + installing an empty mirror cannot self-anchor.
-		} else if (!sessionsAnchorReset() || !writeAnchor(lexical, candidate, false)) {
+		} else if (readAnchorKeyFile(lexical) === null && ensureAnchorKey(lexical, false) && writeAnchor(lexical, candidate, false)) {
+			// F-7: fresh-install bootstrap — no anchor and no key ever existed, so first use (bind/bound/find on a non-empty dir) creates both instead of bricking until an undocumented env var. A present key with a missing anchor is a deletion, never bootstrapped below.
+		} else if (!sessionsAnchorReset() || !(ensureAnchorKey(lexical, true) && writeAnchor(lexical, candidate, false))) {
 			sessionsPinFailure = ANCHOR_RECOVERY;
 			closeSync(fd); fd = undefined; return undefined;
 		}
@@ -2701,6 +2772,8 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			});
 		// F-8: never report a match from snapshot bytes alone — the named PR must
 		// verify on GitHub (head + url repo) when a GitHub client is available.
+		let liveOk = false;
+		let historyOk = false;
 		if ((liveMatches || historyMatches) && github) {
 			// F-9: verify the matched entry's own head — the live PR's head when
 			// the live slot matches, else every matching history entry's head.
@@ -2724,15 +2797,13 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				}
 			// F-8: verify the reported entry like bind/mark-merged — head, author
 			// continuity, authenticated user, non-fork, and record-proven origin.
-			const reported = liveMatches && validatedLive ? [validatedLive] : historyEntries;
-			const entriesOk =
-				reported.length > 0 &&
-				reported.every(
-					(entry) =>
-						headVerified(status, entry.head) &&
-						(entry.author === undefined ||
-							status?.author?.toLowerCase() === entry.author.toLowerCase()),
-				);
+			// F-4: GitHub only reports the current head, so with several archived binds of this PR ([A,B]) at least one matching entry must verify (some, not every); the live slot is verified on its own so a verified history entry never launders an unverified live claim (and vice versa below).
+			const verifyEntry = (entry: PrRef) =>
+				headVerified(status, entry.head) &&
+				(entry.author === undefined || status?.author?.toLowerCase() === entry.author.toLowerCase());
+			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive) : false;
+			historyOk = historyEntries.some(verifyEntry);
+			const entriesOk = liveOk || historyOk;
 			if (
 				!status ||
 				!entriesOk ||
@@ -2748,8 +2819,8 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			}
 		}
 		// A finished live PR (merged/blocked, not yet archived by a rebind) is history, not the active binding.
-		if (liveMatches && !isFinished(ship)) matches.push({ session, where: "current" });
-		else if (liveMatches || historyMatches) matches.push({ session, where: "history" });
+		if (liveOk && !isFinished(ship)) matches.push({ session, where: "current" });
+		else if (liveOk || historyMatches) matches.push({ session, where: "history" });
 	}
 	return { ok: true, done: true, matches, ...(skipped > 0 ? { skipped } : {}) };
 }
@@ -2826,9 +2897,10 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
 		if (
 			opts.mergeSha !== undefined &&
-			(!/^[0-9a-f]{7,64}$/i.test(opts.mergeSha) ||
-				ghMergeSha === undefined ||
-				!headsCompatible(ghMergeSha, opts.mergeSha))
+			(ghMergeSha === undefined ||
+				!/^[0-9a-f]{40,64}$/i.test(ghMergeSha) ||
+				!/^[0-9a-f]{40,64}$/i.test(opts.mergeSha) ||
+				!sameHead(ghMergeSha, opts.mergeSha))
 		)
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
 		effectiveMergedAt =
@@ -2836,11 +2908,9 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			(ghMergedMs !== undefined && Number.isFinite(ghMergedMs) && ghMergedMs <= nowMs
 				? ghMergedMs
 				: undefined);
-		// F-11: always persist GitHub's full merge SHA, never the caller's short form.
+		// F-11/F-9: always persist GitHub's full merge SHA, never the caller's form (a short prefix-matching caller SHA is not merge proof, and a missing/invalid GitHub SHA persists nothing).
 		effectiveMergeSha =
-			ghMergeSha !== undefined && /^[0-9a-f]{7,64}$/i.test(ghMergeSha)
-				? ghMergeSha
-				: opts.mergeSha;
+			ghMergeSha !== undefined && /^[0-9a-f]{40,64}$/i.test(ghMergeSha) ? ghMergeSha : undefined;
 	}
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
