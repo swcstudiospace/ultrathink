@@ -91,7 +91,7 @@ export function isCheckAuthFailure(text: string): boolean {
 	// phrase deeper in echoed text), and trailing lines are ignored.
 	const anchoredGh =
 		/^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i;
-	if (nonEmpty.slice(0, 3).some((l) => anchoredGh.test(l.trim()))) return true;
+	if (anchoredGh.test((nonEmpty[0] ?? "").trim())) return true;
 	// JSON shape: the first balanced object beginning at a line start
 	// within the first few non-empty lines; trailing gh lines ignored.
 	let trimmed = text.trim();
@@ -102,7 +102,7 @@ export function isCheckAuthFailure(text: string): boolean {
 			const raw = lines[li] as string;
 			if (raw.trim().length === 0) continue;
 			seen++;
-			if (seen > 3) break;
+			if (seen > 1) break;
 			if (raw.trimStart().startsWith("{")) {
 				trimmed = lines.slice(li).join("\n").trim();
 				break;
@@ -265,10 +265,9 @@ export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCh
 		// echo PR-controlled/API-body text; when stderr is empty the error is
 		// the generic label, never attacker-controlled stdout (and never its
 		// JSON "message"), so classification and display stay consistent.
-		// F-12: display falls back to stdout when stderr is empty (some gh
-		// failures write the useful error there); auth classification below
-		// still uses stderr only, so stdout never drives a remint.
-		const displaySource = result.stderr.trim().length > 0 ? result.stderr : result.stdout;
+		// F-11: display is stderr-only; stdout may echo PR-controlled
+		// text and must never surface as the error string.
+		const displaySource = result.stderr;
 		const collapsed = displaySource.replace(/\s+/g, " ").trim();
 		const jsonMessage =
 			collapsed.startsWith("{") || collapsed.startsWith("[")

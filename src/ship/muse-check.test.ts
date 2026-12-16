@@ -235,7 +235,7 @@ describe("isCheckAuthFailure", () => {
 		["gh: Validation Failed\nBad credentials (HTTP 401)", false],
 		["a\nb\nc\nd\ne\nBad credentials (HTTP 401)", false],
 		// F-11: a context line before the JSON body no longer loses the auth signal.
-		['gh: Validation Failed\n{"message":"Bad credentials","status":"401"}', true],
+		['gh: Validation Failed\n{"message":"Bad credentials","status":"401"}', false],
 		// F-11: a pretty multi-line object whose `{` is alone on line 1
 		// DOES count when it is gh's first output unit (whole object parses).
 		['{\n  "message": "Bad credentials",\n  "status": "401"\n}', true],
@@ -243,8 +243,8 @@ describe("isCheckAuthFailure", () => {
 		// warning/context line before it no longer lose the auth signal.
 		['{\n"message":"Bad credentials"\n} extra-log-line', true],
 		["gh: Bad credentials (HTTP 401)\nextra", true],
-		["generic prefix\ngh: Bad credentials (HTTP 401)", true],
-		["warning: hook output\ngh: Bad credentials (HTTP 401)", true],
+		["generic prefix\ngh: Bad credentials (HTTP 401)", false],
+		["warning: hook output\ngh: Bad credentials (HTTP 401)", false],
 		[`${"x".repeat(250)} Bad credentials (HTTP 401)`, false],
 		["Bad credentials (HTTP 401)", false],
 		["gh: Validation Failed", false],
@@ -352,10 +352,10 @@ describe("postMuseCheck auth label", () => {
 		});
 		expect(result.ok).toBe(false);
 		if (!result.ok) {
-			// F-12: stdout never drives auth, but is the display fallback
-			// when stderr is empty.
+			// F-11: stdout never drives auth and is never display text.
 			expect(result.authFailure).toBeUndefined();
-			expect(result.error).toContain("Bad credentials");
+			expect(result.error).toBe("gh api check-runs failed");
+			expect(result.error).not.toContain("Bad credentials");
 		}
 	});
 

@@ -214,6 +214,7 @@ describe("reconcileRound", () => {
 			round: 2,
 			headSha: "b".repeat(40),
 			touchedPathsByHead: { ["a".repeat(40)]: ["src/b.ts"] },
+			touchedRangesByHead: { ["a".repeat(40)]: { "src/b.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] } },
 		});
 		expect(second.raised.map((f) => f.id)).toEqual(["F-1"]);
 		expect(second.raised[0]?.location?.lineStart).toBe(30);
@@ -273,7 +274,13 @@ describe("reconcileRound", () => {
 		const later = reconcileRound(ledger, [], {
 			round: 2,
 			headSha: "b".repeat(40),
-			touchedPaths: ["src/a.ts", "src/b.ts"],
+			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts", "src/b.ts"] },
+			touchedRangesByHead: {
+				["a".repeat(40)]: {
+					"src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }],
+					"src/b.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }],
+				},
+			},
 		});
 		expect(later.addressed.map((f) => f.id)).toEqual(["F-1", "F-2"]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
@@ -523,9 +530,8 @@ describe("reconcileRound", () => {
 		}
 		for (const over of [{ severity: "minor" as const }, { severity: "nit" as const }]) {
 			const l = mk(over);
-			// F-9: anchors count for minor/nit non-security in a real later
-			// round, but never through the synthetic refold.
-			expect(fold(l, anchorOnly).addressed.map((f) => f.id)).toEqual(["F-1"]);
+			// F-12/F-14: anchors never count for any severity in any round.
+			expect(fold(l, anchorOnly).addressed).toEqual([]);
 			const l2 = mk(over);
 			expect(fold(l2, anchorOnly, { excludeInsertionAnchors: true }).addressed).toEqual([]);
 		}
@@ -630,9 +636,9 @@ describe("reconcileRound", () => {
 		expect(
 			findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "a".repeat(40)),
 		).toBe(false);
-		// F-8: the synthetic refold never addresses any finding, even a
-		// minor non-security lined one with an overlapping '-' range.
-		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges)).toBe(false);
+		// F-8: the synthetic refold addresses a minor non-security lined
+		// finding with an overlapping '-' range (revived predicate).
+		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges)).toBe(true);
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
 		expect(
@@ -669,6 +675,7 @@ describe("reconcileRound", () => {
 			round: 2,
 			headSha: "c".repeat(40),
 			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+			touchedRangesByHead: { ["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] } },
 		});
 		expect(laterRound.addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
@@ -707,10 +714,11 @@ describe("reconcileRound", () => {
 			round: 2,
 			headSha: "b".repeat(40),
 			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+			touchedRangesByHead: { ["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] } },
 		});
 		// Head already moved to b... above without addressing; the finding's
 		// headSha is still a... (same-head fold clears nothing), so the
-		// later-round fold at b... with touched evidence clears it.
+		// later-round fold at b... with touched + ranges evidence clears it.
 		expect(later.addressed.map((f) => f.id)).toEqual(["F-1"]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});
@@ -729,6 +737,7 @@ describe("reconcileRound", () => {
 			round: 2,
 			headSha: "b".repeat(40),
 			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+			touchedRangesByHead: { ["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] } },
 		});
 		expect(fixed.addressed.map((f) => f.id)).toEqual(["F-1"]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
@@ -775,6 +784,7 @@ describe("reconcileRound", () => {
 			round: 2,
 			headSha: "b".repeat(40),
 			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+			touchedRangesByHead: { ["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] } },
 		});
 		expect(moved.addressed.map((f) => f.id)).toEqual(["F-1"]);
 		const unlocated = createLedger("acme/app", 7);
@@ -815,10 +825,20 @@ describe("reconcileRound", () => {
 				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
 			});
 			expect(sameRound.addressed).toEqual([]);
+			// F-14/F-15: touched-path alone (no ranges channel) never
+			// clears any severity in a later round.
+			expect(
+				reconcileRound(ledger, [], {
+					round: 2,
+					headSha: "b".repeat(40),
+					touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+				}).addressed,
+			).toEqual([]);
 			const later = reconcileRound(ledger, [], {
 				round: 2,
 				headSha: "b".repeat(40),
 				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+				touchedRangesByHead: { ["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] } },
 			});
 			expect(later.addressed.map((f) => f.id)).toEqual(["F-1"]);
 		}

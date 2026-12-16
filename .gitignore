@@ -30,3 +30,4 @@ kb/**/node_modules/
 kb/**/TestResults/
 kb/**/.vs/
 .ultrathink/kb/
+.muse-review-artifacts/

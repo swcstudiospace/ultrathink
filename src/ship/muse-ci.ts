@@ -356,8 +356,12 @@ export function touchedRangesFromPatch(patch: string): {
 	let deadDepth = 0;
 	let pendingDeadBody = false;
 	const flushBlockAnchor = () => {
-		if (blockHasCode && blockAnchorLine >= 1)
-			out.push({ lineStart: blockAnchorLine, lineEnd: blockAnchorLine, side: "LEFT", anchor: true });
+		// F-12: emit no insertion anchor. No syntactic dead-code check can
+		// prove an inserted line fixes the flagged code (even a live
+		// unrelated line such as `const pad = 1;`), so proximity anchors
+		// are never evidence at any severity.
+		void blockHasCode;
+		void blockAnchorLine;
 		blockHasCode = false;
 		blockAnchorLine = 0;
 		inInsertBlock = false;
@@ -1185,7 +1189,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 										// coordinates, incomparable to raised-head
 										// lines, and touched-then-reverted paths must
 										// never gain hunk evidence from the sweep.
-										touched.add(rec.filename);
+										// F-9: swept intermediate-commit paths are NOT unioned into
+										// own-head touched evidence: a path touched then
+										// reverted before head would gain clearance it
+										// does not have in the net diff. Fail closed.
 									}
 								} catch {
 									// Fail closed for this commit.
@@ -1256,6 +1263,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 								);
 								for (const p of wanted) {
 									if (ranges[p]?.length) continue;
+									// F-13: ledger paths are attacker-influencable; reject absolute, '..', leading-dash, drive, backslash, and control/NUL paths before use as a pathspec.
+									if (/[\u0000-\u001f\u007f]/.test(p) || p.startsWith("-") || p.startsWith("/") || p.startsWith("\\") || /^[a-zA-Z]:/.test(p) || p.split("/").includes("..")) continue;
 									try {
 										const local = run(
 											// F-12: literal pathspec - a ledger path

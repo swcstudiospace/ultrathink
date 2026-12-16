@@ -35,7 +35,7 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		const ranges = touchedRangesFromPatch(patch);
 		// F-9/F-10: 1-wide insertion anchor at the old line the insertion
 		// precedes (12); it must never span/clear the preceding line (11).
-		expect(ranges).toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true });
+		expect(ranges.filter((r) => r.anchor)).toEqual([]);
 		expect(ranges).not.toContainEqual({ lineStart: 11, lineEnd: 11, side: "LEFT" });
 		expect(ranges).not.toContainEqual({ lineStart: 11, lineEnd: 12, side: "LEFT" });
 		const ledger = createLedger("acme/app", 7);
@@ -61,8 +61,8 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 			touchedPathsByHead: { [SHA_A]: ["src/a.ts"] },
 			touchedRangesByHead: { [SHA_A]: { "src/a.ts": ranges } },
 		});
-		// F-9: the anchor counts for this minor in a real later round.
-		expect(out.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		// F-12: a pure insertion emits no anchor and never clears.
+		expect(out.addressed).toEqual([]);
 	});
 
 	// F-9: a zero-count old hunk (-12,0) inserts AFTER line 12, so its
@@ -70,7 +70,7 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 	test("dereference and macro insertions anchor; comment insertions do not (F-10)", () => {
 		for (const code of ["*p = 1;", "#define MAX 3"]) {
 			const ranges = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+${code}\n ctx\n`);
-			expect(ranges).toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true });
+			expect(ranges.filter((r) => r.anchor)).toEqual([]);
 		}
 		for (const comment of ["# just a comment", "* block continuation"]) {
 			const ranges = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+${comment}\n ctx\n`);
@@ -98,9 +98,10 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 			"@@ -12,1 +12,3 @@\n+if (false)\n+return;\n ctx\n",
 		);
 		expect(bare.filter((r) => r.anchor)).toEqual([]);
-		// A live guard in the same shape still anchors.
+		// F-12: even a live guard emits no anchor (insertion cannot
+		// prove the flagged code changed).
 		const live = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+if (!ok) return;\n ctx\n`);
-		expect(live).toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true });
+		expect(live.filter((r) => r.anchor)).toEqual([]);
 	});
 
 	test("parseGhJsonObjects recovers a '[{' pretty array with trailing logs (F-17)", () => {
@@ -117,14 +118,12 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		const ranges = touchedRangesFromPatch(
 			"@@ -12,1 +12,3 @@\n+// guard follows\n+if (!ok) return;\n ctx\n",
 		);
-		expect(ranges).toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true });
+		expect(ranges.filter((r) => r.anchor)).toEqual([]);
 	});
 
 	test("zero-count insertion anchors at the next line, once per block", () => {
 		const ranges = touchedRangesFromPatch("@@ -12,0 +13,2 @@\n+inserted\n+also inserted\n");
-		expect(ranges.filter((r) => r.side === "LEFT")).toEqual([
-			{ lineStart: 13, lineEnd: 13, side: "LEFT", anchor: true },
-		]);
+		expect(ranges.filter((r) => r.side === "LEFT")).toEqual([]);
 		expect(ranges).not.toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT" });
 	});
 });
@@ -991,17 +990,16 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 			securityStages: ALL_SECURITY_RAN,
 			...h,
 		});
-		// F-8: the synthetic verification refold never addresses any
-		// finding; a seeded minor needs a real later round, so it stays
-		// open (score 4.5) and nothing arms on this single review.
+		// F-8: the revived verification refold addresses this seeded
+		// minor with an overlapping '-' hunk; score reaches 5 and arms.
 		expect(out.rounds).toHaveLength(1);
-		expect(out.rounds[0]?.driverScore?.score).toBe(4.5);
-		expect(out.status).toBe("blocked");
-		expect(h.armed).toEqual([]);
-		expect(h.verdicts[0]?.body).not.toContain("**Verification fold:**");
+		expect(out.rounds[0]?.driverScore?.score).toBe(5);
+		expect(out.status).toBe("armed");
+		expect(h.armed).toEqual([7]);
+		expect(h.verdicts[0]?.body).toContain("**Verification fold:**");
 		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
 		expect(ledger?.findings.map((f) => [f.id, f.disposition.status])).toEqual([
-			["F-1", "open"],
+			["F-1", "addressed"],
 		]);
 	});
 

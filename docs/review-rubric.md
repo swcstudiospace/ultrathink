@@ -44,19 +44,17 @@ seeded from the prior verdict comment never clears them - a
 cosmetic/comment-only touch to its file plus one reviewer miss cannot
 launder them; they clear when a later round no longer reproduces them
 on a moved head whose net diff touched the flagged lines/hunks (not
-merely the same file) when a ranges channel is supplied, or on
-touched-file evidence alone when no ranges channel is supplied at
-all, or by an explicit human
+merely the same file) when a ranges channel is supplied; touched-file
+evidence alone never suffices for any located finding (F-14/F-15),
+or by an explicit human
 waived/false-positive disposition. Minor and nit non-security
 findings likewise require a later round: a same-round fold never
 clears any located finding on touched-file evidence alone. The
-cross-run latch (SPE-47514) does NOT resolve through the driver's
-bounded in-run verification fold for any finding (F-8): a synthetic
-refold reusing one round's captured inputs at a fictive later round
-counts a single stochastic reviewer miss twice, and a cosmetic edit
-to the flagged line still yields an overlapping '-' hunk, so no
-syntactic gate can tell a real fix from a persisting defect. Every
-finding requires a real later review or a human disposition. A finding the
+cross-run latch (SPE-47514) may resolve through the driver's bounded
+in-run verification fold only for minor/nit non-security findings
+with an actual overlapping '-' hunk (F-8): blocker/major/security
+findings require a real later review or a human disposition, so one
+stochastic miss is never counted twice for high-stakes findings. A finding the
 fold re-raises stays open; a finding covered by a waived or
 false-positive disposition is not resurrected by the fold. The
 verdict comment records how many findings it addressed. A caller
@@ -82,9 +80,8 @@ in any round or channel - with no flagged line, no hunk overlap can
 evidence that the flagged code changed. '+' insertion anchors prove only proximity,
 not that the flagged code changed, and a dead/no-op insertion is
 indistinguishable from a real guard by ranges alone: anchors never
-suffice for blocker/major/security findings nor in the synthetic
-verification fold; they may count only for minor/nit non-security
-findings in a real later round (the `excludeInsertionAnchors` flag on
+count for any finding in any round (F-12/F-14), nor in the synthetic
+verification fold (the `excludeInsertionAnchors` flag on
 `reconcileRound` marks the synthetic case). A
 LEFT-side (base-anchored) finding carrying a line likewise never
 auto-addresses: its line is in base coordinates, unmapped through

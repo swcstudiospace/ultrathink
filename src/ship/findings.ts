@@ -107,8 +107,8 @@ export interface TouchedRange {
 	 * changed. Never sufficient evidence for high-stakes findings
 	 * (blocker/major/security) in any round, nor for any finding in the
 	 * synthetic verification refold; both require an actual '-' overlap.
-	 * It may count only for minor/nit non-security findings in a real
-	 * later round.
+	 * It never counts for any finding in any round (F-12/F-14):
+	 * an insertion cannot prove the flagged code changed.
 	 */
 	anchor?: boolean;
 }
@@ -398,17 +398,14 @@ export function findingEvidenceEligible(
 	currentHeadSha?: string,
 	round?: number,
 ): boolean {
-	// F-8: the synthetic verification refold never addresses ANY finding.
-	// It re-folds the round-1 raws at a fictive later round with no new
-	// review, so the single round-1 miss would be counted twice; and a
-	// cosmetic (whitespace/comment-only) edit to the flagged line still
-	// yields an overlapping '-' range, so no syntactic range gate can
-	// distinguish a real fix from a persisting defect. Clearing requires
-	// a real later round (reconcileRound on fresh raws) or a manual
-	// waived/false-positive disposition.
-	return false;
-	// eslint-disable-next-line no-unreachable
-	if (false) {
+	// F-8: the synthetic verification refold may address only
+	// minor/nit non-security findings with an actual '-' overlap (the
+	// comparable filter below excludes anchors); blocker/major/security
+	// findings require a real later round or a manual disposition, so
+	// one stochastic miss is never counted twice for high-stakes.
+	if (finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security")
+		return false;
+	if (round !== undefined && round <= finding.roundRaised) return false;
 	const rawPath = finding.location?.path;
 	if (typeof rawPath !== "string" || !finding.headSha) return false;
 	const path = rawPath.trim();
@@ -450,7 +447,6 @@ export function findingEvidenceEligible(
 	// F-8: no ranges entry for this head - fail closed, never fall back
 	// to touched-path evidence alone (see doc above).
 	return false;
-	}
 }
 
 export function reconcileRound(
@@ -474,7 +470,7 @@ export function reconcileRound(
 		 * Required evidence for high-stakes located findings when a ranges
 		 * channel is supplied: the range must overlap the flagged line(s);
 		 * a supplied channel with no overlap fails closed. When NO ranges
-		 * channel is supplied at all, touched-path evidence alone suffices.
+		 * channel is supplied at all, located findings fail closed (F-15).
 		 */
 		touchedRanges?: Readonly<Record<string, readonly TouchedRange[]>>;
 		/** Per-head form of `touchedRanges`, keyed by the finding's raised headSha. */
@@ -617,17 +613,12 @@ export function reconcileRound(
 		// synthetic refold already requires via excludeInsertionAnchors.
 		// Anchors may still count for minor/nit non-security findings in
 		// a real later round.
-		const highStakes =
-			finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security";
-		// F-9: honor excludeInsertionAnchors. Anchors never count for
-		// high-stakes findings nor in the synthetic verification refold
-		// (excludeInsertionAnchors: true); they may count only for
-		// minor/nit non-security findings in a real later round, where
-		// the reviewer's non-reproduction on the fixed head is separate
-		// evidence beyond proximity.
-		const anchorAllowed = input.excludeInsertionAnchors !== true && !highStakes;
+		// F-12/F-14: anchors never count for ANY located finding, in any
+		// round, regardless of reviewer-supplied severity/kind - a
+		// classification floor independent of untrusted severity/kind.
+		// excludeInsertionAnchors is therefore moot but retained.
 		const comparable = valid.filter(
-			(r) => (r.side === undefined || r.side === "LEFT") && (anchorAllowed || !r.anchor),
+			(r) => (r.side === undefined || r.side === "LEFT") && !r.anchor,
 		);
 		if (comparable.length === 0) return false;
 		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
@@ -689,8 +680,9 @@ export function reconcileRound(
 		// skipped/unavailable, or recorded only paths) fails closed exactly
 		// like a present-but-empty entry: path evidence alone must never
 		// bypass the hunk-overlap gate. This matches findingEvidenceEligible.
-		const rangesSuppliedForFinding =
-			input.touchedRangesByHead !== undefined ? true : input.touchedRanges !== undefined;
+		// F-15/F-14: rangesOverlap below is mandatory for every located
+		// finding whenever evidence is supplied, even when no ranges
+		// channel was supplied at all (rangesOverlap is then false).
 		// F-10: a LEFT-side finding with a line never auto-addresses in any
 		// channel (ranges, touched-path-only, or legacy opt-in): its line
 		// is in base coordinates, incomparable to raised-head evidence.
@@ -704,7 +696,7 @@ export function reconcileRound(
 			? evidenceSupplied
 				? // F-9: ranges are required for EVERY located severity when
 					// supplied for this head, not only high-stakes.
-					headMoved && touchedPathOk && laterRound && (!rangesSuppliedForFinding || rangesOverlap)
+					headMoved && touchedPathOk && laterRound && rangesOverlap
 				: // F-13: legacy applies only on explicit opt-in (`=== true`;
 					// absent is fail-closed) and still requires a moved head.
 					input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
