@@ -695,7 +695,6 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		!accountingLaundered &&
 		!xmlSanitizedDrops &&
 		!jointSplitPair &&
-		!hasPairHalfTexts([record.result.xml.replace(/<[^>]*>/g, " ")]) &&
 		!hasSplitPairTexts([
 			record.result.xml.replace(/<[^>]*>/g, " "),
 			...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),

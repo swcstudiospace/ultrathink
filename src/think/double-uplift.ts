@@ -115,7 +115,7 @@ export function promptAccounting(
 		// inflate the denominator while sums cover only safe unique nodes.
 		const seenIds = new Set<string>();
 		const safeNodes = filtered.filter((n) => {
-			if (typeof n.id !== "string" || n.id === "") return true;
+			if (typeof n.id !== "string" || n.id === "") return false;
 			if (seenIds.has(n.id)) return false;
 			seenIds.add(n.id);
 			return true;

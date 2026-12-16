@@ -886,7 +886,7 @@ export function sanitizeInstalledText(text: string): string {
 				return false;
 			// F-27: foreign choose imperatives (ES/IT/PT/FR/RU) dropped here too, matching selectorCandidateText, so persisted views cannot render them verbatim.
 			if (
-				/\b(elige|elegid|selecciona|seleccionar|scegli|scegliere|scelga|escolhe|escolher|choisis|choisissez|wahle|kies|выбери|выберите|избери|выбирай)\b/.test(
+				/\b(elige|elegid|selecciona|seleccionar|scegli|scegliere|scelga|escolhe|escolher|choisis|choisissez|wahle|kies|wybierz|wybieraj|wybierze|wybieram|выбери|выберите|избери|выбирай)\b/.test(
 					normalised,
 				)
 			)
@@ -1169,7 +1169,7 @@ export function sanitizeInstalledText(text: string): string {
 const PAIR_IMP_ING =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/;
 const PAIR_OMIT =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains|postpone|postpones|defer|defers|delay|delays)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|drops|omits|skips|excludes|removes|discards|postpones|defers|delays|shelves)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:that|this|it)\s+(?:shelves|shelve|shelving|shelved)\b|\b(?:that|this|it)\s+(?:[a-z]+\s+){1,3}[a-z]+\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains|postpone|postpones|defer|defers|delay|delays)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|drops|omits|skips|excludes|removes|discards|postpones|defers|delays|shelves)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:that|this|it)\s+(?:shelves|shelve|shelving|shelved)\b/;
 const PAIR_CONFUSABLES: Record<string, string> = {
 	"\u0430": "a",
 	"\u0435": "e",

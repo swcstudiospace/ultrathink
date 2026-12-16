@@ -543,7 +543,11 @@ function presentedCandidateIndices(user: string): number[] {
 		new Set(indices).size === indices.length
 	)
 		return indices;
-	// F-28: index-less, out-of-range (only index 9) and duplicate payloads fall back to the contiguous 1..openings bound (the documented legacy contract downstream parseSelectionReply uses), never an empty presented set -- otherwise the journal stamp at describeRequest time (candidateIndices=[]) fails closed against a reply the unstamped fallback would accept.
+	// Indexed payloads present their own indices (deduped): only-9 presents [9]
+	// and duplicates [1,1] present [1], matching parseSelectionReply membership
+	// over presented indices. Only genuinely index-less payloads fall back to
+	// the contiguous 1..openings bound.
+	if (indices.length > 0) return [...new Set(indices)].filter((k) => Number.isInteger(k) && k >= 1);
 	const openings = section.match(/<candidate(?=[\s>])/g)?.length ?? 0;
 	return Array.from({ length: Math.min(openings, MAX_BRANCHES) }, (_, i) => i + 1);
 }
@@ -566,7 +570,7 @@ export function validateBranchSelection(
 			: request.candidateIndices !== undefined
 				? Array.isArray(request.candidateIndices) &&
 					request.candidateIndices.every(
-						(k) => Number.isInteger(k) && k >= 1 && k <= MAX_BRANCHES,
+						(k) => Number.isInteger(k) && k >= 1,
 					) &&
 					new Set(request.candidateIndices).size === request.candidateIndices.length
 					? request.candidateIndices
@@ -620,7 +624,7 @@ export function validateBranchSelection(
 	// rejected valid selections of branches 6-8.
 	const allowed: readonly number[] =
 		request !== undefined
-			? presentedIndices.filter((k) => k >= 1 && k <= MAX_BRANCHES)
+			? presentedIndices.filter((k) => k >= 1)
 			: Array.from({ length: MAX_BRANCHES }, (_, i) => i + 1);
 	// F-27: same whole-reply shape as pipeline parseSelectionReply -- the
 	// entire reply must be one <selection> block with a non-empty <reason>,

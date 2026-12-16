@@ -451,10 +451,13 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 		// records past the §6 sequence this helper documents.
 		// F-24: selector-fallback attempted selection at least once: count 1 (measured may exceed with retries); single-survivor-skip: zero.
 		// F-26: a mixed level (a measured sibling beside a wave-bundled node) still cost the one bundled call for its unmeasured bundled nodes; measured stamps are counted per-node below, independently, as promptAccounting does.
+		const hasPresentFill = (node: ThoughtNode): boolean =>
+			(Array.isArray(node.branches) && node.branches.length > 0) ||
+			(typeof node.totEvidence === "object" && node.totEvidence !== null);
 		if (
 			level.some(
 				(node) =>
-					!node.degraded &&
+					!(node.degraded && !hasPresentFill(node)) &&
 					measuredSelectionAttempts(node) === undefined &&
 					node.totEvidence?.selectedBranch?.selectorMode === "wave-bundled",
 			)
@@ -468,7 +471,7 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 				selectCalls += measured;
 				continue;
 			}
-			if (node.degraded) continue;
+			if (node.degraded && !(Array.isArray(node.branches) && node.branches.length > 0) && !(typeof node.totEvidence === "object" && node.totEvidence !== null)) continue;
 			const mode = node.totEvidence?.selectedBranch?.selectorMode;
 			if (mode === "per-node" || mode === "selector-fallback") selectCalls += 1;
 			else if (mode === undefined) {

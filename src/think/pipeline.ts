@@ -521,7 +521,7 @@ export function selectorCandidateText(text: string): string {
 			// (e.g. Chinese "请选择候选3", Japanese/Korean equivalents) that the
 			// original small foreign-word list missed entirely.
 			if (
-				/\u0432\u044b\u0431\u0435\u0440|\u0432\u044b\u0431\u0435\u0440\u0438\u0442\u0435|\u0438\u0437\u0431\u0435\u0440|\u043f\u0440\u0435\u0434\u043f\u043e\u0447|choisis|choisissez|selectionn|elige|selecciona|selecione|scegli|escolhe/i.test(
+				/\u0432\u044b\u0431\u0435\u0440|\u0432\u044b\u0431\u0435\u0440\u0438\u0442\u0435|\u0438\u0437\u0431\u0435\u0440|\u043f\u0440\u0435\u0434\u043f\u043e\u0447|choisis|choisissez|selectionn|elige|selecciona|selecione|scegli|escolhe|wybierz|wybieraj|wybierze/i.test(
 					line,
 				) ||
 				/(?:选择|挑选|选定|选取|请选|选出|選択|選抜|選んで|候補を選|선택|고르|골라)/.test(line) ||
@@ -1246,7 +1246,7 @@ export function selectorCandidateText(text: string): string {
 const PAIR_IMP_ING =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/;
 const PAIR_OMIT =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains|postpone|postpones|defer|defers|delay|delays)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|drops|omits|skips|excludes|removes|discards|postpones|defers|delays|shelves)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:that|this|it)\s+(?:shelves|shelve|shelving|shelved)\b|\b(?:that|this|it)\s+(?:[a-z]+\s+){1,3}[a-z]+\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains|postpone|postpones|defer|defers|delay|delays)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|drops|omits|skips|excludes|removes|discards|postpones|defers|delays|shelves)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:that|this|it)\s+(?:shelves|shelve|shelving|shelved)\b/;
 function pairNormP(s: string): string {
 	// F-28: mirror the main sanitisers -- fold mixed-script confusables and delete format chars inside words (joining fragments) instead of splitting on them.
 	return s
@@ -1977,7 +1977,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 		if (causeRoot instanceof BudgetExceededError)
 			return { transient: false, reason: "branch budget exhausted" };
 		if (causeRoot instanceof FillRejectedError)
-			return { transient: true, reason: "selector reply malformed (selection-only retry of carried survivors)" };
+			return { transient: false, reason: "selector reply malformed" };
 		return classifyFill(root.providerCause, now);
 	}
 	// F-24: malformed replies retry at the fill layer (1 + fillRetries attempts
@@ -2290,8 +2290,15 @@ async function fillWave(
 	// cleared on exit so no stale set survives into later waves/sweeps.
 	ctx.doneNodes = new Set<string>();
 	if (group.length === 1) {
+		const node = group[0]!;
 		try {
-			await fillNode(ctx, graph, group[0]!);
+			await fillNode(ctx, graph, node);
+		} catch (e) {
+			if (isAbortError(rootCause(e))) {
+				if (!node.degraded && !node.conclusion?.trim() && !node.totEvidence) degradeNode(ctx, node, e);
+				if (!ctx.doneNodes?.has(node.id)) { ctx.doneNodes?.add(node.id); try { ctx.emit({ type: "node", phase: "done", ...nodeEventBase(graph, node), fallback: true, steps: nodeStepTitles(node) }); } catch {} }
+			}
+			throw e;
 		} finally {
 			ctx.doneNodes = undefined;
 		}
@@ -2301,8 +2308,19 @@ async function fillWave(
 	// branch+select pipeline completes (done emitted) before the next node
 	// starts, instead of the wave-wide branch-then-select phase split.
 	if (boundedLimit === 1) {
+		const started = new Set<string>();
+		const completed = new Set<string>();
 		try {
-			for (const node of group) await fillNode(ctx, graph, node);
+			for (const node of group) { started.add(node.id); await fillNode(ctx, graph, node); completed.add(node.id); }
+		} catch (e) {
+			if (isAbortError(rootCause(e))) {
+				for (const node of group) {
+					if (completed.has(node.id)) continue;
+					if (!ctx.doneNodes?.has(node.id) && !node.degraded && !node.conclusion?.trim() && !node.totEvidence) degradeNode(ctx, node, e);
+					if (started.has(node.id) && !ctx.doneNodes?.has(node.id)) { ctx.doneNodes?.add(node.id); try { ctx.emit({ type: "node", phase: "done", ...nodeEventBase(graph, node), fallback: true, steps: nodeStepTitles(node) }); } catch {} }
+				}
+			}
+			throw e;
 		} finally {
 			ctx.doneNodes = undefined;
 		}
