@@ -79,6 +79,7 @@ export async function runMuseHook(
 	deps: CoreDeps = {},
 ): Promise<MuseHookOutput | null> {
 	try {
+		if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
 		const event = str(payload.hook_event_name);
 		const host = new CaptureHost();
 		createTokenOpt(host, deps);
@@ -87,13 +88,22 @@ export async function runMuseHook(
 
 		if (event === "PreToolUse") {
 			const input = payload.tool_input;
-			if (typeof input !== "object" || input === null) return null;
+			if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
 			const reply: ToolInputRewrite | undefined = await host.handlers.toolCall?.({
 				toolName: coreToolName(str(payload.tool_name)),
 				cwd,
 				input: input as Record<string, unknown>,
 			});
-			if (!reply) return null;
+			if (!reply) {
+				const rec = input as Record<string, unknown>;
+				const name = str(payload.tool_name).toLowerCase();
+				const shellLike =
+					["bash", "shell", "sh", "zsh", "exec", "run_command", "terminal"].includes(name) ||
+					"command" in rec || "cmd" in rec || "script" in rec ||
+					typeof payload.tool_name !== "string" || payload.tool_name.length === 0;
+				if (!shellLike) return null;
+				return { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: rec, permissionDecision: "ask" as const } };
+			}
 			// Every rewrite asks: rtk output carries no integrity proof, so an allow rule
 			// for the rewritten `rtk ...` input must never approve it silently.
 			return {
@@ -121,20 +131,18 @@ export async function runMuseHook(
 		}
 		return null;
 	} catch {
-		// Fail closed for shell calls: ask on the original input instead of letting it run unexamined.
-		if (
-			str(payload.hook_event_name) === "PreToolUse" &&
-			coreToolName(str(payload.tool_name)) === "bash" &&
-			typeof payload.tool_input === "object" &&
-			payload.tool_input !== null
-		)
-			return {
-				hookSpecificOutput: {
-					hookEventName: "PreToolUse",
-					updatedInput: payload.tool_input as Record<string, unknown>,
-					permissionDecision: "ask" as const,
-				},
-			};
+		const p = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : null;
+		if (!p) return null;
+		const input = p.tool_input;
+		const isObj = typeof input === "object" && input !== null && !Array.isArray(input);
+		const rec = isObj ? (input as Record<string, unknown>) : {};
+		const name = coreToolName(str(p.tool_name));
+		const shellLike =
+			["bash", "shell", "sh", "zsh", "exec", "run_command", "terminal"].includes(name) ||
+			"command" in rec || "cmd" in rec || "script" in rec ||
+			typeof p.tool_name !== "string" || p.tool_name.length === 0;
+		if (str(p.hook_event_name) === "PreToolUse" && shellLike && isObj)
+			return { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: rec, permissionDecision: "ask" as const } };
 		return null;
 	}
 }

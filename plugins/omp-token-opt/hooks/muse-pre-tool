@@ -7,11 +7,11 @@ payload=$(cat)
 ask='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"}}'
 bun=""
 case "$TOKEN_OPT_BUN" in
-/*) [ -x "$TOKEN_OPT_BUN" ] && bun="$TOKEN_OPT_BUN" ;;
+/usr/local/bin/*|/opt/homebrew/bin/*|/usr/bin/*|/bin/*) [ -f "$TOKEN_OPT_BUN" ] && [ -x "$TOKEN_OPT_BUN" ] && bun="$TOKEN_OPT_BUN" ;;
 esac
 if [ -z "$bun" ]; then
-	for c in "$HOME/.bun/bin/bun" /usr/local/bin/bun /opt/homebrew/bin/bun /usr/bin/bun; do
-		if [ -n "$c" ] && [ -x "$c" ]; then bun="$c"; break; fi
+	for c in /usr/local/bin/bun /opt/homebrew/bin/bun /usr/bin/bun /bin/bun; do
+		if [ -f "$c" ] && [ -x "$c" ]; then bun="$c"; break; fi
 	done
 fi
 if [ -z "$bun" ]; then printf '%s' "$ask"; exit 0; fi

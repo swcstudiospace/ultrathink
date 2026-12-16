@@ -50,21 +50,32 @@ describe("muse binding", () => {
 		expect(out).toBeNull();
 	});
 
-	test("PreToolUse for a shell command never sets a permission decision", async () => {
+	test("PreToolUse for a shell command asks on failure (spawn error / missing rtk / exit 1-2)", async () => {
 		useHome();
-		const out = await runMuseHook(
-			{
-				hook_event_name: "PreToolUse",
-				session_id: "s",
-				cwd: "/tmp",
-				tool_name: "Bash",
-				tool_input: { command: "echo hi" },
-			},
-			deps(),
-		);
-		// Without a working rtk the command is left alone; if it is rewritten, only updatedInput may be present.
-		if (out !== null)
-			expect(Object.keys(out.hookSpecificOutput).sort()).toEqual(["hookEventName", "updatedInput"]);
+		const payload = {
+			hook_event_name: "PreToolUse",
+			session_id: "s",
+			cwd: "/tmp",
+			tool_name: "Bash",
+			tool_input: { command: "echo hi" },
+		};
+		const askOriginal = {
+			hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { command: "echo hi" }, permissionDecision: "ask" as const },
+		};
+		// /fake/rtk spawn failure must ask, not pass through silently.
+		expect(await runMuseHook(payload, deps())).toEqual(askOriginal);
+		for (const code of [1, 2, 127]) {
+			const bin = join(tempDir("token-opt-muse-rtk-"), "rtk");
+			writeFileSync(bin, `#!/bin/sh\nexit ${code}\n`, { mode: 0o755 });
+			expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => bin })).toEqual(askOriginal);
+		}
+		// Non-string / aliased command field on a shell-like call also asks.
+		expect(await runMuseHook({ ...payload, tool_input: { cmd: 42 } }, deps())).toEqual({
+			hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { cmd: 42 }, permissionDecision: "ask" as const },
+		});
+		// Null / array payloads never throw.
+		expect(await runMuseHook(null as never, deps())).toBeNull();
+		expect(await runMuseHook([] as never, deps())).toBeNull();
 	});
 
 	test("PreToolUse for any rtk rewrite (exit 0 or 3) asks for approval", async () => {

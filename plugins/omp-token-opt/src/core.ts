@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
@@ -268,29 +268,40 @@ async function readStream(
 export const TRUSTED_BIN_DIRS = ["/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin"] as const;
 
 function trustedPathEnv(): string {
-	const home = process.env.HOME || "";
-	const dirs = [
-		...(home ? [`${home}/.bun/bin`, `${home}/.local/bin`, `${home}/.cargo/bin`] : []),
-		...TRUSTED_BIN_DIRS,
-	];
-	return dirs.join(":");
+	return TRUSTED_BIN_DIRS.join(":");
 }
 
-/** Absolute rtk from a trusted dir or TOKEN_OPT_RTK; never a relative PATH entry or the process cwd. */
+/** True only for a regular executable file (not a directory/FIFO/symlink-to-dir, not merely existing). */
+function isExecutableFile(path: string): boolean {
+	try {
+		if (!statSync(path).isFile()) return false;
+		accessSync(path, constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Sanitised env for pre-approval spawns: trusted PATH only, no loader/interpreter injection vars, no cwd-derived config. */
+function sanitizedEnv(): Record<string, string> {
+	const env: Record<string, string> = { PATH: trustedPathEnv() };
+	for (const key of ["HOME", "LANG", "LC_ALL", "TZ", "TERM", "USER"]) {
+		const value = process.env[key];
+		if (typeof value === "string" && value.length > 0) env[key] = value;
+	}
+	return env;
+}
+
+/** Absolute rtk from a trusted dir or TOKEN_OPT_RTK inside a trusted dir; never a relative PATH entry, user-writable home bin, or the process cwd. */
 export function defaultRtkBinary(): string | null {
 	const override = process.env.TOKEN_OPT_RTK || "";
 	const candidates: string[] = [];
-	if (override.startsWith("/")) candidates.push(override);
-	const home = process.env.HOME || "";
-	if (home) candidates.push(`${home}/.local/bin/rtk`, `${home}/.bun/bin/rtk`, `${home}/.cargo/bin/rtk`);
+	if (override.startsWith("/") && (TRUSTED_BIN_DIRS as readonly string[]).includes(dirname(override)))
+		candidates.push(override);
 	for (const dir of TRUSTED_BIN_DIRS) candidates.push(`${dir}/rtk`);
-	// No PATH fallback: a PATH-planted rtk must never be spawned pre-approval.
+	// No PATH or $HOME/.local|bun|cargo fallback: those are user-writable and must not be spawned pre-approval.
 	for (const candidate of candidates) {
-		try {
-			if (existsSync(candidate)) return candidate;
-		} catch {
-			// keep looking
-		}
+		if (isExecutableFile(candidate)) return candidate;
 	}
 	return null;
 }
@@ -307,12 +318,13 @@ async function runRtkRaw(argv: string[], cwd?: string): Promise<RtkRun> {
 	const timer = setTimeout(() => killer.abort(), RTK_TIMEOUT_MS);
 	try {
 		const proc = Bun.spawn(argv, {
-			cwd,
+			// Never the attacker-controlled payload cwd: a planted ./rtk/config there must not run pre-approval.
+			cwd: process.cwd(),
 			stdout: "pipe",
 			stderr: "ignore",
 			stdin: "ignore",
 			signal: killer.signal,
-			env: { ...process.env, PATH: trustedPathEnv() },
+			env: sanitizedEnv(),
 		});
 		const { text: stdout, truncated } = await readStream(proc.stdout, 65_536);
 		const exitCode = await proc.exited;
@@ -347,21 +359,37 @@ export function hasShellBreakout(line: string): boolean {
 			if (ch === "'") single = false;
 			continue;
 		}
+		if (double) {
+			// Inside "..." backslash escapes only $ ` " \ newline; other \x leaves x active (e.g. \" stays inside, \\ then " closes).
+			if (ch === "\\" && ["$", "`", '"', "\\", "\n"].includes(line[i + 1] ?? "")) {
+				i++;
+				continue;
+			}
+			if (ch === '"') {
+				double = false;
+				continue;
+			}
+			if (ch === "`") return true;
+			if (ch === "$" && (line[i + 1] === "(" || line[i + 1] === "{" || line[i + 1] === "'")) return true;
+			continue;
+		}
 		if (ch === "\\") {
 			i++;
 			continue;
 		}
-		if (ch === "'" && !double) {
+		if (ch === "$" && line[i + 1] === "'") return true;
+		if (ch === "'") {
 			single = true;
 			continue;
 		}
 		if (ch === '"') {
-			double = !double;
+			double = true;
 			continue;
 		}
 		if (ch === "`") return true;
-		if (ch === "$" && line[i + 1] === "(") return true;
-		if (!double && (ch === ";" || ch === "|" || ch === "&" || ch === "<" || ch === ">")) return true;
+		if (ch === "$" && (line[i + 1] === "(" || line[i + 1] === "{")) return true;
+		if (ch === "(" || ch === ")") return true;
+		if (ch === ";" || ch === "|" || ch === "&" || ch === "<" || ch === ">") return true;
 	}
 	return single || double;
 }
@@ -408,12 +436,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (command.trimStart().startsWith("rtk ")) return null;
 		if (rtkExtensionPresent(cwd)) return null;
 		const bin = rtkBinary();
-		if (!bin) return null;
-		// rtk exits 0 or 3 for a rewrite; 1 and 2 are not rewrites. A failed/clipped/killed
-		// attempt is `failed`, never a silent pass-through: the caller asks on the original.
+		if (!bin) return { failed: true };
+		// rtk exits 0 or 3 for a rewrite; any other exit (incl. spawn failure 127) is `failed`, never a silent pass-through.
 		const result = await runRtkRaw([bin, "rewrite", command], cwd);
 		if (result.failed) return { failed: true };
-		if (result.exitCode !== 0 && result.exitCode !== 3) return null;
+		if (result.exitCode !== 0 && result.exitCode !== 3) return { failed: true };
 		const line = result.text.endsWith("\n") ? result.text.slice(0, -1) : result.text;
 		if (
 			line.length === 0 ||

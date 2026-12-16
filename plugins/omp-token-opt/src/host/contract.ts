@@ -176,7 +176,7 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			expect(lastSnapshot(h)?.points).toEqual([]);
 		});
 
-		test("rtk exit 0 and 3 rewrites both require approval; exit 1 and 2 leave the command alone", async () => {
+		test("rtk exit 0 and 3 rewrites both require approval; exit 1 and 2 ask on the original (or leave it when the host cannot ask)", async () => {
 			const cwd = tempDir("token-opt-contract-cwd-");
 			const script = (code: number, prints: boolean) => {
 				const bin = join(tempDir("token-opt-contract-bin-"), "rtk");
@@ -214,7 +214,11 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			);
 			for (const code of [1, 2]) {
 				const h = mount({}, { rtkBinary: () => script(code, code === 2) });
-				expect(await h.emit("toolCall", event)).toBeUndefined();
+				expect(await h.emit("toolCall", event)).toEqual(
+					h.host.capabilities.askOnToolInputRewrite
+						? { input: { command: "git status" }, requiresApproval: true }
+						: undefined,
+				);
 			}
 		});
 

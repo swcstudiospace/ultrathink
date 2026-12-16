@@ -1,17 +1,24 @@
 /** Entry for Muse hook processes: reads the hook payload on stdin, prints the reply on stdout. */
 import { runMuseHook, type MuseHookOutput } from "./muse.ts";
 
+const SHELL_TOOLS = new Set(["bash", "shell", "sh", "zsh", "exec", "run_command", "terminal"]);
+function isShellLike(p: Record<string, unknown>, input: Record<string, unknown>): boolean {
+	const name = typeof p.tool_name === "string" ? p.tool_name.toLowerCase() : "";
+	if (SHELL_TOOLS.has(name)) return true;
+	if ("command" in input || "cmd" in input || "script" in input) return true;
+	return typeof p.tool_name !== "string" || p.tool_name.length === 0;
+}
 /** Fail-closed reply for a PreToolUse shell call: ask on the original input, never silently allow. */
 function askOnOriginal(payload: unknown): MuseHookOutput | null {
-	if (typeof payload !== "object" || payload === null) return null;
+	if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
 	const p = payload as Record<string, unknown>;
 	const input = p.tool_input;
 	if (
 		p.hook_event_name !== "PreToolUse" ||
-		typeof p.tool_name !== "string" ||
-		p.tool_name.toLowerCase() !== "bash" ||
 		typeof input !== "object" ||
-		input === null
+		input === null ||
+		Array.isArray(input) ||
+		!isShellLike(p, input as Record<string, unknown>)
 	)
 		return null;
 	return {

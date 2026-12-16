@@ -246,7 +246,7 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 
 	return {
 		// omp's tool_call reply has no way to ask before applying a rewritten input, so approval-deferred (rtk exit 3) rewrites are suppressed by the core.
-		capabilities: { ...FULL_CAPABILITIES, askOnToolInputRewrite: false, ...capabilities },
+		capabilities: { ...FULL_CAPABILITIES, ...capabilities, askOnToolInputRewrite: false },
 		setLabel: (label) => pi.setLabel(label),
 		emitSavings: (snapshot) => {
 			pi.events?.emit(SAVINGS_EVENT, snapshot);
