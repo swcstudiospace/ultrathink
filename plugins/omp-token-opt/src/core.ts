@@ -533,30 +533,49 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function record(point: SavingsPoint): void {
 		const snap = ledger.record(point);
 		publish(snap);
-		sink?.push({
-			at: point.at,
-			sessionId: activeSession(),
-			kind: "savings",
-			source: point.source,
-			baseline: point.baseline,
-			current: point.current,
-			saved: point.saved,
-		});
+		try {
+			sink?.push({
+				at: point.at,
+				sessionId: activeSession(),
+				kind: "savings",
+				source: point.source,
+				baseline: point.baseline,
+				current: point.current,
+				saved: point.saved,
+			});
+		} catch {
+			// fail open: the ledger point is already booked; a sink fault must not look like
+			// record() failed and trigger a second booking (F-1).
+		}
 	}
 
 	function spendBudget(text: string): void {
 		if (budget) budget.handle.spend(estimateTokens(text));
 	}
 
+	/**
+	 * Spend attempted exactly once per booking (F-1): booking helpers call this AFTER their
+	 * ledger record, so a spend fault is swallowed here instead of propagating to a caller
+	 * catch / fail-closed retry that would spend (or re-record) a second time for one emission.
+	 * A record fault still propagates before any spend, so a caller retry spends once.
+	 */
+	function trySpendBudget(text: string): void {
+		try {
+			spendBudget(text);
+		} catch {
+			// spend already attempted for this emission; never retry it
+		}
+	}
+
 	function compressRecord(baseline: number, current: number, text: string): void {
 		record({ at: Date.now(), source: "compress", baseline, current, saved: baseline - current });
-		spendBudget(text);
+		trySpendBudget(text);
 	}
 
 	/** Single booking contract for a normalized-but-unshrunk result: ledger point and budget spend, exactly once. */
 	function normalizeRecord(baseline: number, current: number, text: string): void {
 		record({ at: Date.now(), source: "normalize", baseline, current, saved: baseline - current });
-		spendBudget(text);
+		trySpendBudget(text);
 	}
 
 	/**
@@ -584,7 +603,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			});
 		}
 		if (hasCompress) compressRecord(compressBaseline, emittedTokens, emittedText);
-		else spendBudget(emittedText);
+		else trySpendBudget(emittedText);
 	}
 
 	function capNow(): number {
@@ -726,7 +745,16 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (sized === cur) return sized;
 			cur = sized;
 		}
-		return normalizeCheckedOutput(cur).text;
+		// Iteration cap exhausted (F-2/F-4): never return a fresh normalize unchecked —
+		// neutralizeMixedDirection re-expands and can exceed cap, and shrink cuts since the
+		// last scan can leave isolates unbalanced. Close bounded and balanced instead: the
+		// final normalize is escape-free with balanced wraps, and shrinkToolText /
+		// graphemeSafeSlice only cut it while balancing isolates within cap.
+		const normalized = normalizeCheckedOutput(cur).text;
+		if (normalized.length <= cap + 64) return normalized;
+		const shrunk = shrinkToolText(normalized, cap).text;
+		if (shrunk.length <= cap + 64) return shrunk;
+		return graphemeSafeSlice(normalized, cap);
 	}
 
 	function activeSession(): string {
@@ -850,11 +878,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						capped,
 					);
 				} catch {
-					try {
-						spendBudget(capped);
-					} catch {
-						// fail open on bookkeeping
-					}
+					// bookTelescoped spends exactly once internally (F-1); this catch fires only
+					// on a record fault before spend, so one guarded spend here cannot double-book.
+					trySpendBudget(capped);
 				}
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
@@ -1177,11 +1203,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 							emitted,
 						);
 					} catch {
-						try {
-							spendBudget(emitted);
-						} catch {
-							// fail closed on content, fail open on bookkeeping
-						}
+						// Same F-1 contract as read_span: spend only if booking faulted pre-spend.
+						trySpendBudget(emitted);
 					}
 					return { text: emitted };
 				} catch (err) {

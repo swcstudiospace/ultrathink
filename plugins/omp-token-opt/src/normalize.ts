@@ -526,6 +526,66 @@ export function escapeSequenceEndAt(text: string, start: number): number {
 	return scanString(text, start + 1);
 }
 
+/**
+ * Next code point the scanner will actually emit at or after `start`, skipping code points it
+ * drops unconditionally (escape/C1 sequences, format points, supplementary selectors, FE00-FE0E,
+ * bidi/C1/C0 controls, lone surrogates) and U+200D (a zero-width mark the significant-predecessor
+ * logic likewise ignores). FE0F is returned as a candidate, never skipped: its preservation is
+ * decided against the significant predecessor, so width lookahead must use this same notion of
+ * adjacency — raw neighbours made e.g. U+00A9+U+200B+U+FE0F count the base as one cell while the
+ * FE0F was preserved, expanding a following TAB by one extra space (F-3).
+ */
+function nextSignificantCp(text: string, start: number): { cp: number; end: number } | null {
+	let idx = start;
+	while (idx < text.length) {
+		const code = text.charCodeAt(idx);
+		if (
+			code === ESC ||
+			code === 0x9b ||
+			code === 0x9d ||
+			code === 0x90 ||
+			code === 0x98 ||
+			code === 0x9e ||
+			code === 0x9f
+		) {
+			idx = Math.max(escapeSequenceEndAt(text, idx), idx + 1);
+			continue;
+		}
+		const d = codePointAt(text, idx);
+		if (!d) return null;
+		const cp = d.cp;
+		// Line folds and TAB/LF are emitted significant points, never skipped.
+		if (
+			cp === TAB ||
+			cp === LF ||
+			cp === CR ||
+			cp === 0x85 ||
+			cp === 0x0b ||
+			cp === 0x0c ||
+			cp === 0x2028 ||
+			cp === 0x2029 ||
+			cp === 0xfe0f
+		)
+			return { cp, end: idx + d.len };
+		if (
+			cp === 0x200d ||
+			(cp >= 0xfe00 && cp <= 0xfe0e) ||
+			isFormatCodePoint(cp) ||
+			isSupplementaryVariationSelector(cp) ||
+			isBidiControl(cp) ||
+			isC1(cp) ||
+			cp === 0x7f ||
+			cp < 0x20 ||
+			(cp >= 0xd800 && cp <= 0xdfff)
+		) {
+			idx += d.len;
+			continue;
+		}
+		return { cp, end: idx + d.len };
+	}
+	return null;
+}
+
 /** Drops a trailing escape/C1 sequence that is unterminated at end of `text`, so a sliced fragment cannot consume following legitimate text differently than the full text would (F-1). */
 export function trimUnterminatedEscape(text: string): string {
 	let i = 0;
@@ -638,7 +698,7 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			const keycapFe0f =
 				code === 0xfe0f &&
 				isKeycapBase(prevSignificantCp) &&
-				codePointAt(text, i + 1)?.cp === 0x20e3;
+				nextSignificantCp(text, i + 1)?.cp === 0x20e3;
 			if (!(code === 0xfe0f && (isEmojiCodePoint(prevSignificantCp) || keycapFe0f))) {
 				sanitized = true;
 				i += 1;
@@ -694,15 +754,15 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 					len = 2;
 				}
 			}
-			const next = codePointAt(text, i + len);
-			const nextNext = next === null ? null : codePointAt(text, i + len + next.len);
+			const nextSig = nextSignificantCp(text, i + len);
+			const nextNextSig = nextSig === null ? null : nextSignificantCp(text, nextSig.end);
 			col += charWidth(
 				cp,
 				prevCp,
 				prevSignificantCp,
 				afterZwj,
-				next?.cp ?? null,
-				nextNext?.cp ?? null,
+				nextSig?.cp ?? null,
+				nextNextSig?.cp ?? null,
 				unpairedRegionalIndicator,
 			);
 			if (isRegionalIndicator(cp)) {

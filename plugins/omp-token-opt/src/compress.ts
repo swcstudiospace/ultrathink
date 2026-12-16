@@ -56,6 +56,12 @@ function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 				out += s;
 				boundPos.push(out.length);
 				boundDepth.push(stack.length);
+			} else {
+				// Stray PDI dropped, but record the boundary anyway (F-5): the trim search and
+				// `trimmed` must see input coverage past this point, not only copied prefixes,
+				// or headTail's omitted count / retained length misstates what was dropped.
+				boundPos.push(out.length);
+				boundDepth.push(stack.length);
 			}
 		} else {
 			out += s;
@@ -73,7 +79,9 @@ function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 		const pos = boundPos[best] ?? 0;
 		const depth = boundDepth[best] ?? 0;
 		const retained = out.slice(0, pos);
-		return { text: retained + "\u2069".repeat(depth), retainedOut: retained, trimmed: pos < out.length };
+		// Trimmed is bound-based (F-5), not `pos < out.length`: a retained prefix ending at the
+		// last copied code point can still precede dropped stray-PDI boundaries.
+		return { text: retained + "\u2069".repeat(depth), retainedOut: retained, trimmed: best < boundPos.length - 1 };
 	}
 	return { text: out + "\u2069".repeat(stack.length), retainedOut: out, trimmed: false };
 }

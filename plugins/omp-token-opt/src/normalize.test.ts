@@ -76,6 +76,13 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("\u2605\ufe0f\tb")).toBe("\u2605\ufe0f      b");
 		expect(normalizeOutput("1\ufe0f\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
 	});
+	test("width lookahead skips dropped code points like FE0F preservation does (F-3)", () => {
+		// U+00A9+U+200B+U+FE0F preserves FE0F, so the base is 2 cells and TAB gets 6 spaces.
+		expect(normalizeOutput("\u00a9\u200b\ufe0f\tb")).toBe("\u00a9\ufe0f      b");
+		expect(normalizeOutput("\u00a9\ufe0f\tb")).toBe("\u00a9\ufe0f      b");
+		// Keycap: dropped point between FE0F and U+20E3 does not break detection/width.
+		expect(normalizeOutput("1\ufe0f\u200b\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
+	});
 	test("keycap bases and copyright/registered marks preserve FE0F as emoji-capable (F-1)", () => {
 		expect(normalizeOutput("\u00a9\ufe0f")).toBe("\u00a9\ufe0f");
 		expect(normalizeOutput("\u00ae\ufe0f")).toBe("\u00ae\ufe0f");
@@ -614,6 +621,22 @@ describe("normalizeOutput through the core", () => {
 		const reply = await host.emit("toolResult", { toolName: "bash", texts: [joined] });
 		expect(reply?.text.includes("Q")).toBe(false);
 		expect(reply?.text).toContain("tail-ok");
+	});
+	test("on: mixed-direction long result is capped and isolate-balanced after finalize (F-2/F-4)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f2f4-finalize" });
+		const he = "\u05e9\u05dc\u05d5\u05dd";
+		const joined = `\x1b[31m${`PASS ${he} file\n`.repeat(500)}`;
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [joined] });
+		const text = reply?.text ?? "";
+		expect(text.length).toBeLessThanOrEqual(6000 + 64);
+		let depth = 0;
+		for (const ch of text) {
+			if (ch === "\u2066" || ch === "\u2067" || ch === "\u2068") depth += 1;
+			else if (ch === "\u2069") depth -= 1;
+			expect(depth).toBeGreaterThanOrEqual(0);
+		}
+		expect(depth).toBe(0);
 	});
 	test("on: pre-cap truncation of plain text books compress, not normalize (F-3)", async () => {
 		const host = mount(true);

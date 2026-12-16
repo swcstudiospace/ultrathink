@@ -80,6 +80,14 @@ describe("shrinkToolText", () => {
 		expect(bal(tail)).toBe(true);
 	});
 
+	test("balanceDirectionalIsolates records stray-PDI boundaries under maxLen (F-5)", () => {
+		expect(balanceDirectionalIsolates("\u2066a\u2069\u2069\u2066b", 4)).toBe("\u2066a\u2069");
+		const text = "\u2069" + "\u2066x\u2069".repeat(200) + "\n" + "filler line\n".repeat(100);
+		const out = shrinkToolText(text, 500).text;
+		const omitted = Number(out.match(/omitted (\d+) chars/)?.[1] ?? -1);
+		expect(omitted).toBeGreaterThanOrEqual(0);
+		expect(out.length).toBeLessThan(600);
+	});
 	test("balanceDirectionalIsolates stays within maxLen when a trailing PDI is trimmed (F-5)", () => {
 		const out = balanceDirectionalIsolates("\u2066\u2066a\u2069", 3);
 		expect(out).toBe("\u2066\u2069");
