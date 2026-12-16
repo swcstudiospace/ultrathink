@@ -47,3 +47,31 @@ describe("skimSource", () => {
 		clearSkimArchive();
 	});
 });
+
+describe("readSkimSpan matches the split-based reference", () => {
+	const reference = (body: string, start: number, end: number) =>
+		body
+			.split("\n")
+			.slice(start - 1, Math.min(end, start + 199))
+			.join("\n");
+	const bodies = ["", "a", "a\n", "a\nb", "a\nb\n", "\n\n", `${"x\n".repeat(450)}tail`];
+	test("agrees on empty, trailing-newline and long bodies for in-range, past-end and capped spans", () => {
+		for (const body of bodies) {
+			clearSkimArchive();
+			rememberSkim("src/ref.ts", body);
+			for (const [start, end] of [
+				[1, 1],
+				[1, 2],
+				[2, 3],
+				[1, 500],
+				[3, 3],
+				[300, 600],
+				[449, 460],
+				[451, 460],
+				[900, 901],
+			] as const) {
+				expect(readSkimSpan("src/ref.ts", start, end)).toBe(reference(body, start, end));
+			}
+		}
+	});
+});

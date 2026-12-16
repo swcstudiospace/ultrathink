@@ -31,10 +31,24 @@ export function rememberSkim(path: string, original: string): void {
 export function readSkimSpan(path: string, start: number, end: number): string | null {
 	const body = skimArchive.get(path);
 	if (body === undefined) return null;
-	const lines = body.split("\n");
 	const from = start - 1;
 	const to = Math.min(end, start + 199);
-	return lines.slice(from, to).join("\n");
+	// A negative start keeps Array.slice's from-the-end meaning, so it takes the original whole-body path.
+	if (from < 0) return body.split("\n").slice(from, to).join("\n");
+	let pos = 0;
+	for (let skipped = 0; skipped < from; skipped += 1) {
+		const nl = body.indexOf("\n", pos);
+		if (nl === -1) return "";
+		pos = nl + 1;
+	}
+	let stop = pos;
+	for (let taken = from; taken < to; taken += 1) {
+		const nl = body.indexOf("\n", stop);
+		if (nl === -1) return body.slice(pos);
+		if (taken === to - 1) return body.slice(pos, nl);
+		stop = nl + 1;
+	}
+	return "";
 }
 
 function skipBody(text: string): boolean {
@@ -53,9 +67,12 @@ export function skimSource(text: string, path: string): string {
 		if (!SOURCE_EXT.test(path) || path.includes(":")) return body;
 		if (body.length <= SKIM_MIN_CHARS || skipBody(body)) return body;
 		const kept: string[] = [];
-		for (const line of body.split("\n")) {
-			if (kept.length >= SKIM_MAX_LINES) break;
+		for (let pos = 0; pos <= body.length && kept.length < SKIM_MAX_LINES; ) {
+			const nl = body.indexOf("\n", pos);
+			const line = nl === -1 ? body.slice(pos) : body.slice(pos, nl);
 			if (SKIM_LINE.test(line)) kept.push(line);
+			if (nl === -1) break;
+			pos = nl + 1;
 		}
 		if (kept.length === 0) return body;
 		const selected = kept.join("\n");
