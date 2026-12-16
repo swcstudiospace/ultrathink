@@ -2349,6 +2349,49 @@ PRAGMA user_version = 1;
 		expect(out).toContain("bare end");
 	});
 
+	test("F-19/F-21: blocked numeric creds mirror string path; oversize identity is cacheable but rotation re-harvests", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		const cfg = (secret: string) =>
+			`{"tokenCount":987650001,"authorToken":987650002,"authorizationCount":987650004,"authorization":987650003,"apiKey":"${secret}","pad":"${"x".repeat(17 * 1024 * 1024)}"}`;
+		writeFiles(root, { ".claude/ultrathink.json": cfg("blockedsecretvalue123") });
+		const mkDeps = (msg: string) => {
+			let out = "";
+			return {
+				out: () => out,
+				deps: {
+					run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+					stdout: (t: string) => { out += t; },
+					stderr: (t: string) => { out += t; },
+					cwd: root,
+					env: {},
+					embedClient: {
+						config: { url: "http://mini:8080/embed", model: "mini-1" },
+						embedBatch: async () => { throw new Error(msg); },
+					} as unknown as EmbedClient,
+					now: () => NOW,
+				},
+			};
+		};
+		const first = mkDeps("failed 987650001 987650002 987650004 987650003 blockedsecretvalue123 bare end");
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], first.deps);
+		expect(first.out()).toContain("987650001");
+		expect(first.out()).toContain("987650002");
+		expect(first.out()).toContain("987650004");
+		expect(first.out()).not.toContain("987650003");
+		expect(first.out()).not.toContain("blockedsecretvalue123");
+		// Rotate oversize content (same size, mtime restored; ctime changes):
+		// the cached harvest must not go stale.
+		const cfgPath = join(root, ".claude/ultrathink.json");
+		const before = statSync(cfgPath);
+		writeFiles(root, { ".claude/ultrathink.json": cfg("rotatedsecretvalue99") });
+		utimesSync(cfgPath, before.atime, before.mtime);
+		const second = mkDeps("failed rotatedsecretvalue99 bare end");
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], second.deps);
+		expect(second.out()).not.toContain("rotatedsecretvalue99");
+		expect(second.out()).toContain("bare end");
+	});
+
 	test("F-18: gen status empty line collapses newline in dir", async () => {
 		let out = "";
 		const deps = {

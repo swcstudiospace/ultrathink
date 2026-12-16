@@ -464,8 +464,9 @@ function resolveRepo(deps: KbCliDeps, repoFlag: string | undefined): string | nu
 /** F-19: config harvested for error scrubbing is loaded once per cwd per process, not re-read on every error line. F-20: bounded (oldest evicted) so distinct cwds/rotations cannot leak entries forever on a long-lived daemon. */
 const configCredCache = new Map<string, ReturnType<typeof loadConfig>>();
 const CONFIG_CRED_CACHE_MAX = 16;
-/** F-18: oversize identities carry a per-call nonce so two different oversize contents sharing dev/ino/size/mtime never collide in configCredCache. */
-let configOversizeNonce = 0;
+/** F-21: oversize identities are cacheable (dev/ino/size/mtime/ctime, no per-call nonce) so config/blocked-harvest caches hit; ctime changes on any content/metadata rewrite, so a swapped oversize file never reuses the prior identity. */
+const blockedHarvestCache = new Map<string, string[]>();
+const BLOCKED_HARVEST_CACHE_MAX = 16;
 /** Identity for one config source without blocking on non-regular files: O_NONBLOCK fd-bound fstat + bounded read/hash for regular files; non-regular (FIFO/device) is reported blocked so loadConfig is skipped rather than risking a hang on the error path. */
 function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 	let fd: number | undefined;
@@ -490,7 +491,7 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 		// a per-call nonce makes it uncacheable so harvested secrets are
 		// never reused for different oversize content.
 		if (st.size > 16 * 1024 * 1024)
-			return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${++configOversizeNonce}`, blocked: true };
+			return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`, blocked: true };
 		const chunks: Buffer[] = [];
 		const hash = createHash("sha256");
 		let hashing = false;
@@ -513,7 +514,7 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 			// (identity bound to content, not size/mtime/ino); past a
 			// hard cap, block the load this call rather than hash unbounded.
 			if (total > 16 * 1024 * 1024)
-				return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${++configOversizeNonce}`, blocked: true };
+				return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`, blocked: true };
 			if (hashing) hash.update(buf.subarray(0, n));
 			else if (total > 1024 * 1024) {
 				hashing = true;
@@ -967,7 +968,18 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// a JSON parse (precise walkCred) and fall back to credential key/value
 	// pairs found while streaming, so a bare echoed token defined only in
 	// such a source is still scrubbed without risking a FIFO/oversize hang.
-	const harvestBlockedSource = (p: string): void => {
+	const harvestBlockedSource = (p: string, cacheKey?: string): void => {
+		// F-21: replay cached harvested values for an unchanged blocked
+		// source instead of re-scanning up to 64MiB on every error line.
+		if (cacheKey !== undefined) {
+			const hit = blockedHarvestCache.get(cacheKey);
+			if (hit !== undefined) {
+				for (const v of hit) pushHarvested(v);
+				return;
+			}
+		}
+		const secretStart = secretValues.length;
+		const shortStart = shortSecretValues.length;
 		let fd: number | undefined;
 		try {
 			fd = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
@@ -1026,8 +1038,20 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				// F-19: wider tail plus numeric/boolean token values so escaped/long keys and non-string JSON credential values are harvested from blocked sources.
 				for (const nm of text.matchAll(/"((?:[^"\\]|\\.)*)"\s*:\s*(-?\d{4,}|true|false)/g)) {
 					const key = nm[1] as string;
-					const normalized = key.toLowerCase();
-					if (/(token|secret|password|passwd|credential|api[_-]?key|apikey|auth)/.test(normalized) && !normalized.includes("author") || normalized.includes("authorization")) {
+					const normalized = key
+						.replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+						.replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
+						.toLowerCase();
+					const authorKey =
+						normalized.includes("author") &&
+						!normalized.includes("authorization") &&
+						!normalized.includes("authorisation");
+					const metaKey = /(?:^|_)(count|length|size|bytes|version)$/.test(normalized);
+					const credKey =
+						/(token|secret|password|passwd|credential|bearer|api[_-]?key|apikey|auth)/.test(
+							normalized,
+						);
+					if (!authorKey && !metaKey && credKey) {
 						const val = nm[2] as string;
 						if (val !== "true" && val !== "false") pushHarvested(val);
 					}
@@ -1051,6 +1075,20 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				} catch {
 					// Already closed.
 				}
+			}
+		}
+		if (cacheKey !== undefined) {
+			const harvested = [
+				...new Set([
+					...secretValues.slice(secretStart),
+					...shortSecretValues.slice(shortStart),
+				]),
+			];
+			blockedHarvestCache.set(cacheKey, harvested);
+			while (blockedHarvestCache.size > BLOCKED_HARVEST_CACHE_MAX) {
+				const oldest = blockedHarvestCache.keys().next().value;
+				if (oldest === undefined) break;
+				blockedHarvestCache.delete(oldest);
 			}
 		}
 	};
@@ -1108,7 +1146,10 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			// out of secretValues.
 			configSources.forEach((src, i) => {
 				if (identities[i]?.blocked)
-					harvestBlockedSource(typeof src === "string" ? src : src.path);
+					harvestBlockedSource(
+						typeof src === "string" ? src : src.path,
+						[cwdKey, envDigest, identities[i]?.id].join("\0"),
+					);
 			});
 		} catch {
 			// Unreadable config: nothing to harvest.

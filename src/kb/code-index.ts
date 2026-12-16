@@ -895,8 +895,16 @@ export function readContainedRepoFile(
 		const buf = Buffer.alloc(64 * 1024);
 		let total = 0;
 		for (;;) {
-			const n = readSync(fd, buf, 0, buf.length, null);
-			if (n <= 0) break;
+			let n: number;
+			try {
+				n = readSync(fd, buf, 0, buf.length, null);
+			} catch (error) {
+				const code = (error as { code?: string })?.code;
+				if (code === "EAGAIN" || code === "EWOULDBLOCK") return null;
+				throw error;
+			}
+			if (n < 0) return null;
+			if (n === 0) break;
 			total += n;
 			if (total > maxBytes) return null;
 			chunks.push(Buffer.from(buf.subarray(0, n)));
