@@ -88,7 +88,7 @@ function isSupplementaryVariationSelector(cp: number): boolean {
  * Keycap bases (digits, '#', '*') are excluded: they are emoji only as a keycap sequence base+FE0F?+U+20E3, never
  * a ZWJ component, and a stray FE0F after one is not part of an emoji sequence. Their FE0F-before-U+20E3 case and
  * two-cell width are handled explicitly by the caller (see the FE0F branch and charWidth). */
-function isEmojiCodePoint(cp: number): boolean {
+export function isEmojiCodePoint(cp: number): boolean {
 	if (isKeycapBase(cp)) return false;
 	if (cp < 0x2000) return cp === 0x00a9 || cp === 0x00ae || hasProperty(EMOJI_RE, cp);
 	if (cp >= 0x1f000 && cp <= 0x1faff)
@@ -220,6 +220,24 @@ function neutralizeMixedDirection(text: string): { text: string; runs: number } 
 		return res;
 	});
 	return { text: lines.join("\n"), runs };
+}
+
+/** True when any line mixes strong LTR and strong RTL letters (the lines neutralizeMixedDirection isolate-wraps). */
+export function hasMixedStrongDirection(text: string): boolean {
+	for (const line of text.split("\n")) {
+		if (!/[\u0080-\uffff]/.test(line)) continue;
+		let ltr = false;
+		let rtl = false;
+		for (let i = 0; i < line.length; ) {
+			const d = codePointAt(line, i);
+			if (!d) break;
+			if (isStrongRtl(d.cp)) rtl = true;
+			else if (hasProperty(LETTER_RE, d.cp)) ltr = true;
+			i += d.len;
+			if (ltr && rtl) return true;
+		}
+	}
+	return false;
 }
 
 // CSI body after ESC[ or U+009B: parameter bytes (0x30-0x3F), intermediates (0x20-0x2F), one final byte (0x40-0x7E).
@@ -511,7 +529,7 @@ function isRegionalIndicator(cp: number): boolean {
 	return cp >= 0x1f1e6 && cp <= 0x1f1ff;
 }
 
-function isKeycapBase(cp: number): boolean {
+export function isKeycapBase(cp: number): boolean {
 	return cp === 0x23 || cp === 0x2a || (cp >= 0x30 && cp <= 0x39);
 }
 

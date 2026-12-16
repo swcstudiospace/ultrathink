@@ -1,10 +1,10 @@
 {
-  "briefHash": "d31d4c97c8bca221e3859915c9ea64ecc9276a08f1549ab34c766dc75433d361",
+  "briefHash": "eac9925dce9da611d94293d23ed2751a3ddd1a537b024c919447c1ba3744b6a7",
   "verdict": {
-    "briefHash": "d31d4c97c8bca221e3859915c9ea64ecc9276a08f1549ab34c766dc75433d361",
+    "briefHash": "eac9925dce9da611d94293d23ed2751a3ddd1a537b024c919447c1ba3744b6a7",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "db8cc9d6db98490f92e016ab306b8f686b1a8d35",
+    "headSha": "eb59f1081d6adf933e76b092c306ccd0964ac251",
     "round": 1,
     "score": {
       "score": 3.5,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "db8cc9d6db98490f92e016ab306b8f686b1a8d35",
+        "headSha": "eb59f1081d6adf933e76b092c306ccd0964ac251",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "recutMarkedOmitted adds back only the claimed count from a lone marker (floored only at the marker's own length), and on markerCount!==1 falls back to headTailWithin, which recomputes omitted as text.",
-        "body": "recutMarkedOmitted adds back only the claimed count from a lone marker (floored only at the marker's own length), and on markerCount!==1 falls back to headTailWithin, which recomputes omitted as text.length minus retained chars of the already-truncated input. An attacker marker retained alongside a genuine marker therefore forces the naive recount and launders the genuine prior omission; a lone forged marker in archived text instead supplies the add-back count directly.\n\nChain: 1) Attacker-controlled oversize tool output embeds a fake omitted-marker line positioned in the region a first genuine shrink will retain (head or tail), with a FAIL/error section in the oversize middle. 2) First shrink/pre-cap inserts the genuine marker, so the emission carries two marker-like lines: the genuine large count plus the forged line. 3) The skim archive (rememberSkim on the raw subject) and/or later already-normalized emissions preserve that marked text; session-budget tier tightening later lowers capNow(). 4) Re-cap reaches finalizeAlreadyNormalized/rewrite: shrinkToolText does not shorten enough (saved<=0/no-shrink fallback) or the balance loop cannot fit, so recutMarkedOmitted is consulted. 5) recutMarkedOmitted sees markerCount===2 and returns headTailWithin(text,cap), whose omitted count is only chars dropped from the already-truncated input, discarding the genuine add-back; a lone forged marker instead passes the 60/40 sanity checks and its attacker-chosen count (>=marker length, e.g. 100) is used as oldOmitted. 6) The system emits a single authoritative marker grossly understating total omission, so the agent/human treats the output as near-complete and never inspects the FAIL section omitted by the first truncation.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: headTailWithin computes omitted from the input text length only (text.length - headInfo.retainedInput - tailRetained), while recutMarkedOmitted exists specifically to add back oldOmitted for already-marked text; skim.ts rememberSkim archives the raw subject, preserving the forged marker for read_span re-emission through finalizeAlreadyNormalized.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Flag-on mixed-direction protection is defeated when a shrink cut creates a new mixed RTL/LTR line that finalizeAlreadyNormalized only balance-checks (balance-only closure never inserts isolates), and ",
+        "body": "Flag-on mixed-direction protection is defeated when a shrink cut creates a new mixed RTL/LTR line that finalizeAlreadyNormalized only balance-checks (balance-only closure never inserts isolates), and skim archiving of the raw subject preserves the pre-wrap run for a trusted read_span re-emission. Neither the flag-off gate (F-2) nor the balance-only finalizer alone shows this: with normalizeOutput ON, the supposed protection is bypassed by the compression cut itself.\n\nChain: 1) Attacker file/tool content (normalizeOutput ON) contains an RTL run in the middle region that shrink will omit and LTR PASS text in head/tail, e.g. 'PASS <hebrew> file' split so normalize's per-line neutralizeMixedDirection wraps it, but the head/tail retained slices each contain only part of the run next to LTR text. 2) shrinkToolText/headTail cuts at cap, balances isolates with balanceInfo (closes openers, re-opens tail openers) but never re-runs neutralizeMixedDirection; a head slice ending inside an isolate gets a PDI appended, separating the RTL fragment from following LTR, while a tail slice starting mid-run gets synthetic re-openers. 3) finalizeAlreadyNormalized sees balanced isolates and no ESC/Cf control (isolates are legitimate flag-on output), so it takes the balance-only path and never re-normalizes; the recombined head+marker+tail emission read in the terminal can reorder weak digits/punctuation at the cut boundary around the fragment. 4) rememberSkim archives the raw skimSubject (un-normalized) regardless, and a later read_span flag-on path normalizes the span before line-cap, but if the span lines are capped at 200/shrunk the same cut recombines, and bookTelescoped books it as a legitimate archive span. 5) Agent/human sees PASS displaced relative to the RTL filename/fragment, treating a FAIL-attributed line as PASS, with the false rendering persisted across both emissions.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: normalize.ts neutralizeMixedDirection only runs inside normalizeCheckedOutput, while compress.ts balanceInfo/balanceDirectionalIsolates (used by finalizeAlreadyNormalized in core.ts) only closes/re-opens existing isolates and explicitly must not re-run normalizeCheckedOutput; skim.ts rememberSkim archives the raw subject with no neutralization.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "db8cc9d6db98490f92e016ab306b8f686b1a8d35",
+        "headSha": "eb59f1081d6adf933e76b092c306ccd0964ac251",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "The flag-off gate hasFlagOffControl checks only the listed control regex plus Cf code points (except ZWJ), with no strong-direction check. Mixed strong RTL/LTR runs with no bidi/format controls theref",
-        "body": "The flag-off gate hasFlagOffControl checks only the listed control regex plus Cf code points (except ZWJ), with no strong-direction check. Mixed strong RTL/LTR runs with no bidi/format controls therefore pass flag-off unsanitized on both the main path and read_span, even though normalizeOutput's neutralizeMixedDirection treats such runs as spoofable and wraps them in isolates when the flag is on. The skim archive preserves the raw run between the two emissions.\n\nChain: 1) normalizeOutput is off by default (ALL_FLAGS_OFF / TOKEN_OPT_FF_NORMALIZE_OUTPUT unset). 2) Attacker-controlled read/bash content contains a single line mixing strong LTR text (PASS/filename) with a strong RTL run (plus weak digits/punctuation) but no ESC/C1/Cf/bidi controls, so hasFlagOffControl is false. 3) Main path: shrink saved<=0 and all undefined pass-through conditions hold (or headTailWithin preserves the line), so the host emits the raw line and spendBudget charges it (spoof #1: the terminal Unicode bidi algorithm reorders the weak/number runs around the RTL run, displacing the FAIL label/filename relative to PASS). 4) For read results, rememberSkim archives the raw skimSubject regardless of emission, preserving the exact directional run. 5) A later read_span calls sanitizeFlagOff, which no-ops (no flag-off control), and finalizeAlreadyNormalized balance-only closure only balances existing isolates - it never inserts mixed-direction wraps - so the archived line is re-emitted verbatim (spoof #2, now attributed to on-disk file content and booked via bookTelescoped as a legitimate span).",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: normalize.ts neutralizeMixedDirection wraps mixed strong RTL/LTR runs in directional isolates and marks the output sanitized, while core.ts hasFlagOffControl/FLAG_OFF_CONTROL_RE contain no directionality test and skim.ts rememberSkim retains the raw subject with no neutralization.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A forged omitted-marker plus a second forged marker defeats both recutMarkedOmitted's trust check AND repairGraphemeBoundaries' single-marker guard in opposite directions: recut falls back to headTail",
+        "body": "A forged omitted-marker plus a second forged marker defeats both recutMarkedOmitted's trust check AND repairGraphemeBoundaries' single-marker guard in opposite directions: recut falls back to headTailWithin (laundering the genuine count, F-1) while repair returns text unchanged (no grapheme repair), so the same attacker text simultaneously understates omission and ships a half-flag/dangling-ZWJ glyph at the cut, hiding a FAIL section behind a spoofed flag/emoji rendering. No single finding combines count-laundering with glyph-spoofing.\n\nChain: 1) Attacker oversize tool output embeds a fake '\\n… omitted N chars …\\n' line in the head/tail region a first genuine shrink retains, plus a regional-indicator pair/ZWJ sequence straddling the retained cut boundary, with a FAIL/error section in the oversize middle. 2) First shrink inserts the genuine marker, so the emission has two marker-like lines. 3) skim archive (rememberSkim on raw subject) and/or session-budget tier tightening (capNow drops) later forces a re-cap through finalizeAlreadyNormalized/rewrite. 4) recutMarkedOmitted sees markerCount!==1 and returns headTailWithin(text,cap), recomputing omitted only from the already-truncated input and discarding the genuine add-back (F-1 laundering). 5) repairGraphemeBoundaries also sees markerCount!==1 and returns text unchanged, so its stripUnsafeHead/stripUnsafeTail never drop the dangling ZWJ/half-flag at the cut-adjacent ends; finalizeAlreadyNormalized's repairedDone check therefore stays on the balance-only path. 6) The terminal renders the orphan RI/ZWJ as a different flag/emoji glyph and the authoritative marker understates total omission by the genuine first-truncation count, so the reader treats output as near-complete, sees a spoofed glyph, and never inspects the omitted FAIL section.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.ts recutMarkedOmitted returns headTailWithin on markerCount!==1 while repairGraphemeBoundaries returns text unchanged on markerCount!==1; both guards are in the same finalizeAlreadyNormalized/rewrite re-cap path and skim.ts rememberSkim preserves the forged marker and the straddling grapheme in the archived raw subject.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "db8cc9d6db98490f92e016ab306b8f686b1a8d35",
+        "headSha": "eb59f1081d6adf933e76b092c306ccd0964ac251",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Flag-off sanitization misses code points normalize strips that are neither listed controls nor Cf: stray variation selectors U+FE00-U+FE0F and supplementary selectors U+E0100-U+E01EF (Mn marks), and s",
-        "body": "Flag-off sanitization misses code points normalize strips that are neither listed controls nor Cf: stray variation selectors U+FE00-U+FE0F and supplementary selectors U+E0100-U+E01EF (Mn marks), and stray U+200D, which hasFlagOffControl explicitly exempts from the Cf check even though normalize preserves ZWJ only between emoji-capable points. Internal occurrences also survive repairGraphemeBoundaries, which only strips unsafe heads/tails at boundaries.\n\nChain: 1) Flag-off (default) attacker tool/file content places a stray variation selector or ZWJ internally between bases (e.g. between regional indicators or Latin/emoji bases) with no ESC/C1/Cf trigger. 2) Main path undefined pass-through (undersize, shrink saved<=0) or flag-off shrink ships the raw points, because FLAG_OFF_CONTROL_RE omits FE00-FE0F/E0100-E01EF and hasFlagOffControl skips U+200D. 3) rememberSkim archives the raw subject for read tools, preserving the internal selector/ZWJ. 4) read_span flag-off: sanitizeFlagOff no-ops, cappedLines/shrink preserve the interior points, and finalizeAlreadyNormalized balance-only closure plus repairGraphemeBoundaries (boundary-only stripUnsafeHead/stripUnsafeTail) leave internal selectors/ZWJ intact. 5) The span is re-emitted as trusted archived content; the terminal joins the sequence into a different glyph/presentation (flag/emoji sequence or altered text presentation) than the logical audit string, and the false rendering persists across both the transient emission and the archive-backed re-emission.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: normalize.ts scanner strips FE00-FE0E, supplementary variation selectors, and U+200D unless emoji-adjacent (sanitized=true) and tests pin this (e.g. a\\ufe0fb -> ab, a\\u200db -> ab), while core.ts FLAG_OFF_CONTROL_RE lists U+FEFF/tags but no FE00-FE0F or U+E0100-U+E01EF and hasFlagOffControl explicitly passes over U+200D.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Flag-off sanitization gaps (mixed-direction F-2, variation-selector/ZWJ F-3) combine with the skim archive's trusted re-emission to escalate a transient terminal spoof into a booked, archive-backed 'f",
+        "body": "Flag-off sanitization gaps (mixed-direction F-2, variation-selector/ZWJ F-3) combine with the skim archive's trusted re-emission to escalate a transient terminal spoof into a booked, archive-backed 'file content' spoof: read_span books via bookTelescoped as a legitimate span and spends budget, so the spoofed line is attributed to on-disk file content rather than to a transient bash emission. The persistence+attribution gain is the chain impact beyond either flag-off miss alone.\n\nChain: 1) normalizeOutput off by default; attacker read/bash content contains one line mixing strong LTR (PASS) with a strong RTL run plus stray U+FE0F/U+200D between bases, with no ESC/C1/Cf/bidi-control trigger, so hasFlagOffControl is false (ZWJ explicitly exempted, FE00-FE0F/E0100-E01EF absent from FLAG_OFF_CONTROL_RE). 2) Main path passes the raw line through (shrink saved<=0 / under-cap undefined pass-through condition requires !hasFlagOffControl) and spendBudget charges it — terminal bidi reordering plus selector/ZWJ glyph-joining spoof the line (spoof #1). 3) For read results rememberSkim archives the raw skimSubject irrespective of emission, preserving the exact directional/selector run. 4) Later read_span: sanitizeFlagOff no-ops, cappedLines/shrink preserve interior points, finalizeAlreadyNormalized balance-only closure only balances existing isolates and repairGraphemeBoundaries only strips boundary heads/tails, so the run ships verbatim (spoof #2) and bookTelescoped records it as a legitimate telescoped span emission. 5) Agent/human now trusts the spoofed PASS/filename/flag glyph as verified on-disk file content (not ephemeral tool output) and never inspects the archive source, because the skim hash/stat pin in skim.ts proves the archived bytes are the file's — the proof of provenance launders the rendering spoof.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: skim.ts rememberSkim/readSkimSpan pin archived bytes by SHA-256 hash and stat (provenance proof) while core.ts sanitizeFlagOff/hasFlagOffControl lack any directionality test and omit FE00-FE0F/E0100-E01EF and exempt U+200D; normalize.ts neutralizeMixedDirection and the selector/ZWJ stripping tests show the flag-on path treats exactly these runs as spoofable.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -223,8 +223,8 @@
         }
       ]
     },
-    "synthesisAt": 1797446104194,
-    "signature": "22e57060e067c764bc421f0e1023a91642fac4375d0a5af8b8d4dfaeaca01bc3"
+    "synthesisAt": 1797446602969,
+    "signature": "77b3d578b3c1b96198d444bc580e16d012b97b8ce7bf96b0076ab52af491e1e8"
   },
   "panelScore": {
     "score": 3.5,
@@ -241,13 +241,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 2,
+    "openBlockers": 1,
+    "openMajors": 4,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -270,21 +270,25 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitization misses code points normalize strips that are neither listed controls nor Cf: stray variation selec",
-      "plugins/omp-token-opt/src/core.ts|security|The flag-off gate hasFlagOffControl checks only the listed control regex plus Cf code points (except ZWJ), with no stron",
-      "plugins/omp-token-opt/src/core.ts|security|recutMarkedOmitted adds back only the claimed count from a lone marker (floored only at the marker's own length), and on"
+      "plugins/omp-token-opt/src/core.ts|security|A forged omitted-marker plus a second forged marker defeats both recutMarkedOmitted's trust check AND repairGraphemeBoun",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitization gaps (mixed-direction F-2, variation-selector/ZWJ F-3) combine with the skim archive's trusted re-",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-on mixed-direction protection is defeated when a shrink cut creates a new mixed RTL/LTR line that finalizeAlreadyNo"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|In preCapRaw, after the ZWJ-joined RI drop and parity recheck advance tailStart, tail is only recomputed when the leadin",
-      "plugins/omp-token-opt/src/core.ts|correctness|repairGraphemeBoundaries is applied by finalizeAlreadyNormalized to whole already-normalized text, including ends that w",
-      "plugins/omp-token-opt/src/core.ts|security|recutMarkedOmitted trusts a single marker-like line after only weak head/tail ratio checks, flooring a forged count at t",
-      "plugins/omp-token-opt/src/skim.ts|correctness|readSkimSpan now returns null unconditionally for stat-less entries, but skim.test.ts still asserts successful spans for"
+      "plugins/omp-token-opt/src/core.ts|runtime|In preCapRaw, isRI and decodePrev are declared with const inside the first if (!dropTail) block, but the parity-recheck ",
+      "plugins/omp-token-opt/src/core.ts|runtime|In the isError branch, const b = boundedJoined(...) is declared inside the try block but referenced after the catch bloc",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off mixed-direction bidi spoof with no Cf/control code points passes hasFlagOffControl on every sink, is archived r",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitization misses code points normalize strips that are neither listed controls nor Cf: U+FE00-U+FE0F and U+E",
+      "plugins/omp-token-opt/src/core.ts|security|Forged omitted-marker laundering is persisted by the skim archive and only detonates on a later budget-driven re-cap, hi",
+      "plugins/omp-token-opt/src/core.ts|security|Stray variation selectors/ZWJ missed by the flag-off gate at internal positions survive boundary-only grapheme repair, a",
+      "plugins/omp-token-opt/src/core.ts|security|hasFlagOffControl checks only FLAG_OFF_CONTROL_RE plus Cf points (except ZWJ), with no strong-direction test. A line mix",
+      "plugins/omp-token-opt/src/core.ts|security|recutMarkedOmitted trusts a lone marker line after only claimed >= marker length and loose head/tail ratio checks, and w"
     ]
   },
   "perLens": [
@@ -325,7 +329,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-db8cc9d6db98",
+    "runId": "ci-swcstudiospace/ultrathink-530-eb59f1081d6a",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

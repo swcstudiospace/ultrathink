@@ -13,6 +13,9 @@ import {
 } from "./compress.ts";
 import {
 	escapeSequenceEndAt,
+	hasMixedStrongDirection,
+	isEmojiCodePoint,
+	isKeycapBase,
 	normalizeCheckedOutput,
 	trimUnterminatedEscape,
 } from "./normalize.ts";
@@ -75,19 +78,31 @@ const FLAG_OFF_CF_RE: RegExp | null = (() => {
 		return null;
 	}
 })();
-/** Full flag-off gate (F-2/F-6): listed controls plus any other Cf format/bidi point normalize would strip (except ZWJ, which normalize preserves between emoji). */
+/** Full flag-off gate (F-2/F-6): listed controls plus any other Cf format/bidi point normalize would strip, stray variation selectors, ZWJ not between emoji-capable points, and lines mixing strong LTR/RTL (which flag-on normalize isolate-wraps). */
 function hasFlagOffControl(text: string): boolean {
 	if (FLAG_OFF_CONTROL_RE.test(text)) return true;
-	if (FLAG_OFF_CF_RE === null) return false;
-	FLAG_OFF_CF_RE.lastIndex = 0;
-	let m: RegExpExecArray | null;
-	while ((m = FLAG_OFF_CF_RE.exec(text)) !== null) {
-		if (m[0] !== "\u200d") {
+	if (hasMixedStrongDirection(text)) return true;
+	let prevCp = -1;
+	for (let i = 0; i < text.length; ) {
+		const cp = text.codePointAt(i) ?? 0;
+		const len = cp > 0xffff ? 2 : 1;
+		const nextCp = i + len < text.length ? (text.codePointAt(i + len) ?? -1) : -1;
+		if (cp >= 0xe0100 && cp <= 0xe01ef) return true;
+		if (cp >= 0xfe00 && cp <= 0xfe0f) {
+			const preserved =
+				cp === 0xfe0f &&
+				(isEmojiCodePoint(prevCp) || (isKeycapBase(prevCp) && nextCp === 0x20e3));
+			if (!preserved) return true;
+		} else if (cp === 0x200d) {
+			if (!(prevCp >= 0 && isEmojiCodePoint(prevCp) && nextCp >= 0 && isEmojiCodePoint(nextCp)))
+				return true;
+		} else if (FLAG_OFF_CF_RE !== null) {
 			FLAG_OFF_CF_RE.lastIndex = 0;
-			return true;
+			if (FLAG_OFF_CF_RE.test(String.fromCodePoint(cp))) return true;
 		}
+		prevCp = cp;
+		i += len;
 	}
-	FLAG_OFF_CF_RE.lastIndex = 0;
 	return false;
 }
 
@@ -952,36 +967,39 @@ function recutMarkedOmitted(text: string, cap: number): string {
 	// F-6: parse the LAST marker (a fake marker line in the head must not win);
 	// reject implausible splits (legit head/tail budgets are 60/40).
 	const markerRe = /\n… omitted (\d+) chars …\n/g;
-	let lastM: RegExpExecArray | null = null;
+	const matches: RegExpExecArray[] = [];
 	let mm: RegExpExecArray | null;
-	let markerCount = 0;
-	while ((mm = markerRe.exec(text)) !== null) {
-		lastM = mm;
-		markerCount += 1;
-	}
-	if (!lastM) return headTailWithin(text, cap);
-	// A genuine emission carries exactly one marker; multiple marker-like lines mean
-	// attacker content forged one, so recompute omission from this text instead of
-	// trusting any claimed count (F-7).
-	if (markerCount !== 1) return headTailWithin(text, cap);
+	while ((mm = markerRe.exec(text)) !== null) matches.push(mm);
+	if (matches.length === 0) return headTailWithin(text, cap);
+	// Only a marker whose split matches the genuine 60/40 head/tail budget (within
+	// grapheme/balance slack) and whose claim is at least the marker length may
+	// supply the add-back count. A lone forged marker fails that shape and is
+	// recomputed; a forged marker beside a genuine one is ignored as content
+	// (the genuine split, closest to 60/40, wins) instead of laundering the
+	// genuine omission through a recompute from already-truncated text (F-3).
+	const plausible = (m: RegExpExecArray): boolean => {
+		const h = text.slice(0, m.index);
+		const t = text.slice(m.index + m[0].length);
+		const claimed = Number(m[1]);
+		if (!Number.isSafeInteger(claimed) || claimed < m[0].length) return false;
+		if (h.length === 0 || t.length === 0) return false;
+		const total = h.length + t.length;
+		const slack = Math.max(256, total * 0.15);
+		return Math.abs(h.length - total * 0.6) <= slack && Math.abs(t.length - total * 0.4) <= slack;
+	};
+	const candidates = matches.filter(plausible);
+	if (candidates.length === 0) return headTailWithin(text, cap);
+	const lastM = candidates.reduce((best, m) => {
+		const score = (x: RegExpExecArray): number => {
+			const total = text.length - x[0].length;
+			return Math.abs(x.index - total * 0.6);
+		};
+		return score(m) < score(best) ? m : best;
+	});
 	const head = text.slice(0, lastM.index);
 	const tail = text.slice(lastM.index + lastM[0].length);
 	const claimedOmitted = Number(lastM[1]);
-	if (!Number.isSafeInteger(claimedOmitted) || claimedOmitted < 0) return headTailWithin(text, cap);
-	// A single marker-like line can be attacker-forged in raw text that reached
-	// this fallback unchanged (shrink saved<=0): never trust its count at face
-	// value. A claim below the marker length (e.g. a forged omitted 0) cannot be
-	// a genuine non-trivial omission, so recompute from this text instead of
-	// flooring the forgery at the marker length. The split must also be
-	// symmetric-plausible (genuine budgets are 60/40): a near-empty head with a
-	// huge tail, or vice versa, is a forged split hiding the middle.
-	if (claimedOmitted < lastM[0].length) return headTailWithin(text, cap);
-	if (head.length === 0 || tail.length === 0) return headTailWithin(text, cap);
 	const oldOmitted = claimedOmitted;
-	if (head.length > Math.max(1024, tail.length * 2 + 64)) return headTailWithin(text, cap);
-	if (tail.length > Math.max(1024, head.length * 2 + 64)) return headTailWithin(text, cap);
-	if (head.length > Math.floor((head.length + tail.length) * 0.7) + 64) return headTailWithin(text, cap);
-	if (tail.length > Math.floor((head.length + tail.length) * 0.7) + 64) return headTailWithin(text, cap);
 	// F-5: copied-input coverage of the emitted segments (excludes appended PDIs
 	// and, for the tail, synthesized re-openers) is the increment baseline.
 	const headOrigCopied = copiedPrefixCoverage(head, balanceInfo(head).retainedOut.length);
@@ -1386,18 +1404,18 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// re-slicing the retained tail per dropped code point (O(n^2) on a long mark run).
 		// RI parity mirrors headTail: a tail starting on the second RI of a pair drops that
 		// orphan, and an odd leading RI run drops whole, so no half-flag survives the marker.
+		const isRI = (cp: number): boolean => cp >= 0x1f1e6 && cp <= 0x1f1ff;
+		const decodePrev = (e: number): { cp: number; start: number } | null => {
+			if (e <= 0) return null;
+			const last = text.charCodeAt(e - 1);
+			if (last >= 0xdc00 && last <= 0xdfff && e > 1) {
+				const hi = text.charCodeAt(e - 2);
+				if (hi >= 0xd800 && hi <= 0xdbff)
+					return { cp: 0x10000 + ((hi - 0xd800) << 10) + (last - 0xdc00), start: e - 2 };
+			}
+			return { cp: last, start: e - 1 };
+		};
 		if (!dropTail) {
-			const isRI = (cp: number): boolean => cp >= 0x1f1e6 && cp <= 0x1f1ff;
-			const decodePrev = (e: number): { cp: number; start: number } | null => {
-				if (e <= 0) return null;
-				const last = text.charCodeAt(e - 1);
-				if (last >= 0xdc00 && last <= 0xdfff && e > 1) {
-					const hi = text.charCodeAt(e - 2);
-					if (hi >= 0xd800 && hi <= 0xdbff)
-						return { cp: 0x10000 + ((hi - 0xd800) << 10) + (last - 0xdc00), start: e - 2 };
-				}
-				return { cp: last, start: e - 1 };
-			};
 			// Parity is judged once per RI run (F-4): re-counting in original-text
 			// coordinates after dropping the orphan would count that dropped RI again
 			// and drop a valid pair, so remember the run start already judged.
@@ -1940,6 +1958,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Flag-on errors go through the same normalize/cap closure as successes (F-1): never
 				// return emissionFromBounded/headTailWithin output raw, and never return undefined
 				// (the host would emit the raw original with its ESC/C1/CR payloads intact).
+				let b: ReturnType<typeof boundedJoined> | null = null;
 				try {
 					const errTexts = event.texts;
 					const valid = errTexts.length > 0 && errTexts.every((t) => typeof t === "string");
@@ -1955,7 +1974,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						return undefined;
 					}
 					const cap = capNow();
-					const b = boundedJoined(errTexts as string[], cap, cap);
+					b = boundedJoined(errTexts as string[], cap, cap);
 					if (flags.normalizeOutput) {
 						const source = b.truncated ? emissionFromBounded(b, cap) : b.text;
 						const checked = normalizeCheckedBounded(source, cap);
@@ -2025,7 +2044,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Under-cap flag-off error (F-8): charge the original the host emits;
 				// when it carries ESC/C1/CR payloads, return a booked rewrite of the
 				// bounded text instead of leaving it raw and unspent indefinitely.
-				if (hasFlagOffControl(b.text)) {
+				if (b === null) return undefined;
+			if (hasFlagOffControl(b.text)) {
 					// F-4: never return the raw controlled text; emit the sanitized rewrite.
 					const emitted = sanitizeFlagOff(b.text, capNow());
 					const errBaseline = Math.ceil(b.length / 4);
