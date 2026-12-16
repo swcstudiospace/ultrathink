@@ -1,6 +1,11 @@
-# Defence-in-depth only, never the trust anchor (F-2): this file shares the
-# writable plugin tree, so a same-user rewrite can re-pin forged files.
-# Hooks therefore verify well-formed "<64-hex> <relative-path>" entries when
-# present, but a missing/comment-only file does not fail closed. Real trust
-# anchors are ownership/mode, the manifest-launcher parse, and
-# targetsPluginSource. A release process may populate entries here.
+# Defence-in-depth only, never the sole trust anchor (F-5/F-6): this file
+# shares the writable plugin tree, so a same-user rewrite can re-pin forged
+# files -- ownership/mode, the manifest-launcher parse, and
+# targetsPluginSource remain the anchors. Hooks FAIL CLOSED on a missing
+# file, any malformed/short/non-hex/traversal/extra-field entry, any
+# mismatch, or any missing required pin. Required entries (five):
+#   hooks/muse-pre-tool hooks/muse-prompt src/host/muse-cli.ts
+#   src/core.ts .muse-plugin/plugin.json
+# Format per entry: "<64-hex-sha256> <relative-path>". A release process
+# populates the five hashes for the shipped tree; until then the hooks
+# fail closed rather than running unverified source.

@@ -866,7 +866,7 @@ export function targetsPluginSource(
 		"source",
 	]);
 	const tokenBase = (t: string): string => t.toLowerCase().split("/").pop() ?? "";
-	const isInterpreterBase = (base: string): boolean => INTERPRETERS.has(base) || /^(?:python|pypy|ruby|perl|php|lua|node|nodejs|dash|ash|ksh|mksh|tclsh)\d*(?:\.\d+)*$/.test(base);
+	const isInterpreterBase = (base: string): boolean => INTERPRETERS.has(base) || /^(?:python|pypy|micropython|ipython|ruby|perl|php|lua|node|nodejs|bun|deno|dash|ash|ksh|mksh|tclsh|sh|bash|zsh)\d*(?:\.\d+)*(?:-config)?$/.test(base);
 	// Wrapper prefixes that merely launch the real command, with the flags that consume a following value token: `timeout 5 cmd`, `timeout -k 2 5 cmd`, `sudo -u user cmd`, `env X=1 cmd`, `command cmd`, `exec cmd`, `nice -n 5 cmd`, `stdbuf -oL cmd`-style. `timeout` additionally consumes its duration operand.
 	const WRAPPER_ARG_FLAGS: Record<string, ReadonlySet<string>> = {
 		sudo: new Set(["-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-C", "--chdir", "-D", "--close-from", "-R", "--role", "-T", "--type", "-U", "--user"]),
@@ -988,7 +988,7 @@ export function targetsPluginSource(
 			const tk = (toks[k] ?? "").toLowerCase();
 			if (tk === "-exec" || tk === "-execdir" || tk === "-ok" || tk === "-okdir") {
 				const cmd = (toks[k + 1] ?? "").toLowerCase();
-				if (cmd && (INTERPRETERS.has(tokenBase(cmd)) || SCRIPT_EXT.test(cmd) || cmd.includes("$") || cmd.startsWith("./") || cmd.includes("/"))) return true;
+				if (cmd && (isInterpreterBase(tokenBase(cmd)) || SCRIPT_EXT.test(cmd) || cmd.includes("$") || cmd.startsWith("./") || cmd.includes("/"))) return true;
 				if (cmd) return isScriptExecution(toks.slice(k + 1).join(" "));
 			}
 			if (tokenBase(tk) === "flock" && toks.slice(k + 1).some((t) => { const l = t.toLowerCase(); return l === "-c" || l.startsWith("-c=") || l.startsWith("--command"); })) return true;
@@ -1012,8 +1012,8 @@ export function targetsPluginSource(
 				}
 				const cmdTok = (toks[m] ?? "").toLowerCase();
 				const cb = tokenBase(cmdTok);
-				if (cmdTok && (INTERPRETERS.has(cb) || SCRIPT_EXT.test(cmdTok) || cmdTok.includes("$") || cmdTok.startsWith("./") || cmdTok.includes("/"))) {
-					if (INTERPRETERS.has(cb) || hasA) return true;
+				if (cmdTok && (isInterpreterBase(cb) || SCRIPT_EXT.test(cmdTok) || cmdTok.includes("$") || cmdTok.startsWith("./") || cmdTok.includes("/"))) {
+					if (isInterpreterBase(cb) || hasA) return true;
 					return isScriptExecution(toks.slice(m).join(" "));
 				}
 			}
@@ -1023,7 +1023,7 @@ export function targetsPluginSource(
 			const pb = tokenBase((toks[p] ?? "").toLowerCase());
 			if (!isInterpreterBase(pb)) continue;
 			const before = toks.slice(0, p);
-			const ctx = p === 0 || before.some((t) => t === "-S" || t.toLowerCase().startsWith("--split-string") || (t.startsWith("-S") && !t.startsWith("--"))) || before.some((t) => tokenBase(t.toLowerCase()) === "env" || tokenBase(t.toLowerCase()) === "flock");
+			const ctx = p === 0 || stripWrappers(toks) <= p || before.some((t) => t === "-S" || t.toLowerCase().startsWith("--split-string") || (t.startsWith("-S") && !t.startsWith("--"))) || before.some((t) => tokenBase(t.toLowerCase()) === "env" || tokenBase(t.toLowerCase()) === "flock");
 			if (!ctx) continue;
 			const tail = toks.slice(p + 1);
 			if (tail.some((t) => { const l = t.toLowerCase(); return l === "-c" || l === "-e" || l === "--eval" || l === "--execute" || l === "-m" || l.startsWith("--module=") || l.startsWith("-c=") || l.startsWith("-e="); })) return true;
@@ -1035,7 +1035,7 @@ export function targetsPluginSource(
 		// Dynamic command position (`$cmd args`, `eval $cmd` after wrapper stripping, `"$@"`): the executed program is computed at runtime.
 		if (first.includes("$") || first.includes("`")) return true;
 		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../") || (first.includes("/") && !first.includes("://"))) return true;
-		if (first === "." || INTERPRETERS.has(firstBase)) {
+		if (first === "." || isInterpreterBase(firstBase)) {
 			const argFlags = INTERP_ARG_FLAGS_BY_BASE[firstBase] ?? GENERIC_INTERP_ARG_FLAGS;
 			let seenPositional = false;
 			for (let j = i + 1; j < toks.length; j++) {
@@ -1153,19 +1153,28 @@ export function targetsPluginSource(
 				const nums = numList(m[1] ?? "");
 				if (nums.length > 0) { const s = String.fromCharCode(...nums); forms.push(s, rev(s)); }
 			}
+			const chrJoined: number[] = [];
 			for (const m of value.matchAll(/chr\(\s*([^()]+?)\s*\)/g)) {
 				const v = evalIntExpr(m[1] ?? "");
-				if (v !== null) forms.push(String.fromCharCode(v & 0xffff));
+				if (v !== null) { forms.push(String.fromCharCode(v & 0xffff)); chrJoined.push(v & 0xff); }
+			}
+			if (chrJoined.length >= 3) { const s = String.fromCharCode(...chrJoined); forms.push(s, rev(s)); }
+			for (const m of value.matchAll(/fromhex\(\s*['"]([0-9a-fA-F\s]+)['"]\s*\)/g)) {
+				try { const s = Buffer.from((m[1] ?? "").replace(/\s/g, ""), "hex").toString("utf8"); if (/^[\x20-\x7e\r\n\t]*$/.test(s) && s.length > 0) forms.push(s, rev(s)); } catch { /* not hex */ }
+			}
+			for (const m of value.matchAll(/(\d{10,4096})\s*\.to_bytes\s*\(/g)) {
+				try { const hex = BigInt(m[1] ?? "0").toString(16).padStart(((m[1] ?? "").length % 2 === 0 ? (m[1] ?? "").length : (m[1] ?? "").length + 1), "0"); const s = Buffer.from(hex.length % 2 === 0 ? hex : `0${hex}`, "hex").toString("utf8"); if (/^[\x20-\x7e\r\n\t]*$/.test(s) && s.length > 0) forms.push(s, rev(s)); } catch { /* out of range */ }
 			}
 			for (const m of value.matchAll(/fromCharCode\(\s*([\d\s,]+)\)/g)) {
 				const nums = [...(m[1] ?? "").matchAll(/0x[0-9a-fA-F]+|\d+/g)].map((n) => Number(n[0]));
 				if (nums.length > 0) forms.push(String.fromCharCode(...nums.filter((n) => n >= 0 && n <= 65535)));
 			}
-			// Integer-list char codes (`''.join(map(chr,[109,117,...]))`, `bytes([...])` via a variable): decode every plausible code list in the payload (F-4).
-			for (const m of value.matchAll(/\[((?:\s*(?:0x[0-9a-fA-F]+|\d+(?:\s*[-+*\/%&|^]\s*(?:0x[0-9a-fA-F]+|\d+))*)\s*,){2,}\s*(?:0x[0-9a-fA-F]+|\d+(?:\s*[-+*\/%&|^]\s*(?:0x[0-9a-fA-F]+|\d+))*)\s*)\]/g)) {
-				if ((m[1] ?? "").length > 4096) continue;
-				const nums = (m[1] ?? "").split(",").slice(0, 4096).map((part) => evalIntExpr(part.trim())).filter((n): n is number => n !== null && n >= 0 && n <= 255);
-				if (nums.length >= 3) { const s = String.fromCharCode(...nums); forms.push(s, rev(s)); }
+			// Integer-list char codes (`''.join(map(chr,[109,117,...]))`, `map(chr,[(100+9),...])`, `bytes([...])` via a variable): decode every bracketed list whose elements are pure int expressions (parens/shifts/hex allowed, F-4).
+			for (const m of value.matchAll(/\[([^\]]+)\]/g)) {
+				const inner = m[1] ?? "";
+				if (inner.length > 4096 || !inner.includes(",") || !/^[\s0-9a-fA-FxX+\-*/%()&|^~<>,]+$/.test(inner)) continue;
+				const parts = inner.split(",").slice(0, 4096).map((part) => evalIntExpr(part.trim()));
+				if (parts.length >= 3 && parts.every((n) => n !== null && n >= 0 && n <= 255)) { const s = String.fromCharCode(...(parts as number[])); forms.push(s, rev(s)); }
 			}
 			return forms;
 		};
@@ -1184,7 +1193,7 @@ export function targetsPluginSource(
 					const f = form.toLowerCase();
 					if (f.includes(rootFold) || SENSITIVE.some((s) => f.includes(s))) return true;
 					// A computed bare sensitive filename with a runtime-derived prefix (`open(prefix+'muse-pre-tool','w')`): the joined-literal/decode forms naming one in a written script flag even without the directory fragment.
-					if (form !== value && [...PLUGIN_SENSITIVE_BASENAMES].some((b) => f.includes(b))) return true;
+					if (form !== value && ["muse-pre-tool", "muse-prompt", "muse-cli.ts", "integrity.sha256", "plugin.json"].some((b) => f.includes(b))) return true;
 				}
 				// Glob/walk discovery of the tree at runtime (`rglob('*pre-tool*')`, `Path.home().glob('*/omp-token-opt/**')`): check raw + derived forms (joined literals decode `'write_'+'text'` -> `write_text`, `'rg'+'lob'` -> `rglob`) so getattr-concatenated and chr-built spellings are covered, not only literals.
 				{
@@ -1193,12 +1202,12 @@ export function targetsPluginSource(
 					const discovery = /\b(?:rglob|glob|iglob|walk|scandir|listdir|iterdir)\b/.test(hayLow) || /\.(?:rglob|glob|iglob)\s*\(/.test(hay);
 					const traverses = /__file__|\.parents?\b|ancestors?|Path\.home|Path\.cwd|homedir|getcwd|expanduser|os\.path\.(?:abspath|realpath)/i.test(hay);
 					if (discovery) {
-						const frags = ["pre-tool", "muse-prompt", "muse-cli", "omp-token-opt", "integrity.sha256", "plugin.json", "core.ts", ".muse-plugin", "hooks/muse", "src/host/muse"];
+						const frags = ["pre-tool", "muse-prompt", "muse-cli", "omp-token-opt", "integrity.sha256", ".muse-plugin", "hooks/muse", "src/host/muse"];
 						if (frags.some((frag) => hayLow.includes(frag))) return true;
 					}
 					// Discovery + any write primitive (write_text/write_bytes/open/os.replace/shutil.copy|move|rename/subprocess/getattr-write/...) combined with traversal or a dynamic (non-literal/getattr/chr-built) pattern can locate and overwrite this tree without naming it. From-imported walkers (`from os import walk`) match discovery via the bare word.
 					const writesFiles = /\bwrite_text\b|\bwrite_bytes\b|writeFile|write_file|\.write\s*\(|writelines|\bopen\s*\(|truncate|copyfile|copy2|\bcopy\s*\(|shutil\.|\bmove\s*\(|\breplace\s*\(|os\.replace|rename\s*\(|unlink|rmtree|makedirs|\bmkdir\b|symlink|fdopen|subprocess|Popen|os\.system|check_output|check_call|__import__|importlib|getattr\s*\([^)]*(?:write|replace|copy|rename|remove|unlink|move|truncate)/i.test(hay);
-					const dynamicPattern = /\.(?:rglob|glob|iglob)\s*\(\s*(?![\x27"])/.test(hay) || /\b(?:rglob|glob)\s*\(\s*(?![\x27"*])/i.test(hay) || /getattr\s*\(|__import__|importlib|chr\s*\(|map\s*\(\s*chr|fromCharCode|\bbytes\s*\(/.test(hay);
+					const dynamicPattern = /\.(?:rglob|glob|iglob)\s*\(\s*(?![\x27"])/.test(hay) || /\b(?:rglob|glob)\s*\(\s*(?![\x27"*])/i.test(hay) || /getattr\s*\(|__import__|importlib|chr\s*\(|map\s*\(\s*chr|fromCharCode|\bbytes\s*\(|to_bytes\s*\(|fromhex\s*\(/.test(hay);
 					if (writesFiles && discovery && (traverses || dynamicPattern)) return true;
 					if (writesFiles && traverses && dynamicPattern) return true;
 				}

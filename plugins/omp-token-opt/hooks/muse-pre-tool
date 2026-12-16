@@ -171,18 +171,21 @@ if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
 	_got=$(_hash256 "$bun") || { printf '%s' "$ask"; exit 0; }
 	[ "$_got" = "$_pin" ] || { printf '%s' "$ask"; exit 0; }
 fi
-# hooks/integrity.sha256 is defence-in-depth only (same writable tree; see that file): verify well-formed entries when present, but a missing/comment-only file must not fail closed -- the shipped placeholder state previously made every call ask.
-if [ -f "$root/hooks/integrity.sha256" ]; then
+# hooks/integrity.sha256 is defence-in-depth (same writable tree; see that file): fail closed on a missing file, any malformed/short/non-hex/traversal/extra-field entry, any mismatch, or any missing required pin (five critical files). Deleting/corrupting entries must never disable the check.
+[ -f "$root/hooks/integrity.sha256" ] || { printf '%s' "$ask"; exit 0; }
+_seen=""
 while read -r _h _p _r; do
 	case "$_h" in ''|'#'*) continue ;; esac
-	[ ${#_h} -eq 64 ] || continue
-	case "$_h" in *[!0-9a-fA-F]*) continue ;; esac
-	case "$_p" in ''|/*|*../*|../*|*/..) continue ;; esac
+	[ -z "$_r" ] || { printf '%s' "$ask"; exit 0; }
+	[ ${#_h} -eq 64 ] || { printf '%s' "$ask"; exit 0; }
+	case "$_h" in *[!0-9a-fA-F]*) printf '%s' "$ask"; exit 0 ;; esac
+	case "$_p" in ''|/*|*../*|../*|*/..) printf '%s' "$ask"; exit 0 ;; esac
 	_h=$(printf '%s' "$_h" | tr 'A-Z' 'a-z')
 	_got=$(_hash256 "$root/$_p") || { printf '%s' "$ask"; exit 0; }
 	[ "$_got" = "$_h" ] || { printf '%s' "$ask"; exit 0; }
+	case "|hooks/muse-pre-tool|hooks/muse-prompt|src/host/muse-cli.ts|src/core.ts|.muse-plugin/plugin.json|" in *"|$_p|"*) _seen="$_seen|$_p" ;; esac
 done < "$root/hooks/integrity.sha256"
-fi
+for _req in hooks/muse-pre-tool hooks/muse-prompt src/host/muse-cli.ts src/core.ts .muse-plugin/plugin.json; do case "$_seen|" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim: only an empty pass-through or a hookSpecificOutput object is protocol output; anything else asks on the original.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac

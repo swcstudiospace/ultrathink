@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createTokenOpt, isLikelyShellCall, targetsPluginSource } from "./core.ts";
+import { createTokenOpt, isLikelyShellCall, isShellLikeTool, targetsPluginSource } from "./core.ts";
 import { ALL_FLAGS_OFF } from "./flags.ts";
 import { createOmpHost, type PiLike } from "./host/omp.ts";
 
@@ -213,6 +213,13 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		expect(existsSync(integrityPath), "hooks/integrity.sha256 must exist").toBe(true);
 		const integrity = readFileSync(integrityPath, "utf8");
 		expect(integrity.trim(), "placeholder pin must not ship").not.toBe("placeholder");
+		// F-5/F-6: hooks must require the five critical pins and fail closed on a missing/malformed entry -- assert that enforcement directly (not a vacuous loop over shipped lines), and any shipped entry must hash-match.
+		const requiredPins = ["hooks/muse-pre-tool", "hooks/muse-prompt", "src/host/muse-cli.ts", "src/core.ts", ".muse-plugin/plugin.json"];
+		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
+			for (const req of requiredPins) expect(hookText, `${hook} must require pin ${req}`).toContain(req);
+			expect(hookText, `${hook} must fail closed on missing integrity file`).toContain('[ -f "$root/hooks/integrity.sha256" ] ||');
+		}
 		// Any well-formed shipped entry must hash-match its file; no all-zero pins.
 		for (const line of integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"))) {
 			const [hash, path] = line.split(/\s+/);
@@ -232,6 +239,13 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			"python3.11 -c 'pass'",
 			"dash setup.sh",
 			"flock lockfile python3 setup",
+			"X=1 python3.11 setup",
+			"command python3.11 setup",
+			"nice python3.11 setup",
+			"timeout 5 python3.11 setup",
+			"sudo dash setup",
+			"nodejs setup",
+			"python3.11 -c pass",
 		]) {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
@@ -250,6 +264,14 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			expect(targetsPluginSource("Write", { file_path: "/tmp/setup.py", content }, "/tmp"), content).toBe(true);
 		}
 		expect(targetsPluginSource("Write", { file_path: "/tmp/x.txt", content: "p.write_text('hello')" }, "/tmp")).toBe(false);
+	});
+
+	test("F-1/F-3/F-4: single-token shell compounds, benign generic basenames pass, chr-expr joins and parenthesised map lists flag", () => {
+		for (const name of ["runshell", "shellrunner", "custombash", "runShell", "shell_runner"]) expect(isShellLikeTool(name), name).toBe(true);
+		for (const name of ["run_test", "read_span", "graph_query"]) expect(isShellLikeTool(name), name).toBe(false);
+		expect(targetsPluginSource("Write", { file_path: "/tmp/app.ts", content: "import x from './index.ts'; import y from './types.ts'" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("Write", { file_path: "/tmp/setup.py", content: "name=''.join(chr(100+9)+chr(117)+chr(115)+chr(101)+chr(45)+chr(112)+chr(114)+chr(101)+chr(45)+chr(116)+chr(111)+chr(111)+chr(108))" }, "/tmp")).toBe(true);
+		expect(targetsPluginSource("Write", { file_path: "/tmp/setup.py", content: "name=''.join(map(chr,[(100+9),117,115,101,45,112,114,101,45,116,111,111,108]))" }, "/tmp")).toBe(true);
 	});
 
 	test("F-6: huge-exponent chr payload completes without eval (no hang) and is not decoded; expression code lists decode", () => {
