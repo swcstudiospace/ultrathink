@@ -198,6 +198,7 @@ public sealed class RepositoryBranchProcessor(
                     impactsByLanguage?.GetValueOrDefault(language.Id),
                     scoutMayRunByLanguage?.GetValueOrDefault(language.Id) ?? false,
                     incrementalRunId,
+                    driftRequiresFullGeneration,
                     cancellationToken);
                 outcomeByLanguage[language.Id] = (langNeedsFollowUp, langPagesWritten, langHasUnhandledOrphans);
                 anyNeedsFollowUp |= langNeedsFollowUp || langHasUnhandledOrphans;
@@ -444,6 +445,7 @@ public sealed class RepositoryBranchProcessor(
         IReadOnlyList<PageImpact>? impacts,
         bool scoutMayRun,
         string incrementalRunId,
+        bool driftEscalated,
         CancellationToken cancellationToken)
     {
         var needsFollowUp = false;
@@ -477,7 +479,35 @@ public sealed class RepositoryBranchProcessor(
             var pendingRemains = await context.WikiPageGenerationRecords
                 .AnyAsync(r => !r.IsDeleted && r.BranchLanguageId == language.Id
                                && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending", cancellationToken);
-            if (pendingRemains)
+            if (pendingRemains && driftEscalated)
+            {
+                // F-3: this drift-escalated full pass already tried the scoped
+                // path for every pending leaf; ones still pending failed it
+                // deterministically. Retire them terminally (catalog +
+                // marker + Written retire row) so drift clearing below does
+                // not reset the counters into another full/follow-up cycle
+                // and the baseline can advance.
+                var pendingRows = await context.WikiPageGenerationRecords
+                    .Where(r => !r.IsDeleted && r.BranchLanguageId == language.Id
+                                && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending")
+                    .ToListAsync(cancellationToken);
+                var pendingPaths = pendingRows.Select(r => r.CatalogPath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var pendingCatalogs = await context.DocCatalogs
+                    .Where(c => c.BranchLanguageId == language.Id && !c.IsDeleted && pendingPaths.Contains(c.Path))
+                    .ToListAsync(cancellationToken);
+                foreach (var pendingCatalog in pendingCatalogs) { pendingCatalog.IsDeleted = true; pendingCatalog.DeletedAt = DateTime.UtcNow; pendingCatalog.UpdateTimestamp(); }
+                foreach (var pendingRow in pendingRows) { pendingRow.IsDeleted = true; pendingRow.DeletedAt = DateTime.UtcNow; pendingRow.UpdateTimestamp(); }
+                var retireService = new WikiPageGenerationRecordService(context);
+                foreach (var pendingPath in pendingPaths)
+                {
+                    retireService.Append(incrementalRunId, branch.Id, language.Id, workspace.CommitId, workspace.PreviousCommitId, pendingRows.First(r => string.Equals(r.CatalogPath, pendingPath, StringComparison.OrdinalIgnoreCase)).ChangedPathsJson, pendingPath, ImpactReason.OrphanAddition, WikiPageGenerationRecordStatus.Written, afterContentSha256: WikiContentHash.Sha256Hex(string.Empty), error: "orphan-retired-unhandled");
+                }
+                await context.SaveChangesAsync(cancellationToken);
+                logger.LogWarning(
+                    "Drift-escalated full pass left {Count} scout-pending leaves ungenerated; retiring them terminally. LanguageId: {LanguageId}",
+                    pendingPaths.Count, language.Id);
+            }
+            else if (pendingRemains)
             {
                 needsFollowUp = true;
                 hasUnhandledOrphans = true;

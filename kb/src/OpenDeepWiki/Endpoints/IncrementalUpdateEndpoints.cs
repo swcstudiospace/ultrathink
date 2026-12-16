@@ -210,8 +210,8 @@ public static class IncrementalUpdateEndpoints
             });
         }
 
-        var accessDecision = await CheckRepositoryAccessAsync(context, userContext, task.RepositoryId, cancellationToken);
-        if (accessDecision != RepositoryAccessDecision.Allowed) return TaskNotFound();
+        var denied = DeniedForRepositoryAccess(await CheckRepositoryAccessAsync(context, userContext, task.RepositoryId, cancellationToken));
+        if (denied is not null) return denied;
 
         try
         {
@@ -298,12 +298,6 @@ public static class IncrementalUpdateEndpoints
             return RepositoryNotFound();
         }
 
-        var denied = (IResult?)null;
-        if (denied is not null)
-        {
-            return denied;
-        }
-
         // F-4: branch is required — an omitted branch must not record drift
         // on every branch of the repository.
         if (string.IsNullOrWhiteSpace(request.Branch))
@@ -320,7 +314,7 @@ public static class IncrementalUpdateEndpoints
         var branchIds = await context.RepositoryBranches
             .Where(b => !b.IsDeleted
                         && b.RepositoryId == repository.Id
-                        && (branchFilter == null || b.BranchName == branchFilter))
+                        && b.BranchName == branchFilter)
             .Select(b => b.Id)
             .ToListAsync(cancellationToken);
 
@@ -344,7 +338,7 @@ public static class IncrementalUpdateEndpoints
 
         logger.LogInformation(
             "Drift record processed. Repository: {Owner}/{Repo}, Branch: {Branch}, Any: {Recorded}",
-            request.Owner, request.Repo, branchFilter ?? "*", any);
+            request.Owner, request.Repo, branchFilter, any);
 
         return Results.Ok(new { success = true, recorded = any });
     }
@@ -393,6 +387,17 @@ public static class IncrementalUpdateEndpoints
                         && !(r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending" && settledPaths.Contains(r.CatalogPath)))
             .ToList();
     }
+
+    // Distinct responses per decision: a missing/deleted parent repository
+    // surfaces REPOSITORY_NOT_FOUND; forbidden access to an existing
+    // repository keeps the uniform TASK_NOT_FOUND so task existence is not
+    // revealed to non-owners.
+    internal static IResult? DeniedForRepositoryAccess(RepositoryAccessDecision decision) => decision switch
+    {
+        RepositoryAccessDecision.Allowed => null,
+        RepositoryAccessDecision.NotFound => RepositoryNotFound(),
+        _ => TaskNotFound()
+    };
 
     private static IResult TaskNotFound() => Results.NotFound(new IncrementalUpdateErrorResponse { Success = false, Error = "任务不存在", ErrorCode = "TASK_NOT_FOUND" });
 
@@ -564,8 +569,8 @@ public static class IncrementalUpdateEndpoints
             // neither existence nor activity. A missing/deleted parent
             // repository is a distinct REPOSITORY_NOT_FOUND, never conflated
             // with forbidden access to an existing repository (F-4).
-            var accessDecision = await CheckRepositoryAccessAsync(context, userContext, task.RepositoryId, cancellationToken);
-            if (accessDecision != RepositoryAccessDecision.Allowed) return TaskNotFound();
+            var denied = DeniedForRepositoryAccess(await CheckRepositoryAccessAsync(context, userContext, task.RepositoryId, cancellationToken));
+            if (denied is not null) return denied;
 
             return Results.Ok(new IncrementalUpdateTaskResponse
             {
@@ -650,8 +655,8 @@ public static class IncrementalUpdateEndpoints
             });
         }
 
-        var accessDecision = await CheckRepositoryAccessAsync(context, userContext, taskRepositoryId, cancellationToken);
-        if (accessDecision != RepositoryAccessDecision.Allowed) return TaskNotFound();
+        var denied = DeniedForRepositoryAccess(await CheckRepositoryAccessAsync(context, userContext, taskRepositoryId, cancellationToken));
+        if (denied is not null) return denied;
 
         try
         {

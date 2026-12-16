@@ -1031,9 +1031,21 @@ Execute the workflow now. The runtime context already contains the directory tre
                 leafLookup = BuildLeafLookup(leavesAfter.Where(leaf => !droppedPathSet.Contains(leaf.Path)).ToList());
                 leavesAfterScout = leavesAfter;
                 // F-3: persist the scout-attempted marker last, after every
-                // scout side effect above has been saved.
-                recordService.Append(runId, branchLanguage.RepositoryBranchId, branchLanguage.Id, workspace.CommitId, workspace.PreviousCommitId, changedPathsJson, "__structural-scout__", null, WikiPageGenerationRecordStatus.Pending, error: "scout-attempted");
-                await _context.SaveChangesAsync(cancellationToken);
+                // scout side effect above has been saved — but only when no
+                // orphan remains unhandled. A dropped/non-corresponding
+                // scout leaf must allow a re-scout on the follow-up instead
+                // of suppressing it forever for this baseline->tip pair.
+                if (HasUnhandledOrphans(leavesAfterScout, orphanAdditions))
+                {
+                    _logger.LogWarning(
+                        "Structural scout left orphan additions unhandled; withholding scout-attempted marker so the follow-up re-scouts. Repository: {Org}/{Repo}, Language: {Language}",
+                        workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode);
+                }
+                else
+                {
+                    recordService.Append(runId, branchLanguage.RepositoryBranchId, branchLanguage.Id, workspace.CommitId, workspace.PreviousCommitId, changedPathsJson, "__structural-scout__", null, WikiPageGenerationRecordStatus.Pending, error: "scout-attempted");
+                    await _context.SaveChangesAsync(cancellationToken);
+                }
             }
         }
         catch
@@ -1073,26 +1085,27 @@ Execute the workflow now. The runtime context already contains the directory tre
         // Skipped/exact-path matching stranded it while the baseline advanced.
         // Failed rows and scout-review-pending markers for this baseline->tip
         // are equally authoritative evidence the leaf is deferred work.
-        var deferredLedgerPathSet = new HashSet<string>(
-            (await _context.WikiPageGenerationRecords
+        var failedLedgerPathSet = new HashSet<string>(
+            await _context.WikiPageGenerationRecords
                 .AsNoTracking()
                 .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
-                    && (r.Status == WikiPageGenerationRecordStatus.Failed
-                        || (r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending"))
+                    && r.Status == WikiPageGenerationRecordStatus.Failed
                     && (r.MergeCommitSha == workspace.CommitId
                         || (workspace.PreviousCommitId != null && r.PreviousCommitSha == workspace.PreviousCommitId))
                     && r.ImpactReason == ImpactReason.OrphanAddition.ToString())
                 .Select(r => r.CatalogPath)
-                .ToListAsync(cancellationToken))
-            .Concat(await _context.WikiPageGenerationRecords
-                .AsNoTracking()
-                .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
-                    && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending"
-                    && (r.MergeCommitSha == workspace.CommitId
-                        || (workspace.PreviousCommitId != null && r.PreviousCommitSha == workspace.PreviousCommitId)))
-                .Select(r => r.CatalogPath)
-                .ToListAsync(cancellationToken)),
+                .ToListAsync(cancellationToken),
             StringComparer.OrdinalIgnoreCase);
+        var deferredLedgerPathSet = new HashSet<string>(failedLedgerPathSet,
+            StringComparer.OrdinalIgnoreCase);
+        deferredLedgerPathSet.UnionWith(await _context.WikiPageGenerationRecords
+            .AsNoTracking()
+            .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
+                && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending"
+                && (r.MergeCommitSha == workspace.CommitId
+                    || (workspace.PreviousCommitId != null && r.PreviousCommitSha == workspace.PreviousCommitId)))
+            .Select(r => r.CatalogPath)
+            .ToListAsync(cancellationToken));
         var scoutPendingPathSet = new HashSet<string>(deferredLedgerPathSet, StringComparer.OrdinalIgnoreCase);
         var existingImpactPaths = new HashSet<string>(pageImpacts.Select(p => p.CatalogPath), StringComparer.OrdinalIgnoreCase);
         var deferredPages = leavesAfterScout
@@ -1396,9 +1409,8 @@ Execute the workflow now. The runtime context already contains the directory tre
                     }
                     await _context.SaveChangesAsync(cancellationToken);
                     retiredThisRunPaths.Add(impact.CatalogPath);
-                    // F-3: an unreadable-source retire is not a written page; counting
-                    // it reset the follow-up stall counter every run and livelocked.
-                    if (retireDeleted) pagesWritten++;
+                    // Retiring is terminal progress on this page.
+                    pagesWritten++;
                     continue;
                 }
 
@@ -1555,10 +1567,32 @@ Execute the workflow now. The runtime context already contains the directory tre
 
                 if (impact.Reason == ImpactReason.OrphanAddition && beforeDocFileId is null)
                 {
+                    // F-3: a scout leaf that already Failed scoped generation
+                    // for this baseline->tip in an earlier run and fails again
+                    // deterministically (e.g. can never earn provenance) must
+                    // retire terminally instead of livelocking the baseline.
+                    if (failedLedgerPathSet.Contains(impact.CatalogPath))
+                    {
+                        var orphanCatalogs = await _context.DocCatalogs
+                            .Where(c => c.BranchLanguageId == branchLanguage.Id && c.Path == impact.CatalogPath && !c.IsDeleted)
+                            .ToListAsync(CancellationToken.None);
+                        foreach (var orphanCatalog in orphanCatalogs) { orphanCatalog.IsDeleted = true; orphanCatalog.DeletedAt = DateTime.UtcNow; orphanCatalog.UpdateTimestamp(); }
+                        var orphanMarkers = await _context.WikiPageGenerationRecords
+                            .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
+                                        && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending"
+                                        && r.CatalogPath == impact.CatalogPath)
+                            .ToListAsync(CancellationToken.None);
+                        foreach (var orphanMarker in orphanMarkers) { orphanMarker.IsDeleted = true; orphanMarker.DeletedAt = DateTime.UtcNow; orphanMarker.UpdateTimestamp(); }
+                        recordService.Append(runId, branchLanguage.RepositoryBranchId, branchLanguage.Id, workspace.CommitId, workspace.PreviousCommitId, changedPathsJson, impact.CatalogPath, impact.Reason, WikiPageGenerationRecordStatus.Written, beforeContentSha256: beforeSha, afterContentSha256: WikiContentHash.Sha256Hex(string.Empty), error: "orphan-retired-unhandled");
+                        await _context.SaveChangesAsync(CancellationToken.None);
+                        retiredThisRunPaths.Add(impact.CatalogPath);
+                        _logger.LogWarning(ex, "Scout-created page failed scoped generation again; retiring it terminally instead of retrying forever. Path: {Path}", impact.CatalogPath);
+                        continue;
+                    }
                     // F-1: rollback also discards the scout catalog leaves
                     // (same transaction), even when no page was written yet.
                     // Continuing would let the caller advance the baseline
-                    // past this orphan: always abort.
+                    // past this orphan: abort (first failure gets a retry).
                     _logger.LogError(ex,
                         "Scout-created page failed; aborting run without branch advance (rollback discarded {RolledBackCount} earlier pages). Path: {Path}", rolledBackPagesWritten, impact.CatalogPath);
                     throw;
@@ -1802,14 +1836,13 @@ Execute the workflow now. The runtime context already contains the directory tre
     internal static bool IsEstablishedPage(string? beforeDocFileId, WikiCatalogLeaf? leaf, string? impactDocFileId)
         => !string.IsNullOrEmpty(beforeDocFileId) || !string.IsNullOrEmpty(leaf?.DocFileId) || !string.IsNullOrEmpty(impactDocFileId);
 
-    /// <summary>Unreadable-source retirement applies only to pages with no published
-    /// content (scout-created leaves). Fully-deleted pages retire regardless.</summary>
+    /// <summary>Unreadable-source retirement applies even to established
+    /// pages: when every attributed source exists only as a symlink whose
+    /// canonical target is outside the attributed set/repo, no scoped read
+    /// can ever succeed, so the page must retire terminally rather than
+    /// livelock (baseline never advances, retries fail identically).</summary>
     internal static bool ShouldRetireForUnreadableSource(bool hasNoReadableSource, bool isFullyDeleted, bool isEstablishedPage)
-        // F-6: unreadable-source retirement applies only to pages with no
-        // published content (scout leaves). Established pages are regenerated
-        // from their attributed (possibly canonical-target) source instead
-        // of being deleted; fully-deleted pages retire regardless.
-        => isFullyDeleted || (hasNoReadableSource && !isEstablishedPage);
+        => isFullyDeleted || hasNoReadableSource;
 
     /// <summary>
     /// Scout trigger decision (DESIGN §1.4): orphan additions above the threshold,

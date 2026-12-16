@@ -322,17 +322,32 @@ public class WikiGeneratorIncrementalScopedTests
     [Fact]
     public void IsFollowUpStall_OnlyZeroWriteCappedRunsCount()
     {
-        // F-11: any capped run counts toward drift escalation; requiring zero
-        // writes reset the counter on progress and livelocked capped chains.
-        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 24));
-        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 1));
+        // F-1: a capped run that wrote pages is draining normally (e.g. 25
+        // pages at cap 12 writes 12, then 12 more) and must not count toward
+        // drift escalation to unrestricted full regeneration.
+        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 24));
+        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 1));
         Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 5));
-        // F-2: unhandled-orphan follow-ups count too, else the same SHA is
-        // requeued indefinitely (scout marker suppresses a new scout).
+        // Unhandled-orphan follow-ups count even when other pages were
+        // written: writes elsewhere are not progress on the orphan.
         Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0, hasUnhandledOrphans: true));
-        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0, hasUnhandledOrphans: false));
+        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 5, hasUnhandledOrphans: true));
+        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 5, hasUnhandledOrphans: false));
+    }
+
+    [Fact]
+    public void ShouldRetireForUnreadableSource_EstablishedPage_Retires()
+    {
+        // F-2: an established page whose attributed source is replaced by an
+        // unreadable symlink can never be read; it must retire terminally
+        // instead of livelocking every retry.
+        Assert.True(WikiGenerator.ShouldRetireForUnreadableSource(true, false, true));
+        Assert.True(WikiGenerator.ShouldRetireForUnreadableSource(true, false, false));
+        Assert.True(WikiGenerator.ShouldRetireForUnreadableSource(false, true, true));
+        Assert.False(WikiGenerator.ShouldRetireForUnreadableSource(false, false, true));
+        Assert.False(WikiGenerator.ShouldRetireForUnreadableSource(false, false, false));
     }
 
     [Fact]

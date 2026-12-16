@@ -510,7 +510,18 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 updatedLanguagesCount++;
             }
 
-            if (needsFollowUp || hasUnhandledOrphans)
+            if (hasUnhandledOrphans)
+            {
+                // Distinct from a cap deferral: an orphan addition is still
+                // represented by no generated page (permanent-orphan risk),
+                // so withhold the baseline and requeue, with a diagnostic
+                // that separates it from ordinary beyond-cap follow-ups.
+                _logger.LogWarning(
+                    "Withholding baseline advance for unhandled orphan additions (not a cap deferral). RepositoryId: {RepositoryId}, CurrentCommit: {CurrentCommit}, NeedsFollowUp: {NeedsFollowUp}",
+                    repositoryId, currentCommitId, needsFollowUp);
+                await EnqueueFollowUpTaskAsync(repository, branch, currentCommitId, changedPaths, task?.Id, cancellationToken);
+            }
+            else if (needsFollowUp)
             {
                 // Do not advance the baseline past capped (Skipped) pages and do
                 // not rely on a future unrelated commit to requeue them: enqueue
@@ -518,13 +529,6 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 // re-derives the full change set (or its verified ping set) and
                 // the pending-skipped load can still find the Skipped rows.
                 await EnqueueFollowUpTaskAsync(repository, branch, currentCommitId, changedPaths, task?.Id, cancellationToken);
-            }
-            else if (hasUnhandledOrphans)
-            {
-                // Unreachable: orphan additions always run the scout above.
-                _logger.LogWarning(
-                    "Withholding baseline advance for unhandled orphan additions. RepositoryId: {RepositoryId}, CurrentCommit: {CurrentCommit}",
-                    repositoryId, currentCommitId);
             }
             else
             {
@@ -914,30 +918,18 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     /// records the run, and escalates two consecutive NeedsFollowUp runs to drift
     /// (DESIGN §2 step 3 / §3.1.1 / §3.3).
     /// </summary>
-    /// <summary>Any capped (NeedsFollowUp) run counts toward drift escalation,
-    /// even one that wrote pages: resetting on progress let a capped chain
-    /// re-derive the full diff/ledger work unboundedly.</summary>
-    // Every capped run counts toward drift escalation. WikiGenerator only
-    // returns NeedsFollowUp after writing at least one page (failures throw),
-    // so requiring pagesWritten == 0 was unreachable; and with the baseline
-    // withheld, a moving tip re-selects already-written pages, which could
-    // starve beyond-cap pages indefinitely if capped runs kept resetting.
+    /// <summary>Only a capped run that made no progress counts toward drift
+    /// escalation. A run that wrote pages (e.g. 25 impacted pages at cap 12:
+    /// 12 written, 12 more on the follow-up) is draining normally and must
+    /// not be recorded as drift and downgraded to unrestricted full
+    /// regeneration. Unhandled-orphan follow-ups are the exception: writes
+    /// to other pages are not progress on the orphan, so they still count.</summary>
     internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten)
         => IsFollowUpStall(needsFollowUp, pagesWritten, hasUnhandledOrphans: false);
 
     internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten, bool hasUnhandledOrphans)
     {
-        // F-11: any capped run counts. Requiring pagesWritten == 0 reset the
-        // counter on every run that wrote any page, so a capped chain whose
-        // tip kept moving (re-selecting the first cap) never escalated and
-        // burned follow-ups indefinitely.
-        // F-2: unhandled-orphan follow-ups must count too. Exempting them reset
-        // the counter every run while the same SHA was requeued (scout-attempted
-        // marker suppresses a new scout, same orphans stay unhandled), looping
-        // forever. Counting them reaches drift escalation after two runs.
-        _ = pagesWritten;
-        _ = hasUnhandledOrphans;
-        return needsFollowUp;
+        return needsFollowUp && (pagesWritten == 0 || hasUnhandledOrphans);
     }
 
     /// <summary>F-5: drift escalation once consecutive failures reach the configured threshold.</summary>
