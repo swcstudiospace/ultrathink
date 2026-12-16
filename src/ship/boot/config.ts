@@ -89,7 +89,20 @@ function realpathOrResolve(p: string, label: string = "tools.substrate.snapshotP
  */
 /** Containment/.json checks against an already-resolved base (single base computation, F-23). */
 function resolveSnapshotPathFromBase(snapshotPath: string, base: string): string {
-	const resolved = realpathOrResolve(resolve(base, snapshotPath));
+	const lexical = resolve(base, snapshotPath);
+	// F-27: reject a symlinked final component before canonicalizing, so an
+	// in-base link to another .json is never stored as its target path and
+	// read through readResolvedSnapshotFile in place of the named file.
+	try {
+		if (lstatSync(lexical).isSymbolicLink())
+			throw new BootConfigError(
+				"tools.substrate.snapshotPath",
+				"must resolve inside the allowed snapshot directory",
+			);
+	} catch (e) {
+		if (e instanceof BootConfigError) throw e;
+	}
+	const resolved = realpathOrResolve(lexical);
 	const rel = relative(base, resolved);
 	if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
 		throw new BootConfigError(

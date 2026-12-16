@@ -147,6 +147,18 @@ describe("buildCiUpliftPrefix", () => {
 		);
 	});
 
+	test("F-28: control-only goal/file names are omitted (empty after sanitization)", () => {
+		const prefix = buildCiUpliftPrefix({
+			...INPUT,
+			goal: "\u0000\u0001",
+			changedFiles: ["\u0000\u0001", "src/a.ts", "\u0002"],
+		});
+		expect(prefix).not.toContain("Goal:");
+		expect(prefix.split("\n")).toContain(`- base64:${data("src/a.ts")}`);
+		expect(prefix).not.toContain(`- base64:${data(" ")}`);
+		expect(prefix).not.toContain(`- base64:${Buffer.from(" ", "utf8").toString("base64")}`);
+	});
+
 	test("instructs the swarm command, the indexed KB context, and no tracker writes", () => {
 		const prefix = buildCiUpliftPrefix(INPUT);
 		expect(prefix).toContain(GSD_POTETO_COMMAND);

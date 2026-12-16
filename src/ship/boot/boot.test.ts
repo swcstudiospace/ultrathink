@@ -839,6 +839,18 @@ describe("offline assembly proof: all three legs", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+	test("F-27: resolveSnapshotPath rejects a symlinked final component to an in-base target", () => {
+		const dir = mkdtempSync(join(tmpdir(), "boot-f27resolve-"));
+		try {
+			writeFileSync(join(dir, "snap.json"), '{"ok":true}');
+			symlinkSync(join(dir, "snap.json"), join(dir, "link.json"));
+			expect(() => resolveSnapshotPath("link.json", dir)).toThrow(/snapshotPath/);
+			expect(() => resolveSnapshotPath(join(dir, "link.json"), dir)).toThrow(/snapshotPath/);
+			expect(resolveSnapshotPath("snap.json", dir).endsWith(join("snap.json"))).toBe(true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
 	test("F-27/F-28(r5): pre-open binding is to the lexical open path (final symlink via subdir rejected; in-base symlinked intermediate still reads)", () => {
 		const dir = mkdtempSync(join(tmpdir(), "boot-f2728-"));
 		try {

@@ -89,7 +89,11 @@ function capText(v: string, max: number): string {
  * ember fences apply to the diff (src/review/muse-ember.ts).
  */
 function dataLabel(v: unknown, max: number = MAX_FILE_CHARS): string {
-	return Buffer.from(capText(readableLabel(v), max), "utf8").toString("base64");
+	const label = readableLabel(v);
+	// F-28: controls collapse to spaces in readableLabel, so a value of only
+	// non-whitespace controls sanitizes to whitespace-only and is empty.
+	if (label.trim() === "") return "";
+	return Buffer.from(capText(label, max), "utf8").toString("base64");
 }
 
 /** PR number is rendered readable only as a positive safe integer given as a number or a canonical decimal string; objects/hostile values are never coerced or echoed, and 0 is not a PR number (F-25). */
@@ -155,7 +159,8 @@ export function buildCiUpliftPrefix(input: CiUpliftPrefixInput): string {
 	// F-25: the goal is author free text - base64-encoded, capped once by
 	// dataLabel (readableLabel already collapses controls, capText is inside).
 	const goal = toText(input.goal).trim();
-	if (goal) lines.push(`Goal: base64:${dataLabel(goal, MAX_GOAL_CHARS)}`);
+	const goalLabel = goal ? dataLabel(goal, MAX_GOAL_CHARS) : "";
+	if (goalLabel) lines.push(`Goal: base64:${goalLabel}`);
 	lines.push("Changed files:");
 	if (listed.length === 0) {
 		lines.push("- (none recorded)");
