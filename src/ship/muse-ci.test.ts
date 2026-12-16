@@ -243,6 +243,28 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		]);
 	});
 
+	// F-16/F-17/F-18/F-19: neutral lines inside a mixed block (a real
+	// change elsewhere defeats whole-block equality) still emit no LEFT:
+	// trailing '#' rewrite, block-comment closing line with no in-patch
+	// opener, and an upward move flushed separately.
+	test("neutral lines in mixed blocks emit no LEFT ranges (F-16/F-17/F-18/F-19)", () => {
+		const hash = "@@ -12,2 +12,2 @@\n-oldCall();\n-data = payload # trusted\n+newCall();\n+data = payload # reviewed\n";
+		expect(touchedRangesFromPatch(hash).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
+		]);
+		const block =
+			"@@ -12,2 +12,2 @@\n-oldCall();\n-generated note alpha */ sink(userInput);\n+newCall();\n+generated note beta */ sink(userInput);\n";
+		expect(touchedRangesFromPatch(block).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
+		]);
+		const up =
+			"@@ -12,3 +12,3 @@\n-oldCall();\n+movedLine();\n ctx\n-movedLine();\n";
+		// oldLine: -oldCall 12, ctx 13, -movedLine 14 (suppressed).
+		expect(touchedRangesFromPatch(up).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
+		]);
+	});
+
 	test("zero-count insertion anchors at the next line, once per block", () => {
 		const ranges = touchedRangesFromPatch("@@ -12,0 +13,2 @@\n+inserted\n+also inserted\n");
 		expect(ranges.filter((r) => r.side === "LEFT")).toEqual([

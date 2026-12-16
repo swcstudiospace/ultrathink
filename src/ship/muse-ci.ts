@@ -489,7 +489,14 @@ function scanNeutral(
 			// directive / attribute / line marker, which is code:
 			// `#define MAX 4` must never key to empty.
 			let isCode = false;
-			if (atLineStart) {
+			// Source adjacency, not the whitespace-stripped output buffer
+			// or atLineStart state (stale after /* */, quotes, escapes):
+			// '#' is a trailing comment iff any non-whitespace source
+			// char precedes it on this physical line (`payload # trusted`,
+			// `token=secret#old`); only a line-leading '#' can head code.
+			const linePrefix = text.slice(text.lastIndexOf("\n", i - 1) + 1, i);
+			const hasSourceBefore = /\S/.test(linePrefix.replace(/\/\*[\s\S]*?\*\//g, ""));
+			if (!hasSourceBefore) {
 				const rest = text.slice(i + 1).split("\n")[0] ?? "";
 				const word = /^\s*([A-Za-z_][A-Za-z0-9_]*)?/.exec(rest)?.[1] ?? "";
 				const lead = rest.trimStart();
@@ -565,6 +572,17 @@ export function touchedRangesFromPatch(patch: string): {
 	let pendingDeletes: { ref: { lineStart: number; lineEnd: number; side: "LEFT" }; text: string }[] =
 		[];
 	let pendingAdds: string[] = [];
+	let pendingAddKeys: string[] = [];
+	// F-16/F-17/F-18/F-19: patch-global neutral pools. A premature flush
+	// (hunk/block boundary, '-' after '+') must not discard adds that a
+	// later deletion - an upward move, a '#'-comment rewrite, or a
+	// block-comment closing line in a mixed block - token-matches.
+	// Deletes are matched against these pools at patch end by neutral
+	// line key (comments stripped by scanNeutral on source adjacency),
+	// falling back to exact collapsed text.
+	const addKeyPool = new Map<string, number>();
+	const addTextPool = new Map<string, number>();
+	const allDeleteRecords: { ref: { lineStart: number; lineEnd: number; side: "LEFT" }; key: string; text: string }[] = [];
 	// F-16: block-comment state carried across lines/hunks per side, and
 	// the states at the current pending block's first line.
 	let oldCommentState = false;
@@ -606,28 +624,22 @@ export function touchedRangesFromPatch(patch: string): {
 			reordered
 		) {
 			for (const d of pendingDeletes) d.ref.lineStart = 0;
+			// Consume this block's adds from the global pools so a later
+			// duplicate deletion cannot re-match them at patch end.
+			for (const k of pendingAddKeys) addKeyPool.set(k, (addKeyPool.get(k) ?? 0) - 1);
+			for (const t of pendingAdds) addTextPool.set(t, (addTextPool.get(t) ?? 0) - 1);
 			pendingDeletes = [];
 			pendingAdds = [];
+			pendingAddKeys = [];
 			blockStarted = false;
 			return;
 		}
-		const counts = new Map<string, number>();
-		for (const t of pendingAdds) counts.set(t, (counts.get(t) ?? 0) + 1);
-		for (const d of pendingDeletes) {
-			// F-17: whitespace-only deletions (blank/whitespace-only lines)
-			// never emit LEFT evidence either.
-			if (d.text.length === 0) {
-				d.ref.lineStart = 0;
-				continue;
-			}
-			const n = counts.get(d.text) ?? 0;
-			if (n > 0) {
-				counts.set(d.text, n - 1);
-				d.ref.lineStart = 0;
-			}
-		}
+		// Not neutral as a whole block: keep adds in the global pools and
+		// deletes in allDeleteRecords; patch-end matching suppresses any
+		// individually neutral line (comment-only, moved, closing-line).
 		pendingDeletes = [];
 		pendingAdds = [];
+		pendingAddKeys = [];
 		blockStarted = false;
 	};
 	const flushBlockAnchor = () => {
@@ -671,8 +683,13 @@ export function touchedRangesFromPatch(patch: string): {
 				blockStartOld = oldCommentState;
 				blockStartNew = newCommentState;
 			}
+			const addKey = neutralBlockKeyText(line.slice(1), newCommentState);
 			newCommentState = scanNeutral(line.slice(1), newCommentState).inBlock;
-			pendingAdds.push(collapseWhitespaceOutsideStrings(line.slice(1)));
+			pendingAddKeys.push(addKey);
+			addKeyPool.set(addKey, (addKeyPool.get(addKey) ?? 0) + 1);
+			const addText = collapseWhitespaceOutsideStrings(line.slice(1));
+			addTextPool.set(addText, (addTextPool.get(addText) ?? 0) + 1);
+			pendingAdds.push(addText);
 			// F-9: raised-head anchor for this insertion (see doc above),
 			// emitted once per insertion block at the next old line.
 			// F-12: only a code insertion anchors; a blank/comment-only
@@ -798,11 +815,14 @@ export function touchedRangesFromPatch(patch: string): {
 				blockStartOld = oldCommentState;
 				blockStartNew = newCommentState;
 			}
+			const delKeyLine = neutralBlockKeyText(line.slice(1), oldCommentState);
 			oldCommentState = scanNeutral(line.slice(1), oldCommentState).inBlock;
 			if (oldLine >= 1) {
 				const ref = { lineStart: oldLine, lineEnd: oldLine, side: "LEFT" as const };
 				out.push(ref);
-				pendingDeletes.push({ ref, text: collapseWhitespaceOutsideStrings(line.slice(1)) });
+				const delText = collapseWhitespaceOutsideStrings(line.slice(1));
+				pendingDeletes.push({ ref, text: delText });
+				allDeleteRecords.push({ ref, key: delKeyLine, text: delText });
 			}
 			oldLine++;
 		} else if (line.startsWith(" ")) {
@@ -828,6 +848,30 @@ export function touchedRangesFromPatch(patch: string): {
 	}
 	flushBlockAnchor();
 	flushChangeBlock();
+	// F-16/F-17/F-18/F-19: patch-end per-line neutral matching. Any delete
+	// whose neutral key (comments stripped on source adjacency, block
+	// state carried / stray '*/' rescanned) matches an unconsumed add
+	// anywhere in the patch is semantically neutral - trailing '#'
+	// comment rewrite, block-comment interior/closing edit with no
+	// in-patch opener, or a line moved up across hunks/context/flushes.
+	for (const rec of allDeleteRecords) {
+		if (rec.ref.lineStart < 1) continue;
+		if (rec.text.length === 0) {
+			rec.ref.lineStart = 0;
+			continue;
+		}
+		const kc = addKeyPool.get(rec.key) ?? 0;
+		if (kc > 0) {
+			addKeyPool.set(rec.key, kc - 1);
+			rec.ref.lineStart = 0;
+			continue;
+		}
+		const tc = addTextPool.get(rec.text) ?? 0;
+		if (tc > 0) {
+			addTextPool.set(rec.text, tc - 1);
+			rec.ref.lineStart = 0;
+		}
+	}
 	return out.filter((r) => r.lineStart >= 1);
 }
 

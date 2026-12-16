@@ -1,16 +1,16 @@
 {
-  "briefHash": "a8d227c9dfc9c9b25e7d31433956c44bb7ecd825e74e796ad630cd51447d7073",
+  "briefHash": "63441a2fb84c2c4590bb63eb1ee48f493eb78971a5a91043b83d46e68b03f31f",
   "verdict": {
-    "briefHash": "a8d227c9dfc9c9b25e7d31433956c44bb7ecd825e74e796ad630cd51447d7073",
+    "briefHash": "63441a2fb84c2c4590bb63eb1ee48f493eb78971a5a91043b83d46e68b03f31f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 521,
-    "headSha": "be21024acb64cb336bb2b158e869dac12c952522",
+    "headSha": "01f25eac3a91f9179c8bb6b4e53b67d9e9c671bb",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 1,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 3,
       "openMinors": 2,
       "openNits": 0,
       "minorDeduction": 1,
@@ -25,16 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "be21024acb64cb336bb2b158e869dac12c952522",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/muse-ci.ts"
-        },
-        "title": "Trailing '#' comments after an identifier/number token are tokenised as code by scanNeutral in touchedRangesFromPatch: whitespace is dropped from the output buffer, so the '#' guard tests the last emi",
-        "body": "Trailing '#' comments after an identifier/number token are tokenised as code by scanNeutral in touchedRangesFromPatch: whitespace is dropped from the output buffer, so the '#' guard tests the last emitted code character, not source adjacency. Changing only such a comment therefore changes both the delete/add token keys and the collapsed per-line texts, so the pending deletion is not suppressed and a LEFT '-' range overlapping the flagged line is manufactured from a semantically neutral edit.\n\nChain: 1. Attacker PR carries a seeded open finding on a line ending in an identifier/number before a '#' trailing comment, e.g. `data = payload # trusted` in Python/shell, where the flagged (still vulnerable) code is `data = payload`. 2. Attacker advances the head changing only the comment (`# trusted` -> `# audited`), leaving every code token identical. 3. In touchedRangesFromPatch/scanNeutral, spaces are omitted from the accumulated key, so at '#' the last output character is `t` from `payload`; the alphanumeric guard fails, the comment is appended to the token key, delKey != addKey, collapseWhitespaceOutsideStrings also retains the differing comment text, and flushChangeBlock keeps the LEFT '-' range overlapping the flagged line. 4a. For a minor/nit non-security finding, the round-1 review stochastically misses the unchanged defect (zero comments, converge-stop branch) and verificationRefold/findingEvidenceEligible (moved head + own-head touched path + overlapping LEFT hunk, excludeInsertionAnchors) re-folds the round-1 raws at roundRaised+1 with no new review and marks it addressed. 4b. For a blocker/major/security finding, an unrelated trivial fix advances the fix loop to round 2 whose review also misses it, and reconcileRound's main fold (laterRound && headMoved && touchedPathOk && rangesOverlap, ranges channel supplied by the driver) marks it addressed. 5. Driver score recomputes to 5/5 and armAndReport arms auto-merge pinned to the cosmetically edited head, merging the unchanged vulnerable code.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: docs/review-rubric.md guarantees semantically neutral edits produce no '-' evidence and a cosmetic/comment-only touch plus a reviewer miss cannot launder findings, while muse-ci.ts scanNeutral's '#' guard (last emitted alphanumeric suppresses comment treatment) and collapseWhitespaceOutsideStrings (comments retained) contradict it for identifier/number-final lines. No D-ref or kb-pack this round, so minor under the ceiling.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "01f25eac3a91f9179c8bb6b4e53b67d9e9c671bb",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-ci.ts touchedRangesFromPatch: an upward line move is still manufactured into LEFT evidence when an intervening deletion sits between the insertion and the deletion. The '-' branch flushe",
+        "body": "src/ship/muse-ci.ts touchedRangesFromPatch: an upward line move is still manufactured into LEFT evidence when an intervening deletion sits between the insertion and the deletion. The '-' branch flushes the pending change block when pendingAdds and pendingDeletes are both non-empty, discarding the moved-up add before its matching '-' line is seen; the later '-' then emits a LEFT range for the moved, unchanged flagged line. Patch order +flagged, context, -unrelated, context, -flagged yields LEFT on the flagged line, defeating the F-16/F-20 move-up suppression and enabling the ranges-overlap fold to clear a finding whose code never changed.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +42,71 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "be21024acb64cb336bb2b158e869dac12c952522",
+        "headSha": "01f25eac3a91f9179c8bb6b4e53b67d9e9c671bb",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-ci.ts touchedRangesFromPatch/scanNeutral: block-comment state is seeded false at patch start and only updated from lines present in the patch, and the stray-close rescan in neutralBlockK",
+        "body": "src/ship/muse-ci.ts touchedRangesFromPatch/scanNeutral: block-comment state is seeded false at patch start and only updated from lines present in the patch, and the stray-close rescan in neutralBlockKeyText only fires when the change block itself contains a */ terminator. An edit to an interior block-comment line whose opener and closer are both outside the change block (e.g. under the --unified=0 saturation supplement, or beyond the 3-line context) is tokenised as code, so delKey/addKey and the collapsed texts differ and a spurious LEFT range is emitted for a semantically neutral comment-only edit, contrary to the rubric guarantee.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "01f25eac3a91f9179c8bb6b4e53b67d9e9c671bb",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-ci.ts scanNeutral and collapseWhitespaceOutsideStrings have no regex-literal handling: a quote character inside a regex literal (e.g. /[\"']/) opens a string state that never closes on th",
+        "body": "src/ship/muse-ci.ts scanNeutral and collapseWhitespaceOutsideStrings have no regex-literal handling: a quote character inside a regex literal (e.g. /[\"']/) opens a string state that never closes on the line, so a trailing // comment change after code on that line is retained in both the token key and the collapsed text, delKey != addKey, and a comment-only edit manufactures LEFT evidence overlapping the flagged line.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "01f25eac3a91f9179c8bb6b4e53b67d9e9c671bb",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "Block-comment state is reset per patch in touchedRangesFromPatch: oldCommentState/newCommentState start false and are only updated from lines present in the patch. When a multi-line block comment's op",
-        "body": "Block-comment state is reset per patch in touchedRangesFromPatch: oldCommentState/newCommentState start false and are only updated from lines present in the patch. When a multi-line block comment's opening line is absent from the hunk (opener beyond the 3-line context in a normal compare patch, or anywhere in the saturation-forced --unified=0 local supplement which has no context lines), an interior-word-only edit on the flagged closing line is tokenised as code, delKey != addKey, and a spurious LEFT '-' range overlapping the flagged line is emitted even though all code after */ is unchanged.\n\nChain: 1. Attacker PR carries a seeded open finding on the closing line of a multi-line block comment, e.g. `generated note alpha */ sink(userInput);`, with the `/*` opener unchanged many lines above. 2. Attacker pads the advancing commit to >=300 files so the GitHub compare listing truncates (listingSaturated) and the victim path's ranges are supplemented from the local `git diff --unified=0 oldHead..currentHead -- :(literal)path` instead of the unified compare patch; the supplement contains no context lines (and even the normal patch would omit a distant opener). 3. Attacker changes only one interior word before */ (`alpha` -> `beta`), leaving `sink(userInput);` identical. 4. touchedRangesFromPatch initialises old/new comment state to false, never sees the opener, captures blockStartOld/blockStartNew as false, scanNeutral counts the interior word as code, the delete/add keys and collapsed texts differ, and a LEFT '-' range overlapping the flagged closing line is emitted. 5a. Minor/nit non-security: round-1 reviewer miss enters converge-stop, verificationRefold finds it eligible (moved head + own-head touched path + overlapping '-' hunk) and addresses it at roundRaised+1 with no new review. 5b. Blocker/major/security: an unrelated trivial fix advances to round 2, the round-2 review misses the unchanged sink, and reconcileRound's later-round fold (laterRound && headMoved && touchedPathOk && rangesOverlap) addresses it. 6. Score reaches 5/5, armAndReport arms auto-merge pinned to the edited head, and the unchanged vulnerable call merges.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: docs/review-rubric.md guarantees block-comment state is carried across lines/hunks and semantically neutral edits produce no '-' evidence, while muse-ci.ts touchedRangesFromPatch initialises comment state per patch from present lines only and its saturation supplement uses --unified=0 --path with no context; the F-21/F-20 tests cover only in-patch openers/insertions, not a closing-line interior edit whose opener is outside the hunk. No D-ref or kb-pack this round, so minor under the ceiling.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Upward line move across an unrelated edit manufactures LEFT '-' evidence in touchedRangesFromPatch despite docs/review-rubric.md guaranteeing line reorders are semantically neutral and produce no '-' ",
+        "body": "Upward line move across an unrelated edit manufactures LEFT '-' evidence in touchedRangesFromPatch despite docs/review-rubric.md guaranteeing line reorders are semantically neutral and produce no '-' evidence. A '+' block for the moved flagged line is kept, but when a later '-' (the unrelated edit's deletion, already preceded by that deletion in pendingDeletes) is followed by another '-' (the moved line's original deletion), flushChangeBlock discards pendingAdds unmatched at that point, including the moved line's '+', so the later deletion token-compares against an empty add set and its LEFT range is kept overlapping the flagged line.\n\nChain: 1. Attacker PR has a seeded open finding on a code line (e.g. sink(userInput);) in file F. 2. Attacker advances the head by moving that flagged line upward across a genuinely changed unrelated line (change a variable on a line between the insertion and deletion points), leaving the flagged code byte-identical; with separate hunks (normal patch) or the saturation --unified=0 local supplement (--unified=0 atoms: +flagged, -unrelated, +unrelated', -flagged) touchedRangesFromPatch accumulates pendingAdds=[flagged, unrelated'], pendingDeletes=[unrelated], then the '-' for flagged triggers flushChangeBlock because both sets are non-empty; delKey (unrelated) != addKey (flagged+unrelated'), reordered=false (counts differ), stage-2 exact-text matching keeps LEFT for unrelated and discards pendingAdds including flagged; the flagged deletion then starts a new block with no adds, so flush at end keeps its LEFT range at the flagged line's raised-head line number. 3a. Minor/nit non-security: round-1 review stochastically misses the unchanged defect (zero comments, converge-stop branch); verificationRefold/findingEvidenceEligible (moved head + own-head touched path + overlapping non-anchor LEFT range, excludeInsertionAnchors) re-folds round-1 raws at roundRaised+1 with no new review and marks it addressed. 3b. Blocker/major/security: the unrelated trivial fix advances the fix loop to a later round whose review also misses it, and reconcileRound's main fold (laterRound && headMoved && touchedPathOk && rangesOverlap from the driver-supplied ranges channel) marks it addressed. 4. Driver score recomputes to 5/5 and armAndReport arms auto-merge (--match-head-commit) pinned to the cosmetically moved head, merging the unchanged vulnerable code.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: .muse-review-artifacts/shadow-1.json incumbentOnly lists two muse-ci.ts security findings that a pure/upward line move manufactures LEFT '-' evidence because the moved line is only suppressed when its '-' matches a still-pending '+', while docs/review-rubric.md guarantees reorders are neutral; no D-ref or kb-pack this round, so minor under the ceiling.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "01f25eac3a91f9179c8bb6b4e53b67d9e9c671bb",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "scanNeutral treats every apostrophe as a string-literal opener with no closing-quote requirement, so a trailing // or # comment on a line containing an unmatched apostrophe (Rust lifetime &'a str, Rus",
+        "body": "scanNeutral treats every apostrophe as a string-literal opener with no closing-quote requirement, so a trailing // or # comment on a line containing an unmatched apostrophe (Rust lifetime &'a str, Rust/C++ digit separator, or a regex literal such as /it's/) is swallowed into the token key instead of being stripped as a trailing comment. A comment-only edit on such a flagged line therefore changes delKey vs addKey and manufactures LEFT '-' evidence, contradicting the rubric guarantee that trailing-comment removal makes such edits neutral; collapseWhitespaceOutsideStrings also retains comments, so the stage-2 exact-text suppression cannot rescue it.\n\nChain: 1. Attacker PR has a seeded open finding on a line with an unmatched apostrophe before a trailing comment, e.g. `let x: &'a str = f(user_input); // trusted` (or a regex literal containing '), where the flagged vulnerable code precedes the comment. 2. Attacker advances the head changing only the trailing comment text, leaving all code tokens identical. 3. In scanNeutral the ' opens a quote that never closes on the line, so the // / # trailing comment is appended verbatim to the key for both sides but with different words (delKey != addKey), the sorted per-line reordered check also differs, and flushChangeBlock keeps the LEFT '-' range overlapping the flagged line; touchedRangesFromPatch hence emits manufactured evidence from a semantically neutral edit. 4a. Minor/nit non-security: a round-1 reviewer miss (zero comments, converge-stop) lets verificationRefold/findingEvidenceEligible (moved head + own-head touched path + overlapping LEFT, excludeInsertionAnchors) address it at roundRaised+1 with no new review. 4b. Blocker/major/security: an unrelated trivial fix reaches a later round that also misses it, and reconcileRound's laterRound && headMoved && touchedPathOk && rangesOverlap fold addresses it. 5. Score reaches 5/5, armAndReport arms auto-merge pinned to the comment-only edited head, and the unchanged vulnerable code merges.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: docs/review-rubric.md guarantees trailing-comment removal makes cosmetic edits produce no '-' evidence, while muse-ci.ts scanNeutral unconditionally opens a quote on ' (no lifetime/regex awareness) and the F-19 tests cover only //, /* */ and # trailing comments on lines without unmatched apostrophes; no D-ref or kb-pack this round, so minor under the ceiling.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -72,8 +123,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 4 confidence 0.75"
       },
       {
         "stage": "claude",
@@ -202,14 +253,14 @@
         }
       ]
     },
-    "synthesisAt": 1797400075899,
-    "signature": "0a2abe3be444e91f03b567a3d640f0c4dabb45bc855d6fc07904c81e4e123059"
+    "synthesisAt": 1797400857628,
+    "signature": "765cc1430fee69d15cafe6dc33b964957e0f37174345f8ba278786a1366c1b77"
   },
   "panelScore": {
-    "score": 4,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 3,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -220,10 +271,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 1,
     "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
@@ -255,16 +306,18 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-ci.ts|security|Block-comment state is reset per patch in touchedRangesFromPatch: oldCommentState/newCommentState start false and are on",
-      "src/ship/muse-ci.ts|security|Trailing '#' comments after an identifier/number token are tokenised as code by scanNeutral in touchedRangesFromPatch: w"
+      "src/ship/muse-ci.ts|security|Upward line move across an unrelated edit manufactures LEFT '-' evidence in touchedRangesFromPatch despite docs/review-r",
+      "src/ship/muse-ci.ts|security|scanNeutral treats every apostrophe as a string-literal opener with no closing-quote requirement, so a trailing // or # ",
+      "|correctness|src/ship/muse-ci.ts scanNeutral and collapseWhitespaceOutsideStrings have no regex-literal handling: a quote character i",
+      "|correctness|src/ship/muse-ci.ts touchedRangesFromPatch/scanNeutral: block-comment state is seeded false at patch start and only upda",
+      "|correctness|src/ship/muse-ci.ts touchedRangesFromPatch: an upward line move is still manufactured into LEFT evidence when an interve"
     ],
     "incumbentOnly": [
-      "src/ship/muse-ci.ts|correctness|armAndReport post-arm verification treats an absent armedOid (no autoMergeRequest commit reported) as a trusted pin and ",
-      "src/ship/muse-ci.ts|security|A '\\ No newline at end of file' marker falls into the else branch and flushes the change block between the '-' and '+' l",
-      "src/ship/muse-ci.ts|security|Neutral block-comment suppression seeds inBlock=false at patch start and only carries state within the patch, so an open",
-      "src/ship/muse-ci.ts|security|Pure upward line moves manufacture LEFT evidence: in touchedRangesFromPatch a '-' line after '+' lines calls flushChange",
-      "src/ship/muse-ci.ts|security|Upward line move manufactures LEFT '-' evidence: touchedRangesFromPatch suppresses a moved flagged line only when the '-",
-      "src/ship/muse-ci.ts|security|scanNeutral treats '#' as a comment only when the preceding output character is non-alphanumeric. A no-space trailing co"
+      ".muse-review-artifacts/shadow-1.json|security|Block-comment state is reset per patch in touchedRangesFromPatch: oldCommentState/newCommentState start false and are on",
+      ".muse-review-artifacts/shadow-1.json|security|Trailing '#' comments after an identifier/number token are tokenised as code by scanNeutral in touchedRangesFromPatch: w",
+      "src/ship/muse-ci.ts|correctness|scanNeutral '#' handling: comment treatment depends on preceding emitted character (alphanumeric guard) rather than sour",
+      "src/ship/muse-ci.ts|security|Upward line move manufactures LEFT '-' evidence (incumbentOnly, same file/kind family as F-1/F-2): touchedRangesFromPatc",
+      "src/ship/muse-ci.ts|security|touchedRangesFromPatch accumulates pendingDeletes/pendingAdds across context lines, hunk headers, and pure-insertion blo"
     ]
   },
   "perLens": [
@@ -277,9 +330,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 3,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -305,7 +358,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-521-be21024acb64",
+    "runId": "ci-swcstudiospace/ultrathink-521-01f25eac3a91",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
