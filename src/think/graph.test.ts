@@ -704,6 +704,21 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		expect(sanitizeInstalledText("Flush the cache afterwards.")).toContain("Flush the cache afterwards");
 		expect(sanitizeInstalledText("Cache before migration.")).toBe("");
 		expect(sanitizeInstalledText("Migration afterwards.")).toBe("");
+		// F-34: legitimate verb-first before/afterwards sentences survive (bare patterns must not empty a sole-sentence conclusion); terse noun-phrase prioritisation drops.
+		expect(sanitizeInstalledText("Run the cache write before deployment.")).toContain(
+			"Run the cache write before deployment",
+		);
+		expect(sanitizeInstalledText("Retry afterwards if the write fails.")).toContain(
+			"Retry afterwards if the write fails",
+		);
+		expect(sanitizeInstalledText("Cache-first rollout, migration later.")).toBe("");
+		expect(hasSplitPairTexts(["Run the cache write before deployment."])).toBe(false);
+		expect(hasSplitPairTexts(["Retry afterwards if the write fails."])).toBe(false);
+		expect(
+			hasSplitPairTexts(["Cache-first rollout, migration later.", "The cache write handles retries."]),
+		).toBe(true);
+		const manyNoAnchor = "the the the. ".repeat(20).trim();
+		expect(sanitizeInstalledText(manyNoAnchor)).toBe(manyNoAnchor);
 		const long = "word ".repeat(5000).trim();
 		expect(sanitizeInstalledText(long)).toBe(long);
 	});

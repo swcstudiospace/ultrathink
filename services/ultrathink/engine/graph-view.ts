@@ -279,8 +279,11 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		ids[i] = id;
 		byRaw.set(raw, id);
 	}
+	let hasDroppedRawIds = false;
 	for (const [i, item] of read.entries()) {
 		if (ids[i]) continue;
+		// F-34: any node that could not own its bounded raw id (duplicate, empty/non-string, or colliding after flat/bound truncation) was dropped from the raw set -- flag it even when the deduped unstamped derivation happens to keep its length (distinct raw ids truncating to one bounded id).
+		hasDroppedRawIds = true;
 		let id = `n${i + 1}`;
 		for (let n = 2; taken.has(id); n++) id = `n${i + 1}-${n}`;
 		taken.add(id);
@@ -713,7 +716,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	)
 		view.accountingLaundered = true;
 	// F-28: duplicate/empty raw ids dropped from the rendered set (first-wins, matching PlanView) flag the record laundered even without stamps, so GraphView never attests a clean node set PlanView suppresses.
-	if (unstamped.length < readAll.length) view.accountingLaundered = true;
+	if (hasDroppedRawIds || unstamped.length < readAll.length) view.accountingLaundered = true;
 	return view;
 }
 

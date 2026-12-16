@@ -113,6 +113,25 @@ describe("buildGraphView", () => {
 		expect(view(g).accountingLaundered).toBe(true);
 	});
 
+	test("F-34: empty and truncation-colliding unstamped ids flag accountingLaundered", () => {
+		const empty: ThoughtGraph = {
+			...SMALL,
+			nodes: SMALL.nodes.map((n, i) => (i < 2 ? { ...n, id: "" } : n)),
+		};
+		expect(view(empty).accountingLaundered).toBe(true);
+		const colliding: ThoughtGraph = {
+			...SMALL,
+			nodes: SMALL.nodes.map((n, i) =>
+				i === 0
+					? { ...n, id: `${"a".repeat(50)}x` }
+					: i === 1
+						? { ...n, id: `${"a".repeat(50)}y` }
+						: n,
+			),
+		};
+		expect(view(colliding).accountingLaundered).toBe(true);
+	});
+
 	test("F-28: stamp sums under a mismatching recorded line fall back to the derived line, matching buildPlanView", () => {
 		const g: ThoughtGraph = {
 			...SMALL,
