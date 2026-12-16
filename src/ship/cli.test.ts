@@ -3893,6 +3893,82 @@ describe("session↔PR binding commands", () => {
 		expect(String(out.output.reason)).not.toContain("replacement PR not verified");
 	});
 
+	test("F-4/F-5/F-6: origin/author swaps during prStatus, a null prior PR, and an unproven base on rebind", async () => {
+		const rewrite = (mutate: (record: Record<string, unknown>) => void) => {
+			const record = JSON.parse(readFileSync(bindPath(), "utf8")) as Record<string, unknown>;
+			mutate(record);
+			writeFileSync(bindPath(), JSON.stringify(record));
+		};
+		const racingWith = (
+			baseDeps: ShipDeps,
+			mutate: (record: Record<string, unknown>) => void,
+		): ShipDeps => ({
+			...baseDeps,
+			github: (cwd) => {
+				const inner = baseDeps.github(cwd);
+				return {
+					...inner,
+					prStatus: (n, repo) => {
+						rewrite(mutate);
+						return inner.prStatus(n, repo);
+					},
+				};
+			},
+		});
+		// F-4 (bind): workRepos swapped during the GitHub call no longer proves o/r.
+		seedSession();
+		const originSwap = await runShip(
+			bindArgv(),
+			racingWith(deps(), (r) => {
+				r.workRepos = ["evil/repo"];
+			}),
+		);
+		expect(originSwap.output).toMatchObject({ ok: false });
+		expect(String(originSwap.output.reason)).toContain("changed before the bind");
+		expect(readShip(bindPath())?.pr).toBeUndefined();
+		// F-4 (mark-merged): origin swapped during the GitHub call.
+		seedSession();
+		await runShip(bindArgv(), deps());
+		const mergedOriginSwap = await runShip(
+			["mark-merged", "--state", bindPath()],
+			racingWith(deps({ status: { state: "MERGED", headSha: "abc1234" } }), (r) => {
+				r.workRepos = ["evil/repo"];
+			}),
+		);
+		expect(mergedOriginSwap.output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.phase).not.toBe("merged");
+		// F-4 (mark-merged): recorded author swapped, same number/repo/head/base/url.
+		seedSession();
+		await runShip(bindArgv(), deps());
+		const authorSwap = await runShip(
+			["mark-merged", "--state", bindPath()],
+			racingWith(deps({ status: { state: "MERGED", headSha: "abc1234" } }), (r) => {
+				const ship = r.ship as { pr?: { author?: string } };
+				if (ship.pr) ship.pr.author = "mallory";
+			}),
+		);
+		expect(authorSwap.output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.phase).not.toBe("merged");
+		// F-5: a null prior PR binds as no prior instead of throwing.
+		seedSession({ phase: "pr-open", rounds: [], pr: null, updatedAt: 1 });
+		const nullPrior = await runShip(bindArgv(), deps());
+		expect(nullPrior.output).toMatchObject({ ok: true, done: true, pr: { number: 7 } });
+		// F-6: same-PR rebind, GitHub omits base and the prior base is unusable: the
+		// explicit --base value must not be persisted as if proven.
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "", repo: "o/r" },
+			updatedAt: 1,
+		});
+		const unprovenBase = await runShip(
+			bindArgv(["--base", "develop"]),
+			deps({ status: { base: undefined } }),
+		);
+		expect(unprovenBase.output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.pr?.base).toBe("");
+	});
+
 	test("bound on a missing file and find on a missing directory are data errors at exit 0", async () => {
 		mkdirSync(sessionsDir(), { recursive: true });
 		rmSync(bindPath(), { force: true });

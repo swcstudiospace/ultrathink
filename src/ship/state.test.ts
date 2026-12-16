@@ -407,6 +407,28 @@ describe("bindShip", () => {
 		expect(result.ship?.pr).toEqual(PR7);
 	});
 
+	test("expectedOrigins and the full expectedPriorPr snapshot are rechecked under lock (F-4)", () => {
+		seed({ workRepos: ["evil/repo"], ship: { phase: "pr-open", rounds: [], pr: PR7, updatedAt: 5 } });
+		const before = readFileSync(statePath, "utf8");
+		expect(bindShip(statePath, PR7, { expectedOrigins: ["acme/widgets"] }, 100).outcome).toBe("mismatch");
+		expect(readFileSync(statePath, "utf8")).toBe(before);
+		seed({
+			workRepos: ["acme/widgets"],
+			ship: { phase: "pr-open", rounds: [], pr: { ...PR7, author: "dev" }, updatedAt: 5 },
+		});
+		expect(
+			bindShip(statePath, PR7, { expectedPriorPr: { ...PR7, author: "mallory" } }, 100).outcome,
+		).toBe("mismatch");
+		expect(
+			bindShip(
+				statePath,
+				PR7,
+				{ expectedPriorPr: { ...PR7, author: "dev", base: "develop" } },
+				100,
+			).outcome,
+		).toBe("mismatch");
+	});
+
 	test("re-binding the same PR with a new head resets review/merge state (attempts log kept)", () => {
 		const round = {
 			source: "cli" as const,
@@ -610,6 +632,33 @@ describe("markShipMerged", () => {
 		expect(markShipMerged(statePath, { expectedPr: PR7 }, 200).outcome).toBe("mismatch");
 		expect(readFileSync(statePath, "utf8")).toBe(before);
 		expect(markShipMerged(statePath, { expectedPr: PR8 }, 200).outcome).toBe("merged");
+	});
+
+	test("expectedPr author/base and expectedOrigins are rechecked under lock (F-4)", () => {
+		seed({
+			workRepos: ["acme/widgets"],
+			ship: { phase: "pr-open", rounds: [], pr: { ...PR7, author: "dev" }, updatedAt: 5 },
+		});
+		const before = readFileSync(statePath, "utf8");
+		expect(markShipMerged(statePath, { expectedPr: { ...PR7, author: "mallory" } }, 200).outcome).toBe("mismatch");
+		expect(
+			markShipMerged(statePath, { expectedPr: { ...PR7, author: "dev", base: "develop" } }, 200).outcome,
+		).toBe("mismatch");
+		expect(
+			markShipMerged(
+				statePath,
+				{ expectedPr: { ...PR7, author: "dev" }, expectedOrigins: ["evil/repo"] },
+				200,
+			).outcome,
+		).toBe("mismatch");
+		expect(readFileSync(statePath, "utf8")).toBe(before);
+		expect(
+			markShipMerged(
+				statePath,
+				{ expectedPr: { ...PR7, author: "dev" }, expectedOrigins: ["acme/widgets"] },
+				200,
+			).outcome,
+		).toBe("merged");
 	});
 
 	test("recorded merge for the same commit in a short/uppercase form is idempotent", () => {

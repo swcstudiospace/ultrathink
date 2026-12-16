@@ -258,6 +258,50 @@ function prRepo(pr: PrRef): string | undefined {
 	return match ? `${match[1]}/${match[2]}`.toLowerCase() : undefined;
 }
 
+/** Repos the record itself proves it worked in (`workRepos`, else the plan's labelled repo); valid entries only. */
+function originRepos(record: Record<string, unknown>): string[] {
+	const repos: string[] = [];
+	if (Array.isArray(record.workRepos))
+		for (const repo of record.workRepos)
+			if (typeof repo === "string" && isValidRepo(repo)) repos.push(repo);
+	const plan = record.plan;
+	const labelled =
+		plan && typeof plan === "object" && !Array.isArray(plan)
+			? (plan as { task?: { repo?: unknown } }).task?.repo
+			: undefined;
+	if (typeof labelled === "string" && isValidRepo(labelled)) repos.push(labelled);
+	return repos;
+}
+
+/** Case-insensitive multiset equality for origin snapshots (order-insensitive, duplicates kept). */
+function sameOrigins(a: string[], b: string[]): boolean {
+	if (a.length !== b.length) return false;
+	const norm = (xs: string[]) => xs.map((x) => x.toLowerCase()).sort();
+	const [na, nb] = [norm(a), norm(b)];
+	return na.every((v, i) => v === nb[i]);
+}
+
+/** Author snapshot equality: both absent (legacy) or the same login case-insensitively. */
+function sameAuthor(a: unknown, b: unknown): boolean {
+	if (a === undefined || b === undefined) return a === b;
+	return typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+}
+
+/** Full locked snapshot equality for a PR ref: number/repo/head plus author, base and url. */
+function samePrSnapshot(a: PrRef, b: PrRef): boolean {
+	return (
+		a.number === b.number &&
+		prRepo(a) !== undefined &&
+		prRepo(a) === prRepo(b) &&
+		sameHead(a.head, b.head) &&
+		sameAuthor(a.author, b.author) &&
+		a.base === b.base &&
+		typeof a.url === "string" &&
+		typeof b.url === "string" &&
+		a.url.toLowerCase() === b.url.toLowerCase()
+	);
+}
+
 type BindShipOutcome = "bound" | "updated" | "refused" | "mismatch" | "unavailable" | "invalid" | "missing";
 
 export interface BindShipResult {
@@ -287,6 +331,8 @@ export function bindShip(
 	opts: {
 		replace?: boolean;
 		expectedPriorPr?: PrRef | null;
+		/** Origin repos verified from the caller's snapshot; the locked record must still prove exactly these. */
+		expectedOrigins?: string[];
 		/** Revalidated under the lock before any read/write (parent-swap TOCTOU confinement). */
 		confine?: (statePath: string) => boolean;
 	} = {},
@@ -313,23 +359,26 @@ export function bindShip(
 			if (!isValidPrRef(pr)) return { outcome: "invalid" };
 			const incomingRepo = prRepo(pr);
 			const priorRepo = priorPr ? prRepo(priorPr) : undefined;
-			// Locked re-verification of the caller's prior-PR snapshot on every path (same-PR,
-			// finished-archive and replace alike): `null` expects no prior PR, a value expects
-			// exactly that PR (number/repo/head) still bound. Any change since the snapshot
-			// mismatches instead of being silently updated/displaced.
+			// Locked re-verification of the caller's snapshots on every path: the origin
+			// repos it verified against pre-GitHub (exactly, and still proving the incoming
+			// repo) and the prior PR (`null` expects none; a value expects exactly that PR
+			// — number/repo/head/author/base/url — still bound). Any change since the
+			// snapshot mismatches instead of being silently updated/displaced.
+			if (opts.expectedOrigins !== undefined) {
+				const lockedOrigins = originRepos(record);
+				if (
+					!sameOrigins(lockedOrigins, opts.expectedOrigins) ||
+					incomingRepo === undefined ||
+					!lockedOrigins.some((o) => o.toLowerCase() === incomingRepo.toLowerCase())
+				)
+					return { outcome: "mismatch" };
+			}
 			if (opts.expectedPriorPr !== undefined) {
 				const expected = opts.expectedPriorPr;
 				if (expected === null) {
 					if (priorPr) return { outcome: "mismatch" };
-				} else {
-					const matches =
-						priorPr !== undefined &&
-						priorPr.number === expected.number &&
-						priorRepo !== undefined &&
-						prRepo(expected) !== undefined &&
-						priorRepo === prRepo(expected) &&
-						sameHead(priorPr.head, expected.head);
-					if (!matches) return { outcome: "mismatch" };
+				} else if (priorPr === undefined || !samePrSnapshot(priorPr as PrRef, expected)) {
+					return { outcome: "mismatch" };
 				}
 			}
 			const samePr =
@@ -451,6 +500,8 @@ export function markShipMerged(
 		mergedAt?: number;
 		mergeSha?: string;
 		expectedPr?: PrRef;
+		/** Origin repos verified from the caller's snapshot; the locked record must still prove exactly these. */
+		expectedOrigins?: string[];
 		/** Revalidated under the lock before any read/write (parent-swap TOCTOU confinement). */
 		confine?: (statePath: string) => boolean;
 	} = {},
@@ -469,14 +520,15 @@ export function markShipMerged(
 			if (!isValidPrRef(pr) || (opts.expectedPr !== undefined && !isValidPrRef(opts.expectedPr)))
 				return { outcome: opts.expectedPr ? "mismatch" : "unbound" };
 			// The caller verified a snapshot on GitHub before this locked write; only stamp the
-			// merge when the bound PR is still that verified one (same number/repo, same head).
-			if (opts.expectedPr) {
-				const expected = opts.expectedPr;
-				const repoMatches =
-					prRepo(pr) !== undefined && prRepo(pr) === prRepo(expected);
-				if (pr.number !== expected.number || !repoMatches || !sameHead(pr.head, expected.head))
-					return { outcome: "mismatch" };
-			}
+			// merge when the bound PR is still that verified one (number/repo/head/author/base/
+			// url) and the locked record still proves exactly the origin repos verified then.
+			if (
+				opts.expectedOrigins !== undefined &&
+				!sameOrigins(originRepos(record), opts.expectedOrigins)
+			)
+				return { outcome: "mismatch" };
+			if (opts.expectedPr && !samePrSnapshot(pr, opts.expectedPr))
+				return { outcome: "mismatch" };
 			if (prior.phase === "merged") {
 				const recorded = [...(Array.isArray(prior.attempts) ? prior.attempts : [])]
 					.reverse()

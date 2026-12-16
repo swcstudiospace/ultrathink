@@ -2122,7 +2122,14 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	const record = readRecordNoFollow(resolve(ctx.statePath));
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
-	const priorPr = record?.ship?.pr;
+	// A corrupt/partial ship section can carry `pr: null` (or any non-object): normalize
+	// it to no prior PR, exactly as bindShip does under the lock, so the same-PR checks
+	// below never dereference null and the locked re-check expects no prior.
+	const rawPriorPr = record?.ship?.pr;
+	const priorPr =
+		rawPriorPr && typeof rawPriorPr === "object" && !Array.isArray(rawPriorPr)
+			? rawPriorPr
+			: undefined;
 	// Verify against the caller-named repo explicitly (`gh --repo`), never the cwd's repo: a cwd an
 	// attacker controls must not make the check tautological, and a documented invocation with no
 	// --cwd must work outside that repo's checkout. When the session record proves the repos it
@@ -2161,26 +2168,30 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		priorPr.number === pr.number &&
 		priorRepo !== undefined &&
 		priorRepo.toLowerCase() === (pr.repo ?? "").toLowerCase();
-	const boundPr: PrRef = {
-		...pr,
-		head: status?.headSha ?? pr.head,
-		base:
-			status?.base ??
-			(samePriorPr && typeof priorPr.base === "string" && priorPr.base ? priorPr.base : pr.base),
-		author: status?.author,
-	};
-	// Base must be GitHub-proven (or the same prior PR's): never persist the '--base' default silently.
-	if (!status?.base && !samePriorPr)
+	// Base must be GitHub-proven (or the same prior PR's proven base): never persist the
+	// '--base' default/'main' fallback silently, even on a same-PR rebind whose prior
+	// base is missing/empty/unusable.
+	const priorBase =
+		samePriorPr && typeof priorPr.base === "string" && priorPr.base ? priorPr.base : undefined;
+	const provenBase = status?.base ? status.base : priorBase;
+	if (!provenBase)
 		return {
 			ok: false,
 			done: false,
 			reason: replace ? "replacement PR not verified on GitHub" : "PR not verified on GitHub",
 		};
+	const boundPr: PrRef = {
+		...pr,
+		head: status?.headSha ?? pr.head,
+		base: provenBase,
+		author: status?.author,
+	};
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
 	const result = bindShip(ctx.statePath, boundPr, {
 		replace,
 		expectedPriorPr: priorPr ?? null,
+		expectedOrigins: sessionOriginRepos(record),
 		confine: (p) => inSessionsDir(p),
 	});
 	switch (result.outcome) {
@@ -2460,6 +2471,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 	const result = markShipMerged(ctx.statePath, {
 		...opts,
 		...(pr ? { expectedPr: pr } : {}),
+		expectedOrigins: sessionOriginRepos(boundRecord),
 		confine: (p) => inSessionsDir(p),
 	});
 	switch (result.outcome) {

@@ -1,20 +1,22 @@
 {
-  "briefHash": "02ecc2e30cb442fa5f46d0bf5d0361d12094b1d010e0f5b37a3651e3ff51a316",
+  "briefHash": "4e93e1040e7e8747df6ceffab2668650b0b57f2df4b7375f72a97ba795c7d246",
   "verdict": {
-    "briefHash": "02ecc2e30cb442fa5f46d0bf5d0361d12094b1d010e0f5b37a3651e3ff51a316",
+    "briefHash": "4e93e1040e7e8747df6ceffab2668650b0b57f2df4b7375f72a97ba795c7d246",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "c2c3704e98c595d97d413d1aebd3e610b4d9cc01",
+    "headSha": "94fc77af77719cf5081db441860aee793063b581",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
-      "openMinors": 4,
+      "openMajors": 0,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 2,
-      "caps": [],
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
@@ -25,75 +27,7 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "c2c3704e98c595d97d413d1aebd3e610b4d9cc01",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Security (src/ship/cli.ts hasSymlinkComponent/isExempt): the exemption is tautological for any proper-ancestor symlink of the trusted state dir — realpath(trustedRoot) resolves through that same link,",
-        "body": "Security (src/ship/cli.ts hasSymlinkComponent/isExempt): the exemption is tautological for any proper-ancestor symlink of the trusted state dir — realpath(trustedRoot) resolves through that same link, so realRoot.startsWith(realPrefix+sep) holds by construction for attacker-planted ancestors (e.g. a symlinked HOME/XDG parent) exactly as for macOS /var. trustedSessionsReal() and inSessionsDir() then realpath through the link and agree on the attacker directory, defeating the stated sessions confinement for bind/bound/mark-merged/find.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "c2c3704e98c595d97d413d1aebd3e610b4d9cc01",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness/security (src/ship/cli.ts stepMarkMerged): when the snapshot has no bound PR (pr === null) GitHub verification is skipped and markShipMerged is called without expectedPr, and src/ship/stat",
-        "body": "Correctness/security (src/ship/cli.ts stepMarkMerged): when the snapshot has no bound PR (pr === null) GitHub verification is skipped and markShipMerged is called without expectedPr, and src/ship/state.ts markShipMerged only applies the locked expectedPr check when one is supplied. A concurrent bind landing between the readShip snapshot and the locked write is therefore stamped merged with no MERGED/author/head verification at all.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "c2c3704e98c595d97d413d1aebd3e610b4d9cc01",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness (src/ship/cli.ts stepBind/stepMarkMerged vs src/ship/state.ts bindShip/markShipMerged): origin (workRepos/plan repo), author and base are verified from pre-lock readRecord/readShip snapsho",
-        "body": "Correctness (src/ship/cli.ts stepBind/stepMarkMerged vs src/ship/state.ts bindShip/markShipMerged): origin (workRepos/plan repo), author and base are verified from pre-lock readRecord/readShip snapshots (readFileSync follows symlinks, unlike stepBound/stepFind O_NOFOLLOW reads), but the locked expectedPriorPr/expectedPr rechecks compare only number/repo/head and bindShip/markShipMerged never recheck origin — a swap-and-restore or concurrent rewrite between snapshot and lock can bind/mark against locked state whose origin the verification never proved.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "c2c3704e98c595d97d413d1aebd3e610b4d9cc01",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Correctness (src/ship/cli.ts stepBind samePriorPr): same-PR base preservation requires priorPr.repo to be present inline, ignoring the legacy repo recoverable from priorPr.url that prRepo() in cli.ts/",
-        "body": "Correctness (src/ship/cli.ts stepBind samePriorPr): same-PR base preservation requires priorPr.repo to be present inline, ignoring the legacy repo recoverable from priorPr.url that prRepo() in cli.ts/state.ts provides. A legacy same-PR rebind is thus not recognised as same-prior and, when GitHub omits base, is refused as unverified despite a prior stored base (and an explicit --base, which the !status.base && !samePriorPr guard also rejects).",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "c2c3704e98c595d97d413d1aebd3e610b4d9cc01",
+        "headSha": "94fc77af77719cf5081db441860aee793063b581",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
@@ -102,78 +36,9 @@
           "lineStart": 2140,
           "side": "RIGHT"
         },
-        "title": "Combined symlink confinement bypass: stepBind/stepMarkMerged verify origin/author on GitHub using readRecord/readShip (readFileSync, follows symlinks) or a pre-verification snapshot, then bindShip/mar",
-        "body": "Combined symlink confinement bypass: stepBind/stepMarkMerged verify origin/author on GitHub using readRecord/readShip (readFileSync, follows symlinks) or a pre-verification snapshot, then bindShip/markShipMerged re-read and overwrite via readRecord/writeRecord/writeFileAtomic without O_NOFOLLOW or fd pinning, while inSessionsDir/trustedSessionsReal rely on path-based lstat/realpath checks and a tautologically-granting hasSymlinkComponent exemption. No single check stops a swap between check and use, and the locked write does not re-verify the GitHub-verified identity against the fd/inode actually written.\n\nChain: 1) Attacker obtains write access to a proper ancestor of defaultStateDir() (shared HOME/tmp XDG_STATE_HOME, malicious setup, another local process) or to the sessions directory/parent, and plants/forges a session file, or waits for a legitimate session. 2) hasSymlinkComponent() finds a planted symlink ancestor but isExempt() returns true by construction: realpath(trustedRoot) resolves through that same prefix and startsWith(realpath(prefix)+sep), identical to the genuine macOS /var case, so symlinked-ancestor confinement (F-1/F-3/F-5, and F-6 alone) passes. trustedSessionsReal() then realpaths through the link to the attacker directory, so realDir===trusted. 3) Between the final inSessionsDir() check that precedes GitHub verification and the locked bindShip/markShipMerged re-read/write, attacker swaps sessions/<id>.json (or its parent) for a symlink to a target outside the real sessions dir, or swaps the contents/inode. 4) stepBind reads origin repos/workRepos and priorPr via readRecord() which follows the symlink, stepMarkMerged reads the bound PR via readShip() and re-reads origin via readRecord(); both can be made to present attacker-chosen workRepos containing the attacker's repo and a priorPr matching the verified PR, satisfying originMismatch, author, fork and expectedPriorPr/expectedPr snapshots against a forged record. bindShip/markShipMerged under lock re-read via readRecord() (state.ts, readFileSync) and write via writeRecord()/writeFileAtomic() by path without O_NOFOLLOW/inode revalidation (confine callback is the same path-based inSessionsDir, itself fooled by step 2 or raced in step 3). 5) Result: writes land on the symlink target outside the trusted sessions directory, or a forged in-sessions record is bound/merge-stamped under a GitHub verification performed for a different file/PR. Impact neither finding shows alone: arbitrary session-state file overwrite/clobbering via the atomic write path (path traversal by symlink), forged session<->PR binding and forged merged phase/merge attempt for an attacker PR in an attacker-claimed origin repo, which downstream find/bound/merge-gate consumers trust as a legitimately bound, GitHub-verified ship.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of stepBind/stepMarkMerged readRecord/readShip pre-checks vs bindShip/markShipMerged readRecord/writeRecord under lock, inSessionsDir/trustedSessionsReal/hasSymlinkComponent/isExempt in src/ship/cli.ts and src/ship/state.ts — verification snapshot, confinement check and locked write operate on pathnames/independent opens, none pins dev+ino or uses O_NOFOLLOW on the write path; no deterministic finding this round, hence capped at minor\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "c2c3704e98c595d97d413d1aebd3e610b4d9cc01",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts",
-          "lineStart": 2250,
-          "side": "RIGHT"
-        },
-        "title": "Chained mark-merged race to stamp an unverified PR as merged: when the no-lock snapshot has no validated pr, stepMarkMerged skips all GitHub verification and calls markShipMerged without expectedPr; m",
-        "body": "Chained mark-merged race to stamp an unverified PR as merged: when the no-lock snapshot has no validated pr, stepMarkMerged skips all GitHub verification and calls markShipMerged without expectedPr; markShipMerged then stamps whatever PR is under lock at write time if its own internal checks pass. bindShip concurrent binding (which does not check phase/finished on the null-pr path) can insert that PR between snapshot and lock.\n\nChain: 1) Victim session starts unbound (pr null/absent) or with a corrupt/unvalidated pr normalized away. 2) Attacker/concurrent writer (malicious local process, compromised agent hook, or attacker who can write the session file but cannot pass GitHub author/repo/head verification) calls bind or directly plants a PR record for a third-party, fork, wrong-repo, or never-merged PR after stepMarkMerged's readShip snapshot (boundShip?.pr=null) but before markShipMerged acquires the lock; stepMarkMerged's if(pr) GitHub block — state==MERGED, author==bound/authenticated user, forkUnproven, urlRepo, originMismatch, headVerified — is skipped entirely for the null case and there is no expectedPr to pin the verified snapshot. 3) markShipMerged under lock reads the newly planted pr, validates only isValidPrRef format, finds no expectedPr mismatch (none supplied), and if phase is not already-merged-compatible stamps phase=merged, mergedAt and a passed merge attempt ({step:merge,outcome:passed,headSha:pr.head}) without any GitHub call. 4) Downstream consumers trusting phase=merged/passed merge attempt (find reports history, ship state readers, merge/assessment gates, human/agent deciding the PR merged) accept a PR never verified merged, never author-matched, possibly cross-repo. Neither F-3 (snapshot race) nor the markShipMerged format check alone yields a forged merge stamp; the chain requires the null-pr verification skip in cli.ts composed with the absence of expectedPr and bindShip's ability to change pr under the same lock between check and write.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of stepMarkMerged if(pr){github verification} else markShipMerged({...opts, confine}) with no expectedPr, and markShipMerged in src/ship/state.ts stamping on isValidPrRef alone when expectedPr is undefined; no deterministic finding this round, hence capped at minor\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "c2c3704e98c595d97d413d1aebd3e610b4d9cc01",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts",
-          "lineStart": 360,
-          "side": "RIGHT"
-        },
-        "title": "Chained author-identity laundering at bind and mark-merged: authenticatedGhUser falls through from authenticatedUser to currentUser on any invalid/spoofed/empty first value instead of failing closed, ",
-        "body": "Chained author-identity laundering at bind and mark-merged: authenticatedGhUser falls through from authenticatedUser to currentUser on any invalid/spoofed/empty first value instead of failing closed, and github.ts authenticatedUser accepts any exit-0 stdout trimmed via str() (empty/non-login handling delegated to the caller's regex loop). stepMarkMerged additionally skips the authenticated-user call entirely when pr.author is recorded, trusting continuity status.author==pr.author. Composed, a spoofed recorded author plus a spoofed/fallback authenticated login satisfies both gates for a third-party PR.\n\nChain: 1) Attacker controls a gh shim/fake Github implementation, PATH gh, or the environment of the ship process (malicious devcontainer/setup script, compromised agent tool environment — the same position needed to supply --cwd/--state), returning authenticatedUser='mallory' (spoofed, padded, or a login the real token does not own) and currentUser='dev' (the victim), or vice-versa. 2) authenticatedGhUser() loops [authenticatedUser?.(), currentUser?.()] with optional chaining and returns the first regex-valid login, so an invalid-but-present first identity does not fail closed; it silently falls through to the alias. In createGithub both names point at the same exec, but the Github interface accepts independent fakes/shims, and github.ts authenticatedUser() returns str(stdout.trim()) on exit 0 with no login-shape check of its own, so a shim printing a victim login on stdout is accepted. 3) At bind: attacker PR authored by 'dev' (victim) is queried with repo explicitly, fork/head/url checks pass against GitHub's real data for that PR, but the identity binding it to this session is the shim-supplied authUser — crucially combined with step 4's forged-origin record (chain 1) or a session whose workRepos includes the repo, bindShip stores author=status.author ('dev') under attacker-influenced authentication, creating a trusted-looking bound PR the session/operator did not authorize. 4) At mark-merged (the compounding step): because pr.author is now recorded, stepMarkMerged sets authUser=undefined and never calls authenticatedGhUser at all; it requires only status.author==pr.author. So once a forged/spoofed author is recorded at bind (or planted in a forged session file reached via chain 1), a later token/account switch, token theft rotation, or shim change is never detected — continuity with the recorded string suffices even if the current gh identity is a different user, and for legacy author-less refs the fallthrough in step 2 supplies the missing comparison. 5) Impact: third-party or attacker-transferred PRs can be bound and later merge-stamped as the operator's own verified PR, displacing/evicting the legitimate binding via --replace (archiveShip/bindShip displaced path) or blocking the legitimate PR ('session already bound'), and find/bound consumers present it as current/history. The fallthrough alone is a correctness deviation; it becomes exploitable only chained with recorded-author skipping at mark-merged and the shim/exec trust boundary in github.ts.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of authenticatedGhUser loop in src/ship/cli.ts, authenticatedUser exec in src/ship/github.ts, and stepMarkMerged author-continuity branch (pr.author!==undefined skips authenticatedGhUser); no deterministic finding this round, hence capped at minor\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "c2c3704e98c595d97d413d1aebd3e610b4d9cc01",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts",
-          "lineStart": 345,
-          "side": "RIGHT"
-        },
-        "title": "Chained eviction of a legitimate binding via --replace with an abbreviated/prefix head and folder/origin forgery: bind verification accepts headsCompatible prefix matches (7-char caller head vs GitHub",
-        "body": "Chained eviction of a legitimate binding via --replace with an abbreviated/prefix head and folder/origin forgery: bind verification accepts headsCompatible prefix matches (7-char caller head vs GitHub full head) and stores GitHub's full head, but sameHead exact-equality in bindShip/markShipMerged and the expectedPriorPr snapshot taken from a symlink-following readRecord create mismatched views of identity. Combined with the symlink/origin forge (finding 1), an attacker PR sharing a 7-char head prefix can be verified, displace the legitimate PR under --replace, and reset/launder review state inconsistently across readers.\n\nChain: 1) Legitimate session bound to PR #7 head=fullSHA, phase=ready/needs-fixes with passing rounds/waiver for that head. 2) Attacker who can write the session file via chain 1 (symlinked ancestor/file swap) or influence the bind invocation presents bind --replace for PR #8 (own author via chain 3, repo in forged workRepos) with --head set to a 7-char prefix that headsCompatible/headVerified accepts against an attacker PR whose full head starts with the same 7 chars as a legitimate head, or replays the legitimate 7-char prefix. GitHub status author/fork/url/base checks pass for the attacker's own PR in the origin-forged repo. 3) stepBind snapshots priorPr via readRecord (following any swapped symlink) and passes expectedPriorPr=priorPr??null to bindShip; if the swap in chain 1 changes the file between snapshot/lock, bindShip either mismatches (DoS, legit bind blocked) or — when the forged file presents priorPr equal to the snapshot — archives the legitimate in-flight PR into history as displaced and binds #8. bindShip's samePr/head-changed logic uses exact sameHead, so a short legacy/stored head vs full stored head takes the reset path dropping rounds/waiver/pending but keeping attempts filtered by sameHead — readers using headsCompatible (markShipMerged already-merged idempotence, stepMarkMerged headVerified) still treat short/full as the same commit. 4) Resulting state is internally inconsistent and exploitable: find reports #7 as history and #8 as current for the session, mark-merged can stamp #8 using prefix-compatible head evidence including a legacy short-head recorded merge attempt (headsCompatible in markShipMerged's already-merged check) without that attempt ever having been for the full head, while review rounds for the legitimate head are dropped or, in the sameHead-keeps-rounds rebind path, carried onto the refreshed ref. Neither the prefix verification (intended legacy migration) nor bindShip's exact-head reset alone forges a merge; chained with origin/author forgery and snapshot/swap divergence they let an attacker displace a legitimate verified binding with an attacker PR and inherit trusted find/merged history.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection contrasting headsCompatible/headVerified prefix acceptance in src/ship/cli.ts and src/ship/state.ts with sameHead exact equality in bindShip/markShipMerged expectedPr/already-merged paths, plus bindShip replace/displaced archiving; no deterministic finding this round, hence capped at minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Residual TOCTOU chain survives the PR's O_NOFOLLOW/confine fixes: GitHub/origin verification runs on a pre-lock snapshot, while the locked state layer only re-pins PR number/repo/head, never origin (w",
+        "body": "Residual TOCTOU chain survives the PR's O_NOFOLLOW/confine fixes: GitHub/origin verification runs on a pre-lock snapshot, while the locked state layer only re-pins PR number/repo/head, never origin (workRepos/plan.repo) or author, and writes by pathname.\n\nChain: 1) Attacker with write access to the sessions dir/parent (shared HOME/XDG, malicious local process/setup, compromised hook) swaps the session file contents between stepBind/stepMarkMerged's readRecordNoFollow snapshot and bindShip/markShipMerged's locked re-read, preserving priorPr/pr (number/repo/head) so expectedPriorPr/expectedPr sameHead checks pass, but changing workRepos/plan.repo to attacker repo. 2) GitHub verification (state OPEN/MERGED, author==authenticated or recorded author, forkUnproven, urlRepo, headVerified) was done against the snapshot origin/in another repo query; locked layer never rechecks originMismatch against the bytes it actually writes. 3) bindShip/markShipMerged stamps bound/merged (phase, mergedAt, passed merge attempt) for attacker-chosen origin record. 4) Downstream find/bound/merge-gate consumers trust it as GitHub-verified, session-proven binding — forged binding/merge stamp no single check shows. Requires local write to state dir, hence minor without deterministic corroboration.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection contrasting stepBind/stepMarkMerged originMismatch on readRecordNoFollow snapshot vs bindShip/markShipMerged locked recheck limited to number/repo/head in src/ship/state.ts, with no origin/author revalidation; no deterministic finding this round, capped at minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -190,8 +55,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 2 confidence 0.75"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -201,7 +66,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "4 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -216,7 +81,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "4 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -320,31 +185,33 @@
         }
       ]
     },
-    "synthesisAt": 1797437301666,
-    "signature": "a534e45cb708a1bef7d0e0681f4011072479e9b972df0890c809360b71cb4a94"
+    "synthesisAt": 1797437943884,
+    "signature": "f27be570570451ff3969d58d93bd0d0b37ea550dfd49a2ff52bac127dda2efb2"
   },
   "panelScore": {
-    "score": 0,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 4,
+    "openMajors": 0,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 2,
-    "caps": [],
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 2.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 8,
-    "openMinors": 2,
+    "openMajors": 1,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -367,32 +234,19 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|Chained author-identity laundering at bind and mark-merged: authenticatedGhUser falls through from authenticatedUser to ",
-      "src/ship/cli.ts|security|Chained eviction of a legitimate binding via --replace with an abbreviated/prefix head and folder/origin forgery: bind v",
-      "src/ship/cli.ts|security|Chained mark-merged race to stamp an unverified PR as merged: when the no-lock snapshot has no validated pr, stepMarkMer",
-      "src/ship/cli.ts|security|Combined symlink confinement bypass: stepBind/stepMarkMerged verify origin/author on GitHub using readRecord/readShip (r",
-      "|correctness|Correctness (src/ship/cli.ts stepBind samePriorPr): same-PR base preservation requires priorPr.repo to be present inline",
-      "|correctness|Correctness (src/ship/cli.ts stepBind/stepMarkMerged vs src/ship/state.ts bindShip/markShipMerged): origin (workRepos/pl",
-      "|correctness|Correctness/security (src/ship/cli.ts stepMarkMerged): when the snapshot has no bound PR (pr === null) GitHub verificati",
-      "|correctness|Security (src/ship/cli.ts hasSymlinkComponent/isExempt): the exemption is tautological for any proper-ancestor symlink o"
+      "src/ship/cli.ts|security|Residual TOCTOU chain survives the PR's O_NOFOLLOW/confine fixes: GitHub/origin verification runs on a pre-lock snapshot"
     ],
     "incumbentOnly": [
-      "src/ship/cli.ts|correctness|Correctness: authenticatedGhUser loops over [authenticatedUser?.(), currentUser?.()] and returns the first valid login. ",
-      "src/ship/cli.ts|correctness|Correctness: readRecordNoFollow reads based on fstat size at open but returns undefined on a short read (n<=0) without d",
-      "src/ship/cli.ts|correctness|Correctness: stepBind's samePriorPr base preservation requires priorPr.repo !== undefined, but legacy priors without rep",
-      "src/ship/cli.ts|correctness|Correctness: stepMarkMerged only does GitHub verification when the unlocked readShip snapshot has a validated pr. When p",
-      "src/ship/cli.ts|correctness|Correctness: trustedSessionsReal's fallback for a missing sessions dir returns join(realpath(defaultStateDir()),'session",
-      "src/ship/cli.ts|security|Chain combines (1) stepMarkMerged skipping all GitHub verification when its initial no-lock readShip snapshot has pr==nu",
-      "src/ship/cli.ts|security|Chain combines the symlink-following pre-verification read, the absence of O_NOFOLLOW in the locked state layer, and the",
-      "src/ship/cli.ts|security|Chain combines three independent flaws that each alone fail closed or stay in bounds: (1) hasSymlinkComponent's isExempt",
-      "src/ship/cli.ts|security|Security: hasSymlinkComponent's isExempt accepts any proper ancestor prefix where realpath(trustedRoot) starts with real",
-      "src/ship/cli.ts|security|Security: stepBind reads the session via readRecord (readFileSync follows symlinks) before GitHub verification and stepM"
+      "src/ship/cli.ts|correctness|An unverified base can be persisted on a same-PR rebind: when GitHub omits base and the same prior PR has no usable base",
+      "src/ship/cli.ts|correctness|stepBind crashes on a null prior PR: priorPr is record.ship.pr, which is null for a corrupt or partial ship section with",
+      "src/ship/cli.ts|security|Locked recheck does not re-verify origin or recorded author: stepBind and stepMarkMerged check sessionOriginRepos and au",
+      "src/ship/state.ts|security|Origin/author identity is verified only on the pre-lock snapshot, while the locked writers re-check only pr number/repo/"
     ]
   },
   "perLens": [
@@ -405,9 +259,9 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -419,7 +273,7 @@
     },
     {
       "lens": "security",
-      "raised": 4,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -433,7 +287,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-c2c3704e98c5",
+    "runId": "ci-swcstudiospace/ultrathink-515-94fc77af7771",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
