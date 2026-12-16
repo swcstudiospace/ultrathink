@@ -1,19 +1,19 @@
 {
-  "briefHash": "93abaa28cd96d16fcbde272b74c6161737cf9be8f17067100a2e5a4fac9dd043",
+  "briefHash": "5d3517996e20854503e7d082da061fe1bd982031e89b1d047f839e510eca4e22",
   "verdict": {
-    "briefHash": "93abaa28cd96d16fcbde272b74c6161737cf9be8f17067100a2e5a4fac9dd043",
+    "briefHash": "5d3517996e20854503e7d082da061fe1bd982031e89b1d047f839e510eca4e22",
     "repo": "swcstudiospace/ultrathink",
     "pr": 538,
-    "headSha": "67b4e441f6daccb8df38d9664b5c4055fa7cd848",
+    "headSha": "3834d9bc0ce85250cf21ffe301f6e81c93d6e313",
     "round": 1,
     "score": {
-      "score": 3,
+      "score": 0.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 4,
+      "openMajors": 4,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 2,
+      "minorDeduction": 0.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,18 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 538,
-        "headSha": "67b4e441f6daccb8df38d9664b5c4055fa7cd848",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/findings.ts",
-          "lineStart": 462,
-          "side": "RIGHT"
-        },
-        "title": "PR author can shrink a flagged file below a finding's cited lineEnd (by deleting trailing/padding lines or compacting the file) while leaving the vulnerable code intact earlier in the file; readjudica",
-        "body": "PR author can shrink a flagged file below a finding's cited lineEnd (by deleting trailing/padding lines or compacting the file) while leaving the vulnerable code intact earlier in the file; readjudicateLedger §3.2 then marks the still-live finding 'superseded', removing it from scoring without any fix.\n\nChain: 1) Reviewer raises a located finding (e.g. line 90-100) on a vulnerable construct at lines 10-20 with cited lineEnd near EOF. 2) Untrusted PR author pushes a commit deleting ~20 trailing comment/blank lines, file now 80 lines, vulnerable code unchanged. 3) Next run: submitted head differs from finding.headSha, fileContent path exists, lineEnd(100) > lineCount(80) → disposition=superseded, roundResolved set, isOpenForScoring=false. 4) computeDriverScore excludes superseded (case8: superseded major alone scores 5), verdict can go 'armed'/merge despite defect persisting. Re-raise only helps if reviewer re-flags the moved/compacted code in the same round; a fix-loop that stops on score 5 or a reviewer anchoring to new lines misses it.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: §3.1/§3.2 both close on shape (absence/length) not on defect removal, and isOpenForScoring treats superseded as resolved unconditionally (no evidence check unlike waived/false-positive)\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "3834d9bc0ce85250cf21ffe301f6e81c93d6e313",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/findings.ts readjudicateLedger sections 3.1/3.2: deleting or renaming the cited file, or shrinking it below the cited lineEnd, marks a finding superseded and isOpenForScoring excludes it from",
+        "body": "src/ship/findings.ts readjudicateLedger sections 3.1/3.2: deleting or renaming the cited file, or shrinking it below the cited lineEnd, marks a finding superseded and isOpenForScoring excludes it from the score, with no check that the defect was removed rather than moved to another path or merely shifted by deleting lines.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -48,18 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 538,
-        "headSha": "67b4e441f6daccb8df38d9664b5c4055fa7cd848",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/findings.ts",
-          "lineStart": 443,
-          "side": "RIGHT"
-        },
-        "title": "PR author can delete/rename the flagged file in a later commit (without fixing the defect, e.g. moving vulnerable code to a new path or inlining it) and §3.1 supersedes the finding permanently; combin",
-        "body": "PR author can delete/rename the flagged file in a later commit (without fixing the defect, e.g. moving vulnerable code to a new path or inlining it) and §3.1 supersedes the finding permanently; combined with scoring exclusion this unblocks merge.\n\nChain: 1) Finding anchored at src/a.ts. 2) Author moves/renames vulnerable code to src/b.ts (or deletes src/a.ts and pastes logic elsewhere) in a fix commit. 3) readjudicateLedger: path absent from git ls-tree head tree → status=superseded with 'absent from head tree' evidence, regardless of whether code moved. 4) isOpenForScoring=false, driver score rises to 5 if no other open findings. 5) Only mitigation is reviewer re-raising equivalent finding on src/b.ts in a later round; if fix loop terminates on score/armed status after re-adjudication round, moved defect ships. This is broader than legitimate deleted-artifact staleness the feature intends.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: test case2 explicitly closes deleted-file findings as superseded and case8 shows superseded majors are unscored\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "3834d9bc0ce85250cf21ffe301f6e81c93d6e313",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/findings.ts normaliseFindingPath only strips a leading ./ and converts backslashes; variants such as src/./a.ts, src//a.ts, /src/a.ts, or differently-cased paths do not match canonical git ls",
+        "body": "src/ship/findings.ts normaliseFindingPath only strips a leading ./ and converts backslashes; variants such as src/./a.ts, src//a.ts, /src/a.ts, or differently-cased paths do not match canonical git ls-tree paths and are falsely superseded under section 3.1.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -71,18 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 538,
-        "headSha": "67b4e441f6daccb8df38d9664b5c4055fa7cd848",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/muse-ci.ts",
-          "lineStart": 585,
-          "side": "RIGHT"
-        },
-        "title": "Disposition-marker trust is derived solely from repo slug owner + a hardcoded bot login, with reason = any non-empty suffix; any actor able to post as repo owner (owner-authored PRs, compromised owner",
-        "body": "Disposition-marker trust is derived solely from repo slug owner + a hardcoded bot login, with reason = any non-empty suffix; any actor able to post as repo owner (owner-authored PRs, compromised owner account, or users who can commit as the bot via the review App mentioning markers) can waive/false-positive arbitrary major findings with a one-word reason and clear the gate. Latest-marker-wins also lets a later owner (or bot) marker override a disputed/open state without re-review.\n\nChain: 1) Major finding F-1 blocks merge (score <5). 2) Comment author == repoOwner (input.repo.split('/')[0]) or 'muse-code-review[bot]' posts 'muse-disposition: F-1 waived x' (reason gate passes on 'x'). 3) applyDispositionMarkers sets status=waived, roundResolved, isOpenForScoring=false. 4) Verdict scores as if resolved; no check that author differs from PR author, that reason substantiates, or that disputed finding was independently re-reviewed. In owner-authored/owner-collaborator PRs (common for automated/fix PRs where PR author may be owner-controlled bot/human) self-waiver defeats the gate. Same chain via bot: any prompt-injection that causes muse-code-review[bot] to emit a marker line in an issue comment would be honoured in next run (regex scans every line of every bot comment body, including quoted/tool output).",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: applyDispositionMarkers accepts any non-empty reason and latest marker wins, exempting only addressed/superseded; disputed-only protection is symmetric (owner can flip disputed->waived)\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "3834d9bc0ce85250cf21ffe301f6e81c93d6e313",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-ci.ts derives allowedMarkerAuthors solely from the repo slug owner plus muse-code-review[bot], with no PR-author distinction and any non-empty reason accepted; an owner-authored PR can t",
+        "body": "src/ship/muse-ci.ts derives allowedMarkerAuthors solely from the repo slug owner plus muse-code-review[bot], with no PR-author distinction and any non-empty reason accepted; an owner-authored PR can therefore self-waive a major finding, and per-line scanning of bot comments honours marker text quoted inside bot output.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -94,18 +76,35 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 538,
-        "headSha": "67b4e441f6daccb8df38d9664b5c4055fa7cd848",
+        "headSha": "3834d9bc0ce85250cf21ffe301f6e81c93d6e313",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/findings.ts applyDispositionMarkers does not record ignored markers in appliedDispositionCommentIds, so a marker naming a not-yet-raised finding id is replayed on a later run and applied to t",
+        "body": "src/ship/findings.ts applyDispositionMarkers does not record ignored markers in appliedDispositionCommentIds, so a marker naming a not-yet-raised finding id is replayed on a later run and applied to that finding once it exists.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 538,
+        "headSha": "3834d9bc0ce85250cf21ffe301f6e81c93d6e313",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts",
-          "lineStart": 689,
+          "lineStart": 585,
           "side": "RIGHT"
         },
-        "title": "Re-adjudication fileContent reads join(cwd, path) with only a '..' substring check, and tree/path values come from finding.location.path / git ls-tree on an attacker-controlled checkout; a path like '",
-        "body": "Re-adjudication fileContent reads join(cwd, path) with only a '..' substring check, and tree/path values come from finding.location.path / git ls-tree on an attacker-controlled checkout; a path like 'a/../../etc/...' variant without literal '..' (absolute path, symlink component, or backslash on some platforms) or a symlinked file in the PR can make lineCount read arbitrary/symlink-target content, falsely superseding or failing to supersede — weaker chain, gated by reviewer-controllable path.\n\nChain: 1) Attacker PR adds symlink at flagged path pointing to a short file (or sets finding path via crafted review output if reviewer is influenced). 2) readFileSync(join(cwd, path)) following symlink returns few lines. 3) §3.2 closes finding as superseded even though real target/code longer/live. Absolute paths: join(cwd, '/etc/passwd') in Node discards cwd → reads outside checkout (info disclosure is only lineCount in evidence, but closure decision based on external file). '..' substring check does not block absolute or symlink traversal.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: snapshot built from attacker-controlled local checkout (git ls-tree HEAD) and fail-open elsewhere shows trust in checkout contents for a security gate\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Bot-identity marker trust combines with unsanitised verdict rendering to allow PR-author self-waiver: the verdict comment is posted by muse-code-review[bot] and is itself an issue comment read back ne",
+        "body": "Bot-identity marker trust combines with unsanitised verdict rendering to allow PR-author self-waiver: the verdict comment is posted by muse-code-review[bot] and is itself an issue comment read back next run, and applyDispositionMarkers scans every line of every allowlisted comment including the bot's own. A marker line echoed into the bot's verdict (via a reviewer-quoted attacker string in a finding/evidence field rendered multi-line) is therefore honoured on the next run as if the bot had deliberately waived the finding.\n\nChain: 1) Attacker-controlled PR content (code/comment/string) contains a line 'muse-disposition: F-1 waived <reason>'. 2) The LLM reviewer, quoting the vulnerable snippet, copies that line into a finding body/title/evidence that buildVerdictComment renders into the bot-posted verdict issue comment (readjudicated/open-finding lines are not stripped of muse-disposition: lines). 3) The verdict is posted by muse-code-review[bot], which is in allowedMarkerAuthors ([repoOwner, 'muse-code-review[bot]']). 4) Next run readDispositionCommentsWithGh fetches all issue comments including that verdict, applyDispositionMarkers splits on \\n, trims each line and matches MARKER_PATTERN, author gate passes (bot), reason gate passes on attacker's suffix. 5) F-1 becomes waived/false-positive, roundResolved set, isOpenForScoring=false even if the finding was disputed/open, score can reach 5 and the gate arms for merge - self-waiver by the untrusted PR author through the trusted bot's own mouth, requiring no owner action and no prompt-injection of the bot's intent, only quoting of attacker text.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: allowedMarkerAuthors includes the bot login in src/ship/muse-ci.ts buildVerdictComment renders reviewer/attacker-derived finding text into that same bot issue comment in src/ship/muse-verdict-comment.ts, and readDispositionCommentsWithGh reads issue comments back with no exclusion for the verdict comment or quoted/code-fenced lines\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -118,12 +117,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "1 parts across 5 files"
+        "detail": "2 parts across 6 files"
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 3 confidence 0.72"
       },
       {
         "stage": "claude",
@@ -133,7 +132,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "4 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -143,12 +142,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "4 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -252,17 +251,17 @@
         }
       ]
     },
-    "synthesisAt": 1797463136344,
-    "signature": "7e8764935eb9dc009fc40333a068ee5a5165eb9d5701027a97f592047863b1b1"
+    "synthesisAt": 1797463909028,
+    "signature": "331e87860384ff406a61f2ecde526c36da275ccbbaa5f57a6692ba62e50617ac"
   },
   "panelScore": {
-    "score": 3,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 4,
+    "openMajors": 4,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -270,10 +269,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 3,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 5,
+    "openBlockers": 0,
+    "openMajors": 0,
     "openMinors": 8,
     "openNits": 0,
     "minorDeduction": 2,
@@ -294,7 +293,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -305,26 +304,21 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/findings.ts|security|PR author can delete/rename the flagged file in a later commit (without fixing the defect, e.g. moving vulnerable code t",
-      "src/ship/findings.ts|security|PR author can shrink a flagged file below a finding's cited lineEnd (by deleting trailing/padding lines or compacting th",
-      "src/ship/muse-ci.ts|security|Disposition-marker trust is derived solely from repo slug owner + a hardcoded bot login, with reason = any non-empty suf",
-      "src/ship/muse-ci.ts|security|Re-adjudication fileContent reads join(cwd, path) with only a '..' substring check, and tree/path values come from findi"
+      "src/ship/muse-ci.ts|security|Bot-identity marker trust combines with unsanitised verdict rendering to allow PR-author self-waiver: the verdict commen",
+      "|correctness|src/ship/findings.ts applyDispositionMarkers does not record ignored markers in appliedDispositionCommentIds, so a marke",
+      "|correctness|src/ship/findings.ts normaliseFindingPath only strips a leading ./ and converts backslashes; variants such as src/./a.ts",
+      "|correctness|src/ship/findings.ts readjudicateLedger sections 3.1/3.2: deleting or renaming the cited file, or shrinking it below the",
+      "|correctness|src/ship/muse-ci.ts derives allowedMarkerAuthors solely from the repo slug owner plus muse-code-review[bot], with no PR-"
     ],
     "incumbentOnly": [
-      "src/ship/findings.ts|correctness|Disposition markers are re-applied from scratch on every run with round=startRound, with no record of which comment ids ",
-      "src/ship/findings.ts|correctness|False superseded closures (gate bypass): readjudicateLedger compares finding.location.path verbatim against git ls-tree ",
-      "src/ship/findings.ts|correctness|§3.2 line-count uses content.split('\\n').length, so a file ending with a trailing newline counts one phantom line ('a\\nb",
-      "src/ship/findings.ts|security|File-deletion supersession (§3.1) combined with relocation evades the gate: deleting the cited path supersedes the findi",
-      "src/ship/findings.ts|security|PR author can get a major finding auto-superseded (and unscored) by shrinking the cited file below the finding's lineEnd",
-      "src/ship/findings.ts|security|readjudicateLedger records plain reviewer-supplied paths in evidence as 'evidence: ... at ${input.headSha}'. Those paths",
-      "src/ship/muse-ci.test.ts|test-quality|Integration test only covers the happy path with an injected snapshot (changedFiles/treeFiles hand-built) and readDispos",
-      "src/ship/muse-ci.ts|correctness|# Re-adjudication is DEAD CODE on the default path. buildSnapshot() in muse-ci.ts builds changedFiles from getPrFiles(),",
-      "src/ship/muse-ci.ts|correctness|Author allowlist is derived from the repo slug string (input.repo.split('/')[0]) and compared case-sensitively, while Gi",
-      "src/ship/muse-ci.ts|correctness|Empty-tree fail-open is wrong for the all-deleted case and masks errors: `if (files.length > 0) treeFiles = new Set(file",
-      "src/ship/muse-ci.ts|security|Self-injection via the bot's own comments: applyDispositionMarkers honours markers from 'muse-code-review[bot]' (allowed",
-      "src/ship/muse-ci.ts|security|Snapshot/fileContent path handling is only substring-checked for '..': buildSnapshot's fileContent rejects paths contain",
-      "src/ship/muse-ci.ts|security|fileContent path-traversal guard is incomplete: only blocks substring '..', not absolute paths, backslash traversal on W",
-      "src/ship/muse-verdict-comment.ts|correctness|Location-less findings are now partitioned into 'Outstanding findings — needs human disposition:' in the verdict but ren"
+      "src/ship/findings.ts|security|Chained gate bypass: path-absence supersession (§3.1) and line-shrink supersession (§3.2) both close a finding solely on",
+      "src/ship/findings.ts|security|Section 3.1 supersedes any open finding whose normalised path is absent from the head tree, with no check whether the co",
+      "src/ship/findings.ts|security|Section 3.2 supersedes based only on length: cited lineEnd greater than the current line count. Compacting the file by r",
+      "src/ship/muse-ci.ts|correctness|The default snapshot lists the head tree with git ls-tree --name-only and parses stdout by splitting on newline and trim",
+      "src/ship/muse-ci.ts|security|Bot self-injection chain amplifies the marker bypass: because muse-code-review[bot] is an allowed marker author and ever",
+      "src/ship/muse-ci.ts|security|Chained path-traversal closure manipulation: fileContent/tree lookups trust reviewer-supplied finding.location.path and ",
+      "src/ship/muse-ci.ts|security|Chained self-waiver: disposition-marker trust derives solely from repo-slug owner plus hardcoded muse-code-review[bot] l",
+      "src/ship/muse-ci.ts|security|Disposition trust is derived solely from the repo slug owner or the muse-code-review[bot] login, with no check that the "
     ]
   },
   "perLens": [
@@ -337,9 +331,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 4,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -351,7 +345,7 @@
     },
     {
       "lens": "security",
-      "raised": 4,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -365,7 +359,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-538-67b4e441f6da",
+    "runId": "ci-swcstudiospace/ultrathink-538-3834d9bc0ce8",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

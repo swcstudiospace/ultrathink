@@ -417,7 +417,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		const ledger = seeded();
 		const { closed } = readjudicateLedger(
 			ledger,
-			{ changedFiles: ["src/other.ts"], treeFiles: new Set(["src/other.ts"]) },
+			{ changedFiles: ["src/other.ts", "src/a.ts"], treeFiles: new Set(["src/other.ts"]) },
 			{ round: 2, headSha: HEAD_B },
 		);
 		expect(closed.map((f) => f.id)).toEqual(["F-1"]);
@@ -475,7 +475,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		const ledger = seeded();
 		readjudicateLedger(
 			ledger,
-			{ changedFiles: [], treeFiles: new Set(["x.ts"]) },
+			{ changedFiles: ["src/a.ts"], treeFiles: new Set(["x.ts"]) },
 			{ round: 5, headSha: HEAD_B },
 		);
 		ledger.lastRound = 5;
@@ -568,7 +568,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 	// §8.9 / task (9)
 	test("case9: idempotence on a fixed head", () => {
 		const ledger = seeded();
-		const snap = { changedFiles: [], treeFiles: new Set(["x.ts"]) };
+		const snap = { changedFiles: ["src/a.ts"], treeFiles: new Set(["x.ts"]) };
 		readjudicateLedger(ledger, snap, { round: 2, headSha: HEAD_B });
 		const once = serialiseLedger(ledger);
 		readjudicateLedger(ledger, snap, { round: 2, headSha: HEAD_B });
@@ -598,7 +598,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		});
 		readjudicateLedger(
 			ledgerSafe(hostile),
-			{ changedFiles: [], treeFiles: new Set(["src/a.ts"]) },
+			{ changedFiles: ["src/a`ts\n# injected"], treeFiles: new Set(["src/a.ts"]) },
 			{ round: 2, headSha: HEAD_B },
 		);
 		const ev = hostile.findings[0]?.disposition.evidence ?? "";
@@ -609,7 +609,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 			return l;
 		}
 	});
-	test("§3.2 trailing newline: first line past EOF closes, last real line does not; empty tree still fires §3.1", () => {
+	test("§3.2: line past EOF never closes on length alone (compaction shifts defects up); empty tree with confirmed deletion still fires §3.1", () => {
 		const mkLedger = (line: number) => {
 			const l = createLedger("acme/app", 7);
 			reconcileRound(l, [raw({ line })], { round: 1, headSha: "a".repeat(40) });
@@ -621,12 +621,13 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 			fileContent: () => "a\nb\n",
 		};
 		const pastEof = mkLedger(3);
-		expect(readjudicateLedger(pastEof, snap, { round: 2, headSha: HEAD_B }).closed).toHaveLength(1);
+		expect(readjudicateLedger(pastEof, snap, { round: 2, headSha: HEAD_B }).closed).toEqual([]);
+		expect(pastEof.findings[0]?.disposition.status).toBe("open");
 		const lastLine = mkLedger(2);
 		expect(readjudicateLedger(lastLine, snap, { round: 2, headSha: HEAD_B }).closed).toEqual([]);
 		const emptyTree = mkLedger(12);
 		expect(
-			readjudicateLedger(emptyTree, { changedFiles: [], treeFiles: new Set<string>() }, { round: 2, headSha: HEAD_B }).closed,
+			readjudicateLedger(emptyTree, { changedFiles: ["src/a.ts"], treeFiles: new Set<string>() }, { round: 2, headSha: HEAD_B }).closed,
 		).toHaveLength(1);
 	});
 	test("markers: author gate is case-insensitive; replaying an applied comment does not rewrite its round", () => {
@@ -655,7 +656,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		expect(raised.map((f) => f.id)).toEqual(["F-2"]);
 		expect(ledger.findings[0]?.disposition.status).toBe("waived");
 	});
-	test("case2b: line range out of bounds for a shrunk file closes as superseded (§3.2)", () => {
+	test("case2b: shrunk file (compaction shifts defect up) never closes on length alone (§3.2 removed)", () => {
 		const ledger = seeded();
 		const snap = {
 			changedFiles: ["src/a.ts"],
@@ -663,7 +664,73 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 			fileContent: () => "only\nthree\nlines",
 		};
 		const { closed } = readjudicateLedger(ledger, snap, { round: 2, headSha: HEAD_B });
-		expect(closed).toHaveLength(1);
-		expect(ledger.findings[0]?.disposition.evidence).toContain("out of bounds");
+		expect(closed).toEqual([]);
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+	});
+	test("F-1: absent path without confirmed deletion stays open; confirmed rename retargets and stays open", () => {
+		const moved = seeded();
+		expect(
+			readjudicateLedger(
+				moved,
+				{ changedFiles: ["src/b.ts"], treeFiles: new Set(["src/b.ts"]) },
+				{ round: 2, headSha: HEAD_B },
+			).closed,
+		).toEqual([]);
+		expect(moved.findings[0]?.disposition.status).toBe("open");
+		const renamed = seeded();
+		readjudicateLedger(
+			renamed,
+			{
+				changedFiles: ["src/b.ts"],
+				deletedFiles: ["src/a.ts"],
+				renames: new Map([["src/a.ts", "src/b.ts"]]),
+				treeFiles: new Set(["src/b.ts"]),
+			},
+			{ round: 2, headSha: HEAD_B },
+		);
+		expect(renamed.findings[0]?.disposition.status).toBe("open");
+		expect(renamed.findings[0]?.location?.path).toBe("src/b.ts");
+	});
+	test("F-3: PR-author self-waive, single-word reason, bot verdict/buried markers ignored; resolved is terminal", () => {
+		const selfLedger = seeded();
+		const self = applyDispositionMarkers(
+			selfLedger,
+			[{ id: 901, author: "acme", body: "muse-disposition: F-1 waived accepted risk after review" }],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"], prAuthor: "acme" },
+		);
+		expect(self.applied).toEqual([]);
+		expect(selfLedger.findings[0]?.disposition.status).toBe("open");
+		const weakLedger = seeded();
+		const weak = applyDispositionMarkers(
+			weakLedger,
+			[{ id: 902, author: "acme", body: "muse-disposition: F-1 waived later" }],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"], prAuthor: "someone-else" },
+		);
+		expect(weak.applied).toEqual([]);
+		expect(weak.ignored[0]?.reason).toBe("reason too short");
+		const botLedger = seeded();
+		const bot = applyDispositionMarkers(
+			botLedger,
+			[
+				{ id: 903, author: "muse-code-review[bot]", body: "<!-- muse-code-review-verdict -->\nmuse-disposition: F-1 waived accepted risk after review" },
+				{ id: 904, author: "muse-code-review[bot]", body: "note:\nmuse-disposition: F-1 waived accepted risk after review" },
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["muse-code-review[bot]"] },
+		);
+		expect(bot.applied).toEqual([]);
+		expect(botLedger.findings[0]?.disposition.status).toBe("open");
+		const termLedger = seeded();
+		applyDispositionMarkers(
+			termLedger,
+			[{ id: 905, author: "acme", body: "muse-disposition: F-1 waived accepted risk after review" }],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		const reopen = applyDispositionMarkers(
+			termLedger,
+			[{ id: 906, author: "acme", body: "muse-disposition: F-1 disputed I disagree because reasons" }],
+			{ round: 3, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(reopen.applied).toEqual([]);
+		expect(termLedger.findings[0]?.disposition.status).toBe("waived");
 	});
 });

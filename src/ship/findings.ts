@@ -455,7 +455,15 @@ export interface ReAdjudicationSnapshot {
 	changedFiles: readonly string[];
 	/** Files present in the head tree; undefined = listing unavailable (fail-open: no §3 closures). */
 	treeFiles?: ReadonlySet<string>;
-	/** Lazy content read from the local checkout, for the §3.2 line-range check. */
+	/**
+	 * Confirmed deletions in the PR diff (status `removed`, excluding rename
+	 * sources). When present, §3.1 closes only a path listed here; when
+	 * absent, a path must appear in `changedFiles` to count as deleted.
+	 */
+	deletedFiles?: readonly string[];
+	/** Confirmed renames in the PR diff, old path -> new path. A renamed finding is retargeted, never superseded. */
+	renames?: ReadonlyMap<string, string>;
+	/** Lazy content read from the local checkout. Retained for callers; length alone never closes a finding (see §3.2 note). */
 	fileContent?: (path: string) => string | undefined;
 }
 
@@ -481,6 +489,12 @@ export function readjudicateLedger(
 	const headToken = evidenceToken(input.headSha);
 	const treeNorm = new Set([...snapshot.treeFiles].map(normaliseFindingPath));
 	const changed = new Set(snapshot.changedFiles.map(normaliseFindingPath));
+	const deletedNorm = snapshot.deletedFiles
+		? new Set(snapshot.deletedFiles.map(normaliseFindingPath))
+		: undefined;
+	const renamesNorm = snapshot.renames
+		? new Map([...snapshot.renames].map(([from, to]) => [normaliseFindingPath(from), normaliseFindingPath(to)]))
+		: undefined;
 	for (const finding of ledger.findings) {
 		if (finding.disposition.status !== "open") continue;
 		const rawPath = finding.location?.path;
@@ -488,39 +502,30 @@ export function readjudicateLedger(
 		const path = normaliseFindingPath(rawPath);
 		const shownPath = evidenceToken(path);
 		if (!treeNorm.has(path)) {
-			const inDiff = changed.has(path);
+			// Absence alone never supersedes: the code may have moved/renamed.
+			// A confirmed rename retargets the finding (stays open/scored);
+			// only a confirmed deletion in the diff closes it.
+			const renameTarget = renamesNorm?.get(path);
+			if (renameTarget) {
+				if (finding.location) finding.location = { ...finding.location, path: renameTarget };
+				continue;
+			}
+			const confirmedDeleted = deletedNorm ? deletedNorm.has(path) : changed.has(path);
+			if (!confirmedDeleted) continue;
 			finding.disposition = {
 				status: "superseded",
 				round: input.round,
 				headSha: input.headSha,
-				evidence: `readjudicated: path ${shownPath} absent from head tree (git ls-tree) and PR diff (${snapshot.changedFiles.length} files${inDiff ? ", path present in diff as a deletion/change" : ""}) at ${headToken}`,
+				evidence: `readjudicated: path ${shownPath} absent from head tree (git ls-tree) and confirmed deleted in PR diff (${snapshot.changedFiles.length} files) at ${headToken}`,
 			};
 			finding.roundResolved = input.round;
 			closed.push(finding);
 			continue;
 		}
-		// §3.2 narrow check: only for findings raised against an older head.
-		if (finding.headSha !== input.headSha && finding.location) {
-			const lineEnd = finding.location.lineEnd ?? finding.location.lineStart;
-			if (lineEnd !== undefined && snapshot.fileContent) {
-				const content = snapshot.fileContent(path);
-				if (content !== undefined) {
-					const parts = content.length === 0 ? [] : content.split("\n");
-					if (content.endsWith("\n")) parts.pop();
-					const lineCount = parts.length;
-					if (lineEnd > lineCount) {
-						finding.disposition = {
-							status: "superseded",
-							round: input.round,
-							headSha: input.headSha,
-							evidence: `readjudicated: cited line range ending at ${lineEnd} is out of bounds for ${shownPath} (${lineCount} lines) at ${headToken}`,
-						};
-						finding.roundResolved = input.round;
-						closed.push(finding);
-					}
-				}
-			}
-		}
+		// §3.2: no length-only closure. lineEnd > lineCount also happens when
+		// blank/comment/padding lines are removed and the defect shifts up
+		// intact; only reconcile evidence (changed lines + reviewer drop)
+		// may close such a finding. `shownPath`/`headToken` unused here by design.
 	}
 	return { closed };
 }
@@ -547,25 +552,63 @@ const MARKER_PATTERN = /^muse-disposition:\s+(F-\d+)\s+(false-positive|waived|di
  * Latest marker wins per finding. Disputed stays scored-open until a later
  * waived/false-positive marker resolves it.
  */
+/** Default verdict-comment marker; comments carrying it are the bot's own output, never disposition sources. */
+export const VERDICT_COMMENT_MARKER = "<!-- muse-code-review-verdict -->";
+
+/** A waiving reason must say something: at least 10 chars across at least two words ("accepted risk" qualifies; a single word does not). */
+export function isSufficientDispositionReason(reason: string): boolean {
+	const trimmed = reason.trim();
+	return trimmed.length >= 10 && trimmed.split(/\s+/).filter(Boolean).length >= 2;
+}
+
 export function applyDispositionMarkers(
 	ledger: FindingLedger,
 	comments: readonly DispositionComment[],
-	input: { round: number; headSha: string; allowedAuthors: readonly string[] },
+	input: {
+		round: number;
+		headSha: string;
+		allowedAuthors: readonly string[];
+		/** PR author login; their markers are never honoured (no self-waiver), even if allowlisted as repo owner. */
+		prAuthor?: string;
+		/** Body substring marking the bot's own verdict comments, which are skipped entirely. */
+		verdictMarker?: string;
+	},
 ): { applied: Finding[]; ignored: IgnoredMarker[] } {
 	const applied: Finding[] = [];
 	const ignored: IgnoredMarker[] = [];
 	const allowed = new Set(input.allowedAuthors.map((a) => a.trim().toLowerCase()).filter(Boolean));
+	const prAuthor = input.prAuthor?.trim().toLowerCase() || undefined;
+	const verdictMarker = input.verdictMarker ?? VERDICT_COMMENT_MARKER;
 	ledger.appliedDispositionCommentIds ??= [];
 	const appliedIds = new Set(ledger.appliedDispositionCommentIds);
 	for (const comment of comments) {
 		if (appliedIds.has(comment.id)) continue;
+		// The bot's own verdict comments render finding text verbatim; a
+		// marker-shaped line inside one is quoted evidence, not a disposition.
+		if (verdictMarker && comment.body.includes(verdictMarker)) continue;
+		// Bot dispositions, when used at all, must be standalone: a marker
+		// buried in bot prose/quotes is not honoured.
+		const authorLower = comment.author.trim().toLowerCase();
+		if (authorLower === "muse-code-review[bot]") {
+			const nonEmpty = comment.body.split("\n").filter((l) => l.trim().length > 0);
+			if (nonEmpty.length !== 1) continue;
+		}
 		for (const line of comment.body.split("\n")) {
 			const m = MARKER_PATTERN.exec(line.trim());
 			if (!m) continue;
 			const findingId = m[1] as string;
 			const status = m[2] as "false-positive" | "waived" | "disputed";
 			const reason = (m[3] ?? "").trim();
-			if (!allowed.has(comment.author.trim().toLowerCase())) {
+			if (prAuthor && authorLower === prAuthor) {
+				ignored.push({
+					findingId,
+					reason: "author is the PR author",
+					commentId: comment.id,
+					author: comment.author,
+				});
+				continue;
+			}
+			if (!allowed.has(authorLower)) {
 				ignored.push({
 					findingId,
 					reason: "author not allowlisted",
@@ -583,6 +626,18 @@ export function applyDispositionMarkers(
 				});
 				continue;
 			}
+			if (
+				(status === "waived" || status === "false-positive") &&
+				!isSufficientDispositionReason(reason)
+			) {
+				ignored.push({
+					findingId,
+					reason: "reason too short",
+					commentId: comment.id,
+					author: comment.author,
+				});
+				continue;
+			}
 			const finding = ledger.findings.find((f) => f.id === findingId);
 			if (!finding) {
 				ignored.push({
@@ -595,6 +650,22 @@ export function applyDispositionMarkers(
 			}
 			if (finding.disposition.status === "addressed" || finding.disposition.status === "superseded")
 				continue;
+			// Monotonic escalation only: open -> disputed -> waived/false-positive.
+			// A resolved finding is terminal; later markers cannot reopen or flip it.
+			if (
+				(finding.disposition.status === "waived" ||
+					finding.disposition.status === "false-positive") &&
+				!applied.includes(finding)
+			) {
+				ignored.push({
+					findingId,
+					reason: "already resolved",
+					commentId: comment.id,
+					author: comment.author,
+				});
+				continue;
+			}
+			if (applied.includes(finding) && status === "disputed") continue;
 			finding.disposition = {
 				status,
 				round: input.round,

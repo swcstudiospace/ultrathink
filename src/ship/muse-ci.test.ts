@@ -1335,7 +1335,7 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 			...h,
 			readDispositionComments: () => [],
 			readjudicationSnapshot: () => ({
-				changedFiles: ["src/f.ts"],
+				changedFiles: ["src/f.ts", ".muse-review-artifacts/shadow-1.json"],
 				treeFiles: new Set(["src/f.ts"]),
 			}),
 		});
@@ -1384,6 +1384,7 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		const out = await runMuseCiReview({ ...base, run, ...h });
 		expect(out.status).toBe("armed");
 		expect(calls.some((a) => a[1] === "ls-tree" && a.includes(SHA_B))).toBe(true);
+		expect(calls.some((a) => a[1] === "ls-tree" && a.includes("-z"))).toBe(true);
 		expect(calls.some((a) => a[1] === "show" && a.includes(`${SHA_B}:src/c.ts`))).toBe(true);
 		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
 		expect(parsed?.findings[0]?.disposition.status).toBe("addressed");

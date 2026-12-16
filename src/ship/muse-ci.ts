@@ -89,6 +89,7 @@ import {
 } from "./muse-work-order.ts";
 import {
 	buildVerdictComment,
+	MUSE_VERDICT_MARKER,
 	readVerdictCommentBody,
 	upsertVerdictComment,
 } from "./muse-verdict-comment.ts";
@@ -583,6 +584,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// is "swcstudiospace") or the muse-code-review[bot] App identity.
 	const repoOwner = input.repo.split("/")[0] ?? "";
 	const allowedMarkerAuthors = [repoOwner, "muse-code-review[bot]"].filter((a) => a.length > 0);
+	// The PR author may never dispose of findings on their own PR, even via the owner login.
+	let prAuthor: string | undefined;
+	try {
+		const view = run(
+			["gh", "pr", "view", String(input.prNumber), "-R", input.repo, "--json", "author", "--jq", ".author.login"],
+			{ cwd: input.cwd, timeoutMs },
+		);
+		if (view.exitCode === 0) {
+			const login = view.stdout.trim().split("\n")[0]?.trim();
+			prAuthor = login ? login : undefined;
+		}
+	} catch {
+		prAuthor = undefined;
+	}
 	let ignoredMarkers: IgnoredMarker[] = [];
 	try {
 		const comments = (
@@ -600,6 +615,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			round: startRound,
 			headSha: head,
 			allowedAuthors: allowedMarkerAuthors,
+			...(prAuthor ? { prAuthor } : {}),
+			verdictMarker: MUSE_VERDICT_MARKER,
 		});
 		ignoredMarkers = applied.ignored;
 		for (const marker of ignoredMarkers)
@@ -676,24 +693,21 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const listTree = (): Set<string> | undefined => {
 			if (!FULL_SHA.test(headSha)) return undefined;
 			try {
-				let listed = run(["git", "ls-tree", "-r", "--name-only", headSha], {
+				// -z: NUL-terminated, never C-quoted (non-ASCII/control names stay literal).
+				let listed = run(["git", "ls-tree", "-r", "--name-only", "-z", headSha], {
 					cwd: input.cwd,
 					timeoutMs,
 				});
 				if (listed.exitCode !== 0 && priorHeads.has(headSha)) {
 					run(["git", "fetch", "--no-tags", "origin", headSha], { cwd: input.cwd, timeoutMs });
-					listed = run(["git", "ls-tree", "-r", "--name-only", headSha], {
+					listed = run(["git", "ls-tree", "-r", "--name-only", "-z", headSha], {
 						cwd: input.cwd,
 						timeoutMs,
 					});
 				}
 				if (listed.exitCode !== 0) return undefined;
-				return new Set(
-					listed.stdout
-						.split("\n")
-						.map((l) => l.trim())
-						.filter((l) => l.length > 0),
-				);
+				const parts = listed.stdout.includes("\0") ? listed.stdout.split("\0") : listed.stdout.split("\n");
+				return new Set(parts.map((l) => l.trim()).filter((l) => l.length > 0));
 			} catch {
 				return undefined;
 			}
