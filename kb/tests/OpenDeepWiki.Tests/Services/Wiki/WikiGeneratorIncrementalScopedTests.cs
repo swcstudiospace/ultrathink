@@ -251,6 +251,11 @@ public class WikiGeneratorIncrementalScopedTests
 
         var single = Assert.Single(attributed);
         Assert.Equal("src/bar.cs", single.Path);
+        // F-3: a corresponding Modified path is attributed too (scout leaf
+        // must be able to read the file it corresponds to).
+        var modifiedLeaf = new WikiCatalogLeaf("src/mod.cs", "Mod", 0, null, null);
+        Assert.Single(WikiGenerator.AttributePagePaths(modifiedLeaf,
+            [new ChangedPath("src/mod.cs", ChangedPathStatus.Modified)], ImpactReason.OrphanAddition));
         // Provenance repair may only union the attributed set: a shared
         // attacker-added file read by this page must not enter SourceFiles.
         var filtered = WikiGenerator.FilterReadFilesForProvenance(["src/bar.cs", "src/evil.cs"], attributed);
@@ -299,9 +304,9 @@ public class WikiGeneratorIncrementalScopedTests
     [Fact]
     public void IsFollowUpStall_AnyCappedRunCounts()
     {
-        // A capped run only returns NeedsFollowUp after writing >=1 page, so
-        // any capped run counts; two consecutive capped runs escalate to drift.
-        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 24));
+        // F-10: only a capped run with zero pages written is a stall; capped
+        // runs that wrote pages are draining and reset the counter.
+        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 24));
         Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 5));

@@ -114,7 +114,8 @@ public static class IncrementalUpdateEndpoints
         if ((request.ChangedPaths?.Count ?? 0) > IncrementalUpdateService.MaxMergePingChangedPaths
             || (request.Source?.Length ?? 0) > IncrementalUpdateService.MaxMergePingSourceLength
             || (request.ChangedPaths?.Any(p =>
-                p.Path is { Length: > IncrementalUpdateService.MaxMergePingPathLength }
+                p is null
+                || p.Path is { Length: > IncrementalUpdateService.MaxMergePingPathLength }
                 || p.OldPath is { Length: > IncrementalUpdateService.MaxMergePingPathLength }) ?? false))
         {
             return Results.BadRequest(new IncrementalUpdateErrorResponse

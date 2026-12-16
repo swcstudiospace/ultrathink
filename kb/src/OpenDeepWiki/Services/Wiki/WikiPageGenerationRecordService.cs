@@ -82,10 +82,13 @@ public sealed class WikiPageGenerationRecordService
         int? toolCallCount = null,
         string? error = null)
     {
+        // F-1: RunId is varchar(36); a 'scout:'+Guid marker (42 chars) would
+        // fail on Postgres. Strip the prefix so marker rows store the Guid.
+        var normalizedRunId = runId.StartsWith("scout:", StringComparison.OrdinalIgnoreCase) ? runId[6..] : runId;
         var record = new WikiPageGenerationRecord
         {
             Id = Guid.NewGuid().ToString(),
-            RunId = runId,
+            RunId = normalizedRunId,
             RepositoryBranchId = repositoryBranchId,
             BranchLanguageId = branchLanguageId,
             MergeCommitSha = mergeCommitSha,
@@ -199,7 +202,8 @@ public sealed class WikiPageGenerationRecordService
             // Written rows with no state. Still drop this language's ledger
             // so stale AfterContentSha256 rows are not flagged as drift.
             var orphanLedger = await _context.WikiPageGenerationRecords
-                .Where(r => r.BranchLanguageId == branchLanguageId)
+                .Where(r => r.BranchLanguageId == branchLanguageId
+                            && !(r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending"))
                 .ToListAsync(cancellationToken);
             _context.WikiPageGenerationRecords.RemoveRange(orphanLedger);
             await _context.SaveChangesAsync(cancellationToken);
@@ -225,8 +229,11 @@ public sealed class WikiPageGenerationRecordService
         // F-2: drift full regeneration is the clearing path for any remaining
         // scout-review-pending markers — drop them with the stale ledger so
         // full generation covers those leaves instead of skipping them forever.
+        // F-6: preserve scout-review-pending markers (deferred-work evidence
+        // gating unrestricted full generation); drop the rest of the ledger.
         var staleLedger = await _context.WikiPageGenerationRecords
-            .Where(r => r.BranchLanguageId == branchLanguageId)
+            .Where(r => r.BranchLanguageId == branchLanguageId
+                        && !(r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending"))
             .ToListAsync(cancellationToken);
         _context.WikiPageGenerationRecords.RemoveRange(staleLedger);
         state.UpdateTimestamp();
