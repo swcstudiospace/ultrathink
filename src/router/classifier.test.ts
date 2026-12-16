@@ -129,6 +129,20 @@ describe("jev adapter (behind config, on the Decisions path)", () => {
 		expect(seen).not.toContain("abc123");
 		expect(seen).not.toContain("tok-999");
 		expect(redactSecrets("password: hunter2")).not.toContain("hunter2");
+		// F-1: unquoted multi-word passphrases are consumed whole, not just
+		// the first word; pure-letter tails leak neither via := nor keyword form.
+		for (const word of ["correct", "horse", "battery", "staple"]) {
+			expect(redactSecrets("password: correct horse battery staple")).not.toContain(word);
+			expect(redactSecrets("password is correct horse battery staple")).not.toContain(word);
+		}
+		expect(redactSecrets("password: correct horse battery staple")).toBe("password: [REDACTED]");
+		expect(redactSecrets("password is correct horse battery staple")).toBe("password [REDACTED]");
+		expect(redactSecrets("password: correct horse, then deploy")).toBe(
+			"password: [REDACTED], then deploy",
+		);
+		expect(redactSecrets("password is correct horse\ndeploy now")).toBe(
+			"password [REDACTED]\ndeploy now",
+		);
 	});
 
 	test("F-3: enabled Jev supplies the tier signal only, never confidence", async () => {

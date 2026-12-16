@@ -3,7 +3,12 @@
 import { describe, expect, test } from "bun:test";
 import { ClassifierChain, type TierClassifier } from "./classifier.ts";
 import { DEFAULT_ROUTER_CONFIG, DEFAULT_TIER_MODELS } from "./config.ts";
-import { routeTurn, routeTurnWithClassifier } from "./router.ts";
+import {
+	hasIssuedWonderTrace,
+	MAX_ISSUED_WONDER_TRACES,
+	routeTurn,
+	routeTurnWithClassifier,
+} from "./router.ts";
 import {
 	ROUTER_TIERS,
 	type ClassifierOutcome,
@@ -211,6 +216,17 @@ describe("spawns, direct requests, pins, rules, failure", () => {
 		expect(d.decidingClassifier).toBe("rule");
 		expect(d.isRuleMatched).toBe(true);
 	});
+
+	test("F-2: a gate-downgraded high custom rule keeps 'rule' as decidingClassifier", () => {
+		const d = turn(
+			{ prompt: "deploy the release", rules: [{ matches: "deploy", tier: "high" }] },
+			"rule-gated",
+		);
+		expect(d.tier).toBe("medium");
+		expect(d.decidingClassifier).toBe("rule");
+		expect(d.isRuleMatched).toBe(true);
+		expect(d.escalation).toBeUndefined();
+	});
 });
 
 describe("routeTurnWithClassifier", () => {
@@ -301,6 +317,20 @@ describe("tier config", () => {
 });
 
 describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () => {
+	test("F-3: registering more than MAX traces does not evict the earliest Wonder trace", () => {
+		const first = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "early-wonder");
+		for (let i = 0; i < MAX_ISSUED_WONDER_TRACES + 2; i++) {
+			turn({ prompt: "hard", classifier: ok("high", 0.2) }, `later-wonder-${i}`);
+		}
+		expect(hasIssuedWonderTrace(first)).toBe(true);
+		const cont = turn(
+			{ prompt: "log", trailingToolResult: true, previousDecision: first },
+			"early-cont",
+		);
+		expect(cont.tier).toBe("high");
+		expect(cont.escalationId).toBe(first.escalationId);
+	});
+
 	test("forged escalationId with no genuine record downgrades sticky and direct", () => {
 		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "fw");
 		const forged = { ...wonder, escalation: undefined, escalationId: "esc-x" };

@@ -1,16 +1,16 @@
 {
-  "briefHash": "dfe359e17013e9532adeb0a713b0f2ef1329482c022564d7027216a1835bf57f",
+  "briefHash": "52f80adcd139dc01b412641a972cf5b83cd9eb7bcc2e0b9771efa81485b19c08",
   "verdict": {
-    "briefHash": "dfe359e17013e9532adeb0a713b0f2ef1329482c022564d7027216a1835bf57f",
+    "briefHash": "52f80adcd139dc01b412641a972cf5b83cd9eb7bcc2e0b9771efa81485b19c08",
     "repo": "swcstudiospace/ultrathink",
     "pr": 536,
-    "headSha": "f62e64206c48730d81bef49dea1a542b51ba5cb2",
+    "headSha": "7df54810b09735943f6c37117a2827274b783ec2",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
+      "openMajors": 4,
       "openMinors": 4,
       "openNits": 0,
       "minorDeduction": 2,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "f62e64206c48730d81bef49dea1a542b51ba5cb2",
+        "headSha": "7df54810b09735943f6c37117a2827274b783ec2",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/accounting.ts guardrail(): escalation registration accepts (hasIssuedWonderTrace(decision) || strictTraceableCreator) without hasIssuedWonderTrace() and without finite esc.at, tier, or deci",
-        "body": "src/router/accounting.ts guardrail(): escalation registration accepts (hasIssuedWonderTrace(decision) || strictTraceableCreator) without hasIssuedWonderTrace() and without finite esc.at, tier, or decider checks, contradicting the adjacent comment that forged self-consistent records cannot certify Wonder; a forged or mutated strict-shaped creator therefore registers in escalations and inflates newEscalations/newEscalationShare while the traces loop requires issued status for the creator itself, and can certify a genuinely issued heir via the inheritedFromId chain-walk even when the creator fingerprint no longer matches.",
+        "title": "src/router/classifier.ts ClassifierChain.classify(): the first ok provider with a non-null confidenceScore is returned immediately with no source/independence check, so one provider can supply both Wo",
+        "body": "src/router/classifier.ts ClassifierChain.classify(): the first ok provider with a non-null confidenceScore is returned immediately with no source/independence check, so one provider can supply both Wonder signals (tier high plus adverse score) and routeTurn mints an issued escalation from a single signal source, collapsing the two-signal rule the Jev adapter and graft logic are built to enforce.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "f62e64206c48730d81bef49dea1a542b51ba5cb2",
+        "headSha": "7df54810b09735943f6c37117a2827274b783ec2",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/accounting.ts RouterAccounting constructor: RouterAccountingOptions documents tiers as taking precedence over config, but the constructor checks config first in an else-if chain, so supplyi",
-        "body": "src/router/accounting.ts RouterAccounting constructor: RouterAccountingOptions documents tiers as taking precedence over config, but the constructor checks config first in an else-if chain, so supplying both config and tiers silently ignores tiers and guardrail() derives wonderModel from config.tiers.high instead of tiers.high, causing false or missed Wonder detection.",
+        "title": "src/router/classifier.ts redactSecrets(): assignment and keyword patterns redact only the first whitespace-delimited token of a value, so an unquoted multi-word passphrase such as password is correct ",
+        "body": "src/router/classifier.ts redactSecrets(): assignment and keyword patterns redact only the first whitespace-delimited token of a value, so an unquoted multi-word passphrase such as password is correct horse battery staple keeps its tail and is sent to the Jev decide() egress when Jev is enabled and consented.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "f62e64206c48730d81bef49dea1a542b51ba5cb2",
+        "headSha": "7df54810b09735943f6c37117a2827274b783ec2",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/classifier.ts redactSecrets(): spaced two-word labels still leak secrets: 'api key <pure-letter-secret>' and 'private key <pure-letter-secret>' match neither the assignment pattern nor the ",
-        "body": "src/router/classifier.ts redactSecrets(): spaced two-word labels still leak secrets: 'api key <pure-letter-secret>' and 'private key <pure-letter-secret>' match neither the assignment pattern nor the keyword-whitespace pattern (both require api[_-]?key/private[_-]?key with no space), and the bare-token pattern requires a digit; likewise 'Authorization: Token xyzabc' has only Token consumed by the assignment pattern, after which the keyword pattern no longer sees Token and the bare pattern requires a digit, leaving xyzabc to egress to Jev despite the fail-closed comment.",
+        "title": "src/router/router.ts registerIssuedWonderTrace(): the 1024-entry FIFO eviction (contradicting the never-evicted ledger comment) drops genuine creator/heir fingerprints in long sessions, since every st",
+        "body": "src/router/router.ts registerIssuedWonderTrace(): the 1024-entry FIFO eviction (contradicting the never-evicted ledger comment) drops genuine creator/heir fingerprints in long sessions, since every sticky heir registers a slot; hasIssuedWonderTrace then fails for early genuine Wonder decisions, causing false guardrail violations and possible sticky downgrades.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,16 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "f62e64206c48730d81bef49dea1a542b51ba5cb2",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/router/classifier.ts"
-        },
-        "title": "The two-signal Wonder gate collapses when both classifier providers read the same attacker-steerable text, and also when any single provider returns both tier and confidence: ClassifierChain returns t",
-        "body": "The two-signal Wonder gate collapses when both classifier providers read the same attacker-steerable text, and also when any single provider returns both tier and confidence: ClassifierChain returns the first ok outcome immediately if confidenceScore is non-null, and the graft independence check only applies to a null-confidence first outcome. Provenance (distinct sourceIds) is checked, but input independence is not: every provider receives the identical prompt plus recentConversation, which can carry untrusted tool output. A steering injection can therefore manufacture both signals, mint a genuinely issued escalation, and then sticky continuations skip the classifier entirely while guardrail() traces every turn to the issued creator.\n\nChain: 1. routeTurnWithClassifier passes the same prompt/recentConversation (including tool results) to ClassifierChain. 2. Injected tool-result text steers the first provider to return {tier:high, confidenceScore:0.1} directly (chain short-circuits, no graft/independence check), or steers a null-confidence tier provider and a distinct-sourceId confidence provider reading the identical text to agree on high/adverse. 3. routeTurn twoSignalWonder accepts the merged outcome and build() registers a real issued Wonder trace. 4. Subsequent tool-result continuations take the sticky branch in routeTurnWithClassifier, skip classification, and inherit Wonder indefinitely. 5. accounting guardrail() sees hasIssuedWonderTrace plus self-consistent recorded signals and reports zero violations, so injected Wonder execution and spend audit as compliant.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/router.ts twoSignalWonder trusts the single merged ClassifierOutcome and build() registers the minted trace as issued, while src/router/accounting.ts guardrail() trusts hasIssuedWonderTrace plus recorded signals\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "7df54810b09735943f6c37117a2827274b783ec2",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "scripts/router-corpus.ts validatedOutPath/canonicalize: a dangling symlink inside the work tree fails realpathSync, falls back to the unresolved in-tree path, passes the containment check, and writeFi",
+        "body": "scripts/router-corpus.ts validatedOutPath/canonicalize: a dangling symlink inside the work tree fails realpathSync, falls back to the unresolved in-tree path, passes the containment check, and writeFileSync then follows it to create the report outside the tree, defeating the stated symlink-escape guard.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -97,16 +93,18 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "f62e64206c48730d81bef49dea1a542b51ba5cb2",
+        "headSha": "7df54810b09735943f6c37117a2827274b783ec2",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/router/classifier.ts"
+          "path": "src/router/classifier.ts",
+          "lineStart": 145,
+          "side": "RIGHT"
         },
-        "title": "redactSecrets() fails open for credential shapes it claims to cover fail-closed: keyword patterns require [_-]? between words so spaced labels such as 'api key <value>' and 'client secret <value>' mat",
-        "body": "redactSecrets() fails open for credential shapes it claims to cover fail-closed: keyword patterns require [_-]? between words so spaced labels such as 'api key <value>' and 'client secret <value>' match neither the assignment nor keyword-whitespace patterns, and the keyword-whitespace pattern redacts only the first token of a multi-word value, so 'password is correct horse battery staple' leaves most of the passphrase. Letters-only passphrase values also evade the bare opaque-token pattern, which requires a digit. The Jev adapter then sends the redacted prompt and recentConversation to the external decide() service, so secrets carried in tool output/history leak to a third party on any consented classifier turn.\n\nChain: 1. A prompt or tool-result history contains a credential in a bypass shape, e.g. 'api key correcthorsebatterystaple' or 'password is correct horse battery staple'. 2. createJevTierClassifier's consent gate passes for the turn and redactSecrets() leaves the spaced-label value or the passphrase tail intact. 3. The adapter sends the redacted (but still secret-bearing) prompt/recentConversation, truncated only by length, to Jev decide() egress. 4. The same unredacted injection text in that history can simultaneously steer classification, compounding disclosure with a minted Wonder escalation and sticky perpetuation audited as clean.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/classifier.ts createJevTierClassifier sends redact(input.prompt) and redact(input.recentConversation) to decide() after only the canSendToJev consent gate, with no second redaction pass\" is not driver-verifiable and does not lift the ceiling",
+        "title": "ClassifierChain.classify() returns the first ok outcome immediately when confidenceScore is non-null, so a single provider can supply both Wonder signals with no independence check; the graft path's d",
+        "body": "ClassifierChain.classify() returns the first ok outcome immediately when confidenceScore is non-null, so a single provider can supply both Wonder signals with no independence check; the graft path's distinct-sourceId checks only apply when the first outcome has a null score. router.ts twoSignalWonder then trusts that merged outcome, build() mints and registers a genuine issued Wonder trace, routeTurnWithClassifier skips the classifier entirely for sticky tool-result continuations, and accounting.ts guardrail() trusts hasIssuedWonderTrace plus the recorded escalation. One steered/buggy provider therefore escalates indefinitely via sticky continuations while the guardrail audits every turn as compliant.\n\nChain: 1. Attacker-controlled prompt text steers one classifier provider to return {tier:high, confidenceScore:adverse}. 2. ClassifierChain short-circuits on that first outcome; no second independent provider is consulted. 3. routeTurn's twoSignalWonder accepts it and build() registers an issued Wonder creator. 4. Repeated tool-result continuations take the sticky branch, skip classification, and inherit Wonder. 5. guardrail() sees an issued trace with self-consistent recorded signals and reports zero violations, so unauthorized Wonder spend/execution is audited as clean.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/router.ts twoSignalWonder/build registers the merged outcome as issued, and src/router/accounting.ts guardrail trusts hasIssuedWonderTrace; no deterministic D-ref this round\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -118,16 +116,18 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "f62e64206c48730d81bef49dea1a542b51ba5cb2",
+        "headSha": "7df54810b09735943f6c37117a2827274b783ec2",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/router/accounting.ts"
+          "path": "src/router/classifier.ts",
+          "lineStart": 205,
+          "side": "RIGHT"
         },
-        "title": "RouterAccounting.record() accepts caller-supplied decision objects with no issued-trace authentication, and guardrail() escalation registration accepts strictTraceableCreator self-consistent shapes wi",
-        "body": "RouterAccounting.record() accepts caller-supplied decision objects with no issued-trace authentication, and guardrail() escalation registration accepts strictTraceableCreator self-consistent shapes without hasIssuedWonderTrace() (and without a finite esc.at check) while headline newEscalations counts any registered escalation. Every field required is public (default Wonder model/label from config.ts, deterministic esc-<decisionId>) and esc.at is not even validated on that path, so seeded/imported/restored records can register escalations and inflate the new-escalation share, while diluting records depress it; the same forged creator is simultaneously flagged untraceable by the traces loop that does require hasIssuedWonderTrace().\n\nChain: 1. Attacker who can seed accounting with restored/imported/recorded decisions crafts strict-shaped creators: tier high, public Wonder model/label, signals ok/high with confidenceScore equal to escalation.confidenceScore, escalation {id esc-<id>, decisionId <id>, classifierTier high, adverse finite score}. 2. guardrail() registers each via strictTraceableCreator despite hasIssuedWonderTrace() being false and counts it in newEscalations/newEscalationShare, inflating the headline metric. 3. The traces loop requires hasIssuedWonderTrace() for the same creator, producing contradictory untraceable violations, so the report's share and violation signal diverge. 4. Conversely, filler non-Wonder records accepted by record() inflate the denominator, diluting the genuine Wonder share in buildGuardrailReport() used as release/audit evidence.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/accounting.ts guardrail() registers strictTraceableCreator escalations without hasIssuedWonderTrace() in the registration loop, while the traces loop in the same function requires hasIssuedWonderTrace() for creators\" is not driver-verifiable and does not lift the ceiling",
+        "title": "redactSecrets()' keyword-whitespace pattern redacts only the first token of a value, and the bare opaque-token pattern requires a digit and mixed characters, so multi-word passphrases (password is cor",
+        "body": "redactSecrets()' keyword-whitespace pattern redacts only the first token of a value, and the bare opaque-token pattern requires a digit and mixed characters, so multi-word passphrases (password is correct horse battery staple leaves horse battery staple) and long letters-only secrets without a recognised keyword survive. createJevTierClassifier then sends redact(prompt) to the external Jev decide() egress on any consented turn, truncated only by length. The same attacker-shaped text in the prompt can both carry the surviving secret tail and steer the tier classifier.\n\nChain: 1. Prompt contains a bypass-shaped credential, e.g. a multi-word passphrase or letters-only token. 2. Per-turn consent passes and redactSecrets() leaves the tail/token intact. 3. The Jev adapter egresses the still-secret-bearing prompt via decide() to a third party. 4. Injection text in the same prompt simultaneously steers classification toward high, compounding disclosure with a minted Wonder escalation that sticky continuations then perpetuate.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/classifier.ts createJevTierClassifier sends redact(input.prompt) to decide() after only the canSendToJev gate, with no second redaction pass; no deterministic D-ref this round\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -139,16 +139,41 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "f62e64206c48730d81bef49dea1a542b51ba5cb2",
+        "headSha": "7df54810b09735943f6c37117a2827274b783ec2",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/router/router.ts"
+          "path": "src/router/router.ts",
+          "lineStart": 70,
+          "side": "RIGHT"
         },
-        "title": "issuedWonderTraces is a process-global Map that registerIssuedWonderTrace() explicitly never evicts, and build() registers a new fingerprint for every Wonder creator and every sticky/direct heir. A lo",
-        "body": "issuedWonderTraces is a process-global Map that registerIssuedWonderTrace() explicitly never evicts, and build() registers a new fingerprint for every Wonder creator and every sticky/direct heir. A long-lived host process therefore accumulates one entry per Wonder turn forever, across sessions, with no cap, TTL, or session scoping; an attacker who can prolong a Wonder session with repeated tool-result continuations (or mint repeated escalations) grows ledger memory monotonically until the process is OOM-killed, taking the router/host down.\n\nChain: 1. Attacker obtains one Wonder turn (legitimately or via classifier steering) in a long-lived process. 2. Malicious/repeated tool results drive unlimited sticky continuations; each build() registers a fresh heir fingerprint and nothing ever evicts entries. 3. Entries accumulate across turns and sessions for the life of the process. 4. Memory growth eventually OOM-kills the host/router process, a denial of service that the earlier 4096-entry cap prevented at the cost of the eviction flaw.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/router.ts registerIssuedWonderTrace() comment and code state traces are never evicted, and build() calls registerIssuedWonderTrace() on every routed decision\" is not driver-verifiable and does not lift the ceiling",
+        "title": "hasIssuedWonderTrace() compares traceFingerprint(), a separator-joined concatenation of decision fields including attacker-controllable restored-record strings (model, modelLabel, escalationId, inheri",
+        "body": "hasIssuedWonderTrace() compares traceFingerprint(), a separator-joined concatenation of decision fields including attacker-controllable restored-record strings (model, modelLabel, escalationId, inheritedFromId, signal fields). A restored field value containing the separator shifts field boundaries, so a mutated copy can collide with a genuine issued fingerprint while its parsed fields differ. router.ts hasValidWonderTrace() for a non-creator heir then needs only the issued check plus a lenient heir shape (sticky/direct decider, non-empty inheritedFromId not equal to its own id, escalationId not its own creator id), and accounting.ts guardrail() chain-walks inheritedFromId through recorded decisions to a creator. Restored-record inheritance that restoreIssuedWonderTraces deliberately fails closed can therefore be re-minted, and the audit trace can be made to point at a seeded creator.\n\nChain: 1. Obtain one genuine issued Wonder creator/heir record in-process. 2. Craft a restored decision with the same id whose separator-containing field shifts boundaries so traceFingerprint() still equals the genuine entry but inheritedFromId/escalationId/model fields parse differently. 3. Pass that record as previousDecision to a sticky/direct turn: issued check passes via collision and heirShape is satisfied. 4. routeTurn mints a new genuinely-issued heir carrying the forged escalationId/inheritedFromId. 5. Records seeded into RouterAccounting let guardrail()'s chain-walk reach the named creator, producing a clean Wonder trace for restored/forged inheritance.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/accounting.ts guardrail heir chain-walk trusts hasIssuedWonderTrace(decision) plus recorded inheritedFromId links; no deterministic D-ref this round\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 536,
+        "headSha": "7df54810b09735943f6c37117a2827274b783ec2",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/router/router.ts",
+          "lineStart": 110,
+          "side": "RIGHT"
+        },
+        "title": "registerIssuedWonderTrace() now evicts oldest entries beyond MAX_ISSUED_WONDER_TRACES (1024), and build() registers a fresh fingerprint for every Wonder creator and every sticky/direct heir. Router in",
+        "body": "registerIssuedWonderTrace() now evicts oldest entries beyond MAX_ISSUED_WONDER_TRACES (1024), and build() registers a fresh fingerprint for every Wonder creator and every sticky/direct heir. Router inheritance checks only the immediate previous decision, so a sticky chain keeps alive indefinitely as each new heir is newest. Accounting guardrail(), by contrast, requires the original creator itself to still satisfy hasIssuedWonderTrace() to register its escalation. After roughly a thousand attacker-driven sticky continuations the creator is evicted: the router keeps executing and registering Wonder heirs, but guardrail() can no longer register the creator escalation and flags the whole chain untraceable, destroying the audit signal for ongoing Wonder spend.\n\nChain: 1. Attacker obtains one issued Wonder turn. 2. Repeated tool-result continuations mint a new issued heir per turn; FIFO eviction removes the creator after 1024 registrations. 3. Router sticky checks pass on each fresh immediate predecessor, so Wonder execution perpetuates without bound. 4. guardrail() finds hasIssuedWonderTrace(creator) false, registers no escalation, and emits untraceable violations for legitimate-looking turns. 5. Operators face a flooded/broken guardrail for spend that is still occurring, enabling masking of genuinely forged Wonder turns in the noise or pressure to waive the gate.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/accounting.ts registration loop requires hasIssuedWonderTrace(creator) while router.ts sticky inheritance requires only the immediate previous trace; no deterministic D-ref this round\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -166,7 +191,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.8"
+        "detail": "score 3 confidence 0.7"
       },
       {
         "stage": "claude",
@@ -295,14 +320,14 @@
         }
       ]
     },
-    "synthesisAt": 1797457547933,
-    "signature": "bb103aa02217531a60f8f41913ce105b06d7cc0f2f9bad2f739df7111a69819e"
+    "synthesisAt": 1797457963253,
+    "signature": "85d320cb0f56ac1d162d6428cab93ca8ac3cd8e12c6e636446b11d077b004d12"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 4,
     "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
@@ -313,13 +338,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 4,
+    "openMajors": 3,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -342,30 +367,28 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/router/accounting.ts|security|RouterAccounting.record() accepts caller-supplied decision objects with no issued-trace authentication, and guardrail() ",
-      "src/router/classifier.ts|security|The two-signal Wonder gate collapses when both classifier providers read the same attacker-steerable text, and also when",
-      "src/router/classifier.ts|security|redactSecrets() fails open for credential shapes it claims to cover fail-closed: keyword patterns require [_-]? between ",
-      "src/router/router.ts|security|issuedWonderTraces is a process-global Map that registerIssuedWonderTrace() explicitly never evicts, and build() registe",
-      "|correctness|src/router/accounting.ts RouterAccounting constructor: RouterAccountingOptions documents tiers as taking precedence over",
-      "|correctness|src/router/accounting.ts guardrail(): escalation registration accepts (hasIssuedWonderTrace(decision) || strictTraceable",
-      "|correctness|src/router/classifier.ts redactSecrets(): spaced two-word labels still leak secrets: 'api key <pure-letter-secret>' and "
+      "src/router/classifier.ts|security|ClassifierChain.classify() returns the first ok outcome immediately when confidenceScore is non-null, so a single provid",
+      "src/router/classifier.ts|security|redactSecrets()' keyword-whitespace pattern redacts only the first token of a value, and the bare opaque-token pattern r",
+      "src/router/router.ts|security|hasIssuedWonderTrace() compares traceFingerprint(), a separator-joined concatenation of decision fields including attack",
+      "src/router/router.ts|security|registerIssuedWonderTrace() now evicts oldest entries beyond MAX_ISSUED_WONDER_TRACES (1024), and build() registers a fr",
+      "|correctness|scripts/router-corpus.ts validatedOutPath/canonicalize: a dangling symlink inside the work tree fails realpathSync, fall",
+      "|correctness|src/router/classifier.ts ClassifierChain.classify(): the first ok provider with a non-null confidenceScore is returned i",
+      "|correctness|src/router/classifier.ts redactSecrets(): assignment and keyword patterns redact only the first whitespace-delimited tok",
+      "|correctness|src/router/router.ts registerIssuedWonderTrace(): the 1024-entry FIFO eviction (contradicting the never-evicted ledger c"
     ],
     "incumbentOnly": [
-      "src/router/accounting.ts|correctness|RouterAccounting constructor checks options.config before options.tiers in an else-if chain, inverting the documented pr",
-      "src/router/accounting.ts|correctness|guardrail() registers an escalation when hasIssuedWonderTrace(decision) OR strictTraceableCreator matches. strictTraceab",
-      "src/router/accounting.ts|security|Even after the router-side fail-closed fix, RouterAccounting.guardrail() still registers escalations via strictTraceable",
-      "src/router/classifier.ts|security|ClassifierChain.classify() returns the first ok outcome with a non-null confidenceScore immediately, with no independenc",
-      "src/router/classifier.ts|security|Two-signal provenance rests only on self-declared sourceId strings over the identical input: routeTurnWithClassifier pas",
-      "src/router/classifier.ts|security|redactSecrets() keyword patterns require [_-]? between words (api[_-]?key, private[_-]?key, access[_-]?token, client[_-]",
-      "src/router/classifier.ts|security|redactSecrets() still passes spaced two-word credential labels to Jev: the api key/private key/access key patterns expec",
-      "src/router/router.ts|runtime|registerIssuedWonderTrace() retains every Wonder creator/heir fingerprint in issuedWonderTraces forever, with delete onl",
-      "src/router/router.ts|security|hasIssuedWonderTrace() compares traceFingerprint(), a separator-joined concatenation of decision fields. Restored previo"
+      "src/router/accounting.ts|security|RouterAccounting.record() accepts arbitrary caller-supplied RoutingDecision objects with no issued-ledger authentication",
+      "src/router/classifier.ts|security|ClassifierChain short-circuits the independence graft when the first ok provider returns a non-null confidenceScore, so ",
+      "src/router/classifier.ts|security|redactSecrets() keyword-whitespace redaction consumes only the first token of a value, so multi-word passphrases leak th",
+      "src/router/classifier.ts|security|redactSecrets() only redacts the first whitespace-delimited token of an unquoted credential value: the assignment and ke",
+      "src/router/router.ts|correctness|Gate-downgraded high custom rules lose their deciding source: gatedHigh() defaults fallbackDecider to 'two-signal-gate' ",
+      "src/router/router.ts|correctness|registerIssuedWonderTrace() FIFO-evicts the oldest issued traces once the ledger exceeds MAX_ISSUED_WONDER_TRACES (1024)"
     ]
   },
   "perLens": [
@@ -378,7 +401,7 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -406,7 +429,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-536-f62e64206c48",
+    "runId": "ci-swcstudiospace/ultrathink-536-7df54810b097",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

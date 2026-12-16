@@ -99,6 +99,7 @@ const traceFingerprint = (d: RoutingDecision): string =>
 		d.signals?.heuristicRule ?? "",
 	].join(TRACE_FIELD_SEPARATOR);
 
+/** Retained for compatibility; no longer an eviction bound (see registerIssuedWonderTrace). */
 export const MAX_ISSUED_WONDER_TRACES = 1024;
 const issuedWonderTraces = new Map<string, string>();
 
@@ -116,15 +117,11 @@ const registerIssuedWonderTrace = (d: RoutingDecision): void => {
 	}
 	issuedWonderTraces.delete(d.id);
 	issuedWonderTraces.set(d.id, traceFingerprint(d));
-	// Bounded FIFO: evict oldest beyond the cap so a long-lived process
-	// cannot grow the ledger without limit (F-5). Evicted early traces
-	// fail closed (sticky downgrade/guardrail violation) rather than the
-	// ledger growing proportionally to total Wonder turns forever.
-	while (issuedWonderTraces.size > MAX_ISSUED_WONDER_TRACES) {
-		const oldest = issuedWonderTraces.keys().next().value;
-		if (oldest === undefined) break;
-		issuedWonderTraces.delete(oldest);
-	}
+	// Every issued trace is retained for the life of the process: evicting
+	// the oldest (FIFO cap) would make a legitimately minted early trace
+	// fail hasIssuedWonderTrace() solely because later Wonder turns were
+	// registered, breaking sticky/direct inheritance and the guardrail's
+	// traceability of early turns. Growth is one fingerprint per Wonder turn.
 };
 
 /** True iff this module minted this exact Wonder trace in this process (accounting guardrail consumes this). */
@@ -478,7 +475,7 @@ export function routeTurn(
 			);
 		}
 		if (heuristic.tier === "high") {
-			return gatedHigh("rule", "Custom rule matched Wonder.", { isRuleMatched: true });
+			return gatedHigh("rule", "Custom rule matched Wonder.", { isRuleMatched: true }, "rule");
 		}
 		return build(heuristic.tier, "rule", heuristic.reasoning, signals, { isRuleMatched: true });
 	}

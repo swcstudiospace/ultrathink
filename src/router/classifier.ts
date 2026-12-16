@@ -196,17 +196,21 @@ export function redactSecrets(text: string): string {
 				/\b(authorization\s*[:=]\s*)(?:bearer|basic|token|digest|negotiate|apikey|api-key)\s+(?:"[^"]+"|'[^']+'|[^\s,;}\]"']+)/gi,
 				"$1[REDACTED]",
 			)
+			// Unquoted values run to end-of-line (or , ; } ]) so a
+			// space-separated passphrase is consumed whole, not just its
+			// first word.
 			.replace(
-				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|password|passwd|access[\s_-]?token|refresh[\s_-]?token|token|auth|sig|signature|session|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
+				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|password|passwd|access[\s_-]?token|refresh[\s_-]?token|token|auth|sig|signature|session|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\n,;}\]]+)/gi,
 				"$1[REDACTED]",
 			)
-			// Keyword + whitespace value form (no := assignment), quoted or bare,
-			// short values included: "password is x", token 'abc'. Two-word
+			// Keyword + whitespace value form (no := assignment), quoted or bare
+			// (unquoted runs to end-of-line/, ; } ] so multi-word passphrases
+			// are consumed whole), short values included: "password is x", token 'abc'. Two-word
 			// labels may be spaced ("api key …", "secret key …"): [\s_-]?
 			// covers the space, and secret-key precedes secret so "key" is
 			// never consumed as the value.
 			.replace(
-				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|password|passwd|token|auth|signature|session|cookie|authorization|credentials?)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\s,;}\]"']{1,})/gi,
+				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|password|passwd|token|auth|signature|session|cookie|authorization|credentials?)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\n,;}\]"']+)/gi,
 				"$1 [REDACTED]",
 			)
 			// UUID-shaped keys and long hex tokens.
