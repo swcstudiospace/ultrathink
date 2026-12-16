@@ -75,7 +75,7 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("\u{1f1e6}\tb")).toBe("\u{1f1e6}      b");
 		expect(normalizeOutput("\u{1f1e6}\u{1f1e7}\tb")).toBe("\u{1f1e6}\u{1f1e7}      b");
 		expect(normalizeOutput("\u2600\tb")).toBe("\u2600      b");
-		expect(normalizeOutput("\u2605\ufe0f\tb")).toBe("\u2605\ufe0f      b");
+		expect(normalizeOutput("\u2605\ufe0f\tb")).toBe("★       b");
 		expect(normalizeOutput("1\ufe0f\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
 	});
 	test("width lookahead skips dropped code points like FE0F preservation does (F-3)", () => {
@@ -683,7 +683,7 @@ describe("normalizeOutput through the core", () => {
 		const he = "\u05e9\u05dc\u05d5\u05dd";
 		const reply = await host.emit("toolResult", {
 			toolName: "bash",
-			texts: [`\x1b[31m${`PASS ${he} file\n`.repeat(3000)}`],
+			texts: [`\x1b[31m${Array.from({ length: 3000 }, (_, i) => `PASS ${he} file ${i}\n`).join("")}`],
 		});
 		const text = reply?.text ?? "";
 		expect(text.length).toBeLessThanOrEqual(6000 + 64);

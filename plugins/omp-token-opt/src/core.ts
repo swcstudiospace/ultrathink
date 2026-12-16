@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
-import { balanceDirectionalIsolates, DEFAULT_CAP, shrinkToolText } from "./compress.ts";
+import { balanceDirectionalIsolates, DEFAULT_CAP, headTail, shrinkToolText } from "./compress.ts";
 import {
 	escapeSequenceEndAt,
 	normalizeCheckedOutput,
@@ -791,7 +791,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (normalized.length <= cap + 64) return normalized;
 		const shrunk = shrinkToolText(normalized, cap).text;
 		if (shrunk.length <= cap + 64) return shrunk;
-		return balanceDirectionalIsolates(graphemeSafeSlice(normalized, cap), cap);
+		return balanceDirectionalIsolates(headTail(normalized, cap));
 	}
 
 	/**
@@ -805,11 +805,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (!flags.normalizeOutput) return text;
 		let cur = text;
 		for (let i = 0; i < 3; i += 1) {
-			const balanced = balanceDirectionalIsolates(cur, cap + 64);
-			if (balanced.length <= cap + 64) return balanced;
-			cur = shrinkToolText(balanced, cap).text;
+			if (cur.length <= cap + 64) return balanceDirectionalIsolates(cur, cap + 64);
+			cur = shrinkToolText(cur, cap).text;
 		}
-		return balanceDirectionalIsolates(graphemeSafeSlice(cur, cap), cap);
+		return balanceDirectionalIsolates(headTail(cur, cap));
 	}
 
 	function activeSession(): string {
@@ -1247,7 +1246,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const normalized = checkedNorm.text;
 					const shrunk = shrinkToolText(normalized, cap);
 					let out = shrunk.saved > 0 ? shrunk.text : normalized;
-					if (out.length > cap) out = graphemeSafeSlice(out, cap);
+					if (out.length > cap) out = headTail(out, cap);
 					// F-1: close with the final normalize pass (re-shrinking inside if it expands
 					// past cap) instead of emitting balance-inserted PDIs unscanned.
 					const emitted = finalizeAlreadyNormalized(out, cap);

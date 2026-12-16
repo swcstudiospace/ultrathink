@@ -146,7 +146,7 @@ function collapseDuplicateLines(text: string): string {
 	return out.join("\n");
 }
 
-function headTail(text: string, cap: number): string {
+export function headTail(text: string, cap: number): string {
 	const headLen = Math.floor(cap * 0.6);
 	const tailLen = cap - headLen;
 	if (text.length <= headLen + tailLen) return text;
