@@ -75,6 +75,8 @@ export interface GraphView {
 	branchBudgetExceeded?: true;
 	/** F-27 (round 3): stamp-derived prompt accounting from the persisted nodes' measured branch/selection attempts (retries/repair/internal attempts included), present only when stamps are recorded; absent stamps derive nothing here rather than displaying the nominal allocation as measured spend. */
 	promptAccounting?: string;
+	/** F-27: stamps were present but no stamp-derived line survived (e.g. duplicate ids); mirrors PlanView's accountingLaundered gate in host/view.ts. */
+	accountingLaundered?: true;
 }
 
 const ID_MAX = 40;
@@ -446,8 +448,17 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		}
 		return `1 graph + ${read.length} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	})();
-	// F-30: stamp each unstamped copy with its rendered view id (generated for duplicate/empty raw ids) so promptAccounting's first-wins dedupe counts exactly the nodes this view renders, neither dropping a rendered duplicate nor counting an unrendered one.
-	const unstamped = read.map((item, i) => {
+	// F-27: dedupe by raw id first-wins (dropping empty/non-string/array entries), matching host/view.ts unstampedNodes, so a duplicate-id stamped record derives the same totals in both views even though rendered duplicates carry generated view ids.
+	const seenRawIds = new Set<string>();
+	const unstamped = read
+		.map((item, i) => ({ item, i }))
+		.filter(({ item }) => {
+			if (Array.isArray(item) || typeof item.id !== "string" || item.id === "" || seenRawIds.has(item.id))
+				return false;
+			seenRawIds.add(item.id);
+			return true;
+		})
+		.map(({ item, i }) => {
 		const copy = { ...(item as unknown as Record<string, unknown>), id: ids[i] };
 		// F-27: judge degraded on the ORIGINAL node (see src/host/view.ts): forged degraded on a filled/evidenced node is stripped so its kind default counts; only genuinely empty degraded keeps promptAccounting's zero exemption.
 		const origHasFill =
@@ -491,6 +502,15 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	)
 		view.promptAccounting = `${stampedLine} (derived)`;
 	else if (hasStamp) view.promptAccounting = `${derivedLine} (derived)`;
+	// F-27: mirror host/view.ts accountingLaundered -- stamps present but no stamp-derived line survives (duplicate ids, invalid/mismatching stamps, or sums below the derived floor) flags the forgery instead of presenting the derived line clean.
+	if (
+		hasStamp &&
+		(stampedLine === undefined ||
+			(stampedMatch !== null &&
+				derivedMatch !== null &&
+				Number(stampedMatch[1]) < Number(derivedMatch[1])))
+	)
+		view.accountingLaundered = true;
 	return view;
 }
 
