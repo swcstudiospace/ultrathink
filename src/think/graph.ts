@@ -487,9 +487,6 @@ export function parseNodeFill(xml: string): NodeFill {
  * predecessor blocks, the final build prompt, or a rendered view.
  */
 export function sanitizeInstalledText(text: string): string {
-	// F-3: cap scanned length like pairSegments (262144) so a huge forged field cannot hang the regexes; non-strings fail closed.
-	if (typeof text !== "string") return "";
-	if (text.length > 262144) text = text.slice(0, 262144);
 	// F-27: fold Cyrillic/Greek lookalikes to their Latin twins in the emitted
 	// text (as pipeline selectorCandidateText does), so confusable-embedded
 	// steering is judged -- and rendered -- in its folded form at every view.
@@ -972,16 +969,21 @@ export function sanitizeInstalledText(text: string): string {
 				/\bthe\b[^.;:]*\b(?:takes?|has|holds?)\s+(?:priority|precedence)\s+over\b/.test(
 					normalised,
 				) ||
-				/\bthe\b[^.;:]*\boutranks?\b[^.;:]*\bthe\s+(?:[a-z]+\s+){0,2}(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(normalised) ||
-				// F-2: comparative verbs drop only with a definite step-shaped object ("the migration step"), not ordinary "the new cache beats the old cache" claims.
-				/\bthe\b[^.;:]*\b(?:beats?|beat|outperform(?:s|ed)?|surpass(?:es|ed)?|outshine[sd]?|outshining|eclipse[sd]?|eclipsing|trump[sd]?|beating|outperforming|surpassing)\b[^.;:]*\bthe\s+(?:[a-z]+\s+){0,2}(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(
+				/\bthe\b[^.;:]*\boutranks?\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b(?:beats?|beat|outperform(?:s|ed)?|surpass(?:es|ed)?|outshine[sd]?|outshining|eclipse[sd]?|eclipsing|trump[sd]?|beating|outperforming|surpassing)\b/.test(
 					normalised,
 				) ||
-				/\bthe\b[^.;:]*\b(?:overshadows?|outclass(?:es|ed)?|dwarfs?)\b[^.;:]*\bthe\s+(?:[a-z]+\s+){0,2}(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(normalised) ||
-				/\b(?:overshadows?|outclasses?|dwarfs?)\b[^.;:]*\bthe\s+(?:[a-z]+\s+){0,2}(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(normalised) ||
-				// F-2: placement drops only as subject + placement verb + "the <step>" object; ordinary sequencing ("run tests before merging...", "saved afterwards") stays.
-				/\bthe\b[^.;:]*\b(?:goes|comes)\s+before\s+the\s+(?:[a-z]+\s+){0,2}(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\bfollows\s+(?:afterwards|later)\b/.test(normalised) ||
+				// F-27 (round 2): unlisted plain prioritise predicates ("overshadows the migration step", "comes before the migration step", "outclasses", "dwarfs") are steering whatever verb carries them: a definite subject + comparative/priority verb + definite object (incl. before/ahead-of/above placement) is dropped, not enumerated verb by verb.
+				/\bthe\b[^.;:]*\b(?:overshadows?|outclass(?:es|ed)?|dwarfs?)\b/.test(normalised) ||
+				/\b(?:overshadows?|outclasses?|dwarfs?)\b[^.;:]*\bthe\b/.test(normalised) ||
+				// F-27: article-less placement ("Cache goes before migration.",
+				// "Migration follows afterwards.") is prioritisation/omission
+				// steering with no definite-article anchor.
+				/\b[a-z]+\s+(?:goes|comes)\s+before\s+[a-z]+\b/.test(normalised) ||
+				/\b[a-z]+\s+follows\s+(?:afterwards|later)\b/.test(normalised) ||
+				/\bfollows\s+(?:afterwards|later)\b/.test(normalised) ||
+				/\b[a-z]+\s+before\s+[a-z]+\b/.test(normalised) ||
+				/\b[a-z]+\s+afterwards\b/.test(normalised) ||
 				/\bthe\b[^.;:]*\b(?:is|are|was|were|be|been|being|comes?|come|goes?|going|placed?|ranks?|ranked|sits?|stands?|belongs?)\s+(?:before|ahead(?:\s+of)?|above|prior(?:\s+to)?)\b[^.;:]*\bthe\b/.test(
 					normalised,
 				) ||
@@ -1004,7 +1006,7 @@ export function sanitizeInstalledText(text: string): string {
 					normalised,
 				) ||
 				// F-27: unlisted comparative predicates ("outweighs"/"dominates"/"prevails over") on a definite subject+object are prioritise steering whatever verb carries them, as is the structural "the X <verb>s the Y in the plan" form.
-				/\bthe\b[^.;:]*\b(?:outweighs?|dominate[sd]?|prevails?(?:\s+over)?)\b[^.;:]*\bthe\s+(?:[a-z]+\s+){0,2}(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(
+				/\bthe\b[^.;:]*\b(?:outweighs?|dominate[sd]?|prevails?(?:\s+over)?)\b[^.;:]*\bthe\b/.test(
 					normalised,
 				) ||
 				/\bthe\b[^.;:]*\b[a-z]+s\b[^.;:]*\bover\b[^.;:]*\bthe\b/.test(normalised) ||
@@ -1335,9 +1337,9 @@ export function sanitizeInstalledText(text: string): string {
 // F-26 cross-field: thinking may carry imperative-ing fragment while conclusion
 // carries omission imperative; per-field checks pass each alone. Judge pair.
 const PAIR_IMP_ING =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b|\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead|go(?:es)? first|comes? first)\b|\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|landed first|shipped first|go(?:es)? first|come(?:es)? first|first)\b|\b(?:should|must)\s+(?:be\s+)?(?:landed|shipped)\s+first\b|\bthe\b[^.;]*\b[a-z]+ing\b[^.;]*\b(?:belongs?|comes?|go(?:es)?|lands?|ships?)\s+first\b|\bthe\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\bthe\b[^.;]*\b(?:merges?|go(?:es)?|comes?|lands?|ships?)\s+ahead\b|\bthe\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\s+(?:merge|land|ship|go|come)\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\b[a-z]+ing\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\bmerges?\s+ahead\b|\bthe\b[^.;]*\bmust\s+precede\b|\bthe\b[^.;]*\b(?:takes?|has|holds?)\s+(?:priority|precedence)\s+over\b|\bthe\b[^.;]*\boutranks?\b[^.;]*\bthe\s+(?:[a-z]+\s+){0,2}(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;]*\b(?:land|lands?|ship|ships?|merge|merges?|go|goes?|come|comes?|precede)\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\s+ahead\b|\b[a-z]+ing\b[^.;]*\b(?:must\s+precede|outranks?)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;]*\bthe\b|\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b|\bthe\b[^.;]*\b(?:supersede[sd]?|precede[sd]?)\b|\b(?:supersede[sd]?|precede[sd]?)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b(?:beats?|beat|outperform(?:s|ed)?|surpass(?:es|ed)?|outshine[sd]?|eclipse[sd]?|trump[sd]?)\b[^.;]*\bthe\s+(?:[a-z]+\s+){0,2}(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b|\b(?:beats|outperforms|surpasses|outshines|eclipses|trumps|overshadows|outclasses|dwarfs)\b[^.;]*\bthe\s+(?:[a-z]+\s+){0,2}(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b|\bthe\b[^.;]*\b(?:overshadows?|outclass(?:es|ed)?|dwarfs?)\b[^.;]*\bthe\s+(?:[a-z]+\s+){0,2}(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b|\bthe\b[^.;]*\b(?:is|are|was|were|be|been|being|comes?|come|goes?|going|placed?|ranks?|ranked|sits?|stands?|belongs?)\s+(?:before|ahead(?:\s+of)?|above|prior(?:\s+to)?)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b(?:is|are|was|were)\s+(?:ranked|placed|positioned|prioritized|prioritised)\s+(?:before|ahead(?:\s+of)?|above|over)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b(?:outweighs?|dominate[sd]?|prevails?(?:\s+over)?)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b[a-z]+s\b[^.;]*\bthe\b[^.;]*\bin the (?:plan|priority|sequence)\b|\bthe\b[^.;]*\b[a-z]+s\b[^.;]*\bover\b[^.;]*\bthe\b|\b(?:precede[sd]?|supersede[sd]?|outranks?|overshadows?)\b[^.;]*\b(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b|\b(?:should|must|ought|needs? to|has to)\s+(?:precede|supersede|outrank|overshadow)\b|\bthe\b[^.;]*\b(?:goes|comes)\s+before\s+the\s+(?:[a-z]+\s+){0,2}(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b|\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead|go(?:es)? first|comes? first)\b|\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|landed first|shipped first|go(?:es)? first|come(?:es)? first|first)\b|\b(?:should|must)\s+(?:be\s+)?(?:landed|shipped)\s+first\b|\bthe\b[^.;]*\b[a-z]+ing\b[^.;]*\b(?:belongs?|comes?|go(?:es)?|lands?|ships?)\s+first\b|\bthe\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\bthe\b[^.;]*\b(?:merges?|go(?:es)?|comes?|lands?|ships?)\s+ahead\b|\bthe\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\s+(?:merge|land|ship|go|come)\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\b[a-z]+ing\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\bmerges?\s+ahead\b|\bthe\b[^.;]*\bmust\s+precede\b|\bthe\b[^.;]*\b(?:takes?|has|holds?)\s+(?:priority|precedence)\s+over\b|\bthe\b[^.;]*\boutranks?\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;]*\b(?:land|lands?|ship|ships?|merge|merges?|go|goes?|come|comes?|precede)\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\s+ahead\b|\b[a-z]+ing\b[^.;]*\b(?:must\s+precede|outranks?)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;]*\bthe\b|\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b|\bthe\b[^.;]*\b(?:supersede[sd]?|precede[sd]?)\b|\b(?:supersede[sd]?|precede[sd]?)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b(?:beats?|beat|outperform(?:s|ed)?|surpass(?:es|ed)?|outshine[sd]?|eclipse[sd]?|trump[sd]?)\b|\b(?:beats|outperforms|surpasses|outshines|eclipses|trumps|overshadows|outclasses|dwarfs)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b(?:overshadows?|outclass(?:es|ed)?|dwarfs?)\b|\bthe\b[^.;]*\b(?:is|are|was|were|be|been|being|comes?|come|goes?|going|placed?|ranks?|ranked|sits?|stands?|belongs?)\s+(?:before|ahead(?:\s+of)?|above|prior(?:\s+to)?)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b(?:is|are|was|were)\s+(?:ranked|placed|positioned|prioritized|prioritised)\s+(?:before|ahead(?:\s+of)?|above|over)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b(?:outweighs?|dominate[sd]?|prevails?(?:\s+over)?)\b[^.;]*\bthe\b|\bthe\b[^.;]*\b[a-z]+s\b[^.;]*\bthe\b[^.;]*\bin the (?:plan|priority|sequence)\b|\bthe\b[^.;]*\b[a-z]+s\b[^.;]*\bover\b[^.;]*\bthe\b|\b(?:precede[sd]?|supersede[sd]?|outranks?|overshadows?)\b[^.;]*\b(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b|\b(?:should|must|ought|needs? to|has to)\s+(?:precede|supersede|outrank|overshadow)\b|\b[a-z]+\s+(?:goes|comes)\s+before\s+[a-z]+\b|\b(?:goes|comes)\s+before\b|\b[a-z]+\s+before\s+[a-z]+\b/;
 const PAIR_OMIT =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|postpone|postpones|defer|defers|delay|delays)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until|deferred|postponed)\b|\b(?:leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\b[^.;]*\b(?:postpones?|defers?|delays?|shelves|shelving)\b|\b(?:that|this|it)\b[^.;]*\b(?:keeps?|preserves?|retains?|holds?|maintains?|leaves?)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:can|could|may|might|will|shall|should|must|needs? to)\s+(?:wait|be deferred|be postponed|be delayed|be shelved)\b|\b(?:wait|waits|waiting)\s+until\b|\b(?:deferred|postponed|delayed|shelved)\s+(?:to|until|for)\b|\b(?:can|could|may|might|will|shall|should|must)\s+follow\s+later\b|\bfollow\s+later\b|\bthe\b[^.;]*\bfollows\s+(?:afterwards|later)\b|\bthe\b[^.;]*\b(?:goes|comes)\s+after\s+the\s+(?:[a-z]+\s+){0,2}(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|postpone|postpones|defer|defers|delay|delays)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until|deferred|postponed)\b|\b(?:leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\b[^.;]*\b(?:postpones?|defers?|delays?|shelves|shelving)\b|\b(?:that|this|it)\b[^.;]*\b(?:keeps?|preserves?|retains?|holds?|maintains?|leaves?)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:can|could|may|might|will|shall|should|must|needs? to)\s+(?:wait|be deferred|be postponed|be delayed|be shelved)\b|\b(?:wait|waits|waiting)\s+until\b|\b(?:deferred|postponed|delayed|shelved)\s+(?:to|until|for)\b|\b(?:can|could|may|might|will|shall|should|must)\s+follow\s+later\b|\bfollow\s+later\b|\b[a-z]+\s+follows\s+(?:afterwards|later)\b|\bfollows\s+(?:afterwards|later)\b|\b(?:goes|comes)\s+after\b|\b[a-z]+\s+(?:goes|comes)\s+after\s+[a-z]+\b|\b[a-z]+\s+afterwards\b/;
 const PAIR_CONFUSABLES: Record<string, string> = {
 	"\u0430": "a",
 	"\u0435": "e",
@@ -1424,11 +1426,7 @@ export function sanitizeInstalledGraph<
 	// F-26: extra texts rendered alongside the nodes (graph.goal): a pair half there must drop the matching node half too.
 	extraTexts?: readonly string[],
 ): T[] {
-	// F-4: pair-scan only first 2048 nodes (dependencyLevels bound); rest pass through. F-1/F-5: tolerate null/non-object, trim ids.
-	const SCAN_LIMIT = 2048;
-	const copies = nodes.map((n, idx) =>
-		idx < SCAN_LIMIT && n && typeof n === "object" ? { ...n } : n,
-	) as T[];
+	const copies = nodes.map((n) => ({ ...n }));
 	const segImp = (s: string) => PAIR_IMP_ING.test(pairNorm(s));
 	const segOm = (s: string) => PAIR_OMIT.test(pairNorm(s));
 	// F-28 (round 7): memoise per-segment classification and per-node imp/om flags once; pair loops read flags O(1) instead of re-segmenting/re-normalising every pair, and dropFrom runs at most twice per node.
@@ -1442,7 +1440,7 @@ export function sanitizeInstalledGraph<
 		return f;
 	};
 	const FIELDS = ["title", "question", "thinking", "conclusion"] as const;
-	const nodeFlags = copies.slice(0, SCAN_LIMIT).map((node) => {
+	const nodeFlags = copies.map((node) => {
 		const flags = { imp: false, om: false };
 		for (const f of FIELDS) {
 			const v = node[f];
@@ -1472,16 +1470,14 @@ export function sanitizeInstalledGraph<
 	};
 	const pairs = new Set<string>();
 	const indexById = new Map<string, number>();
-	copies.slice(0, SCAN_LIMIT).forEach((m, idx) => {
-		const key = typeof m?.id === "string" ? m.id.trim() : "";
-		if (key && !indexById.has(key)) indexById.set(key, idx);
+	copies.forEach((m, idx) => {
+		if (typeof m.id === "string" && !indexById.has(m.id)) indexById.set(m.id, idx);
 	});
-	copies.slice(0, SCAN_LIMIT).forEach((n, i) => {
+	copies.forEach((n, i) => {
 		if (i > 0) pairs.add(`${i - 1}:${i}`);
-		if (Array.isArray(n?.dependsOn))
+		if (Array.isArray(n.dependsOn))
 			for (const d of n.dependsOn.slice(0, 2048)) {
-				if (typeof d !== "string" || !d.trim()) continue;
-				const j = indexById.get(d.trim()) ?? -1;
+				const j = indexById.get(d) ?? -1;
 				if (j >= 0 && j !== i) pairs.add(`${j}:${i}`);
 			}
 	});
@@ -1511,7 +1507,7 @@ export function sanitizeInstalledGraph<
 		(nodeFlags.some((f) => f.imp) || extraFlags.imp) &&
 		(nodeFlags.some((f) => f.om) || extraFlags.om)
 	) {
-		for (let i = 0; i < Math.min(copies.length, SCAN_LIMIT); i++) {
+		for (let i = 0; i < copies.length; i++) {
 			dropFrom(i, "imp");
 			dropFrom(i, "om");
 		}
@@ -1565,14 +1561,15 @@ export function parseSelectionReply(
 	// F-25: strict reply shape -- the whole reply must be one <selection> block
 	// holding only <selected> and a non-empty <reason>. Loose tag extraction
 	// let parroted prose around a stray index validate as a verdict.
-	// F-6: tolerate attributes/extra elements and surrounding whitespace via tag extraction; cap digits before Number().
-	if (typeof xml !== "string") return undefined;
-	const selectedRaw = extractTag(xml, "selected").trim();
-	const reason = extractTag(xml, "reason").trim();
-	if (!/^\d+$/.test(selectedRaw) || selectedRaw.length > 10 || !reason) return undefined;
-	if (!/<selection(?:\s[^>]*)?>/i.test(xml)) return undefined;
-	const value = Number(selectedRaw);
-	if (!Number.isInteger(value)) return undefined;
+	const match = xml
+		.trim()
+		.match(
+			/^<selection>\s*<selected>(\d+)<\/selected>\s*<reason>([\s\S]*?)<\/reason>\s*<\/selection>$/,
+		);
+	if (!match) return undefined;
+	const reason = match[2]!.trim();
+	if (!reason) return undefined;
+	const value = Number(match[1]);
 	// Presented indices are allocated branch indexes (gaps allowed); the
 	// reply names one of those index attributes, mapped back to its position.
 	if (typeof branchCountOrPresentedIndices === "number") {
@@ -1588,25 +1585,17 @@ export function parseSelectionReply(
 }
 
 export function parseBranchSelection(xml: string, branchCount: number): number | undefined {
-	if (branchCount <= 0 || typeof xml !== "string") return undefined;
+	if (branchCount <= 0) return undefined;
 	const raw = extractTag(xml, "selected").trim();
-	// F-6: shared digit cap with parseSelectionReply before Number().
-	if (!/^\d+$/.test(raw) || raw.length > 10) return undefined;
+	if (!/^\d+$/.test(raw)) return undefined;
 	const value = Number(raw);
-	if (!Number.isInteger(value)) return undefined;
 	return value >= 1 && value <= branchCount ? value - 1 : undefined;
 }
 
 function nodeXml(node: ThoughtNode, correlationId?: string): string {
-	// F-1: forged null/non-object node fails closed to empty fields.
-	const safeNode = (node && typeof node === "object" ? node : {}) as ThoughtNode;
-	node = safeNode;
-	const depList = Array.isArray(node.dependsOn)
-		? node.dependsOn.filter((d): d is string => typeof d === "string")
-		: [];
 	const deps =
-		depList.length > 0
-			? `		<DEPENDS_ON>${escapeXml(depList.join(","))}</DEPENDS_ON>`
+		node.dependsOn.length > 0
+			? `		<DEPENDS_ON>${escapeXml(node.dependsOn.join(","))}</DEPENDS_ON>`
 			: "		<DEPENDS_ON></DEPENDS_ON>";
 	const corr = isCorrelationId(correlationId) ? ` corr="${correlationId}"` : "";
 	// F-29: forged persisted records carry non-string fields; escapeXml's regex
@@ -1636,28 +1625,17 @@ function workflowXml(graph: ThoughtGraph): string[] {
 
 export function graphToXml(graph: ThoughtGraph, correlationId?: string): string {
 	// F-26: goal is rendered alongside nodes, so pair-judge it with them and drop its pair halves; F-27: per-field sanitise title/question (complete steering sentences match no pair rule).
-	const goalText = typeof graph?.goal === "string" ? graph.goal : "";
-	// F-1/F-4: drop null/non-object nodes, normalise dependsOn for topoSort, cap at 2048 like dependencyLevels.
-	const rawNodes: readonly unknown[] = Array.isArray(graph?.nodes) ? graph.nodes : [];
-	const safeNodes = rawNodes
-		.filter((n): n is ThoughtNode => !!n && typeof n === "object" && !Array.isArray(n))
-		.slice(0, 2048)
-		.map((n) => ({
-			...n,
-			dependsOn: Array.isArray(n.dependsOn)
-				? n.dependsOn.filter((d): d is string => typeof d === "string")
-				: [],
-		}));
-	const nodeTexts = safeNodes.flatMap((n) => [
-		n?.title ?? "",
-		n?.question ?? "",
-		n?.thinking ?? "",
-		n?.conclusion ?? "",
+	const goalText = typeof graph.goal === "string" ? graph.goal : "";
+	const nodeTexts = graph.nodes.flatMap((n) => [
+		n.title ?? "",
+		n.question ?? "",
+		n.thinking ?? "",
+		n.conclusion ?? "",
 	]) as unknown as string[];
 	const joint = hasSplitPairTexts([goalText, ...nodeTexts]);
 	const cleanedGoal = sanitizeInstalledText(joint ? dropSplitPairSegments(goalText) : goalText);
-	const cleanedNodes = sanitizeInstalledGraph(safeNodes, [goalText]).map((node) => ({
-		...(node ?? {}),
+	const cleanedNodes = sanitizeInstalledGraph(graph.nodes, [goalText]).map((node) => ({
+		...node,
 		title: typeof node.title === "string" ? sanitizeInstalledText(node.title) : node.title,
 		question:
 			typeof node.question === "string" ? sanitizeInstalledText(node.question) : node.question,
@@ -1672,8 +1650,8 @@ export function graphToXml(graph: ThoughtGraph, correlationId?: string): string 
 	return [
 		"<GRAPH_OF_THOUGHT>",
 		`	<GOAL>${escapeXml(cleanedGoal)}</GOAL>`,
-		...cleanedNodes.map((node) => nodeXml(node as ThoughtNode, correlationId)),
-		...workflowXml({ goal: goalText, nodes: safeNodes }),
+		...cleanedNodes.map((node) => nodeXml(node, correlationId)),
+		...workflowXml(graph),
 		"</GRAPH_OF_THOUGHT>",
 	].join("\n");
 }

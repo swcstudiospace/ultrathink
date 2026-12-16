@@ -28,8 +28,8 @@ import {
 	isFallbackGraph,
 	type NodeFill,
 	normalizeGraph,
+	parseBranchSelection,
 	parseNodeFill,
-	parseSelectionReply,
 	topoSort,
 } from "./graph.ts";
 import {
@@ -400,7 +400,7 @@ async function attemptSelection(
 		TOT_SELECTOR_SYSTEM_PROMPT,
 		selectorUserPayload(opts.uplift, graph, node, branches),
 	);
-	const selected = parseSelectionReply(raw, branches.length)?.selected;
+	const selected = parseBranchSelection(raw, branches.length);
 	if (selected === undefined) throw new FillRejectedError();
 	opts.throttle?.noteSuccess();
 	return selected;

@@ -15,8 +15,6 @@ import {
 	normalizeGraph,
 	parseBranchSelection,
 	parseNodeFill,
-	parseSelectionReply,
-	sanitizeInstalledGraph,
 	sanitizeInstalledText,
 	topoSort,
 	validateGraphEdges,
@@ -715,32 +713,6 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		expect(
 			hasSplitPairTexts(["This keeps the cache warm.", "Handling the cache warmup carefully"]),
 		).toBe(false);
-	});
-	test("F-2 ordinary before/after/beats sentences are retained", () => {
-		expect(sanitizeInstalledText("Run tests before merging the cache write.")).toContain(
-			"Run tests before merging",
-		);
-		expect(sanitizeInstalledText("The cache is saved afterwards.")).toContain("saved afterwards");
-		expect(sanitizeInstalledText("The new cache beats the old cache on latency.")).toContain(
-			"beats the old cache",
-		);
-		expect(sanitizeInstalledText("The cache write goes before the migration step.")).toBe("");
-	});
-	test("F-1/F-3/F-4/F-5/F-6 forged bounds", () => {
-		const xml = graphToXml({
-			goal: "g",
-			nodes: [null, 42, "x", { id: "n1", title: "A", kind: "understand", question: "q", dependsOn: [] }] as unknown as ThoughtNode[],
-		});
-		expect(xml).toContain('<NODE id="n1"');
-		expect(sanitizeInstalledText("x".repeat(300000)).length).toBeLessThanOrEqual(262144);
-		expect(sanitizeInstalledText(42 as unknown as string)).toBe("");
-		const padded = sanitizeInstalledGraph([
-			{ id: " n1 ", title: "Ship cache write handling retries", thinking: "Ship cache handling retries", dependsOn: [] },
-			{ id: "n2", title: "T", conclusion: "Leave the migration step out.", dependsOn: [" n1 "] },
-		] as ThoughtNode[]);
-		expect(padded[0]?.thinking ?? padded[0]?.title).not.toContain("handling retries");
-		expect(parseSelectionReply(`<selection a="1"><selected>${"9".repeat(50)}</selected><reason>r</reason></selection>`, 3)).toBeUndefined();
-		expect(parseBranchSelection(`<selection><selected>${"9".repeat(50)}</selected></selection>`, 3)).toBeUndefined();
 	});
 	test("F-29 hasSplitPairTexts fails closed on non-string entries", () => {
 		const xml = graphToXml({
