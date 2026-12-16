@@ -236,6 +236,59 @@ function parseLocalDiffNames(stdout: string): string[] {
 	return stdout.split("\n").filter((p) => p.length > 0);
 }
 
+/** F-10: line spans (covering old- and new-side) of each hunk in a unified patch. */
+function touchedRangesFromPatch(patch: string): { lineStart: number; lineEnd: number }[] {
+	const out: { lineStart: number; lineEnd: number }[] = [];
+	for (const line of patch.split("\n")) {
+		const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+		if (!m) continue;
+		const oldStart = Number(m[1]);
+		const oldCount = m[2] === undefined ? 1 : Number(m[2]);
+		const newStart = Number(m[3]);
+		const newCount = m[4] === undefined ? 1 : Number(m[4]);
+		const lineStart = Math.min(oldStart, newStart);
+		out.push({
+			lineStart,
+			lineEnd: Math.max(lineStart, oldStart + oldCount - 1, newStart + newCount - 1),
+		});
+	}
+	return out;
+}
+
+/**
+ * F-12: disarm auto-merge after a post-arm hold, with one retry. A failed
+ * disarm leaves auto-merge potentially armed on an unreviewed head, so it is
+ * logged as an unsafe state (and surfaced in the outcome reason by callers),
+ * never silently swallowed.
+ */
+function disableAutoMergeHold(
+	run: Run,
+	cwd: string,
+	timeoutMs: number | undefined,
+	prNumber: number,
+): boolean {
+	for (let attempt = 1; attempt <= 2; attempt++) {
+		try {
+			const res = run(["gh", "pr", "merge", String(prNumber), "--disable-auto"], {
+				cwd,
+				timeoutMs,
+			});
+			if (res.exitCode === 0) return true;
+			console.error(
+				`muse-ci: auto-merge disable attempt ${attempt} failed (exit ${res.exitCode}): ${short(res.stderr || res.stdout)}; auto-merge may still be armed on the unreviewed head`,
+			);
+		} catch (error) {
+			console.error(
+				`muse-ci: auto-merge disable attempt ${attempt} threw: ${short(error instanceof Error ? error.message : String(error))}; auto-merge may still be armed on the unreviewed head`,
+			);
+		}
+	}
+	console.error(
+		`muse-ci: UNSAFE: auto-merge on PR #${prNumber} could not be disabled after retries; it may still be armed on an unreviewed head - manual intervention required`,
+	);
+	return false;
+}
+
 /** Default auto-merge arming: `gh pr merge --auto`, then confirm the request is armed (or already merged). */
 function armAutoMergeWithGh(input: {
 	run: Run;
@@ -673,6 +726,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// finding's head and this head, via the compare API. Fail-closed:
 		// any listing failure contributes nothing, so no clear.
 		const touchedPathsByHead: Record<string, string[]> = {};
+		const touchedRangesByHead: Record<
+			string,
+			Record<string, { lineStart: number; lineEnd: number }[]>
+		> = {};
 		const staleHeads = new Set(
 			ledger.findings
 				.filter(
@@ -785,42 +842,70 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						// Local objects unavailable: the per-commit sweep below remains.
 					}
 				}
-				if (!localDiffSucceeded && touched.size >= 300) {
+				// F-10: NO per-commit sweep. Unioning files touched by any
+				// intermediate commit would count touches later reverted; the
+				// net two-dot diff above (plus the local supplement when the
+				// listing saturates) is the only path evidence. When it still
+				// saturates and the local diff failed, evidence simply fails
+				// closed for files beyond the truncation.
+				void localDiffSucceeded;
+				// F-10: high-stakes findings need net-diff hunk ranges. Fetch the
+				// compare's per-file patches (same two-dot net diff) only when a
+				// stale high-stakes located finding exists for this head.
+				const needsRanges = ledger.findings.some(
+					(f) =>
+						f.disposition.status === "open" &&
+						f.headSha === oldHead &&
+						typeof f.location?.path === "string" &&
+						f.location.path.trim().length > 0 &&
+						(f.severity === "blocker" || f.severity === "major" || f.kind === "security"),
+				);
+				if (needsRanges) {
 					try {
-						const commits = run(
+						const patches = run(
 							[
 								"gh",
 								"api",
 								`repos/${input.repo}/compare/${oldHead}..${currentHead}`,
 								"--jq",
-								".commits[].sha",
+								".files[] | @json",
 							],
 							{ cwd: input.cwd, timeoutMs },
 						);
-						if (commits.exitCode === 0) {
-							for (const line of commits.stdout.split("\n")) {
-								const sha = line.trim().toLowerCase();
-								if (!/^[0-9a-f]{40,64}$/.test(sha)) continue;
-								try {
-									const per = run(
-										[
-											"gh",
-											"api",
-											`repos/${input.repo}/commits/${sha}`,
-											"--jq",
-											".files[].filename | @json",
-										],
-										{ cwd: input.cwd, timeoutMs },
-									);
-									if (per.exitCode === 0)
-										for (const p of parseGhFilenameListing(per.stdout)) touched.add(p);
-								} catch {
-									// Best-effort supplement; partial union stands.
+						if (patches.exitCode === 0) {
+							const ranges: Record<string, { lineStart: number; lineEnd: number }[]> = {};
+							const objs: unknown[] = [];
+							try {
+								const whole: unknown = JSON.parse(patches.stdout);
+								if (Array.isArray(whole)) objs.push(...whole);
+							} catch {
+								for (const line of patches.stdout.split("\n")) {
+									if (line.trim().length === 0) continue;
+									try {
+										objs.push(JSON.parse(line));
+									} catch {
+										// Filename-only listing: no patch evidence.
+									}
 								}
 							}
+							for (const o of objs) {
+								if (typeof o !== "object" || o === null) continue;
+								const rec = o as { filename?: unknown; patch?: unknown };
+								if (typeof rec.filename !== "string" || typeof rec.patch !== "string") continue;
+								const r = touchedRangesFromPatch(rec.patch);
+								if (r.length > 0) (ranges[rec.filename] ??= []).push(...r);
+								touched.add(rec.filename);
+							}
+							touchedRangesByHead[oldHead] = ranges;
+						} else {
+							console.error(
+								`muse-ci: touched-range patch listing ${oldHead}...${currentHead} failed: ${short(patches.stderr || patches.stdout)}; high-stakes findings fail closed`,
+							);
 						}
-					} catch {
-						// Best-effort supplement; partial union stands.
+					} catch (error) {
+						console.error(
+							`muse-ci: touched-range patch listing ${oldHead}...${currentHead} threw: ${short(error instanceof Error ? error.message : String(error))}; high-stakes findings fail closed`,
+						);
 					}
 				}
 				touchedPathsByHead[oldHead] = [...touched];
@@ -830,6 +915,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			round,
 			headSha: currentHead,
 			touchedPathsByHead,
+			touchedRangesByHead,
 		});
 		// Accepted-risk waivers (Phase 4, SCA): applied to the reconciled
 		// records before scoring, so a waived introduction is on the ledger
@@ -954,11 +1040,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			try {
 				return await postCheck({ run, ...postArgs });
 			} catch (error) {
-				const msg = short(error instanceof Error ? error.message : String(error));
+				// F-11: classify on the RAW message (postMuseCheck classifies on
+				// raw stderr/stdout); short() collapses newlines and would turn a
+				// bare later-line "Bad credentials" into a first-line match.
+				// Collapse only for display.
+				const raw = error instanceof Error ? error.message : String(error);
 				return {
 					ok: false,
-					error: msg,
-					...(isCheckAuthFailure(msg) ? { authFailure: true as const } : {}),
+					error: short(raw),
+					...(isCheckAuthFailure(raw) ? { authFailure: true as const } : {}),
 				};
 			}
 		};
@@ -1102,20 +1192,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						(typeof req?.commitOid === "string" ? req.commitOid : undefined) ??
 						(typeof req?.commit?.oid === "string" ? req.commit.oid : undefined);
 					if (armedOid && armedOid.toLowerCase() !== finalHead.toLowerCase()) {
-						try {
-							run(["gh", "pr", "merge", String(input.prNumber), "--disable-auto"], {
-								cwd: input.cwd,
-								timeoutMs,
-							});
-						} catch {
-							// Best effort: the blocked outcome below is the record.
-						}
+						const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 						return {
 							status: "blocked",
 							headSha: finalHead,
 							rounds,
-							reason:
-								"review passed; merge held: PR head moved after auto-merge arm; auto-merge disable attempted, not armed on the unreviewed head",
+							reason: disabled
+								? "review passed; merge held: PR head moved after auto-merge arm; auto-merge disable attempted, not armed on the unreviewed head"
+								: "review passed; merge held: PR head moved after auto-merge arm; UNSAFE: auto-merge disable FAILED after retries - auto-merge may still be armed on the unreviewed head, manual intervention required",
 						};
 					}
 				}
@@ -1129,22 +1213,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// the arm: if the head moved under a seam that ignored the pin,
 			// best-effort disable the just-armed auto-merge and hold.
 			if (!headUnchanged()) {
-				if (!armed.merged) {
-					try {
-						run(["gh", "pr", "merge", String(input.prNumber), "--disable-auto"], {
-							cwd: input.cwd,
-							timeoutMs,
-						});
-					} catch {
-						// Best effort: the blocked outcome below is the record.
-					}
-				}
+				const disabled = armed.merged
+					? true
+					: disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 				return {
 					status: "blocked",
 					headSha: finalHead,
 					rounds,
-					reason:
-						"review passed; merge held: PR head moved after auto-merge arm; auto-merge disable attempted, not armed on the unreviewed head",
+					reason: disabled
+						? "review passed; merge held: PR head moved after auto-merge arm; auto-merge disable attempted, not armed on the unreviewed head"
+						: "review passed; merge held: PR head moved after auto-merge arm; UNSAFE: auto-merge disable FAILED after retries - auto-merge may still be armed on the unreviewed head, manual intervention required",
 				};
 			}
 			return { status: "armed", headSha: finalHead, rounds, reason };

@@ -81,6 +81,18 @@ export interface FindingLocation {
 	side?: "LEFT" | "RIGHT";
 }
 
+/**
+ * One changed hunk's line span in a per-head diff, covering both the old-side
+ * and new-side ranges of the hunk (so a flagged old line deleted by the fix
+ * still overlaps). High-stakes findings (blocker/major/security) clear only
+ * when such a range overlaps the flagged line(s) - a same-file touch elsewhere
+ * (e.g. a comment-only edit far from the flagged code) is not evidence.
+ */
+export interface TouchedRange {
+	lineStart: number;
+	lineEnd: number;
+}
+
 /** One located, first-class finding record. The full text lives in `body`; nothing truncates it. */
 export interface Finding {
 	/** Stable per PR ("F-1", "F-2", ...), never reused within the PR. */
@@ -349,6 +361,23 @@ export function reconcileRound(
 		 */
 		touchedPaths?: readonly string[];
 		touchedPathsByHead?: Readonly<Record<string, readonly string[]>>;
+		/**
+		 * Changed-hunk line ranges per path (union fallback, cf. touchedPaths).
+		 * Required evidence for high-stakes located findings: the range must
+		 * overlap the flagged line(s). Absent/no overlap fails closed.
+		 */
+		touchedRanges?: Readonly<Record<string, readonly TouchedRange[]>>;
+		/** Per-head form of `touchedRanges`, keyed by the finding's raised headSha. */
+		touchedRangesByHead?: Readonly<
+			Record<string, Readonly<Record<string, readonly TouchedRange[]>>>
+		>;
+		/**
+		 * Explicit opt-in ONLY for the legacy no-evidence rule (later round +
+		 * moved head clears a located finding). Default (absent) is fail-closed:
+		 * no touched-file evidence clears nothing located. The shipped driver
+		 * never sets this.
+		 */
+		allowLegacyLaterRoundWithoutEvidence?: boolean;
 	},
 ): ReconcileResult {
 	// F-8: empty/blank entries are not evidence for any file; filtering
@@ -422,10 +451,32 @@ export function reconcileRound(
 	}
 	const addressed: Finding[] = [];
 	// Evidence-channel presence: the driver always supplies per-head touched
-	// paths (possibly empty/failed-closed); non-driver callers that supply
-	// neither field keep the legacy later-round rule below.
+	// paths (possibly empty/failed-closed). F-9: when NO evidence is supplied
+	// the default is fail-closed (nothing located clears); the legacy
+	// later-round rule applies only behind explicit opt-in.
 	const evidenceSupplied =
-		input.touchedPaths !== undefined || input.touchedPathsByHead !== undefined;
+		input.touchedPaths !== undefined ||
+		input.touchedPathsByHead !== undefined ||
+		input.touchedRanges !== undefined ||
+		input.touchedRangesByHead !== undefined;
+	const rangesOverlapFinding = (finding: Finding, path: string): boolean => {
+		const perHead =
+			input.touchedRangesByHead !== undefined
+				? input.touchedRangesByHead[finding.headSha]?.[path]
+				: input.touchedRanges?.[path];
+		const valid = (perHead ?? []).filter(
+			(r) =>
+				Number.isFinite(r.lineStart) &&
+				Number.isFinite(r.lineEnd) &&
+				r.lineStart >= 1 &&
+				r.lineEnd >= r.lineStart,
+		);
+		if (valid.length === 0) return false;
+		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
+		const fEnd = finding.location?.lineEnd ?? finding.location?.lineStart;
+		if (fStart === undefined || fEnd === undefined) return true; // path-only: any hunk in file
+		return valid.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
+	};
 	for (const finding of ledger.findings) {
 		const laterRound = finding.roundRaised < input.round;
 		// F-8: a missing/blank path is unlocated, never a path of "".
@@ -451,10 +502,19 @@ export function reconcileRound(
 			finding.severity === "blocker" ||
 			finding.severity === "major" ||
 			finding.kind === "security";
+		// F-8: minor/nit non-security clears cross-run at the SAME round on
+		// moved-head + touched-file evidence (the SPE-47514 latch fix; when
+		// the cross-run fold shape does not apply the later-round path below
+		// still clears). F-10: high-stakes additionally require a touched
+		// hunk overlapping the flagged lines, not just the same path.
+		// F-9: no evidence supplied fails closed unless legacy opted in.
+		const touchedPathOk = touchedForFinding || (located && rangesOverlapFinding(finding, locatedPath));
 		const eligible = located
 			? evidenceSupplied
-				? headMoved && touchedForFinding && laterRound
-				: laterRound && headMoved
+				? highStakes
+					? headMoved && touchedPathOk && rangesOverlapFinding(finding, locatedPath) && laterRound
+					: headMoved && touchedPathOk
+				: input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
 			: !highStakes && laterRound && headMoved;
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {
 			finding.disposition = { status: "addressed", round: input.round };

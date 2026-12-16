@@ -1,16 +1,16 @@
 {
-  "briefHash": "0dce47706b612c1ae37f51dcb12022f54af34dfc190b8d44d0c0dcbc2041a705",
+  "briefHash": "969da96efd616f0345381886381348fea714c7339238665ead3feec72c365b81",
   "verdict": {
-    "briefHash": "0dce47706b612c1ae37f51dcb12022f54af34dfc190b8d44d0c0dcbc2041a705",
+    "briefHash": "969da96efd616f0345381886381348fea714c7339238665ead3feec72c365b81",
     "repo": "swcstudiospace/ultrathink",
     "pr": 521,
-    "headSha": "b990e3b415fe52dd0bac2b733acd4e6d1a3285d5",
+    "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 5,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,16 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "b990e3b415fe52dd0bac2b733acd4e6d1a3285d5",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/findings.ts"
-        },
-        "title": "Later-round clearing of located blocker/major/security findings still needs only touched-file + non-reproduction, and the touched set is a union that includes the per-commit sweep and local diff; a co",
-        "body": "Later-round clearing of located blocker/major/security findings still needs only touched-file + non-reproduction, and the touched set is a union that includes the per-commit sweep and local diff; a cosmetic touch to the file in a later round plus one stochastic reviewer miss therefore clears a high-stakes finding and lets the gate arm auto-merge, with no semantic fix check.\n\nChain: 1) Attacker PR gets a major/security finding on src/a.ts. 2) Attacker pushes a comment-only commit touching src/a.ts (compare/local diff lists src/a.ts) and lets the fix loop reach round 2. 3) reconcileRound: located && evidenceSupplied && headMoved && touchedForFinding && laterRound is eligible even if highStakes. 4) If re-review stochastically misses the unchanged defect, finding is addressed. 5) computeDriverScore reaches 5, gate passes, armAndReport arms --match-head-commit auto-merge on the un-fixed head.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: findings.test.ts 'same-round located major/security findings do not clear' explicitly shows the identical touched+miss clears at round 2, and docs/review-rubric.md codifies later-round touched+moved+non-reproduction as the clearing rule for blocker/major/security\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/findings.ts: located findings clear at a later round on headMoved alone when neither touchedPaths nor touchedPathsByHead is supplied (evidenceSupplied=false branch), including blocker/major/s",
+        "body": "src/ship/findings.ts: located findings clear at a later round on headMoved alone when neither touchedPaths nor touchedPathsByHead is supplied (evidenceSupplied=false branch), including blocker/major/security, bypassing the new touched-file gate; the API default is fail-open.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "b990e3b415fe52dd0bac2b733acd4e6d1a3285d5",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/findings.ts"
-        },
-        "title": "Callers supplying no touched evidence keep a legacy later-round path that clears located findings of any severity on headMoved alone, bypassing the touched-file anti-gaming gate entirely; any producti",
-        "body": "Callers supplying no touched evidence keep a legacy later-round path that clears located findings of any severity on headMoved alone, bypassing the touched-file anti-gaming gate entirely; any production caller that omits touchedPaths/touchedPathsByHead reopens cosmetic-commit laundering for blocker/major/security.\n\nChain: 1) Attacker PR has located blocker/major/security finding. 2) Attacker pushes unrelated cosmetic commit moving head (file untouched) and reaches a later round via a caller with evidenceSupplied=false. 3) eligible = laterRound && headMoved (no touchedForFinding, no highStakes check in that branch). 4) Reviewer miss => addressed despite untouched file. 5) Score rises to 5 and driver arms auto-merge on the un-fixed head.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: findings.test.ts 'a later-round fold with no touched-path evidence keeps the legacy rule for located findings (F-8)' demonstrates a default major finding clearing at round 2 on moved head with neither evidence field supplied\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/findings.ts: even with evidence, a later-round located blocker/major/security finding clears on touched-file + non-reproduction only, with no semantic check that the touch fixed it; a cosmeti",
+        "body": "src/ship/findings.ts: even with evidence, a later-round located blocker/major/security finding clears on touched-file + non-reproduction only, with no semantic check that the touch fixed it; a cosmetic touch to its file plus a reviewer miss therefore reaches driver score 5 and can arm auto-merge.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,15 +59,108 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "b990e3b415fe52dd0bac2b733acd4e6d1a3285d5",
+        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-ci.ts: the >=300-file per-commit sweep (when the local diff fails) unions files from every intermediate commit, including files touched then reverted, so a net-unchanged file counts as t",
+        "body": "src/ship/muse-ci.ts: the >=300-file per-commit sweep (when the local diff fails) unions files from every intermediate commit, including files touched then reverted, so a net-unchanged file counts as touched evidence.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "docs/review-rubric.md and the reconcileRound header promise same-round cross-run clearing for minor/nit findings, but the eligible expression requires laterRound for every located finding, so the docu",
+        "body": "docs/review-rubric.md and the reconcileRound header promise same-round cross-run clearing for minor/nit findings, but the eligible expression requires laterRound for every located finding, so the documented same-round latch fix is not what the code implements.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-ci.ts armAndReport: --disable-auto results are ignored in both post-arm mismatch branches; if disabling fails the outcome is still reported blocked while the auto-merge request may remai",
+        "body": "src/ship/muse-ci.ts armAndReport: --disable-auto results are ignored in both post-arm mismatch branches; if disabling fails the outcome is still reported blocked while the auto-merge request may remain armed on the unreviewed head.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts"
+        },
+        "title": "Later-round clearing of located blocker/major/security findings needs only a touched file plus non-reproduction, and the >=300-file touched set is a union including intermediate-commit touches that ma",
+        "body": "Later-round clearing of located blocker/major/security findings needs only a touched file plus non-reproduction, and the >=300-file touched set is a union including intermediate-commit touches that may be reverted in the final head; a cosmetic/intermediate touch plus a stochastic reviewer miss therefore clears a high-stakes finding, raises the score to 5, and arms --match-head-commit auto-merge on the still-vulnerable head with no semantic fix check.\n\nChain: 1) Attacker PR receives a located blocker/major/security finding on e.g. src/a.ts at head A. 2) Attacker pushes a later-round commit touching src/a.ts only cosmetically (comment/whitespace), or, to saturate the compare listing above 300 files, touches src/a.ts in an intermediate commit and reverts it before the final head, so the per-commit sweep union in muse-ci.ts still lists src/a.ts as touched for A. 3) reconcileRound marks the finding eligible when located && evidenceSupplied && laterRound && headMoved && touchedForFinding, with no high-stakes semantic-fix requirement. 4) If the re-review stochastically misses the unchanged defect, the finding is marked addressed. 5) computeDriverScore reaches 5, mergeGate passes, and armAndReport arms auto-merge pinned to the reviewed-but-unfixed head.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: findings.test.ts 'same-round located findings never clear on touch alone, any severity (F-9)' explicitly shows the identical touched+miss clears at round 2 for major/minor/nit/security, normalizing cosmetic-touch clearing as the intended later-round rule\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts"
+        },
+        "title": "Callers supplying neither touchedPaths nor touchedPathsByHead keep a legacy later-round path that clears any located finding on laterRound && headMoved alone, bypassing the touched-file anti-gaming ga",
+        "body": "Callers supplying neither touchedPaths nor touchedPathsByHead keep a legacy later-round path that clears any located finding on laterRound && headMoved alone, bypassing the touched-file anti-gaming gate; any production caller that omits evidence therefore reopens cosmetic-commit laundering for blocker/major/security findings and lets the gate arm auto-merge.\n\nChain: 1) Attacker PR has a located blocker/major/security finding. 2) Attacker pushes an unrelated cosmetic commit that moves head without touching the finding's file and reaches round 2 via a caller with evidenceSupplied=false. 3) reconcileRound's legacy branch eligible = laterRound && headMoved (no touchedForFinding, no highStakes check) clears it on non-reproduction. 4) A reviewer miss marks it addressed, score rises to 5, and the driver arms auto-merge on the untouched, unfixed head.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: findings.test.ts 'a later-round fold with no touched-path evidence keeps the legacy rule for located findings (F-8)' demonstrates a default finding clearing at round 2 on moved head with neither evidence field supplied\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-check.ts"
         },
-        "title": "Auth-failure classification drives an automatic token remint and retry/replay of compare, push, verdict-post and arm operations; first-line matching in isCheckAuthFailure and anchored fatal:/remote: m",
-        "body": "Auth-failure classification drives an automatic token remint and retry/replay of compare, push, verdict-post and arm operations; first-line matching in isCheckAuthFailure and anchored fatal:/remote: matching in isGitAuthFailure make attacker-influenced child-process output (hooks, gh error bodies, throw messages via tryPost) a trigger for credential rotation and replay of privileged actions, chaining a low-level output injection into repeated minting and privileged re-execution.\n\nChain: 1) Attacker PR content causes a gh/git/postCheck error whose first line contains 'Bad credentials (HTTP 401)' or an anchored 'fatal: Authentication failed...' / tryPost exception message matching isCheckAuthFailure. 2) muse-ci.ts refreshBotToken mints a fresh installation token and swaps botRunner for all later children. 3) Code replays the compare listing, git push (after HEAD re-check), verdict POST, or auto-merge arm under the fresh token. 4) Repeated triggers force repeated App-token mints (rate-limit exhaustion / churn) and widen the window where a retried privileged operation executes on attacker-timed state, e.g. a push/arm replay racing a head move.",
+        "title": "Auth-failure classification on attacker-influencable child-process output (first non-empty line in isCheckAuthFailure, anchored fatal:/remote: in isGitAuthFailure, and tryPost exception messages class",
+        "body": "Auth-failure classification on attacker-influencable child-process output (first non-empty line in isCheckAuthFailure, anchored fatal:/remote: in isGitAuthFailure, and tryPost exception messages classified by isCheckAuthFailure) drives automatic Bot token remint and replay of compare, git push, verdict-post and auto-merge arm; a crafted PR that makes a gh/git/postCheck error carry those phrases forces repeated installation-token mints and re-executes privileged operations under a fresh token on attacker-timed state.\n\nChain: 1) Attacker PR content/hooks/error bodies cause a gh/git/postCheck failure whose first line contains 'Bad credentials (HTTP 401)' or an anchored 'fatal: Authentication failed...'/'remote: Invalid username or password' line. 2) muse-ci.ts refreshBotToken mints a fresh installation token and swaps botRunner for all later children. 3) Code replays the compare listing, git push (after HEAD re-check), verdict POST, or auto-merge arm under the fresh token. 4) Repeated triggers force repeated App-token mints (rate-limit exhaustion/churn) and widen the window where a retried privileged push/arm executes on attacker-timed state, e.g. racing a head move between the original failure and the replay.",
         "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: muse-ci.ts wires isCheckAuthFailure/isGitAuthFailure to refreshBotToken+retry at four sites (compare retry, verdict-post retry, arm retry, git-push retry) and muse-check.test.ts shows first-line and gh:/JSON-message lines classify as auth failures\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
@@ -93,8 +178,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 3 confidence 0.7"
       },
       {
         "stage": "claude",
@@ -223,14 +308,14 @@
         }
       ]
     },
-    "synthesisAt": 1797378946768,
-    "signature": "b106d652c40a614a869537ffe987e01922a4c888855b342d51811f959da2e9ac"
+    "synthesisAt": 1797379629334,
+    "signature": "84ea93f7adfbf111a352968049efa84887370b144a7eb55017480a75595d2eb9"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 5,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -241,13 +326,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 3,
-    "openMinors": 2,
+    "openMinors": 6,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -270,22 +355,31 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/findings.ts|security|Callers supplying no touched evidence keep a legacy later-round path that clears located findings of any severity on hea",
-      "src/ship/findings.ts|security|Later-round clearing of located blocker/major/security findings still needs only touched-file + non-reproduction, and th",
-      "src/ship/muse-check.ts|security|Auth-failure classification drives an automatic token remint and retry/replay of compare, push, verdict-post and arm ope"
+      "src/ship/findings.ts|security|Callers supplying neither touchedPaths nor touchedPathsByHead keep a legacy later-round path that clears any located fin",
+      "src/ship/findings.ts|security|Later-round clearing of located blocker/major/security findings needs only a touched file plus non-reproduction, and the",
+      "src/ship/muse-check.ts|security|Auth-failure classification on attacker-influencable child-process output (first non-empty line in isCheckAuthFailure, a",
+      "|correctness|docs/review-rubric.md and the reconcileRound header promise same-round cross-run clearing for minor/nit findings, but th",
+      "|correctness|src/ship/findings.ts: even with evidence, a later-round located blocker/major/security finding clears on touched-file + ",
+      "|correctness|src/ship/findings.ts: located findings clear at a later round on headMoved alone when neither touchedPaths nor touchedPa",
+      "|correctness|src/ship/muse-ci.ts armAndReport: --disable-auto results are ignored in both post-arm mismatch branches; if disabling fa",
+      "|correctness|src/ship/muse-ci.ts: the >=300-file per-commit sweep (when the local diff fails) unions files from every intermediate co"
     ],
     "incumbentOnly": [
-      "src/ship/findings.ts|security|A minor/nit non-security finding clears at the same round whenever the head moved, the diff touched its file, and the fr",
-      "src/ship/findings.ts|security|Later-round clearing of blocker/major/security findings still requires only a touched file plus non-reproduction, not a ",
-      "src/ship/findings.ts|security|The same-round gate depends entirely on stochastic severity/kind classification: a security-relevant defect initially ra",
-      "src/ship/muse-ci.ts|correctness|The >=300-file supplement runs the per-commit API sweep whenever the unioned touched set has at least 300 entries, inclu",
-      "src/ship/muse-ci.ts|security|Touched-path evidence is parsed from raw `gh api --jq '.files[].filename'` output by splitting on newlines and trimming "
+      "src/ship/findings.ts|correctness|reconcileRound requires laterRound for every located finding when evidence is supplied (headMoved && touchedForFinding &",
+      "src/ship/findings.ts|security|Callers supplying neither touchedPaths nor touchedPathsByHead retain a legacy later-round path clearing located findings",
+      "src/ship/findings.ts|security|Even with evidence supplied, a located blocker/major/security finding clears in a later round on whole-path membership p",
+      "src/ship/findings.ts|security|Later-round clearing of located blocker/major/security findings still requires only touched-file + non-reproduction, wit",
+      "src/ship/findings.ts|security|Unlocated findings clear on laterRound+headMoved alone when not highStakes, and highStakes is entirely the reviewer-supp",
+      "src/ship/findings.ts|security|When neither touchedPaths nor touchedPathsByHead is supplied, evidenceSupplied is false and eligible reduces to laterRou",
+      "src/ship/muse-check.ts|security|Auth-failure classification on attacker-influencable child-process output drives automatic App-token remint and replay o",
+      "src/ship/muse-ci.ts|security|The post-arm hold paths run 'gh pr merge --disable-auto' best-effort and ignore both a thrown error and a non-zero exit ",
+      "src/ship/muse-ci.ts|security|tryPost classifies thrown postCheck errors via isCheckAuthFailure(short(message)), where short() collapses all whitespac"
     ]
   },
   "perLens": [
@@ -298,9 +392,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 5,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -326,7 +420,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-521-b990e3b415fe",
+    "runId": "ci-swcstudiospace/ultrathink-521-857875e1f17b",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

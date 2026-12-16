@@ -43,11 +43,15 @@ findings require a later round, so a same-round fold of a fresh run
 seeded from the prior verdict comment never clears them - a
 cosmetic/comment-only touch to its file plus one reviewer miss cannot
 launder them; they clear when a later round no longer reproduces them
-on a touched, moved head, or by an explicit human
+on a moved head whose net diff touched the flagged lines/hunks (not
+merely the same file), or by an explicit human
 waived/false-positive disposition. Minor and nit non-security
-findings clear cross-run at the same round on that evidence (the
-latch fix, SPE-47514). A later
+findings clear cross-run at the same round on moved-head plus
+touched-file evidence (the latch fix, SPE-47514); when no such fold
+is available they still require a later round. A later
 round with no touched-file evidence clears a located finding nothing
+(the no-evidence legacy rule exists only behind an explicit opt-in
+no shipped caller sets)
 - a cosmetic commit that leaves the finding's file untouched,
 followed by a reviewer miss, never addresses it. Any fold over the
 same head clears nothing. Unlocated findings have no file to touch:
