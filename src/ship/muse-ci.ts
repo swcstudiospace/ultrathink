@@ -421,8 +421,16 @@ function neutralBlockKeyText(text: string): string {
 	let out = "";
 	let quote: string | null = null;
 	let escaped = false;
+	let inBlock = false;
 	for (let i = 0; i < text.length; i++) {
 		const ch = text[i] as string;
+		if (inBlock) {
+			if (ch === "*" && text[i + 1] === "/") {
+				inBlock = false;
+				i++;
+			}
+			continue;
+		}
 		if (quote !== null) {
 			out += ch;
 			if (escaped) escaped = false;
@@ -431,6 +439,12 @@ function neutralBlockKeyText(text: string): string {
 			continue;
 		}
 		if (ch === "/" && text[i + 1] === "/") break;
+		if (ch === "/" && text[i + 1] === "*") {
+			inBlock = true;
+			i++;
+			continue;
+		}
+		if (ch === "#") break;
 		if (ch === '"' || ch === "'" || ch === "`") {
 			quote = ch;
 			out += ch;
@@ -470,6 +484,8 @@ export function touchedRangesFromPatch(patch: string): {
 	let deadDepth = 0;
 	let pendingDeadBody = false;
 	let deadCondBuf: string[] | null = null;
+	// Block-comment state across contiguous '+' lines (F-21).
+	let inBlockComment = false;
 	// F-18: whitespace-only edits must not emit LEFT evidence. Deletions
 	// are placeholders suppressed when an added line in the same change
 	// block has identical trimmed content.
@@ -512,9 +528,10 @@ export function touchedRangesFromPatch(patch: string): {
 	};
 	const flushBlockAnchor = () => {
 		// Emit a raised-head LEFT anchor for a code insertion block;
-		// reconcileRound counts it only for minor/nit non-security.
+		// anchors never count as clearance evidence (rubric).
 		if (blockHasCode && blockAnchorLine >= 1)
 			out.push({ lineStart: blockAnchorLine, lineEnd: blockAnchorLine, side: "LEFT", anchor: true });
+		inBlockComment = false;
 		blockHasCode = false;
 		blockAnchorLine = 0;
 		inInsertBlock = false;
@@ -603,14 +620,49 @@ export function touchedRangesFromPatch(patch: string): {
 				if (rest.length === 0) pendingDeadBody = true;
 				else if (braceNet(inserted) > 0) deadDepth = braceNet(inserted);
 			}
+			// F-21: strip /* */ segments (stateful across '+' lines) and
+			// trailing // comments outside strings; only code outside a
+			// block comment counts. Interior lines of a multi-line block
+			// comment therefore never anchor, while code after */ does.
+			let outside = "";
+			{
+				let q: string | null = null;
+				let esc = false;
+				for (let i = 0; i < inserted.length; i++) {
+					const c = inserted[i] as string;
+					if (inBlockComment) {
+						if (c === "*" && inserted[i + 1] === "/") {
+							inBlockComment = false;
+							i++;
+						}
+						continue;
+					}
+					if (q !== null) {
+						outside += c;
+						if (esc) esc = false;
+						else if (c === "\\") esc = true;
+						else if (c === q) q = null;
+						continue;
+					}
+					if (c === "/" && inserted[i + 1] === "/") break;
+					if (c === "/" && inserted[i + 1] === "*") {
+						inBlockComment = true;
+						i++;
+						continue;
+					}
+					if (c === '"' || c === "'" || c === "`") q = c;
+					outside += c;
+				}
+			}
+			const codeText = outside.trim();
 			const isCode =
 				!inDeadBody &&
 				!isNoOp &&
-				inserted.length > 0 &&
-				!inserted.startsWith("//") &&
-				!inserted.startsWith("/*") &&
-				!(inserted === "*" || inserted.startsWith("* ") || inserted.startsWith("*/")) &&
-				!(inserted === "#" || inserted.startsWith("# ") || inserted.startsWith("#\t"));
+				codeText.length > 0 &&
+				!codeText.startsWith("//") &&
+				!codeText.startsWith("/*") &&
+				!(codeText === "*" || codeText.startsWith("* ") || codeText.startsWith("*/")) &&
+				!(codeText === "#" || codeText.startsWith("# ") || codeText.startsWith("#\t"));
 			if (!inInsertBlock) {
 				inInsertBlock = true;
 				if (hasOldSide && oldLine >= 1 && oldLine <= oldAnchorMax) blockAnchorLine = oldLine;
@@ -631,7 +683,10 @@ export function touchedRangesFromPatch(patch: string): {
 			}
 			oldLine++;
 		} else if (line.startsWith(" ")) {
-			flushChangeBlock();
+			// Do not flush the change block on context: a flagged line
+			// moved across an adjacent context line has its '-' and '+'
+			// in separate blocks and must still token-compare (F-20).
+			// The insertion block does end here.
 			flushBlockAnchor();
 			oldLine++;
 			newLine++;
@@ -1550,6 +1605,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			headSha: currentHead,
 			touchedPathsByHead,
 			touchedRangesByHead,
+			excludeInsertionAnchors: true,
 		});
 		if (round === 1)
 			firstFold = {

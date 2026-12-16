@@ -418,11 +418,15 @@ export function findingEvidenceEligible(
 	// what distinguishes a patched defect from a merely-missed one.
 	if (finding.disposition.status !== "open") return false;
 	if (round !== undefined && round <= finding.roundRaised) return false;
-	// F-16: no blanket high-stakes ban. The refold re-folds the round-1
-	// raws of a fresh run (a real review of the moved head that did not
-	// reproduce the finding); with moved head + own-head touched path +
-	// overlapping '-' hunk (anchors excluded below) a seeded fixed
-	// blocker/major/security clears instead of latching forever.
+	// Rubric: the synthetic refold carries no new review, so
+	// blocker/major/security findings NEVER clear through it; they
+	// require a real later round. Only minor/nit non-security qualify.
+	if (
+		finding.severity === "blocker" ||
+		finding.severity === "major" ||
+		finding.kind === "security"
+	)
+		return false;
 	if (!finding.headSha) return false;
 	const rawPath = finding.location?.path;
 	const path = typeof rawPath === "string" ? rawPath.trim() : "";
@@ -661,26 +665,12 @@ export function reconcileRound(
 		// (Checked below, after the path-only branch, so a path-only
 		// LEFT finding - no base line to map - follows the path-only
 		// rule exactly as in findingEvidenceEligible.)
-		// F-9: an insertion anchor proves only proximity, not that the
-		// flagged code changed - a cosmetic pad / ineffective-guard code
-		// insertion immediately before the flagged line must not clear a
-		// high-stakes finding (blocker/major/security) in a real later
-		// round either. High-stakes clearance requires overlap with an
-		// actual '-' range (or an untagged caller range), exactly as the
-		// synthetic refold already requires via excludeInsertionAnchors.
-		// Anchors may still count for minor/nit non-security findings in
-		// a real later round.
-		// Anchors count only for minor/nit non-security findings in a real
-		// later round (not the refold, via excludeInsertionAnchors), so a
-		// pure-insertion fix can clear those instead of latching forever.
-		// F-17: insertion anchors count in a real round (review of the
-		// moved head no longer reproduces the finding); only the
-		// synthetic refold (excludeInsertionAnchors) excludes them, so
-		// a pure-insertion guard fix can clear after a real review.
+		// Anchors never count for any finding in any round (rubric:
+		// an insertion proves only proximity, not that flagged code
+		// changed); excludeInsertionAnchors is therefore redundant but
+		// kept for the synthetic-refold call site.
 		const comparable = valid.filter(
-			(r) =>
-				(r.side === undefined || r.side === "LEFT") &&
-				(input.excludeInsertionAnchors === true ? !r.anchor : true),
+			(r) => (r.side === undefined || r.side === "LEFT") && !r.anchor,
 		);
 		if (comparable.length === 0) return false;
 		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
@@ -773,11 +763,10 @@ export function reconcileRound(
 				? evidenceSupplied
 				? headMoved &&
 				  touchedPathOk &&
-				  // F-16: cross-run folds (seeded ledger, fresh run's
-				  // round numbering) clear on strong ranges-overlap
-				  // evidence even when the numeric round is not later;
-				  // touch-only evidence still requires a later round.
-				  (laterRound || (rangesChannelSupplied && rangesOverlap)) &&
+				  // Every located severity requires a later round; a
+				  // same-round fold never clears (rubric), matching
+				  // findingEvidenceEligible's round > roundRaised gate.
+				  laterRound &&
 				  (!rangesChannelSupplied || rangesOverlap)
 					: input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
 				: !located &&

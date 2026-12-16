@@ -642,11 +642,10 @@ describe("reconcileRound", () => {
 		expect(
 			findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "a".repeat(40)),
 		).toBe(false);
-		// F-16: a located MAJOR clears on the evidence contract (moved
-		// head + own-head touched path + overlapping '-' hunk); no
-		// blanket high-stakes ban, or seeded fixed majors latch.
-		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges)).toBe(true);
-		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "b".repeat(40), 2)).toBe(true);
+		// Rubric: blocker/major/security NEVER clear through the
+		// synthetic refold; only a real later round clears them.
+		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges)).toBe(false);
+		expect(findingEvidenceEligible(f, { ["a".repeat(40)]: ["src/a.ts"] }, ranges, "b".repeat(40), 2)).toBe(false);
 		// A cosmetic head move (own-head ranges present, no overlapping
 		// hunk) makes nothing a candidate, at any severity.
 		expect(
@@ -708,8 +707,8 @@ describe("reconcileRound", () => {
 				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
 			}).addressed.map((x) => x.id),
 		).toEqual(["F-1"]);
-		// F-17: a pure-insertion anchor clears in a real later round,
-		// but not in the synthetic refold (excludeInsertionAnchors).
+		// Anchors never count for any finding in any round (rubric),
+		// in a real later round or the synthetic refold.
 		const ledger4 = createLedger("acme/app", 7);
 		reconcileRound(ledger4, [raw({})], { round: 1, headSha: "a".repeat(40) });
 		expect(
@@ -719,7 +718,7 @@ describe("reconcileRound", () => {
 				touchedPaths: ["src/a.ts"],
 				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true }] },
 			}).addressed.map((x) => x.id),
-		).toEqual(["F-1"]);
+		).toEqual([]);
 		const ledger5 = createLedger("acme/app", 7);
 		reconcileRound(ledger5, [raw({})], { round: 1, headSha: "a".repeat(40) });
 		expect(
@@ -731,7 +730,7 @@ describe("reconcileRound", () => {
 				excludeInsertionAnchors: true,
 			}).addressed,
 		).toEqual([]);
-		// F-16: cross-run same-round fold clears on strong overlap evidence.
+		// Same-round folds never clear, even on strong overlap evidence.
 		const ledger6 = createLedger("acme/app", 7);
 		reconcileRound(ledger6, [raw({})], { round: 3, headSha: "a".repeat(40) });
 		expect(
@@ -741,7 +740,7 @@ describe("reconcileRound", () => {
 				touchedPaths: ["src/a.ts"],
 				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
 			}).addressed.map((x) => x.id),
-		).toEqual(["F-1"]);
+		).toEqual([]);
 	});
 
 	// SPE-47514 arbitration: unlocated findings have no file/hunk evidence

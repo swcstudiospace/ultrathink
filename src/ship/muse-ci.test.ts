@@ -179,6 +179,35 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		).toEqual([]);
 	});
 
+	// F-19: /* */ and # trailing-comment-only rewrites are neutral.
+	test("block/hash comment-only edits emit no LEFT ranges (F-19)", () => {
+		const block = "@@ -12,1 +12,1 @@\n-const x = arr[i]; /* old */\n+const x = arr[i]; /* new */\n";
+		expect(touchedRangesFromPatch(block).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
+		const hash = "@@ -12,1 +12,1 @@\n-x = arr[i]  # old\n+x = arr[i]  # new\n";
+		expect(touchedRangesFromPatch(hash).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
+		const real = "@@ -12,1 +12,1 @@\n-const x = arr[i]; /* same */\n+const x = arr[j]; /* same */\n";
+		expect(touchedRangesFromPatch(real).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
+		]);
+	});
+
+	// F-20: a line moved across an adjacent context line token-compares.
+	test("line moved across a context line emits no LEFT ranges (F-20)", () => {
+		const patch = "@@ -12,3 +12,3 @@\n-const x = arr[i];\n ctx\n+const x = arr[i];\n";
+		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
+	});
+
+	// F-21: interior lines of a multi-line block-comment insertion are
+	// not code; code after */ on the closing line is.
+	test("multi-line block-comment insertion does not anchor (F-21)", () => {
+		const patch = "@@ -12,1 +12,5 @@\n+/* start\n+interior words here\n+more interior\n+*/\n ctx\n";
+		expect(touchedRangesFromPatch(patch).filter((r) => r.anchor)).toEqual([]);
+		const codeAfter = "@@ -12,1 +12,3 @@\n+/* start\n+interior */ const y = 1;\n ctx\n";
+		expect(touchedRangesFromPatch(codeAfter).filter((r) => r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true },
+		]);
+	});
+
 	test("zero-count insertion anchors at the next line, once per block", () => {
 		const ranges = touchedRangesFromPatch("@@ -12,0 +13,2 @@\n+inserted\n+also inserted\n");
 		expect(ranges.filter((r) => r.side === "LEFT")).toEqual([
