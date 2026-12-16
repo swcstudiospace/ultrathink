@@ -460,6 +460,17 @@ export function trexQuarantineMarkerPath(cwd: string): string {
 function trexQuarantineMirrorPath(cwd: string): string {
 	return join(tmpdir(), "ultrathink-trextend-quarantine", `${trexQuarantineCwdHash(cwd)}.json`);
 }
+/** F-46: cache-dir anchor (outside state/tmp/.git/journal/config set) +
+ * a direct .git file anchor; any surviving copy fails closed. */
+function trexQuarantineCachePath(cwd: string): string {
+	const base = process.env.XDG_CACHE_HOME?.trim()
+		? join(process.env.XDG_CACHE_HOME.trim(), "ultrathink", "trex-loop-quarantine")
+		: join(homedir(), ".cache", "ultrathink", "trex-loop-quarantine");
+	return join(base, `${trexQuarantineCwdHash(cwd)}.json`);
+}
+function trexQuarantineGitFilePath(cwd: string): string {
+	return join(cwd, ".git", `ultrathink-trextend-quarantine-${trexQuarantineCwdHash(cwd)}.json`);
+}
 /** F-47: third anchor inside the checkout's .git (never collected into a
  * patch, shadowed from the sandbox): deleting the state-dir + tmpdir
  * markers and the secret still leaves this pointer, and its mere
@@ -598,6 +609,18 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 		} catch {
 			/* best-effort pointer; state+tmpdir markers above still quarantine */
 		}
+		try {
+			mkdirSync(dirname(trexQuarantineCachePath(cwd)), { mode: 0o700 });
+			writeFileNoFollow(trexQuarantineCachePath(cwd), content);
+		} catch {
+			/* best-effort cache anchor */
+		}
+		try {
+			if (lstatSync(join(cwd, ".git")).isDirectory())
+				writeFileNoFollow(trexQuarantineGitFilePath(cwd), content);
+		} catch {
+			/* best-effort .git file anchor */
+		}
 		// F-50: additional anchors outside the three known marker locations
 		// (parent-of-state-dir journal + .git/config entry). Deleting the
 		// state/mirror/.git-pointer markers and same-uid secrets alone no
@@ -720,7 +743,47 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 	} catch {
 		/* absent */
 	}
+	// F-46: surviving cache/.git-file anchors fail closed even when every
+	// enumerated marker copy and same-uid HMAC secret was deleted.
+	for (const p of [trexQuarantineCachePath(cwd), trexQuarantineGitFilePath(cwd)]) {
+		try {
+			if (lstatSync(p).isFile()) return true;
+		} catch {
+			/* absent */
+		}
+	}
 	return false;
+}
+/** F-49: pids alive before the fixer session (Linux /proc; empty elsewhere). */
+function snapshotLivePids(): Set<number> {
+	const out = new Set<number>();
+	try {
+		for (const name of readdirSync("/proc")) {
+			const pid = Number(name);
+			if (Number.isInteger(pid) && pid > 0) out.add(pid);
+		}
+	} catch {
+		/* no /proc: enforcement unavailable */
+	}
+	return out;
+}
+/** F-49: kill process groups spawned during the in-process fixer window
+ * (detached helpers included) so none can re-apply a restored edit after
+ * restorePaths, in the gap before the outer driver collects the cwd. */
+function killFixerSpawnedProcesses(before: Set<number>): void {
+	if (before.size === 0) return;
+	for (const pid of snapshotLivePids()) {
+		if (before.has(pid) || pid === process.pid) continue;
+		try {
+			process.kill(-pid, "SIGKILL");
+		} catch {
+			try {
+				process.kill(pid, "SIGKILL");
+			} catch {
+				/* already gone */
+			}
+		}
+	}
 }
 function pinSpoolDir(dir: string): void {
 	spoolDirPins.set(dir, (spoolDirPins.get(dir) ?? 0) + 1);
@@ -746,9 +809,12 @@ async function enumeratePaths(
 	maxDepth = SNAPSHOT_MAX_DEPTH,
 	signal?: AbortSignal,
 	deadlineMs?: number,
-): Promise<{ paths: string[]; unreadableDirs: string[] }> {
+): Promise<{ paths: string[]; unreadableDirs: string[]; truncated: boolean }> {
 	const out: string[] = [];
 	const unreadableDirs: string[] = [];
+	// F-47/F-48: truncation is reported, never silently dropped -- callers
+	// fail closed (unrestored/quarantine) on an incomplete enumeration.
+	let truncated = false;
 	const deadline = deadlineMs ?? Date.now() + SNAPSHOT_DEADLINE_MS;
 	// F-51: each real directory is descended at most once across all
 	// alias siblings (per-ancestor guard alone re-walks a large tree
@@ -764,8 +830,14 @@ async function enumeratePaths(
 		depth = 0,
 		ancestors: readonly string[] = [],
 	): Promise<void> => {
-		if (depth > maxDepth || out.length > maxEntries) return;
-		if (signal?.aborted || Date.now() > deadline) return;
+		if (depth > maxDepth || out.length > maxEntries) {
+			truncated = true;
+			return;
+		}
+		if (signal?.aborted || Date.now() > deadline) {
+			truncated = true;
+			return;
+		}
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(rel ? join(root, rel) : root, { withFileTypes: true });
@@ -776,7 +848,10 @@ async function enumeratePaths(
 			return;
 		}
 		for (const e of entries) {
-			if (out.length > maxEntries || signal?.aborted || Date.now() > deadline) return;
+			if (out.length > maxEntries || signal?.aborted || Date.now() > deadline) {
+				truncated = true;
+				return;
+			}
 			const p = rel ? `${rel}/${e.name}` : e.name;
 			out.push(p);
 			// F-51: yield periodically so the walk cannot starve timers.
@@ -801,7 +876,8 @@ async function enumeratePaths(
 		}
 	};
 	await walkRel("");
-	return { paths: out, unreadableDirs };
+	if (out.length > maxEntries) truncated = true;
+	return { paths: out, unreadableDirs, truncated };
 }
 function fpHashPart(fp: string | undefined): string | undefined {
 	if (!fp) return undefined;
@@ -852,6 +928,9 @@ interface TreeSnapshot {
 	unreadableDirs?: readonly string[];
 	/** True when a walk budget cut the snapshot short (F-32). */
 	truncated: boolean;
+	/** F-47: seenPaths fill-in enumeration itself truncated -- paths beyond
+	 * every frontier are unknown to both snapshots, so audits fail closed. */
+	enumerationTruncated?: boolean;
 }
 
 /** Stat-keyed hash cache: repeated snapshots over an unchanged tree (the common case) cost lstats, not re-hashing every byte (F-35). Keyed on ctimeMs too, which utimes cannot restore, so a same-size rewrite with restored mtime still misses and is re-hashed. */
@@ -1230,6 +1309,10 @@ async function restorePaths(
 	paths: readonly string[],
 ): Promise<string[]> {
 	const unrestored: string[] = [];
+	// F-47: an incomplete baseline enumeration means beyond-frontier paths
+	// are unauditable -- report the root unrestored so finish() quarantines
+	// instead of re-baselining a possibly edited tree as pristine.
+	if (before.enumerationTruncated) unrestored.push(".");
 	// F-51: yield periodically so a large restore cannot starve the
 	// worktree heartbeat past staleMs (rival reclaim/double-ownership).
 	let lastRestoreYield = Date.now();
@@ -1551,7 +1634,14 @@ async function restorePaths(
 					// links whose children were never fingerprinted (outside
 					// targets are never walked) -- unless fingerprinted
 					// children outside this restore set already cover it.
-					if (!isDirTarget || !hasChild || childInPaths) unrestored.push(path);
+					// F-51: a dir link correctly recreated with its baseline
+					// text is restored; its children are fingerprinted/restored
+					// under their canonical paths, so neither the absence of
+					// alias-path children (never fingerprinted) nor children
+					// in this restore set spuriously quarantine the link.
+					void hasChild;
+					void childInPaths;
+					if (!isDirTarget) unrestored.push(path);
 				}
 				if (targetBytes !== undefined) {
 					// F-50: never write through a recreated link whose resolved
@@ -1693,7 +1783,17 @@ async function restorePaths(
 	}
 	// F-51: enumerate the root ONCE (async, yielding, real-dir deduped)
 	// instead of a fresh synchronous walk per rescan dir.
-	const rootEnumerated = await enumeratePaths(root);
+	// F-48: expanded budgets + fresh deadline (not the 200k/64 defaults);
+	// a still-truncated rescan fails closed instead of silently missing
+	// creations beyond the frontier.
+	const rootEnumerated = await enumeratePaths(
+		root,
+		1_000_000,
+		256,
+		undefined,
+		Date.now() + SNAPSHOT_DEADLINE_MS,
+	);
+	if (rootEnumerated.truncated && !unrestored.includes(".")) unrestored.push(".");
 	for (const dirPath of [...rescanDirs].sort((a, b) => depth(b) - depth(a))) {
 		await maybeYieldRestore();
 		// Only dirs can hide creations; files/other kinds are not rescanned.
@@ -2125,6 +2225,7 @@ async function snapshotTree(
 	// F-52: a truncated walk still records every current path name (cheap,
 	// no hashing) so restore can delete beyond-frontier creations while
 	// sparing pre-existing paths it merely never fingerprinted.
+	let enumerationTruncated = false;
 	if (truncated && !opts.signal?.aborted) {
 		try {
 			// F-47: the fill-in gets a FRESH deadline (caller abort still
@@ -2139,6 +2240,10 @@ async function snapshotTree(
 				Date.now() + SNAPSHOT_DEADLINE_MS,
 			);
 			for (const p of enumerated.paths) seenPaths.add(p);
+			if (enumerated.truncated) {
+				truncated = true;
+				enumerationTruncated = true;
+			}
 			for (const d of enumerated.unreadableDirs) {
 				if (!unreadableDirs.includes(d)) unreadableDirs.push(d);
 				truncated = true;
@@ -2156,6 +2261,7 @@ async function snapshotTree(
 		unreadableDirs,
 		...(spoolDir ? { spoolDir } : {}),
 		truncated,
+		...(enumerationTruncated ? { enumerationTruncated: true } : {}),
 	};
 }
 
@@ -3237,9 +3343,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			return finish("UNRESOLVED", current.errors);
 		}
 		roundsConsumed += 1;
+		// F-49: process-group enforcement for the in-process fixer seam --
+		// helpers spawned during the session are killed on settle, before
+		// any audit/restore, so a detached helper cannot re-apply edits.
+		const fixerPidsBefore = snapshotLivePids();
 		try {
 			fixerResult = await input.fixer(fixerInput, { signal: input.signal });
+			killFixerSpawnedProcesses(fixerPidsBefore);
 		} catch (error) {
+			killFixerSpawnedProcesses(fixerPidsBefore);
 			const audit = await auditFixerThrow();
 			// F-29: a truncated audit snapshot may hide beyond-frontier fixer edits -- score a tamper error, never report a clean audited restore.
 			const unresolved = audit.truncated
@@ -3312,6 +3424,21 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				preFixerSnapshot,
 				restoreSet(preFixerSnapshot, actualChangedFiles, fixerTruncated),
 			);
+			// F-49: re-audit after restore -- a surviving helper re-applying
+			// a forbidden edit in the restore gap is restored again and
+			// reported unrestored (quarantine), never silently trusted.
+			{
+				const reaudit = await snap();
+				const reappeared = changedSince(preFixerSnapshot, reaudit);
+				releaseAndForget(reaudit);
+				if (reappeared.length > 0) {
+					killFixerSpawnedProcesses(snapshotLivePids());
+					const again = await restorePaths(input.cwd, preFixerSnapshot, reappeared);
+					for (const p of again) if (!unrestoredFixer.includes(p)) unrestoredFixer.push(p);
+					for (const p of reappeared)
+						if (!unrestoredFixer.includes(p)) unrestoredFixer.push(p);
+				}
+			}
 			transition(
 				"UNRESOLVED",
 				`fixer edited a forbidden file (${forbiddenEdit ?? "snapshot truncated"}${actualForbidden !== undefined ? ", detected by diff audit" : ", fixer-reported"}); all fixer edits restored, refusing to trust the patched result${fixerTruncated ? "; snapshot truncated, audit fail-closed" : ""}${unrestoredFixer.length ? `; UNRESTORED paths left in place: ${unrestoredFixer.join(", ")}` : ""}`,
@@ -3532,6 +3659,31 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			}
 		}
 		if (recheck.kind === "clean") {
+			// F-49: final stability audit before RESOLVED -- a fixer helper
+			// re-applying an edit after the recheck audit is caught here,
+			// restored, and quarantined instead of pushed.
+			const stableSnap = await snap();
+			const stableWrites = changedSince(afterFixerSnapshot, stableSnap).filter(
+				(p) => !isAllowedRunWrite(p, check.requiredArtifacts, afterFixerSnapshot),
+			);
+			releaseAndForget(stableSnap);
+			if (stableWrites.length > 0) {
+				const unrestoredStable = await restorePaths(
+					input.cwd,
+					afterFixerSnapshot,
+					restoreSet(afterFixerSnapshot, stableWrites, false),
+				);
+				const tamper = syntheticError(
+					`error: tree changed after the clean recheck (${stableWrites.join(", ")}); refusing to finish RESOLVED on a polluted tree`,
+					check.command,
+				);
+				errorsById.set(tamper.id, tamper);
+				transition(
+					"UNRESOLVED",
+					`UNRESTORED post-recheck changes left in place: ${[...stableWrites, ...unrestoredStable].join(", ")}`,
+				);
+				return finish("UNRESOLVED", [...current.errors, tamper]);
+			}
 			transition("RESOLVED", "recheck clean after the fixer patch");
 			return finish("RESOLVED", []);
 		}

@@ -402,8 +402,14 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				}
 				if (part.length === 0) continue;
 				const prev = [...dp];
+				// F-50: long secrets split into short fragments with arbitrary
+				// filler per fragment must still tile -- a fixed label allowance
+				// is bypassable by padding, so for long secrets small fragments
+				// count from any part (exact tiling of a long credential from
+				// honest text remains implausible).
+				const smallFromAnyPart = s.length >= 16;
 				const labelled =
-					part.trim().length <= 24 + 3;
+					smallFromAnyPart || part.trim().length <= 24 + 3;
 				for (let i = 0; i < s.length; i += 1) {
 					if (!Number.isFinite(prev[i])) continue;
 					// Longest prefix of s[i..] contained in this one part.
@@ -419,7 +425,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					}
 					for (let len = 1; len <= best; len += 1) {
 						if (len < 4 && !labelled) continue;
-						if (len < 4 && part.trim().length > len + 24) continue;
+						if (len < 4 && !smallFromAnyPart && part.trim().length > len + 24) continue;
 						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (prev[i] as number) + 1);
 					}
 				}
@@ -528,7 +534,12 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				if (k % 16 === 0) await yieldToLoop(); // F-50: heartbeat-friendly yield.
 				const rot = s.slice(k) + s.slice(0, k);
 				if (joinedParts.includes(rot) || parts.some((p) => p.includes(rot))) return true;
-				if (joinedParts.includes(rot.slice(0, 4)) && (await fragmentCoverLeak(parts, rot)))
+				// F-50: probe with a 3-char head so a rotation split into
+				// <=3-char fragments (no 4-char contiguous head) still gates in.
+				if (
+					joinedParts.includes(rot.slice(0, 3)) &&
+					(await fragmentCoverLeak(parts, rot))
+				)
 					return true;
 			}
 			return false;
@@ -1060,7 +1071,7 @@ export async function createCiSuitesSession(
 				// UNRESTORED artefact (or the on-disk marker it wrote)
 				// keeps later rounds out of the shared cwd.
 				if (artefactHasUnrestored(settledArtefact)) quarantineCwdForUnrestored(cwd);
-				trexLoopQuarantined = unrestoredTrexCwds.has(cwd) || trexQuarantineMarkerIsValid(cwd);
+				trexLoopQuarantined = unrestoredTrexCwds.has(cwd) || trexQuarantineMarkerExists(cwd);
 				if (abandonedTrexLoopsByCwd.get(cwd) === pending) abandonedTrexLoopsByCwd.delete(cwd);
 			}
 		}
@@ -1349,7 +1360,10 @@ export async function createCiSuitesSession(
 		// Runs only when the host injects the seam; fail-open like every
 		// shadow suite here - a loop failure is recorded, never fatal,
 		// and the loop's advisory outcome never touches the gate.
+		// F-45: prior-round quarantine blocks patch collection this round too.
+		let blockedThisRound = false;
 		if (seams.trexLoop && trexLoopQuarantined) {
+			blockedThisRound = true;
 			trex = {
 				...(trex as CiSuitesVerdictInfo["trex"]),
 				loopOutcome:
@@ -1368,7 +1382,6 @@ export async function createCiSuitesSession(
 			// on timeout so a winning-late loop does not keep mutating the
 			// checkout (or the event loop) after the verdict proceeds.
 			// F-48: quarantine arising THIS round (timely/grace unrestored or abandoned) blocks patch collection now.
-			let blockedThisRound = false;
 			const controller = new AbortController();
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			let timedOut = false;
