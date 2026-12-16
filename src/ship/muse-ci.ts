@@ -492,9 +492,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// local `git diff` per pair. A raised head missing locally gets one fetch;
 	// a head that is not a full SHA, a missing commit or a failed diff yields no
 	// evidence, so findings raised on that head stay open rather than clear.
-	// Whitespace-only and comment-only edits are NOT filtered: the evidence is
-	// necessary, not sufficient, and a clear still needs the review to drop the
-	// finding on enough clean heads. (muse-review.yml checks out full history.)
+	// Whitespace-only edits produce no hunk (-w); comment-only edits do count.
+	// The evidence is necessary, not sufficient: a clear also needs the review to
+	// drop the finding on the new head. (muse-review.yml checks out full history.)
 	const changedCache = new Map<string, ChangedRanges | undefined>();
 	const priorHeads = new Set<string>();
 	const FULL_SHA = /^[0-9a-f]{40}$/;

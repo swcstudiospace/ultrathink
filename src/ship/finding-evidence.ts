@@ -15,8 +15,10 @@ const OLD_FILE = /^--- (?:a\/)?(.+?)\t?$/;
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/;
 
 /**
- * Parses `git diff -U0 --no-renames` output. A pure insertion (`-N,0`) marks
- * the lines it lands between as changed, clamped to real (1-based) lines. A
+ * Parses `git diff -U0 --no-renames` output into the raised-head lines each
+ * file's hunks removed or rewrote. A pure insertion (`-N,0`) removes no line,
+ * so it contributes nothing: the lines around it are unchanged, and a guard
+ * added above a flagged line is not evidence that the flagged line changed. A
  * `--- ` line counts as a file header only before the file's first hunk: a
  * removed line whose text starts with `-- ` renders the same way and is body.
  * Paths git would quote (quotes, backslashes, control bytes) are not decoded;
@@ -37,11 +39,13 @@ export function changedRangesFromDiff(diff: string): ChangedRanges {
 			inHunk = true;
 			const start = Number(hunk[1]);
 			const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
-			const range: readonly [number, number] =
-				count === 0 ? [Math.max(1, start), start + 1] : [start, start + count - 1];
-			const existing = ranges.get(path);
-			if (existing) existing.push(range);
-			else ranges.set(path, [range]);
+			// A pure insertion removes no raised-head line: it contributes nothing.
+			if (count > 0) {
+				const range: readonly [number, number] = [start, start + count - 1];
+				const existing = ranges.get(path);
+				if (existing) existing.push(range);
+				else ranges.set(path, [range]);
+			}
 			continue;
 		}
 		if (!inHunk && line.startsWith("--- ")) {

@@ -33,18 +33,19 @@ A finding is a record, not a sentence in a comment. Fields:
 | `round_raised`, `round_resolved` | The review rounds that raised and resolved the finding. |
 | `rubric_version` | The rubric the finding is scored under. |
 
-Fix rounds bind to finding ids: the fixer is handed the ids it must
-address. A finding counts as addressed only on evidence, never because a
-review stopped mentioning it: the reviewed head differs from the head that
-raised it (rounds restart at 1 on every CI run, so the head is what
-separates a fresh review from a repeat), a located finding's line lies in
-the `git diff -U0` between the two heads (no diff available means no
-clear). A finding that cites only a file clears on any
-change in that file; one that cites no file is never
-auto-addressed (a human waives or disposes of it). The evidence is necessary,
-not sufficient: a whitespace-only or comment-only edit on the flagged line
-counts as a change (no language-aware filtering), so a clear still depends on
-the review dropping the finding. Identity
+Fix rounds bind to finding ids: the fixer is handed the ids it must address.
+A finding counts as addressed only on evidence, never because a review stopped
+mentioning it. Three conditions must hold: the reviewed head differs from the
+head that raised it (rounds restart at 1 on every CI run, so the head is what
+separates a fresh review from a repeat); the cited line lies in a range that a
+`git diff -U0` between the two heads removed or rewrote (a pure insertion
+removes no line and never counts, so a guard added above a flagged line needs
+an owner resolution); and the review no longer raises the finding. A finding
+that cites only a file clears on any change in that file; one that cites no
+file is never auto-addressed (a human waives or disposes of it). Whitespace-only
+edits produce no hunk (`git diff -w`) and never clear a finding; a comment-only
+edit on the flagged line does count (no language-aware filtering), so a clear
+still depends on the review dropping the finding. Identity
 across rounds is
 path + kind + the finding's opening text (the line number is not part of
 identity; fixes move lines). A disputed finding is not auto-addressed by

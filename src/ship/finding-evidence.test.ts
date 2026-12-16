@@ -33,8 +33,8 @@ describe("changedRangesFromDiff", () => {
 		]);
 	});
 
-	test("a pure insertion marks the two lines it lands between", () => {
-		expect(ranges.get("src/ins.ts")).toEqual([[7, 8]]);
+	test("a pure insertion removes no line, so it marks nothing", () => {
+		expect(ranges.get("src/ins.ts")).toBeUndefined();
 	});
 
 	test("a deleted file changes every old line; an added file has no raised-head lines", () => {
@@ -63,7 +63,7 @@ describe("changedRangesFromDiff edge cases", () => {
 		]);
 	});
 
-	test("an insertion at the top of a file never marks line 0", () => {
+	test("an insertion at the top of a file marks nothing", () => {
 		const diff = [
 			"diff --git a/t.ts b/t.ts",
 			"--- a/t.ts",
@@ -71,7 +71,7 @@ describe("changedRangesFromDiff edge cases", () => {
 			"@@ -0,0 +1 @@",
 			"+first",
 		].join("\n");
-		expect(changedRangesFromDiff(diff).get("t.ts")).toEqual([[1, 1]]);
+		expect(changedRangesFromDiff(diff).get("t.ts")).toBeUndefined();
 	});
 });
 
@@ -90,5 +90,17 @@ describe("locationChanged", () => {
 
 	test("no diff at all is no evidence", () => {
 		expect(locationChanged(undefined, "src/a.ts", 11)).toBe(false);
+	});
+});
+
+describe("insertions never clear a finding", () => {
+	test("a guard inserted above or below a flagged line does not change it", () => {
+		const guard = changedRangesFromDiff(
+			["diff --git a/g.ts b/g.ts", "--- a/g.ts", "+++ b/g.ts", "@@ -10,0 +11 @@", "+guard();"].join(
+				"\n",
+			),
+		);
+		expect(locationChanged(guard, "g.ts", 10)).toBe(false);
+		expect(locationChanged(guard, "g.ts", 11)).toBe(false);
 	});
 });
