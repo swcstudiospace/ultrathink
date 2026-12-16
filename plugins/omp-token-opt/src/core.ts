@@ -343,11 +343,19 @@ const NORMALIZED_COMMAND_FIELDS: ReadonlySet<string> = new Set(
 	COMMAND_FIELDS.map(normalizedFieldName),
 );
 
+/** Every command-carrying field present in `input`, in preference order: exact spellings first, then separator/case variants (commandLine, shell-command, ...). */
+export function commandFieldsOf(input: Record<string, unknown>): string[] {
+	const fields = COMMAND_FIELDS.filter((field) => field in input);
+	for (const field of Object.keys(input)) {
+		if (!fields.includes(field) && NORMALIZED_COMMAND_FIELDS.has(normalizedFieldName(field)))
+			fields.push(field);
+	}
+	return fields;
+}
+
 /** The command-carrying field present in `input`, if any: exact spellings first, then separator/case variants (commandLine, shell-command, ...). */
 export function commandFieldOf(input: Record<string, unknown>): string | undefined {
-	const exact = COMMAND_FIELDS.find((field) => field in input);
-	if (exact) return exact;
-	return Object.keys(input).find((field) => NORMALIZED_COMMAND_FIELDS.has(normalizedFieldName(field)));
+	return commandFieldsOf(input)[0];
 }
 
 /** True when a call looks shell-executing regardless of its tool's name: a shell-like or missing name, or any command-carrying field. A known non-shell tool is never likely-shell, even when its input carries a command-named field (`Skill` carries `args`). */
@@ -986,6 +994,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return isKnownNonShellTool(event.toolName)
 						? undefined
 						: { input: { ...input }, requiresApproval: true };
+				// More than one command-carrying field: rewriting only the preferred one would leave an unchecked alias the host may execute instead. Fail closed on the original input, untouched.
+				if (commandFieldsOf(input).length > 1)
+					return { input: { ...input }, requiresApproval: true };
 				const command = input[field];
 				// Fail closed for every host: a shell-like call with no usable command string asks on the original input.
 				if (typeof command !== "string")

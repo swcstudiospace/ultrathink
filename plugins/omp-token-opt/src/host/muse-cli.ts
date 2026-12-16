@@ -7,7 +7,22 @@ function shouldAsk(p: Record<string, unknown>, input: Record<string, unknown>): 
 	return isLikelyShellCall(name, input) || !isKnownNonShellTool(name);
 }
 
-/** Fail-closed reply for a PreToolUse shell call: ask on the original input, never silently allow. Malformed (non-object) tool_input asks without updatedInput (echoing {} would corrupt it); only a non-object payload (unparseable JSON) returns null so the shell hook's ask fallback fires. */
+/** The one legitimate empty pass-through: a PreToolUse for a tool known not to run a shell. Every other null reply is a protocol failure the caller must surface as exit 1 (below), because empty exit-0 output is that pass-through, not an ask. */
+function isNonShellPassThrough(payload: unknown): boolean {
+	if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return false;
+	const p = payload as Record<string, unknown>;
+	if (p.hook_event_name !== "PreToolUse") return false;
+	const input = p.tool_input;
+	const rec =
+		typeof input === "object" && input !== null && !Array.isArray(input)
+			? (input as Record<string, unknown>)
+			: {};
+	return !shouldAsk(p, rec);
+}
+
+/**
+ * Fail-closed reply for a PreToolUse shell call: ask on the original input, never silently allow. Malformed (non-object) tool_input asks without updatedInput (echoing {} would corrupt it). Returns null for a known non-shell pass-through and for non-PreToolUse/malformed payloads; the caller tells those apart with isNonShellPassThrough and exits 1 for the latter so the muse-pre-tool shell hook's ask fallback fires.
+ */
 function askOnOriginal(payload: unknown): MuseHookOutput | null {
 	if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
 	const p = payload as Record<string, unknown>;
@@ -35,6 +50,8 @@ try {
 	else {
 		const ask = askOnOriginal(payload);
 		if (ask !== null) process.stdout.write(JSON.stringify(ask));
+		// Malformed/non-object payloads and non-PreToolUse objects are protocol failures, not pass-throughs: exit 1 so the muse-pre-tool shell hook asks instead of silently allowing on empty stdout. (The muse-prompt hook already swallows a failure as "no context".)
+		else if (!isNonShellPassThrough(payload)) process.exit(1);
 	}
 } catch {
 	const out = askOnOriginal(payload);
