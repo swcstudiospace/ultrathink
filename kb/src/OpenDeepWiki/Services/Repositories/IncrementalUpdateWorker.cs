@@ -323,9 +323,13 @@ public class IncrementalUpdateWorker : BackgroundService
             {
                 _logger.LogInformation(
                     "Task was requeued as follow-up during processing; preserving Pending instead of marking Completed. TaskId: {TaskId}", task.Id);
+                task.Status = IncrementalUpdateStatus.Pending;
                 if (context is DbContext db)
                 {
-                    db.ChangeTracker.Detach(task);
+                    // Detach every tracked instance (a requeued row may be
+                    // tracked under a different instance); clearing prevents
+                    // any later SaveChanges in this scope flushing Completed.
+                    db.ChangeTracker.Clear();
                 }
 
                 return;

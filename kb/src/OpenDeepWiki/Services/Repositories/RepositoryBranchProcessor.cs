@@ -134,10 +134,10 @@ public sealed class RepositoryBranchProcessor(
                     // F-3: source paths are case-sensitive (Ordinal, like
                     // GitTool/DocTool); IgnoreCase would drop a genuine
                     // case-variant file from the union.
-                    var keys = new HashSet<string>(union.Select(p => $"{p.Path}|{p.Status}|{p.OldPath}"), StringComparer.Ordinal);
+                    var keys = new HashSet<string>(union.Select(p => WikiCatalogLeaf.NormalizePath(p.Path)), StringComparer.Ordinal);
                     foreach (var pending in pendingSkipped)
                     {
-                        if (keys.Add($"{pending.Path}|{pending.Status}|{pending.OldPath}")) union.Add(pending);
+                        if (keys.Add(WikiCatalogLeaf.NormalizePath(pending.Path))) union.Add(pending);
                     }
                     changedPaths = union;
                 }

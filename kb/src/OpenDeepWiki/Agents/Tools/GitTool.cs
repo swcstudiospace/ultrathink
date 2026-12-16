@@ -90,9 +90,10 @@ public class GitTool
         if (_allowedReadFiles is null || string.IsNullOrWhiteSpace(supplied)) return null;
         var normalized = supplied.Replace('\\', '/').TrimStart('/');
         if (_allowedReadFiles.Contains(normalized)) return normalized;
-        return _allowedReadFiles.FirstOrDefault(a =>
+        var matches = _allowedReadFiles.Where(a =>
             string.Equals(SanitizeScopedListEntry(a), normalized, StringComparison.Ordinal)
-            || string.Equals(Services.Wiki.WikiGenerator.SanitizeUntrustedPath(a, 4096), normalized, StringComparison.Ordinal));
+            || string.Equals(Services.Wiki.WikiGenerator.SanitizeUntrustedPath(a, 4096), normalized, StringComparison.Ordinal)).Distinct(StringComparer.Ordinal).ToList();
+        return matches.Count == 1 ? matches[0] : null;
     }
 
     public bool IsReadAllowed(string? relativePath)

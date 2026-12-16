@@ -1007,8 +1007,8 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             foreach (var branchLanguageId in branchLanguageIds)
             {
                 var state = await _recordService.GetOrCreateStateAsync(branchLanguageId, CancellationToken.None);
-                state.ConsecutiveFailures++;
-                if (IsDriftEscalationThresholdReached(state.ConsecutiveFailures, _options.DriftEscalationFailureThreshold) && !state.DriftFlag)
+                if (!IsAttackerControllableScopedFailure(error)) state.ConsecutiveFailures++;
+                if (!IsAttackerControllableScopedFailure(error) && IsDriftEscalationThresholdReached(state.ConsecutiveFailures, _options.DriftEscalationFailureThreshold) && !state.DriftFlag)
                 {
                     state.DriftFlag = true;
                     state.DriftReason = "failure-escalation";
@@ -1242,13 +1242,16 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     internal static IReadOnlyList<ChangedPath> MergeChangedPathSets(
         IReadOnlyList<ChangedPath> existing, IReadOnlyList<ChangedPath> incoming)
     {
-        static string Key(ChangedPath p) =>
-            $"{WikiCatalogLeaf.NormalizePath(p.Path)}|{p.Status}|{(p.OldPath is null ? null : WikiCatalogLeaf.NormalizePath(p.OldPath))}";
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        // Key by path only: a later ping supersedes an earlier status for the
+        // same path (Deleted beats Modified), never resurrecting both.
+        var indexByPath = new Dictionary<string, int>(StringComparer.Ordinal);
         var result = new List<ChangedPath>();
         foreach (var p in existing.Concat(incoming))
         {
-            if (p is not null && seen.Add(Key(p))) result.Add(p);
+            if (p is null) continue;
+            var key = WikiCatalogLeaf.NormalizePath(p.Path);
+            if (indexByPath.TryGetValue(key, out var idx)) result[idx] = p;
+            else { indexByPath[key] = result.Count; result.Add(p); }
         }
         return result;
     }
@@ -1256,10 +1259,19 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     internal static bool ChangedPathSetsEqual(
         IReadOnlyList<ChangedPath> left, IReadOnlyList<ChangedPath> right)
     {
-        static string Key(ChangedPath p) =>
-            $"{WikiCatalogLeaf.NormalizePath(p.Path)}|{p.Status}|{(p.OldPath is null ? null : WikiCatalogLeaf.NormalizePath(p.OldPath))}";
+        static string Key(ChangedPath p) => WikiCatalogLeaf.NormalizePath(p.Path);
         return new HashSet<string>(left.Select(Key), StringComparer.Ordinal)
             .SetEquals(right.Select(Key));
+    }
+
+    /// <summary>Scoped-content failures are attacker-controllable (crafted names,
+    /// unreadable symlinks): they must never count toward drift escalation to
+    /// unrestricted full regeneration.</summary>
+    internal static bool IsAttackerControllableScopedFailure(string? error)
+    {
+        if (string.IsNullOrWhiteSpace(error)) return false;
+        string[] markers = ["no readable attributed source", "symlink target outside", "outside its attributed source set", "outside this page's attributed source set", "no attributed source provenance", "source-unreadable-symlink", "produced no attributed source provenance"];
+        return markers.Any(m => error.Contains(m, StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task EnqueueFollowUpTaskAsync(

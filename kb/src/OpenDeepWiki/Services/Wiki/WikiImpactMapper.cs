@@ -334,8 +334,15 @@ public sealed class WikiImpactMapper
         IReadOnlyList<ChangedPath> changedPaths)
     {
         var attributed = new List<ChangedPath>();
+        // A Deleted entry for a path supersedes any older Added/Modified
+        // entry for the same path in the union; never treat it as live.
+        var deletedPaths = new HashSet<string>(
+            changedPaths.Where(p => p.Status == ChangedPathStatus.Deleted).Select(p => WikiCatalogLeaf.NormalizePath(p.Path)),
+            StringComparer.Ordinal);
 
         foreach (var change in changedPaths)
+        {
+            if (change.Status != ChangedPathStatus.Deleted && deletedPaths.Contains(WikiCatalogLeaf.NormalizePath(change.Path))) continue;
         {
             var newSide = WikiCatalogLeaf.NormalizePath(change.Path);
             var oldSide = change.OldPath is null ? null : WikiCatalogLeaf.NormalizePath(change.OldPath);

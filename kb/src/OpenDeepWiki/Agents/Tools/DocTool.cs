@@ -56,9 +56,14 @@ public class DocTool
         if (_gitTool is null) return "ERROR: Scoped write requires an attributed source read; refusing to write.";
         var reads = _gitTool.GetReadFiles();
         if (reads.Count == 0) return "ERROR: No attributed source file was read; refusing to write.";
-        var bad = reads.FirstOrDefault(f => !_allowedReadFiles.Contains(f.Replace('\\', '/').TrimStart('/'))
-            && !_allowedReadFiles.Any(a => string.Equals(WikiGenerator.SanitizeUntrustedPath(a, 4096), f.Replace('\\', '/').TrimStart('/'), StringComparison.Ordinal)
-                || string.Equals(GitTool.SanitizeScopedListEntry(a), f.Replace('\\', '/').TrimStart('/'), StringComparison.Ordinal)));
+        var bad = reads.FirstOrDefault(f =>
+        {
+            var n = f.Replace('\\', '/').TrimStart('/');
+            if (_allowedReadFiles.Contains(n)) return false;
+            var matches = _allowedReadFiles.Where(a => string.Equals(WikiGenerator.SanitizeUntrustedPath(a, 4096), n, StringComparison.Ordinal)
+                || string.Equals(GitTool.SanitizeScopedListEntry(a), n, StringComparison.Ordinal)).Distinct(StringComparer.Ordinal).Count();
+            return matches != 1;
+        });
         return bad is null ? null : $"ERROR: Read of '{bad}' is outside this page's attributed source set; refusing to write.";
     }
 
@@ -98,6 +103,7 @@ content: '# Overview\n\nThis is the overview section...'")]
         {
             return "ERROR: Catalog path is required. Provide the path parameter for incremental updates.";
         }
+        if (CatalogPathMismatchError(path) is { } mismatchWrite) return mismatchWrite;
         if (DisallowedReadError() is { } disallowedWrite) return disallowedWrite;
 
         try
@@ -211,6 +217,7 @@ content: '\n## Failure Modes\n\nThe service handles ... '")]
         {
             return "ERROR: Catalog path is required. Provide the path parameter for incremental updates.";
         }
+        if (CatalogPathMismatchError(path) is { } mismatchAppend) return mismatchAppend;
         if (DisallowedReadError() is { } disallowedAppend) return disallowedAppend;
 
         try
@@ -329,6 +336,7 @@ newContent: '## New Section\n\nUpdated content here'")]
         {
             return "ERROR: Catalog path is required. Provide the path parameter for incremental updates.";
         }
+        if (CatalogPathMismatchError(path) is { } mismatchEdit) return mismatchEdit;
         if (DisallowedReadError() is { } disallowedEdit) return disallowedEdit;
 
         try
@@ -497,6 +505,15 @@ Usage:
                 Name = "DocExists"
             })
         };
+    }
+
+    private string? CatalogPathMismatchError(string? path)
+    {
+        var requested = NormalizeCatalogPath(path);
+        return _catalogPath is not null && requested is not null
+            && !string.Equals(requested, _catalogPath, StringComparison.OrdinalIgnoreCase)
+            ? $"ERROR: Catalog path '{requested}' does not match the assigned catalog item '{_catalogPath}'; refusing to write to a different page."
+            : null;
     }
 
     private string? ResolveCatalogPath(string? path)
