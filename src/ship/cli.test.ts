@@ -3726,6 +3726,43 @@ describe("session↔PR binding commands", () => {
 		expect((await runShip(bindArgv(), aliasOnly)).output).toMatchObject({ ok: true, done: true });
 	});
 
+	test("F-5: spoofed authenticatedUser fails closed even when currentUser matches; F-7: legacy repo-less prior preserves base", async () => {
+		seedSession();
+		const base = deps();
+		for (const spoof of [" mallory ", "mallory", "", "dev\n"]) {
+			const spoofed: ShipDeps = {
+				...base,
+				github: (cwd) => ({
+					...base.github(cwd),
+					authenticatedUser: () => spoof,
+					currentUser: () => "dev",
+				}),
+			};
+			expect((await runShip(bindArgv(), spoofed)).output).toMatchObject({ ok: false });
+			expect(readShip(bindPath())?.pr).toBeUndefined();
+		}
+		// Legacy prior without repo (recoverable from url) and base develop: rebind
+		// without --base and without status.base preserves develop, not 'main'.
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "develop" },
+			updatedAt: 1,
+		});
+		const rebound = await runShip(bindArgv(), deps({ status: { base: undefined } }));
+		expect(rebound.output).toMatchObject({ ok: true, done: true, pr: { number: 7, base: "develop" } });
+	});
+
+	test("F-6: mark-merged with no bound PR refuses without GitHub verification or a locked write", async () => {
+		seedSession();
+		const out = await runShip(
+			["mark-merged", "--state", bindPath()],
+			deps({ status: { state: "MERGED", headSha: "abc1234" } }),
+		);
+		expect(out.output).toMatchObject({ ok: false, reason: "no PR is bound to this session" });
+		expect(readShip(bindPath())?.phase).toBeUndefined();
+	});
+
 	test("bind/find reject malformed --repo, mark-merged rejects non-decimal --merged-at, find recovers legacy repo from url", async () => {
 		seedSession();
 		for (const badRepo of ["noslash", "a/b/c", "o/r/../../x/y"]) {

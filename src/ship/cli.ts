@@ -354,12 +354,15 @@ function originMismatch(record: ShipRecord | undefined, repo: string | undefined
 	return !origins.some((o) => o.toLowerCase() === repo.toLowerCase());
 }
 
-/** Login of the authenticated `gh` user, or undefined on any doubt. `authenticatedUser` counts, else its documented `currentUser` alias; spoofed/empty/padded logins fail closed. */
+/** Login of the authenticated `gh` user, or undefined on any doubt. When `authenticatedUser` is present it is authoritative (invalid/empty/spoofed fails closed, never falls through to the `currentUser` alias); the alias counts only when `authenticatedUser` is absent. */
 function authenticatedGhUser(github: Github): string | undefined {
-	for (const login of [github.authenticatedUser?.(), github.currentUser?.()])
-		if (typeof login === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(login))
-			return login;
-	return undefined;
+	const login =
+		typeof github.authenticatedUser === "function"
+			? github.authenticatedUser()
+			: github.currentUser?.();
+	return typeof login === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(login)
+		? login
+		: undefined;
 }
 
 /** owner/repo parsed from a GitHub PR status url, when it carries one. */
@@ -2008,14 +2011,10 @@ function trustedSessionsReal(): string | undefined {
 		if (lstatSync(join(defaultStateDir(), "sessions")).isSymbolicLink()) return undefined;
 		return realpathSync(join(defaultStateDir(), "sessions"));
 	} catch {
-		// A not-yet-created sessions dir must not make the trusted root undefined
-		// forever: fall back to the realpath of its (existing) parent plus the name.
-		// Callers still fail closed on the state file/dir itself not existing.
-		try {
-			return join(realpathSync(defaultStateDir()), "sessions");
-		} catch {
-			return undefined;
-		}
+		// Missing sessions dir: fail closed (undefined). No state file can exist
+		// inside a missing dir, and a lexical fallback could later name a planted
+		// symlink; once the dir is really created the next call resolves it.
+		return undefined;
 	}
 }
 
@@ -2028,30 +2027,20 @@ function trustedSessionsReal(): string | undefined {
  * sessions dir, and no other root (cwd, home, tmpdir) is trusted.
  */
 function hasSymlinkComponent(resolved: string): boolean {
-	const exemptRoots: string[] = [];
-	const lexicalRoot = resolve(defaultStateDir());
-	exemptRoots.push(lexicalRoot);
-	try {
-		exemptRoots.push(realpathSync(lexicalRoot));
-	} catch {
-		// Lexical form above still exempts its ancestors.
-	}
-	// Only proper ancestors of the state dir are exempt (OS links such as /var): a
-	// symlink at the state dir or sessions dir itself is never exempt, however it
-	// resolves, so an attacker link in that chain cannot launder a path inward.
+	// Only known OS-level links are exempt, matched by exact lexical prefix AND
+	// exact resolved target (macOS /var, /tmp, /etc). Deriving exemption from
+	// realpath(trustedRoot) would exempt an attacker-planted symlink at any
+	// proper ancestor, since that realpath traverses the same link.
+	const OS_LINKS: Record<string, string> = {
+		"/var": "/private/var",
+		"/tmp": "/private/tmp",
+		"/etc": "/private/etc",
+	};
 	const isExempt = (prefix: string) => {
-		// Only proper ancestors of the state dir, proven by realpath on both sides.
-		// Any realpath failure (missing/unresolvable component) is NOT exempt: fail closed.
+		const expected = OS_LINKS[resolve(prefix)];
+		if (expected === undefined) return false;
 		try {
-			const realPrefix = realpathSync(prefix);
-			return exemptRoots.some((root) => {
-				try {
-					const realRoot = realpathSync(root);
-					return realRoot.startsWith(`${realPrefix}${sep}`) && realRoot !== realPrefix;
-				} catch {
-					return false;
-				}
-			});
+			return realpathSync(prefix) === expected;
 		} catch {
 			return false;
 		}
@@ -2130,7 +2119,9 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	// archived into history, or used to evict the legitimate entry. The prior-PR snapshot is always
 	// handed to bindShip as the locked re-check (null when the snapshot had none), so a bind landing
 	// between this read and the locked write mismatches instead of being silently displaced/upated.
-	const record = readRecord(ctx.statePath);
+	const record = readRecordNoFollow(resolve(ctx.statePath));
+	if (!inSessionsDir(ctx.statePath))
+		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
 	const priorPr = record?.ship?.pr;
 	// Verify against the caller-named repo explicitly (`gh --repo`), never the cwd's repo: a cwd an
 	// attacker controls must not make the check tautological, and a documented invocation with no
@@ -2164,11 +2155,12 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	// head by `headVerified`): stored heads are full (`sameHead`), never a short prefix.
 	// Base: GitHub's reported base wins; otherwise preserve the prior bound base when
 	// re-binding the same PR, so omitting --base never overwrites it with the 'main' default.
+	const priorRepo = priorPr !== undefined ? prRepo(priorPr) : undefined;
 	const samePriorPr =
 		priorPr !== undefined &&
 		priorPr.number === pr.number &&
-		priorPr.repo !== undefined &&
-		priorPr.repo.toLowerCase() === (pr.repo ?? "").toLowerCase();
+		priorRepo !== undefined &&
+		priorRepo.toLowerCase() === (pr.repo ?? "").toLowerCase();
 	const boundPr: PrRef = {
 		...pr,
 		head: status?.headSha ?? pr.head,
@@ -2252,10 +2244,37 @@ function readRecordNoFollow(path: string): ShipRecord | undefined {
 		// Growth/shrink/concurrent replace: inode identity and size must be unchanged,
 		// and no extra byte may be readable past the fstat size.
 		const after = fstatSync(fd);
-		if (!after.isFile() || after.size !== size || after.dev !== st.dev || after.ino !== st.ino)
+		if (
+			!after.isFile() ||
+			after.size !== size ||
+			after.dev !== st.dev ||
+			after.ino !== st.ino ||
+			after.mtimeMs !== st.mtimeMs ||
+			after.ctimeMs !== st.ctimeMs
+		)
 			return undefined;
 		const extra = Buffer.alloc(1);
 		if (readSync(fd, extra, 0, 1, size) > 0) return undefined;
+		// Size stability alone misses a torn in-place rewrite that shrinks back:
+		// re-read and require byte-identical content and unchanged stat.
+		const verify = Buffer.alloc(size);
+		let voff = 0;
+		while (voff < size) {
+			const n = readSync(fd, verify, voff, size - voff, voff);
+			if (n <= 0) return undefined;
+			voff += n;
+		}
+		if (!verify.equals(buf)) return undefined;
+		const final = fstatSync(fd);
+		if (
+			!final.isFile() ||
+			final.size !== size ||
+			final.dev !== st.dev ||
+			final.ino !== st.ino ||
+			final.mtimeMs !== st.mtimeMs ||
+			final.ctimeMs !== st.ctimeMs
+		)
+			return undefined;
 		const parsed: unknown = JSON.parse(buf.toString("utf8", 0, off));
 		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
 			? (parsed as ShipRecord)
@@ -2381,7 +2400,10 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }): Output {
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
-	const boundShip = readShip(ctx.statePath);
+	const boundRecord = readRecordNoFollow(resolve(ctx.statePath));
+	if (!inSessionsDir(ctx.statePath))
+		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
+	const boundShip = boundRecord?.ship;
 	const rawPr: unknown = boundShip?.pr;
 	if (
 		rawPr &&
@@ -2394,6 +2416,9 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 	const pr = rawPr ? validatedPrRef(rawPr) : null;
 	if (rawPr && pr === null)
 		return { ok: false, done: false, reason: "no PR is bound to this session" };
+	// No bound PR in the snapshot: never call markShipMerged without expectedPr,
+	// or a concurrent bind could race the unverified locked write.
+	if (!pr) return { ok: false, done: false, reason: "no PR is bound to this session" };
 	// Always re-verify on GitHub, merged phase or not: phase alone (a partial/corrupt
 	// write with no recorded merge) is never authoritative here.
 	if (pr) {
@@ -2418,7 +2443,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			!status ||
 			status.state !== "MERGED" ||
 			boundRepo === undefined ||
-			originMismatch(readRecord(ctx.statePath), boundRepo) ||
+			originMismatch(boundRecord, boundRepo) ||
 			forkUnproven(status, boundRepo) ||
 			!status.author ||
 			(pr.author === undefined &&

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /** Read-modify-write of the `ship` section inside a session state file. One locked cycle per call. Never throws. */
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { type LockOptions, withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import { HOOK_LOCK } from "../claude/state.ts";
 import { MAX_ATTEMPTS, MAX_SHIP_HISTORY } from "./types.ts";
@@ -9,7 +9,41 @@ import type { PrRef, ShipAttempt, ShipState } from "./types.ts";
 
 function readRecord(statePath: string): Record<string, unknown> | undefined {
 	try {
-		const parsed: unknown = JSON.parse(readFileSync(statePath, "utf8"));
+		let text: string;
+		if (constants.O_NOFOLLOW === undefined) {
+			text = readFileSync(statePath, "utf8");
+		} else {
+			// O_NOFOLLOW so a symlink swapped in after the caller's confinement
+			// check fails the open instead of being followed on read paths.
+			let fd: number | undefined;
+			try {
+				fd = openSync(statePath, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
+				const st = fstatSync(fd);
+				if (!st.isFile()) return undefined;
+				const buf = Buffer.alloc(st.size);
+				let off = 0;
+				while (off < st.size) {
+					const n = readSync(fd, buf, off, st.size - off, off);
+					if (n <= 0) return undefined;
+					off += n;
+				}
+				const after = fstatSync(fd);
+				if (
+					!after.isFile() ||
+					after.size !== st.size ||
+					after.dev !== st.dev ||
+					after.ino !== st.ino ||
+					after.mtimeMs !== st.mtimeMs ||
+					after.ctimeMs !== st.ctimeMs
+				)
+					return undefined;
+				if (readSync(fd, Buffer.alloc(1), 0, 1, st.size) > 0) return undefined;
+				text = buf.toString("utf8", 0, off);
+			} finally {
+				if (fd !== undefined) closeSync(fd);
+			}
+		}
+		const parsed: unknown = JSON.parse(text);
 		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
 			? (parsed as Record<string, unknown>)
 			: undefined;
