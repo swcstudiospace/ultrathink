@@ -6,6 +6,9 @@ const SKIM_MAX_LINES = 80;
 const SKIM_ARCHIVE_CAP = 8;
 /** Cap applied via the end bound for in-contract spans; the fallback preserves slice semantics. */
 const SPAN_MAX_LINES = 200;
+/** Bounded skim scan / archive retention (F-1): multi-megabyte bodies are scanned and kept only up to this prefix. */
+const SKIM_SCAN_MAX = 262_144;
+const SKIM_ARCHIVE_MAX_BODY = 262_144;
 const skimArchive = new Map<string, string>();
 
 /** Drop in-memory skim bodies. Does not touch the ledger or disk. */
@@ -21,7 +24,7 @@ export function skimArchiveSize(): number {
 export function rememberSkim(path: string, original: string): void {
 	if (typeof path !== "string" || path.length === 0 || typeof original !== "string") return;
 	if (skimArchive.has(path)) skimArchive.delete(path);
-	skimArchive.set(path, original);
+	skimArchive.set(path, original.length > SKIM_ARCHIVE_MAX_BODY ? original.slice(0, SKIM_ARCHIVE_MAX_BODY) : original);
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
 		const oldest = skimArchive.keys().next().value;
 		if (oldest === undefined) break;
@@ -71,7 +74,8 @@ export function skimSource(text: string, path: string): string {
 		if (!SOURCE_EXT.test(path) || path.includes(":")) return body;
 		if (body.length <= SKIM_MIN_CHARS || skipBody(body)) return body;
 		const kept: string[] = [];
-		for (let pos = 0; pos <= body.length && kept.length < SKIM_MAX_LINES; ) {
+		const scanLimit = Math.min(body.length, SKIM_SCAN_MAX);
+		for (let pos = 0; pos <= scanLimit && kept.length < SKIM_MAX_LINES; ) {
 			const nl = body.indexOf("\n", pos);
 			const line = nl === -1 ? body.slice(pos) : body.slice(pos, nl);
 			if (SKIM_LINE.test(line)) kept.push(line);

@@ -581,6 +581,12 @@ describe("normalizeOutput through the core", () => {
 		expect(normalizeOutput("\u{1f600}")).toBe("\u{1f600}");
 		expect(normalizeCheckedOutput("\u{1f600}").sanitized).toBe(false);
 	});
+	test("Kharoshthi, Old Sogdian and Old Uyghur runs are isolate-wrapped (F-3)", () => {
+		for (const rtl of ["\u{10a00}", "\u{10f30}", "\u{10f70}"]) {
+			expect(normalizeOutput(`PASS ${rtl} file`)).toContain(`\u2067${rtl}\u2069`);
+			expect(normalizeCheckedOutput(`PASS ${rtl} file`).sanitized).toBe(true);
+		}
+	});
 	test("Hanifi Rohingya, Yezidi and Chorasmian runs are isolate-wrapped (F-6)", () => {
 		for (const rtl of ["\u{10d00}", "\u{10e80}", "\u{10fb0}"]) {
 			expect(normalizeOutput(`PASS ${rtl} file`)).toContain(`\u2067${rtl}\u2069`);
@@ -620,10 +626,10 @@ describe("normalizeOutput through the core", () => {
 	});
 	test("headTail keeps a tail RI pair on a boundary and drops a split pair's orphan (F-3)", () => {
 		const pair = "\u{1f1e6}\u{1f1e7}";
-		const t1 = `${"a".repeat(396)}${pair}${"x".repeat(196)}`;
+		const t1 = `${"a".repeat(405)}${pair}${"x".repeat(187)}`;
 		const o1 = shrinkToolText(t1, 500).text;
 		expect(o1.slice(o1.lastIndexOf("\n") + 1).startsWith(pair)).toBe(true);
-		const t2 = `${"a".repeat(395)}${pair}${"x".repeat(198)}`;
+		const t2 = `${"a".repeat(405)}${pair}${"x".repeat(189)}`;
 		const o2 = shrinkToolText(t2, 500).text;
 		expect(o2.slice(o2.lastIndexOf("\n") + 1).startsWith("x")).toBe(true);
 	});

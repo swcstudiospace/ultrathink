@@ -118,7 +118,7 @@ function codePointAt(text: string, index: number): { cp: number; len: number } |
 const LETTER_RE = unicodeRegExp("\\p{L}");
 const DIGIT_RE = unicodeRegExp("\\p{Nd}");
 const RTL_SCRIPT_RE = unicodeRegExp(
-	"\\p{Script=Arabic}|\\p{Script=Hebrew}|\\p{Script=Syriac}|\\p{Script=Thaana}|\\p{Script=Nko}|\\p{Script=Samaritan}|\\p{Script=Mandaic}|\\p{Script=Adlam}|\\p{Script=Hanifi_Rohingya}|\\p{Script=Yezidi}|\\p{Script=Chorasmian}|\\p{Script=Phoenician}|\\p{Script=Palmyrene}|\\p{Script=Hatran}|\\p{Script=Nabataean}|\\p{Script=Old_South_Arabian}|\\p{Script=Old_North_Arabian}|\\p{Script=Manichaean}|\\p{Script=Avestan}|\\p{Script=Pahlavi}|\\p{Script=Psalter_Pahlavi}|\\p{Script=Old_Hungarian}|\\p{Script=Old_Turkic}|\\p{Script=Imperial_Aramaic}|\\p{Script=Parthian}|\\p{Script=Inscriptional_Parthian}|\\p{Script=Inscriptional_Pahlavi}|\\p{Script=Garay}",
+	"\\p{Script=Arabic}|\\p{Script=Hebrew}|\\p{Script=Syriac}|\\p{Script=Thaana}|\\p{Script=Nko}|\\p{Script=Samaritan}|\\p{Script=Mandaic}|\\p{Script=Adlam}|\\p{Script=Hanifi_Rohingya}|\\p{Script=Yezidi}|\\p{Script=Chorasmian}|\\p{Script=Phoenician}|\\p{Script=Palmyrene}|\\p{Script=Hatran}|\\p{Script=Nabataean}|\\p{Script=Old_South_Arabian}|\\p{Script=Old_North_Arabian}|\\p{Script=Manichaean}|\\p{Script=Avestan}|\\p{Script=Pahlavi}|\\p{Script=Psalter_Pahlavi}|\\p{Script=Old_Hungarian}|\\p{Script=Old_Turkic}|\\p{Script=Imperial_Aramaic}|\\p{Script=Parthian}|\\p{Script=Inscriptional_Parthian}|\\p{Script=Inscriptional_Pahlavi}|\\p{Script=Garay}|\\p{Script=Kharoshthi}|\\p{Script=Old_Sogdian}|\\p{Script=Old_Uyghur}",
 );
 
 /** Strong RTL letters (Hebrew/Arabic/Syriac/Thaana/Nko/Samaritan/Mandaic/Adlam, Hanifi Rohingya, Yezidi, Chorasmian and other RTL blocks, plus presentation forms). */
@@ -148,6 +148,9 @@ function isStrongRtl(cp: number): boolean {
 		(cp >= 0x10c00 && cp <= 0x10c4f) ||
 		(cp >= 0x10c80 && cp <= 0x10cff) ||
 		(cp >= 0x10d00 && cp <= 0x10d8f) ||
+		(cp >= 0x10a00 && cp <= 0x10a5f) ||
+		(cp >= 0x10f30 && cp <= 0x10f6f) ||
+		(cp >= 0x10f70 && cp <= 0x10f8f) ||
 		(cp >= 0x10e80 && cp <= 0x10ebf) ||
 		(cp >= 0x10efd && cp <= 0x10eff) ||
 		(cp >= 0x10fb0 && cp <= 0x10fdf) ||

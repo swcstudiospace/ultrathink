@@ -45,6 +45,16 @@ import {
 const RTK_TIMEOUT_MS = 2_000;
 const RTK_REFRESH_MIN_MS = 5_000;
 const DEDUPE_MIN_CHARS = 200;
+/** Hashing a multi-megabyte joined is unbounded work (F-1); oversize results skip raw-hash dedupe. */
+const DEDUPE_HASH_MAX_CHARS = 65_536;
+const MARK_CF_RE = (() => {
+	try {
+		return new RegExp("\\p{M}|\\p{Cf}", "u");
+	} catch {
+		return null;
+	}
+})();
+const ESCAPE_INTRO_RE = /[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/g;
 const GRAPH_BUDGET_DEFAULT = 2_000;
 /** Most recent entries kept per seen-set; older entries are forgotten so a long session cannot grow them without limit. */
 const SEEN_MAX_ENTRIES = 4_096;
@@ -345,7 +355,7 @@ function graphemeSafeSlice(text: string, limit: number): string {
 		(cp >= 0xfe00 && cp <= 0xfe0f) ||
 		(cp >= 0xe0100 && cp <= 0xe01ef) ||
 		(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
-		/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
+		(MARK_CF_RE !== null && MARK_CF_RE.test(String.fromCodePoint(cp)));
 	// Isolate depth at each boundary up to the cut (F-4): reserve room for the PDIs balance will
 	// append, so balancing never trims this grapheme-cleaned head - its trim could drop one RI
 	// of a pair (or re-append PDIs past the parity boundary) after parity was settled here.
@@ -613,7 +623,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				.update("\0")
 				.update(emittedText)
 				.digest("hex");
-			if (bookedTelescopedKeys.has(key)) return;
+			if (bookedTelescopedKeys.has(key)) {
+				// F-2: a repeat emission is a new emission: spend its tokens so capNow() tightens.
+				trySpendBudget(emittedText);
+				return;
+			}
 			bookedTelescopedKeys.add(key);
 		} catch {
 			// Hash/set fault: fall through and book once for this invocation.
@@ -761,28 +775,20 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// with normalizeCheckedOutput by construction.
 		const dropTail = false;
 		{
-			let j = 0;
-			while (j < tailStart) {
-				const c = text.charCodeAt(j);
-				if (
-					c === 0x1b ||
-					c === 0x9b ||
-					c === 0x9d ||
-					c === 0x90 ||
-					c === 0x98 ||
-					c === 0x9e ||
-					c === 0x9f
-				) {
-					const seqEnd = escapeSequenceEndAt(text, j);
-					if (seqEnd > tailStart) {
-						tailStart = seqEnd;
-						break;
-					}
-					j = Math.max(seqEnd, j + 1);
-					continue;
+			// F-5: jump between introducers with native search instead of a per-code-unit
+			// forward scan from 0 over attacker-sized text; sequences are still walked
+			// exactly as the normalize scanner walks them.
+			ESCAPE_INTRO_RE.lastIndex = 0;
+			let m: RegExpExecArray | null;
+			while ((m = ESCAPE_INTRO_RE.exec(text)) !== null && m.index < tailStart) {
+				const seqEnd = escapeSequenceEndAt(text, m.index);
+				if (seqEnd > tailStart) {
+					tailStart = seqEnd;
+					break;
 				}
-				j += 1;
+				ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
 			}
+			ESCAPE_INTRO_RE.lastIndex = 0;
 		}
 		if (tailStart < text.length) {
 			const first = text.charCodeAt(tailStart);
@@ -814,7 +820,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						(cp >= 0xfe00 && cp <= 0xfe0f) ||
 						(cp >= 0xe0100 && cp <= 0xe01ef) ||
 						(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
-						/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
+						(MARK_CF_RE !== null && MARK_CF_RE.test(String.fromCodePoint(cp)));
 					if (isRI(cp) || !isExtend) break;
 					tailStart += cp > 0xffff ? 2 : 1;
 				}
@@ -1247,7 +1253,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				else spendBudget(gated.text);
 				return gated;
 			}
-			if (joined.length > DEDUPE_MIN_CHARS) {
+			if (joined.length > DEDUPE_MIN_CHARS && joined.length <= DEDUPE_HASH_MAX_CHARS) {
 				const sessionId = activeSession();
 				let seen = seenResults.get(sessionId);
 				if (!seen) {
@@ -1374,7 +1380,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const normalized = checkedNorm.text;
 					const shrunk = shrinkToolText(normalized, cap);
 					let out = shrunk.saved > 0 ? shrunk.text : normalized;
-					if (out.length > cap) out = headTail(out, cap);
+					if (out.length > cap) out = hardCapFinal(out, cap);
 					// F-1: close with the final normalize pass (re-shrinking inside if it expands
 					// past cap) instead of emitting balance-inserted PDIs unscanned.
 					const emitted = finalizeAlreadyNormalized(out, cap);

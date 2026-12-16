@@ -34,13 +34,15 @@ describe("shrinkToolText", () => {
 		const varied = (lines: number): string =>
 			Array.from({ length: lines }, (_, i) => `row ${i} value ${(i * 7919) % 10007}`).join("\n");
 
-		test("custom cap keeps exactly cap chars split 60/40 around the marker", () => {
+		test("custom cap keeps head+marker+tail within cap, split 60/40 (F-4)", () => {
 			const text = varied(300);
 			expect(text.length).toBeGreaterThan(4000);
 			const out = shrinkToolText(text, 500);
-			const omitted = text.length - 500;
+			const budget = 500 - `\n… omitted ${text.length} chars …\n`.length;
+			const headLen = Math.floor(budget * 0.6);
+			expect(out.text.length).toBeLessThanOrEqual(500);
 			expect(out.text).toBe(
-				`${text.slice(0, 300)}\n… omitted ${omitted} chars …\n${text.slice(-200)}`,
+				`${text.slice(0, headLen)}\n… omitted ${text.length - budget} chars …\n${text.slice(-(budget - headLen))}`,
 			);
 			expect(out.saved).toBe(out.baseline - out.current);
 			expect(out.saved).toBeGreaterThan(0);
@@ -95,12 +97,12 @@ describe("shrinkToolText", () => {
 		const text = "\u2069".repeat(300) + "a".repeat(300) + "b".repeat(300);
 		const out = shrinkToolText(text, 500).text;
 		const omitted = Number(out.match(/omitted (\d+) chars/)?.[1] ?? -1);
-		expect(omitted).toBe(400);
+		expect(omitted).toBe(423);
 		// One stray PDI inside the retained head after 299 copied chars is likewise not omitted.
 		const text2 = "a".repeat(299) + "\u2069".repeat(50) + "c".repeat(451);
 		const out2 = shrinkToolText(text2, 500).text;
 		const omitted2 = Number(out2.match(/omitted (\d+) chars/)?.[1] ?? -1);
-		expect(omitted2).toBe(300);
+		expect(omitted2).toBe(323);
 	});
 
 	test("balanceDirectionalIsolates stays within maxLen when a trailing PDI is trimmed (F-5)", () => {

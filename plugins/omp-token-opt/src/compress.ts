@@ -1,5 +1,13 @@
 import { estimateTokens } from "./estimate.ts";
 
+const MARK_OR_FORMAT_RE = (() => {
+	try {
+		return new RegExp("\\p{M}|\\p{Cf}", "u");
+	} catch {
+		return null;
+	}
+})();
+
 const NOOP_UNDER = 4000;
 export const DEFAULT_CAP = 6000;
 
@@ -169,9 +177,20 @@ function collapseDuplicateLines(text: string): string {
 }
 
 export function headTail(text: string, cap: number): string {
-	const headLen = Math.floor(cap * 0.6);
-	const tailLen = cap - headLen;
-	if (text.length <= headLen + tailLen) return text;
+	if (text.length <= cap) return text;
+	// Cap-inclusive (F-4): budget the head+tail content so head+marker+tail never
+	// exceeds cap. The omitted count is at most text.length, so its digit count
+	// bounds the marker length.
+	const markerLen = `\n… omitted ${text.length} chars …\n`.length;
+	const budget = Math.max(0, cap - markerLen);
+	if (budget === 0) {
+		let end = Math.max(0, cap);
+		const last = end > 0 ? text.charCodeAt(end - 1) : 0;
+		if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+		return text.slice(0, end);
+	}
+	const headLen = Math.floor(budget * 0.6);
+	const tailLen = budget - headLen;
 	let headEnd = headLen;
 	let tailStart = text.length - tailLen;
 	// A slice can split a surrogate pair at the cut; drop the orphan half so neither side carries a lone surrogate.
@@ -203,7 +222,7 @@ export function headTail(text: string, cap: number): string {
 		cp === 0x200d ||
 		(cp >= 0xfe00 && cp <= 0xfe0f) ||
 		(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
-		/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
+		(MARK_OR_FORMAT_RE !== null && MARK_OR_FORMAT_RE.test(String.fromCodePoint(cp)));
 	// Loop tail cleanup until stable: RI-parity advances can land on a ZWJ/orphan the leadingOrphan
 	// pass would drop, and dropping that orphan can land on another RI needing its own parity check.
 	for (;;) {
