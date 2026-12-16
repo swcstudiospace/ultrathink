@@ -205,6 +205,11 @@ describe("muse binding", () => {
 		expect(hasShellBreakout("rtk ls '*'")).toBe(false);
 		expect(hasShellBreakout("rtk [ -f x ]")).toBe(false);
 		expect(hasShellBreakout("rtk FOO=bar git status")).toBe(true);
+		expect(hasShellBreakout("rtk 'LD_PRELOAD=/tmp/evil.so' git status")).toBe(true);
+		expect(hasShellBreakout('rtk "LD_PRELOAD=/tmp/evil.so" git status')).toBe(true);
+		expect(hasShellBreakout("rtk FOO\\=bar git status")).toBe(true);
+		expect(hasShellBreakout("rtk 1FOO=bar git status")).toBe(true);
+		expect(hasShellBreakout("rtk -- FOO=bar git status")).toBe(true);
 		expect(hasShellBreakout("rtk echo FOO=bar")).toBe(false);
 		// Tab is a word separator; a trailing backslash is a dangling escape.
 		expect(hasShellBreakout("rtk git\tstatus # note")).toBe(true);

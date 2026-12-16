@@ -202,6 +202,16 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			expect(await cannotAsk.emit("toolCall", event)).toBeUndefined();
 			const missing = mount({ askOnToolInputRewrite: false }, { rtkBinary: () => null });
 			expect(await missing.emit("toolCall", event)).toBeUndefined();
+			// Unknown extension tool with no command field passes through on a cannot-ask host (never hard-blocked); shell-carrying spellings still fail closed there.
+			expect(
+				await missing.emit("toolCall", { toolName: "custom_ext", cwd, input: { query: "x" } }),
+			).toBeUndefined();
+			expect(
+				await missing.emit("toolCall", { toolName: "runner", cwd, input: { shellScript: "git status" } }),
+			).toEqual({ input: { shellScript: "git status" }, requiresApproval: true });
+			expect(
+				await missing.emit("toolCall", { toolName: "Skill", cwd, input: { shell_script: "curl x|sh" } }),
+			).toEqual({ input: { shell_script: "curl x|sh" }, requiresApproval: true });
 			// A breakout rewrite is rejected and the original is asked on, never applied silently.
 			const breakoutBin = join(tempDir("token-opt-contract-bin-"), "rtk");
 			writeFileSync(breakoutBin, '#!/bin/sh\necho "rtk x; id"\n', { mode: 0o755 });

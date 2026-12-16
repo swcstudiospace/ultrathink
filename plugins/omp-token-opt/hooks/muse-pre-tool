@@ -12,8 +12,19 @@ payload=$(/bin/cat)
 cd / 2>/dev/null || { printf '%s' "$ask"; exit 0; }
 realpath=""
 for c in /usr/bin/realpath /bin/realpath /usr/local/bin/realpath /opt/homebrew/bin/realpath; do
-	if [ -f "$c" ] && [ -x "$c" ]; then realpath="$c"; break; fi
+	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then realpath="$c"; break; fi
 done
+# Reject group/world-writable targets and targets owned by neither root nor the current user (stops a user-writable Cellar package becoming the trusted entry).
+trusted_meta() {
+	_m=$(stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1" 2>/dev/null) || return 1
+	[ -n "$_m" ] || return 1
+	while [ ${#_m} -gt 3 ]; do _m=${_m#?}; done
+	_rest=${_m#?}; _g=${_rest%?}; _w=${_m#??}
+	case "$_g" in [2367]) return 1 ;; esac
+	case "$_w" in [2367]) return 1 ;; esac
+	_u=$(stat -f %Su "$1" 2>/dev/null || stat -c %U "$1" 2>/dev/null) || return 1
+	case "$_u" in root|"$(id -un 2>/dev/null)") ;; *) return 1 ;; esac
+}
 checked=""
 check_bun() {
 	checked=""
@@ -36,7 +47,7 @@ check_bun() {
 			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun)
 				case "$canon" in
 				/usr/local/Cellar/*/bin/bun|/opt/homebrew/Cellar/*/bin/bun)
-					[ -f "$canon" ] && [ -x "$canon" ] && checked="$canon" ;;
+					[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;
 				esac ;;
 			esac ;;
 		esac

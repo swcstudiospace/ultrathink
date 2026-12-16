@@ -284,6 +284,16 @@ export const SHELL_LIKE_TOOLS: ReadonlySet<string> = new Set([
 	"terminal_command",
 	"bash_tool",
 	"command",
+	"run_shell_test",
+	"run_shell",
+	"shell_script",
+	"shell_test",
+	"run_script",
+	"execute",
+	"run",
+	"runner",
+	"exec_shell",
+	"shell_exec",
 ]);
 
 /** Input fields that carry the shell command, in preference order. */
@@ -321,6 +331,11 @@ export const KNOWN_NON_SHELL_TOOLS: ReadonlySet<string> = new Set([
 	"enterplanmode",
 	"skill",
 	"askuserquestion",
+	"subagent",
+	"memory",
+	"search",
+	"find",
+	"ls",
 	// This plugin's own registered tools (see the registerTool calls in createTokenOpt): never ask/block them.
 	"read_span",
 	"graph_query",
@@ -328,12 +343,32 @@ export const KNOWN_NON_SHELL_TOOLS: ReadonlySet<string> = new Set([
 	"graph_explain",
 ]);
 
+/** Word tokens of a camelCase/snake_case/kebab name, lower-cased: `runShellTest`/`run_shell_test` -> `[run, shell, test]`. */
+function nameTokens(name: string): string[] {
+	return name
+		.replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+		.replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+		.toLowerCase()
+		.split(/[^a-z0-9]+/)
+		.filter((token) => token.length > 0);
+}
+
 export function isShellLikeTool(name: string | undefined): boolean {
-	return name !== undefined && SHELL_LIKE_TOOLS.has(name.toLowerCase());
+	if (name === undefined || name.trim() === "") return false;
+	const tokens = nameTokens(name);
+	if (SHELL_LIKE_TOOLS.has(name.toLowerCase()) || SHELL_LIKE_TOOLS.has(tokens.join("_"))) return true;
+	// A tool whose name carries a shell token (`run_shell_test`, `customShell`, `shell_runner`) runs commands whatever its suffix.
+	return tokens.some((token) => token === "shell" || token === "bash" || token === "zsh");
 }
 
 export function isKnownNonShellTool(name: string | undefined): boolean {
-	return name !== undefined && name.length > 0 && KNOWN_NON_SHELL_TOOLS.has(name.toLowerCase());
+	if (name === undefined || name.length === 0) return false;
+	if (KNOWN_NON_SHELL_TOOLS.has(name.toLowerCase())) return true;
+	const normalized = name.toLowerCase().replace(/[_-]/g, "");
+	for (const known of KNOWN_NON_SHELL_TOOLS) {
+		if (known.replace(/[_-]/g, "") === normalized) return true;
+	}
+	return false;
 }
 
 function normalizedFieldName(field: string): string {
@@ -351,19 +386,43 @@ export function isDelegationTool(name: string | undefined): boolean {
 	return name !== undefined && DELEGATION_TOOLS.has(name.toLowerCase());
 }
 
-/** True for listed fields, separator/case variants, and unlisted synonyms (`cmdline`, `shell_cmd`, `shell_script`, `exec_cmd`/`execCmd`, `commandString`): any name carrying command/shell/cmd/script meaning. Unlisted aliases must be visible to the multi-field guard or the host may execute the unchecked one. */
+/** True for listed fields, separator/case variants, and unlisted synonyms: tokenised (camelCase split first, so `shellScript`/`run_shell`/`commandToRun` tokenise) so innocent names (`description`, `transcript`, `runId`, `scriptPath`, `shellPath`) are not mistaken for command carriers, while single-token compounds (`shellscript`, `runshell`, `runscript`) still match. Unlisted aliases must be visible to the multi-field guard or the host may execute the unchecked one. */
 function isCommandFieldName(field: string): boolean {
 	const n = normalizedFieldName(field);
-	return (
-		NORMALIZED_COMMAND_FIELDS.has(n) ||
-		n.includes("command") ||
-		n.includes("cmdline") ||
-		n.includes("shellcmd") ||
-		// `shell_script` (shellscript) and `exec_cmd`/`execCmd` (execcmd) carry neither `command`/`cmdline`/`shellcmd` nor a `cmd` prefix.
-		(n.includes("shell") && n.includes("script")) ||
-		(n.includes("exec") && n.includes("cmd")) ||
-		n.startsWith("cmd")
-	);
+	if (NORMALIZED_COMMAND_FIELDS.has(n)) return true;
+	const tokens = nameTokens(field);
+	if (tokens.length === 0) return false;
+	if (
+		tokens.some(
+			(t) =>
+				t === "command" ||
+				t === "cmd" ||
+				t === "cmdline" ||
+				t.includes("command") ||
+				t.includes("cmdline") ||
+				t.startsWith("cmd") ||
+				t.endsWith("cmd"),
+		)
+	)
+		return true;
+	// Single-token compounds with no separator to tokenise: `shellscript`, `runshell`, `runscript`, `shellcmd`.
+	if (
+		tokens.length === 1 &&
+		tokens.some(
+			(t) =>
+				t.includes("shell") ||
+				t.startsWith("script") ||
+				(t.startsWith("run") && t.endsWith("script")) ||
+				t === "argv",
+		)
+	)
+		return true;
+	const carriers = new Set(["shell", "script", "scripts", "exec", "execute", "run"]);
+	if (tokens.some((t) => carriers.has(t)) && tokens.length === 1) return true;
+	const found = tokens.filter((t) => carriers.has(t));
+	// Paired carriers (`shell_script`, `run_shell`, `exec_cmd`, `script_to_run`) or a trailing carrier (`command_to_run`, `to_run`, `execute_script` via script) carry the command; a leading carrier before a path/id token (`scriptPath`, `runId`, `shellPath`) does not.
+	if (found.length >= 2) return true;
+	return found.length === 1 && carriers.has(tokens[tokens.length - 1] ?? "");
 }
 
 /** Every command-carrying field present in `input`, deterministically: exact spellings in preference order, then variants sorted by name (never Object.keys order). */
@@ -439,6 +498,28 @@ function sanitizedEnv(): Record<string, string> {
 }
 
 /** Canonical (realpath) form of `path` when it resolves into a trusted location; a lexical dirname check accepts traversal/symlink escapes to workspace binaries. Homebrew `bin` entries are symlinks into `<prefix>/Cellar/<pkg>/<version>/bin/`, so a Cellar bin reached from a trusted-dir entry is trusted too — never on the Cellar-shaped canonical path alone, whose prefixes (`/Cellar`, a user-writable Homebrew prefix) are attacker-creatable. */
+/** The canonical target must not be group/world-writable, must be owned by root or the current user, and no ancestor up to the trusted/Cellar root may be world-writable — a user-writable Cellar package behind a trusted symlink is not trusted on the symlink alone. */
+function hasTrustedOwnershipAndMode(real: string): boolean {
+	try {
+		const uid = typeof process.getuid === "function" ? process.getuid() : null;
+		const owns = (owner: number): boolean => uid === null || owner === 0 || owner === uid;
+		const file = statSync(real);
+		if ((file.mode & 0o022) !== 0 || !owns(file.uid)) return false;
+		let dir = dirname(real);
+		for (;;) {
+			const st = statSync(dir);
+			if ((st.mode & 0o002) !== 0 || !owns(st.uid)) return false;
+			if (basename(dir) === "Cellar" || TRUSTED_BIN_DIRS.includes(dir as (typeof TRUSTED_BIN_DIRS)[number])) break;
+			const parent = dirname(dir);
+			if (parent === dir) break;
+			dir = parent;
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 function canonicalInTrustedDir(path: string): string | null {
 	if (!isAbsolute(path)) return null;
 	let real: string;
@@ -448,6 +529,7 @@ function canonicalInTrustedDir(path: string): string | null {
 		return null;
 	}
 	if (!isExecutableFile(real)) return null;
+	if (!hasTrustedOwnershipAndMode(real)) return null;
 	const dirs = TRUSTED_BIN_DIRS.map((dir) => canonicalPath(dir));
 	if (dirs.includes(dirname(real))) return real;
 	if (basename(real) !== basename(path)) return null;
@@ -522,9 +604,59 @@ function isExpansionStart(next: string | undefined): boolean {
 }
 
 /** True when a rewrite tries to break out of its single `rtk ...` command (quote-aware for `;|&<>`; any expansion anywhere outside single quotes). Also rejects the other unquoted expansions that silently change a command's meaning: word-initial `#` comments, word-initial (or post-`=`/`:`) `~`, unquoted globs (`*`, `?`, `[...]`), unquoted brace expansion (`{a,b}`, `{1..3}`, expanded before rtk runs, unlike inside quotes), and an assignment-like first token after `rtk `. */
+/** Shell quote-removal for the word starting at `start` (single/double quotes and backslash escapes), plus the index just past it. Stops at unquoted space/tab. */
+function dequotedWord(line: string, start: number): { word: string; next: number } {
+	let word = "";
+	let single = false;
+	let double = false;
+	for (let i = start; i < line.length; i++) {
+		const ch = line[i] ?? "";
+		if (single) {
+			if (ch === "'") single = false;
+			else word += ch;
+			continue;
+		}
+		if (double) {
+			if (ch === "\\" && ["$", "`", '"', "\\", "\n"].includes(line[i + 1] ?? "")) {
+				word += line[i + 1] ?? "";
+				i++;
+				continue;
+			}
+			if (ch === '"') double = false;
+			else word += ch;
+			continue;
+		}
+		if (ch === " " || ch === "\t") return { word, next: i };
+		if (ch === "'") { single = true; continue; }
+		if (ch === '"') { double = true; continue; }
+		if (ch === "\\") { word += line[i + 1] ?? ""; i++; continue; }
+		word += ch;
+	}
+	return { word, next: line.length };
+}
+
+/** True when the first argument word after `rtk` (skipping a literal `--`) is, after quote removal, an env assignment (`FOO=bar`, `'FOO=bar'`, `FOO\+?=bar`, digit-prefixed names). */
+function hasSmuggledAssignment(line: string): boolean {
+	const m = /^[ \t]*rtk[ \t]+/.exec(line);
+	if (!m) return false;
+	let { word, next } = dequotedWord(line, m[0].length);
+	if (word === "--") {
+		let i = next;
+		while (line[i] === " " || line[i] === "\t") i++;
+		if (i >= line.length) return false;
+		word = dequotedWord(line, i).word;
+	}
+	if (word.startsWith("-")) return false;
+	const eq = word.indexOf("=");
+	if (eq <= 0) return false;
+	let name = word.slice(0, eq);
+	if (name.endsWith("+")) name = name.slice(0, -1);
+	return /^[A-Za-z0-9_]+$/.test(name);
+}
+
 export function hasShellBreakout(line: string): boolean {
-	// `rtk FOO=bar ...`: an env assignment smuggled as rtk's first argument can alter the proxied command's environment.
-	if (/^[ \t]*rtk[ \t]+[A-Za-z_][A-Za-z0-9_]*\+?=/.test(line)) return true;
+	// `rtk FOO=bar ...` (including quoted/escaped spellings the shell dequotes to that argv): an env assignment smuggled as rtk's first argument can alter the proxied command's environment.
+	if (hasSmuggledAssignment(line)) return true;
 	let single = false;
 	let double = false;
 	let wordStart = true;
@@ -1054,10 +1186,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (cmdFields.length > 1 || (isDelegationTool(event.toolName) && cmdFields.length > 0))
 					return { input: { ...input }, requiresApproval: true };
 				field = shellCommandField(event.toolName, input);
+				// No command field and not shell-like: an unenumerated extension tool passes through on a cannot-ask host (never hard-blocked there); a can-ask host still asks on the original.
 				if (!field)
-					return isKnownNonShellTool(event.toolName)
-						? undefined
-						: { input: { ...input }, requiresApproval: true };
+					return caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName)
+						? { input: { ...input }, requiresApproval: true }
+						: undefined;
 				const command = input[field];
 				// Fail closed for every host: a shell-like call with no usable command string asks on the original input.
 				if (typeof command !== "string")
@@ -1074,7 +1207,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					requiresApproval: true,
 				};
 			} catch {
-				return field || !isKnownNonShellTool(event.toolName)
+				return field || (caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName))
 					? { input: { ...input }, requiresApproval: true }
 					: undefined;
 			}
