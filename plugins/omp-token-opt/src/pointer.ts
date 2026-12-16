@@ -23,13 +23,17 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-export const GRAPH_POINTER = "Code graph: graphify-out/graph.json. Call graph_query before reading source files.";
+export const GRAPH_POINTER =
+	"Code graph: graphify-out/graph.json. Call graph_query before reading source files.";
 
 /**
  * Returns GRAPH_POINTER when `<cwd>/graphify-out/graph.json` exists, otherwise null.
  * Fail-open: a throwing `exists` yields null, never an exception.
  */
-export function pointerFor(cwd: string, exists: (path: string) => boolean = existsSync): string | null {
+export function pointerFor(
+	cwd: string,
+	exists: (path: string) => boolean = existsSync,
+): string | null {
 	try {
 		return exists(join(cwd, "graphify-out", "graph.json")) ? GRAPH_POINTER : null;
 	} catch {

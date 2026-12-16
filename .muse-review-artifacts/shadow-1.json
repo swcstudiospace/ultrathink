@@ -1,130 +1,38 @@
 {
-  "briefHash": "d04ef1e089fccc13d5f792758805560f8eb3a638785c74054eb242362413da68",
+  "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
   "verdict": {
-    "briefHash": "d04ef1e089fccc13d5f792758805560f8eb3a638785c74054eb242362413da68",
+    "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 523,
-    "headSha": "93faab9699b8f9863781f70e71330ce0b2654fbc",
+    "pr": 526,
+    "headSha": "0f79e01d11f38997a2748ed19224dc1405181980",
     "round": 1,
     "score": {
-      "score": 1,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
-      "openMinors": 2,
+      "openMajors": 0,
+      "openMinors": 0,
       "openNits": 0,
-      "minorDeduction": 1,
-      "caps": [],
+      "minorDeduction": 0,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [
-      {
-        "id": "F-1",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 523,
-        "headSha": "93faab9699b8f9863781f70e71330ce0b2654fbc",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "WikiGenerator.cs deferredPages re-adds an established page as OrphanAddition when an Added file path exactly equals its catalog path (exact-path orphan clause plus ScoutLeafCorresponds), without exclu",
-        "body": "WikiGenerator.cs deferredPages re-adds an established page as OrphanAddition when an Added file path exactly equals its catalog path (exact-path orphan clause plus ScoutLeafCorresponds), without excluding leaves that already have a DocFileId/SourceFiles. AttributePagePaths for such a leaf returns only paths intersecting its recorded sources, so the orphan is unattributed, FilterReadFilesForProvenance yields nothing, and the OrphanAddition requiresProvenance gate throws 'produced no attributed source provenance' or 'did not persist a write'. IncrementalUpdateService.IsAttackerControllableScopedFailure exempts exactly those messages, so ConsecutiveFailures never escalates, the baseline never advances, and every rescan retries the same page and model call until the file leaves the tip diff: a committer can freeze branch wiki updates indefinitely.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 523,
-        "headSha": "93faab9699b8f9863781f70e71330ce0b2654fbc",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "WikiGenerator.cs and IncrementalUpdateService.cs have no terminal disposition or bound for an orphan the scout does not represent with a leaf (for example a binary/asset or otherwise no-page-needed ad",
-        "body": "WikiGenerator.cs and IncrementalUpdateService.cs have no terminal disposition or bound for an orphan the scout does not represent with a leaf (for example a binary/asset or otherwise no-page-needed added file, or a dropped non-corresponding scout leaf). The scout-attempted marker is withheld when HasUnhandledOrphans is true, IsFollowUpStall resets NeedsFollowUpCount when hasUnhandledOrphans is true so it never escalates or retires, and EnqueueFollowUpTaskAsync immediately requeues the same tip. The follow-up worker therefore re-runs the scout model call in a tight loop with the baseline frozen, burning calls indefinitely instead of ignoring/retiring the orphan after bounded attempts.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 523,
-        "headSha": "93faab9699b8f9863781f70e71330ce0b2654fbc",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "WikiGenerator.cs cap draining loses progress across tip moves: OrderImpactsForRun puts SourceMatch first, Deleted/Renamed next and OrphanAddition last, while SelectWrittenPathsForTip excludes only row",
-        "body": "WikiGenerator.cs cap draining loses progress across tip moves: OrderImpactsForRun puts SourceMatch first, Deleted/Renamed next and OrphanAddition last, while SelectWrittenPathsForTip excludes only rows whose MergeCommitSha equals the current tip. If a new merge lands while a capped run is draining, pages written at the previous tip re-enter at the front and consume MaxPagesPerIncremental again ahead of tail pages, so repeatedly touching an early-order page can indefinitely starve Deleted/Renamed/Orphan tail pages with NeedsFollowUp set and the baseline withheld.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 523,
-        "headSha": "93faab9699b8f9863781f70e71330ce0b2654fbc",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
-        },
-        "title": "A committer can permanently starve a tail wiki page (orphan/deleted/renamed, or high catalog Order) and freeze the branch baseline indefinitely, undetectably, by continuously landing merges that touch",
-        "body": "A committer can permanently starve a tail wiki page (orphan/deleted/renamed, or high catalog Order) and freeze the branch baseline indefinitely, undetectably, by continuously landing merges that touch at least MaxPagesPerIncremental early SourceMatch pages.\n\nChain: 1) Attacker lands one unrepresented orphan addition (or touches a tail page) plus edits to >=12 low-Order pages whose SourceFiles are recorded. 2) OrderImpactsForRun ranks SourceMatch=0, Deleted/Renamed=1, OrphanAddition=2 (stable within rank by catalog Order), and the run cap (default 12) therefore always slices the tail page into beyondCap Skipped rows while the first 12 SourceMatch pages are written. 3) Because pagesWritten>0, IsFollowUpStall(needsFollowUp, pagesWritten, hasUnhandledOrphans) is false and ApplyRunOutcomeToStateAsync (also in RepositoryBranchProcessor) resets ConsecutiveFailures and NeedsFollowUpCount to 0 on every run, so neither the stall counter nor the failure counter ever reaches the drift threshold of 2. 4) needsFollowUp/hasUnhandledOrphans withholds the branch baseline (LastCommitId not advanced) and enqueues an immediate follow-up; before that follow-up drains the tail, attacker lands the next merge touching another >=12 early pages. 5) The follow-up re-derives the cumulative withheld-baseline-to-new-tip diff; exact-tip already-written exclusion (SelectWrittenPathsForTip) does not exclude the fresh early pages (written at the old tip, not this tip), so they again fill the cap ahead of the tail page. 6) Repeat forever at merge cadence faster than sequential per-page model calls: baseline never advances, tail page and everything behind it stay stale, and every run burns up to cap model calls on attacker-churned early pages. 7) No detector fires: the tail page's published content still equals its latest Written AfterContentSha256, and impacted pages are exempt from DetectOutOfBandMutationAsync in any case.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: OrderImpactsForRun rank ordering in WikiGenerator.cs combined with IsFollowUpStall/ApplyRunOutcomeToStateAsync progress-reset and baseline-withholding follow-up enqueue in IncrementalUpdateService.cs (mirrored in RepositoryBranchProcessor.cs)\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 523,
-        "headSha": "93faab9699b8f9863781f70e71330ce0b2654fbc",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs"
-        },
-        "title": "A committer can add a deeply nested orphan file whose path exceeds the 1000-char catalog/ledger path limit, making it unrepresentable by the structural scout, which either livelocks the branch in an i",
-        "body": "A committer can add a deeply nested orphan file whose path exceeds the 1000-char catalog/ledger path limit, making it unrepresentable by the structural scout, which either livelocks the branch in an immediate re-scout loop or escalates via generic (non-exempt) failures to unrestricted full regeneration that runs unfenced on attacker content and then wipes the ledger evidence.\n\nChain: 1) Attacker commits an unreferenced Added file with nested components each <255 chars but total path >1000 chars (filesystem/git allow up to 4096; no length bound exists on git-derived changed paths, only on merge-ping payloads). 2) WikiImpactMapper reports it as an orphan; ShouldRunStructuralScout fires for any orphan. LLM-facing channels deliberately preserve the full path (4096 bound, exact JSON path) and ScoutLeafCorresponds requires exact or sanitized-exact full-path correspondence with no truncation fallback, so only a >1000-char catalog leaf could represent it, but catalog/ledger paths are varchar(1000) (WikiPageGenerationRecord.CatalogPath in both EF migrations/DbInitializer), so the corresponding leaf/marker cannot be persisted: the scout either throws on insert or produces a non-corresponding leaf that is dropped. 3a) If the scout completes without a leaf, HasUnhandledOrphans stays true, the scout-attempted marker is deliberately withheld, IsFollowUpStall exempts hasUnhandledOrphans from drift counting, the baseline is withheld and EnqueueFollowUpTaskAsync immediately requeues the same MergeCommitSha (worker preserves Pending), so every loop re-runs the scout LLM forever, freezing branch wiki updates and burning model spend until the file is removed at the tip. 3b) If the scout insert throws a generic DbUpdateException, that message contains none of the IsAttackerControllableScopedFailure markers, so RecordRunFailureSafelyAsync increments ConsecutiveFailures; the identical retry reaches DriftEscalationFailureThreshold=2 and records drift. 4) Next run EscalateDriftToFullRegenAsync enqueues unrestricted full generation: GenerateCatalogAsync/GenerateDocumentsAsync run with unrestrict­ed GitTool (no RestrictReadsTo, so WrapUntrustedSourceContent fencing does not apply) and catalog/doc writer tools, letting prompt-injection content in the attacker-controlled repo steer branch-wide page/catalog writes that scoped generation had confined. 5) On completion ClearDriftAsync deletes the language's WikiPageGenerationRecord ledger rows (except scout-review-pending markers) and resets staffing counters, erasing the failure/orphan evidence chain.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: varchar(1000) CatalogPath schema in the new migrations combined with the closed IsAttackerControllableScopedFailure marker list, EscalateDriftToFullRegenAsync, and ClearDriftAsync ledger deletion in IncrementalUpdateService.cs/WikiPageGenerationRecordService.cs\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      }
-    ],
+    "findings": [],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "7 parts across 40 files"
+        "detail": "2 parts across 5 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.7"
+        "detail": "score 5 confidence 0.92"
       },
       {
         "stage": "claude",
@@ -134,7 +42,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "0 trio findings"
       },
       {
         "stage": "sca",
@@ -144,17 +52,17 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (44 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "0 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "failed",
-        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "0 refutation runs"
       }
     ],
     "panelComplete": false,
@@ -253,31 +161,33 @@
         }
       ]
     },
-    "synthesisAt": 1797392604206,
-    "signature": "e43993565312f434a6c9dc6174531e517988400e2f4dd3dcea12945f303819de"
+    "synthesisAt": 1797405301664,
+    "signature": "837e77c328c7f2b0fe2a07dccbfb6d4824fa80ac86899587567994a38bb1a373"
   },
   "panelScore": {
-    "score": 1,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 2,
+    "openMajors": 0,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 1,
-    "caps": [],
+    "minorDeduction": 0,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 4,
+    "openMajors": 0,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -295,32 +205,18 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (44 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "0 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|A committer can add a deeply nested orphan file whose path exceeds the 1000-char catalog/ledger path limit, making it un",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|A committer can permanently starve a tail wiki page (orphan/deleted/renamed, or high catalog Order) and freeze the branc",
-      "|correctness|WikiGenerator.cs and IncrementalUpdateService.cs have no terminal disposition or bound for an orphan the scout does not ",
-      "|correctness|WikiGenerator.cs cap draining loses progress across tip moves: OrderImpactsForRun puts SourceMatch first, Deleted/Rename",
-      "|correctness|WikiGenerator.cs deferredPages re-adds an established page as OrphanAddition when an Added file path exactly equals its "
-    ],
-    "incumbentOnly": [
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|Chain-wide already-written exclusion in LoadPendingSkippedChangedPathsAsync still conflates older-tip writes with the cu",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|Fat-ping replay idempotence is broken for runs that wrote no ledger rows (e.g. zero-impact runs that advanced the baseli",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Permanently unhandled orphans livelock instead of terminating: HasUnhandledOrphans forces NeedsFollowUp=true and IsFollo",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|Cap-drain starvation: OrderImpactsForRun ranks SourceMatch first and OrphanAddition last, and the per-run cap takes the ",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|A committer can permanently starve tail pages (Deleted/Renamed/OrphanAddition) while repeatedly burning capped model cal",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|A committer can turn a confined scoped-generation failure into branch-wide unrestricted full regeneration with ledger ev",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Attacker-controlled orphan freeze: a repo file Added at a path exactly equal to an established page's catalog path is an"
-    ]
+    "panelOnly": [],
+    "incumbentOnly": []
   },
   "perLens": [
     {
@@ -332,9 +228,9 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -346,9 +242,9 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -360,7 +256,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-523-93faab9699b8",
+    "runId": "ci-swcstudiospace/ultrathink-526-0f79e01d11f3",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
