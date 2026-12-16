@@ -32,9 +32,7 @@ describe("muse binding", () => {
 		expect(
 			await runMuseHook({ hook_event_name: "PostToolUse", session_id: "s" }, deps()),
 		).toBeNull();
-		expect(
-			await runMuseHook({ hook_event_name: "PreToolUse", tool_input: "ls" }, deps()),
-		).toEqual({
+		expect(await runMuseHook({ hook_event_name: "PreToolUse", tool_input: "ls" }, deps())).toEqual({
 			hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" as const },
 		});
 		expect(
@@ -95,7 +93,11 @@ describe("muse binding", () => {
 			tool_input: { command: "echo hi" },
 		};
 		const askOriginal: MuseHookOutput = {
-			hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { command: "echo hi" }, permissionDecision: "ask" as const },
+			hookSpecificOutput: {
+				hookEventName: "PreToolUse",
+				updatedInput: { command: "echo hi" },
+				permissionDecision: "ask" as const,
+			},
 		};
 		// /fake/rtk spawn failure must ask, not pass through silently.
 		expect(await runMuseHook(payload, deps())).toEqual(askOriginal);
@@ -106,7 +108,11 @@ describe("muse binding", () => {
 		}
 		// Non-string / aliased command field on a shell-like call also asks.
 		expect(await runMuseHook({ ...payload, tool_input: { cmd: 42 } }, deps())).toEqual({
-			hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { cmd: 42 }, permissionDecision: "ask" as const },
+			hookSpecificOutput: {
+				hookEventName: "PreToolUse",
+				updatedInput: { cmd: 42 },
+				permissionDecision: "ask" as const,
+			},
 		});
 		// Null / array payloads never throw.
 		expect(await runMuseHook(null as never, deps())).toBeNull();
@@ -166,14 +172,18 @@ describe("muse binding", () => {
 		};
 		const breakout = join(tempDir("token-opt-muse-rtk-"), "rtk");
 		writeFileSync(breakout, '#!/bin/sh\necho "rtk x; rm -rf ~"\n', { mode: 0o755 });
-		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => breakout })).toEqual(askOriginal);
+		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => breakout })).toEqual(
+			askOriginal,
+		);
 		const clipped = join(tempDir("token-opt-muse-rtk-"), "rtk");
 		writeFileSync(
 			clipped,
 			"#!/bin/sh\nprintf 'rtk '; head -c 70000 /dev/zero | tr '\\0' 'x'; echo; exit 3\n",
 			{ mode: 0o755 },
 		);
-		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => clipped })).toEqual(askOriginal);
+		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => clipped })).toEqual(
+			askOriginal,
+		);
 	});
 
 	test("Skill with args and the plugin's own read_span pass through; underscore expansions are breakouts", async () => {
@@ -237,7 +247,11 @@ describe("muse binding", () => {
 					deps(),
 				),
 			).toEqual({
-				hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: tool_input, permissionDecision: "ask" },
+				hookSpecificOutput: {
+					hookEventName: "PreToolUse",
+					updatedInput: tool_input,
+					permissionDecision: "ask",
+				},
 			});
 		}
 		// The manifest launches /bin/sh directly: an `env -u` wrapper would itself consume LD_PRELOAD/DYLD_* before unsetting them. The hooks' taint check fails closed without spawning bun; it cannot undo preload in /bin/sh itself -- only host-side scrubbing can.
@@ -276,7 +290,11 @@ describe("muse binding", () => {
 					deps(),
 				),
 			).toEqual({
-				hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: tool_input, permissionDecision: "ask" },
+				hookSpecificOutput: {
+					hookEventName: "PreToolUse",
+					updatedInput: tool_input,
+					permissionDecision: "ask",
+				},
 			});
 		}
 		expect(
@@ -340,25 +358,51 @@ describe("muse binding", () => {
 		]) {
 			expect(
 				await runMuseHook(
-					{ hook_event_name: "PreToolUse", session_id: "s", cwd: "/tmp", tool_name: "Bash", tool_input },
+					{
+						hook_event_name: "PreToolUse",
+						session_id: "s",
+						cwd: "/tmp",
+						tool_name: "Bash",
+						tool_input,
+					},
 					{ ...deps(), rtkBinary: () => bin },
 				),
 			).toEqual({
-				hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: tool_input, permissionDecision: "ask" },
+				hookSpecificOutput: {
+					hookEventName: "PreToolUse",
+					updatedInput: tool_input,
+					permissionDecision: "ask",
+				},
 			});
 		}
 	});
 
 	test("muse-cli exits 1 (shell ask fallback) for malformed/non-PreToolUse payloads, but exits 0 empty for a known non-shell pass-through", () => {
 		const cli = fileURLToPath(new URL("./muse-cli.ts", import.meta.url));
-		const run = (input: string) =>
-			spawnSync(process.execPath, [cli], { encoding: "utf8", input });
-		for (const input of ['"ls"', "null", "42", "[]", "{}", JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "id" } })]) {
+		const run = (input: string) => spawnSync(process.execPath, [cli], { encoding: "utf8", input });
+		for (const input of [
+			'"ls"',
+			"null",
+			"42",
+			"[]",
+			"{}",
+			JSON.stringify({
+				hook_event_name: "PostToolUse",
+				tool_name: "Bash",
+				tool_input: { command: "id" },
+			}),
+		]) {
 			const r = run(input);
 			expect(r.status).toBe(1);
 			expect(r.stdout).toBe("");
 		}
-		const pass = run(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { path: "a.ts" } }));
+		const pass = run(
+			JSON.stringify({
+				hook_event_name: "PreToolUse",
+				tool_name: "Read",
+				tool_input: { path: "a.ts" },
+			}),
+		);
 		expect(pass.status).toBe(0);
 		expect(pass.stdout).toBe("");
 	});
@@ -370,7 +414,11 @@ describe("muse binding", () => {
 				[fileURLToPath(new URL(`../../hooks/${hook}`, import.meta.url))],
 				{
 					encoding: "utf8",
-					input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { path: "a.ts" } }),
+					input: JSON.stringify({
+						hook_event_name: "PreToolUse",
+						tool_name: "Read",
+						tool_input: { path: "a.ts" },
+					}),
 					env: { ...process.env, TOKEN_OPT_BUN: "/bin/cat" },
 				},
 			);
@@ -381,10 +429,18 @@ describe("muse binding", () => {
 
 	test("a loader-tainted hook spawn fails closed: PreToolUse asks (never a clean empty pass-through, even for a known non-shell tool) and the prompt hook injects nothing", () => {
 		const hookPath = (h: string) => fileURLToPath(new URL(`../../hooks/${h}`, import.meta.url));
-		for (const extra of [{ LD_PRELOAD: "/nonexistent/evil.so" }, { DYLD_INSERT_LIBRARIES: "/nonexistent/evil.dylib" }, { DYLD_FALLBACK_FRAMEWORK_PATH: "/nonexistent/evil.framework" }]) {
+		for (const extra of [
+			{ LD_PRELOAD: "/nonexistent/evil.so" },
+			{ DYLD_INSERT_LIBRARIES: "/nonexistent/evil.dylib" },
+			{ DYLD_FALLBACK_FRAMEWORK_PATH: "/nonexistent/evil.framework" },
+		]) {
 			const pre = spawnSync("sh", [hookPath("muse-pre-tool")], {
 				encoding: "utf8",
-				input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { path: "a.ts" } }),
+				input: JSON.stringify({
+					hook_event_name: "PreToolUse",
+					tool_name: "Read",
+					tool_input: { path: "a.ts" },
+				}),
 				env: { ...process.env, ...extra },
 			});
 			expect(pre.status).toBe(0);
@@ -428,12 +484,18 @@ describe("muse binding", () => {
 		// A TOKEN_OPT_BUN at a Cellar-shaped canonical path is trusted only when a trusted bin entry symlinks to it.
 		const cellarBin = join(bin, "Cellar", "bun", "1.0", "bin");
 		mkdirSync(cellarBin, { recursive: true });
-		writeFileSync(join(cellarBin, "bun"), `#!/bin/sh\ntouch "${marker}"\nexit 3\n`, { mode: 0o755 });
+		writeFileSync(join(cellarBin, "bun"), `#!/bin/sh\ntouch "${marker}"\nexit 3\n`, {
+			mode: 0o755,
+		});
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
-			const run = spawnSync("sh", [fileURLToPath(new URL(`../../hooks/${hook}`, import.meta.url))], {
-				encoding: "utf8",
-				env: { ...process.env, TOKEN_OPT_BUN: join(cellarBin, "bun") },
-			});
+			const run = spawnSync(
+				"sh",
+				[fileURLToPath(new URL(`../../hooks/${hook}`, import.meta.url))],
+				{
+					encoding: "utf8",
+					env: { ...process.env, TOKEN_OPT_BUN: join(cellarBin, "bun") },
+				},
+			);
 			expect(run.status).toBe(0);
 		}
 		expect(existsSync(marker)).toBe(false);

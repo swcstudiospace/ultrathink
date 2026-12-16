@@ -7,18 +7,10 @@
  *  - UserPromptSubmit `additionalContext`: the graph pointer.
  * Muse rejects any PostToolUse replacement of a tool result, so `rewriteToolResult` is false and the result shrinkers do not run.
  */
-import {
-	createTokenOpt,
-	isKnownNonShellTool,
-	isLikelyShellCall,
-	type CoreDeps,
-} from "../core.ts";
+import { createTokenOpt, isKnownNonShellTool, isLikelyShellCall, type CoreDeps } from "../core.ts";
 
 /** Fail-closed shell detection shared with the CLI fallback: likely shell calls, and any tool not known to be non-shell, ask on the original input. */
-function shouldAskOnOriginal(
-	payload: MuseHookPayload,
-	input: Record<string, unknown>,
-): boolean {
+function shouldAskOnOriginal(payload: MuseHookPayload, input: Record<string, unknown>): boolean {
 	const name = typeof payload.tool_name === "string" ? payload.tool_name : undefined;
 	const cwd = typeof payload.cwd === "string" && payload.cwd.length > 0 ? payload.cwd : undefined;
 	return isLikelyShellCall(name, input, cwd) || !isKnownNonShellTool(name);

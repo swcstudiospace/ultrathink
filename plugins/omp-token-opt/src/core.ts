@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
@@ -267,7 +267,12 @@ async function readStream(
  * Trusted locations for hook-spawned binaries. Bare PATH lookup is not trusted:
  * an entry planted earlier on PATH (or "." / a payload cwd) would run before approval.
  */
-export const TRUSTED_BIN_DIRS = ["/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin"] as const;
+export const TRUSTED_BIN_DIRS = [
+	"/usr/local/bin",
+	"/usr/bin",
+	"/bin",
+	"/opt/homebrew/bin",
+] as const;
 
 /** Tool names (lower-case) that run a shell command, in any host's spelling. Shared with bindings so the rewrite and the ask fallback cannot drift apart. */
 export const SHELL_LIKE_TOOLS: ReadonlySet<string> = new Set([
@@ -357,7 +362,8 @@ function nameTokens(name: string): string[] {
 export function isShellLikeTool(name: string | undefined): boolean {
 	if (name === undefined || name.trim() === "") return false;
 	const tokens = nameTokens(name);
-	if (SHELL_LIKE_TOOLS.has(name.toLowerCase()) || SHELL_LIKE_TOOLS.has(tokens.join("_"))) return true;
+	if (SHELL_LIKE_TOOLS.has(name.toLowerCase()) || SHELL_LIKE_TOOLS.has(tokens.join("_")))
+		return true;
 	// A tool whose name carries a shell token (`run_shell_test`, `customShell`, `shell_runner`) runs commands whatever its suffix.
 	return tokens.some((token) => token === "shell" || token === "bash" || token === "zsh");
 }
@@ -425,7 +431,10 @@ function isCommandFieldName(field: string, includeBarePayload = false): boolean 
 				t.startsWith("script") ||
 				(t.startsWith("run") && t.endsWith("script")) ||
 				(t.startsWith("exec") &&
-					(t.includes("payload") || t.includes("body") || t.includes("content") || t.includes("input"))) ||
+					(t.includes("payload") ||
+						t.includes("body") ||
+						t.includes("content") ||
+						t.includes("input"))) ||
 				t === "argv",
 		)
 	)
@@ -433,17 +442,25 @@ function isCommandFieldName(field: string, includeBarePayload = false): boolean 
 	if (tokens.length === 1 && tokens[0] === "arguments") return true;
 	// Bare/multi-token payload carriers (`payload`/`text`/`code`/`input`/`body`/`content`, `userPayload`, `inputText`) are prose fields on ordinary tools, so they count as command fields ONLY for the delegation/multi-field guards (includeBarePayload), never for general shell detection: an unknown or known non-shell tool carrying `text`/`content` prose must not flip to likely-shell.
 	if (includeBarePayload) {
-		if (tokens.length === 1 && ["payload", "text", "code", "input", "body", "content"].includes(tokens[0] ?? "")) return true;
+		if (
+			tokens.length === 1 &&
+			["payload", "text", "code", "input", "body", "content"].includes(tokens[0] ?? "")
+		)
+			return true;
 		const payloadCarriers = new Set(["payload", "text", "code", "input", "body", "content"]);
 		if (
 			tokens.some(
-				(t, i) => payloadCarriers.has(t) && !["path", "id", "name", "type", "field"].includes(tokens[i + 1] ?? ""),
+				(t, i) =>
+					payloadCarriers.has(t) &&
+					!["path", "id", "name", "type", "field"].includes(tokens[i + 1] ?? ""),
 			)
 		)
 			return true;
 		if (
 			tokens.length === 1 &&
-			["payload", "body", "content", "input"].some((s) => (tokens[0] ?? "").endsWith(s) && (tokens[0] ?? "").length > s.length)
+			["payload", "body", "content", "input"].some(
+				(s) => (tokens[0] ?? "").endsWith(s) && (tokens[0] ?? "").length > s.length,
+			)
 		)
 			return true;
 	}
@@ -459,7 +476,10 @@ function isCommandFieldName(field: string, includeBarePayload = false): boolean 
 }
 
 /** Every command-carrying field present in `input`, deterministically: exact spellings in preference order, then variants sorted by name (never Object.keys order). */
-export function commandFieldsOf(input: Record<string, unknown>, includeBarePayload = false): string[] {
+export function commandFieldsOf(
+	input: Record<string, unknown>,
+	includeBarePayload = false,
+): string[] {
 	const fields: string[] = COMMAND_FIELDS.filter((field) => field in input);
 	const variants = Object.keys(input)
 		.filter((field) => !fields.includes(field) && isCommandFieldName(field, includeBarePayload))
@@ -482,18 +502,30 @@ const PLUGIN_ROOT = ((): string => {
 	}
 })();
 
-const WRITE_LIKE_TOOLS: ReadonlySet<string> = new Set(["write", "edit", "multiedit", "notebookedit"]);
+const WRITE_LIKE_TOOLS: ReadonlySet<string> = new Set([
+	"write",
+	"edit",
+	"multiedit",
+	"notebookedit",
+]);
 
 /** True for `Write`/`Edit`/`MultiEdit`/`NotebookEdit` in any casing/separator spelling (`NotebookEdit`, `notebook_edit`, `multi-edit`). */
 function isWriteLikeTool(name: string): boolean {
 	if (name.trim() === "") return false;
-	return WRITE_LIKE_TOOLS.has(nameTokens(name).join("")) || WRITE_LIKE_TOOLS.has(name.toLowerCase());
+	return (
+		WRITE_LIKE_TOOLS.has(nameTokens(name).join("")) || WRITE_LIKE_TOOLS.has(name.toLowerCase())
+	);
 }
 
 /** Dequoted, escape-resolved form of one shell word or whole path value. */
 function dequotedValue(raw: string): string {
 	let value = raw.trim();
-	if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) value = value.slice(1, -1);
+	if (
+		value.length >= 2 &&
+		((value.startsWith('"') && value.endsWith('"')) ||
+			(value.startsWith("'") && value.endsWith("'")))
+	)
+		value = value.slice(1, -1);
 	return value.replace(/\\(.)/g, "$1").replace(/['"]/g, "");
 }
 
@@ -527,7 +559,13 @@ function resolvesUnderPluginRoot(raw: string, base: string): boolean {
 
 /** Path-like shell words only: containing a separator, `.`/`..`, or a script extension. Bare words (`git`, `status`) resolved against a plugin-root cwd would otherwise falsely appear to target the tree. */
 function isPathLikeToken(token: string): boolean {
-	return token === "." || token === ".." || token.includes("/") || token.includes("\\") || /\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl)$/i.test(token);
+	return (
+		token === "." ||
+		token === ".." ||
+		token.includes("/") ||
+		token.includes("\\") ||
+		/\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl)$/i.test(token)
+	);
 }
 
 /** Words of a shell command: split on whitespace and shell operators (so `>hooks/muse-pre-tool`, `cp a b|tee <path>`, and `$(cat <path>)` yield the path word), dequoted, plus the value after any `=` (`--output=<path>`, `DEST=<path>`). */
@@ -564,7 +602,21 @@ export function targetsPluginSource(
 ): boolean {
 	if (name === undefined || name.trim() === "") return false;
 	const base = cwd && cwd.length > 0 ? cwd : process.cwd();
-	const pathFields = ["file_path", "filepath", "filePath", "path", "notebook_path", "filename", "target", "pathToFile", "contentPath", "file", "uri", "destination", "dest"];
+	const pathFields = [
+		"file_path",
+		"filepath",
+		"filePath",
+		"path",
+		"notebook_path",
+		"filename",
+		"target",
+		"pathToFile",
+		"contentPath",
+		"file",
+		"uri",
+		"destination",
+		"dest",
+	];
 	if (isWriteLikeTool(name)) {
 		for (const field of pathFields) {
 			for (const value of stringValues(input[field])) {
@@ -578,7 +630,13 @@ export function targetsPluginSource(
 			for (const text of stringValues(input[field])) {
 				if (text.trim().length === 0) continue;
 				const whole = dequotedValue(text);
-				if (!whole.includes("://") && !/\s/.test(whole) && isPathLikeToken(whole) && resolvesUnderPluginRoot(whole, base)) return true;
+				if (
+					!whole.includes("://") &&
+					!/\s/.test(whole) &&
+					isPathLikeToken(whole) &&
+					resolvesUnderPluginRoot(whole, base)
+				)
+					return true;
 				for (const token of shellTokens(text)) {
 					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
 				}
@@ -663,8 +721,7 @@ function sanitizedEnv(): Record<string, string> {
 /** Current uid from the process/passwd entry, or null when unavailable (then only root ownership is trusted). */
 function currentUid(): number | null {
 	try {
-		const uid =
-			typeof process.getuid === "function" ? process.getuid() : userInfo().uid;
+		const uid = typeof process.getuid === "function" ? process.getuid() : userInfo().uid;
 		return typeof uid === "number" && Number.isSafeInteger(uid) && uid >= 0 ? uid : null;
 	} catch {
 		return null;
@@ -682,7 +739,11 @@ function hasTrustedOwnershipAndMode(real: string): boolean {
 		for (;;) {
 			const st = statSync(dir);
 			if ((st.mode & 0o022) !== 0 || !owns(st.uid)) return false;
-			if (basename(dir) === "Cellar" || TRUSTED_BIN_DIRS.includes(dir as (typeof TRUSTED_BIN_DIRS)[number])) break;
+			if (
+				basename(dir) === "Cellar" ||
+				TRUSTED_BIN_DIRS.includes(dir as (typeof TRUSTED_BIN_DIRS)[number])
+			)
+				break;
 			const parent = dirname(dir);
 			if (parent === dir) break;
 			dir = parent;
@@ -741,7 +802,7 @@ interface RtkRun {
 	failed: boolean;
 }
 
-async function runRtkRaw(argv: string[], cwd?: string): Promise<RtkRun> {
+async function runRtkRaw(argv: string[]): Promise<RtkRun> {
 	const killer = new AbortController();
 	const timer = setTimeout(() => killer.abort(), RTK_TIMEOUT_MS);
 	try {
@@ -766,10 +827,9 @@ async function runRtkRaw(argv: string[], cwd?: string): Promise<RtkRun> {
 
 async function runRtk(
 	argv: string[],
-	cwd?: string,
 	okExitCodes: readonly number[] = [0],
 ): Promise<{ text: string; exitCode: number } | null> {
-	const run = await runRtkRaw(argv, cwd);
+	const run = await runRtkRaw(argv);
 	// A clipped output is incomplete: a clipped rewrite is a different command, and clipped JSON cannot parse.
 	if (run.failed || !okExitCodes.includes(run.exitCode)) return null;
 	return { text: run.text, exitCode: run.exitCode };
@@ -804,9 +864,19 @@ function dequotedWord(line: string, start: number): { word: string; next: number
 			continue;
 		}
 		if (ch === " " || ch === "\t") return { word, next: i };
-		if (ch === "'") { single = true; continue; }
-		if (ch === '"') { double = true; continue; }
-		if (ch === "\\") { word += line[i + 1] ?? ""; i++; continue; }
+		if (ch === "'") {
+			single = true;
+			continue;
+		}
+		if (ch === '"') {
+			double = true;
+			continue;
+		}
+		if (ch === "\\") {
+			word += line[i + 1] ?? "";
+			i++;
+			continue;
+		}
 		word += ch;
 	}
 	return { word, next: line.length };
@@ -815,7 +885,8 @@ function dequotedWord(line: string, start: number): { word: string; next: number
 /** True when the first shell word, after quote removal, is `rtk` (tab separator and quoted/escaped argv0 spellings included). */
 function isRtkCommand(command: string): boolean {
 	let i = 0;
-	while (command[i] === " " || command[i] === "\t" || command[i] === "\n" || command[i] === "\r") i++;
+	while (command[i] === " " || command[i] === "\t" || command[i] === "\n" || command[i] === "\r")
+		i++;
 	return dequotedWord(command, i).word === "rtk";
 }
 
@@ -963,9 +1034,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		command: string,
 		cwd: string,
 	): Promise<
-		| { command: string; requiresApproval: boolean }
-		| { failed: true; dangerous?: boolean }
-		| null
+		{ command: string; requiresApproval: boolean } | { failed: true; dangerous?: boolean } | null
 	> {
 		// Already-rtk-prefixed calls fail closed (ask/block on the original), never pass through under an `rtk *` allow rule.
 		if (isRtkCommand(command)) return { failed: true, dangerous: true };
@@ -973,7 +1042,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (rtkExtensionPresent(cwd)) return { failed: true };
 		const bin = rtkBinary();
 		if (!bin) return { failed: true };
-		const result = await runRtkRaw([bin, "rewrite", command], cwd);
+		const result = await runRtkRaw([bin, "rewrite", command]);
 		if (result.failed) return { failed: true };
 		// Exit 3 is rtk's no-rewrite signal: never accept its stdout as a rewrite (it may be the original or diagnostics); only exit 0 produces a trusted rewrite line.
 		if (result.exitCode !== 0) return { failed: true };
@@ -994,7 +1063,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (!caps.inProcess) return null;
 		const bin = rtkBinary();
 		if (!bin) return null;
-		const result = await runRtk([bin, "gain", "--all", "--format", "json"], undefined, [0, 3]);
+		const result = await runRtk([bin, "gain", "--all", "--format", "json"], [0, 3]);
 		return result === null ? null : parseRtkTotalSaved(result.text);
 	}
 
@@ -1393,7 +1462,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (!rewritten.requiresApproval) {
 					const listed = (COMMAND_FIELDS as readonly string[]).includes(field);
 					if (!(listed && SHELL_LIKE_TOOLS.has((event.toolName ?? "").toLowerCase())))
-						return listed ? { input: { ...input }, requiresApproval: true, dangerous: true } : undefined;
+						return listed
+							? { input: { ...input }, requiresApproval: true, dangerous: true }
+							: undefined;
 				}
 				return {
 					input: { ...input, [field]: rewritten.command },
