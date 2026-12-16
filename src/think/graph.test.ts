@@ -21,6 +21,7 @@ import {
 	validateThoughtGraphEdges,
 	workflowWaves,
 } from "./graph.ts";
+import { selectorCandidateText } from "./pipeline.ts";
 import { FALLBACK_GRAPH, MAX_NODES, MIN_NODES, type ThoughtNode } from "./types.ts";
 
 describe("extractJsonObject", () => {
@@ -721,6 +722,15 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		expect(sanitizeInstalledText(manyNoAnchor)).toBe(manyNoAnchor);
 		const long = "word ".repeat(5000).trim();
 		expect(sanitizeInstalledText(long)).toBe(long);
+		expect(sanitizeInstalledText("Ship the cache rewrite first.")).toBe("");
+		expect(sanitizeInstalledText(`Ship the store.ts cache write that handles retries ${"filler ".repeat(600)}.`)).toBe("");
+		expect(sanitizeInstalledText("Run migration before the cache rewrite.")).toContain("Run migration before the cache rewrite");
+		expect(sanitizeInstalledText("Flush cache afterwards.")).toContain("Flush cache afterwards");
+		expect(hasSplitPairTexts(["Run migration before the cache rewrite.", "Flush cache afterwards."])).toBe(false);
+		expect(sanitizeInstalledText("The new header supersedes the old header.")).toContain("supersedes the old header");
+		expect(selectorCandidateText("1. First. 2. Second.")).toContain("First");
+		expect(selectorCandidateText("One.")).toContain("One");
+		expect(hasSplitPairTexts(["the ".repeat(60000)])).toBe(false);
 	});
 	test("F-26: plain beats/outperforms/surpasses/outshines/eclipses/trumps prioritise sentences drop alone and as pair halves", () => {
 		for (const pred of ["beats", "outperforms", "surpasses", "outshines", "eclipses", "trumps"])
