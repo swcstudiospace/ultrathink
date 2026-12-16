@@ -185,19 +185,33 @@ describe("hooks integrity (F-1)", () => {
 			expect(text).toContain("hooks/integrity.sha256");
 			expect(text).toContain("TOKEN_OPT_BUN_SHA256");
 		}
-		for (const entry of [
-			existsSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"))
-				? readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8")
-				: "",
+		const integrityPath = join(PLUGIN_ROOT, "hooks/integrity.sha256");
+		expect(existsSync(integrityPath), "hooks/integrity.sha256 must exist").toBe(true);
+		const integrity = readFileSync(integrityPath, "utf8");
+		expect(integrity.trim().length, "hooks/integrity.sha256 must be non-empty").toBeGreaterThan(0);
+		const entries = integrity
+			.split("\n")
+			.map((l) => l.trim())
+			.filter((l) => l.length > 0 && !l.startsWith("#"));
+		expect(entries.length, "hooks/integrity.sha256 must carry entries").toBeGreaterThan(0);
+		const listed = new Set<string>();
+		for (const line of entries) {
+			const [hash, path] = line.split(/\s+/);
+			expect(hash).not.toBe("0".repeat(64));
+			if (path) listed.add(path);
+			const digest = createHash("sha256")
+				.update(readFileSync(join(PLUGIN_ROOT, path ?? "")))
+				.digest("hex");
+			expect(digest).toBe(hash ?? "");
+		}
+		for (const required of [
+			"hooks/muse-pre-tool",
+			"hooks/muse-prompt",
+			".muse-plugin/plugin.json",
+			"src/core.ts",
+			"src/host/muse-cli.ts",
 		]) {
-			for (const line of entry.split("\n").filter((l) => l.trim().length > 0)) {
-				const [hash, path] = line.trim().split(/\s+/);
-				expect(hash).not.toBe("0".repeat(64));
-				const digest = createHash("sha256")
-					.update(readFileSync(join(PLUGIN_ROOT, path ?? "")))
-					.digest("hex");
-				expect(digest).toBe(hash ?? "");
-			}
+			expect(listed.has(required), `hooks/integrity.sha256 must pin ${required}`).toBe(true);
 		}
 	});
 });

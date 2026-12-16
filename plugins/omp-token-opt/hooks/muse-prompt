@@ -138,7 +138,21 @@ for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$r
 done
 # hooks/integrity.sha256 is consulted below whenever it carries entries (same rationale as muse-pre-tool): it shares this writable tree, so it is defence in depth alongside targetsPluginSource and the ownership/mode check, never the sole anchor. TOKEN_OPT_BUN_SHA256, when set, pins the bun binary hash below.
 # The manifest must still launch this hook via /bin/sh; a manifest rewritten to point elsewhere fails closed here (a same-user rewrite of this hook itself runs before any in-tree check -- the spawner/host is the anchor, and targetsPluginSource blocks tool-mediated writes to this tree).
-case "$(/bin/cat "$root/.muse-plugin/plugin.json" 2>/dev/null)" in *'"/bin/sh", "hooks/muse-prompt"'*) ;; *) exit 0 ;; esac
+# Parse the manifest by hook entry (not a substring anywhere in the file): exactly one UserPromptSubmit entry must exist and its command array must be exactly ["/bin/sh", "hooks/muse-prompt"].
+_manifest_ok() {
+	_awk=""
+	for _c in /usr/bin/awk /bin/awk; do [ -f "$_c" ] && [ -x "$_c" ] && [ ! -L "$_c" ] && _awk="$_c" && break; done
+	[ -n "$_awk" ] || return 1
+	"$_awk" -v wantevent="UserPromptSubmit" -v wantcmd='"/bin/sh","hooks/muse-prompt"' '
+BEGIN { q=sprintf("%c",34); n=0; ok=0; bad=0; curEvent="" }
+{
+	line=$0; gsub(/[ \t\r]/,"",line)
+	if ((i=index(line,q "event" q ":" q))>0) { rest=substr(line,i+length(q "event" q ":" q)); j=index(rest,q); if (j>1) curEvent=substr(rest,1,j-1) }
+	if ((i=index(line,q "command" q ":"))>0 && curEvent==wantevent) { n++; if (index(line,q "command" q ":[" wantcmd "]")>0) ok=1; else bad=1 }
+}
+END { exit((n==1 && ok && !bad)?0:1) }' "$root/.muse-plugin/plugin.json" 2>/dev/null
+}
+_manifest_ok || exit 0
 # Hash pins: TOKEN_OPT_BUN_SHA256 (when set) must match the selected bun, and every entry in hooks/integrity.sha256 must match its file. Resolution is by absolute non-symlink sha256sum/shasum only; an unavailable tool or any mismatch fails closed.
 _hash256() {
 	for _c in /usr/bin/sha256sum /bin/sha256sum /usr/bin/shasum /bin/shasum; do
@@ -155,13 +169,17 @@ if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
 	_got=$(_hash256 "$bun") || exit 0
 	[ "$_got" = "$_pin" ] || exit 0
 fi
-if [ -s "$root/hooks/integrity.sha256" ]; then
-	while read -r _h _p _r; do
-		case "$_h" in ''|'#'*) continue ;; esac
-		_got=$(_hash256 "$root/$_p") || exit 0
-		[ "$_got" = "$_h" ] || exit 0
-	done < "$root/hooks/integrity.sha256"
-fi
+# Fail closed when the pin file is missing/empty or carries no entry: an empty manifest must never pass vacuously.
+[ -s "$root/hooks/integrity.sha256" ] || exit 0
+_seen=0
+while read -r _h _p _r; do
+	case "$_h" in ''|'#'*) continue ;; esac
+	case "$_p" in ''|/*|*../*|../*|*/..) exit 0 ;; esac
+	_seen=1
+	_got=$(_hash256 "$root/$_p") || exit 0
+	[ "$_got" = "$_h" ] || exit 0
+done < "$root/hooks/integrity.sha256"
+[ "$_seen" = 1 ] || exit 0
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
 # Never forward arbitrary bun stdout verbatim: only an empty reply or a hookSpecificOutput object is protocol output.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) exit 0 ;; esac

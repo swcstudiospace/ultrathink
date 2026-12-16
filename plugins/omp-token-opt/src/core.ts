@@ -543,7 +543,56 @@ function dequotedValue(raw: string): string {
 	return value.replace(/\\(.)/g, "$1").replace(/['"]/g, "");
 }
 
-/** Expanded spellings of one path value: `file://` stripped, leading `~`/`~user` expanded (current user via the passwd/home dir, other users under both Linux and macOS home roots), and `$VAR`/`${VAR}` expanded from the environment (`$HOME` falls back to the home dir, `$PWD` to `base`, `$PLUGIN_ROOT` to this tree). An unset variable stays literal in its candidate, so it cannot silently match, but the stripped-variable candidate still catches a suffix planted after it. */
+const PLUGIN_SENSITIVE_PATHS = [
+	"hooks/muse-pre-tool",
+	"hooks/muse-prompt",
+	"src/host/muse-cli",
+	"src/host/muse",
+	"src/core.ts",
+	".muse-plugin/plugin.json",
+] as const;
+
+const PLUGIN_SENSITIVE_BASENAMES: ReadonlySet<string> = new Set([
+	"muse-pre-tool",
+	"muse-prompt",
+	"plugin.json",
+	"integrity.sha256",
+	"core.ts",
+	"muse-cli.ts",
+	"muse.ts",
+	"omp.ts",
+	"contract.ts",
+	"fake-host.ts",
+	"types.ts",
+	"index.ts",
+	"budget.ts",
+	"compress.ts",
+	"estimate.ts",
+	"flags.ts",
+	"graph.ts",
+	"ledger.ts",
+	"pointer.ts",
+	"redact.ts",
+	"refresh.ts",
+	"remote-sink.ts",
+	"shared-cache.ts",
+	"skim.ts",
+	"bounded-set.ts",
+]);
+
+/** True when a relative path (the part after an unknown `$VAR`, case/`\` folded) names this tree's own layout: a sensitive path, a first segment under the plugin's `hooks/`/`src/`/`.muse-plugin/` dirs, or a sensitive basename. */
+function isPluginSensitiveRelativePath(rawRest: string): boolean {
+	const rest = rawRest.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+	if (rest.length === 0) return false;
+	const first = rest.split("/")[0] ?? "";
+	if (first === "hooks" || first === "src" || first === ".muse-plugin") return true;
+	if (PLUGIN_SENSITIVE_PATHS.some((s) => rest === s || rest.startsWith(`${s}/`) || rest.startsWith(`${s}.`)))
+		return true;
+	const last = rest.split("/").pop() ?? "";
+	return PLUGIN_SENSITIVE_BASENAMES.has(last);
+}
+
+/** Expanded spellings of one path value: `file://` stripped, leading `~`/`~user` expanded (current user via the passwd/home dir, other users under both Linux and macOS home roots), and `$VAR`/`${VAR}` expanded from the environment (`$HOME` falls back to the home dir, `$PWD` to `base`, `$PLUGIN_ROOT` to this tree). An unset variable stays literal in its candidate, so it cannot silently match, but the stripped-variable candidate still catches a suffix planted after it. A variable known to the shell session but not this process (e.g. `$WORKSPACE/hooks/muse-pre-tool`) additionally yields the plugin-root/cwd-joined suffix after it when that suffix names this tree, so the unknown prefix cannot hide a plugin-internal target. */
 function expandedPathValues(raw: string, base: string): string[] {
 	let value = dequotedValue(raw);
 	if (value.startsWith("file://")) {
@@ -580,7 +629,19 @@ function expandedPathValues(raw: string, base: string): string[] {
 			});
 		const expanded = expand(candidate, false);
 		const stripped = expand(candidate, true);
-		return stripped === expanded ? [expanded] : [expanded, stripped];
+		const out = stripped === expanded ? [expanded] : [expanded, stripped];
+		// Unknown-variable suffix: `$WORKSPACE/hooks/muse-pre-tool` (WORKSPACE set in the shell session, absent here) expands above to the literal and to `/hooks/muse-pre-tool`; neither resolves under the root from a workspace cwd. When the text after an unknown variable names this tree, also try that suffix joined to the plugin root and to `base`.
+		for (const match of candidate.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g)) {
+			const name = (match[1] ?? match[2] ?? "") as string;
+			if (name === "PLUGIN_ROOT" || name === "PWD" || name === "HOME") continue;
+			if (typeof process.env[name] === "string" && (process.env[name] ?? "").length > 0) continue;
+			const rest = candidate.slice((match.index ?? 0) + match[0].length);
+			if (isPluginSensitiveRelativePath(rest)) {
+				out.push(join(PLUGIN_ROOT, rest.replace(/^[/\\]+/, "")));
+				out.push(join(base, rest.replace(/^[/\\]+/, "")));
+			}
+		}
+		return out;
 	});
 }
 
@@ -625,16 +686,43 @@ function isPathLikeToken(token: string): boolean {
 	);
 }
 
-/** Words of a shell command: split on whitespace and shell operators (so `>hooks/muse-pre-tool`, `cp a b|tee <path>`, and `$(cat <path>)` yield the path word), dequoted, plus the value after any `=` (`--output=<path>`, `DEST=<path>`). */
+/** `file://` stripped from a word/value (`file:///abs/p`, `file://localhost/abs/p`); other schemes are returned unchanged (callers drop them). */
+function stripFileScheme(value: string): string {
+	if (!value.startsWith("file://")) return value;
+	let rest = value.slice("file://".length);
+	if (rest.startsWith("localhost/")) rest = rest.slice("localhost".length);
+	return rest;
+}
+
+/** Words of a shell command: split on whitespace and shell operators (so `>hooks/muse-pre-tool`, `cp a b|tee <path>`, and `$(cat <path>)` yield the path word), dequoted, plus the value after any `=` (`--output=<path>`, `DEST=<path>`). A `file://` word (or `=` value) is kept as its stripped absolute path so it can resolve under the plugin root; other `://` words (URLs) are still dropped, so `curl https://example.com/x.sh` never masquerades as a tree path. */
 function shellTokens(command: string): string[] {
 	const tokens: string[] = [];
 	for (const word of command.split(/[\s|&;<>()`]+/)) {
 		if (word.length === 0) continue;
-		const token = dequotedValue(word).replace(/[,;]+$/, "");
-		if (token.length === 0 || token.includes("://")) continue;
-		tokens.push(token);
-		const eq = token.indexOf("=");
-		if (eq >= 0 && eq + 1 < token.length) tokens.push(token.slice(eq + 1));
+		const rawToken = dequotedValue(word).replace(/[,;]+$/, "");
+		if (rawToken.length === 0) continue;
+		if (rawToken.startsWith("file://")) {
+			const token = stripFileScheme(rawToken);
+			if (token.length === 0) continue;
+			tokens.push(token);
+			const eq = token.indexOf("=");
+			if (eq >= 0 && eq + 1 < token.length) tokens.push(stripFileScheme(token.slice(eq + 1)));
+			continue;
+		}
+		if (rawToken.includes("://")) {
+			// Only a `file://` value after `=` (`--dest=file:///abs/...`) is a local path; any other scheme word is a URL, dropped whole.
+			const eq = rawToken.indexOf("=");
+			const value = eq >= 0 ? rawToken.slice(eq + 1) : "";
+			if (value.startsWith("file://")) {
+				const stripped = stripFileScheme(value);
+				if (stripped.length > 0) tokens.push(stripped);
+			}
+			continue;
+		}
+		tokens.push(rawToken);
+		const eq = rawToken.indexOf("=");
+		if (eq >= 0 && eq + 1 < rawToken.length)
+			tokens.push(stripFileScheme(rawToken.slice(eq + 1)));
 	}
 	return tokens;
 }
@@ -717,32 +805,93 @@ export function targetsPluginSource(
 		"lua",
 		"source",
 	]);
-	const isScriptExecution = (text: string): boolean => {
-		const toks = shellTokens(text);
+	const tokenBase = (t: string): string => t.toLowerCase().split("/").pop() ?? "";
+	// Wrapper prefixes that merely launch the real command, with the flags that consume a following value token: `timeout 5 cmd`, `timeout -k 2 5 cmd`, `sudo -u user cmd`, `env X=1 cmd`, `command cmd`, `exec cmd`, `nice -n 5 cmd`, `stdbuf -oL cmd`-style. `timeout` additionally consumes its duration operand.
+	const WRAPPER_ARG_FLAGS: Record<string, ReadonlySet<string>> = {
+		sudo: new Set(["-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-C", "--chdir", "-D", "--close-from", "-R", "--role", "-T", "--type", "-U", "--user"]),
+		env: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
+		timeout: new Set(["-k", "--kill-after", "-s", "--signal"]),
+		nice: new Set(["-n", "--adjustment"]),
+		time: new Set(["-o", "--output", "-f", "--format"]),
+		stdbuf: new Set(["-i", "--input", "-o", "--output", "-e", "--error"]),
+		exec: new Set(["-a"]),
+		command: new Set(),
+		nohup: new Set(),
+		xargs: new Set(["-I", "-L", "-P", "-s", "-a", "-E", "-d"]),
+	};
+	const WRAPPERS: ReadonlySet<string> = new Set(Object.keys(WRAPPER_ARG_FLAGS));
+	const isAssignment = (t: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(t);
+	const stripWrappers = (toks: string[]): number => {
 		let i = 0;
-		while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(toks[i] ?? "")) i++;
-		while (
-			["sudo", "env", "time", "nice", "nohup"].includes(
-				(toks[i] ?? "").toLowerCase().split("/").pop() ?? "",
-			)
-		)
+		while (i < toks.length) {
+			const tok = toks[i] ?? "";
+			if (isAssignment(tok)) { i++; continue; }
+			const base = tokenBase(tok);
+			if (!WRAPPERS.has(base)) break;
 			i++;
-		const first = (toks[i] ?? "").toLowerCase();
-		const firstBase = first.split("/").pop() ?? "";
-		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return true;
-		if (first === "." || INTERPRETERS.has(firstBase)) {
-			// Process substitution (`bash <(cat /tmp/x)`) and any later variable/path argument (`python3 $script`, `python3 -c "$code"`, `python3 - < /tmp/x`, `bash -s /tmp/x`) can execute a script written earlier: scan every remaining token, not only the first non-flag one.
-			if (/<\s*\(/.test(text)) return true;
-			for (let j = i + 1; j < toks.length; j++) {
-				const t = toks[j] ?? "";
-				if (t === "-c" || t === "-e") {
-					const code = toks[j + 1] ?? "";
-					if (code.includes("$") || code.includes("`")) return true;
+			const argFlags = WRAPPER_ARG_FLAGS[base] ?? new Set<string>();
+			let durationPending = base === "timeout";
+			while (i < toks.length) {
+				const t = toks[i] ?? "";
+				if (t === "--") { i++; break; }
+				if (base === "env" && isAssignment(t)) { i++; continue; }
+				if (base === "sudo" && isAssignment(t)) { i++; continue; }
+				if (t.length > 1 && t.startsWith("-")) {
+					const eq = t.indexOf("=");
+					const flag = eq >= 0 ? t.slice(0, eq) : t;
+					if (eq < 0 && argFlags.has(flag) && t.length === flag.length) i += 2;
+					else i++;
 					continue;
 				}
-				if (t.startsWith("-")) continue;
+				if (durationPending) { i++; }
+				break;
+			}
+		}
+		return i;
+	};
+	// Interpreter flags whose following token is a flag value (a warning spec, option name, ini file, ...), not the script positional: `python3 -W ignore setup` must still see `setup` as the script. `-c`/`-e`/`-m`/`--eval`/`--module` are handled inline (code/module operands, never the bare-script positional check).
+	const INTERP_ARG_FLAGS: ReadonlySet<string> = new Set([
+		"-W", "-X", "--check-hash", "-o", "-O", "+o", "--input-type", "--loader", "-r", "--require", "-I", "-d", "-f", "-l", "-L", "-P", "-u", "-b", "-B", "-S", "-E", "-s",
+	]);
+	const isScriptExecution = (text: string): boolean => {
+		const toks = shellTokens(text);
+		const i = stripWrappers(toks);
+		const first = (toks[i] ?? "").toLowerCase();
+		const firstBase = tokenBase(first);
+		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return true;
+		if (first === "." || INTERPRETERS.has(firstBase)) {
+			if (/<\s*\(/.test(text)) return true;
+			let seenPositional = false;
+			for (let j = i + 1; j < toks.length; j++) {
+				const t = toks[j] ?? "";
+				const low = t.toLowerCase();
+				// Attached/separate code & module operands.
+				const codeFlag = ["-c", "-e", "--eval", "--execute", "-r", "--run"].find((f) => low === f || low.startsWith(`${f}=`) || (low.startsWith(f) && low.length > f.length && f.length === 2));
+				if (codeFlag) {
+					const attachedEq = t.indexOf("=");
+					const code = low === codeFlag ? (toks[j + 1] ?? "") : attachedEq > codeFlag.length - 1 && low.startsWith(`${codeFlag}=`) ? t.slice(attachedEq + 1) : t.slice(codeFlag.length);
+					if (code.includes("$") || code.includes("`")) return true;
+					if (low === codeFlag && attachedEq < 0) j++;
+					continue;
+				}
+				if (low === "-m" || low === "--module") {
+					const mod = toks[j + 1] ?? "";
+					if (mod.includes("$") || mod.includes("`") || SCRIPT_EXT.test(mod) || isPathLikeToken(mod)) return true;
+					j++;
+					continue;
+				}
+				if (t.length > 1 && t.startsWith("-") && t !== "-") {
+					const eq = t.indexOf("=");
+					const flag = eq >= 0 ? t.slice(0, eq) : t;
+					if (eq < 0 && INTERP_ARG_FLAGS.has(flag) && t.length === flag.length) j++;
+					continue;
+				}
+				if (t === "-") continue;
 				if (t.includes("$") || t.includes("`")) return true;
 				if (SCRIPT_EXT.test(t) || isPathLikeToken(t)) return true;
+				// Bare first positional is the script file (`python3 setup`, `bash payload`): a name with no slash/extension written by an earlier pass-through Write executes from cwd.
+				if (!seenPositional) return true;
+				seenPositional = true;
 			}
 		}
 		return false;
@@ -754,15 +903,40 @@ export function targetsPluginSource(
 				if (value.length > 0 && resolvesUnderPluginRoot(value, base)) return true;
 			}
 		}
-		// Scan the written content too: a script/text payload naming this tree (literal plugin root or a plugin-internal relative path, or a shell token resolving under it) would overwrite hooks/source when later executed, even though its own path is outside the tree.
-		const SENSITIVE = [
-			"hooks/muse-pre-tool",
-			"hooks/muse-prompt",
-			"src/host/muse-cli",
-			"src/host/muse",
-			"src/core.ts",
-			".muse-plugin/plugin.json",
-		];
+		// Scan the written content too: a script/text payload naming this tree (literal plugin root or a plugin-internal relative path, or a shell token resolving under it) would overwrite hooks/source when later executed, even though its own path is outside the tree. Computed spellings (`'hooks/'+'muse-'+'pre-tool'`, `chr(...)`/`String.fromCharCode(...)` sequences, `\xNN` escapes, base64 literals) contain neither literal nor a resolving token, so derived forms are checked too: quoted literals joined in order, quote/`+`-stripped text, decoded chr/charcode/hex/base64 runs.
+		const SENSITIVE = PLUGIN_SENSITIVE_PATHS;
+		const decodeEscapes = (s: string): string =>
+			s
+				.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16)))
+				.replace(/\\u\{([0-9a-fA-F]+)\}/g, (_m, h: string) => String.fromCodePoint(parseInt(h, 16)))
+				.replace(/\\u([0-9a-fA-F]{4})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16)))
+				.replace(/\\(.)/g, "$1");
+		const derivedContentForms = (value: string): string[] => {
+			const forms: string[] = [value];
+			const literals: string[] = [];
+			for (const m of value.matchAll(/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`/g))
+				literals.push(decodeEscapes(m[1] ?? m[2] ?? m[3] ?? ""));
+			if (literals.length > 0) forms.push(literals.join(""), literals.join(" "));
+			forms.push(value.replace(/['"`+]/g, ""));
+			const chrNums = [...value.matchAll(/chr\(\s*(\d{1,3})\s*\)/g)].map((m) => Number(m[1]));
+			if (chrNums.length > 0) forms.push(String.fromCharCode(...chrNums.filter((n) => n >= 0 && n <= 255)));
+			for (const m of value.matchAll(/fromCharCode\(\s*([\d\s,]+)\)/g)) {
+				const nums = [...m[1].matchAll(/\d+/g)].map((n) => Number(n[0]));
+				if (nums.length > 0) forms.push(String.fromCharCode(...nums.filter((n) => n >= 0 && n <= 65535)));
+			}
+			for (const m of value.matchAll(/(?:\\x[0-9a-fA-F]{2})+/g)) forms.push(decodeEscapes(m[0]));
+			const tryB64 = (s: string): void => {
+				if (!/^[A-Za-z0-9+/=_-]+$/.test(s) || s.length < 8) return;
+				try {
+					const decoded = Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+					if (/^[\x20-\x7e\r\n\t]*$/.test(decoded) && decoded.length > 0) forms.push(decoded);
+				} catch { /* not base64 */ }
+			};
+			for (const lit of literals) tryB64(lit);
+			if (literals.length > 0) tryB64(literals.join(""));
+			for (const m of value.matchAll(/[A-Za-z0-9+/]{8,}={0,2}/g)) tryB64(m[0]);
+			return forms;
+		};
 		const rootFold = PLUGIN_ROOT.toLowerCase();
 		for (const field of Object.keys(input)) {
 			if (isPathField(field)) continue;
@@ -772,6 +946,12 @@ export function targetsPluginSource(
 				if (folded.includes(rootFold) || SENSITIVE.some((s) => folded.includes(s))) return true;
 				for (const token of shellTokens(value)) {
 					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
+				}
+				for (const form of derivedContentForms(value)) {
+					const f = form.toLowerCase();
+					if (f.includes(rootFold) || SENSITIVE.some((s) => f.includes(s))) return true;
+					// A computed bare sensitive filename with a runtime-derived prefix (`open(prefix+'muse-pre-tool','w')`): the joined-literal/decode forms naming one in a written script flag even without the directory fragment.
+					if (form !== value && [...PLUGIN_SENSITIVE_BASENAMES].some((b) => f.includes(b))) return true;
 				}
 			}
 		}
@@ -792,6 +972,9 @@ export function targetsPluginSource(
 					return true;
 				for (const token of shellTokens(text)) {
 					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
+					// Bare sensitive filename (`cp /tmp/payload muse-pre-tool` in hooks/, `cp x plugin.json` in .muse-plugin/): no slash/extension, but resolving it against cwd lands in this tree and its basename names a shipped source/manifest file.
+					const bareBase = token.replace(/\\/g, "/").split("/").pop()?.toLowerCase() ?? "";
+					if (PLUGIN_SENSITIVE_BASENAMES.has(bareBase) && resolvesUnderPluginRoot(token, base)) return true;
 				}
 				if (isScriptExecution(text)) return true;
 			}
