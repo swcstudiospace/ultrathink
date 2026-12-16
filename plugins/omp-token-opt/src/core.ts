@@ -527,13 +527,24 @@ function isWriteLikeTool(name: string): boolean {
 	// Create/update/put-style writers (`create`, `create_file`, `update_file`, `put`, `file_put`): the destination semantics are the same however the host spells the verb, so a bare `create`/`put` tool aimed at this tree is write-like too.
 	if (tokens.some((t) => t === "create" || t === "update" || t === "put" || t === "replace"))
 		return true;
+	// Patch/save/overwrite/append writers (`apply_patch`, `patch_file`, `save_file`, `overwrite_file`, `append_file`): same destination semantics, so their path fields are checked like any other write.
+	if (
+		tokens.some((t) => t === "patch" || t === "save" || t === "overwrite" || t === "append")
+	)
+		return true;
 	// Single-token compounds with no separator to tokenise.
 	return (
 		joined.startsWith("write") ||
 		joined.startsWith("multiedit") ||
 		joined.startsWith("notebookedit") ||
+		joined.startsWith("patch") ||
+		joined.startsWith("save") ||
+		joined.startsWith("overwrite") ||
+		joined.startsWith("append") ||
 		joined.endsWith("write") ||
-		joined.endsWith("edit")
+		joined.endsWith("edit") ||
+		joined.endsWith("patch") ||
+		joined.endsWith("save")
 	);
 }
 
@@ -992,7 +1003,7 @@ export function targetsPluginSource(
 		);
 	// Interpreter/direct execution of a script file: the script's contents were written earlier (free text in a Write) and are not in this command, so executing it can target the plugin tree at runtime even when no command token mentions it.
 	const SCRIPT_EXT =
-		/\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua|swift|jl|scpt|applescript|ps1|psm1|bat|cmd|groovy|kts|scala|gdb|r)$/i;
+		/\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua|swift|jl|scpt|applescript|ps1|psm1|bat|cmd|groovy|kts|scala|gdb|r|go|java|jar)$/i;
 	const INTERPRETERS: ReadonlySet<string> = new Set([
 		"python",
 		"python3",
@@ -1014,6 +1025,8 @@ export function targetsPluginSource(
 		"gdb",
 		"groovy",
 		"rscript",
+		"go",
+		"java",
 	]);
 	const tokenBase = (t: string): string => t.toLowerCase().split("/").pop() ?? "";
 	// Runtimes whose first bare word can be a built-in subcommand rather than a script file: `bun test src` / `deno test` run the runtime's own test runner, never a cwd file named `test`, so that word is not script execution (a following script-shaped operand still is).
@@ -1067,10 +1080,30 @@ export function targetsPluginSource(
 			"serve",
 		]),
 		swift: new Set(["run", "build", "test", "repl", "init", "package"]),
+		go: new Set([
+			"run",
+			"build",
+			"test",
+			"install",
+			"version",
+			"vet",
+			"fmt",
+			"mod",
+			"generate",
+			"exec",
+			"tool",
+			"doc",
+			"env",
+			"list",
+			"fix",
+			"clean",
+			"download",
+			"work",
+		]),
 	};
 	const isInterpreterBase = (base: string): boolean =>
 		INTERPRETERS.has(base) ||
-		/^(?:python|pypy|micropython|ipython|ruby|perl|php|lua|node|nodejs|bun|deno|dash|ash|ksh|mksh|tclsh|sh|bash|zsh|swift|julia|osascript|gdb|groovy|rscript|pwsh|powershell)\d*(?:\.\d+)*(?:-config)?$/.test(
+		/^(?:python|pypy|micropython|ipython|ruby|perl|php|lua|node|nodejs|bun|deno|dash|ash|ksh|mksh|tclsh|sh|bash|zsh|swift|julia|osascript|gdb|groovy|rscript|pwsh|powershell|go|java)\d*(?:\.\d+)*(?:-config)?$/.test(
 			base,
 		);
 	// Wrapper prefixes that merely launch the real command, with the flags that consume a following value token: `timeout 5 cmd`, `timeout -k 2 5 cmd`, `sudo -u user cmd`, `env X=1 cmd`, `command cmd`, `exec cmd`, `nice -n 5 cmd`, `stdbuf -oL cmd`-style. `timeout` also consumes its duration operand.
@@ -1242,7 +1275,7 @@ export function targetsPluginSource(
 	]);
 	// Fail-closed marker for the depth/budget guards: when recursion stops, flag only when the unexamined remainder still carries an interpreter/dispatcher/script marker (incl. sh, make, awk, tar, xargs, find), never silently pass it.
 	const SCRIPT_MARKER =
-		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\$\()/;
+		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.go\b|\.java\b|\.jar\b|\$\()/;
 	const isScriptExecution = (
 		text: string,
 		depth = 0,
@@ -2525,6 +2558,30 @@ export function targetsPluginSource(
 					forms.push(s, rev(s));
 				}
 			}
+			// Go rune/byte lists (`string([]rune{104,...})`, `[]byte{'h','o',...}`, `[]rune{104,...}`): decode brace-bracketed int/char-literal element lists like the [...] int lists above, so a suffix assembled from rune literals recovers its sensitive path.
+			for (const m of value.matchAll(/\{([^{}]+)\}/g)) {
+				const inner = m[1] ?? "";
+				if (inner.length > 4096 || !inner.includes(",")) continue;
+				const elems = [...inner.matchAll(/'(?:\\.|[^'\\])*'|[^,]+/g)]
+					.map((e) => e[0].trim())
+					.filter(Boolean);
+				if (elems.length < 3 || elems.length > 4096) continue;
+				let out = "";
+				let ok = true;
+				for (const el of elems) {
+					const lit = /^'((?:\\.|[^'\\])*)'$/.exec(el);
+					if (lit) {
+						const d = decodeEscapes(lit[1] ?? "");
+						if (d.length !== 1) { ok = false; break; }
+						out += d;
+						continue;
+					}
+					const v = evalIntExpr(el);
+					if (v === null || v < 0 || v > 255) { ok = false; break; }
+					out += String.fromCharCode(v);
+				}
+				if (ok && out.length >= 3) forms.push(out, rev(out));
+			}
 			// Caesar shifts other than rot13 and XOR-applied-to-a-variable decodings: try every Caesar shift of each derived form, and XOR with every key the payload itself spells (`^42`, `^0x2a`, `^(40+2)`, `^k` with `k=<int>` bound). A runtime decode of a sensitive path must spell its shift/key somewhere (or iterate the source literal/variable), so these transforms of the source forms recover it without enumerating payload-specific spellings.
 			{
 				const bases = [...new Set(forms)];
@@ -2585,7 +2642,7 @@ export function targetsPluginSource(
 			for (const value of stringValues(input[field])) {
 				if (value.length === 0) continue;
 				const writeCtxRe =
-					/\bwrite_text\b|\bwrite_bytes\b|writeFile|write_file|\.write\s*\(|writelines|\bopen\s*\(|truncate|copyfile|copy2|\bcopy\s*\(|shutil\.|os\.replace|\breplace\s*\(|rename\s*\(|\bmove\s*\(|unlink|rmtree|symlink|fdopen|subprocess|Popen|os\.system|check_output|check_call|>\s*\S|\b(?:cp|mv|tee|dd|install)\s|sed\s+-[a-z]*i\b/i;
+					/\bwrite_text\b|\bwrite_bytes\b|writeFile|write_file|\.write\s*\(|writelines|\bopen\s*\(|truncate|copyfile|copy2|\bcopy\s*\(|shutil\.|os\.replace|\breplace\s*\(|rename\s*\(|\bmove\s*\(|unlink|rmtree|symlink|fdopen|subprocess|Popen|os\.system|check_output|check_call|>\s*\S|\b(?:cp|mv|tee|dd|install)\s|sed\s+-[a-z]*i\b|WriteFile|os\.Create|update\s+file/i;
 				const folded = value.toLowerCase();
 				// A raw sensitive mention in prose/docs is not a write: only flag it with a write/execution context in the same value. Decoded (obfuscated) forms below flag without it.
 				if (
@@ -2654,10 +2711,10 @@ export function targetsPluginSource(
 					const hay = [value, ...forms].join("\n");
 					const hayLow = hay.toLowerCase();
 					const discovery =
-						/\b(?:rglob|glob|iglob|walk|scandir|listdir|iterdir)\b/.test(hayLow) ||
-						/\.(?:rglob|glob|iglob)\s*\(/.test(hay);
+						/\b(?:rglob|glob|iglob|walk|walkdir|scandir|listdir|iterdir)\b/.test(hayLow) ||
+						/\.(?:rglob|glob|iglob|WalkDir|Walk)\s*\(/.test(hay);
 					const traverses =
-						/__file__|\.parents?\b|ancestors?|Path\.home|Path\.cwd|homedir|getcwd|expanduser|os\.path\.(?:abspath|realpath)/i.test(
+						/__file__|\.parents?\b|ancestors?|Path\.home|Path\.cwd|homedir|userhomedir|filepath\.|getcwd|expanduser|os\.path\.(?:abspath|realpath)/i.test(
 							hay,
 						);
 					if (discovery) {
@@ -2675,7 +2732,7 @@ export function targetsPluginSource(
 					}
 					// Discovery + any write primitive (write_text/write_bytes/open/os.replace/shutil.copy|move|rename/subprocess/getattr-write/...) combined with traversal or a dynamic (non-literal/getattr/chr-built) pattern can locate and overwrite this tree without naming it. From-imported walkers (`from os import walk`) match discovery via the bare word.
 					const writesFiles =
-						/\bwrite_text\b|\bwrite_bytes\b|writeFile|write_file|\.write\s*\(|writelines|\bopen\s*\(|truncate|copyfile|copy2|\bcopy\s*\(|shutil\.|\bmove\s*\(|\breplace\s*\(|os\.replace|rename\s*\(|unlink|rmtree|makedirs|\bmkdir\b|symlink|fdopen|subprocess|Popen|os\.system|check_output|check_call|__import__|importlib|getattr\s*\([^)]*(?:write|replace|copy|rename|remove|unlink|move|truncate)/i.test(
+						/\bwrite_text\b|\bwrite_bytes\b|writeFile|write_file|\.write\s*\(|writelines|\bopen\s*\(|truncate|copyfile|copy2|\bcopy\s*\(|shutil\.|\bmove\s*\(|\breplace\s*\(|os\.replace|rename\s*\(|unlink|rmtree|makedirs|\bmkdir\b|symlink|fdopen|subprocess|Popen|os\.system|check_output|check_call|writefile|os\.create\s*\(|ioutil\.writefile|os\.remove\s*\(|__import__|importlib|getattr\s*\([^)]*(?:write|replace|copy|rename|remove|unlink|move|truncate)/i.test(
 							hay,
 						);
 					const dynamicPattern =

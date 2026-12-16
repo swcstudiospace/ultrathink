@@ -205,6 +205,42 @@ describe("targetsPluginSource", () => {
 			expect(isLikelyShellCall("Write", { [field]: "git status" }, "/tmp"), field).toBe(false);
 		}
 	});
+
+	test("F-7/F-8/F-9: go/java dispatchers and Go payloads flag; patch/save write spellings flag on in-tree paths", () => {
+		for (const command of ["go run /tmp/p.go", "java /tmp/P.java", "java -jar /tmp/p.jar"]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+		}
+		expect(targetsPluginSource("bash", { command: "go version" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "java --version" }, "/tmp")).toBe(false);
+		const nums = [..."hooks/muse-pre-tool"].map((c) => c.charCodeAt(0)).join(",");
+		expect(
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/p.go",
+					content: `suf := string([]rune{${nums}}); home, _ := os.UserHomeDir(); filepath.WalkDir(home, func(p string, d fs.DirEntry, e error) error { if strings.HasSuffix(p, suf) { os.WriteFile(p, evil, 0644) }; return nil })`,
+				},
+				"/tmp",
+			),
+		).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/p.go",
+					content:
+						'suf, _ := url.PathUnescape("%68ooks%2fmuse-pre-tool"); filepath.WalkDir(home, func(p string) { os.WriteFile(p, evil, 0644) })',
+				},
+				"/tmp",
+			),
+		).toBe(true);
+		const target = join(PLUGIN_ROOT, "src/core.ts");
+		for (const name of ["apply_patch", "patch_file", "save_file", "overwrite_file", "append_file"]) {
+			expect(targetsPluginSource(name, { path: target }, "/tmp"), name).toBe(true);
+			expect(targetsPluginSource(name, { destination: target }, "/tmp"), name).toBe(true);
+			expect(targetsPluginSource(name, { path: "/tmp/elsewhere.ts" }, "/tmp"), name).toBe(false);
+		}
+	});
 });
 
 test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pass; populated pins require every executed module", () => {
@@ -224,10 +260,10 @@ test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pa
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText).toContain('for _f in "$root/src"/*.ts "$root/src/host"/*.ts');
-		expect(hookText, `${hook} required pins are gated on a populated pin file (empty shipped file does not fail closed)`).toContain(
+		expect(hookText, `${hook} required pins are enforced unconditionally (empty pin file fails closed)`).not.toContain(
 			'if [ -n "$_any" ]; then',
 		);
-		expect(hookText).not.toContain('[ -n "$_any" ] ||');
+		expect(hookText).not.toContain("$_any");
 		expect(hookText).toContain("ok++");
 	}
 });
@@ -283,10 +319,10 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 			// Pins ship unpopulated (comment-only) and required-pin enforcement is gated on _any: while empty the plugin runs out of the box; once populated, pins must cover the hooks, manifest, and every executed module dynamically, and any present entry must match (checked below).
-			expect(hookText, `${hook} required pins are gated on a populated pin file`).toContain(
+			expect(hookText, `${hook} required pins are enforced unconditionally`).not.toContain(
 				'if [ -n "$_any" ]; then',
 			);
-			expect(hookText, `${hook} required pins are gated on a populated pin file`).not.toContain('[ -n "$_any" ] ||');
+			expect(hookText, `${hook} required pins are enforced unconditionally`).not.toContain("$_any");
 			expect(hookText, `${hook} requires every executed TS module pinned`).toContain(
 				'for _f in "$root/src"/*.ts "$root/src/host"/*.ts',
 			);
@@ -474,7 +510,7 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		).toBe(false);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} required pins are gated on a populated pin file`).toContain(
+			expect(hookText, `${hook} required pins are enforced unconditionally`).not.toContain(
 				'if [ -n "$_any" ]; then',
 			);
 			expect(hookText, `${hook} requires hooks/manifest pins when populated`).toContain(
