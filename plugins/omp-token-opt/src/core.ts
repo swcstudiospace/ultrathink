@@ -131,7 +131,7 @@ function hasFlagOffControl(text: string): boolean {
 			const onLetter =
 				prevCp >= 0 &&
 				LETTER_LIKE_RE !== null &&
-				LETTER_LIKE_RE.test(String.fromCodePoint(prevCp));
+				(LETTER_LIKE_RE.test(String.fromCodePoint(prevCp)) || isEmojiCodePoint(prevCp) || isKeycapBase(prevCp));
 			const afterZwjLetter =
 				prevCp === 0x200d &&
 				prev2Cp >= 0 &&
@@ -937,7 +937,7 @@ function markedHeadFallback(source: string, total: number, cap: number): string 
 		const marker = `\n… omitted ${omitted} chars …\n`;
 		if (head.length + marker.length <= limit) return head + marker;
 		headLen = Math.max(0, limit - marker.length);
-		if (headLen === 0) return marker.slice(0, limit);
+		if (headLen === 0) return marker.length <= limit ? marker : "";
 	}
 	return graphemeSafeSlice(source, limit);
 }
@@ -1080,7 +1080,7 @@ function recutMarkedOmitted(text: string, cap: number): string {
 		// text carrying a lone forged marker is raw content, not a prior emission,
 		// and its claim must not be trusted as an add-back count.
 		if (claimed > 100_000_000) return false;
-		if (h.length + t.length + m[0].length > Math.max(cap, DEFAULT_CAP) + 128) return false;
+		if (h.length + t.length + m[0].length > Math.max(cap, DEFAULT_CAP) * 8 + 1024) return false;
 		if (h.length === 0 || t.length === 0) return false;
 		const total = h.length + t.length;
 		const slack = Math.max(256, total * 0.15);
@@ -1752,11 +1752,24 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// F-3: a balance trim to cap cuts the text end (not a marker-adjacent end,
 		// so repairGraphemeBoundaries never sees it): a dangling ZWJ or lone RI
 		// just before the appended PDIs must close through the checked loop.
-		if (done.length >= cap) {
+		if (done.length >= cap && balanceInfo(text, cap).trimmed) {
 			const pdis = done.match(/\u2069*$/)?.[0] ?? "";
 			const coreEnd = done.slice(0, done.length - pdis.length);
 			const stripped = stripUnsafeTail(coreEnd);
-			if (stripped !== coreEnd) return finalizeChecked(stripped + pdis, cap);
+			if (stripped !== coreEnd) {
+				const dropped = coreEnd.length - stripped.length;
+				let adjusted = stripped + pdis;
+				const markerRe = /\n… omitted (\d+) chars …\n/g;
+				let last: RegExpExecArray | null = null;
+				let mm: RegExpExecArray | null;
+				while ((mm = markerRe.exec(adjusted)) !== null) last = mm;
+				if (last !== null)
+					adjusted =
+						adjusted.slice(0, last.index) +
+						`\n… omitted ${Number(last[1]) + dropped} chars …\n` +
+						adjusted.slice(last.index + last[0].length);
+				return finalizeChecked(adjusted, cap);
+			}
 		}
 		return done;
 	}
@@ -1764,7 +1777,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	/** F-4: with normalizeOutput off, ESC/C1/bare-CR payloads still never ship raw - a controlled emission is closed through the checked normalize loop instead of the host emitting the original. Clean text is returned unchanged. */
 	function sanitizeFlagOff(text: string, cap: number): string {
 		if (flags.normalizeOutput || !hasFlagOffControl(text)) return text;
-		return finalizeChecked(normalizeCheckedOutput(text).text, cap);
+		const normalized = normalizeCheckedOutput(text).text;
+		if (normalized.length > cap && /\n… omitted \d+ chars …\n/.test(normalized)) {
+			const recut = recutMarkedOmitted(normalized, cap);
+			if (!/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(recut)) return recut;
+		}
+		return finalizeChecked(normalized, cap);
 	}
 
 	function activeSession(): string {
@@ -1836,7 +1854,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	host.registerTool({
 		name: "read_span",
 		label: "Read span",
-		description: "Return up to 200 archived skim lines for a path. Does not read the filesystem.",
+		description: "Return up to 200 archived skim lines for a path; pass expectedHash from the skim marker to pin that version. Does not read the filesystem.",
 		parameters: { path: "string", start: "number", end: "number", expectedHash: "string" },
 		async execute(params) {
 			try {
@@ -2368,7 +2386,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					: joined.slice(0, SKIM_SCAN_MAX);
 				const skimmedRaw = skimSource(skimSubject, event.input.path, SKIM_SCAN_MAX, joinedLength);
 				// F-2: a read that skim no longer shortens is a superseding version; evict the stale archive (rememberSkim below re-adds when skimmed).
-				forgetSkim(event.input.path);
+				if (skimmedRaw.length >= skimSubject.length) forgetSkim(event.input.path);
 				if (skimmedRaw.length < skimSubject.length) {
 					// Reuse the skim marker hash (F-5) so archiving does not re-hash the same subject.
 					const skimHashMatch = skimmedRaw.match(/ hash (\d+:[0-9a-f]+)$/);

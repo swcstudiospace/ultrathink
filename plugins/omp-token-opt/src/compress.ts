@@ -99,7 +99,7 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 					(nextCp >= 0xfe00 && nextCp <= 0xfe0f) ||
 					(nextCp >= 0xe0100 && nextCp <= 0xe01ef) ||
 					(nextCp >= 0x1f3fb && nextCp <= 0x1f3ff) ||
-					/\p{M}|\p{Cf}/u.test(String.fromCodePoint(nextCp)));
+					((nextCp < 0x2066 || nextCp > 0x2069) && /\p{M}|\p{Cf}/u.test(String.fromCodePoint(nextCp))));
 			if (i + depth <= maxLen && cp !== 0x200d && riRun % 2 === 0 && !nextExtend) {
 				bestPos = i;
 				bestDepth = depth;
@@ -497,7 +497,7 @@ export function headTailWithin(text: string, cap: number): string {
 		// F-5: a bare head slice discloses no omission; emit the marker itself
 		// (truncated only when cap cannot hold it whole) instead of silent text.
 		const marker = `\n… omitted ${text.length} chars …\n`;
-		return marker.slice(0, Math.max(0, cap));
+		return marker.length <= cap ? marker : "";
 	}
 	const headLen = Math.floor(budget * 0.6);
 	const tailLen = budget - headLen;

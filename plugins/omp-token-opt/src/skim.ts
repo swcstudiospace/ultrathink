@@ -248,8 +248,6 @@ export function readSkimSpan(
 		// not serve a stat-less entry as current, since no stat/content check
 		// can prove it unmutated (bash/indirect writes evade mention eviction).
 		return null;
-	} else if (expectedHash === undefined || expectedHash !== entry.hash) {
-		return null;
 	}
 	const body = entry.body;
 	// Truncated archive (F-7): spans reaching past the retained prefix fail closed

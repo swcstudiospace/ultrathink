@@ -521,6 +521,9 @@ describe("normalizeOutput through the core", () => {
 		const span = await host.callTool("read_span", { path: "src/span.ts", start: 1, end: 200 });
 		const text = span.content?.[0]?.type === "text" ? span.content[0].text : "";
 		expect(text.includes("\r")).toBe(false);
+		expect(text).toContain("export function kept() {");
+		expect(text).toContain("second");
+		expect(text).not.toContain("path not in skim archive");
 		expect(text.split("\n").length).toBeLessThanOrEqual(200);
 	});
 
@@ -571,6 +574,8 @@ describe("normalizeOutput through the core", () => {
 		expect(text.length).toBeLessThan(7000);
 		expect(text.split("\n").length).toBeLessThanOrEqual(200);
 		expect(text.includes("\t")).toBe(false);
+		expect(text).toContain("export function kept() {");
+		expect(text).not.toContain("path not in skim archive");
 	});
 
 	test("on: error results are normalized even when they fit the cap (F-1)", async () => {
