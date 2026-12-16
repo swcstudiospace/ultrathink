@@ -276,16 +276,24 @@ describe("reconcileRound", () => {
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});
 
-	test("a later-round fold with no touched-path evidence keeps the legacy rule for located findings (F-8)", () => {
+	test("a later-round fold with no touched-path evidence fails closed unless legacy is opted in (F-12)", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
 		// Same round, moved head, no evidence supplied: not addressed.
 		expect(reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40) }).addressed).toEqual(
 			[],
 		);
-		// Later round, moved head, neither evidence field supplied: the
-		// legacy rule addresses the located finding (non-driver callers).
-		const later = reconcileRound(ledger, [], { round: 2, headSha: "b".repeat(40) });
+		// Later round, moved head, no evidence fields, no opt-in: fail-closed
+		// by default (the shipped driver never sets the legacy opt-in).
+		expect(reconcileRound(ledger, [], { round: 2, headSha: "b".repeat(40) }).addressed).toEqual(
+			[],
+		);
+		// The legacy rule applies only behind the explicit opt-in.
+		const later = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			allowLegacyLaterRoundWithoutEvidence: true,
+		});
 		expect(later.addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
 

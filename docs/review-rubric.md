@@ -44,11 +44,13 @@ seeded from the prior verdict comment never clears them - a
 cosmetic/comment-only touch to its file plus one reviewer miss cannot
 launder them; they clear when a later round no longer reproduces them
 on a moved head whose net diff touched the flagged lines/hunks (not
-merely the same file), or by an explicit human
+merely the same file) when a ranges channel is supplied, or on
+touched-file evidence alone when no ranges channel is supplied at
+all, or by an explicit human
 waived/false-positive disposition. Minor and nit non-security
-findings clear cross-run at the same round on moved-head plus
-touched-file evidence (the latch fix, SPE-47514); when no such fold
-is available they still require a later round. A later
+findings likewise require a later round: a same-round fold never
+clears any located finding on touched-file evidence alone (the
+SPE-47514 latch fix is the later-round moved-head fold). A later
 round with no touched-file evidence clears a located finding nothing
 (the no-evidence legacy rule exists only behind an explicit opt-in
 no shipped caller sets)

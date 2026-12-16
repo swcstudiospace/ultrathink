@@ -236,7 +236,8 @@ describe("isCheckAuthFailure", () => {
 		['gh: Validation Failed\n{"message":"Bad credentials","status":"401"}', true],
 		['{\n  "message": "Bad credentials",\n  "status": "401"\n}', true],
 		["generic prefix\ngh: Bad credentials (HTTP 401)", true],
-		[`${"x".repeat(250)} Bad credentials (HTTP 401)`, true],
+		[`${"x".repeat(250)} Bad credentials (HTTP 401)`, false],
+		["Bad credentials (HTTP 401)", false],
 		["gh: Validation Failed", false],
 		["connect: network is unreachable", false],
 		["", false],
@@ -301,6 +302,23 @@ describe("postMuseCheck auth label", () => {
 			expect(result.authFailure).toBe(true);
 			expect(result.error).toContain("Bad credentials");
 		}
+	});
+
+	test("an auth phrase on stdout alone never sets authFailure (F-11)", () => {
+		const run: Run = () => ({
+			exitCode: 1,
+			stdout: "gh: Bad credentials (HTTP 401)",
+			stderr: "",
+		});
+		const result = postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+		});
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.authFailure).toBeUndefined();
 	});
 
 	test("a non-auth failure has no authFailure flag", () => {

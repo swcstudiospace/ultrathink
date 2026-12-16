@@ -1,10 +1,10 @@
 {
-  "briefHash": "969da96efd616f0345381886381348fea714c7339238665ead3feec72c365b81",
+  "briefHash": "4744b6a6ef6604c9c967e418b7dcf6e63c02e8772bbd45d50e3e0e5ca3bfd40f",
   "verdict": {
-    "briefHash": "969da96efd616f0345381886381348fea714c7339238665ead3feec72c365b81",
+    "briefHash": "4744b6a6ef6604c9c967e418b7dcf6e63c02e8772bbd45d50e3e0e5ca3bfd40f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 521,
-    "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+    "headSha": "a6befbd6a62c8c5ed5df79c03a3f533acb3fc36b",
     "round": 1,
     "score": {
       "score": 0,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "headSha": "a6befbd6a62c8c5ed5df79c03a3f533acb3fc36b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/findings.ts: located findings clear at a later round on headMoved alone when neither touchedPaths nor touchedPathsByHead is supplied (evidenceSupplied=false branch), including blocker/major/s",
-        "body": "src/ship/findings.ts: located findings clear at a later round on headMoved alone when neither touchedPaths nor touchedPathsByHead is supplied (evidenceSupplied=false branch), including blocker/major/security, bypassing the new touched-file gate; the API default is fail-open.",
+        "title": "src/ship/findings.ts reconcileRound: non-high-stakes located findings use eligible=headMoved && touchedPathOk with no laterRound requirement, so a same-round minor/nit finding clears on touched-file +",
+        "body": "src/ship/findings.ts reconcileRound: non-high-stakes located findings use eligible=headMoved && touchedPathOk with no laterRound requirement, so a same-round minor/nit finding clears on touched-file + non-reproduction. This contradicts the added src/ship/findings.test.ts F-9 tests expecting same-round located findings never clear at any severity, the reconcileRound header stating every located finding requires a later round, and src/ship/muse-ci.test.ts seeded-minor tests expecting round 1 score 4.5 then 5 only at a later round; those tests fail as written, and a security defect misclassified as minor/correctness can launder to 5/5 in the same round on a cosmetic touch plus reviewer miss.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "headSha": "a6befbd6a62c8c5ed5df79c03a3f533acb3fc36b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/findings.ts: even with evidence, a later-round located blocker/major/security finding clears on touched-file + non-reproduction only, with no semantic check that the touch fixed it; a cosmeti",
-        "body": "src/ship/findings.ts: even with evidence, a later-round located blocker/major/security finding clears on touched-file + non-reproduction only, with no semantic check that the touch fixed it; a cosmetic touch to its file plus a reviewer miss therefore reaches driver score 5 and can arm auto-merge.",
+        "title": "src/ship/findings.test.ts legacy test vs src/ship/findings.ts: the test 'a later-round fold with no touched-path evidence keeps the legacy rule for located findings (F-8)' calls reconcileRound at roun",
+        "body": "src/ship/findings.test.ts legacy test vs src/ship/findings.ts: the test 'a later-round fold with no touched-path evidence keeps the legacy rule for located findings (F-8)' calls reconcileRound at round 2 with neither evidence field and without allowLegacyLaterRoundWithoutEvidence, expecting F-1 addressed, but the code defaults evidenceSupplied=false to eligible=false unless allowLegacyLaterRoundWithoutEvidence===true; the test fails and the legacy contract is inconsistently documented between test, code comment, and docs/review-rubric.md.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "headSha": "a6befbd6a62c8c5ed5df79c03a3f533acb3fc36b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts: the >=300-file per-commit sweep (when the local diff fails) unions files from every intermediate commit, including files touched then reverted, so a net-unchanged file counts as t",
-        "body": "src/ship/muse-ci.ts: the >=300-file per-commit sweep (when the local diff fails) unions files from every intermediate commit, including files touched then reverted, so a net-unchanged file counts as touched evidence.",
+        "title": "src/ship/muse-ci.ts touchedRangesFromPatch merges old- and new-side hunk spans into one interval lineStart=min(oldStart,newStart), lineEnd=max(oldEnd,newEnd). Cumulative old/new line delta before a hu",
+        "body": "src/ship/muse-ci.ts touchedRangesFromPatch merges old- and new-side hunk spans into one interval lineStart=min(oldStart,newStart), lineEnd=max(oldEnd,newEnd). Cumulative old/new line delta before a hunk makes that interval span the gap between coordinate systems and overlap flagged lines the hunk did not touch, defeating the high-stakes hunk-overlap gate in findings.ts rangesOverlapFinding; conversely a new-file hunk @@ -0,0 produces lineStart 0 which rangesOverlapFinding filters out (lineStart>=1), so high-stakes findings on added files can never clear.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "headSha": "a6befbd6a62c8c5ed5df79c03a3f533acb3fc36b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "docs/review-rubric.md and the reconcileRound header promise same-round cross-run clearing for minor/nit findings, but the eligible expression requires laterRound for every located finding, so the docu",
-        "body": "docs/review-rubric.md and the reconcileRound header promise same-round cross-run clearing for minor/nit findings, but the eligible expression requires laterRound for every located finding, so the documented same-round latch fix is not what the code implements.",
+        "title": "src/ship/muse-ci.ts armAndReport: in both post-arm mismatch branches disableAutoMergeHold's boolean only changes the reason string; both branches return status 'blocked' whether --disable-auto succeed",
+        "body": "src/ship/muse-ci.ts armAndReport: in both post-arm mismatch branches disableAutoMergeHold's boolean only changes the reason string; both branches return status 'blocked' whether --disable-auto succeeded or failed after retries, so auto-merge possibly still armed on an unreviewed head is reported with the same outcome status as a safe hold.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "headSha": "a6befbd6a62c8c5ed5df79c03a3f533acb3fc36b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts armAndReport: --disable-auto results are ignored in both post-arm mismatch branches; if disabling fails the outcome is still reported blocked while the auto-merge request may remai",
-        "body": "src/ship/muse-ci.ts armAndReport: --disable-auto results are ignored in both post-arm mismatch branches; if disabling fails the outcome is still reported blocked while the auto-merge request may remain armed on the unreviewed head.",
+        "title": "src/ship/muse-check.ts isCheckAuthFailure still matches the full first non-empty line and any line containing a JSON \"message\":\"...Bad credentials...\", and muse-ci.ts uses it (via tryPost, compare, gi",
+        "body": "src/ship/muse-check.ts isCheckAuthFailure still matches the full first non-empty line and any line containing a JSON \"message\":\"...Bad credentials...\", and muse-ci.ts uses it (via tryPost, compare, git push, and arm paths) to remint the Bot token and replay privileged operations; attacker-influencable gh/API error echoes containing that phrase on the first line or in a JSON message body still force token remints and replays, albeit bounded by the retry schedules.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,16 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "headSha": "a6befbd6a62c8c5ed5df79c03a3f533acb3fc36b",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/findings.ts"
         },
-        "title": "Later-round clearing of located blocker/major/security findings needs only a touched file plus non-reproduction, and the >=300-file touched set is a union including intermediate-commit touches that ma",
-        "body": "Later-round clearing of located blocker/major/security findings needs only a touched file plus non-reproduction, and the >=300-file touched set is a union including intermediate-commit touches that may be reverted in the final head; a cosmetic/intermediate touch plus a stochastic reviewer miss therefore clears a high-stakes finding, raises the score to 5, and arms --match-head-commit auto-merge on the still-vulnerable head with no semantic fix check.\n\nChain: 1) Attacker PR receives a located blocker/major/security finding on e.g. src/a.ts at head A. 2) Attacker pushes a later-round commit touching src/a.ts only cosmetically (comment/whitespace), or, to saturate the compare listing above 300 files, touches src/a.ts in an intermediate commit and reverts it before the final head, so the per-commit sweep union in muse-ci.ts still lists src/a.ts as touched for A. 3) reconcileRound marks the finding eligible when located && evidenceSupplied && laterRound && headMoved && touchedForFinding, with no high-stakes semantic-fix requirement. 4) If the re-review stochastically misses the unchanged defect, the finding is marked addressed. 5) computeDriverScore reaches 5, mergeGate passes, and armAndReport arms auto-merge pinned to the reviewed-but-unfixed head.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: findings.test.ts 'same-round located findings never clear on touch alone, any severity (F-9)' explicitly shows the identical touched+miss clears at round 2 for major/minor/nit/security, normalizing cosmetic-touch clearing as the intended later-round rule\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Path-only high-stakes findings bypass the hunk-overlap gate: rangesOverlapFinding returns true for any valid hunk in the file when the finding has no lineStart/lineEnd, so a blocker/major/security fin",
+        "body": "Path-only high-stakes findings bypass the hunk-overlap gate: rangesOverlapFinding returns true for any valid hunk in the file when the finding has no lineStart/lineEnd, so a blocker/major/security finding clears on any later-round touch to its file plus non-reproduction, with no requirement that the flagged code changed.\n\nChain: 1) A reviewer raises a file-level blocker/major/security finding with a path but no line (location.lineStart/lineEnd absent, a shape the ledger permits). 2) Attacker reads the flagged path from the public verdict comment and pushes a later-round commit making a cosmetic edit anywhere else in that file. 3) muse-ci.ts fetches touched ranges because needsRanges is true for high-stakes findings, and the cosmetic hunk produces a valid range for the file. 4) rangesOverlapFinding returns true via the path-only shortcut ('any hunk in file'), satisfying the high-stakes eligible expression (headMoved && touchedPathOk && rangesOverlapFinding && laterRound) even though the flagged code is untouched semantically. 5) The re-review stochastically misses or is steered off the unchanged defect, so the finding is marked addressed, computeDriverScore reaches 5, mergeGate passes, and armAndReport arms --match-head-commit auto-merge on the still-vulnerable head (the pin matches the head, so it provides no protection).",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: muse-ci.ts adds needsRanges patch-fetching and docs/review-rubric.md promises high-stakes findings clear only on a net diff touching 'the flagged lines/hunks (not merely the same file)', but the rangesOverlapFinding path-only branch in findings.ts collapses the F-10 hunk requirement back to same-file membership for line-less findings.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -131,16 +131,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "headSha": "a6befbd6a62c8c5ed5df79c03a3f533acb3fc36b",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/findings.ts"
+          "path": "src/ship/muse-ci.ts"
         },
-        "title": "Callers supplying neither touchedPaths nor touchedPathsByHead keep a legacy later-round path that clears any located finding on laterRound && headMoved alone, bypassing the touched-file anti-gaming ga",
-        "body": "Callers supplying neither touchedPaths nor touchedPathsByHead keep a legacy later-round path that clears any located finding on laterRound && headMoved alone, bypassing the touched-file anti-gaming gate; any production caller that omits evidence therefore reopens cosmetic-commit laundering for blocker/major/security findings and lets the gate arm auto-merge.\n\nChain: 1) Attacker PR has a located blocker/major/security finding. 2) Attacker pushes an unrelated cosmetic commit that moves head without touching the finding's file and reaches round 2 via a caller with evidenceSupplied=false. 3) reconcileRound's legacy branch eligible = laterRound && headMoved (no touchedForFinding, no highStakes check) clears it on non-reproduction. 4) A reviewer miss marks it addressed, score rises to 5, and the driver arms auto-merge on the untouched, unfixed head.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: findings.test.ts 'a later-round fold with no touched-path evidence keeps the legacy rule for located findings (F-8)' demonstrates a default finding clearing at round 2 on moved head with neither evidence field supplied\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Hunk-header ranges include unchanged context lines, so a cosmetic edit near (not on) a flagged line satisfies the high-stakes overlap test: touchedRangesFromPatch derives ranges solely from @@ headers",
+        "body": "Hunk-header ranges include unchanged context lines, so a cosmetic edit near (not on) a flagged line satisfies the high-stakes overlap test: touchedRangesFromPatch derives ranges solely from @@ headers (union min(oldStart,newStart) to max end), and rangesOverlapFinding only checks span overlap, never whether a changed (+/-) line touched the flagged line.\n\nChain: 1) A located blocker/major/security finding is raised at line L in file F; the verdict comment on the PR publicly reveals F and L. 2) Attacker pushes a later-round commit editing a comment/blank line within the unified-diff context window of L (within ~3 lines), or otherwise producing a hunk whose @@ span covers L while leaving the vulnerable lines byte-identical. 3) touchedRangesFromPatch records the full hunk span including context, so rangesOverlapFinding (rangeStart <= fEnd && fStart <= rangeEnd) is true despite no changed line overlapping L. 4) With laterRound + headMoved + non-reproduction on re-review (stochastic miss, or PR content steering the reviewer), reconcileRound marks the high-stakes finding addressed. 5) Driver score reaches 5 and auto-merge is armed with --match-head-commit pinned to the unfixed head, merging the original vulnerability.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: findings.ts rangesOverlapFinding accepts any overlapping span and muse-ci.ts touchedRangesFromPatch parses only @@ headers, discarding the patch +/- lines that would show which lines actually changed; the flagged line number needed to target the context window is exposed in the seeded verdict-comment ledger.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -152,16 +152,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "857875e1f17bdc98a7a33dbb4162a49ce6db7345",
+        "headSha": "a6befbd6a62c8c5ed5df79c03a3f533acb3fc36b",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/muse-check.ts"
+          "path": "src/ship/findings.ts"
         },
-        "title": "Auth-failure classification on attacker-influencable child-process output (first non-empty line in isCheckAuthFailure, anchored fatal:/remote: in isGitAuthFailure, and tryPost exception messages class",
-        "body": "Auth-failure classification on attacker-influencable child-process output (first non-empty line in isCheckAuthFailure, anchored fatal:/remote: in isGitAuthFailure, and tryPost exception messages classified by isCheckAuthFailure) drives automatic Bot token remint and replay of compare, git push, verdict-post and auto-merge arm; a crafted PR that makes a gh/git/postCheck error carry those phrases forces repeated installation-token mints and re-executes privileged operations under a fresh token on attacker-timed state.\n\nChain: 1) Attacker PR content/hooks/error bodies cause a gh/git/postCheck failure whose first line contains 'Bad credentials (HTTP 401)' or an anchored 'fatal: Authentication failed...'/'remote: Invalid username or password' line. 2) muse-ci.ts refreshBotToken mints a fresh installation token and swaps botRunner for all later children. 3) Code replays the compare listing, git push (after HEAD re-check), verdict POST, or auto-merge arm under the fresh token. 4) Repeated triggers force repeated App-token mints (rate-limit exhaustion/churn) and widen the window where a retried privileged push/arm executes on attacker-timed state, e.g. racing a head move between the original failure and the replay.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: muse-ci.ts wires isCheckAuthFailure/isGitAuthFailure to refreshBotToken+retry at four sites (compare retry, verdict-post retry, arm retry, git-push retry) and muse-check.test.ts shows first-line and gh:/JSON-message lines classify as auth failures\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The located/unlocated and highStakes classifications that select the clearing fast-paths are taken solely from reviewer-supplied severity/kind/path fields influenced by PR content: a security defect r",
+        "body": "The located/unlocated and highStakes classifications that select the clearing fast-paths are taken solely from reviewer-supplied severity/kind/path fields influenced by PR content: a security defect recorded as minor/correctness located clears same-round on headMoved+touched-file alone (no laterRound, no range overlap), and recorded as minor without a path clears on laterRound+headMoved alone (any trivial commit), so classification steering plus a cosmetic/trivial commit launders it to 5/5.\n\nChain: 1) Attacker shapes PR content (framing, comments, or prompt-injection text visible to the AI reviewers) so a genuine security defect is raised as minor/correctness, or as a cross-cutting finding with no path. 2) Located case: attacker pushes a cosmetic commit touching the file and a fresh driver run seeds the ledger from the prior verdict comment and folds at the same round on the moved head; eligible = headMoved && touchedPathOk (the non-highStakes branch has no laterRound and no rangesOverlapFinding requirement). Unlocated case: attacker pushes any trivial commit (e.g. README) moving the head; in a later round eligible = !highStakes && laterRound && headMoved, with no touched-file evidence possible or required. 3) The re-review does not reproduce the steering-classified defect. 4) reconcileRound marks it addressed, driver score reaches 5, and armAndReport arms --match-head-commit auto-merge on the vulnerable head. Neither fast-path alone reaches impact: misclassification without the commit/non-reproduction does not clear, and a cosmetic commit does not clear a correctly classified blocker/major/security finding.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: docs/review-rubric.md explicitly documents the same-round minor/nit cross-run clearing and unlocated-minor later-round clearing as intended paths, and reconcileRound performs no independent re-validation of severity/kind/path before choosing the branch, so the reviewer-controlled fields alone select the weakest gate.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -179,7 +179,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.7"
+        "detail": "score 1 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -308,8 +308,8 @@
         }
       ]
     },
-    "synthesisAt": 1797379629334,
-    "signature": "84ea93f7adfbf111a352968049efa84887370b144a7eb55017480a75595d2eb9"
+    "synthesisAt": 1797380304937,
+    "signature": "289b73c72c2ea104fdf8b3613016d439040a9ce9ad973adb37f0931e8b307bc5"
   },
   "panelScore": {
     "score": 0,
@@ -329,10 +329,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 6,
+    "openMajors": 6,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -361,25 +361,25 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/findings.ts|security|Callers supplying neither touchedPaths nor touchedPathsByHead keep a legacy later-round path that clears any located fin",
-      "src/ship/findings.ts|security|Later-round clearing of located blocker/major/security findings needs only a touched file plus non-reproduction, and the",
-      "src/ship/muse-check.ts|security|Auth-failure classification on attacker-influencable child-process output (first non-empty line in isCheckAuthFailure, a",
-      "|correctness|docs/review-rubric.md and the reconcileRound header promise same-round cross-run clearing for minor/nit findings, but th",
-      "|correctness|src/ship/findings.ts: even with evidence, a later-round located blocker/major/security finding clears on touched-file + ",
-      "|correctness|src/ship/findings.ts: located findings clear at a later round on headMoved alone when neither touchedPaths nor touchedPa",
-      "|correctness|src/ship/muse-ci.ts armAndReport: --disable-auto results are ignored in both post-arm mismatch branches; if disabling fa",
-      "|correctness|src/ship/muse-ci.ts: the >=300-file per-commit sweep (when the local diff fails) unions files from every intermediate co"
+      "src/ship/findings.ts|security|Path-only high-stakes findings bypass the hunk-overlap gate: rangesOverlapFinding returns true for any valid hunk in the",
+      "src/ship/findings.ts|security|The located/unlocated and highStakes classifications that select the clearing fast-paths are taken solely from reviewer-",
+      "src/ship/muse-ci.ts|security|Hunk-header ranges include unchanged context lines, so a cosmetic edit near (not on) a flagged line satisfies the high-s",
+      "|correctness|src/ship/findings.test.ts legacy test vs src/ship/findings.ts: the test 'a later-round fold with no touched-path evidenc",
+      "|correctness|src/ship/findings.ts reconcileRound: non-high-stakes located findings use eligible=headMoved && touchedPathOk with no la",
+      "|correctness|src/ship/muse-check.ts isCheckAuthFailure still matches the full first non-empty line and any line containing a JSON \"me",
+      "|correctness|src/ship/muse-ci.ts armAndReport: in both post-arm mismatch branches disableAutoMergeHold's boolean only changes the rea",
+      "|correctness|src/ship/muse-ci.ts touchedRangesFromPatch merges old- and new-side hunk spans into one interval lineStart=min(oldStart,"
     ],
     "incumbentOnly": [
-      "src/ship/findings.ts|correctness|reconcileRound requires laterRound for every located finding when evidence is supplied (headMoved && touchedForFinding &",
-      "src/ship/findings.ts|security|Callers supplying neither touchedPaths nor touchedPathsByHead retain a legacy later-round path clearing located findings",
-      "src/ship/findings.ts|security|Even with evidence supplied, a located blocker/major/security finding clears in a later round on whole-path membership p",
-      "src/ship/findings.ts|security|Later-round clearing of located blocker/major/security findings still requires only touched-file + non-reproduction, wit",
-      "src/ship/findings.ts|security|Unlocated findings clear on laterRound+headMoved alone when not highStakes, and highStakes is entirely the reviewer-supp",
-      "src/ship/findings.ts|security|When neither touchedPaths nor touchedPathsByHead is supplied, evidenceSupplied is false and eligible reduces to laterRou",
-      "src/ship/muse-check.ts|security|Auth-failure classification on attacker-influencable child-process output drives automatic App-token remint and replay o",
-      "src/ship/muse-ci.ts|security|The post-arm hold paths run 'gh pr merge --disable-auto' best-effort and ignore both a thrown error and a non-zero exit ",
-      "src/ship/muse-ci.ts|security|tryPost classifies thrown postCheck errors via isCheckAuthFailure(short(message)), where short() collapses all whitespac"
+      "src/ship/findings.test.ts|test-quality|The legacy no-evidence branch now requires allowLegacyLaterRoundWithoutEvidence===true, but findings.test.ts 'a later-ro",
+      "src/ship/findings.ts|correctness|In reconcileRound the non-high-stakes located branch is `headMoved && touchedPathOk` with no `laterRound`, so minor/nit ",
+      "src/ship/findings.ts|correctness|The high-stakes branch requires rangesOverlapFinding, which returns false when no touchedRanges are supplied. Callers/te",
+      "src/ship/findings.ts|security|Evidence-fail-closed logic is undermined by channel-selection: touchedForFinding uses touchedPathsByHead exclusively whe",
+      "src/ship/findings.ts|security|Later-round high-stakes clearing now hinges on rangesOverlapFinding, but that function trusts reviewer-supplied finding ",
+      "src/ship/muse-check.ts|security|isCheckAuthFailure trusts any first non-empty line containing 'Bad credentials' regardless of source (test case: 250-cha",
+      "src/ship/muse-ci.ts|correctness|Patch-range parsing only populates objs when JSON.parse(patches.stdout) yields a top-level array. For the common one-fil",
+      "src/ship/muse-ci.ts|security|The auth-retry machinery composes three individually-defensible choices into a token-remint/replay primitive reachable f",
+      "src/ship/muse-ci.ts|security|The post-arm mismatch hold itself is best-effort and now silently unsafe in composition with the verified-arm check: dis"
     ]
   },
   "perLens": [
@@ -420,7 +420,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-521-857875e1f17b",
+    "runId": "ci-swcstudiospace/ultrathink-521-a6befbd6a62c",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

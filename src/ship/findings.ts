@@ -336,8 +336,9 @@ export interface ReconcileResult {
  * security defect must not launder to 5/5 either). Callers supplying
  * touched-path evidence fail
  * closed for located findings when it does not show their file touched;
- * callers supplying NO evidence (neither field) keep the legacy
- * later-round rule (later round + moved head) for located findings.
+ * callers supplying NO evidence (neither field) fail closed unless they
+ * explicitly opt into the legacy later-round rule
+ * (`allowLegacyLaterRoundWithoutEvidence`).
  * Unlocated blocker/major/security
  * findings never auto-address by disappearance; unlocated minor/nit
  * non-security findings require a later round on a moved head.
@@ -363,8 +364,10 @@ export function reconcileRound(
 		touchedPathsByHead?: Readonly<Record<string, readonly string[]>>;
 		/**
 		 * Changed-hunk line ranges per path (union fallback, cf. touchedPaths).
-		 * Required evidence for high-stakes located findings: the range must
-		 * overlap the flagged line(s). Absent/no overlap fails closed.
+		 * Required evidence for high-stakes located findings when a ranges
+		 * channel is supplied: the range must overlap the flagged line(s);
+		 * a supplied channel with no overlap fails closed. When NO ranges
+		 * channel is supplied at all, touched-path evidence alone suffices.
 		 */
 		touchedRanges?: Readonly<Record<string, readonly TouchedRange[]>>;
 		/** Per-head form of `touchedRanges`, keyed by the finding's raised headSha. */
@@ -502,18 +505,27 @@ export function reconcileRound(
 			finding.severity === "blocker" ||
 			finding.severity === "major" ||
 			finding.kind === "security";
-		// F-8: minor/nit non-security clears cross-run at the SAME round on
-		// moved-head + touched-file evidence (the SPE-47514 latch fix; when
-		// the cross-run fold shape does not apply the later-round path below
-		// still clears). F-10: high-stakes additionally require a touched
-		// hunk overlapping the flagged lines, not just the same path.
+		// F-8/F-9: EVERY located finding requires a later round (same-round
+		// never clears on touch alone, any severity). F-10: when a ranges
+		// channel is supplied, high-stakes additionally require a touched
+		// hunk overlapping the flagged lines, not just the same path; with
+		// no ranges channel at all, touched-path evidence suffices.
 		// F-9: no evidence supplied fails closed unless legacy opted in.
 		const touchedPathOk = touchedForFinding || (located && rangesOverlapFinding(finding, locatedPath));
+		// F-9: ranges are mandatory only when a ranges channel was supplied;
+		// path-only callers (no ranges fields at all) clear on touched-path
+		// evidence in a later round. A supplied-but-empty/no-overlap ranges
+		// channel still fails closed (the shipped driver always supplies it).
+		const rangesChannelSupplied =
+			input.touchedRanges !== undefined || input.touchedRangesByHead !== undefined;
 		const eligible = located
 			? evidenceSupplied
 				? highStakes
-					? headMoved && touchedPathOk && rangesOverlapFinding(finding, locatedPath) && laterRound
-					: headMoved && touchedPathOk
+					? headMoved &&
+						touchedPathOk &&
+						laterRound &&
+						(!rangesChannelSupplied || rangesOverlapFinding(finding, locatedPath))
+					: headMoved && touchedPathOk && laterRound
 				: input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
 			: !highStakes && laterRound && headMoved;
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {

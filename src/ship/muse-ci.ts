@@ -878,6 +878,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							try {
 								const whole: unknown = JSON.parse(patches.stdout);
 								if (Array.isArray(whole)) objs.push(...whole);
+								// F-10: one-file case - `--jq '.files[] | @json'`
+								// emits a single JSON object, not an array.
+								else if (typeof whole === "object" && whole !== null) objs.push(whole);
+								else throw new Error("non-object patch listing");
 							} catch {
 								for (const line of patches.stdout.split("\n")) {
 									if (line.trim().length === 0) continue;

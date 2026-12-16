@@ -72,15 +72,15 @@ function firstLine(text: string): string {
 
 /**
  * True when a failed `gh` reply reads as the posting credential being
- * rejected. F-11/F-10: the first non-empty line counts in full (a long
- * prefix before "Bad credentials" still counts). Later lines count only
- * when they are gh's own structured error - a `gh:`/`GraphQL:` line or a
- * JSON `"message": "Bad credentials"` body (pretty-printed JSON puts that
- * on line 2+) - never bare echoed text, which may echo PR-controlled
- * content and must not drive credential remint/retry.
+ * rejected. F-11: no line counts on a bare phrase alone - not even the
+ * first (a long crafted prefix before "Bad credentials" on that line
+ * must not force a token remint/replay). Only gh's own structured shapes
+ * count, on any line: a `gh:`/`GraphQL:`-anchored line, a JSON
+ * `"message": "Bad credentials"` body, or a `{`-anchored JSON line.
+ * Bare echoed text may echo PR-controlled content and must never drive
+ * credential remint/retry.
  */
 export function isCheckAuthFailure(text: string): boolean {
-	if (AUTH_FAILURE_PATTERN.test(firstLine(text))) return true;
 	return text.split("\n").some((line) => {
 		const trimmed = line.trim();
 		if (/^(?:gh|GraphQL):/i.test(trimmed) && AUTH_FAILURE_PATTERN.test(trimmed)) return true;
@@ -198,11 +198,9 @@ export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCh
 		},
 	);
 	if (result.exitCode !== 0) {
-		// Classify on gh's own first error line only (stderr, else stdout):
-		// anything later may echo PR-controlled content in an error body.
-		// Classify on the FULL first line (F-12): truncating to 200 chars
-		// first lost a "Bad credentials" after a long prefix. Only the
-		// displayed error is truncated.
+		// F-11: classify for auth ONLY on stderr (gh's own error stream).
+		// Stdout may echo PR-controlled/API-body content; its first line
+		// must never drive a token remint/replay when stderr is empty.
 		const output = `${result.stderr}\n${result.stdout}`;
 		const rawLine = firstLine(output);
 		const line = rawLine.replace(/\s+/g, " ").trim();
@@ -210,7 +208,7 @@ export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCh
 		return {
 			ok: false,
 			error,
-			...(isCheckAuthFailure(output) ? { authFailure: true } : {}),
+			...(isCheckAuthFailure(result.stderr) ? { authFailure: true } : {}),
 		};
 	}
 	return { ok: true };
