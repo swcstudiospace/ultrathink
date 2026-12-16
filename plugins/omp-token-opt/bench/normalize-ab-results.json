@@ -1,0 +1,18 @@
+{
+  "method": "estimateTokens, DEFAULT_CAP applied in both arms; median of 200 after 30 warm-up",
+  "rows": [
+    {
+      "fixture": "test-run-ansi",
+      "offTokens": 1506,
+      "onTokens": 1061,
+      "cutPct": 29.5,
+      "offP50Ms": 0.031,
+      "onP50Ms": 0.037,
+      "pass": true
+    }
+  ],
+  "rejected": [
+    "Tail-weighted cap per tool: 0 token change.",
+    "Blob elision (base64/hex) and md/yaml/json skim: split out of this change; the automated review kept finding new edge cases in each, so they ship, if at all, as separate PRs."
+  ]
+}

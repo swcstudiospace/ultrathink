@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
+import { normalizeOutput } from "./normalize.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
 import {
@@ -782,15 +783,20 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return rewrite(skimmed);
 				}
 			}
+			// normalizeOutput: terminal control sequences carry no information for the model; strip them before the cap.
+			const text = flags.normalizeOutput ? normalizeOutput(joined) : joined;
 			const shrunk = budget
-				? shrinkToolText(joined, capFor(budget.handle.tier(), DEFAULT_CAP))
-				: shrinkToolText(joined);
-			if (shrunk.saved <= 0) {
+				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP))
+				: shrinkToolText(text);
+			const out = shrunk.saved > 0 ? shrunk.text : text;
+			const baseline = estimateTokens(joined);
+			const current = estimateTokens(out);
+			if (current >= baseline) {
 				spendBudget(joined);
 				return undefined;
 			}
-			compressRecord(shrunk.baseline, shrunk.current, shrunk.text);
-			return rewrite(shrunk.text);
+			compressRecord(baseline, current, out);
+			return rewrite(out);
 		} catch {
 			return undefined;
 		}
