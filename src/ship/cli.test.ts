@@ -3395,18 +3395,20 @@ describe("session↔PR binding commands", () => {
 		expect(marked.output).toMatchObject({ ok: false });
 	});
 
-	test("F-6: missing-anchor recovery does not pin a non-empty mirror dir when a genuine key exists", async () => {
+	test("F-6/F-7: missing-anchor recovery re-anchors existing sessions under the kept valid key on the operator reset", async () => {
 		seedSession();
+		const keyBefore = readFileSync(anchorKeyPathForTest(), "utf8");
 		rmSync(join(bindStateDir, ".sessions-anchor.json"));
 		process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
 		try {
 			const out = await runShip(["bound", "--state", bindPath()], deps());
-			expect(out.output).toMatchObject({ ok: false });
-			expect(String((out.output as { reason?: unknown }).reason)).toContain(anchorKeyPathForTest());
-			expect(() => readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8")).toThrow();
+			expect(out.output).toEqual({ ok: true, done: true, pr: null });
 		} finally {
 			delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
 		}
+		// The valid key is kept (proofs stay valid) and the anchor is restored.
+		expect(readFileSync(anchorKeyPathForTest(), "utf8")).toBe(keyBefore);
+		expect(() => readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8")).not.toThrow();
 	});
 
 	test("F-7: a corrupt anchor key rotates and re-anchors under the one-shot reset", async () => {

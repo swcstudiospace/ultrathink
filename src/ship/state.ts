@@ -317,14 +317,12 @@ function writeRecordConfined(
 				}
 				return true;
 			} catch {
-				// F-11: a landed-but-misdirected rename is rolled back at the
-				// destination pathname; otherwise only the temp name remains.
+				// F-9: never unlink statePath after a landed rename: the pathname may
+				// now name a swapped-in mirror or a concurrent writer's replacement,
+				// so unlinking it deletes the wrong file and never restores the
+				// replaced bound file. Fail safe (report false) and leave files alone;
+				// otherwise only the temp name remains to clean up.
 				if (landed) {
-					try {
-						unlinkSync(statePath);
-					} catch {
-						/* destination already gone */
-					}
 					landed = false;
 				} else {
 					try {
@@ -517,6 +515,8 @@ export function isValidPrRef(value: unknown): value is PrRef {
 			!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(pr.author))
 	)
 		return false;
+	// F-8: a type-corrupt bindingProof (number/object/null) is invalid, never passed through to proof comparison.
+	if (pr.bindingProof !== undefined && typeof pr.bindingProof !== "string") return false;
 	if (typeof pr.url !== "string") return false;
 	const match = pr.url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/);
 	if (!match) return false;
@@ -763,18 +763,28 @@ export function bindShip(
 					// stamp never carries (markShipMerged alone sets it, under GitHub
 					// verification), and history is carried stripped like every other
 					// path (priorForHead).
-					// F-7: never spread the prior ship verbatim here - its rounds/attempts/waiver/pending/waiting are unauthenticated and a forged same-head rewrite would be laundered under this verified rebind; reset via priorForHead like every other path.
+					// F-5: an idempotent same-head rebind keeps the ship's review state
+					// (phase, rounds, attempts, waiver, pending/waiting) - the bind is
+					// GitHub-verified at this exact head, so nothing reviewed changed.
+					// Only the merge stamp never carries (markShipMerged alone sets it).
 					const ship: ShipState = {
-						phase: "not-done",
-						rounds: [],
-						...priorForHead(prior, pr.head, pr),
+						phase: prior.phase ?? "not-done",
+						rounds: Array.isArray(prior.rounds) ? prior.rounds : [],
 						pr,
+						...(prior.attempts !== undefined ? { attempts: prior.attempts } : {}),
+						...(prior.reviewWaiver !== undefined ? { reviewWaiver: prior.reviewWaiver } : {}),
+						...(prior.pending !== undefined ? { pending: prior.pending } : {}),
+						...(prior.waiting !== undefined ? { waiting: prior.waiting } : {}),
+						...(prior.assessment !== undefined ? { assessment: prior.assessment } : {}),
+						...(prior.blockedReason !== undefined ? { blockedReason: prior.blockedReason } : {}),
+						...(prior.nudgedAt !== undefined ? { nudgedAt: prior.nudgedAt } : {}),
+						...(Array.isArray(prior.history)
+							? { history: prior.history.map((entry) => cleanPriorEntry(entry)) }
+							: {}),
 						updatedAt: now,
 					};
 					delete ship.mergedAt;
-					const keptHistory = priorForHead(prior, pr.head, pr).history;
-					if (keptHistory) ship.history = keptHistory;
-					else delete ship.history;
+					delete ship.mergeProof;
 					return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 						? { outcome: "updated", ship }
 						: { outcome: "unavailable" };
@@ -835,11 +845,11 @@ export function bindShip(
 			let history = priorHistory;
 			let displaced: PrRef | undefined;
 			if (priorPr) {
-				const finished = { ...priorForHead(prior, priorPr.head, priorPr), rounds: [] } as ShipState;
-				delete finished.history;
-				// F-5: keep the archived ship's own phase/provenance (priorForHead
-				// already preserved them) so stepFind checks its claim against
-				// GitHub instead of verifying a stripped "not-done" entry on refs alone.
+				// F-4: archive via cleanPriorEntry (not cleanPriorShip/priorForHead): it
+				// restores mergedAt and attempts (and cleanPriorShip keeps mergeProof),
+				// so a genuinely merged archived entry retains the merge provenance
+				// stepFind's verifyHistory requires instead of becoming unfindable.
+				const finished = cleanPriorEntry(prior as ShipHistoryEntry);
 				history = [...priorHistory, finished].slice(-MAX_SHIP_HISTORY);
 				if (!isFinished(prior)) displaced = priorPr;
 			}
