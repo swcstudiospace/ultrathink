@@ -801,8 +801,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				return undefined;
 			}
 			// Archive only when the recovery key verifiably survived shaping and the cap.
-			if (shaped.elided > 0 && shaped.text.includes(recoveryKey))
-				rememberSkim(recoveryKey, joined);
+			if (shaped.elided > 0 && shaped.text.includes(recoveryKey)) rememberSkim(recoveryKey, joined);
 			compressRecord(shaped.baseline, shaped.current, shaped.text);
 			return rewrite(shaped.text);
 		} catch {

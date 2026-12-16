@@ -9,8 +9,7 @@ import { estimateTokens } from "./estimate.ts";
 // CSI (SGR colour, cursor movement, erase), OSC/DCS/APC string sequences
 // (hyperlinks, window titles) terminated by BEL or ST, and other ESC sequences
 // (charset selection, save/restore cursor, ...).
-const ANSI =
-	/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]/g;
+const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]/g;
 // Standard and base64url alphabets on a single line.
 const BASE64_RUN = /[A-Za-z0-9+/_-]{400,}={0,2}/g;
 // Wrapped dumps (`base64` at 76 columns, PEM at 64): whole lines holding only
@@ -111,9 +110,7 @@ export function shapeAndShrink(
 		out = out.endsWith("\n") ? `${out}${marker}` : `${out}\n${marker}`;
 	}
 	const elided =
-		shaped.elided > 0 && recoveryKey.length > 0 && out.includes(recoveryKey)
-			? shaped.elided
-			: 0;
+		shaped.elided > 0 && recoveryKey.length > 0 && out.includes(recoveryKey) ? shaped.elided : 0;
 	return {
 		text: out,
 		baseline: estimateTokens(text),
