@@ -861,7 +861,7 @@ export function parseSpec(xml: string): ParseOutcome {
 							"malformed",
 							"",
 							"/",
-							`entity reference &${body}; is not a predefined or valid numeric XML entity (DOCTYPE-defined entities are not expanded by this parser)`,
+							`entity reference &${escapeFailureValue(body)}; is not a predefined or valid numeric XML entity (DOCTYPE-defined entities are not expanded by this parser)`,
 						),
 					);
 				}
@@ -2542,6 +2542,16 @@ export interface CanonicalSpecRecord {
  * code-owned element. Mirrors removeOriginal's open/close tracking.
  */
 function stripModelOriginals(xml: string): string {
+	// PR #503 F-21: a literal "<" inside a quoted attribute value makes the
+	// tag tokeniser reject that tag and tokenise the value's interior markup
+	// as real elements; span-deleting an "ORIGINAL" found that way reconnects
+	// the host tag's fragments into a healed, well-formed record for input
+	// that is actually malformed. Fail closed instead: when the input carries
+	// any parse failure, strip nothing - the caller's verification then
+	// rejects the record (duplicate ORIGINAL / grammar gate) rather than
+	// certifying healed fragments.
+	const parsedForStrip = parseSpec(xml);
+	if (parsedForStrip.failures.some((f) => f.check === "parse")) return xml;
 	// F-5/F-6: locate ORIGINAL elements by parsed span, not regex over raw bytes -
 	// parseSpec skips comments/CDATA/PIs and quoted attribute values as units, so an
 	// ORIGINAL-like string in those contexts is not an element and is never stripped,
