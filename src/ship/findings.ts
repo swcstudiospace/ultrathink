@@ -307,7 +307,7 @@ export interface ReconcileResult {
  * at one deliberately: a fix loop produces one fixer commit per round, so a
  * second clean head would stop every fix loop one review short of arming.
  */
-export const CLEAN_HEADS_REQUIRED = { strict: 2, other: 1 } as const;
+const CLEAN_HEADS_REQUIRED = { strict: 2, other: 1 } as const;
 
 function cleanHeadsRequired(finding: Finding): number {
 	return finding.severity === "blocker" || finding.kind === "security"
