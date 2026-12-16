@@ -426,7 +426,10 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 	// bogus-kind forged record cannot corroborate itself); with stamps but
 	// no recorded line, render the stamp sums marked "(measured)". A lone
 	// or mismatching recorded line falls back to the derived line (undefined).
-	const rawNodes: readonly unknown[] = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
+	// F-29: cap at the same 256 nodes the views render (GraphView stampedLine loops readAll.slice(0,256)); an uncapped loop let >256 forged stamped nodes claim totals the capped GraphView never shows.
+	const rawNodes: readonly unknown[] = (
+		Array.isArray(record.graph?.nodes) ? record.graph.nodes : []
+	).slice(0, 256);
 	if (rawNodes.length === 0) return undefined;
 	const VALID_KINDS = [
 		"understand",
@@ -565,8 +568,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	});
 	// F-26: judge node texts graph-wide first -- a split directive across a node boundary (imp-ing ending one node, omission imperative starting its successor) passes per-node sanitisation alone yet rejoins in the rendered plan.
 	// F-30: judge every text this view renders together -- goal vs clarifications, clarification vs clarification, step titles vs clarifications/goal, and fullPromptXml vs any of them. Per-field checks against node texts alone let a forged imp-ing half in goal/a step title and an omission half in a clarification answer both render and reassemble downstream.
+	// F-30: enforce the 262144-char cap BEFORE any decoding/scan of result.xml; oversize xml is never decoded and suppresses fullPromptXml below.
+	const xmlTooLarge =
+		typeof record.result?.xml === "string" && record.result.xml.length > 262144;
+	const safeXml = xmlTooLarge || typeof record.result?.xml !== "string" ? "" : record.result.xml;
 	const jointTexts: string[] = [
-		typeof graph?.goal === "string" ? graph.goal : "",
+		typeof graph?.goal === "string" ? graph.goal.slice(0, 262144) : "",
 		...graphNodes.flatMap((n) => [
 			n.title ?? "",
 			n.question ?? "",
@@ -594,7 +601,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					typeof row?.item === "string" ? [row.item.replace(NODE_PREFIX, "")] : [],
 				)
 			: []),
-		typeof record.result?.xml === "string" ? xmlDecodedText(record.result.xml).slice(0, 262144) : "",
+		safeXml ? xmlDecodedText(safeXml).slice(0, 262144) : "",
 	];
 	const crossCleanedNodes = sanitizeInstalledGraph(graphNodes, jointTexts);
 	const jointSplitPair = hasSplitPairTexts(jointTexts);
@@ -725,8 +732,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	);
 	const accountingLaundered = hasStampEvidence && measuredPromptAccounting(record) === undefined;
 	// F-26/F-31: stamp/budget/pair gates all derive from the same unauthenticated persisted record, so they cannot authenticate result.xml -- a lone imperative-ing steering sentence (no omission partner, passing jointSplitPair) must fail the same installed-text sanitisation every other field passes. Suppress fullPromptXml entirely when that sanitiser would drop any sentence from the stripped xml (whitespace-normalised comparison, so clean multi-sentence xml still exposes verbatim); this gate is independent of forged stamps at the derived floor.
-	const xmlText =
-		typeof record.result?.xml === "string" ? xmlDecodedText(record.result.xml) : "";
+	const xmlText = safeXml ? xmlDecodedText(safeXml) : "";
 	// F-30: any raw node dropped by first-wins dedupe (duplicate/empty id) may
 	// carry text present in result.xml but absent from every view text set --
 	// suppress verbatim xml rather than relay the phantom half downstream.
@@ -798,15 +804,31 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			const cleanNode = crossCleanedNodes[nodeIndex] ?? node;
 			const renderedField = (v: unknown): string =>
 				sanitizeInstalledText(selectorCandidateText(typeof v === "string" ? v : ""));
+			// F-27/F-28: build the oracle in nodeXml (graphToXml) order -- NODE attrs id/corr/kind/title/degraded, then QUESTION/DEPENDS_ON/RATIONALE/CONCLUSION bodies -- so legitimate graphToXml sections match contiguously instead of failing on interleaved id/kind/deps text.
+			const tagSlice = m[0].slice(0, m[0].indexOf(">") === -1 ? m[0].length : undefined);
+			const attrVal = (name: string): string => {
+				const a = tagSlice.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'/>]+))`));
+				return a ? decode(a[1] ?? a[2] ?? a[3] ?? "") : "";
+			};
+			const sanQuestion = renderedField(cleanNode.question);
+			// F-27: question is oracle text only when PlanView actually renders it -- via derived steps (no plan subIssues supplanting, thinking/conclusion supplanting) -- i.e. when the sanitised question appears in the node's rendered step titles. Otherwise blank.
+			const stepsText = norm(nodes[nodeIndex]?.steps.map((s) => s.title).join(" ") ?? "");
+			const questionOracle =
+				sanQuestion !== "" && stepsText.includes(norm(sanQuestion)) ? sanQuestion : "";
 			const fields = norm(
 				[
+					node.id,
+					attrVal("corr"),
+					renderedField(isNodeKind(node.kind) ? node.kind : "critique"),
 					renderedField(cleanNode.title),
-					renderedField(cleanNode.question),
-					// F-26 (round 7): degraded nodes render blank thinking/conclusion in both views, so the oracle blanks them too -- degraded persisted text must not validate a NODE section carrying it.
+					node.degraded ? attrVal("degraded") : "",
+					questionOracle,
+					(Array.isArray(node.dependsOn) ? node.dependsOn : [])
+						.filter((d): d is string => typeof d === "string")
+						.join(", "),
+					// F-26 (round 7): degraded nodes render blank thinking/conclusion in both views, so the oracle blanks them too.
 					node.degraded ? "" : renderedField(cleanNode.thinking),
 					node.degraded ? "" : renderedField(cleanNode.conclusion),
-					// F-26: dependsOn is NOT oracle text (views render only sanitised/derived edges).
-					renderedField(isNodeKind(node.kind) ? node.kind : "critique"),
 				].join(" "),
 			);
 			// F-26: judge the NODE opening tag too (title/other attributes decoded via norm), not only the body.
@@ -847,18 +869,17 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				...clarifications.flatMap((c) => [c.question, c.answer ?? "", c.recommended ?? ""]),
 			].join(" "),
 		);
-		const sentenceMismatch = (text: string, oracle: string): boolean =>
-			text
-				.split(/(?<=[.!?])\s+/)
-				.some((sent) => {
-					const t = sent.trim();
-					return (
-						/[.!?]$/.test(t) &&
-						t.split(/\s+/).filter(Boolean).length > 1 &&
-						!oracle.includes(t)
-					);
-				});
-		const outside = record.result.xml.replace(
+		// F-26: judge per segment (text/CDATA/comment/each attribute value), not the concatenated outside text, and drop the terminal-punctuation requirement for a segment that is a single unterminated fragment -- a forged <NOTE> sentence without terminal punctuation must not escape; short unterminated tails of multi-sentence segments stay benign.
+		const segmentMismatch = (text: string, oracle: string): boolean => {
+			const frags = text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+			return frags.some((t) => {
+				const words = t.split(/\s+/).filter(Boolean).length;
+				if (words <= 1 || oracle.includes(t)) return false;
+				if (/[.!?]$/.test(t) || frags.length === 1) return true;
+				return words >= 4;
+			});
+		};
+		const outside = safeXml.replace(
 			/<NODE\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/NODE\s*>/g,
 			" ",
 		);
@@ -876,7 +897,23 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// F-26: decode quote-aware (xmlDecodedText) so comment/CDATA bodies and every
 		// attribute value -- including attrs after a quoted '>' and unquoted attrs,
 		// which /<[^>]*>/ stripping lost -- reach the same oracle as plain text.
-		return sentenceMismatch(norm2(outside), globalOracle);
+		const oracle = `${globalOracle} ${levels.map((l) => l.map((n) => n.id).join(", ")).join(" ")}`;
+		const token = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--([\s\S]*?)-->|<(?:[^>"']|"[^"]*"|'[^']*')*>/g;
+		let last = 0;
+		let m: RegExpExecArray | null;
+		while ((m = token.exec(outside)) !== null) {
+			if (segmentMismatch(norm2(outside.slice(last, m.index)), oracle)) return true;
+			if (m[1] !== undefined) {
+				if (segmentMismatch(norm2(m[1]), oracle)) return true;
+			} else if (m[2] !== undefined) {
+				if (segmentMismatch(norm2(m[2]), oracle)) return true;
+			} else {
+				for (const a of m[0].matchAll(/\b[\w:-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g))
+					if (segmentMismatch(norm2(a[1] ?? a[2] ?? a[3] ?? ""), oracle)) return true;
+			}
+			last = m.index + m[0].length;
+		}
+		return segmentMismatch(norm2(outside.slice(last)), oracle);
 	})();
 	// F-27: benign bare-index fragments ("One.", "Two three", "four") are dropped
 	// by selectorCandidateText's short idx/filler rule but carry no steering;
@@ -986,10 +1023,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		!hasPhantomXmlNodes &&
 		!xmlNodeTextMismatch &&
 		!xmlOutsideNodeTextMismatch &&
+		!xmlTooLarge &&
 		!xmlSanitizedDrops &&
 		!jointSplitPair &&
 		!hasSplitPairTexts([
-			xmlDecodedText(record.result.xml).slice(0, 262144),
+			xmlDecodedText(safeXml).slice(0, 262144),
 			...graphNodes.flatMap((n) => [
 				n.title ?? "",
 				n.question ?? "",

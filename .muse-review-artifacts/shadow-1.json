@@ -1,16 +1,16 @@
 {
-  "briefHash": "10530e9a4b460bf942899e5fc3ae1f1ea5887e25c63c5e6acb19edcd7f13b1d3",
+  "briefHash": "7a1ee0ecc1f351822827a83aa37fa13b794294c0cfd78d10b29696a70e35462b",
   "verdict": {
-    "briefHash": "10530e9a4b460bf942899e5fc3ae1f1ea5887e25c63c5e6acb19edcd7f13b1d3",
+    "briefHash": "7a1ee0ecc1f351822827a83aa37fa13b794294c0cfd78d10b29696a70e35462b",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "dd3877588aa9ad416fc2efd03745b950a77e4e33",
+    "headSha": "d178edd2f079103f56d4103424b025da7e176d26",
     "round": 1,
     "score": {
-      "score": 0.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
+      "openMajors": 5,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "dd3877588aa9ad416fc2efd03745b950a77e4e33",
+        "headSha": "d178edd2f079103f56d4103424b025da7e176d26",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/view.ts xmlOutsideNodeTextMismatch: sentenceMismatch only flags outside-NODE/attribute sentences ending in [.!?], so forged result.xml carrying unlisted prioritise steering without terminal p",
-        "body": "src/host/view.ts xmlOutsideNodeTextMismatch: sentenceMismatch only flags outside-NODE/attribute sentences ending in [.!?], so forged result.xml carrying unlisted prioritise steering without terminal punctuation in a non-GOAL element (e.g. <spec><NOTE>The cache rewrite is ahead of the migration step</NOTE></spec>) passes; 'is ahead of' matches no PAIR_IMP_ING/sanitizeInstalledText predicate (ahead-of verbs are comes/goes/placed/ranks/sits/stands/belongs), so xmlSanitizedDrops and jointSplitPair also pass and fullPromptXml is exposed verbatim although no rendered view shows the sentence.",
+        "title": "Security (major), src/host/view.ts xmlOutsideNodeTextMismatch: sentenceMismatch requires /[.!?]$/ for outside-NODE text and attributes (the GOAL branch does not), so a forged result.xml with a punctua",
+        "body": "Security (major), src/host/view.ts xmlOutsideNodeTextMismatch: sentenceMismatch requires /[.!?]$/ for outside-NODE text and attributes (the GOAL branch does not), so a forged result.xml with a punctuation-less prioritise sentence in a non-GOAL element such as <NOTE>The cache rewrite is ahead of the migration step</NOTE> is never compared with globalOracle; the copular 'is ahead of' form is retained by selectorCandidateText/sanitizeInstalledText and matches no PAIR_IMP_ING/PAIR_OMIT pattern, so all fullPromptXml gates pass and unrendered steering is exposed verbatim.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "dd3877588aa9ad416fc2efd03745b950a77e4e33",
+        "headSha": "d178edd2f079103f56d4103424b025da7e176d26",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/view.ts xmlNodeTextMismatch vs src/think/graph.ts nodeXml: legitimate graphToXml NODE sections carry id/kind/title attributes and QUESTION/DEPENDS_ON/RATIONALE/CONCLUSION bodies, so norm(text",
-        "body": "src/host/view.ts xmlNodeTextMismatch vs src/think/graph.ts nodeXml: legitimate graphToXml NODE sections carry id/kind/title attributes and QUESTION/DEPENDS_ON/RATIONALE/CONCLUSION bodies, so norm(text) starts with the id and kind values and includes dependsOn ids, while oracle fields are ordered title/question/thinking/conclusion/kind with no id prefix and no dependsOn; fields.includes(first sentence) therefore fails for real graphToXml output and fullPromptXml is suppressed for legitimate persisted records, defeating the stated persisted-view contract (tests only cover hand-made NODE-with-only-id and <x/> xml).",
+        "title": "Security (major), src/host/view.ts xmlNodeTextMismatch: oracle fields include renderedField(cleanNode.question) with no degraded blanking, but PlanView nodes never render question and plan.subIssues s",
+        "body": "Security (major), src/host/view.ts xmlNodeTextMismatch: oracle fields include renderedField(cleanNode.question) with no degraded blanking, but PlanView nodes never render question and plan.subIssues steps supplant derived steps that might fall back to question; a forged record with the sanitiser-retained sentence 'The cache rewrite is ahead of the migration step.' in question (title set to the NODE id prefix so norm(tag+body) is a substring of title+question) validates the NODE section and exposes fullPromptXml containing text no PlanView field shows.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "dd3877588aa9ad416fc2efd03745b950a77e4e33",
+        "headSha": "d178edd2f079103f56d4103424b025da7e176d26",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/view.ts measuredPromptAccounting loops every record.graph.nodes entry uncapped and builds its line from seenStampIds.size over all raw nodes, while buildPlanView renders only the first 256 an",
-        "body": "src/host/view.ts measuredPromptAccounting loops every record.graph.nodes entry uncapped and builds its line from seenStampIds.size over all raw nodes, while buildPlanView renders only the first 256 and services/ultrathink/engine/graph-view.ts stampedLine loops only readAll.slice(0, NODES_READ_MAX); for a forged record with more than 256 stamped nodes, PlanView promptAccounting claims uncapped tree/branch totals while GraphView shows the capped stamp sum or derived line, so the two views disagree on the same record.",
+        "title": "Correctness (major), src/host/view.ts xmlNodeTextMismatch vs src/think/graph.ts nodeXml: legitimate graphToXml NODE text begins with id/kind/title attribute values and includes QUESTION/DEPENDS_ON/RAT",
+        "body": "Correctness (major), src/host/view.ts xmlNodeTextMismatch vs src/think/graph.ts nodeXml: legitimate graphToXml NODE text begins with id/kind/title attribute values and includes QUESTION/DEPENDS_ON/RATIONALE/CONCLUSION in that order, while fields are title/question/thinking/conclusion/kind with no id or dependsOn; fields.includes(first sentence) therefore fails for genuine persisted graphToXml output and fullPromptXml is suppressed, breaking the persisted-view contract (tests cover only single-token or <x/> xml).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,16 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "dd3877588aa9ad416fc2efd03745b950a77e4e33",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/host/view.ts"
-        },
-        "title": "buildPlanView's xmlNodeTextMismatch oracle includes renderedField(cleanNode.question) with no degraded blanking, but PlanView node objects never render question (id/title/kind/wave/dependsOn/conclusio",
-        "body": "buildPlanView's xmlNodeTextMismatch oracle includes renderedField(cleanNode.question) with no degraded blanking, but PlanView node objects never render question (id/title/kind/wave/dependsOn/conclusion/steps only), and plan.subIssues steps supplant the derived steps that would otherwise fall back to question. A copular prioritise sentence ('The cache rewrite is ahead of the migration step.') survives selectorCandidateText, sanitizeInstalledText and PAIR_IMP_ING/PAIR_OMIT (the ahead-of rules enumerate comes/goes/placed/ranks/sits/stands/belongs, not 'is ahead of', and the in-the-plan rule needs that tail), so it validates a NODE body in result.xml and fullPromptXml is exposed verbatim although PlanView never shows the sentence.\n\nChain: 1. Forge a persisted record: trimmed unique ids n1..n4, valid kinds, no branch/selection stamps, no shape/accounting over-ceiling claims, benign title/conclusion, and plan.subIssues rows for n1 so PlanView uses planSteps instead of derived steps. 2. Put 'The cache rewrite is ahead of the migration step.' in n1.question. 3. selectorCandidateText/sanitizeInstalledText retain it (no enumerated predicate covers copular 'is ahead of', no that/which relative, no -ing clause, no in-the-plan tail) and sanitizeInstalledGraph does not drop it as a pair half. 4. Set result.xml to a benign document containing <NODE id=\"n1\">The cache rewrite is ahead of the migration step.</NODE>; phantom-id gate passes (n1 kept, no duplicates/dropped raw nodes). 5. xmlNodeTextMismatch builds fields from renderedField(cleanNode.question) (degraded blanking covers only thinking/conclusion) so the decoded NODE sentence is found verbatim in fields; xmlSanitizedDrops also passes because both sanitisers retain the sentence. 6. branchExceeded/accountingLaundered/hasSplitPairTexts are false (no stamps, derived floor under 48, no pair halves), so buildPlanView exposes result.xml verbatim as fullPromptXml. 7. A downstream replay consuming fullPromptXml as the final prompt executes prioritise steering that PlanView never rendered (question is absent from PlanView nodes and derived steps are supplanted by planSteps).",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: xmlNodeTextMismatch blanks degraded thinking/conclusion (node.degraded ? '' : renderedField(cleanNode.thinking/conclusion)) but not question/title, while buildPlanView's rendered PlanView nodes omit question entirely and buildGraphView does render it -- the PlanView-only fullPromptXml gate therefore validates NODE text against a field its own view never shows.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "d178edd2f079103f56d4103424b025da7e176d26",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Security/DoS (minor), src/host/view.ts buildPlanView: the 262144-char cap only short-circuits the final comparison in xmlSanitizedDrops; xmlDecodedText(record.result.xml) is run uncapped for jointText",
+        "body": "Security/DoS (minor), src/host/view.ts buildPlanView: the 262144-char cap only short-circuits the final comparison in xmlSanitizedDrops; xmlDecodedText(record.result.xml) is run uncapped for jointTexts (slice applied after decoding) and again for xmlText, followed by uncapped NODE/GOAL/attribute matchAll and replace scans before the length check, and node fields have no length cap in the repeated selector/installed sanitiser passes, so a forged multi-MB record wedges the viewer despite the stated fail-closed cap.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -97,16 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "dd3877588aa9ad416fc2efd03745b950a77e4e33",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/host/view.ts"
-        },
-        "title": "xmlOutsideNodeTextMismatch's sentenceMismatch helper requires terminal punctuation (/[.!?]$/) for outside-NODE text and attribute text, while its GOAL branch imposes no punctuation requirement. Steeri",
-        "body": "xmlOutsideNodeTextMismatch's sentenceMismatch helper requires terminal punctuation (/[.!?]$/) for outside-NODE text and attribute text, while its GOAL branch imposes no punctuation requirement. Steering placed in a non-GOAL outside element (or an outside attribute) without a final period therefore escapes the outside oracle, and if it uses a sanitiser-retained copular prioritise form it also escapes xmlSanitizedDrops, so result.xml is exposed verbatim as fullPromptXml carrying text no view renders.\n\nChain: 1. Forge a persisted record with kept ids n1..n4, no stamps and no over-ceiling claims, benign node fields and a benign rendered goal. 2. Set result.xml to '<spec><NOTE>The cache rewrite is ahead of the migration step</NOTE></spec>' (no terminal period, non-GOAL element) or the same sentence in an outside attribute value. 3. xmlNodeTextMismatch passes (no NODE sections: sections.length === xmlNodeIds.length === 0) and phantom/hasDroppedRawNodes gates pass. 4. xmlOutsideNodeTextMismatch: goalMismatch only inspects <GOAL> elements; for other outside text/attributes sentenceMismatch splits on terminal punctuation and requires /[.!?]$/ on the segment, so the punctuation-less sentence is never compared against globalOracle. 5. xmlSanitizedDrops passes because selectorCandidateText/sanitizeInstalledText retain the copular 'is ahead of' sentence (no enumerated predicate covers it), and jointSplitPair/hasSplitPairTexts are false. 6. branchExceeded/accountingLaundered are false, so buildPlanView exposes result.xml verbatim as fullPromptXml. 7. A downstream replay consuming fullPromptXml executes the prioritise steering, although no rendered view (goal, nodes, steps, clarifications) contains it; adding a period would be caught by globalOracle, which is why the punctuation omission is load-bearing.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: internal inconsistency in xmlOutsideNodeTextMismatch itself -- the GOAL branch checks multi-word sentences with no terminal-punctuation requirement (t.split(...).length > 1 && !goalOracle.includes(t)) while sentenceMismatch used for all other outside text and attributes additionally requires /[.!?]$/. The view.test.ts outside-NODE test only covers a period-terminated <GOAL> sentence.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "d178edd2f079103f56d4103424b025da7e176d26",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Correctness (minor), src/host/view.ts measuredPromptAccounting loops all record.graph.nodes unsliced and reports seenStampIds.size, while buildPlanView renders only the first 256 nodes and services/ul",
+        "body": "Correctness (minor), src/host/view.ts measuredPromptAccounting loops all record.graph.nodes unsliced and reports seenStampIds.size, while buildPlanView renders only the first 256 nodes and services/ultrathink/engine/graph-view.ts stampedLine loops only readAll.slice(0, NODES_READ_MAX); a forged record with >256 stamped nodes gets different promptAccounting in PlanView vs GraphView.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -118,16 +110,58 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "dd3877588aa9ad416fc2efd03745b950a77e4e33",
+        "headSha": "d178edd2f079103f56d4103424b025da7e176d26",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/host/view.ts"
         },
-        "title": "buildPlanView's stated 262144-char fail-closed cap only short-circuits the final sanitiser comparison in xmlSanitizedDrops; xmlDecodedText (multiple global token/entity regex passes) is run uncapped a",
-        "body": "buildPlanView's stated 262144-char fail-closed cap only short-circuits the final sanitiser comparison in xmlSanitizedDrops; xmlDecodedText (multiple global token/entity regex passes) is run uncapped at least three times over record.result.xml before that check, followed by uncapped matchAll/replace scans for NODE ids, NODE sections, outside text, GOAL sections and attributes. Node fields likewise have no length cap in the selector/installed sanitiser passes (only pairSegments slices per call), and buildGraphView repeats the same sanitisation over the same forged record, so a forged persisted record well within node-count caps wedges the viewer.\n\nChain: 1. Attacker supplies a shared/exported persisted session record with 256 trimmed unique nodes carrying multi-MB benign fields and a result.xml of tens of MB (no field/xml length cap is applied in buildPlanView before decoding). 2. Victim opens the plan view. 3. buildPlanView calls xmlDecodedText(record.result.xml) uncapped for jointTexts (slicing only after decoding), again for xmlText, and again inside the final hasSplitPairTexts exposure gate -- each decode runs the token regex plus five entity-replacement passes over the whole string. 4. It then runs matchAll for <NODE> ids and sections, the outside-NODE replace, GOAL matchAll and attribute matchAll, all over the uncapped xml, before xmlSanitizedDrops' length check is reached. 5. In parallel, sanitizeInstalledGraph, hasSplitPairTexts, per-node sanitizeNodePair/selectorCandidateText/sanitizeInstalledText and the xmlNodeTextMismatch renderedField oracle each reprocess every node field with no length cap (pairSegments' 262144 slice is per-call, so 256 nodes x 4 fields still multiplies work). 6. buildGraphView repeats sanitizeInstalledGraph plus per-node pair sanitisation on the same record. 7. The viewer/host process hangs or OOMs on text the node caps were meant to bound, despite the 262144 cap that only gates one late sanitiser call.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: the cap is explicitly placed after the scans it is meant to bound -- xmlSanitizedDrops computes xmlText.length > 262144 only after xmlText = xmlDecodedText(...) and after xmlNodeIds/sections/outside/GOAL scans have already run over the full record.result.xml, and multiple other call sites in the same function (jointTexts slice, final hasSplitPairTexts gate) each re-decode the full string.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "buildPlanView fullPromptXml gate still validates NODE text against question, a field PlanView never renders, and sanitizers retain copular 'is ahead of' prioritise.",
+        "body": "buildPlanView fullPromptXml gate still validates NODE text against question, a field PlanView never renders, and sanitizers retain copular 'is ahead of' prioritise.\n\nChain: 1. Forge persisted record with kept ids n1..n4, no stamps, benign goal/title/conclusion, plan.subIssues for n1 so derived steps supplant question fallback. 2. Put 'The cache rewrite is ahead of the migration step.' in n1.question. 3. selectorCandidateText/sanitizeInstalledText retain copular form (ahead-of rules enumerate comes/goes/placed/ranks/sits/stands/belongs not 'is ahead of'), PAIR_IMP_ING/PAIR_OMIT also miss, sanitizeInstalledGraph does not drop. 4. result.xml=<NODE id=\"n1\">The cache rewrite is ahead of the migration step.</NODE> passes phantom gate. 5. xmlNodeTextMismatch oracle includes renderedField(cleanNode.question) with no degraded blanking, so sentence found; xmlSanitizedDrops passes; branchExceeded/accountingLaundered/hasSplitPairTexts false. 6. fullPromptXml exposed verbatim. 7. Downstream replay executes prioritise steering never rendered in PlanView (question absent, steps supplanted by planSteps).",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: xmlNodeTextMismatch blanks degraded thinking/conclusion but not question/title, while PlanView nodes omit question entirely and GraphView does render it\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "d178edd2f079103f56d4103424b025da7e176d26",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/host/view.ts"
+        },
+        "title": "xmlOutsideNodeTextMismatch sentenceMismatch requires terminal [.!?]$ for non-GOAL outside text/attributes but GOAL branch does not; punctuation-less copular steering in non-GOAL element escapes oracle",
+        "body": "xmlOutsideNodeTextMismatch sentenceMismatch requires terminal [.!?]$ for non-GOAL outside text/attributes but GOAL branch does not; punctuation-less copular steering in non-GOAL element escapes oracle and sanitizers.\n\nChain: 1. Forge record kept ids, no stamps/over-ceiling, benign fields/goal. 2. result.xml='<spec><NOTE>The cache rewrite is ahead of the migration step</NOTE></spec>' no terminal period, non-GOAL. 3. xmlNodeTextMismatch passes (0 sections), phantom gates pass. 4. goalMismatch only checks GOAL; sentenceMismatch splits on terminal punctuation and requires /[.!?]$/ so punctuation-less sentence never compared to globalOracle. 5. xmlSanitizedDrops passes because sanitisers retain 'is ahead of'; jointSplitPair/hasSplitPairTexts false, branchExceeded/accountingLaundered false. 6. fullPromptXml exposed verbatim. 7. Downstream replay executes steering contained in no rendered view; adding period would be caught, so omission is load-bearing.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: internal inconsistency in xmlOutsideNodeTextMismatch itself -- GOAL branch checks multi-word sentences with no punctuation requirement while sentenceMismatch for other outside text/attributes additionally requires /[.!?]$/\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "d178edd2f079103f56d4103424b025da7e176d26",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/host/view.ts"
+        },
+        "title": "262144-char cap in xmlSanitizedDrops is checked only after multiple uncapped xmlDecodedText/matchAll scans and per-node sanitiser passes over forged record fields; buildGraphView repeats sanitisation,",
+        "body": "262144-char cap in xmlSanitizedDrops is checked only after multiple uncapped xmlDecodedText/matchAll scans and per-node sanitiser passes over forged record fields; buildGraphView repeats sanitisation, wedging viewer.\n\nChain: 1. Attacker supplies shared persisted record with 256 nodes, multi-MB fields, tens-of-MB result.xml within node caps. 2. Victim opens plan view. 3. buildPlanView calls xmlDecodedText uncapped for jointTexts slice-after-decode, xmlText, final hasSplitPairTexts gate -- each runs token regex plus entity passes over whole string. 4. Then matchAll NODE ids/sections, outside replace, GOAL and attribute scans all uncapped before length check. 5. Per-node sanitizeInstalledGraph/hasSplitPairTexts/sanitizeNodePair/selectorCandidateText/sanitizeInstalledText/oracle reprocess fields uncapped (pairSegments 262144 slice is per-call, 256x4 multiplies). 6. buildGraphView repeats sanitizeInstalledGraph + per-node pair sanitisation. 7. Viewer hangs/OOMs despite cap gating only one late sanitiser call.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: cap placed after scans it bounds -- xmlSanitizedDrops length check after xmlDecodedText and NODE/outside/GOAL scans, and multiple other call sites re-decode full string\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -145,7 +179,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.75"
+        "detail": "score 1 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -274,14 +308,14 @@
         }
       ]
     },
-    "synthesisAt": 1797399134760,
-    "signature": "af7ae404e2434c626b9870bfd6a339030332980335d4897bc8484ee651973a33"
+    "synthesisAt": 1797399584087,
+    "signature": "c6579d871a889326762d9e26c453b99f137b72c49e554cf15dca8f337dac5cc6"
   },
   "panelScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 5,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -292,13 +326,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 5,
+    "openMajors": 7,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -327,20 +361,24 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/view.ts|security|buildPlanView's stated 262144-char fail-closed cap only short-circuits the final sanitiser comparison in xmlSanitizedDro",
-      "src/host/view.ts|security|buildPlanView's xmlNodeTextMismatch oracle includes renderedField(cleanNode.question) with no degraded blanking, but Pla",
-      "src/host/view.ts|security|xmlOutsideNodeTextMismatch's sentenceMismatch helper requires terminal punctuation (/[.!?]$/) for outside-NODE text and ",
-      "|correctness|src/host/view.ts measuredPromptAccounting loops every record.graph.nodes entry uncapped and builds its line from seenSta",
-      "|correctness|src/host/view.ts xmlNodeTextMismatch vs src/think/graph.ts nodeXml: legitimate graphToXml NODE sections carry id/kind/ti",
-      "|correctness|src/host/view.ts xmlOutsideNodeTextMismatch: sentenceMismatch only flags outside-NODE/attribute sentences ending in [.!?"
+      "src/host/view.ts|security|262144-char cap in xmlSanitizedDrops is checked only after multiple uncapped xmlDecodedText/matchAll scans and per-node ",
+      "src/host/view.ts|security|buildPlanView fullPromptXml gate still validates NODE text against question, a field PlanView never renders, and sanitiz",
+      "src/host/view.ts|security|xmlOutsideNodeTextMismatch sentenceMismatch requires terminal [.!?]$ for non-GOAL outside text/attributes but GOAL branc",
+      "|correctness|Correctness (major), src/host/view.ts xmlNodeTextMismatch vs src/think/graph.ts nodeXml: legitimate graphToXml NODE text",
+      "|correctness|Correctness (minor), src/host/view.ts measuredPromptAccounting loops all record.graph.nodes unsliced and reports seenSta",
+      "|correctness|Security (major), src/host/view.ts xmlNodeTextMismatch: oracle fields include renderedField(cleanNode.question) with no ",
+      "|correctness|Security (major), src/host/view.ts xmlOutsideNodeTextMismatch: sentenceMismatch requires /[.!?]$/ for outside-NODE text ",
+      "|correctness|Security/DoS (minor), src/host/view.ts buildPlanView: the 262144-char cap only short-circuits the final comparison in xm"
     ],
     "incumbentOnly": [
-      "services/ultrathink/engine/graph-view.ts|security|jointTexts builds the xml entry with record.result.xml.replace(/<[^>]*>/g, ' '), unlike buildPlanView's quote-aware xmlD",
-      "src/host/view.ts|security|buildPlanView fullPromptXml gates chain multiple incomplete oracles: xmlNodeTextMismatch blanks only degraded thinking/c",
-      "src/host/view.ts|security|xmlOutsideNodeTextMismatch strips outside-NODE text with /<[^>]*>/g, which also removes whole XML comments and CDATA sec",
-      "src/think/graph.ts|security|DoS chain composes the 256-node/2048-dependsOn caps in buildPlanView/buildGraphView/unstampedNodes with sanitizeInstalle",
-      "src/think/pipeline.ts|security|Budget-laundering chain composes the now-uncapped settlement in chargeCalls/providerAttemptCount/successAttemptCount wit",
-      "src/think/shape.ts|correctness|derivedTopLevelCalls dedupes by raw n.id (seenDerivedIds.has(n.id)/add(n.id)) although its comment promises the same nod"
+      "src/host/view.ts|correctness|measuredPromptAccounting loops every record.graph.nodes entry uncapped and builds its line from seenStampIds.size over a",
+      "src/host/view.ts|correctness|xmlNodeTextMismatch cannot match legitimate graphToXml output: nodeXml NODE sections carry id/kind/title attributes and ",
+      "src/host/view.ts|runtime|The 262144-char cap only short-circuits the final sanitiser comparison in xmlSanitizedDrops, after xmlDecodedText (multi",
+      "src/host/view.ts|security|PlanView's xmlNodeTextMismatch oracle validates NODE bodies against renderedField(cleanNode.question) with no degraded b",
+      "src/host/view.ts|security|The stated 262144-char fail-closed cap in buildPlanView only short-circuits the final sanitiser comparison in xmlSanitiz",
+      "src/host/view.ts|security|buildPlanView fullPromptXml exposure requires simultaneous failure of complementary oracles, and all fail for a punctuat",
+      "src/host/view.ts|security|xmlNodeTextMismatch oracle includes renderedField(cleanNode.question) with no degraded blanking and regardless of whethe",
+      "src/host/view.ts|security|xmlOutsideNodeTextMismatch sentenceMismatch requires /[.!?]$ on every outside-NODE/attribute sentence, while the GOAL br"
     ]
   },
   "perLens": [
@@ -353,7 +391,7 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -381,7 +419,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-dd3877588aa9",
+    "runId": "ci-swcstudiospace/ultrathink-505-d178edd2f079",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
