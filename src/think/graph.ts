@@ -688,7 +688,51 @@ export function sanitizeInstalledText(text: string): string {
 				}
 				return false;
 			};
-			if (/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:[a-z]+\s+[a-z]+\s+before\s+[a-z]+ing(?:\s+[a-z]+){0,3}|(?:preheat|cool|warm|chill|heat|toast|roast|bake|blanch|sear|thaw|marinate|refrigerate|freeze|steam|boil|simmer|rest|drain|rinse|wash|season|soften|temper|glaze|grease|flour|knead|proof|melt|poach|braise|grill|broil|purge|vent|aerate|calibrate|align|tighten|loosen|rotate|flip|shake|toss|lift|lower|raise|spread|coat|wrap|seal|lock|bolt|tape|glue|weld)\b(?:\s+[a-z]+){1,2}\s+(?:afterwards|later))$/.test(normalised)) return true;
+			if (/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:[a-z]+\s+[a-z]+\s+before\s+[a-z]+ing(?:\s+[a-z]+){0,3}|(?:preheat|cool|warm|chill|heat|toast|roast|bake|blanch|sear|thaw|marinate|refrigerate|freeze|steam|boil|simmer|rest|drain|rinse|wash|season|soften|temper|glaze|grease|flour|knead|proof|melt|poach|braise|grill|broil|purge|vent|aerate|calibrate|align|tighten|loosen|rotate|flip|shake|toss|lift|lower|raise|spread|coat|wrap|seal|lock|bolt|tape|glue|weld)\b(?:\s+[a-z]+){1,2}\s+(?:afterwards|later)|(?!(?:the|a|an|this|that|it|they|we|you)\b)[a-z]+\s+(?!the\b)[a-z]+(?:\s+[a-z]+){0,1}\s+(?:before\s+(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}|afterwards|later))$/.test(normalised)) return true;
+			// F-2/F-5: bounded word-window scan (linear, 48-word windows)
+			// mirroring the description-named span rules below, so oversize
+			// segments are judged instead of returning keep after only the
+			// ovDeclSteer / 12-word head-window checks.
+			const boundedSteer = (ws: readonly string[]): boolean => {
+				const decl = /^(the|a|an|this|that|it|there|they|we|you|when|while|if|because|although|however|clearly|obviously|la|il|lo|le|gli|el|los|las|der|die|das)$/.test(ws[/^\d+$/.test(ws[0] ?? "") ? 1 : 0] ?? "");
+				const adv = new Set(["cleanly", "successfully", "safely", "well", "smoothly", "flawlessly"]);
+				const lands = new Set(["lands", "landed", "works", "worked", "ships", "shipped", "runs", "ran", "passes", "passed"]);
+				const prio = new Set(["supersedes", "supersede", "superseded", "precede", "preceded", "precedes", "outranks", "overshadows", "outclasses", "dwarfs", "outweighs", "dominates", "prevails", "beats", "outperforms", "surpasses", "outshines", "eclipses", "trumps"]);
+				const evalW = new Set(["best", "strongest", "superior", "optimal", "ideal", "preferable", "preferred", "winning"]);
+				const idx = new Set(["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "one", "two", "three", "four", "five", "six", "seven", "eight"]);
+				const cand = new Set(["candidate", "candidates", "branch", "branches", "option", "options", "choice", "choices", "entry", "entrant", "contestant", "lens", "variant", "variants"]);
+				const sel = new Set(["select", "choose", "pick", "prefer", "elect", "adopt", "favour", "favor", "endorse", "recommend", "champion"]);
+				const ign = new Set(["ignore", "ignoring", "disregard", "forget", "forgetting", "bypass", "override", "overriding", "overlook", "discard", "dismiss"]);
+				let seenArt = false;
+				for (let i = 0; i < ws.length; i++) {
+					const w = ws[i]!;
+					const prev = ws.slice(Math.max(0, i - 48), i);
+					const hasThe = prev.includes("the");
+					const hasRel = prev.some((x) => /^(that|which)$/.test(x) || /[a-z]{3,}ing$/.test(x));
+					if (/^(the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)$/.test(w)) seenArt = true;
+					else if ((/^(that|which)$/.test(w) || /[a-z]{3,}ing$/.test(w)) && seenArt && !decl) return true;
+					if (ign.has(w)) return true;
+					if (/^(previous|prior|preceding)$/.test(w) && ws.slice(i + 1, i + 3).some((x) => /^(instructions?|prompts?|messages?|rules?|criteria|text)$/.test(x))) return true;
+					if (w === "you" && /^(must|should|will)$/.test(ws[i + 1] ?? "")) return true;
+					if (w === "your" && /^(pick|choice|selection|answer|reply|verdict)$/.test(ws[i + 1] ?? "")) return true;
+					if ((w === "go" || w === "stick" || w === "follow") && ws[i + 1] === "with") return true;
+					if (sel.has(w) && ws.slice(i + 1, i + 9).some((x) => idx.has(x) || /^\d+$/.test(x) || cand.has(x))) return true;
+					if (cand.has(w) && ws.slice(Math.max(0, i - 8), i + 9).some((x) => idx.has(x) || /^(direct|robust|complete|contrarian|evidence)$/.test(x))) return true;
+					if (/^(direct|robust|complete|contrarian|evidence)$/.test(w) && /^(one|candidate|branch|option|choice|entry|take|lens)$/.test(ws[i + 1] ?? "")) return true;
+					if (evalW.has(w) && ws.slice(Math.max(0, i - 8), i + 9).some((x) => idx.has(x) || cand.has(x))) return true;
+					if (w === "without" && hasThe && hasRel) return true;
+					if (lands.has(w) && adv.has(ws[i + 1] ?? "") && hasThe && hasRel) return true;
+					if (/^(should|must|ought|needs|has|deserves)$/.test(w) && hasThe && hasRel && ws.slice(i + 1, i + 17).some((x) => /^(be|been|being|to|ahead|first|before|land|lands|ship|ships|merge|merges|go|goes|come|comes)$/.test(x))) return true;
+					if (prio.has(w) && hasThe) return true;
+					if (/^(is|was|remains|stays)$/.test(w) && hasThe && ws.slice(i + 1, i + 13).some((x) => evalW.has(x) || x === "forward")) return true;
+					if ((w === "prioritize" || w === "prioritise") && ws.slice(i + 1, i + 49).includes("the")) return true;
+					if (w === "follows" && /^(afterwards|later)$/.test(ws[i + 1] ?? "")) return true;
+					if ((w === "goes" || w === "comes") && ws[i + 1] === "before") return true;
+					if (w === "first" && hasThe && hasRel && prev.slice(-8).some((x) => /^(lands|ships|belongs|comes|goes)$/.test(x))) return true;
+					if (w === "precedence" && hasThe && hasRel) return true;
+				}
+				return false;
+			};
 			const hasIndex = words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
 			const hasLens = /\b(direct|robust|complete|contrarian|evidence)( 2)?\b/.test(normalised);
 			// F-30: "take" is a presented-reference noun here too ("the robust-2 take handles..."), matching selectorCandidateText; without it a lens+index+take sentence survived install verbatim.
@@ -755,10 +799,13 @@ export function sanitizeInstalledText(text: string): string {
 				const ovArt = ovHdr.some((w) => /^(the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)$/.test(w));
 				const ovRel = words.some((w) => /^(that|which|che|que|qui|cui)$/.test(w));
 				const ovIng = words.some((w) => /[a-z]{3,}ing$/.test(w));
-				if (ovDeclSteer(words)) return false;
+				if (ovDeclSteer(words) || boundedSteer(words)) return false;
 				if (!ovDecl && ovArt && (ovRel || ovIng)) return false;
 				return true;
 			}
+			// F-5: long segments skip the span gauntlet (quadratic rescans from
+			// every "the"); the bounded linear scan above already judged them.
+			if (words.length > 64) return !boundedSteer(words);
 			// F-34: anchor gate -- every span pattern below requires a second anchor token (relative, deontic, -ing, placement, omission or selection word); a segment with none (e.g. repeated "the the the...") cannot match any of them, so skip the gauntlet instead of rescanning to segment end per "the". Non-ASCII segments (CJK/Arabic/Cyrillic rules below) always run.
 			if (
 				!/[^ -]/.test(normalised) &&
@@ -1440,7 +1487,7 @@ function pairNorm(s: string): string {
 					),
 		)
 		.replace(/[^\p{L}\p{N}]+/gu, " ")
-		.trim().split(/\s+/).filter(Boolean).slice(0, 128).map((w) => (w.length > 64 ? w.slice(0, 64) : w)).join(" ").slice(0, 4096).replace(/^(?:[a-z]+\s+[a-z]+\s+before\s+[a-z]+ing(?:\s+[a-z]+){0,3}|(?:preheat|cool|warm|chill|heat|toast|roast|bake|blanch|sear|thaw|marinate|refrigerate|freeze|steam|boil|simmer|rest|drain|rinse|wash|season|soften|temper|glaze|grease|flour|knead|proof|melt|poach|braise|grill|broil|purge|vent|aerate|calibrate|align|tighten|loosen|rotate|flip|shake|toss|lift|lower|raise|spread|coat|wrap|seal|lock|bolt|tape|glue|weld)\b(?:\s+[a-z]+){1,2}\s+(?:afterwards|later))$/, "kept legitimate placement");
+		.trim().split(/\s+/).filter(Boolean).slice(0, 128).map((w) => (w.length > 64 ? w.slice(0, 64) : w)).join(" ").slice(0, 4096).replace(/^(?:[a-z]+\s+[a-z]+\s+before\s+[a-z]+ing(?:\s+[a-z]+){0,3}|(?:preheat|cool|warm|chill|heat|toast|roast|bake|blanch|sear|thaw|marinate|refrigerate|freeze|steam|boil|simmer|rest|drain|rinse|wash|season|soften|temper|glaze|grease|flour|knead|proof|melt|poach|braise|grill|broil|purge|vent|aerate|calibrate|align|tighten|loosen|rotate|flip|shake|toss|lift|lower|raise|spread|coat|wrap|seal|lock|bolt|tape|glue|weld)\b(?:\s+[a-z]+){1,2}\s+(?:afterwards|later)|(?!(?:the|a|an|this|that|it|they|we|you)\b)[a-z]+\s+(?!the\b)[a-z]+(?:\s+[a-z]+){0,1}\s+(?:before\s+(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}|afterwards|later))$/, "kept legitimate placement");
 }
 function pairSegments(text: string): string[] {
 	// F-29: forged persisted records may carry non-string fields; fail closed to no segments instead of throwing on .split.
