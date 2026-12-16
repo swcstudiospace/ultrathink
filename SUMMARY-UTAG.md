@@ -4,8 +4,9 @@
 - Enhancements: (4) SPE-47655 spawning grammar, (5) SPE-47656 validation gate
 - Baseline: origin/main `290ceaff0723dd32836c9f8797a2c956b6ffad6c` (P-SPE-21 PR #502 merged; the local clone's
   HEAD was the pre-merge `3fe7e7b3`, origin/main confirmed by `git fetch origin` + `git rev-parse origin/main`)
-- Branch: `wave2/u-tag`, fresh worktree from origin/main. No edits to `src/ship/`, `src/think/`,
-  the connector `bin/`, or `.gsd/`/`.planning/` state.
+- Branch: `wave2/u-tag`, fresh worktree from origin/main. No edits to `src/ship/`, the
+  connector `bin/`, or `.gsd/`/`.planning/` state. `src/think/double-uplift.ts` IS edited
+  in this PR (explicit `UpliftCheck` reason mapping in `runSecondUplift` - see Files changed).
 
 ## Per-enhancement outcome
 
@@ -88,7 +89,21 @@ evidence: the only writer of `state/<id>.*` session files is `bin/ultrathink-loo
 - `src/uplift/grammar.test.ts` - NEW: property acceptance (§8.1), malformed fixture (§8.2), baseline regression
 - `src/uplift/fixtures/baseline-specs.json` - NEW: the 10 forensic sessions (FORENSIC §2.5) reduced to session id + distinct-tag list only. The full fragment text is deliberately NOT committed: it exposed extensive internal programme architecture and operational detail far beyond what the distinct-tag-count regression test needs, so text is omitted entirely (not merely artefact-redacted) and the test synthesises a placeholder element per tag; distinct-tag counts unchanged. Consequence (F-6): this fixture is a tag-vocabulary oracle only - it does not exercise the forensic fragments' nesting/attributes/multiplicity, and no parse claim about the real fragments is made from it; shape regressions are covered synthetically in `grammar.test.ts`
 - `SUMMARY-UTAG.md` - this file
-- `.muse-review-artifacts/shadow-1.json` through `shadow-6.json` - STALE shadow artifacts for superseded heads are NOT committed (F-8): `.muse-review-artifacts/*` is gitignored with NO exception; the former `!shadow-1.json` exception/tombstone is removed - a committed bot artifact (even nulled) whose signer cannot be verified in-repo, and whose presence downstream tooling could parse as evidence, must not ship. Absence means no evidence: external tooling must treat a missing artifact as an error, never as `{}` empty/zero evidence; no in-repo code parses these as evidence (`src/ship/ci-suites.ts` regenerates `shadow-<round>.json` per run outside the committed tree); current-head evidence is regenerated per head outside the committed tree. (correction, F-4/F-13: the reviewed head instead truncated that file to the empty blob, leaving an empty TRACKED tombstone; the `.gitignore` rule alone does not untrack tracked files, so this patch deletes `.muse-review-artifacts/shadow-1.json` from the working tree/index - absence, not an empty tracked file, is the shipped state. The committing patch must include that deletion (`git rm --cached`/delete); a merely truncated/empty file does not satisfy F-8.)
+- `.gitignore` - ignores `.muse-review-artifacts/*` with no exception (does not by itself untrack an already-tracked file - see the shadow entry below)
+- `src/uplift/xml.ts` - tightened legacy seam: direct-root-child/root-namespace/inert-aware presence, self-closing counts as present, root_spawn rejection, input-size cap (see (5) above)
+- `src/uplift/xml.test.ts` - tests for the tightened seam
+- `src/uplift/run.ts` - live grammar gate in `runUplift`: enforce by default, only the staged trio's skeleton `missing_child` tolerated, no parse defect (entity/DOCTYPE/declaration/size) tolerated in enforce, explicit `advisory` is the sole opt-out
+- `src/uplift/run.test.ts` - `runUplift` gate tests: enforce/advisory, staged trio, root_spawn, and parse/entity/DOCTYPE/oversize blocking (a tolerated-shaped defect no longer smuggles unchecked violations past enforce)
+- `src/types.ts` - `UpliftResult.fallbackReason` vocabulary (`grammar_invalid:<code>`, `oversize_reply`, `truncated_reply`, `unparseable_reply`, ...)
+- `src/think/double-uplift.ts` - explicit `UpliftCheck` reason mapping in `runSecondUplift` (`truncated_reply`/`grammar_invalid:root_spawn`/`grammar_invalid:second_root`/`oversize_reply`/`unparseable_reply`)
+- `src/host/completion-gate.ts` - updated in this PR
+- `src/host/completion-gate.test.ts` - updated in this PR
+- `src/host/grokbot.ts` - updated in this PR
+- `src/host/host.test.ts` - updated in this PR
+- `src/kb/lifecycle.ts` - updated in this PR
+- `src/kb/lifecycle.test.ts` - updated in this PR
+- `src/workflow/worktree-fsm-coord.test.ts` - updated in this PR
+- `.muse-review-artifacts/shadow-1.json` through `shadow-6.json` - STALE shadow artifacts for superseded heads are NOT committed (F-8): `.muse-review-artifacts/*` is gitignored with NO exception; the former `!shadow-1.json` exception/tombstone is removed - a committed bot artifact (even nulled) whose signer cannot be verified in-repo, and whose presence downstream tooling could parse as evidence, must not ship. Absence means no evidence: external tooling must treat a missing artifact as an error, never as `{}` empty/zero evidence; no in-repo code parses these as evidence (`src/ship/ci-suites.ts` regenerates `shadow-<round>.json` per run outside the committed tree); current-head evidence is regenerated per head outside the committed tree. (correction, F-4/F-13: the reviewed head instead truncated that file to the empty blob, leaving an empty TRACKED tombstone; the `.gitignore` rule alone does not untrack tracked files, so the committing patch must delete `.muse-review-artifacts/shadow-1.json` from the tree/index (`git rm --cached`/delete) - absence, not an empty tracked file, is the shipped state; this session emptied the stale verdict content (no shell/git available here to untrack it), and a merely truncated/empty file does not by itself satisfy F-8.)
 
 ## Property results per request type (§8.1)
 All asserted in `grammar.test.ts` over benchmark specs per type (13 tests, all pass):
@@ -164,8 +179,9 @@ MERGE_GATE/SECRETS/SECURITY_REVIEW itself (`root_spawn`, any case/namespace) in 
 
 ## Cross-unit note
 Enhancement (9)'s FSM graph-state record (U-SHAPE, `src/think/`) must import the §4.1 vocabulary
-from `src/uplift/tag-registry.ts` rather than re-deriving it (GRAMMAR §4.3). No `src/think/` file
-was edited by this unit; no think/ hook was needed by the validator.
+from `src/uplift/tag-registry.ts` rather than re-deriving it (GRAMMAR §4.3). Correction:
+`src/think/double-uplift.ts` WAS edited by this PR (explicit `UpliftCheck` reason mapping in
+`runSecondUplift`); the validator itself adds no FSM graph-state record and needed no think/ hook.
 
 ## Deferred items
 1. Driver-side write of `state/<id>.spec.xml` - connector `bin/` (P-SPE-22 surface), deferred to

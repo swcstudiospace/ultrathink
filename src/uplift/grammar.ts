@@ -16,7 +16,8 @@
  *
  * Cross-unit note (P-SPE-23 Wave 2): the FSM graph-state record (enhancement 9, U-SHAPE /
  * src/think/) must import the §4.1 vocabulary from tag-registry.ts rather than re-deriving it.
- * No src/think/ file is edited by this unit.
+ * This PR also edits src/think/double-uplift.ts (explicit UpliftCheck reason mapping in
+ * runSecondUplift); no FSM graph-state record is added here.
  */
 import { createHash } from "node:crypto";
 import { ROOT_TAGS } from "../types.ts";

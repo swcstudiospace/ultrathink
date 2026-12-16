@@ -135,27 +135,25 @@ export async function runUplift(input: {
 		// back instead of returning source=llm unexamined. Explicit
 		// "advisory" opts out of this pass only; the seam checks above still
 		// applied in both modes.
+		// F-7/F-8: no parse defect is tolerated in enforce - not entity
+		// references, DOCTYPE/declaration placement, or size_exceeded. The
+		// former seamTolerated detail-substring filter dropped exactly those
+		// failures, and because validateSpecGrammar short-circuits on parse
+		// failures it left blocking empty, so a tolerated defect smuggled
+		// unchecked dangling-FSM/depth/duplicate/orphan violations past the
+		// gate; matching substrings of model-controlled detail text also let
+		// unrelated malformed names (e.g. <a:b:DOCTYPE>, an unbound
+		// <declaration:FOO>) masquerade as tolerated sites. Fixed-site
+		// tolerance cannot rescue the short-circuit (the later checks never
+		// ran on a malformed tree), so enforce tolerates only the staged
+		// trio's missing_child, keyed on the failure's fixed check/code/tag.
+		// Prolog comment/PI bytes the seam slice already dropped never reach
+		// this validator, so they remain llm; anything still present in the
+		// sanitised document blocks. "advisory" remains the sole opt-out.
 		const grammar = validateSpecGrammar(xml);
 		const staged = new Set(["OUT_OF_SCOPE", "ASSUMPTIONS", "AMBIGUITIES"]);
-		// F-6: tolerate only the seam-vs-grammar divergences the legacy seam
-		// deliberately accepts: grammar's size cap on the sanitised document
-		// (the seam already capped the raw reply; the code-owned ORIGINAL can
-		// push the sanitised form over it) and its stricter entity/declaration
-		// rules (custom/DOCTYPe entities, DOCTYPE/declaration placement,
-		// prolog comment/PI/CDATA outside the root - all dropped or skipped by
-		// findRootOpen/the seam slice). Structural malformed (stray "<",
-		// unclosed/mismatched elements) still blocks.
-		const seamTolerated = (f: (typeof grammar.failures)[number]): boolean =>
-			f.code === "size_exceeded" ||
-			(f.check === "parse" &&
-				f.code === "malformed" &&
-				/entity reference|bare "&"|DOCTYPE|declaration|outside the document element|processing instruction|XML declaration/.test(
-					f.detail,
-				));
 		const blocking = grammar.failures.filter(
-			(f) =>
-				!(f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)) &&
-				!seamTolerated(f),
+			(f) => !(f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)),
 		);
 		if (input.grammarGate !== "advisory" && blocking.length > 0) {
 			// Prefer a parse failure for the reason: the retained list is capped

@@ -152,23 +152,53 @@ describe("runUplift", () => {
 		expect(truncated.fallbackReason).toBe("unparseable_reply");
 	});
 
-	test("F-6: seam-tolerated divergences do not fall back in enforce (leading comment/PI, custom entity, oversize sanitised)", async () => {
+	test("F-7/F-8: no parse defect is tolerated in enforce (entity/DOCTYPE/oversize fall back; seam-dropped prolog still llm)", async () => {
 		const original = "add a clients list page";
+		// Leading comment/PI bytes are dropped by the seam slice before the
+		// grammar validator sees the sanitised document, so they stay llm.
 		for (const reply of [
 			`<!--c--><BUILD_PROMPT>${children}</BUILD_PROMPT>`,
 			`<?pi x?><BUILD_PROMPT>${children}</BUILD_PROMPT>`,
-			`<BUILD_PROMPT>${children.replace("<SCOPE>list</SCOPE>", "<SCOPE>&x;</SCOPE>")}</BUILD_PROMPT>`,
-			`<BUILD_PROMPT><!DOCTYPE X>${children}</BUILD_PROMPT>`,
 		]) {
 			const r = await runUplift({ original, grammarGate: "enforce", complete: async () => reply });
 			expect(r.source).toBe("llm");
 		}
+		// Defects still present in the sanitised document block in enforce;
+		// advisory remains the only opt-out.
+		for (const reply of [
+			`<BUILD_PROMPT>${children.replace("<SCOPE>list</SCOPE>", "<SCOPE>&x;</SCOPE>")}</BUILD_PROMPT>`,
+			`<BUILD_PROMPT><!DOCTYPE X>${children}</BUILD_PROMPT>`,
+			`<BUILD_PROMPT>${children}<a:b:DOCTYPE>x</a:b:DOCTYPE></BUILD_PROMPT>`,
+			`<BUILD_PROMPT>${children}<declaration:FOO>x</declaration:FOO></BUILD_PROMPT>`,
+		]) {
+			const r = await runUplift({ original, grammarGate: "enforce", complete: async () => reply });
+			expect(r.source).toBe("fallback");
+			expect(r.fallbackReason).toContain("grammar_invalid:");
+			const advisory = await runUplift({
+				original,
+				grammarGate: "advisory",
+				complete: async () => reply,
+			});
+			expect(advisory.source).toBe("llm");
+		}
+		// F-7: a tolerated-shaped defect must not smuggle unchecked violations
+		// (dangling FSM here) past enforce via the parse short-circuit.
+		const smuggled = `<BUILD_PROMPT>${children.replace("<SCOPE>list</SCOPE>", "<SCOPE>&x;</SCOPE>")}<SURF><TRANSITIONS><TRANSITION from="NOPE" to="DONE"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SURF></BUILD_PROMPT>`;
+		const smuggleResult = await runUplift({
+			original,
+			grammarGate: "enforce",
+			complete: async () => smuggled,
+		});
+		expect(smuggleResult.source).toBe("fallback");
+		expect(smuggleResult.fallbackReason).toContain("grammar_invalid:");
+		// Oversize sanitised document (code-owned ORIGINAL over the cap) blocks.
 		const big = await runUplift({
 			original: "x".repeat(1_000_100),
 			grammarGate: "enforce",
 			complete: async () => `<BUILD_PROMPT>${children}</BUILD_PROMPT>`,
 		});
-		expect(big.source).toBe("llm");
+		expect(big.source).toBe("fallback");
+		expect(big.fallbackReason).toBe("grammar_invalid:size_exceeded");
 	});
 
 	test("llm empty uses fallback", async () => {
