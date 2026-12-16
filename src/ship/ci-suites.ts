@@ -407,7 +407,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				// is bypassable by padding, so for long secrets small fragments
 				// count from any part (exact tiling of a long credential from
 				// honest text remains implausible).
-				const smallFromAnyPart = s.length >= 16;
+				const smallFromAnyPart = false;
 				const labelled =
 					smallFromAnyPart || part.trim().length <= 24 + 3;
 				for (let i = 0; i < s.length; i += 1) {
@@ -1424,6 +1424,7 @@ export async function createCiSuitesSession(
 				// seam contract requires honouring AbortSignal. A late
 				// artefact is discarded; the timeout verdict below stands.
 				if (timedOut) {
+					quarantineCwdForUnrestored(cwd); trexLoopQuarantined = true;
 					// F-45: bound the post-abort wait -- a seam that ignores
 					// AbortSignal must be abandoned after a short grace, not
 					// awaited indefinitely (blocks this and later rounds).

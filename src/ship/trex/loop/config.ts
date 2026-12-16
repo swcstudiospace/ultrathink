@@ -306,6 +306,30 @@ export function dangerousInterpreterFlag(
 	return undefined;
 }
 
+/** F-45/F-46: credential-shaped env names must never be copied into the sandbox from a checkout-supplied config. */
+export function isCredentialEnvName(name: string): boolean {
+	const n = name.trim();
+	if (!n) return true;
+	return /(^|[_-])(token|tokens|secret|secrets|password|passwd|credentials?|oauth|auth[_-]?token|access[_-]?key|private[_-]?key|api[_-]?key|session[_-]?key|client[_-]?secret)([_-]|$)/i.test(n)
+		|| /(token|secret|passwd|password|credential|oauth)/i.test(n)
+		|| /(_key|_KEY)$/.test(n) && !/^(MONKEY|TURKEY|KEYSTONE)$/i.test(n);
+}
+/** F-45: a required artifact must never be a CI-workflow, VCS, credential, or harness path -- writable binds there would persist PR writes into the collected patch. */
+export function isForbiddenRequiredArtifact(path: string): boolean {
+	const norm = path.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+	if (!norm || norm.startsWith("/") || norm.split("/").includes("..")) return true;
+	const segs = norm.split("/").filter((s) => s.length > 0 && s !== ".");
+	const base = (segs[segs.length - 1] ?? "").toLowerCase();
+	if (segs.some((s) => s === ".git" || s === ".github" || s === "node_modules")) return true;
+	if (/^(?:\.env(?:\.|$)|.*\.envrc?$)/i.test(base) || /\.(pem|key|p12|pfx|keystore)$/i.test(base)) return true;
+	if (["package.json", "bunfig.toml", "pyproject.toml", "cargo.toml", "go.mod", "deno.json", "deno.jsonc"].includes(base)) return true;
+	if (segs.some((s) => /^(?:test|tests|__tests__|fixture|fixtures|__fixtures__|snapshots?|__snapshots__|__mocks__|mocks?|e2e|cypress|playwright|spec|specs)$/i.test(s))) return true;
+	if (/\.(test|spec)\.[^/]+$/.test(base) || base.endsWith(".snap")) return true;
+	if (/^(?:jest|vitest|playwright|cypress)(\.config)?\./.test(base) || /^tsconfig(\..+)?\.json$/.test(base)) return true;
+	if (/^(?:procfile|earthfile|jenkinsfile)(?:[._-].*)?$/i.test(base) || /^\.gitlab-ci\.ya?ml$/.test(base) || /^(?:taskfile|rakefile|gnumakefile|makefile)(?:[._-].*)?$/i.test(base)) return true;
+	return false;
+}
+
 function positiveNumber(v: unknown, at: string, max: number): number {
 	if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v > max) {
 		throw new TrexLoopConfigError(at, `must be a finite number > 0 and <= ${max}`);
@@ -353,7 +377,10 @@ export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
 			"sandbox.maxOutputBytes",
 			16 * 1024 * 1024,
 		),
-		envAllowlist: stringList(raw.sandbox.envAllowlist, "sandbox.envAllowlist", false),
+		envAllowlist: stringList(raw.sandbox.envAllowlist, "sandbox.envAllowlist", false).filter((n) => {
+		if (isCredentialEnvName(n)) throw new TrexLoopConfigError("sandbox.envAllowlist", `credential-shaped env name "${n}" is refused (fail-closed)`);
+		return true;
+	}),
 		commandAllowlist: stringList(raw.sandbox.commandAllowlist, "sandbox.commandAllowlist", false),
 	};
 	// An empty (or PATH-less) env breaks bun/node startup spuriously;
@@ -393,10 +420,11 @@ export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
 				`inline-code interpreter flag "${dangerous}" is refused (fail-closed)`,
 			);
 		}
-		repos[repo] = {
-			command,
-			requiredArtifacts: stringList(entry.requiredArtifacts, `${at}.requiredArtifacts`, true),
-		};
+		const requiredArtifacts = stringList(entry.requiredArtifacts, `${at}.requiredArtifacts`, true);
+		for (const artifact of requiredArtifacts) {
+			if (isForbiddenRequiredArtifact(artifact)) throw new TrexLoopConfigError(`${at}.requiredArtifacts`, `required artifact "${artifact}" is a forbidden (.github/.git/harness/credential) path (fail-closed)`);
+		}
+		repos[repo] = { command, requiredArtifacts };
 	}
 
 	return {

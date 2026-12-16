@@ -117,6 +117,19 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 		expect(dangerousInterpreterFlag("bash", ["script.sh"])).toBeUndefined();
 	});
 
+	test("F-45/F-46: credential env names and forbidden required artifacts are rejected", () => {
+		for (const n of ["GH_TOKEN", "MUSE_OAUTH_TOKEN", "AWS_SECRET_ACCESS_KEY", "MY_API_KEY"]) {
+			const bad = structuredClone(fixture) as { sandbox: { envAllowlist: string[] } };
+			bad.sandbox.envAllowlist = ["PATH", n];
+			expect(() => resolveTrexLoopConfig(bad)).toThrow(/credential/);
+		}
+		for (const a of [".github/workflows/pwn.yml", ".git/hooks/x", "src/foo.test.ts", "package.json"]) {
+			const bad = structuredClone(fixture) as { repos: Record<string, { requiredArtifacts: string[] }> };
+			bad.repos["swcstudiospace/katalyst"]!.requiredArtifacts = [a];
+			expect(() => resolveTrexLoopConfig(bad)).toThrow(/requiredArtifacts/);
+		}
+	});
+
 	test("unknown repo resolves NOT_RUNNABLE, never a guessed command", () => {
 		const config = resolveTrexLoopConfig(fixture);
 		const resolution = resolveRuntimeCheck(config, "acme/never-configured");

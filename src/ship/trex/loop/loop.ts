@@ -65,7 +65,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
+import { isForbiddenRequiredArtifact, resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
 import {
 	extractErrors,
 	missingArtifactError,
@@ -1416,7 +1416,7 @@ async function restorePaths(
 			const fp = before.fingerprints.get(rel);
 			if (!fp?.startsWith("link:")) return true;
 			const rest = fp.slice(5);
-			const m = /:t:(?:\d+:[\d.eE+-]+:[\d.eE+-]+:[\d.eE+-]+:\d+|unreadable)$/.exec(rest);
+			const m = /:t:(?:\d+:[\d.eE+-]+:[\d.eE+-]+:[\d.eE+-]+:\d+|outside(?:-dir|-file)?|unreadable)$/.exec(rest);
 			const target = m ? rest.slice(0, m.index) : rest;
 			try {
 				return readlinkSync(a) === target;
@@ -1475,6 +1475,7 @@ async function restorePaths(
 			fingerprintCache.delete(seenAbs);
 			continue;
 		}
+		if (before.enumerationTruncated) { unrestored.push(path); fingerprintCache.delete(join(root, path)); continue; }
 		// F-45: a path NOT seen in the baseline enumeration is a proven
 		// creation (snapshot enumeration uses expanded budgets, below) --
 		// delete it even when the fingerprint walk truncated. Pre-existing
@@ -1547,11 +1548,10 @@ async function restorePaths(
 					fingerprintCache.delete(abs);
 					continue;
 				}
-				removePathNoFollow(abs);
 				const rest = fp.slice(5);
 				// F-49: the `:t:` suffix is appended last; parse it anchored
 				// at the end so a target containing `:t:` is not truncated.
-				const suffixMatch = /:t:(?:\d+:[\d.eE+-]+:[\d.eE+-]+:[\d.eE+-]+:\d+|unreadable)$/.exec(
+				const suffixMatch = /:t:(?:\d+:[\d.eE+-]+:[\d.eE+-]+:[\d.eE+-]+:\d+|outside(?:-dir|-file)?|unreadable)$/.exec(
 					rest,
 				);
 				const sepAt = suffixMatch ? suffixMatch.index : -1;
@@ -1596,7 +1596,7 @@ async function restorePaths(
 					fingerprintCache.delete(abs);
 					continue;
 				}
-				symlinkSync(linkTarget, abs);
+				removePathNoFollow(abs); symlinkSync(linkTarget, abs);
 				// F-30: restore captured through-link target bytes (only
 				// through the recreated link, whose text matches baseline).
 				const targetBytes = before.contents.get(path);
@@ -2002,9 +2002,8 @@ async function snapshotTree(
 						// fail-closed direction for links (audit, not silent trust).
 						// F-46: an outside-root dir target churns ordinarily;
 						// fingerprint only the link text for it, never its stat.
-						suffix =
-							tStat.isDirectory() && !snapTargetInside(abs)
-								? ":t:outside-dir"
+						suffix = !snapTargetInside(abs)
+								? ":t:outside"
 								: `:t:${tStat.mode}:${tStat.size}:${tStat.mtimeMs}:${tStat.ctimeMs}:${tStat.ino}`;
 						if (
 							opts.captureContents === true &&
@@ -2344,6 +2343,7 @@ function isAllowedRunWrite(
 	requiredArtifacts: readonly string[],
 	before?: TreeSnapshot,
 ): boolean {
+	if (isForbiddenRequiredArtifact(path) || isForbiddenFixerFile(path)) return false;
 	// F-48: an explicitly required artifact (or a path under/above it)
 	// is an allowed write even when its name contains a harness word.
 	const artifactAllowed = requiredArtifacts.some((artifact) => {
@@ -2377,7 +2377,8 @@ function isAllowedRunWrite(
 /** F-45/F-46: an exact required artifact, or an ancestor directory that
  * must survive so restoring it cannot recursively delete the artifact. */
 function isKeptArtifactPath(path: string, requiredArtifacts: readonly string[]): boolean {
-	return requiredArtifacts.some((artifact) => {
+	if (isForbiddenRequiredArtifact(path) || isForbiddenFixerFile(path)) return false;
+	return requiredArtifacts.some((artifact) => { if (isForbiddenRequiredArtifact(artifact)) return false;
 		const base = artifact.replace(/\/+$/, "");
 		return path === base || base.startsWith(`${path}/`);
 	});
@@ -2616,6 +2617,7 @@ function classify(
 	// after (runner placeholder or empty touch) does not count as produced.
 	const EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 	const missing = check.requiredArtifacts.filter((artifact) => {
+		if (isForbiddenRequiredArtifact(artifact)) return true;
 		if (!found.has(artifact)) return true;
 		// Round-2 F-47: a caller-injected checker saying "exists" is NOT
 		// authoritative over the empty-file/symlink/kind checks below --
@@ -2982,7 +2984,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	// F-46/F-48: typed writable specs -- kind from the baseline snapshot when
 	// the artifact existed there, else undefined (runner fallback/slash rule).
 	const writableSpecsFor = (baseline?: TreeSnapshot) =>
-		check.requiredArtifacts.map((artifact) => {
+		check.requiredArtifacts.filter((a) => !isForbiddenRequiredArtifact(a)).map((artifact) => {
 			const path = artifact.replace(/\/+$/, "");
 			const fp = baseline?.fingerprints.get(path);
 			return {
@@ -3443,11 +3445,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				const reappeared = changedSince(preFixerSnapshot, reaudit);
 				releaseAndForget(reaudit);
 				if (reappeared.length > 0) {
-					killFixerSpawnedProcesses(snapshotLivePids());
+					killFixerSpawnedProcesses(fixerPidsBefore);
 					const again = await restorePaths(input.cwd, preFixerSnapshot, reappeared);
 					for (const p of again) if (!unrestoredFixer.includes(p)) unrestoredFixer.push(p);
 					for (const p of reappeared)
 						if (!unrestoredFixer.includes(p)) unrestoredFixer.push(p);
+					if (reappeared.length > 0) unrestoredRestoreRoots.add(input.cwd);
 				}
 			}
 			transition(

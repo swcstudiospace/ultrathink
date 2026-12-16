@@ -49,7 +49,7 @@ import {
 } from "node:fs";
 import { constants, homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
-import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
+import { dangerousInterpreterFlag, isCredentialEnvName, isForbiddenRequiredArtifact, type TrexSandboxConfig } from "./config.ts";
 import { redactSecrets } from "../../../redact.ts";
 
 // F-51 (round 3): no exit-code-to-signal mapping. Bubblewrap forwards a
@@ -100,7 +100,7 @@ export function buildSandboxEnv(
 	let stripped = 0;
 	for (const [name, value] of Object.entries(source)) {
 		if (value === undefined) continue;
-		if (allowlist.includes(name)) env[name] = value;
+		if (allowlist.includes(name) && !isCredentialEnvName(name)) env[name] = value;
 		else stripped += 1;
 	}
 	return { env, stripped };
@@ -437,7 +437,7 @@ export function buildTrexSandboxArgs(
 	const boundWritableRel: string[] = [];
 	for (const rawRel of opts.writablePaths ?? []) {
 		const rel = normalizeWritablePath(rawRel).path;
-		if (!rel || rel.includes("..") || rel.startsWith("/")) continue;
+		if (!rel || rel.includes("..") || rel.startsWith("/") || isForbiddenRequiredArtifact(rel)) continue;
 		// F-28: refuse symlink components / paths escaping cwd; a bind of
 		// the symlink target would persist sandbox writes on the host.
 		const contained = containedWritableRealpath(opts.cwd, rel);
@@ -891,7 +891,7 @@ export function createSandboxRunner(
 			const spec = normalizeWritablePath(rawSpec);
 			const rel = spec.path;
 			const segs = rel.split("/").filter((s) => s.length > 0 && s !== ".");
-			if (segs.length === 0 || segs.some((s) => s === "..")) continue;
+			if (segs.length === 0 || segs.some((s) => s === "..") || isForbiddenRequiredArtifact(rel)) continue;
 			let cur = options.cwd;
 			let symlinked = false;
 			for (const seg of segs) {
