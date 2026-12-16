@@ -995,6 +995,36 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 		expect(posts[0]?.reason).not.toContain("Dependabot");
 	});
 
+	test("a hostile PR author login cannot inject a workflow command or newline into the degraded surfaces", async () => {
+		const env: Record<string, string | undefined> = {
+			REPO: "acme/app",
+			PR_NUMBER: "9",
+			HEAD_REF: "feat/x",
+			PR_AUTHOR_LOGIN: "evil\n::warning::pwned%0A",
+			HOME: "/nonexistent-ci-home",
+		};
+		const { run } = degradedSeams();
+		const posts: SkippedPost[] = [];
+		const logged: string[] = [];
+		const realLog = console.log;
+		console.log = (...args: unknown[]) => {
+			logged.push(args.join(" "));
+		};
+		try {
+			expect(await main(env, { run, postSkipped: captureSkipped(posts) })).toBe(2);
+		} finally {
+			console.log = realLog;
+		}
+		expect(posts[0]?.reason).not.toContain("::warning");
+		expect(posts[0]?.reason).toContain("PR author: evilwarningpwned0A");
+		const annotation = logged.find((line) =>
+			line.startsWith("::error title=Ultrathink Muse Review"),
+		);
+		expect(annotation).toBeDefined();
+		expect(annotation).not.toContain("\n");
+		expect(logged.some((line) => line.startsWith("::warning"))).toBe(false);
+	});
+
 	test("degraded path without a resolvable head SHA still exits 2 and posts nothing", async () => {
 		const env: Record<string, string | undefined> = {
 			REPO: "acme/app",

@@ -179,12 +179,20 @@ function short(text: string): string {
  * so the log names the origin.
  */
 function uncredentialedReason(base: string, login: string | undefined): string {
-	const origin = login?.trim();
+	// A GitHub login is [A-Za-z0-9-] plus the `[bot]` suffix; the env value is
+	// still attacker-influenced text, so anything else is dropped before it can
+	// reach the annotation or the check summary.
+	const origin = login?.replace(/[^A-Za-z0-9[\]-]/g, "").slice(0, 60);
 	if (!origin) return base;
 	if (origin.toLowerCase() === "dependabot[bot]") {
 		return `${base}; Dependabot-triggered runs receive no org/repo secrets, so no leg can be credentialed for this PR origin (dependabot[bot]) - manual review required`;
 	}
 	return `${base} (PR author: ${origin})`;
+}
+
+/** Escape a workflow-command message body (actions/toolkit `escapeData`): `%`, CR and LF only. */
+function workflowCommandData(text: string): string {
+	return text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 }
 
 /**
@@ -213,7 +221,7 @@ function exitDegradedUncredentialed(input: {
 	// POST below is refused (Dependabot-triggered tokens are API-restricted on
 	// some surfaces, and gh may be missing entirely on self-hosted runners).
 	console.log(
-		`::error title=Ultrathink Muse Review skipped - manual review required::${input.reason}`,
+		`::error title=Ultrathink Muse Review skipped - manual review required::${workflowCommandData(input.reason)}`,
 	);
 	const view = run(["gh", "pr", "view", String(input.prNumber), "--json", "headRefOid"], {
 		cwd,
