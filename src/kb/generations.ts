@@ -508,7 +508,31 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		return best;
 	};
 	const paths = new Set<string>();
+	// F-16: ancestor guard like walkRepoSource: a symlink expansion that
+	// re-enters this same (physical repo root, commit) under a longer alias
+	// prefix (e.g. a submodule-internal `loop -> ../` containing the gitlink
+	// again) is a cycle and must be suppressed, not recursed unboundedly.
+	// Sibling aliases to the same tree are unaffected: the stack holds only
+	// the current recursion chain. Keyed by dev:ino (case-fold safe).
+	const collectStack: string[] = [];
+	const collectKeyOf = (repoRoot: string, commit: string): string => {
+		let canon = resolve(repoRoot);
+		try {
+			canon = repoRealpathSync(canon);
+		} catch {
+			// Fall back to the resolved path string.
+		}
+		try {
+			const st = statSync(canon);
+			return `${st.dev}:${st.ino}\0${commit}`;
+		} catch {
+			return `${canon}\0${commit}`;
+		}
+	};
 	const collect = (repoRoot: string, commit: string, prefix: string): void => {
+		const collectKey = collectKeyOf(repoRoot, commit);
+		if (collectStack.includes(collectKey)) return;
+		collectStack.push(collectKey);
 		const tree = treeOf(repoRoot, commit);
 		for (const [p, entry] of tree) {
 			const full = prefix === "" ? p : `${prefix}/${p}`;
@@ -665,6 +689,7 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 				}
 			}
 		}
+		collectStack.pop();
 	};
 	collect(rootAbs, headSha, "");
 	return { paths, text: (relPath) => resolveInTree(rootAbs, headSha, relPath, new Set()) };
@@ -2083,7 +2108,7 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		// stays allowed, F-17) rather than be treated as not-walked
 		// while a generation is recorded.
 		!/[\x00-\x08\x0a-\x1f\x7f]/.test(path) &&
-		!(sep === "\\" && path.includes("\\")) &&
+		!path.includes("\\") &&
 		path.split("/").every(
 			(seg) =>
 				seg !== "" &&

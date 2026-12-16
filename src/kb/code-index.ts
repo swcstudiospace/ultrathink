@@ -1343,13 +1343,9 @@ export function migrateIndexDb(db: Database): void {
 				}
 				expectedChunks ??=
 					db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM chunks").get()?.n ?? 0;
-				needsBackfill =
-					kbSum !== expectedChunks ||
-					db
-						.query<Record<string, never>, []>(
-							`SELECT 1 FROM (SELECT path, COUNT(*) AS n FROM chunks GROUP BY path) c LEFT JOIN kb_files k ON k.path = c.path WHERE k.path IS NULL OR k.chunk_count != c.n UNION ALL SELECT 1 FROM kb_files k WHERE k.chunk_count > 0 AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.path = k.path) LIMIT 1`,
-						)
-						.get() != null;
+				// O(1) healthy case: SUM vs stamp alone decides; the detailed
+				// per-path GROUP BY scan must not run on every open.
+				needsBackfill = kbSum !== expectedChunks;
 			}
 		}
 		if (needsBackfill)
