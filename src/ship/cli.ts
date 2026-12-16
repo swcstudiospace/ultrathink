@@ -382,203 +382,6 @@ function authenticatedGhUser(github: Github): string | undefined {
 		: undefined;
 }
 
-/** Lexical path of the trusted sessions dir (the anchor-key trust domain). */
-function sessionsLexical(): string {
-	return resolve(join(defaultStateDir(), "sessions"));
-}
-/** Session id for proof binding: state filename stem, never a record field a planter controls. */
-function sessionStem(statePath: string): string {
-	const name = resolve(statePath).split(sep).pop() ?? "";
-	return name.endsWith(".json") ? name.slice(0, -".json".length) : name;
-}
-/** Anchor key for proof HMACs; undefined unless a genuine key validates (absent/corrupt/trust-pin mismatch all fail closed). */
-function proofKey(): Buffer | undefined {
-	return readTrustedAnchorKey(sessionsLexical()) ?? undefined;
-}
-/** Sorted lowercased origin repos the record proves; part of the binding proof so a planted `workRepos` rewrite invalidates it (F-4). */
-function proofOrigins(record: ShipRecord | undefined): string[] {
-	return sessionOriginRepos(record)
-		.map((r) => r.toLowerCase())
-		.sort();
-}
-/** Sessions-dir identity (dev/ino/real/parent) bound into proofs (F-7): a cloned mirror in a different directory inode fails even after a re-anchor under the genuine key. */
-function sessionsCoreString(): string {
-	try {
-		const lexical = sessionsLexical();
-		const st = lstatSync(lexical);
-		const pst = lstatSync(dirname(lexical));
-		return `${st.dev}:${st.ino}:${realpathSync(lexical)}:${pst.dev}:${pst.ino}`;
-	} catch {
-		return "";
-	}
-}
-/** Canonical binding-proof inputs: session stem + PR tuple (incl. full head/author) + origins + sessions-dir identity. */
-function bindingMacHex(
-	key: Buffer,
-	session: string,
-	pr: PrRef,
-	origins: string[],
-	phase: string,
-	slot: string,
-): string {
-	return createHmac("sha256", key)
-		.update(
-			JSON.stringify([
-				session,
-				pr.number,
-				(prRepo(pr) ?? "").toLowerCase(),
-				pr.url.toLowerCase(),
-				pr.head.toLowerCase(),
-				pr.base,
-				(pr.author ?? "").toLowerCase(),
-				origins,
-				phase,
-				slot,
-				sessionsCoreString(),
-			]),
-		)
-		.digest("hex");
-}
-/** Canonical merge-proof inputs: binding inputs plus the exact mergedAt and merge SHA (F-5). */
-function mergeMacHex(
-	key: Buffer,
-	session: string,
-	pr: PrRef,
-	origins: string[],
-	mergedAt: number,
-	mergeSha: string | undefined,
-	phase: string,
-	slot: string,
-): string {
-	return createHmac("sha256", key)
-		.update(
-			JSON.stringify([
-				session,
-				pr.number,
-				(prRepo(pr) ?? "").toLowerCase(),
-				pr.url.toLowerCase(),
-				pr.head.toLowerCase(),
-				pr.base,
-				(pr.author ?? "").toLowerCase(),
-				origins,
-				mergedAt,
-				(mergeSha ?? "").toLowerCase(),
-				phase,
-				slot,
-				sessionsCoreString(),
-			]),
-		)
-		.digest("hex");
-}
-function macEqual(given: string | undefined, expected: string): boolean {
-	// F-8: type-corrupt stored proofs (number/object/null) fail closed, never throw.
-	if (typeof given !== "string") return false;
-	const g = Buffer.from(given, "utf8");
-	const e = Buffer.from(expected, "utf8");
-	return g.length === e.length && timingSafeEqual(g, e);
-}
-/** True only when `pr.bindingProof` is a valid HMAC under the anchor key for this session/record (F-4). */
-function verifyPrProof(
-	record: ShipRecord | undefined,
-	session: string,
-	pr: PrRef,
-	phase: string = "pr-open",
-	slot: string = "live",
-): boolean {
-	const key = proofKey();
-	if (!key) return false;
-	return macEqual(
-		pr.bindingProof,
-		bindingMacHex(key, session, pr, proofOrigins(record), phase, slot),
-	);
-}
-/**
- * Author continuity (F-6/F-11): a recorded author matching GitHub's status author
- * suffices on its own (bot/installation tokens may have no `gh api user` identity);
- * only legacy author-less refs require status author == authenticated user.
- */
-function authorOk(pr: PrRef, status: PrStatus | undefined, authUser: string | undefined): boolean {
-	if (!status?.author) return false;
-	if (pr.author !== undefined) return status.author.toLowerCase() === pr.author.toLowerCase();
-	return authUser !== undefined && status.author.toLowerCase() === authUser.toLowerCase();
-}
-/**
- * Binding-proof check with the legacy migration path (F-6): author-present refs
- * require a valid proof; legacy author-less refs predate the proof/author stamp
- * and verify via authorOk (GitHub author == authenticated user) instead. A
- * present-but-corrupt/non-string proof never verifies (F-8).
- */
-function proofOk(
-	record: ShipRecord | undefined,
-	session: string,
-	pr: PrRef,
-	phase: string = "pr-open",
-	slot: string = "live",
-): boolean {
-	if (pr.author === undefined) return true;
-	if (typeof pr.bindingProof !== "string") return false;
-	return verifyPrProof(record, session, pr, phase, slot);
-}
-/** True only when the entry's `mergeProof` binds its exact mergedAt (and GitHub merge SHA when known) under the anchor key (F-5). */
-function verifyMergeProof(
-	record: ShipRecord | undefined,
-	session: string,
-	pr: PrRef,
-	entry: { mergedAt?: unknown; mergeProof?: unknown },
-	mergeSha: string | undefined,
-): boolean {
-	const key = proofKey();
-	if (!key || typeof entry.mergeProof !== "string") return false;
-	if (typeof entry.mergedAt !== "number" || !Number.isFinite(entry.mergedAt)) return false;
-	return macEqual(
-		entry.mergeProof,
-		mergeMacHex(key, session, pr, proofOrigins(record), entry.mergedAt, mergeSha, "merged", "live"),
-	);
-}
-/**
- * Recovery key loading (F-7): a provably corrupt key (bad hex/size/mode/uid or trust-pin
- * mismatch) is rotated only on the operator-reset path; a valid genuine key is reused,
- * never rotated (F-6). Absent creates fresh.
- */
-function ensureAnchorKeyForRecovery(lexical: string): Buffer | undefined {
-	return readAnchorKeyFileBound(lexical) === undefined
-		? ensureAnchorKey(lexical, true)
-		: ensureAnchorKey(lexical, false);
-}
-/**
- * Missing-anchor recovery (F-6/F-7): never durably pin an arbitrary directory occupying
- * the pathname once the reset is armed. Re-anchoring is allowed only for a first-ever
- * anchoring (no key yet) or an empty sessions dir (legit delete/recreate); a non-empty
- * dir with an existing genuine key means the anchor was deleted around planted content.
- * A corrupt key is rotated first (F-7), after which the old anchor MAC is void anyway.
- */
-/** True when the sessions dir holds no session files (corrupt-key recovery may only re-anchor an empty dir, never a planted mirror). */
-function sessionsDirEmpty(lexical: string): boolean {
-	try {
-		return readdirSync(lexical).length === 0;
-	} catch {
-		return false;
-	}
-}
-function missingAnchorRecoverable(lexical: string, candidate: SessionsAnchor): boolean {
-	if (!sessionsAnchorReset()) return false;
-	const bound = readAnchorKeyFileBound(lexical);
-	if (bound === null) {
-		// Fresh install: no key yet, so the reset creates the first key (writeAnchor needs an existing genuine key).
-		if (!ensureAnchorKey(lexical, false)) return false;
-	} else if (bound === undefined) {
-		// Corrupt key: rotate only into an empty sessions dir, never pin a non-empty planted mirror as the trust root.
-		if (!sessionsDirEmpty(lexical) || !ensureAnchorKey(lexical, true)) return false;
-	}
-	// F-7: with a VALID genuine key (bound !== undefined) the operator-armed reset
-	// re-anchors even a non-empty sessions dir - proofs are sessions-dir-bound, so a swapped mirror's cloned proofs fail after re-anchor. That is the genuine recovery:
-	// removing only .sessions-anchor.json, keeping the key, and re-running with
-	// ULTRATHINK_SESSIONS_ANCHOR_RESET=1 must restore the anchor while existing
-	// binding/merge proofs (keyed by the kept key) stay valid. Deleting the valid
-	// key is never the recovery path.
-	return writeAnchor(lexical, candidate, false);
-}
-
 /** owner/repo parsed from a GitHub PR status url, when it carries one. */
 function statusUrlRepo(url: unknown): string | undefined {
 	if (typeof url !== "string") return undefined;
@@ -2385,12 +2188,9 @@ function closeSessionsPins(): void {
 	poisonedPins.clear();
 	// F-6: clear stale anchor-failure so a later symlink failure cannot surface it.
 	sessionsPinFailure = undefined;
-	// F-8: burn any still-armed one-shot reset at the invocation boundary - an
-	// invocation that surfaced no failure must not leave an inherited env var
-	// armed for a later swapped-mirror re-anchor in a long-lived importer.
-	// runShip clears it only when the env var is no longer "1" at invocation
-	// start (fresh operator action in a new process).
-	burnAnchorReset();
+	// F-8: do NOT clear anchorResetConsumed here - the one-shot reset stays consumed
+	// for the process while the env var remains set; runShip clears it only when the
+	// env var is no longer "1" at invocation start (fresh operator action in a new process).
 }
 /** Operator-explicit anchor recovery (F-6): a legit delete/recreate or migration in a fresh process re-anchors only when the operator opts in for one run. */
 function sessionsAnchorReset(): boolean {
@@ -2406,7 +2206,7 @@ const lastPinAtBoundary = new Set<string>();
 let sessionsPinFailure: string | undefined;
 const ANCHOR_RECOVERY =
 	"sessions anchor (.sessions-anchor.json) is missing, corrupt, or mismatched; recover by re-running with ULTRA" +
-	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one: keep a valid anchor key file (deleting it invalidates every binding/merge proof), remove only .sessions-anchor.json if it is corrupt or mismatched so the reset re-anchors the existing sessions under the kept key, and remove the anchor key file named in the failure only if that key file itself is corrupt (bad hex/size/mode/owner)";
+	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one and removing .sessions-anchor.json if it is corrupt or mismatched";
 /** Burns the one-shot anchor reset for this process (F-6): any surfaced/missing/symlink failure consumes it, so a long-lived importer's inherited env cannot later re-anchor an attacker-swapped mirror. */
 function burnAnchorReset(): void {
 	if (sessionsAnchorReset()) anchorResetConsumed = true;
@@ -2421,12 +2221,7 @@ function sessionsFailureOutput(reason: string): Output {
 	// Recovery needs a fresh operator action (env unset, then set again).
 	burnAnchorReset();
 	return failure
-		? {
-				ok: false,
-				done: false,
-				reason: `${reason}: ${failure}; anchor key: ${anchorKeyPath(sessionsLexical())} (keep a valid key - deleting it invalidates all proofs; remove it only if corrupt, then re-run with ULTRATHINK_SESSIONS_ANCHOR_RESET=1 to re-anchor)`,
-				next: failure,
-			}
+		? { ok: false, done: false, reason: `${reason}: ${failure}`, next: failure }
 		: { ok: false, done: false, reason };
 }
 /** Anchors (dev/ino) this process proved deleted via its fd; only boundary-proven deletions (boundary=true, recorded at an invocation end) may replace the persistent anchor - a deletion proven mid-invocation from an active pin never does (F-4). */
@@ -2674,23 +2469,11 @@ function sessionsPin(): SessionsPin | undefined {
 		};
 		const anchor = readAnchor(lexical);
 		if (anchor === undefined) {
-			// F-7: a corrupt anchor key is recoverable on the one-shot reset: rotate the provably corrupt key (never a valid genuine key), then replace the now-void anchor for the verified dir. A merely corrupt anchor file still fails closed until removed (missing-anchor path below).
-			const keyCorrupt = readAnchorKeyFileBound(lexical) === undefined;
-			if (
-				!(
-					keyCorrupt &&
-					sessionsAnchorReset() &&
-					sessionsDirEmpty(lexical) &&
-					ensureAnchorKey(lexical, true) !== undefined &&
-					writeAnchor(lexical, candidate, true)
-				)
-			) {
-				sessionsPinFailure = ANCHOR_RECOVERY;
-				closeSync(fd);
-				fd = undefined;
-				return undefined;
-			}
-			anchorResetConsumed = true;
+			// F-5/F-6: a present corrupt anchor is never re-anchored by env alone (it carries no identity to prove deletion against, so a swapped mirror would stick); the operator removes the anchor file after verifying the dir, then the one-shot reset re-anchors the missing-anchor case below.
+			sessionsPinFailure = ANCHOR_RECOVERY;
+			closeSync(fd);
+			fd = undefined;
+			return undefined;
 		} else if (anchor) {
 			// A whole-call swap completed before this process started mismatches the
 			// persistent anchor and fails closed (F-7); only an anchor this process
@@ -2722,14 +2505,8 @@ function sessionsPin(): SessionsPin | undefined {
 						last.dev === anchor.dev &&
 						last.ino === anchor.ino &&
 						pinWasDeleted(last));
-				// F-6: never rotate a genuine key on recovery - ensureAnchorKey(false)
-				// trusts the existing key (or creates one when absent) instead of
-				// unlinking it, so an armed reset meeting a swapped mirror before
-				// this process's first pin cannot destroy the genuine HMAC key.
 				const mayReplace =
-					deletionProven &&
-					sessionsAnchorReset() &&
-					ensureAnchorKeyForRecovery(lexical) !== undefined;
+					deletionProven && sessionsAnchorReset() && ensureAnchorKey(lexical, true) !== undefined;
 				if (!mayReplace || !writeAnchor(lexical, candidate, true)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
@@ -2744,7 +2521,10 @@ function sessionsPin(): SessionsPin | undefined {
 			// F-5: a missing anchor is never bootstrapped from whatever dir sits at the
 			// pathname (empty or not) - only the operator reset re-anchors (F-6);
 			// deleting the anchor + installing an empty mirror cannot self-anchor.
-		} else if (!missingAnchorRecoverable(lexical, candidate)) {
+		} else if (
+			!sessionsAnchorReset() ||
+			!(ensureAnchorKey(lexical, true) && writeAnchor(lexical, candidate, false))
+		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
 			sessionsPinFailure = ANCHOR_RECOVERY;
 			closeSync(fd);
@@ -2931,24 +2711,15 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	if (!inSessionsDir(ctx.statePath))
 		return sessionsFailureOutput("state path is not in a sessions directory");
 	const urlRepo = statusUrlRepo(status?.url);
-	// F-11: authenticated-user identity is required only when available; a bot/
-	// installation token with no `gh api user` user still relies on GitHub's
-	// verified status author (and, on a same-PR rebind, recorded-author continuity).
-	const priorAuthorForBind =
-		priorPr && typeof priorPr.author === "string" ? priorPr.author : undefined;
-	// F-4: fail closed without an authenticated identity unless a recorded prior author continues.
-	const bindAuthorOk =
-		!!status?.author &&
-		((priorAuthorForBind !== undefined &&
-			status.author.toLowerCase() === priorAuthorForBind.toLowerCase()) ||
-			(authUser !== undefined && status.author.toLowerCase() === authUser.toLowerCase()));
 	if (
 		pr.repo === undefined ||
 		originMismatch(record, pr.repo) ||
 		!status ||
 		status.state !== "OPEN" ||
 		forkUnproven(status, pr.repo) ||
-		!bindAuthorOk ||
+		!status.author ||
+		!authUser ||
+		status.author.toLowerCase() !== authUser.toLowerCase() ||
 		urlRepo === undefined ||
 		urlRepo.toLowerCase() !== pr.repo.toLowerCase() ||
 		!headVerified(status, pr.head)
@@ -2982,28 +2753,11 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 			done: false,
 			reason: replace ? "replacement PR not verified on GitHub" : "PR not verified on GitHub",
 		};
-	// F-4: stamp a per-file binding proof under the anchor key; without a genuine key no bind lands.
-	const bindKey = proofKey();
-	if (!bindKey)
-		return {
-			ok: false,
-			done: false,
-			reason: replace ? "replacement PR not verified on GitHub" : "PR not verified on GitHub",
-		};
-	const bindingProof = bindingMacHex(
-		bindKey,
-		sessionStem(ctx.statePath),
-		{ ...pr, head: status?.headSha ?? pr.head, base: provenBase, author: status?.author },
-		proofOrigins(record),
-		"pr-open",
-		"live",
-	);
 	const boundPr: PrRef = {
 		...pr,
 		head: status?.headSha ?? pr.head,
 		base: provenBase,
 		author: status?.author,
-		bindingProof,
 	};
 	if (!inSessionsDir(ctx.statePath))
 		return sessionsFailureOutput("state path is not in a sessions directory");
@@ -3059,7 +2813,6 @@ function validatedPrRef(value: unknown): PrRef | null {
 		base: value.base,
 		...(value.repo !== undefined ? { repo: value.repo } : {}),
 		...(value.author !== undefined ? { author: value.author } : {}),
-		...(value.bindingProof !== undefined ? { bindingProof: value.bindingProof } : {}),
 	};
 }
 
@@ -3201,13 +2954,15 @@ function stepBound(ctx: Ctx): Output {
 		repo === undefined ||
 		originMismatch(record, repo) ||
 		forkUnproven(status, repo) ||
-		// F-6: legacy migration via headVerified's prefix form only - no exact-head AND.
 		!headVerified(status, pr.head) ||
-		!proofOk(record, sessionStem(ctx.statePath), pr) ||
 		statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase() ||
-		// F-6/F-11: recorded-author continuity suffices; author-less legacy refs
-		// require status author == authenticated user (see authorOk/proofOk).
-		!authorOk(pr, status, authUser)
+		!status.author ||
+		authUser === undefined ||
+		status.author.toLowerCase() !== authUser.toLowerCase() ||
+		// F-7: an author-less recorded ref has no author continuity captured at bind time, so
+		// status.author === authenticatedUser alone must not report it verified.
+		pr.author === undefined ||
+		status.author.toLowerCase() !== pr.author.toLowerCase()
 	)
 		return { ok: false, done: false, reason: "PR not verified on GitHub" };
 	// F-5: recheck confinement after the GitHub call: a sessions dir deleted/replaced
@@ -3239,7 +2994,6 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 	}
 	const matches: { session: string; where: "current" | "history" }[] = [];
 	let skipped = 0;
-	let unverified = false;
 	// F-8: verify GitHub once per find (status + authenticated user are pure
 	// functions of repo/prNumber for this run), not once per matching file.
 	let verifyCache: { status: PrStatus | undefined; authUser: string | undefined } | undefined;
@@ -3347,31 +3101,16 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			// prefix form (headsCompatible, as headVerified does elsewhere): a
 			// pre-existing abbreviated (7-char) entry head still verifies, instead of
 			// silently vanishing from find. Author continuity below still required.
-			// F-4/F-5: exact full-head equality (no 7-char prefix), a present verified author continuing to the authenticated user, and a valid per-file binding proof under the anchor key. Public fields alone never verify, live or history.
-			// F-6/F-11: prefix (headsCompatible) head verification, recorded-author
-			// continuity without requiring `gh api user`, and the legacy author-less
-			// proof path (proofOk) - no exact-head/author/proof AND dead-ends legacy.
 			const verifyEntry = (entry: PrRef) =>
 				status !== undefined &&
 				headsCompatible(entry.head, status.headSha) &&
-				authorOk(entry, status, authUser) &&
-				proofOk(record, session, entry);
+				status.author !== undefined &&
+				authUser !== undefined &&
+				status.author.toLowerCase() === authUser.toLowerCase() &&
+				// F-8: a legacy author-less entry has no bind-time author to continue;
+				// like mark-merged, head/url + status.author === authenticated user verifies it.
+				(entry.author === undefined || status.author.toLowerCase() === entry.author.toLowerCase());
 			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive) : false;
-			// F-5: a forged live merged entry must not launder on ref fields alone: require GitHub MERGED, exact mergedAt, and a valid merge proof.
-			if (liveOk && validatedLive && ship?.phase === "merged") {
-				const ghMsLive = status?.mergedAt ? Date.parse(status.mergedAt) : NaN;
-				liveOk =
-					status?.state === "MERGED" &&
-					typeof ship.mergedAt === "number" &&
-					ship.mergedAt === ghMsLive &&
-					verifyMergeProof(
-						record,
-						session,
-						validatedLive,
-						ship as unknown as Record<string, unknown>,
-						status?.mergeSha ?? status?.mergeCommitSha,
-					);
-			}
 			// F-9: verify the live slot and history independently - a live slot naming this PR but failing verification (stale/author-less) must not suppress a history entry that verifies; report whichever slot verified.
 			// F-5: a finished history entry's recorded merge provenance must match GitHub
 			// when present - a forged mergedAt/merge attempt copying a genuine PR ref
@@ -3379,64 +3118,6 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			const verifyHistory = (h: { entry: Record<string, unknown>; pr: PrRef }): boolean => {
 				if (!verifyEntry(h.pr)) return false;
 				const e = h.entry;
-				// F-5: a merged claim needs GitHub-corroborated merge provenance (exact
-				// mergedAt + a passed merge attempt for this head, token matching the
-				// merge SHA when GitHub reports one); ref fields alone never verify it.
-				// F-5: compare every entry claim to the GitHub state, not only merged:
-				// a blocked claim cannot verify on a MERGED PR, an in-flight claim
-				// only on an OPEN one, and an unknown phase never verifies.
-				// F-10: an archived entry's phase is the snapshot at archive time, not
-				// a current-state claim: a displaced in-flight (pr-open) entry stays
-				// findable after its PR later merges, and blocked does not reject
-				// MERGED. Only a merged claim is checked against current GitHub state.
-				// F-5: no abbreviated-head exemption - a merged claim always needs GitHub corroboration below.
-				// F-6: a blocked (finished) claim has no GitHub corroboration (the PR may be OPEN), so it requires a phase/slot-bound proof for blocked/history; a live pr-open/live proof edited to blocked fails.
-				if (e.phase === "blocked" && status?.state === "MERGED") return false;
-				if (e.phase === "blocked" && !verifyPrProof(record, session, h.pr, "blocked", "history"))
-					return false;
-				if (
-					e.phase !== "merged" &&
-					e.phase !== "blocked" &&
-					e.phase !== "not-done" &&
-					e.phase !== "pr-open" &&
-					e.phase !== "needs-fixes" &&
-					e.phase !== "ready"
-				)
-					return false;
-				if (e.phase === "merged") {
-					if (status?.state !== "MERGED") return false;
-					if (
-						!verifyMergeProof(
-							record,
-							session,
-							h.pr,
-							e,
-							status?.mergeSha ?? status?.mergeCommitSha,
-						)
-					)
-						return false;
-					const ghMsM = status?.mergedAt ? Date.parse(status.mergedAt) : NaN;
-					if (
-						typeof e.mergedAt !== "number" ||
-						!Number.isFinite(e.mergedAt) ||
-						!Number.isFinite(ghMsM) ||
-						e.mergedAt !== ghMsM
-					)
-						return false;
-					const ghShaM = status?.mergeSha ?? status?.mergeCommitSha;
-					const attemptsM = Array.isArray(e.attempts)
-						? (e.attempts as Record<string, unknown>[])
-						: [];
-					const proof = attemptsM.some((a) => {
-						if (a?.step !== "merge" || a?.outcome !== "passed" || !headsCompatible(a?.headSha, h.pr.head))
-							return false;
-						if (!ghShaM) return true;
-						const tokM =
-							typeof a?.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
-						return tokM !== undefined && /^[0-9a-f]{7,64}$/i.test(tokM) && headsCompatible(tokM, ghShaM);
-					});
-					if (!proof) return false;
-				}
 				if (e.mergedAt !== undefined) {
 					const ghMs = status?.mergedAt ? Date.parse(status.mergedAt) : NaN;
 					if (
@@ -3464,41 +3145,28 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			};
 			historyOk = historyEntries.some(verifyHistory);
 			const entriesOk = liveOk || historyOk;
-			// F-11: entriesOk already encodes per-entry author continuity (recorded
-			// author, or legacy author-less via authenticated user); do not re-require
-			// `gh api user` identity here.
 			if (
 				!status ||
 				!entriesOk ||
 				forkUnproven(status, repo) ||
+				!status.author ||
+				!authUser ||
+				status.author.toLowerCase() !== authUser.toLowerCase() ||
 				originMismatch(record, repo) ||
 				statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase()
 			) {
-				if (!status) unverified = true;
 				skipped++;
 				continue;
 			}
 		}
-		// No GitHub client: snapshot bytes alone never verify, so a matching file is unverified, not a match.
-		if (!github && (liveMatches || historyMatches)) {
-			unverified = true;
-			skipped++;
-			continue;
-		}
-		const effectiveLive = liveOk;
-		const effectiveHistory = historyOk;
+		// F-6: with no GitHub client, report snapshot matches symmetrically:
+		// a live match is "current" (not silently dropped), a history match "history".
+		const effectiveLive = github ? liveOk : liveMatches;
+		const effectiveHistory = github ? historyOk : historyMatches;
 		// A finished live PR (merged/blocked, not yet archived by a rebind) is history, not the active binding.
 		if (effectiveLive && ship && !isFinished(ship)) matches.push({ session, where: "current" });
 		else if (effectiveLive || effectiveHistory) matches.push({ session, where: "history" });
 	}
-	if (unverified)
-		return {
-			ok: false,
-			done: false,
-			reason: "PR not verified on GitHub",
-			matches,
-			...(skipped > 0 ? { skipped } : {}),
-		};
 	return { ok: true, done: true, matches, ...(skipped > 0 ? { skipped } : {}) };
 }
 
@@ -3527,7 +3195,6 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 	if (!pr) return { ok: false, done: false, reason: "no PR is bound to this session" };
 	let effectiveMergedAt: number | undefined;
 	let effectiveMergeSha: string | undefined;
-	let effectiveMergeProof: string | undefined;
 	// Always re-verify on GitHub, merged phase or not: phase alone (a partial/corrupt
 	// write with no recorded merge) is never authoritative here.
 	if (pr) {
@@ -3554,14 +3221,13 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			boundRepo === undefined ||
 			originMismatch(boundRecord, boundRepo) ||
 			forkUnproven(status, boundRepo) ||
-			// F-6/F-11: recorded-author continuity suffices (no `gh api user` needed
-			// for bot tokens); legacy author-less refs use authorOk's authUser path.
-			!authorOk(pr, status, authUser) ||
+			!status.author ||
+			authUser === undefined ||
+			status.author.toLowerCase() !== authUser.toLowerCase() ||
+			(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase()) ||
 			urlRepo === undefined ||
 			urlRepo.toLowerCase() !== boundRepo.toLowerCase() ||
-			// F-6: legacy prefix head verification only - no exact-head AND.
-			!headMatches ||
-			!proofOk(boundRecord, sessionStem(ctx.statePath), pr)
+			!headMatches
 		)
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
 		const ghMergedMs = status.mergedAt ? Date.parse(status.mergedAt) : undefined;
@@ -3591,20 +3257,6 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		// F-11/F-9: always persist GitHub's full merge SHA, never the caller's form (a short prefix-matching caller SHA is not merge proof, and a missing/invalid GitHub SHA persists nothing).
 		effectiveMergeSha =
 			ghMergeSha !== undefined && /^[0-9a-f]{40,64}$/i.test(ghMergeSha) ? ghMergeSha : undefined;
-		const mergeKey = proofKey();
-		effectiveMergeProof =
-			mergeKey && effectiveMergedAt !== undefined
-				? mergeMacHex(
-						mergeKey,
-						sessionStem(ctx.statePath),
-						pr,
-						proofOrigins(boundRecord),
-						effectiveMergedAt,
-						effectiveMergeSha,
-						"merged",
-						"live",
-					)
-				: undefined;
 	}
 	if (!inSessionsDir(ctx.statePath))
 		return sessionsFailureOutput("state path is not in a sessions directory");
@@ -3614,7 +3266,6 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			...opts,
 			...(effectiveMergedAt !== undefined ? { mergedAt: effectiveMergedAt } : {}),
 			...(effectiveMergeSha !== undefined ? { mergeSha: effectiveMergeSha } : {}),
-			...(effectiveMergeProof !== undefined ? { mergeProof: effectiveMergeProof } : {}),
 			...(pr ? { expectedPr: pr } : {}),
 			expectedOrigins: sessionOriginRepos(boundRecord),
 			confine: (p) => inSessionsDir(p),

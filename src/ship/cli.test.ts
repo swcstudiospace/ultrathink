@@ -3288,78 +3288,6 @@ describe("session↔PR binding commands", () => {
 			join(bindStateDir, ".sessions-anchor.json"),
 			`${JSON.stringify({ ...core, mac })}\n`,
 		);
-		// F-4/F-5: stamp genuine per-file proofs for seeded refs, as a GitHub-verified bind/mark-merged would; planted files without them must fail closed.
-		if (shipSection) {
-			const key = Buffer.from(keyHex, "hex");
-			const origins = ["o/r"];
-			const repoOf = (p: Record<string, unknown>): string => {
-				if (typeof p.repo === "string") return p.repo.toLowerCase();
-				const m = String(p.url).match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/\d+\/?$/);
-				return m ? `${m[1]}/${m[2]}`.toLowerCase() : "";
-			};
-			const coreStr = `${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`;
-			const bindMac = (p: Record<string, unknown>, phase = "pr-open", slot = "live"): string =>
-				createHmac("sha256", key)
-					.update(
-						JSON.stringify([
-							"s",
-							p.number,
-							repoOf(p),
-							String(p.url).toLowerCase(),
-							String(p.head).toLowerCase(),
-							p.base,
-							String(p.author ?? "").toLowerCase(),
-							origins,
-							phase,
-							slot,
-							coreStr,
-						]),
-					)
-					.digest("hex");
-			const mergeMac = (e: Record<string, unknown>, p: Record<string, unknown>): string => {
-				const tok = Array.isArray(e.attempts)
-					? (e.attempts as { detail?: unknown }[])
-							.map((a) => (typeof a?.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined))
-							.find((t) => t !== undefined)
-					: undefined;
-				return createHmac("sha256", key)
-					.update(
-						JSON.stringify([
-							"s",
-							p.number,
-							repoOf(p),
-							String(p.url).toLowerCase(),
-							String(p.head).toLowerCase(),
-							p.base,
-							String(p.author ?? "").toLowerCase(),
-							origins,
-							e.mergedAt,
-							String(tok ?? "").toLowerCase(),
-							"merged",
-							"live",
-							coreStr,
-						]),
-					)
-					.digest("hex");
-			};
-			const rec = JSON.parse(readFileSync(bindPath(), "utf8")) as {
-				ship?: Record<string, unknown>;
-			};
-			const stamp = (e: Record<string, unknown>, history = false) => {
-				const p = e.pr as Record<string, unknown> | undefined;
-				// F-6: history blocked entries stamp the phase/slot the verifier requires; others keep pr-open/live.
-				if (p && typeof p === "object")
-					p.bindingProof =
-						history && e.phase === "blocked" ? bindMac(p, "blocked", "history") : bindMac(p);
-				if (e.phase === "merged" && p) e.mergeProof = mergeMac(e, p);
-			};
-			if (rec.ship) {
-				stamp(rec.ship);
-				if (Array.isArray(rec.ship.history))
-					for (const h of rec.ship.history as Record<string, unknown>[]) stamp(h, true);
-			}
-			writeFileSync(bindPath(), JSON.stringify(rec));
-		}
 	}
 	const bindArgv = (extra: string[] = []) => [
 		"bind",
@@ -3373,88 +3301,6 @@ describe("session↔PR binding commands", () => {
 		"abc1234",
 		...extra,
 	];
-
-	test("F-4/F-5: a planted session file with public PR fields but no binding proof fails bound/find/mark-merged", async () => {
-		seedSession({
-			phase: "pr-open",
-			rounds: [],
-			updatedAt: 1,
-			pr: {
-				number: 7,
-				repo: "o/r",
-				url: "https://github.com/o/r/pull/7",
-				head: "abc1234",
-				base: "main",
-			},
-		});
-		// Strip the genuine proof: the file now looks exactly like a planted look-alike copying public fields.
-		const rec = JSON.parse(readFileSync(bindPath(), "utf8")) as {
-			ship: { pr: Record<string, unknown> };
-		};
-		delete rec.ship.pr.bindingProof;
-		writeFileSync(bindPath(), JSON.stringify(rec));
-		const bound = await runShip(["bound", "--state", bindPath()], deps());
-		expect(bound.output).toMatchObject({ ok: false, reason: "PR not verified on GitHub" });
-		const found = await runShip(
-			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
-			deps(),
-		);
-		expect(found.output).toMatchObject({ ok: true });
-		expect((found.output as { matches?: unknown[] }).matches).toEqual([]);
-		const marked = await runShip(["mark-merged", "--state", bindPath()], deps());
-		expect(marked.output).toMatchObject({ ok: false });
-	});
-
-	test("F-6/F-7: missing-anchor recovery re-anchors existing sessions under the kept valid key on the operator reset", async () => {
-		seedSession();
-		const keyBefore = readFileSync(anchorKeyPathForTest(), "utf8");
-		rmSync(join(bindStateDir, ".sessions-anchor.json"));
-		process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
-		try {
-			const out = await runShip(["bound", "--state", bindPath()], deps());
-			expect(out.output).toEqual({ ok: true, done: true, pr: null });
-		} finally {
-			delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
-		}
-		// The valid key is kept (proofs stay valid) and the anchor is restored.
-		expect(readFileSync(anchorKeyPathForTest(), "utf8")).toBe(keyBefore);
-		expect(() => readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8")).not.toThrow();
-	});
-
-	test("F-5: a corrupt anchor key rotates only into an empty sessions dir on the one-shot reset", async () => {
-		seedSession();
-		writeFileSync(anchorKeyPathForTest(), "not-hex\n", { mode: 0o600 });
-		process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
-		try {
-			// Non-empty dir: never rotate-and-pin whatever occupies the pathname.
-			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
-				ok: false,
-			});
-		} finally {
-			delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
-		}
-		// Re-arm via a fresh operator action (env unset run clears the burnt reset), then empty-dir rotation succeeds.
-		rmSync(bindPath());
-		expect(
-			(await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps()))
-				.output,
-		).toMatchObject({ ok: false });
-		process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
-		try {
-			const out = await runShip(
-				["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
-				deps(),
-			);
-			expect(out.output).toEqual({ ok: true, done: true, matches: [] });
-		} finally {
-			delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
-		}
-		const keyHex = readFileSync(anchorKeyPathForTest(), "utf8").trim();
-		expect(/^[0-9a-f]{64}$/.test(keyHex)).toBe(true);
-		expect(JSON.parse(readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8"))).toMatchObject({
-			mac: expect.stringMatching(/^[0-9a-f]{64}$/),
-		});
-	});
 
 	test("bind/mark-merged refuse a symlinked state file, a symlinked sessions dir, and missing paths", async () => {
 		seedSession();
@@ -4237,8 +4083,7 @@ describe("session↔PR binding commands", () => {
 			writeFileSync(bindPath(), JSON.stringify(rec));
 		}
 		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
-			ok: true,
-			pr: { number: 7 },
+			ok: false,
 		});
 		expect(
 			(
@@ -4768,7 +4613,7 @@ describe("session↔PR binding commands", () => {
 				...(livePr ? { pr: livePr } : {}),
 				history: [
 					{
-						phase: "pr-open",
+						phase: "merged",
 						rounds: [],
 						pr: {
 							number: 7,
@@ -4814,7 +4659,7 @@ describe("session↔PR binding commands", () => {
 			rounds: [],
 			history: [
 				{
-					phase: "pr-open",
+					phase: "merged",
 					rounds: [],
 					pr: {
 						number: 7,
@@ -4915,7 +4760,7 @@ describe("session↔PR binding commands", () => {
 			rounds: [],
 			history: [
 				{
-					phase: "pr-open",
+					phase: "merged",
 					rounds: [],
 					pr: {
 						number: 7,
@@ -4927,7 +4772,7 @@ describe("session↔PR binding commands", () => {
 					updatedAt: 1,
 				},
 				{
-					phase: "pr-open",
+					phase: "merged",
 					rounds: [],
 					pr: {
 						number: 7,

@@ -317,12 +317,14 @@ function writeRecordConfined(
 				}
 				return true;
 			} catch {
-				// F-9: never unlink statePath after a landed rename: the pathname may
-				// now name a swapped-in mirror or a concurrent writer's replacement,
-				// so unlinking it deletes the wrong file and never restores the
-				// replaced bound file. Fail safe (report false) and leave files alone;
-				// otherwise only the temp name remains to clean up.
+				// F-11: a landed-but-misdirected rename is rolled back at the
+				// destination pathname; otherwise only the temp name remains.
 				if (landed) {
+					try {
+						unlinkSync(statePath);
+					} catch {
+						/* destination already gone */
+					}
 					landed = false;
 				} else {
 					try {
@@ -515,8 +517,6 @@ export function isValidPrRef(value: unknown): value is PrRef {
 			!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(pr.author))
 	)
 		return false;
-	// F-8: a type-corrupt bindingProof (number/object/null) is invalid, never passed through to proof comparison.
-	if (pr.bindingProof !== undefined && typeof pr.bindingProof !== "string") return false;
 	if (typeof pr.url !== "string") return false;
 	const match = pr.url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/);
 	if (!match) return false;
@@ -642,7 +642,6 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
 	if (source.blockedReason !== undefined) kept.blockedReason = source.blockedReason;
 	if (source.nudgedAt !== undefined) kept.nudgedAt = source.nudgedAt;
 	if (source.updatedAt !== undefined) kept.updatedAt = source.updatedAt;
-	if (source.mergeProof !== undefined) kept.mergeProof = source.mergeProof;
 	stripProvenance(kept);
 	return kept;
 }
@@ -655,27 +654,12 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
  */
 function cleanPriorEntry(entry: ShipHistoryEntry): ShipHistoryEntry {
 	const kept = cleanPriorShip(entry);
-	// F-6: a carried-over entry makes no finished claim: phase resets to neutral
-	// (never apparent merged/blocked history), and block/wait stamps drop with
-	// the provenance cleanPriorShip already strips.
-	// F-5: preserve the entry's own phase and merged provenance instead of
-	// rewriting every entry to phase "not-done" stripped of mergedAt/attempts:
-	// stepFind verifies a merged claim against GitHub (state + mergedAt +
-	// merge attempt), so stripping exactly those fields let a planted finished
-	// entry survive a bind and verify on ref fields alone for an OPEN or
-	// CLOSED-unmerged PR. Keeping the claim makes find fail closed on it.
-	const cleaned: ShipHistoryEntry = {
+	return {
 		...kept,
-		phase: entry.phase ?? kept.phase ?? "not-done",
+		phase: kept.phase ?? entry.phase,
 		updatedAt: kept.updatedAt ?? entry.updatedAt,
 		rounds: [],
 	};
-	if (entry.mergedAt !== undefined) cleaned.mergedAt = entry.mergedAt;
-	// Only merge attempts carry into history: forged review attempts/rounds never survive as verified history provenance.
-	if (Array.isArray(entry.attempts))
-		cleaned.attempts = entry.attempts.filter((a) => a?.step === "merge");
-	else if (entry.attempts !== undefined) cleaned.attempts = entry.attempts;
-	return cleaned;
 }
 
 function priorForHead(prior: Partial<ShipState>, _head: string, _ref?: PrRef): Partial<ShipState> {
@@ -766,28 +750,11 @@ export function bindShip(
 					// stamp never carries (markShipMerged alone sets it, under GitHub
 					// verification), and history is carried stripped like every other
 					// path (priorForHead).
-					// F-5: an idempotent same-head rebind keeps the ship's review state
-					// (phase, rounds, attempts, waiver, pending/waiting) - the bind is
-					// GitHub-verified at this exact head, so nothing reviewed changed.
-					// Only the merge stamp never carries (markShipMerged alone sets it).
-					const ship: ShipState = {
-						phase: prior.phase ?? "not-done",
-						rounds: Array.isArray(prior.rounds) ? prior.rounds : [],
-						pr,
-						...(prior.attempts !== undefined ? { attempts: prior.attempts } : {}),
-						...(prior.reviewWaiver !== undefined ? { reviewWaiver: prior.reviewWaiver } : {}),
-						...(prior.pending !== undefined ? { pending: prior.pending } : {}),
-						...(prior.waiting !== undefined ? { waiting: prior.waiting } : {}),
-						...(prior.assessment !== undefined ? { assessment: prior.assessment } : {}),
-						...(prior.blockedReason !== undefined ? { blockedReason: prior.blockedReason } : {}),
-						...(prior.nudgedAt !== undefined ? { nudgedAt: prior.nudgedAt } : {}),
-						...(Array.isArray(prior.history)
-							? { history: prior.history.map((entry) => cleanPriorEntry(entry)) }
-							: {}),
-						updatedAt: now,
-					};
+					const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
 					delete ship.mergedAt;
-					delete ship.mergeProof;
+					const keptHistory = priorForHead(prior, pr.head, pr).history;
+					if (keptHistory) ship.history = keptHistory;
+					else delete ship.history;
 					return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 						? { outcome: "updated", ship }
 						: { outcome: "unavailable" };
@@ -848,11 +815,8 @@ export function bindShip(
 			let history = priorHistory;
 			let displaced: PrRef | undefined;
 			if (priorPr) {
-				// F-4: archive via cleanPriorEntry (not cleanPriorShip/priorForHead): it
-				// restores mergedAt and attempts (and cleanPriorShip keeps mergeProof),
-				// so a genuinely merged archived entry retains the merge provenance
-				// stepFind's verifyHistory requires instead of becoming unfindable.
-				const finished = cleanPriorEntry(prior as ShipHistoryEntry);
+				const finished = { ...priorForHead(prior, priorPr.head, priorPr), rounds: [] } as ShipState;
+				delete finished.history;
 				history = [...priorHistory, finished].slice(-MAX_SHIP_HISTORY);
 				if (!isFinished(prior)) displaced = priorPr;
 			}
@@ -900,8 +864,6 @@ export function markShipMerged(
 	opts: {
 		mergedAt?: number;
 		mergeSha?: string;
-		/** HMAC over binding inputs + mergedAt/merge SHA, stamped by the GitHub-verified CLI caller (F-5). */
-		mergeProof?: string;
 		expectedPr?: PrRef;
 		/** Origin repos verified from the caller's snapshot; the locked record must still prove exactly these. */
 		expectedOrigins?: string[];
@@ -1026,8 +988,6 @@ export function markShipMerged(
 					};
 					ship.phase = "merged";
 					delete ship.blockedReason;
-					if (opts.mergeProof !== undefined) ship.mergeProof = opts.mergeProof;
-					else delete ship.mergeProof;
 					return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 						? { outcome: "already-merged", mergedAt, ship }
 						: { outcome: "unavailable" };
@@ -1056,8 +1016,6 @@ export function markShipMerged(
 			};
 			ship.phase = "merged";
 			delete ship.blockedReason;
-			if (opts.mergeProof !== undefined) ship.mergeProof = opts.mergeProof;
-			else delete ship.mergeProof;
 			delete ship.pending;
 			delete ship.waiting;
 			return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)

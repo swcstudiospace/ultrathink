@@ -312,21 +312,14 @@ describe("bindShip", () => {
 		expect(result.outcome).toBe("bound");
 		expect(result.archivedPr).toEqual(PR7);
 		expect(result.displaced).toBeUndefined();
-		// F-4/F-8: archived entries carry no review provenance (rounds/waiver/pending/waiting stripped); mergedAt and merge attempts are preserved for stepFind's GitHub checks.
+		// F-4: archived entries carry no unauthenticated review provenance (rounds reset, attempts/waiver/pending/waiting/mergedAt stripped).
 		expect(result.ship).toEqual({
 			phase: "pr-open",
 			rounds: [],
 			pr: PR8,
 			history: [
-				{
-					phase: "merged",
-					rounds: [],
-					pr: PR7,
-					mergedAt: 3,
-					attempts: [{ at: 1, step: "merge", headSha: PR7.head, outcome: "passed" }],
-					updatedAt: 2,
-				},
-				{ phase: "merged", rounds: [], pr: PR7, blockedReason: "stale", mergedAt: 9, attempts: [], updatedAt: 5 },
+				{ phase: "merged", rounds: [], pr: PR7, updatedAt: 2 },
+				{ phase: "merged", rounds: [], pr: PR7, blockedReason: "stale", updatedAt: 5 },
 			],
 			updatedAt: 100,
 		});
@@ -816,23 +809,13 @@ describe("markShipMerged", () => {
 			},
 		]);
 		expect(ship?.rounds).toEqual([]);
-		// F-5: the entry keeps its merged claim + provenance so find checks them on GitHub.
-		expect(ship?.history).toEqual([
-			{
-				phase: "merged",
-				rounds: [],
-				pr: PR7,
-				mergedAt: 3,
-				attempts: [{ at: 1, step: "merge", headSha: PR7.head, outcome: "passed" }],
-				updatedAt: 2,
-			},
-		]);
+		expect(ship?.history).toEqual([{ phase: "merged", rounds: [], pr: PR7, updatedAt: 2 }]);
 		const again = markShipMerged(statePath, { mergedAt: 42, mergeSha: "d".repeat(40) }, 400);
 		expect(again.outcome).toBe("already-merged");
 		expect(readShip(statePath)?.updatedAt).toBe(300);
 	});
 
-	test("F-4/F-5: a head-change rebind keeps carried history claims for GitHub verification but strips rounds", () => {
+	test("F-4: a head-change rebind strips carried history provenance like the finished/corrective paths", () => {
 		seed({
 			ship: {
 				phase: "pr-open",
@@ -864,14 +847,8 @@ describe("markShipMerged", () => {
 		expect(result.outcome).toBe("updated");
 		const entry = result.ship?.history?.[0] as Record<string, unknown> | undefined;
 		expect(entry?.rounds).toEqual([]);
-		// F-5: phase + merged provenance survive so find verifies them against
-		// GitHub (a forged entry then fails closed) instead of a stripped
-		// "not-done" entry verifying on ref fields alone.
-		expect(entry?.phase).toBe("merged");
-		expect(entry?.mergedAt).toBe(9);
-		expect(entry?.attempts).toEqual([
-			{ at: 1, step: "merge", headSha: PR8.head, outcome: "passed" },
-		]);
+		expect(entry).not.toHaveProperty("mergedAt");
+		expect(entry).not.toHaveProperty("attempts");
 	});
 
 	test("F-5/F-8: a non-SHA recorded merge token is no recorded SHA, and a finished-prior archive drops forged assessment/extras", () => {
