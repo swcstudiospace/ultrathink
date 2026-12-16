@@ -164,6 +164,20 @@ export type MuseCiOutcome =
 	| { status: "blocked"; headSha: string; rounds: ReviewResult[]; reason: string }
 	| { status: "failed"; headSha: string; rounds: ReviewResult[]; reason: string };
 
+/** PR label that suspends the automated fix loop for that PR; review and merge gate are unchanged. */
+export const FIX_LOOP_SUSPEND_LABEL = "muse:no-fix";
+
+function fixLoopSuspended(run: Run, cwd: string, prNumber: number, timeoutMs: number): boolean {
+	const labels = run(
+		["gh", "pr", "view", String(prNumber), "--json", "labels", "--jq", ".labels[].name"],
+		{ cwd, timeoutMs },
+	);
+	return (
+		labels.exitCode === 0 &&
+		labels.stdout.split("\n").some((name) => name.trim() === FIX_LOOP_SUSPEND_LABEL)
+	);
+}
+
 /** One line of a failure message, at most 200 chars (postMuseCheck already redacts its own). */
 function short(text: string): string {
 	return text.replace(/\s+/g, " ").trim().slice(0, 200) || "unknown error";
@@ -885,6 +899,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			rounds: [initial],
 			evidence: { files: workflowFiles },
 		});
+		return finish(initial);
+	}
+	// Human kill switch: a PR carrying the suspend label keeps its review and
+	// merge gate but gets no automated fixes (the operator is fixing it by hand
+	// or the fix loop is misbehaving on it). Lookup failure leaves the loop on.
+	if (fixLoopSuspended(run, input.cwd, input.prNumber, timeoutMs)) {
+		stopNote = `The PR carries the \`${FIX_LOOP_SUSPEND_LABEL}\` label: the fix loop was not entered. The review stands as the verdict; fix by hand and push.`;
 		return finish(initial);
 	}
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({

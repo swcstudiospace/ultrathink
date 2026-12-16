@@ -23,6 +23,10 @@ Greptile review is skipped by explicit policy, never silently.
 
 ## The fix loop (CI-driven)
 
+A PR labelled `muse:no-fix` is reviewed and gated as usual but gets no
+automated fix commits (the operator fixes it by hand); remove the label to
+resume the loop.
+
 1. Review posts the score plus blocking findings on the PR.
 2. The driver pushes fix commits to the same branch (bot identity,
    subject convention "fix: ultrathink review round for #N") and the

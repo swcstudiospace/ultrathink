@@ -169,6 +169,25 @@ describe("runMuseCiReview", () => {
 		expect(out.status).toBe("merged");
 	});
 
+	test("a PR labelled muse:no-fix keeps its review and gate but gets no fix commit", async () => {
+		const inner = fixRun();
+		const run: Run = (argv) => {
+			if (argv[0] === "gh" && argv.includes("labels")) {
+				return { exitCode: 0, stdout: "bug\nmuse:no-fix\n", stderr: "" };
+			}
+			return inner.run(argv);
+		};
+		const h = harness({
+			reviews: [(headSha) => result({ score: 3, comments: [FIXABLE], headSha })],
+		});
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("blocked");
+		expect(out.rounds).toHaveLength(1);
+		expect(inner.calls.some((argv) => argv[0] === "git" && argv[1] === "push")).toBe(false);
+		expect(h.armed).toEqual([]);
+		expect(h.verdicts[0]?.body).toContain("muse:no-fix");
+	});
+
 	test("a failing round is fixed, pushed and re-reviewed to a pass", async () => {
 		const { run, calls } = fixRun();
 		const fixedSha = String(1).padStart(40, "c");
