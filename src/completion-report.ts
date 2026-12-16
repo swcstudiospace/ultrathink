@@ -66,15 +66,27 @@ export function reportedAttemptsOf(promise: unknown): number | undefined {
 	if (typeof promise !== "object" || promise === null) return undefined;
 	const value = (promise as { reportedAttempts?: unknown }).reportedAttempts;
 	const snapshot =
-		typeof value === "number" && Number.isInteger(value) && value >= 1
-			? Math.min(value, 48)
-			: undefined;
-	// F-28: settlement snapshot only (no live-store re-read, so late cumulative reports cannot permanently inflate a settled tracked promise); sanity-capped at the 48 ceiling.
+		typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : undefined;
+	// F-29: settlement snapshot only (no live-store re-read, so late cumulative reports cannot permanently inflate a settled tracked promise); uncapped -- a single logical call reporting >48 billed attempts must attest the full count, never stamped as exactly at the ceiling.
 	void ATTEMPT_STORE_KEY;
 	return snapshot;
 }
 export function reportedSuccessAttempts(): number | undefined {
 	return successAttemptsStore.getStore()?.attempts;
+}
+/** F-28: report billed attempted calls for a success-path completer that retried internally; inside `runWithAttemptReporting` this is what the settlement snapshot (`reportedAttemptsOf`) and the rejection-handler attach copy. Outside that ALS context (or for a non-positive/non-integer count) it is a no-op. */
+/** F-26: per-call reported attempts are stored uncapped: the billed attempts already happened inside the completer, so capping the report at 48 would attest less spend than was incurred and hide the ceiling breach. Settlement (chargeCalls) likewise charges the full count; the 48 ceiling then blocks every new launch. */
+export function reportSuccessAttempts(attempts: number): void {
+	const store = successAttemptsStore.getStore();
+	// F-31: each report charges the attempts that one internal try/report
+	// billed (a completer calling reportSuccessAttempts(1) per attempt
+	// attests 3 after three tries, never 1): reports SUM, uncapped, so
+	// per-attempt deltas cannot understate measured spend past
+	// chargeCalls/stamps/shape. Overstating (a cumulative-total reporter)
+	// fails closed toward the ceiling, never hides a breach.
+	// F-29: ignore post-settlement reports; store uncapped so a >48 single-call report attests the real breach (the 48 ceiling then blocks new launches at settlement, it never rewrites incurred spend).
+	if (store !== undefined && !store.settled && Number.isInteger(attempts) && attempts >= 1)
+		store.attempts = (store.attempts ?? 0) + attempts;
 }
 
 /**

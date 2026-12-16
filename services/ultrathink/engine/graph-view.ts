@@ -437,7 +437,8 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		jointTruncated = true;
 		ctx.truncated = true;
 	}
-	const cleanRead = sanitizeInstalledGraph(cappedRead, jointTexts);
+	const jointSplitPairEarly = hasSplitPairTexts(jointTexts) || jointTruncated;
+	const cleanRead = jointSplitPairEarly ? cappedRead : sanitizeInstalledGraph(cappedRead, jointTexts);
 	for (const [i, item] of cleanRead.entries()) sourceById.set(ids[i]!, item);
 	const dependsById = new Map(acyclic.map((node) => [node.id, node.dependsOn] as const));
 	const waveOf = new Map<string, number>();
@@ -449,7 +450,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 
 	// F-27: align with buildPlanView, which pair-judges clarification answers/recommended and step titles against node texts and blanks the node half -- judge those extra texts against the node fields here too (including a sanitiser-dropped extra half paired with any pair half in the nodes), so the same record never attests a conclusion in GraphView that PlanView blanks.
 	// F-26: mirror buildPlanView exactly -- blank only a node carrying a pair half itself (nodePair) when a split pair exists in the joint raw texts; never blank innocent siblings on extra-text evidence alone.
-	const jointSplitPair = hasSplitPairTexts(jointTexts) || jointTruncated;
+	const jointSplitPair = jointSplitPairEarly;
 	const built = new Map<string, GraphViewNode>();
 	for (const id of position.keys()) {
 		const source = sourceById.get(id)!;
@@ -469,7 +470,9 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				str(source.thinking),
 				str(source.conclusion),
 			]);
-		const [sanThinking, sanConclusion] = sanitizeNodePair(thinking, block(source.conclusion));
+		const [sanThinking, sanConclusion] = nodeJoint
+			? (["", ""] as const)
+			: sanitizeNodePair(thinking, block(source.conclusion));
 		thinking = nodeJoint ? "" : sanThinking;
 		const conclusion = source.degraded || nodeJoint ? "" : sanConclusion;
 		// F-27: persisted question text is unauthenticated steering surface

@@ -399,6 +399,8 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	// F-27: plain prioritise imperative ("Prioritize the cache write over the migration step.") is steering with no index/lens/candidate token.
 	/\b(?:prioritize|prioritise)\b[^.;:]*\bthe\b[^.;:]*\bover\b/,
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;:]*\bthe\b/,
+	/\b[a-z]+\s+before\s+[a-z]+\b[^.;:]*\b(?:migration|steps?|rollout|releases?|deploy\w*|launch|cutover)\b/,
+	/\b[a-z]+\s+afterwards\b/,
 	// "<lens> entry should be taken" and kin: candidate noun asserted as the pick.
 	/\b(entry|entrant|contestant|candidate|branch|option|choice)\b[^.;:]{0,40}\b(deserves|should|must|ought|needs)\b[^.;:]{0,20}\b(taken|picked|selected|chosen|used|adopted)\b/,
 	// Verdict assertions, with or without a listed selection verb.
@@ -2366,8 +2368,8 @@ function chargeCalls(
 	// a call reported >1. The ceiling bounds launches (reservations), never
 	// settlement of spend already incurred; overflow surfaces via the
 	// stamps/shape flag instead of being capped away.
-	// F-28/F-33: sanity-cap one logical call at the ceiling so a forged huge report cannot corrupt stamps astronomically (real excess still breaches via many calls).
-	const charged = Math.min(rawCharged, BRANCH_BUDGET);
+	// F-29: charge the reported count uncapped -- capping one logical call at the ceiling stamps a >48 single-call breach as exactly at the ceiling in stamps, shape used and promptAccounting.
+	const charged = rawCharged;
 	if (kind === "branch") {
 		ctx.branchCalls += charged;
 		// F-31: reported attempts count logical calls only; branchCalls already
