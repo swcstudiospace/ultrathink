@@ -1,16 +1,16 @@
 {
-  "briefHash": "6cbda9acc858c26b90b522ef8f6a568c2abff6c48b540699d4aa8bf5b7809c1e",
+  "briefHash": "1586573ea22a16e51b61ec43aef504dff70801829ee19b61fae31e6850a47148",
   "verdict": {
-    "briefHash": "6cbda9acc858c26b90b522ef8f6a568c2abff6c48b540699d4aa8bf5b7809c1e",
+    "briefHash": "1586573ea22a16e51b61ec43aef504dff70801829ee19b61fae31e6850a47148",
     "repo": "swcstudiospace/ultrathink",
     "pr": 521,
-    "headSha": "6193369f571b6777a8304f41e17700030e325e51",
+    "headSha": "566f86dc622d5f3e0459abb47c95c1a322dfe2af",
     "round": 1,
     "score": {
-      "score": 0.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
+      "openMajors": 6,
       "openMinors": 1,
       "openNits": 0,
       "minorDeduction": 0.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "6193369f571b6777a8304f41e17700030e325e51",
+        "headSha": "566f86dc622d5f3e0459abb47c95c1a322dfe2af",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/findings.ts reconcileRound: the per-head trimmed-path fallback 'has(path) ?? has(path.trim())' is dead code because Set.has returns false (not nullish) on a miss, so a whitespace-padded ledge",
-        "body": "src/ship/findings.ts reconcileRound: the per-head trimmed-path fallback 'has(path) ?? has(path.trim())' is dead code because Set.has returns false (not nullish) on a miss, so a whitespace-padded ledger path never matches the driver's exact per-head touched path; findingEvidenceEligible implements this correctly but reconcileRound does not.",
+        "title": "src/ship/findings.ts reconcileRound: per-head touched fallback (touchedPathsByHead.get(...)?.has(locatedPath) ?? touchedPathsByHead.get(...)?.has(locatedPath.trim()) ?? false) is dead when the Set exi",
+        "body": "src/ship/findings.ts reconcileRound: per-head touched fallback (touchedPathsByHead.get(...)?.has(locatedPath) ?? touchedPathsByHead.get(...)?.has(locatedPath.trim()) ?? false) is dead when the Set exists because Set.has returns false, not undefined, on a miss; a whitespace-padded ledger path therefore never matches the driver's exact per-head touched path (the union branch and findingEvidenceEligible handle trimming correctly), so eligible findings fail to address through the shipped driver.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "6193369f571b6777a8304f41e17700030e325e51",
+        "headSha": "566f86dc622d5f3e0459abb47c95c1a322dfe2af",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts compare saturation supplement: local git diff supplements touchedPathsByHead beyond GitHub's 300-file compare truncation, but touched ranges still come only from the same truncated",
-        "body": "src/ship/muse-ci.ts compare saturation supplement: local git diff supplements touchedPathsByHead beyond GitHub's 300-file compare truncation, but touched ranges still come only from the same truncated compare patches call and the per-head ranges entry is present, so findings fail closed for a file beyond 300 even when the local diff proves it was touched; the F-8 test mock returns a patch for the finding file despite the 300-filler listing, which real compare truncation would not.",
+        "title": "src/ship/muse-ci.ts armAndReport: in the post-arm gh pr view verification, a throwing run() leaves view undefined, the catch guard if (view && ...) does not fire, and execution falls through to headUn",
+        "body": "src/ship/muse-ci.ts armAndReport: in the post-arm gh pr view verification, a throwing run() leaves view undefined, the catch guard if (view && ...) does not fire, and execution falls through to headUnchanged and returns armed with no disableAutoMergeHold; armAutoMergeWithGh likewise does not guard its post-arm view run() throw, so a successful gh pr merge --auto can be left armed and unverified instead of failing closed.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "6193369f571b6777a8304f41e17700030e325e51",
+        "headSha": "566f86dc622d5f3e0459abb47c95c1a322dfe2af",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/findings.ts rangesOverlapFinding together with src/ship/muse-ci.ts needsRanges: the driver always supplies a present per-head ranges entry for located findings, but a path-only finding (path ",
-        "body": "src/ship/findings.ts rangesOverlapFinding together with src/ship/muse-ci.ts needsRanges: the driver always supplies a present per-head ranges entry for located findings, but a path-only finding (path with no line) can never satisfy rangesOverlap, so it can never auto-address through the shipped driver even in a later round with touched-path evidence.",
+        "title": "src/ship/muse-ci.ts touchedRangesFromPatch + verificationRefold (security): every '+' line emits a content-blind LEFT anchor at oldLine (and a '+' after '-' anchors the following old line), so a blank",
+        "body": "src/ship/muse-ci.ts touchedRangesFromPatch + verificationRefold (security): every '+' line emits a content-blind LEFT anchor at oldLine (and a '+' after '-' anchors the following old line), so a blank/comment/cosmetic insertion immediately before a flagged line counts as overlapping hunk evidence; verificationRefold then re-folds round-1 raws/evidence at synthetic round 2 on the same head with no new review, satisfying laterRound+headMoved+rangesOverlap, marking a seeded blocker/major/security finding addressed and arming --match-head-commit after a single reviewer miss, bypassing the same-round severity gate documented in docs/review-rubric.md.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "6193369f571b6777a8304f41e17700030e325e51",
+        "headSha": "566f86dc622d5f3e0459abb47c95c1a322dfe2af",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts armAndReport: in the post-arm gh pr view catch, a throwing run() leaves view undefined and falls through to the headUnchanged check and an 'armed' return, instead of the fail-close",
-        "body": "src/ship/muse-ci.ts armAndReport: in the post-arm gh pr view catch, a throwing run() leaves view undefined and falls through to the headUnchanged check and an 'armed' return, instead of the fail-closed disable-and-hold applied when the view fails with output.",
+        "title": "src/ship/muse-ci.ts compare saturation supplement: when the listing reaches 300, local git diff supplements touchedPathsByHead but touchedRangesByHead still comes only from the same truncated GitHub c",
+        "body": "src/ship/muse-ci.ts compare saturation supplement: when the listing reaches 300, local git diff supplements touchedPathsByHead but touchedRangesByHead still comes only from the same truncated GitHub compare .files[] patches call, and a present per-head ranges entry makes ranges mandatory in reconcileRound; a finding file beyond the 300 truncation therefore fails closed despite local-diff proof. The F-8 test mock masks this by returning a src/c.ts patch despite a 300-filler listing, which real truncation would not supply.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,50 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "6193369f571b6777a8304f41e17700030e325e51",
+        "headSha": "566f86dc622d5f3e0459abb47c95c1a322dfe2af",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/findings.ts rangesOverlapFinding/findingEvidenceEligible + src/ship/muse-ci.ts needsRanges: needsRanges is true for any located path-only finding and the driver always supplies a present touc",
+        "body": "src/ship/findings.ts rangesOverlapFinding/findingEvidenceEligible + src/ship/muse-ci.ts needsRanges: needsRanges is true for any located path-only finding and the driver always supplies a present touchedRangesByHead entry, but rangesOverlap returns false whenever the finding has no lineStart/lineEnd, so a path-only located finding can never auto-address (or pass the verification fold) through the shipped driver even with moved-head touched-path evidence; seeded path-only majors latch indefinitely short of a manual waiver.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "566f86dc622d5f3e0459abb47c95c1a322dfe2af",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json + .gitignore: the PR adds .muse-review-artifacts/ to .gitignore as transient CI output never committed while also modifying the tracked shadow-1.json artifact in t",
+        "body": ".muse-review-artifacts/shadow-1.json + .gitignore: the PR adds .muse-review-artifacts/ to .gitignore as transient CI output never committed while also modifying the tracked shadow-1.json artifact in the same diff, contradicting the stated intent and committing generated review state to the repo.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "566f86dc622d5f3e0459abb47c95c1a322dfe2af",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "Content-blind hunk-overlap evidence plus the synthetic round-2 verification fold lets a no-op patch launder a seeded major/security finding to addressed and arm auto-merge after a single stochastic re",
-        "body": "Content-blind hunk-overlap evidence plus the synthetic round-2 verification fold lets a no-op patch launder a seeded major/security finding to addressed and arm auto-merge after a single stochastic reviewer miss, repeatable across CI reruns until the miss occurs.\n\nChain: 1) A prior run seeds the ledger from the verdict comment with an open major/security finding at line N in a file (reconcileRound identity is path+kind+opening body text). 2) The PR author pushes a new head that leaves the vulnerable code intact but creates a patch hunk overlapping line N: either inserts any '+' line (blank, comment, pad, or a plausible-but-ineffective guard with a misleading comment) immediately before line N, rewrites line N cosmetically (trailing comment/whitespace), or deletes line N and re-inserts identical code nearby. touchedRangesFromPatch emits a LEFT range for every '-' line and a content-blind LEFT anchor at oldLine for every '+' line, without comparing old vs new semantics, so rangesOverlapFinding/findingEvidenceEligible report overlap and touchedPathsByHead names the file. 3) The author triggers fresh Muse CI runs (force-push/re-run); each run round-1 reviews the moved head, and the misleading no-op/comment makes a single LLM non-reproduction increasingly likely; failed attempts only leave the PR blocked, so this is retry-until-miss. 4) verificationRefold re-folds the captured round-1 raws at synthetic round 2 with the same head and evidence and no new review, satisfying laterRound+headMoved+touched overlapping hunk, so reconcileRound marks the finding addressed. 5) The driver recomputes score 5/5, finishOutcome passes the gate, and armAutoMergeWithGh arms with --match-head-commit <newHead> (the pin proves head identity, not that the hunk fixed anything), merging the PR with the vulnerability intact.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent in-diff signals combine: (a) touchedRangesFromPatch in src/ship/muse-ci.ts emits LEFT overlap anchors for every +/- line regardless of content, defeating the ranges gate in src/ship/findings.ts; (b) verificationRefold in the same file synthesizes the required later round by re-folding round-1 inputs at round 2 with no additional review call, so only one reviewer miss is needed.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Content-blind LEFT hunk anchors plus the synthetic round-2 verification fold let a no-op patch launder a seeded blocker/major/security finding to addressed and arm auto-merge after a single stochastic",
+        "body": "Content-blind LEFT hunk anchors plus the synthetic round-2 verification fold let a no-op patch launder a seeded blocker/major/security finding to addressed and arm auto-merge after a single stochastic reviewer miss, repeatable across CI reruns.\n\nChain: 1) A prior run seeds the ledger from the verdict comment with an open major/security finding at line N (identity is path+kind+opening body text; line is not identity). 2) The PR author pushes a new head leaving the vulnerable code intact but creating an overlapping hunk: insert any '+' line (blank, comment, pad, or ineffective guard with misleading comment) immediately before line N, cosmetically rewrite line N, or delete and reinsert identical code nearby. touchedRangesFromPatch emits a LEFT range for every '-' line and a content-blind LEFT anchor at oldLine for every '+' insertion block without comparing old vs new content, so rangesOverlapFinding/findingEvidenceEligible report overlap and touchedPathsByHead names the file. 3) The author triggers fresh CI runs; each round-1 review of the moved head may stochastically miss the unchanged code, and failed attempts only leave the PR blocked, so this is retry-until-miss. 4) verificationRefold re-folds the captured round-1 raws at synthetic round 2 with the same head and evidence and no new review, satisfying laterRound+headMoved+touched overlapping hunk, so reconcileRound marks the finding addressed. 5) The driver recomputes 5/5, finishOutcome passes the gate, and armAutoMergeWithGh arms with --match-head-commit on the new head (pin proves head identity, not that the hunk fixed anything), merging the PR with the vulnerability intact.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: touchedRangesFromPatch in src/ship/muse-ci.ts emits LEFT overlap anchors for every +/- line regardless of content, defeating the ranges gate in src/ship/findings.ts, while verificationRefold in the same file synthesizes the required later round by re-folding round-1 inputs at round 2 with no additional review call. No deterministic D-ref or kb-pack is on record this round, so severity is capped at minor.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -120,7 +154,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 4 confidence 0.7"
+        "detail": "score 1 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -249,14 +283,14 @@
         }
       ]
     },
-    "synthesisAt": 1797384957092,
-    "signature": "a5d005ea309a224a240171b9e5722d9ffb54325e9330df349be47ab37dd3a664"
+    "synthesisAt": 1797385894304,
+    "signature": "2cda224fa9e85a97c88531d7baf5a13c3722d808f770f9c033746bb8cd43d02f"
   },
   "panelScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 6,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -270,10 +304,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 4,
+    "openMajors": 7,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -296,27 +330,30 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-ci.ts|security|Content-blind hunk-overlap evidence plus the synthetic round-2 verification fold lets a no-op patch launder a seeded maj",
-      "|correctness|src/ship/findings.ts rangesOverlapFinding together with src/ship/muse-ci.ts needsRanges: the driver always supplies a pr",
-      "|correctness|src/ship/findings.ts reconcileRound: the per-head trimmed-path fallback 'has(path) ?? has(path.trim())' is dead code bec",
-      "|correctness|src/ship/muse-ci.ts armAndReport: in the post-arm gh pr view catch, a throwing run() leaves view undefined and falls thr",
-      "|correctness|src/ship/muse-ci.ts compare saturation supplement: local git diff supplements touchedPathsByHead beyond GitHub's 300-fil"
+      "src/ship/muse-ci.ts|security|Content-blind LEFT hunk anchors plus the synthetic round-2 verification fold let a no-op patch launder a seeded blocker/",
+      "|correctness|.muse-review-artifacts/shadow-1.json + .gitignore: the PR adds .muse-review-artifacts/ to .gitignore as transient CI out",
+      "|correctness|src/ship/findings.ts rangesOverlapFinding/findingEvidenceEligible + src/ship/muse-ci.ts needsRanges: needsRanges is true",
+      "|correctness|src/ship/findings.ts reconcileRound: per-head touched fallback (touchedPathsByHead.get(...)?.has(locatedPath) ?? touched",
+      "|correctness|src/ship/muse-ci.ts armAndReport: in the post-arm gh pr view verification, a throwing run() leaves view undefined, the c",
+      "|correctness|src/ship/muse-ci.ts compare saturation supplement: when the listing reaches 300, local git diff supplements touchedPaths",
+      "|correctness|src/ship/muse-ci.ts touchedRangesFromPatch + verificationRefold (security): every '+' line emits a content-blind LEFT an"
     ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-1.json|correctness|.muse-review-artifacts/shadow-1.json is truncated to {} in this diff while .gitignore now ignores the directory. Deletin",
-      "src/ship/findings.ts|correctness|findingEvidenceEligible falls back to touchedPathsByHead alone when no per-head ranges entry exists for the finding's he",
-      "src/ship/muse-check.ts|correctness|postMuseCheck now classifies authFailure from result.stderr via isCheckAuthFailure, which only accepts a first line matc",
-      "src/ship/muse-check.ts|security|isGitAuthFailure scans every line for an anchored fatal:/remote: line. Git push output routinely echoes remote hook outp",
-      "src/ship/muse-ci.ts|correctness|In runMuseCiReview the compare listing retry classifies auth failure on listing.stderr only, but listing comes from botR",
-      "src/ship/muse-ci.ts|correctness|touchedRangesFromPatch is applied to paths taken from a compare response that is attacker-influencable via filenames, an",
-      "src/ship/muse-ci.ts|security|The verification fold manufactures the 'later round' required to clear blocker/major/security findings by re-folding the",
-      "src/ship/muse-ci.ts|test-quality|verificationRefold reuses fold.touchedPathsByHead and fold.touchedRangesByHead captured at round 1, but firstFold is ove"
+      ".muse-review-artifacts/shadow-1.json|pattern-consistency|.muse-review-artifacts/shadow-1.json is modified and committed in this PR while .gitignore adds .muse-review-artifacts/ ",
+      "src/ship/findings.ts|correctness|src/ship/findings.ts reconcileRound: the per-head trimmed-path fallback has(locatedPath) ?? has(locatedPath.trim()) is d",
+      "src/ship/muse-ci.ts|correctness|src/ship/findings.ts rangesOverlapFinding with src/ship/muse-ci.ts needsRanges: the driver always supplies a present per",
+      "src/ship/muse-ci.ts|correctness|src/ship/muse-ci.ts armAndReport post-arm verification is fail-open: if run() throws, view stays undefined and the catch",
+      "src/ship/muse-ci.ts|correctness|src/ship/muse-ci.ts compare saturation supplement: local git diff supplements touchedPathsByHead beyond GitHub's 300-fil",
+      "src/ship/muse-ci.ts|correctness|src/ship/muse-ci.ts verificationRefold requires roundRaised === 1 and hardcodes the refold at round 2, so a seeded findi",
+      "src/ship/muse-ci.ts|security|Content-blind LEFT insertion anchors from touchedRangesFromPatch plus the synthetic round-2 verification fold let a no-o",
+      "src/ship/muse-ci.ts|security|Post-arm verification in armAndReport fails open when the gh pr view run() throws: view stays undefined, the catch guard",
+      "src/ship/muse-ci.ts|security|src/ship/muse-ci.ts touchedRangesFromPatch plus verificationRefold: every '+' line emits a content-blind LEFT anchor at "
     ]
   },
   "perLens": [
@@ -329,7 +366,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 6,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -357,7 +394,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-521-6193369f571b",
+    "runId": "ci-swcstudiospace/ultrathink-521-566f86dc622d",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

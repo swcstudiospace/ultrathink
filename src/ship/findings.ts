@@ -101,6 +101,12 @@ export interface TouchedRange {
 	 * coordinates and must never overlap a stale line numerically.
 	 */
 	side?: "LEFT" | "RIGHT";
+	/**
+	 * Insertion anchor emitted for a '+' block (see touchedRangesFromPatch):
+	 * comparable in real later rounds, but never sufficient evidence for the
+	 * synthetic verification refold, which requires an actual '-' overlap.
+	 */
+	anchor?: boolean;
 }
 
 /** One located, first-class finding record. The full text lives in `body`; nothing truncates it. */
@@ -379,21 +385,24 @@ export function findingEvidenceEligible(
 	if (path.length === 0) return false;
 	const rangesForHead = touchedRangesByHead[finding.headSha];
 	if (rangesForHead !== undefined) {
-		if (finding.location?.side === "LEFT") return false;
+		const ranges = rangesForHead[rawPath] ?? rangesForHead[path] ?? [];
+		// F-12: insertion anchors never suffice for the verification fold.
+		const comparable = ranges.filter(
+			(r) =>
+				Number.isFinite(r.lineStart) &&
+				Number.isFinite(r.lineEnd) &&
+				r.lineStart >= 1 &&
+				r.lineEnd >= r.lineStart &&
+				(r.side === undefined || r.side === "LEFT") &&
+				!r.anchor,
+		);
 		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
 		const fEnd = finding.location?.lineEnd ?? finding.location?.lineStart;
-		if (fStart === undefined || fEnd === undefined) return false;
-		const ranges = rangesForHead[rawPath] ?? rangesForHead[path] ?? [];
-		return ranges
-			.filter(
-				(r) =>
-					Number.isFinite(r.lineStart) &&
-					Number.isFinite(r.lineEnd) &&
-					r.lineStart >= 1 &&
-					r.lineEnd >= r.lineStart &&
-					(r.side === undefined || r.side === "LEFT"),
-			)
-			.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
+		// F-10: a path-only finding has no flagged line; any comparable
+		// hunk in its file is the best evidence a ranges channel can give.
+		if (fStart === undefined || fEnd === undefined) return comparable.length > 0;
+		if (finding.location?.side === "LEFT") return false;
+		return comparable.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
 	}
 	// F-8: no ranges entry for this head - fail closed, never fall back
 	// to touched-path evidence alone (see doc above).
@@ -435,6 +444,8 @@ export function reconcileRound(
 		 * never sets this.
 		 */
 		allowLegacyLaterRoundWithoutEvidence?: boolean;
+		/** F-12: when true (verification refold), '+' insertion anchors do not count as overlap. */
+		excludeInsertionAnchors?: boolean;
 	},
 ): ReconcileResult {
 	// F-8: empty/blank entries are not evidence for any file; filtering
@@ -530,12 +541,6 @@ export function reconcileRound(
 				r.lineEnd >= r.lineStart,
 		);
 		if (valid.length === 0) return false;
-		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
-		const fEnd = finding.location?.lineEnd ?? finding.location?.lineStart;
-		// F-9: path-only findings have no flagged line for a hunk to overlap,
-		// so a ranges channel can never clear them (same-file membership is
-		// not touched flagged lines/hunks, per docs/review-rubric.md).
-		if (fStart === undefined || fEnd === undefined) return false;
 		// F-8: a RIGHT (raised-head) finding line is comparable only to
 		// patch '-' ranges (LEFT, raised-head coordinates) or untagged
 		// caller ranges (raised-head coordinates by contract). Patch '+'
@@ -544,7 +549,19 @@ export function reconcileRound(
 		// stale line proves nothing. A LEFT (base-side) finding line is
 		// in neither inter-head coordinate system: fail closed.
 		if (finding.location?.side === "LEFT") return false;
-		const comparable = valid.filter((r) => r.side === undefined || r.side === "LEFT");
+		const comparable = valid.filter(
+			(r) =>
+				(r.side === undefined || r.side === "LEFT") &&
+				!(input.excludeInsertionAnchors && r.anchor),
+		);
+		if (comparable.length === 0) return false;
+		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
+		const fEnd = finding.location?.lineEnd ?? finding.location?.lineStart;
+		// F-10: a path-only finding has no flagged line for a hunk to
+		// overlap; any comparable hunk in its file satisfies the ranges
+		// channel (the driver always supplies one, so requiring a line
+		// overlap would latch path-only findings forever).
+		if (fStart === undefined || fEnd === undefined) return comparable.length > 0;
 		return comparable.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
 	};
 	for (const finding of ledger.findings) {
@@ -552,13 +569,16 @@ export function reconcileRound(
 		// F-8: a missing/blank path is unlocated, never a path of "".
 		const locatedPath = finding.location?.path;
 		const located = typeof locatedPath === "string" && locatedPath.trim().length > 0;
-		const touchedForFinding = located
-			? input.touchedPathsByHead !== undefined
-				? (touchedPathsByHead.get(finding.headSha)?.has(locatedPath) ??
-					touchedPathsByHead.get(finding.headSha)?.has(locatedPath.trim()) ??
-					false)
-				: touchedPaths.has(locatedPath) || touchedPaths.has(locatedPath.trim())
-			: false;
+		// F-8: Set.has returns false (not nullish) on a miss, so the
+		// trimmed fallback must be a disjunction, never `??`.
+		const perHeadTouched = touchedPathsByHead.get(finding.headSha);
+		const touchedForFinding =
+			located && typeof locatedPath === "string"
+				? input.touchedPathsByHead !== undefined
+					? perHeadTouched !== undefined &&
+						(perHeadTouched.has(locatedPath) || perHeadTouched.has(locatedPath.trim()))
+					: touchedPaths.has(locatedPath) || touchedPaths.has(locatedPath.trim())
+				: false;
 		const headMoved =
 			Boolean(finding.headSha) && Boolean(input.headSha) && finding.headSha !== input.headSha;
 		// Severity gate (F-9): every located finding clears only in a

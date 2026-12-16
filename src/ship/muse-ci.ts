@@ -316,8 +316,9 @@ export function touchedRangesFromPatch(patch: string): {
 	lineStart: number;
 	lineEnd: number;
 	side: "LEFT" | "RIGHT";
+	anchor?: boolean;
 }[] {
-	const out: { lineStart: number; lineEnd: number; side: "LEFT" | "RIGHT" }[] = [];
+	const out: { lineStart: number; lineEnd: number; side: "LEFT" | "RIGHT"; anchor?: boolean }[] = [];
 	let oldLine = 0;
 	let newLine = 0;
 	let inHunk = false;
@@ -339,8 +340,18 @@ export function touchedRangesFromPatch(patch: string): {
 			if (newLine >= 1) out.push({ lineStart: newLine, lineEnd: newLine, side: "RIGHT" });
 			// F-9: raised-head anchor for this insertion (see doc above),
 			// emitted once per insertion block at the next old line.
-			if (oldLine >= 1 && oldLine !== lastAnchor) {
-				out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT" });
+			// F-12: only a code insertion anchors; a blank/comment-only
+			// insertion immediately before the flagged line is a no-op
+			// and must not manufacture overlap evidence.
+			const inserted = line.slice(1).trim();
+			const isCode =
+				inserted.length > 0 &&
+				!inserted.startsWith("//") &&
+				!inserted.startsWith("/*") &&
+				!inserted.startsWith("*") &&
+				!inserted.startsWith("#");
+			if (isCode && oldLine >= 1 && oldLine !== lastAnchor) {
+				out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT", anchor: true });
 				lastAnchor = oldLine;
 			}
 			newLine++;
@@ -430,10 +441,21 @@ function armAutoMergeWithGh(input: {
 				: short(`gh pr merge --auto failed: ${arm.stderr || arm.stdout}`),
 		};
 	}
-	const view = input.run(
-		["gh", "pr", "view", String(input.prNumber), "--json", "state,autoMergeRequest,headRefOid"],
-		{ cwd: input.cwd, timeoutMs: input.timeoutMs },
-	);
+	// F-11: a throwing post-arm view must fail closed (disable + report),
+	// never propagate with auto-merge possibly armed and unverified.
+	let view: ReturnType<Run>;
+	try {
+		view = input.run(
+			["gh", "pr", "view", String(input.prNumber), "--json", "state,autoMergeRequest,headRefOid"],
+			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
+		);
+	} catch (error) {
+		disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
+		return {
+			ok: false,
+			error: `gh pr view threw after auto-merge arm: ${short(error instanceof Error ? error.message : String(error))}`,
+		};
+	}
 	if (view.exitCode !== 0) {
 		// F-10: the merge call succeeded, so auto-merge may be armed even
 		// though the arm is unverifiable: disable before reporting failure.
@@ -1001,6 +1023,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// never newline-split/trimmed raw names (leading/trailing
 				// spaces or embedded newlines would forge a victim path).
 				const touched = new Set(parseGhFilenameListing(listing.stdout));
+				const listingSaturated = touched.size >= 300;
 				// F-8/F-10: GitHub's compare truncates `files` at 300, so a
 				// saturated listing is supplemented by the unbounded local
 				// two-dot diff when both objects are present. The
@@ -1008,7 +1031,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// a successful local diff already determines the net
 				// changed paths, and the sweep would only union in files
 				// touched then reverted by intermediate commits.
-				if (touched.size >= 300) {
+				if (listingSaturated) {
 					try {
 						const local = run(["git", "diff", "--name-only", "-z", `${oldHead}..${currentHead}`], {
 							cwd: input.cwd,
@@ -1073,6 +1096,38 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 								if (!touched.has(rec.filename)) continue;
 								const r = touchedRangesFromPatch(rec.patch);
 								if (r.length > 0) (ranges[rec.filename] ??= []).push(...r);
+							}
+							// F-9: the compare patch listing truncates at 300
+							// files, so a finding file past truncation has path
+							// evidence (local diff above) but no patch. Supplement
+							// its ranges from the local net diff for that path.
+							if (listingSaturated) {
+								const wanted = new Set(
+									ledger.findings
+										.filter(
+											(f) =>
+												f.disposition.status === "open" &&
+												f.headSha === oldHead &&
+												typeof f.location?.path === "string",
+										)
+										.map((f) => f.location?.path?.trim() ?? "")
+										.filter((p) => p.length > 0),
+								);
+								for (const p of wanted) {
+									if (ranges[p]?.length) continue;
+									try {
+										const local = run(
+											["git", "diff", "--unified=0", `${oldHead}..${currentHead}`, "--", p],
+											{ cwd: input.cwd, timeoutMs },
+										);
+										if (local.exitCode === 0) {
+											const r = touchedRangesFromPatch(local.stdout);
+											if (r.length > 0) ranges[p] = r;
+										}
+									} catch {
+										// Fail closed: no range entry for this path.
+									}
+								}
 							}
 							touchedRangesByHead[oldHead] = ranges;
 						} else {
@@ -1197,8 +1252,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const verificationRefold = (): boolean => {
 		const fold = firstFold;
 		if (!fold) return false;
+		// F-13: refold strictly later than every open finding's
+		// roundRaised, so a finding first raised at round >= 2 in a prior
+		// run can still clear in a fresh run (round 1 fold is same-round,
+		// a hardcoded round-2 refold is not later).
+		const refoldRound = ledger.findings
+			.filter((f) => f.disposition.status === "open")
+			.reduce((m, f) => Math.max(m, f.roundRaised + 1), 2);
 		const candidates = ledger.findings.filter((f) => {
-			if (f.disposition.status !== "open" || f.roundRaised !== 1) return false;
+			if (f.disposition.status !== "open" || f.roundRaised >= refoldRound) return false;
 			if (f.headSha === fold.headSha) return false;
 			// F-8: reuse reconcileRound's ranges-aware eligibility, not a
 			// path-only subset: a present-but-empty/negatively-overlapping
@@ -1224,10 +1286,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			ledger,
 			fold.raws.filter((raw) => !terminatedKeys.has(findingMatchKey(raw))),
 			{
-				round: 2,
+				round: refoldRound,
 				headSha: fold.headSha,
 				touchedPathsByHead: fold.touchedPathsByHead,
 				touchedRangesByHead: fold.touchedRangesByHead,
+				// F-12: the synthetic refold requires an actual '-' overlap;
+				// '+' insertion anchors alone never address through it.
+				excludeInsertionAnchors: true,
 			},
 		);
 		verificationAddressed = addressed.length;
@@ -1236,7 +1301,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			...lastStageRuns,
 		]);
 		console.log(
-			`muse-ci: verification fold: ${addressed.length}/${candidates.length} seeded stale finding(s) addressed at round 2; ${gateScoreLogLine(config, initial)}`,
+			`muse-ci: verification fold: ${addressed.length}/${candidates.length} seeded stale finding(s) addressed at round ${refoldRound}; ${gateScoreLogLine(config, initial)}`,
 		);
 		return addressed.length > 0;
 	};
@@ -1481,7 +1546,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					const headProven =
 						typeof parsed.headRefOid === "string" &&
 						parsed.headRefOid.toLowerCase() === finalHead.toLowerCase();
-					const unverifiable = Boolean(req) && !armedOid && !headProven;
+					// F-11: an absent autoMergeRequest is unverifiable after
+					// a successful arm call: fail closed, never fall through.
+					const unverifiable = !req || (!armedOid && !headProven);
 					if (unverifiable || (armedOid && armedOid.toLowerCase() !== finalHead.toLowerCase())) {
 						const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 						return {
@@ -1498,13 +1565,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					}
 				}
 			} catch {
-				// F-16: an unverifiable post-arm view (failed view call or
-				// unparseable non-empty output) fails closed - disable and
-				// hold - instead of falling through to a racy head re-read
-				// that could still report armed. Empty stdout with a zero
-				// exit is a stub-only shape (real gh always emits JSON):
-				// fall through to the head re-read for those fixtures.
-				if (view && (view.exitCode !== 0 || view.stdout.trim().length > 0)) {
+				// F-11: any post-arm verification failure fails closed -
+				// run() throwing (view undefined), non-zero exit, or
+				// empty/unparseable stdout (JSON.parse throws) - disable
+				// and hold instead of falling through to armed.
+				{
 					const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 					return {
 						status: disabled ? "blocked" : "failed",

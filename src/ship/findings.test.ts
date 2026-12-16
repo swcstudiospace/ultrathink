@@ -423,6 +423,62 @@ describe("reconcileRound", () => {
 		expect(score.score).toBe(4);
 	});
 
+	// F-8: a whitespace-padded ledger path matches the exact per-head
+	// touched path (Set.has returns false, not nullish, on a miss).
+	// F-10: a path-only located finding clears on any comparable hunk
+	// in its file under a ranges channel.
+	test("trimmed per-head path fallback and path-only ranges overlap (F-8/F-10)", () => {
+		const padded = createLedger("acme/app", 7);
+		reconcileRound(
+			padded,
+			[
+				{
+					body: "padded path defect",
+					path: " src/a.ts ",
+					line: 12,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		expect(
+			reconcileRound(padded, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+				touchedRangesByHead: {
+					["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] },
+				},
+			}).addressed.map((f) => f.id),
+		).toEqual(["F-1"]);
+		const pathOnly = createLedger("acme/app", 7);
+		reconcileRound(
+			pathOnly,
+			[
+				{
+					body: "path only defect",
+					path: "src/a.ts",
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		expect(
+			reconcileRound(pathOnly, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+				touchedRangesByHead: {
+					["a".repeat(40)]: { "src/a.ts": [{ lineStart: 3, lineEnd: 3, side: "LEFT" }] },
+				},
+			}).addressed.map((f) => f.id),
+		).toEqual(["F-1"]);
+	});
+
 	test("per-head touched evidence cannot clear a finding raised on another head (F-2)", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({ severity: "minor" })], {

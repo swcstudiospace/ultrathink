@@ -73,7 +73,13 @@ driver records on patch-fetch failure) with no overlapping hunk
 fails closed, and only old-side ('-') ranges in raised-head
 coordinates can overlap a stale flagged line ('+' new-side ranges
 are in shifted current-head coordinates); ranges evidence never
-substitutes for a missing per-head touched-path entry. A caller
+substitutes for a missing per-head touched-path entry. A path-only
+finding (path with no line) satisfies ranges evidence on any
+comparable hunk in its file, since there is no flagged line to
+overlap. The synthetic verification fold additionally requires an
+actual '-' overlap - '+' insertion anchors alone never address
+through it - and refolds strictly later than every open finding's
+round raised, not at a hardcoded round 2. A caller
 that supplies NO evidence channel at all is fail-closed by default;
 the legacy rule (later round on a moved head addresses on
 non-reproduction) applies only on explicit opt-in. The shipped

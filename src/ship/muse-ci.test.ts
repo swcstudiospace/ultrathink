@@ -35,7 +35,7 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		const ranges = touchedRangesFromPatch(patch);
 		// F-9/F-10: 1-wide insertion anchor at the old line the insertion
 		// precedes (12); it must never span/clear the preceding line (11).
-		expect(ranges).toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT" });
+		expect(ranges).toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true });
 		expect(ranges).not.toContainEqual({ lineStart: 11, lineEnd: 11, side: "LEFT" });
 		expect(ranges).not.toContainEqual({ lineStart: 11, lineEnd: 12, side: "LEFT" });
 		const ledger = createLedger("acme/app", 7);
@@ -67,7 +67,7 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 	test("zero-count insertion anchors at the next line, once per block", () => {
 		const ranges = touchedRangesFromPatch("@@ -12,0 +13,2 @@\n+inserted\n+also inserted\n");
 		expect(ranges.filter((r) => r.side === "LEFT")).toEqual([
-			{ lineStart: 13, lineEnd: 13, side: "LEFT" },
+			{ lineStart: 13, lineEnd: 13, side: "LEFT", anchor: true },
 		]);
 		expect(ranges).not.toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT" });
 	});
@@ -100,6 +100,7 @@ function status(over: Partial<PrStatus> = {}): PrStatus {
 function fixRun(): { run: Run; calls: string[][] } {
 	const calls: string[][] = [];
 	let commits = 0;
+	let lastHead = SHA_A;
 	const run: Run = (argv) => {
 		calls.push(argv);
 		if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
@@ -129,11 +130,22 @@ function fixRun(): { run: Run; calls: string[][] } {
 				stderr: "",
 			};
 		}
+		if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
+			return {
+				exitCode: 0,
+				stdout: JSON.stringify({
+					state: "OPEN",
+					autoMergeRequest: { commitOid: lastHead },
+					headRefOid: lastHead,
+				}),
+				stderr: "",
+			};
 		if (argv[0] === "git" && argv[1] === "status")
 			return { exitCode: 0, stdout: " M f.ts\n", stderr: "" };
 		if (argv[0] === "git" && argv[1] === "rev-parse") {
 			commits++;
-			return { exitCode: 0, stdout: `${String(commits).padStart(40, "c")}\n`, stderr: "" };
+			lastHead = String(commits).padStart(40, "c");
+			return { exitCode: 0, stdout: `${lastHead}\n`, stderr: "" };
 		}
 		return { exitCode: 0, stdout: "", stderr: "" };
 	};
@@ -882,6 +894,16 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		// touched the finding's file, so the fold addresses it.
 		const fr = fixRun();
 		const compareRun: Run = (argv) => {
+			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
+				return {
+					exitCode: 0,
+					stdout: JSON.stringify({
+						state: "OPEN",
+						autoMergeRequest: { commitOid: fixedSha },
+						headRefOid: fixedSha,
+					}),
+					stderr: "",
+				};
 			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
 				if (argv.join(" ").includes(".files[] | @json")) {
 					const patch = "@@ -1,9 +1,9 @@\n" + "-old\n".repeat(9) + "+new\n".repeat(9);
@@ -950,6 +972,16 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		});
 		const fr = fixRun();
 		const compareRun: Run = (argv) => {
+			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
+				return {
+					exitCode: 0,
+					stdout: JSON.stringify({
+						state: "OPEN",
+						autoMergeRequest: { commitOid: fixedSha },
+						headRefOid: fixedSha,
+					}),
+					stderr: "",
+				};
 			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
 				if ((argv[4] ?? "").includes("filename"))
 					return { exitCode: 0, stdout: `${JSON.stringify("src/c.ts")}\n`, stderr: "" };
@@ -1496,18 +1528,26 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 			"\n";
 		let sweepCalls = 0;
 		const run: Run = (argv) => {
-			if (argv[0] === "git" && argv[1] === "diff")
-				return { exitCode: 0, stdout: "src/c.ts\0", stderr: "" };
+			if (argv[0] === "git" && argv[1] === "diff") {
+				// F-9: name supplement vs patch supplement are distinct calls;
+				// the patch call must supply the range the truncated compare lacks.
+				if (argv.includes("--name-only")) return { exitCode: 0, stdout: "src/c.ts\0", stderr: "" };
+				const patch = "@@ -1,12 +1,12 @@\n" + "-old\n".repeat(12);
+				return { exitCode: 0, stdout: patch, stderr: "" };
+			}
 			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
 				// F-10: the per-commit sweep's commits listing must not run
 				// when the local diff already succeeded.
 				if (argv.some((a) => a.includes(".commits"))) sweepCalls++;
 				// F-11: the patches call needs LEFT ranges on the finding line.
 				if (argv.join(" ").includes(".files[] | @json")) {
+					// F-9: real truncation - src/c.ts is beyond the 300 files,
+					// so the compare patch listing does NOT contain it; only
+					// the local-diff supplement can supply its range.
 					const patch = "@@ -1,12 +1,12 @@\n" + "-old\n".repeat(12);
 					return {
 						exitCode: 0,
-						stdout: `${JSON.stringify({ filename: "src/c.ts", patch })}\n`,
+						stdout: `${JSON.stringify({ filename: "filler/file-0.ts", patch })}\n`,
 						stderr: "",
 					};
 				}
@@ -1629,6 +1669,89 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 		if (out.status === "blocked") expect(out.reason).toContain("head moved after auto-merge arm");
 		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
 	});
+
+	// F-11: a throwing post-arm gh pr view (view stays undefined) must
+	// fail closed with a disable attempt, never fall through to armed.
+	test("F-11: a throwing post-arm gh pr view fails closed and disables auto-merge", async () => {
+		const h = harness({ reviews: [pass] });
+		const fr = fixRun();
+		const run: Run = (argv) => {
+			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
+				throw new Error("view blew up");
+			return fr.run(argv);
+		};
+		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
+		expect(out.status === "blocked" || out.status === "failed").toBe(true);
+		if (out.status === "blocked" || out.status === "failed")
+			expect(out.reason).toContain("could not be verified");
+		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
+	});
+
+	// F-13: a seeded finding first raised at round 3 in a prior run
+	// clears in a fresh run via a refold strictly later than round 3.
+	test("F-13: a seeded round-3 finding clears via refold at round 4", async () => {
+		const priorLedger = createLedger("acme/app", 7);
+		reconcileRound(
+			priorLedger,
+			[
+				{
+					body: "cache write races on concurrent put",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 3, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4 })],
+			outcome: { status: "blocked", reason: "held" },
+			ledger: priorLedger,
+		});
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			priorVerdict,
+			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
+			statuses: [status({ headSha: fixedSha })],
+		});
+		const fr = fixRun();
+		const compareRun: Run = (argv) => {
+			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
+				return {
+					exitCode: 0,
+					stdout: JSON.stringify({
+						state: "OPEN",
+						autoMergeRequest: { commitOid: fixedSha },
+						headRefOid: fixedSha,
+					}),
+					stderr: "",
+				};
+			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
+				if (argv.join(" ").includes(".files[] | @json"))
+					return {
+						exitCode: 0,
+						stdout: `${JSON.stringify({ filename: "src/c.ts", patch: "@@ -1,12 +1,12 @@\n" + "-old\n".repeat(12) })}\n`,
+						stderr: "",
+					};
+				return { exitCode: 0, stdout: `${JSON.stringify("src/c.ts")}\n`, stderr: "" };
+			}
+			return fr.run(argv);
+		};
+		const out = await runMuseCiReview({
+			...base,
+			run: compareRun,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+		});
+		expect(out.rounds[0]?.driverScore?.score).toBe(5);
+		expect(out.status).toBe("armed");
+		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
+		expect(ledger?.findings.map((f) => [f.id, f.disposition.status, f.roundResolved])).toEqual([
+			["F-1", "addressed", 4],
+		]);
+	});
 });
 
 describe("KB context interop (Greptile-Parity Phase 3)", () => {
@@ -1675,6 +1798,16 @@ describe("KB context interop (Greptile-Parity Phase 3)", () => {
 	/** Serves the PR file list; every other child succeeds with empty output. */
 	function filesRun(files: string[]): Run {
 		return (argv) => {
+			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
+				return {
+					exitCode: 0,
+					stdout: JSON.stringify({
+						state: "OPEN",
+						autoMergeRequest: { commitOid: SHA_A },
+						headRefOid: SHA_A,
+					}),
+					stderr: "",
+				};
 			if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/files")) {
 				return { exitCode: 0, stdout: files.join("\n"), stderr: "" };
 			}
