@@ -134,18 +134,13 @@ const registerIssuedWonderTrace = (d: RoutingDecision): void => {
 	if (typeof d.timestamp === "number" && Number.isFinite(d.timestamp) && Number.isFinite(escalationAt) && d.timestamp - escalationAt > WONDER_INHERITANCE_TTL_MS) return;
 	issuedWonderTraces.delete(d.id);
 	issuedWonderTraces.set(d.id, { fingerprint: traceFingerprint(d), depth, escalationAt });
-	// F-5: keep the ledger bounded — prune TTL-expired traces first, then
-	// FIFO-evict the oldest entries past MAX_ISSUED_WONDER_TRACES.
-	if (typeof d.timestamp === "number" && Number.isFinite(d.timestamp)) {
-		for (const [key, trace] of issuedWonderTraces) {
-			if (d.timestamp - trace.escalationAt > WONDER_INHERITANCE_TTL_MS) issuedWonderTraces.delete(key);
-		}
-	}
-	while (issuedWonderTraces.size > MAX_ISSUED_WONDER_TRACES) {
-		const oldest = issuedWonderTraces.keys().next().value;
-		if (oldest === undefined) break;
-		issuedWonderTraces.delete(oldest);
-	}
+	// F-6: issued traces are RETAINED for the process lifetime. FIFO
+	// eviction / TTL pruning here retroactively made historical Wonder
+	// turns guardrail violations (accounting requires hasIssuedWonderTrace)
+	// and failed in-flight sticky continuations. Hop/TTL bounds still gate
+	// NEW inheritance at registration/inheritance time above; they must
+	// never erase evidence of a trace already issued. MAX_ISSUED_WONDER_TRACES
+	// is retained as a exported reference bound only, not an eviction rule.
 };
 
 /** True iff this module minted this exact Wonder trace in this process (accounting guardrail consumes this). */

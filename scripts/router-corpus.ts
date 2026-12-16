@@ -6,7 +6,7 @@
  * path given as argv[2], or stdout when no path is given.
  * Usage: bun scripts/router-corpus.ts [report-path]
  */
-import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readlinkSync, realpathSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readlinkSync, realpathSync, writeSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { buildGuardrailReport, RouterAccounting } from "../src/router/accounting.ts";
 import corpusCases from "../src/router/corpus-cases.json";
@@ -89,15 +89,27 @@ function writeReport(dest: string, report: string): void {
 		ftruncateSync(fd, 0);
 		writeSync(fd, report);
 	};
+	// F-7: portable fd root — Linux /proc/self/fd, macOS/BSD /dev/fd.
+	const fdRoot = ["/proc/self/fd", "/dev/fd"].find((p) => existsSync(p));
 	let dirFd: number | undefined;
 	try {
+		if (!fdRoot) {
+			// No fd-relative walk available on this host: re-validate the
+			// canonical path immediately before opening by pathname with
+			// O_NOFOLLOW on the final component and an fstat check before
+			// truncating (portable fallback, not a silent bypass).
+			validatedOutPath(dest);
+			const fd = openSync(dest, constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK | nofollow, 0o666);
+			try { writeChecked(fd); } finally { closeSync(fd); }
+			return;
+		}
 		dirFd = openSync(cwd, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0));
 		for (const part of relParts.slice(0, -1)) {
-			const next = openSync(`/proc/self/fd/${dirFd}/${part}`, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | nofollow);
+			const next = openSync(`${fdRoot}/${dirFd}/${part}`, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | nofollow);
 			closeSync(dirFd);
 			dirFd = next;
 		}
-		const fd = openSync(`/proc/self/fd/${dirFd}/${relParts[relParts.length - 1] as string}`, constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK | nofollow, 0o666);
+		const fd = openSync(`${fdRoot}/${dirFd}/${relParts[relParts.length - 1] as string}`, constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK | nofollow, 0o666);
 		try {
 			writeChecked(fd);
 		} finally {

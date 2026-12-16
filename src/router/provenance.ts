@@ -18,19 +18,43 @@ const provenanceBindings = new WeakMap<object, { id: string; endpoint: string; m
  * binding). A token minted without a complete binding is NOT registered
  * and can never graft: self-declared ids alone prove nothing.
  */
-export function classifierProvenance(id: string, endpoint?: string, model?: string): object {
+const mintToken = (id: string, endpoint?: string, model?: string, register: boolean): object => {
 	const binding = {
 		id: typeof id === "string" ? id.trim() : "",
 		endpoint: typeof endpoint === "string" ? endpoint.trim() : "",
 		model: typeof model === "string" ? model.trim() : "",
 	};
 	const token = Object.freeze({ ...binding });
-	if (binding.id && binding.endpoint && binding.model) {
+	if (register && binding.id && binding.endpoint && binding.model) {
 		registeredProvenance.add(token);
 		provenanceBindings.set(token, binding);
 	}
 	return token;
+};
+
+/**
+ * F-3: self-declared provenance. Any caller can fabricate a distinct
+ * id/endpoint/model triple, so this NEVER registers: a token minted here
+ * can never satisfy a graft check. Kept for declaring identity/shape only;
+ * host wiring that has actually verified a distinct backend registers via
+ * registerHostProvenance below instead.
+ */
+export function classifierProvenance(id: string, endpoint?: string, model?: string): object {
+	return mintToken(id, endpoint, model, false);
 }
+
+/**
+ * Host-only registration: in-package host wiring calls this once per
+ * *verified* distinct backend (never provider/wrapper code minting its own
+ * claimed identity). Only tokens minted here enter the registry the
+ * ClassifierChain graft gate consults.
+ */
+export function registerHostProvenance(id: string, endpoint?: string, model?: string): object {
+	return mintToken(id, endpoint, model, true);
+}
+export const mintHostProvenance = registerHostProvenance;
+export const hostClassifierProvenance = registerHostProvenance;
+export const registerClassifierProvenance = registerHostProvenance;
 
 export const hasRegisteredProvenance = (token: object): boolean => registeredProvenance.has(token);
 

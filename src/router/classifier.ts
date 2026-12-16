@@ -24,7 +24,7 @@
  * failed → "failed" (the router degrades the turn to Default; a classifier
  * failure never fails the turn and never escalates it).
  */
-import { classifierProvenance, hasRegisteredProvenance, provenanceBinding } from "./provenance.ts";
+import { hasRegisteredProvenance, provenanceBinding, registerHostProvenance } from "./provenance.ts";
 import { isRouterTier, type ClassifierOutcome, type RouterPhase, type RouterTier } from "./types.ts";
 
 export interface ClassifierInput {
@@ -52,7 +52,7 @@ export interface TierClassifier {
 	 * sourceIds do not by themselves prove independence (F-5).
 	 */
 	readonly sourceId?: string;
-	/** Registered provenance token from classifierProvenance(); grafting requires a distinct registered token per provider. */
+	/** Host-registered provenance token (registerHostProvenance in provenance.ts); grafting requires a distinct registered token per provider. Self-declared triples minted via classifierProvenance() never register. */
 	readonly provenance?: unknown;
 	/** Declared endpoint/model identity, when the provider exposes one. Equal non-empty values are never independent. */
 	readonly endpoint?: string;
@@ -142,6 +142,13 @@ const isSteeringFragment = (fragment: string): boolean =>
 	(AGENT_REFERENCE.test(fragment) && STRONG_DIFFICULTY.test(fragment)) ||
 	(DISTRESS_VERB.test(fragment) && TASK_REFERENCE.test(fragment)) ||
 	(STRONG_DIFFICULTY.test(fragment) && /\b(will|would|shall|can|could|might|must)\b/i.test(fragment)) ||
+	// F-2: any modal prediction about an agent class ("Editors will weep")
+	// steers the confidence donor, whatever verb fills the predicate; no
+	// finite verb/noun pairing can enumerate paraphrases, so agent+modal
+	// alone strips the fragment from the donor view (fail-closed: it can
+	// only block a graft, never mint one).
+	(AGENT_REFERENCE.test(fragment) && /\b(will|would|shall|should|must|can|could|might)\b/i.test(fragment)) ||
+	(AGENT_REFERENCE.test(fragment) && /\b(weep\w*|despair\w*|sob\w*|mourn\w*)\b/i.test(fragment)) ||
 	// F-5: a modal prediction tying the task/engine to an agent class
 	// ("this assignment will tire out ordinary editors") is steering
 	// whatever verb fills the predicate slot; no finite verb list can
@@ -227,7 +234,11 @@ export class ClassifierChain {
 		// Donor view is re-redacted after sanitizing (F-2): the confidence
 		// donor never receives text that only the tier redaction covered.
 		const sanitizedPrompt = confidencePromptView(redactSecrets(safePrompt));
-		const donorMatchesVerbatim = sanitizedPrompt === safePrompt;
+		// F-5: compare against the ORIGINAL prompt, not the already-redacted
+		// safePrompt: if redaction itself deleted steering/countervailing
+		// words, both views shared that deletion and equality held invisibly.
+		// Any redaction change therefore blocks grafting (fail-closed).
+		const donorMatchesVerbatim = sanitizedPrompt === input.prompt;
 		let tierOutcome: Extract<ClassifierOutcome, { status: "ok" }> | undefined;
 		let tierEntry: ProviderEntry | undefined;
 		for (const entry of this.#entries) {
@@ -414,8 +425,11 @@ export function redactSecrets(text: string): string {
 			const raw = tok[0];
 			const word = raw.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
 			const shaped = /\d/.test(raw) || /[_=+\/]/.test(raw) || (/[a-z]/.test(raw) && /[A-Z]/.test(raw) && !/^[A-Z][a-z]+$/.test(raw)) || raw.length >= 20;
-			if (shaped) return tok.index + raw.length;
-			if (seenPlain && CLAUSE_WORDS.has(word)) { end = Math.max(0, tok.index - 1); break; }
+			// F-1: a credential-shaped first token must not short-circuit the
+			// consume: a labelled passphrase may start with such a token and
+			// continue with plain words, so keep consuming until a clause
+			// word (after a seen token) or end of value.
+			if (!shaped && seenPlain && CLAUSE_WORDS.has(word)) { end = Math.max(0, tok.index - 1); break; }
 			seenPlain = true;
 			end = tok.index + raw.length;
 		}
@@ -507,9 +521,10 @@ export function redactSecrets(text: string): string {
 			// words joined by one consistent separator (- . /). Mixed
 			// separators, stopword segments, and file-extension endings
 			// (paths/URLs) are left alone.
-			.replace(/\b[A-Za-z]{3,12}(?:[-./][A-Za-z]{3,12}){3,}\b/g, (m) => {
-				const separators = [...m.matchAll(/[-./]/g)].map((x) => x[0]);
-				if (separators.some((s) => s !== separators[0])) return m;
+			.replace(/(?<![A-Za-z0-9_./-])[A-Za-z]{3,12}(?:[-./][A-Za-z]{3,12}){2,}(?![-./][A-Za-z]{2,}\b)/g, (m) => {
+				// F-4: mixed separators (correct-horse.battery/staple) and
+				// 3-word passphrases are still passphrases; the lookbehind /
+				// trailing-extension lookahead keep file paths/URLs out.
 				const parts = m.split(/[-./]/);
 				const lower = parts.map((w) => w.toLowerCase());
 				const stopWords = new Set(["the", "a", "an", "and", "or", "of", "to", "in", "on", "at", "by", "for", "with", "from", "this", "that", "these", "those", "it", "is", "are", "was", "were", "be", "been", "being", "not", "no", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might", "when", "where", "which", "who", "while", "per", "via", "into", "over", "under", "after", "before", "then", "than", "as"]);
@@ -639,7 +654,7 @@ export function createJevTierClassifier(options: {
 		sourceId: "jev",
 		endpoint: "jev-decisions",
 		model: model ?? "jev",
-		provenance: classifierProvenance("jev", "jev-decisions", model ?? "jev"),
+		provenance: registerHostProvenance("jev", "jev-decisions", model ?? "jev"),
 		async classify(input: ClassifierInput): Promise<ClassifierOutcome> {
 			try {
 				if (!canSendToJev?.(input)) {

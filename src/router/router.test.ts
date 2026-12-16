@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import { ClassifierChain, type TierClassifier } from "./classifier.ts";
-import { classifierProvenance } from "./provenance.ts";
+import { registerHostProvenance } from "./provenance.ts";
 import { DEFAULT_ROUTER_CONFIG, DEFAULT_TIER_MODELS } from "./config.ts";
 import {
 	hasIssuedWonderTrace,
@@ -237,7 +237,7 @@ describe("routeTurnWithClassifier", () => {
 		let calls = 0;
 		const mk = (sourceId: string): TierClassifier => ({
 			name: "stub", sourceId, endpoint: `endpoint-${sourceId}`, model: `model-${sourceId}`,
-			provenance: classifierProvenance(sourceId, `endpoint-${sourceId}`, `model-${sourceId}`),
+			provenance: registerHostProvenance(sourceId, `endpoint-${sourceId}`, `model-${sourceId}`),
 			async classify() {
 				calls += 1;
 				return { status: "ok", tier: "high", confidenceScore: 0.2 };
@@ -270,7 +270,7 @@ describe("routeTurnWithClassifier", () => {
 		let calls = 0;
 		const mk = (sourceId: string): TierClassifier => ({
 			name: "stub", sourceId, endpoint: `endpoint-${sourceId}`, model: `model-${sourceId}`,
-			provenance: classifierProvenance(sourceId, `endpoint-${sourceId}`, `model-${sourceId}`),
+			provenance: registerHostProvenance(sourceId, `endpoint-${sourceId}`, `model-${sourceId}`),
 			async classify() {
 				calls += 1;
 				return { status: "ok" as const, tier: "high" as const, confidenceScore: 0.2 };
@@ -322,20 +322,18 @@ describe("tier config", () => {
 });
 
 describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () => {
-	test("F-5: trace ledger is bounded — oldest traces FIFO-evicted past MAX", () => {
+	test("F-6: issued traces are retained past MAX — no FIFO eviction retroactively breaks guardrail/sticky", () => {
 		const first = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "early-wonder");
 		for (let i = 0; i < MAX_ISSUED_WONDER_TRACES + 100; i++) {
 			turn({ prompt: "hard", classifier: ok("high", 0.2) }, `later-wonder-${i}`);
 		}
-		// Bounded ledger: the earliest trace is evicted and can no longer
-		// fund a sticky Wonder heir (fails closed to Default).
-		expect(hasIssuedWonderTrace(first)).toBe(false);
+		expect(hasIssuedWonderTrace(first)).toBe(true);
 		const cont = turn(
 			{ prompt: "log", trailingToolResult: true, previousDecision: first },
 			"early-cont",
 		);
-		expect(cont.tier).toBe("medium");
-		expect(cont.escalationId).toBeUndefined();
+		expect(cont.tier).toBe("high");
+		expect(cont.escalationId).toBe(first.escalationId);
 	});
 
 	test("F-4: one escalation cannot be perpetuated past the hop cap or TTL", () => {

@@ -66,6 +66,17 @@ export interface GuardrailReport {
 	newEscalationShare: number;
 	/** wonderTurns / decisions. */
 	wonderTurnShare: number;
+	/** F-8: token-weighted share of new-escalation turns (tokens, not turns). */
+	newEscalationTokenShare: number;
+	/** F-8: token-weighted share of all Wonder turns. */
+	wonderTokenShare: number;
+	/** Alias of wonderTokenShare. */
+	wonderTurnTokenShare: number;
+	/** Alias of newEscalationTokenShare. */
+	escalationTokenShare: number;
+	totalTokens: number;
+	wonderTokens: number;
+	newEscalationTokens: number;
 	traces: WonderTrace[];
 	violations: string[];
 }
@@ -223,6 +234,16 @@ export class RouterAccounting {
 		);
 		let newEscalations = 0;
 		let wonderTurns = 0;
+		// F-8: token-weighted accounting alongside turn-weighted shares.
+		const tokensOf = (d: RoutingDecision): number => {
+			const u = this.#usage.get(d.id);
+			const n = (v?: number): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+			return n(u?.inputTokens) + n(u?.outputTokens);
+		};
+		let totalTokens = 0;
+		let wonderTokens = 0;
+		let newEscalationTokens = 0;
+		for (const d of this.#decisions) totalTokens += tokensOf(d);
 		for (const decision of this.#decisions) {
 			if (decision.escalation) {
 				// F-7: only traceable issued escalations count toward the
@@ -233,6 +254,7 @@ export class RouterAccounting {
 					escalations.get(decision.escalation.id)?.decisionId === decision.id
 				) {
 					newEscalations += 1;
+					newEscalationTokens += tokensOf(decision);
 				}
 				if (decision.tier !== "high") {
 					violations.push(
@@ -262,6 +284,7 @@ export class RouterAccounting {
 				decision.model === wonderModel.model && decision.modelLabel === wonderModel.label;
 			if (decision.tier === "high" || onWonderModel) {
 				wonderTurns += 1;
+				wonderTokens += tokensOf(decision);
 				const escalationId = decision.escalationId;
 				const record0 = escalationId ? escalations.get(escalationId) : undefined;
 				// F-4 linkage: creators trace to themselves; heirs must be
@@ -324,6 +347,13 @@ export class RouterAccounting {
 			wonderTurns,
 			newEscalationShare: decisions === 0 ? 0 : newEscalations / decisions,
 			wonderTurnShare: decisions === 0 ? 0 : wonderTurns / decisions,
+			newEscalationTokenShare: totalTokens === 0 ? 0 : newEscalationTokens / totalTokens,
+			wonderTokenShare: totalTokens === 0 ? 0 : wonderTokens / totalTokens,
+			wonderTurnTokenShare: totalTokens === 0 ? 0 : wonderTokens / totalTokens,
+			escalationTokenShare: totalTokens === 0 ? 0 : newEscalationTokens / totalTokens,
+			totalTokens,
+			wonderTokens,
+			newEscalationTokens,
 			traces,
 			violations,
 		};
@@ -346,8 +376,8 @@ export function buildGuardrailReport(accounting: RouterAccounting, title: string
 		`# ${mdLine(title)}`,
 		"",
 		`- Decisions recorded: ${report.decisions}`,
-		`- New Wonder escalations: ${report.newEscalations} (${pct(report.newEscalationShare)} of decisions)`,
-		`- Turns landing on Wonder: ${report.wonderTurns} (${pct(report.wonderTurnShare)} of decisions)`,
+		`- New Wonder escalations: ${report.newEscalations} (${pct(report.newEscalationShare)} of decisions; ${pct(report.newEscalationTokenShare)} of tokens)`,
+		`- Turns landing on Wonder: ${report.wonderTurns} (${pct(report.wonderTurnShare)} of decisions; ${pct(report.wonderTokenShare)} of tokens)`,
 		`- Turns by tier: high ${totals.byTier.high.turns} · medium ${totals.byTier.medium.turns} · low ${totals.byTier.low.turns}`,
 		"",
 		"## Wonder trace",

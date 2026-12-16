@@ -11,7 +11,7 @@ import {
 } from "./classifier.ts";
 import type { ClassifierOutcome, RouterClassifierConfig } from "./types.ts";
 import type { JevDecideRequest, JevDecideResult } from "./classifier.ts";
-import { classifierProvenance } from "./provenance.ts";
+import { classifierProvenance, registerHostProvenance } from "./provenance.ts";
 
 const stub = (outcome: ClassifierOutcome | Error, sourceId?: string): TierClassifier => {
 	const endpoint = sourceId ? `endpoint-${sourceId}` : undefined;
@@ -21,7 +21,7 @@ const stub = (outcome: ClassifierOutcome | Error, sourceId?: string): TierClassi
 		sourceId,
 		endpoint,
 		model,
-		provenance: sourceId ? classifierProvenance(sourceId, endpoint, model) : undefined,
+		provenance: sourceId ? registerHostProvenance(sourceId, endpoint, model) : undefined,
 		async classify() {
 			if (outcome instanceof Error) throw outcome;
 			return outcome;
@@ -307,7 +307,7 @@ describe("classifier chain", () => {
 		// F-4: distinct tokens but omitted endpoint/model prove nothing.
 		const unbound = (sourceId: string, outcome: ClassifierOutcome): TierClassifier => ({
 			name: "w", sourceId,
-			provenance: classifierProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`),
+			provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`),
 			async classify() { return outcome; },
 		});
 		const noIdentity = new ClassifierChain([
@@ -318,7 +318,7 @@ describe("classifier chain", () => {
 		// F-4: two wrappers over one backend (same endpoint/model) cannot graft.
 		const sharedBackend = (sourceId: string, outcome: ClassifierOutcome): TierClassifier => ({
 			name: "w", sourceId, endpoint: "ep-shared", model: "m-shared",
-			provenance: classifierProvenance(sourceId, "ep-shared", "m-shared"),
+			provenance: registerHostProvenance(sourceId, "ep-shared", "m-shared"),
 			async classify() { return outcome; },
 		});
 		const sameBackend = new ClassifierChain([
