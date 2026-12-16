@@ -417,11 +417,11 @@ function collapseWhitespaceOutsideStrings(text: string): string {
  * preserving string contents (so a URL's `//` or `'a b'` -> `'ab'`
  * changes the key and is never suppressed as cosmetic).
  */
-function neutralBlockKeyText(text: string): string {
+function scanNeutral(text: string, startsInBlock = false): { key: string; inBlock: boolean } {
 	let out = "";
 	let quote: string | null = null;
 	let escaped = false;
-	let inBlock = false;
+	let inBlock = startsInBlock;
 	// F-16: line comments end at newline (not end of text) so a joined
 	// multi-line block keeps block-comment state across lines while
 	// code on following lines still contributes to the key.
@@ -467,7 +467,10 @@ function neutralBlockKeyText(text: string): string {
 		if (/\s/.test(ch)) continue;
 		out += ch;
 	}
-	return out;
+	return { key: out, inBlock };
+}
+function neutralBlockKeyText(text: string, startsInBlock = false): string {
+	return scanNeutral(text, startsInBlock).key;
 }
 
 export function touchedRangesFromPatch(patch: string): {
@@ -506,6 +509,13 @@ export function touchedRangesFromPatch(patch: string): {
 	let pendingDeletes: { ref: { lineStart: number; lineEnd: number; side: "LEFT" }; text: string }[] =
 		[];
 	let pendingAdds: string[] = [];
+	// F-16: block-comment state carried across lines/hunks per side, and
+	// the states at the current pending block's first line.
+	let oldCommentState = false;
+	let newCommentState = false;
+	let blockStarted = false;
+	let blockStartOld = false;
+	let blockStartNew = false;
 	const flushChangeBlock = (): void => {
 		// F-19: a semantically neutral block edit (internal reformat,
 		// trailing-comment change, or lines split/joined) whose TOKEN
@@ -516,13 +526,33 @@ export function touchedRangesFromPatch(patch: string): {
 		// F-16: key the JOINED block so /* */ state spans lines: rewriting
 		// a multi-line block comment (opening + interior lines) with the
 		// same code tokens is neutral and emits no '-' evidence.
-		const blockKey = (texts: readonly string[]): string =>
-			neutralBlockKeyText(texts.join("\n"));
-		const delKey = blockKey(pendingDeletes.map((d) => d.text));
-		if (delKey.length > 0 && delKey === blockKey(pendingAdds)) {
+		const blockKey = (texts: readonly string[], start: boolean): string =>
+			neutralBlockKeyText(texts.join("\n"), start);
+		const delTexts = pendingDeletes.map((d) => d.text);
+		const delKey = blockKey(delTexts, blockStartOld);
+		const lineKeys = (texts: readonly string[], start: boolean): string[] => {
+			const keys: string[] = [];
+			let st = start;
+			for (const t of texts) {
+				const s = scanNeutral(t, st);
+				keys.push(s.key);
+				st = s.inBlock;
+			}
+			return keys.sort();
+		};
+		const reordered =
+			pendingDeletes.length > 0 &&
+			pendingDeletes.length === pendingAdds.length &&
+			lineKeys(delTexts, blockStartOld).join("\0") ===
+				lineKeys(pendingAdds, blockStartNew).join("\0");
+		if (
+			(delKey.length > 0 && delKey === blockKey(pendingAdds, blockStartNew)) ||
+			reordered
+		) {
 			for (const d of pendingDeletes) d.ref.lineStart = 0;
 			pendingDeletes = [];
 			pendingAdds = [];
+			blockStarted = false;
 			return;
 		}
 		const counts = new Map<string, number>();
@@ -542,6 +572,7 @@ export function touchedRangesFromPatch(patch: string): {
 		}
 		pendingDeletes = [];
 		pendingAdds = [];
+		blockStarted = false;
 	};
 	const flushBlockAnchor = () => {
 		// Emit a raised-head LEFT anchor for a code insertion block;
@@ -559,7 +590,10 @@ export function touchedRangesFromPatch(patch: string): {
 	for (const line of patch.split("\n")) {
 		const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
 		if (m) {
-			flushChangeBlock();
+			// F-16: do NOT flush the change block on a hunk header - a
+			// deletion/addition pair split across hunks (e.g. a --unified=0
+			// supplement) must still token-compare, and block-comment
+			// state carries across hunks.
 			flushBlockAnchor();
 			// F-9: a zero-count old hunk (-N,0) inserts AFTER line N, so
 			// the insertion gap precedes line N+1 - anchor there, never
@@ -576,6 +610,12 @@ export function touchedRangesFromPatch(patch: string): {
 		if (!inHunk || line.length === 0) continue;
 		if (line.startsWith("+")) {
 			if (newLine >= 1) out.push({ lineStart: newLine, lineEnd: newLine, side: "RIGHT" });
+			if (!blockStarted) {
+				blockStarted = true;
+				blockStartOld = oldCommentState;
+				blockStartNew = newCommentState;
+			}
+			newCommentState = scanNeutral(line.slice(1), newCommentState).inBlock;
 			pendingAdds.push(collapseWhitespaceOutsideStrings(line.slice(1)));
 			// F-9: raised-head anchor for this insertion (see doc above),
 			// emitted once per insertion block at the next old line.
@@ -693,6 +733,12 @@ export function touchedRangesFromPatch(patch: string): {
 			// would compare earlier deletions against no adds yet and
 			// keep their LEFT range for a cosmetic multi-line reformat.
 			if (pendingAdds.length > 0) flushChangeBlock();
+			if (!blockStarted) {
+				blockStarted = true;
+				blockStartOld = oldCommentState;
+				blockStartNew = newCommentState;
+			}
+			oldCommentState = scanNeutral(line.slice(1), oldCommentState).inBlock;
 			if (oldLine >= 1) {
 				const ref = { lineStart: oldLine, lineEnd: oldLine, side: "LEFT" as const };
 				out.push(ref);
@@ -705,6 +751,8 @@ export function touchedRangesFromPatch(patch: string): {
 			// in separate blocks and must still token-compare (F-20).
 			// The insertion block does end here.
 			flushBlockAnchor();
+			oldCommentState = scanNeutral(line.slice(1), oldCommentState).inBlock;
+			newCommentState = scanNeutral(line.slice(1), newCommentState).inBlock;
 			oldLine++;
 			newLine++;
 		} else {
@@ -833,20 +881,16 @@ function armAutoMergeWithGh(input: {
 				mayHaveArmed: true,
 			};
 		}
-		// F-19: older gh may omit commitOid/commit.oid (or the request
-		// may appear null). The arm succeeded under the server-side
-		// --match-head-commit pin, so trust it unless a reported
-		// headRefOid observably differs from the reviewed head.
-		if (
-			typeof parsed.headRefOid === "string" &&
-			parsed.headRefOid.toLowerCase() !== input.headSha.toLowerCase()
-		)
-			return {
-				ok: false,
-				error: "auto-merge armed on a different commit than reviewed",
-				mayHaveArmed: true,
-			};
-		return { ok: true, merged: false };
+		// F-20: no reported armed commit = unverified arm. Never trust
+		// the --match-head-commit pin (or a matching/absent headRefOid)
+		// alone: a seam/gh ignoring the pin, or propagation delay
+		// hiding a mismatch, would return armed on an unreviewed head.
+		// Fail closed with mayHaveArmed so the caller disables + holds.
+		return {
+			ok: false,
+			error: "auto-merge arm could not be verified: no armed commit reported",
+			mayHaveArmed: true,
+		};
 	} catch {
 		// F-19: post-arm failure - flag mayHaveArmed so armAndReport performs
 		// the single gated disable; pre-arm failures never disable.
@@ -1716,12 +1760,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// F-14: each candidate refolds at ITS OWN roundRaised+1 (no floor, no
 		// max over all candidates inflating unrelated findings); F-13: the
 		// candidate predicate mirrors reconcileRound at that exact round.
-		// SPE-47514 arbitration: findingEvidenceEligible mirrors the main
-		// fold's evidence gate (moved head + own-head touched path +
-		// overlapping '-' hunk for located findings; laterRound + headMoved
-		// restricted to minor/nit non-security for unlocated ones) and
-		// fails closed for path-only findings - the refold clears nothing
-		// without evidence that the flagged code actually changed.
+		// F-21: findingEvidenceEligible is a severity BAN, not merely an
+		// evidence gate - blocker/major/security findings NEVER clear in
+		// this synthetic refold (no new review), whatever the '-' overlap;
+		// only minor/nit non-security located findings qualify, on moved
+		// head + own-head touched path + overlapping '-' hunk. Unlocated
+		// and path-only findings fail closed at every severity.
 		const candidates = ledger.findings.filter(
 			(f) =>
 				f.disposition.status === "open" &&

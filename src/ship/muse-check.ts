@@ -85,32 +85,23 @@ export function isCheckAuthFailure(text: string): boolean {
 	// later (echoed/PR-controlled bodies quote one on line 2+) never counts.
 	const nonEmpty = text.split("\n").filter((l) => l.trim().length > 0);
 	if (nonEmpty.length === 0) return false;
-	// F-20/F-21: only gh's FIRST output unit counts - the first 3
-	// non-empty lines (gh may prefix a few warning/context lines, the
-	// same window postMuseCheck's display extraction uses). Anchored
-	// shapes or line-start JSON objects appearing later are echoed /
-	// PR-controlled content and must never drive a credential remint.
-	// A bare phrase anywhere never counts.
-	// F-20: the anchored shape requires the "(HTTP 401)" qualifier real
-	// GitHub credential rejections carry; a bare anchored phrase may be
-	// echoed/PR-controlled text and must never drive a remint/replay.
+	// F-19: ONLY gh's first output unit counts - the FIRST non-empty
+	// line. A warning/hook-output prefix line before an anchored or
+	// JSON shape is PR-echoable and must never drive a remint/replay;
+	// a bare phrase anywhere never counts. Both shapes require the
+	// "(HTTP 401)" qualifier real credential rejections carry.
 	const anchoredGh = /^(?:gh|GraphQL):\s*Bad credentials\s*\(HTTP\s*401\)\.?\s*$/i;
-	if (nonEmpty.slice(0, 3).some((l) => anchoredGh.test(l.trim()))) return true;
-	// JSON shape: the first balanced object beginning at a line start
-	// within the first 3 non-empty lines; trailing gh lines ignored.
+	if (anchoredGh.test((nonEmpty[0] as string).trim())) return true;
+	// JSON shape: a balanced object beginning on the first non-empty
+	// line; trailing gh lines ignored.
 	let trimmed = "";
 	{
 		const lines = text.split("\n");
-		let seen = 0;
 		for (let li = 0; li < lines.length; li++) {
 			const raw = lines[li] as string;
 			if (raw.trim().length === 0) continue;
-			seen++;
-			if (seen > 3) break;
-			if (raw.trimStart().startsWith("{")) {
-				trimmed = lines.slice(li).join("\n").trim();
-				break;
-			}
+			if (raw.trimStart().startsWith("{")) trimmed = lines.slice(li).join("\n").trim();
+			break;
 		}
 	}
 	if (trimmed.startsWith("{")) {
@@ -138,7 +129,7 @@ export function isCheckAuthFailure(text: string): boolean {
 						const msg = (parsed as { message?: unknown }).message;
 						if (
 							typeof msg === "string" &&
-							/^Bad credentials\s*(?:\(HTTP\s*401\))?\.?$/i.test(msg.trim())
+							/^Bad credentials\s*\(HTTP\s*401\)\.?$/i.test(msg.trim())
 						)
 							return true;
 					}

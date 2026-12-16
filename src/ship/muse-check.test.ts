@@ -222,7 +222,8 @@ describe("postMuseCheck work order text", () => {
 
 describe("isCheckAuthFailure", () => {
 	test.each([
-		['{"message":"Bad credentials","documentation_url":"https://docs.github.com/rest"}', true],
+		['{"message":"Bad credentials (HTTP 401)","documentation_url":"https://docs.github.com/rest"}', true],
+		['{"message":"Bad credentials"}', false],
 		["gh: Bad credentials (HTTP 401)", true],
 		["gh: Bad credentials", false],
 		["GraphQL: Bad credentials", false],
@@ -236,20 +237,21 @@ describe("isCheckAuthFailure", () => {
 		// evidence; a whole-text pretty JSON object starting on line 1 does.
 		["gh: Validation Failed\nBad credentials (HTTP 401)", false],
 		["a\nb\nc\nd\ne\nBad credentials (HTTP 401)", false],
-		// F-11: a context line before the JSON body no longer loses the auth signal.
-		['gh: Validation Failed\n{"message":"Bad credentials","status":"401"}', true],
-		['warn\nwarn2\n{\n"message":"Bad credentials"\n}', true],
-		// F-11: a pretty multi-line object whose `{` is alone on line 1
-		// DOES count when it is gh's first output unit (whole object parses).
-		['{\n  "message": "Bad credentials",\n  "status": "401"\n}', true],
-		// F-11: trailing diagnostics after the object/anchored line and a
-		// warning/context line before it no longer lose the auth signal.
-		['{\n"message":"Bad credentials"\n} extra-log-line', true],
+		// F-19: ONLY the first non-empty line counts; any prefix/context
+		// line before the shape makes it echoed/PR-controlled evidence.
+		['gh: Validation Failed\n{"message":"Bad credentials (HTTP 401)","status":"401"}', false],
+		['warn\nwarn2\n{\n"message":"Bad credentials (HTTP 401)"\n}', false],
+		// A pretty multi-line object whose `{` is alone on line 1 DOES
+		// count when it is gh's first output unit (whole object parses),
+		// provided its message carries the (HTTP 401) qualifier (F-19).
+		['{\n  "message": "Bad credentials (HTTP 401)",\n  "status": "401"\n}', true],
+		['{\n"message":"Bad credentials (HTTP 401)"\n} extra-log-line', true],
 		["gh: Bad credentials (HTTP 401)\nextra", true],
-		// F-23: anchored gh:/GraphQL: shape counts at any position (structure gates, bare phrase never does).
-		["generic prefix\ngh: Bad credentials (HTTP 401)", true],
-		["warning: hook output\ngh: Bad credentials (HTTP 401)", true],
-		["warning: one\nwarning: two\nGraphQL: Bad credentials (HTTP 401)", true],
+		// F-19: warning-prefixed anchored lines are hook-echoable and
+		// never count; only a first-line anchored shape does.
+		["generic prefix\ngh: Bad credentials (HTTP 401)", false],
+		["warning: hook output\ngh: Bad credentials (HTTP 401)", false],
+		["warning: one\nwarning: two\nGraphQL: Bad credentials (HTTP 401)", false],
 		// F-20: beyond the first 3 non-empty lines, anchored/JSON shapes
 		// are echoed/PR-controlled content - never auth evidence.
 		["a\nb\nc\nd\ngh: Bad credentials (HTTP 401)", false],
@@ -329,7 +331,7 @@ describe("postMuseCheck auth label", () => {
 		const run: Run = () => ({
 			exitCode: 1,
 			stdout: "",
-			stderr: '{\n  "message": "Bad credentials",\n  "status": "401"\n}',
+			stderr: '{\n  "message": "Bad credentials (HTTP 401)",\n  "status": "401"\n}',
 		});
 		const result = postMuseCheck({
 			run,

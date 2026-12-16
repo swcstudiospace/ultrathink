@@ -353,7 +353,12 @@ export interface ReconcileResult {
  * later round: a same-round cross-run fold never clears
  * on touched-path evidence alone, because a cosmetic touch plus a
  * stochastic reviewer miss is not a semantic fix (a misclassified
- * security defect must not launder to 5/5 either). Callers supplying
+ * security defect must not launder to 5/5 either). F-17/F-21: this is
+ * the severity contract everywhere - blocker/major/security findings
+ * never clear on touched-path evidence alone in any fold (main or
+ * synthetic); they require a supplied ranges channel with an
+ * overlapping '-' hunk in a real later round, and never clear through
+ * the synthetic refold at all. Callers supplying
  * touched-path evidence fail
  * closed for located findings when it does not show their file touched;
  * callers supplying NO evidence (neither field) fail closed unless they
@@ -637,14 +642,15 @@ export function reconcileRound(
 		// F-17: union ranges never supply evidence alongside ANY supplied
 		// path channel (per-head or union); only a ranges-only caller may
 		// use them, and touchedPathOk still requires a path entry there.
-		const pathChannel =
-			input.touchedPaths !== undefined || input.touchedPathsByHead !== undefined;
+		// F-18: union ranges (input.touchedRanges) NEVER supply evidence -
+		// not alongside any path channel, and not for ranges-only callers.
+		// Only the finding's own-head per-head ranges entry counts, so
+		// ranges evidence can never substitute for a missing per-head
+		// touched-path entry nor leak across heads.
 		const perHead =
 			input.touchedRangesByHead !== undefined
 				? (ownArr(perHeadRangesByHead, path) ?? ownArr(perHeadRangesByHead, path.trim()))
-				: pathChannel
-					? undefined
-					: (ownArr(input.touchedRanges, path) ?? ownArr(input.touchedRanges, path.trim()));
+				: undefined;
 		const valid = (perHead ?? []).filter(
 			(r) =>
 				Number.isFinite(r.lineStart) &&
@@ -765,7 +771,14 @@ export function reconcileRound(
 				  // same-round fold never clears (rubric), matching
 				  // findingEvidenceEligible's round > roundRaised gate.
 				  laterRound &&
-				  (!rangesChannelSupplied || rangesOverlap)
+				  // F-17: high-stakes (blocker/major/security) findings require
+				  // BOTH a supplied ranges channel AND an overlapping '-'
+				  // hunk in the main fold; touched-path evidence alone never
+				  // clears them. Manufactured cosmetic LEFT overlap is
+				  // suppressed at source in touchedRangesFromPatch (F-16).
+				  (highStakes
+					? rangesChannelSupplied && rangesOverlap
+					: !rangesChannelSupplied || rangesOverlap)
 					: input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
 				: !located &&
 				  !highStakes &&

@@ -1,16 +1,16 @@
 {
-  "briefHash": "4e98eb260bec82a00357f4852ba4c9f0e455726dd9c9f8a03507fa949de1c1f9",
+  "briefHash": "ba86575a75a53973886c797a03c7afe9465d4b84f0c809b134952f9bb984242d",
   "verdict": {
-    "briefHash": "4e98eb260bec82a00357f4852ba4c9f0e455726dd9c9f8a03507fa949de1c1f9",
+    "briefHash": "ba86575a75a53973886c797a03c7afe9465d4b84f0c809b134952f9bb984242d",
     "repo": "swcstudiospace/ultrathink",
     "pr": 521,
-    "headSha": "d6f0f1e59c5801c85504a11021a71f9020ac2064",
+    "headSha": "fc545486f8b44dfdb03930a242110c3d9d8bfa59",
     "round": 1,
     "score": {
-      "score": 2,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 2,
+      "openMajors": 0,
       "openMinors": 2,
       "openNits": 0,
       "minorDeduction": 1,
@@ -25,12 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "d6f0f1e59c5801c85504a11021a71f9020ac2064",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts neutralBlockKeyText/flushChangeBlock: the neutral key is computed per line with no block-comment state carried across lines, so changing only an interior word of a multi-line block",
-        "body": "src/ship/muse-ci.ts neutralBlockKeyText/flushChangeBlock: the neutral key is computed per line with no block-comment state carried across lines, so changing only an interior word of a multi-line block comment on the flagged line (with code after */ on that line) changes the key and emits LEFT evidence for a semantically unchanged line; the per-hunk flush likewise emits LEFT when the deletion/addition pair is split across hunks (e.g. the --unified=0 local-diff supplement). This contradicts the rubric guarantee in this diff that semantically neutral edits produce no '-' evidence, and lets a cosmetic edit plus a reviewer miss clear a finding, including a minor/nit through the synthetic verification refold.",
+        "headSha": "fc545486f8b44dfdb03930a242110c3d9d8bfa59",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "Saturation-forced --unified=0 local-diff supplement defeats neutral-edit suppression: touchedRangesFromPatch/flushChangeBlock flushes pending deletions on every @@ hunk header, so a flagged line moved",
+        "body": "Saturation-forced --unified=0 local-diff supplement defeats neutral-edit suppression: touchedRangesFromPatch/flushChangeBlock flushes pending deletions on every @@ hunk header, so a flagged line moved far enough to land in a separate hunk emits a LEFT '-' range overlapping its raised-head line even though its token stream is unchanged. The shipped driver only uses the --unified=0 supplement when the compare listing saturates (>=300 files), a condition the PR author controls by padding the PR, and that supplement puts each changed line in its own hunk, guaranteeing the flush. The manufactured LEFT range then satisfies findingEvidenceEligible for the no-new-review verification refold (minor/nit non-security) or reconcileRound's later-round fold (any severity, no severity ban on that branch) after a reviewer miss, lifting the driver score to 5/5 and arming auto-merge on the cosmetically moved, still-vulnerable head.\n\nChain: 1. Attacker PR seeds an open finding on line A (minor/nit non-security for the synthetic path, or blocker/major/security for the later-round path) in the prior verdict ledger. 2. Attacker pads the PR to >=300 files so the GitHub compare listing truncates before the victim file (listingSaturated), forcing range evidence for that file from the local `git diff --unified=0` supplement instead of the normal unified compare patch where the F-20 move-across-context suppression works. 3. Attacker makes a semantically neutral edit to A (move it across intervening lines): under --unified=0 the deletion of A and its re-addition land in separate hunks, flushChangeBlock runs on the @@ header between them and flushes the deletion with no adds, so the token-stream comparison never sees the pair and a spurious LEFT '-' range overlapping A is emitted. 4. The round-1 review of the moved head stochastically misses the unchanged defect (zero comments), entering the converge-stop branch; for a major/security finding the fix loop instead advances on an unrelated trivial fix to round 2 whose net diff still contains the manufactured '-'. 5a. Minor/nit: verificationRefold finds the finding eligible (moved head + own-head touched path + overlapping '-' hunk, excludeInsertionAnchors) and re-folds the same round-1 raws at roundRaised+1 with no new review, marking it addressed. 5b. Major/security: reconcileRound's main fold (laterRound && headMoved && touchedPathOk && rangesOverlap, no severity gate) marks it addressed at round 2. 6. Driver score recomputes to 5/5 and armAndReport arms auto-merge pinned to the cosmetically edited head, merging the unchanged vulnerable code.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: docs/review-rubric.md guarantees semantically neutral edits produce no '-' evidence and cannot launder a finding, while muse-ci.ts flushes change blocks on @@ headers and its saturation supplement uses --unified=0; the F-20 test covers only a move across an adjacent context line within one unified hunk. No D-ref or kb-pack this round, so minor under the ceiling.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,54 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "d6f0f1e59c5801c85504a11021a71f9020ac2064",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/findings.ts reconcileRound/rangesOverlapFinding/touchedPathOk: union ranges clear findings for ranges-only callers and alongside a union touchedPaths channel (pinned by the ledger2/ledger3 te",
-        "body": "src/ship/findings.ts reconcileRound/rangesOverlapFinding/touchedPathOk: union ranges clear findings for ranges-only callers and alongside a union touchedPaths channel (pinned by the ledger2/ledger3 tests in src/ship/findings.test.ts), contradicting docs/review-rubric.md in this diff, which states ranges evidence never substitutes for a missing per-head touched-path entry and union ranges never supply evidence alongside any supplied path channel; the exported fail-closed contract and the implementation disagree.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "d6f0f1e59c5801c85504a11021a71f9020ac2064",
+        "headSha": "fc545486f8b44dfdb03930a242110c3d9d8bfa59",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "Residual neutral-edit suppression bypass in touchedRangesFromPatch/flushChangeBlock (src/ship/muse-ci.ts): suppression only compares delete/add token keys within one flushed block, order-sensitively, ",
-        "body": "Residual neutral-edit suppression bypass in touchedRangesFromPatch/flushChangeBlock (src/ship/muse-ci.ts): suppression only compares delete/add token keys within one flushed block, order-sensitively, and flushes on hunk headers. Swapping two adjacent independent lines (deletes A,B vs adds B,A) changes the joined key order, and moving the flagged line across a hunk header flushes its delete with no adds, so both semantically neutral edits emit a LEFT '-' range overlapping the flagged line. findingEvidenceEligible (minor/nit non-security only) plus verificationRefold's no-new-review synthetic fold then clear a seeded minor on that manufactured overlap.\n\nChain: 1. Attacker PR carries a seeded open minor/nit non-security finding (correctness, e.g. a misclassified defect) on line A from the prior verdict ledger. 2. Attacker pushes a semantically neutral edit to A: swap A with an adjacent independent line, or move A across a hunk boundary past intervening context lines. 3. touchedRangesFromPatch fails to suppress it (order-sensitive blockKey A+B vs B+A, or flushChangeBlock on the @@ header flushes the delete before the re-addition is seen), emitting a LEFT '-' range overlapping A. 4. Fresh driver run reviews the moved head at round 1 and stochastically misses the unchanged defect, producing zero comments and entering the converge-stop branch. 5. verificationRefold finds the finding eligible (moved head + own-head touched path + overlapping '-' hunk, minor/nit non-security) and re-folds the same round-1 raws at roundRaised+1 with excludeInsertionAnchors but no new review, marking it addressed. 6. Driver score recomputes to 5/5, finish/armAndReport arms auto-merge pinned to the cosmetically edited head, merging the unchanged code.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: docs/review-rubric.md guarantees semantically neutral edits produce no '-' evidence so a cosmetic edit cannot launder a finding through the refold, and the F-20 test covers only a move across an adjacent context line within one hunk, leaving reorder-across-lines and move-across-hunk-header flushes unsuppressed; no D-ref or kb-pack this round, so minor under the ceiling\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "d6f0f1e59c5801c85504a11021a71f9020ac2064",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/findings.ts"
-        },
-        "title": "Same manufactured LEFT '-' evidence reaches blocker/major/security findings through the real later-round fold: reconcileRound's main-fold eligible predicate (laterRound && headMoved && touchedPathOk &",
-        "body": "Same manufactured LEFT '-' evidence reaches blocker/major/security findings through the real later-round fold: reconcileRound's main-fold eligible predicate (laterRound && headMoved && touchedPathOk && rangesOverlap) has no severity ban, so a round-2 fold clears a seeded major on the reorder/move-across-hunk '-' overlap when the round-2 reviewer misses the unchanged vulnerability. The severity ban in findingEvidenceEligible only protects the synthetic refold, not this path.\n\nChain: 1. Seeded open major/blocker/security finding on line A exists in the ledger from a prior verdict. 2. Attacker swaps A with an adjacent independent line or moves A across a hunk header; touchedRangesFromPatch emits a spurious LEFT '-' range overlapping A (order-sensitive key mismatch / hunk-header flush). 3. Fresh run round 1 reviews the moved head, misses the major but flags an unrelated trivial issue, so the fix loop commits a trivial fix and advances to round 2 on a further-moved head whose net diff still contains the manufactured '-' overlap. 4. Round-2 review stochastically misses the unchanged vulnerability. 5. reconcileRound round-2 fold: laterRound=true, headMoved=true, own-head touchedPathOk=true, rangesOverlap=true via the manufactured '-', with no severity gate on this branch, marks the major addressed. 6. Driver score reaches 5/5 and armAndReport arms auto-merge pinned to the reviewed head, merging the unchanged vulnerable code.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: docs/review-rubric.md promises a cosmetic/comment-only touch plus one reviewer miss cannot launder blocker/major/security findings, while reconcileRound requires only laterRound plus '-' overlap for every severity and the neutral-suppression guarantee is bypassed by reorder/hunk-header moves; no D-ref or kb-pack this round, so minor under the ceiling\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Block-comment state reset in neutralBlockKeyText manufactures LEFT evidence in a single hunk with no line move: the neutral key is computed per flushed change block starting with inBlock=false, so whe",
+        "body": "Block-comment state reset in neutralBlockKeyText manufactures LEFT evidence in a single hunk with no line move: the neutral key is computed per flushed change block starting with inBlock=false, so when a multi-line block comment's opening line is unchanged context and only an interior word on the flagged closing line (before */) changes, that interior word is tokenised as code, the delete/add keys differ, and the deletion is not suppressed. The resulting LEFT '-' range overlaps the flagged line, and the same verification-refold / later-round fold plus reviewer miss launders the unchanged finding to 5/5 auto-merge.\n\nChain: 1. Attacker PR carries a seeded open finding on the closing line of a multi-line block comment, e.g. `interior */ vulnerableCall();`, with the `/*` opener on an earlier unchanged line. 2. Attacker changes only one interior word before the `*/` on that flagged line, leaving all code tokens (including the vulnerable call after */) identical. 3. touchedRangesFromPatch builds the deletion/addition block keys via neutralBlockKeyText on the flushed block alone; because block-comment state from the preceding context opener is not carried into the block, the changed interior word counts as code, delKey != addKey, per-line collapsed texts also differ, and a LEFT '-' range overlapping the flagged line is emitted despite the edit being semantically neutral for the code after */. 4. The review of the moved/edited head stochastically misses the unchanged defect: at round 1 with zero comments the driver enters the converge-stop branch, or in the fix loop a round-2 review misses it after an unrelated trivial fix. 5a. Minor/nit non-security: verificationRefold (findingEvidenceEligible: moved head + own-head touched path + overlapping '-' hunk) re-folds the round-1 raws at roundRaised+1 with no new review and marks the finding addressed. 5b. Blocker/major/security: reconcileRound's later-round fold (laterRound && headMoved && touchedPathOk && rangesOverlap, no severity ban on the main fold) marks it addressed. 6. Driver score reaches 5/5 and armAndReport arms auto-merge pinned to the cosmetically edited head, merging the unchanged vulnerable code.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: docs/review-rubric.md guarantees a cosmetic/comment-only touch plus a reviewer miss cannot launder findings and semantically neutral edits produce no '-' evidence, while neutralBlockKeyText initialises state per flushed block with no carry-in from preceding context lines and the F-21 test covers only insertions, not a closing-line interior-word edit on a flagged line. No D-ref or kb-pack this round, so minor under the ceiling.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -106,8 +72,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 3 confidence 0.72"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -236,14 +202,14 @@
         }
       ]
     },
-    "synthesisAt": 1797398867652,
-    "signature": "88442482a8548f0eed3ec09819ba8eb6c26fbc7e68d42edf7e3a5ec413459c98"
+    "synthesisAt": 1797399350474,
+    "signature": "4443b5525c82e260c30a61066e1b4715282966da619ecc56fb3a5441e381ec91"
   },
   "panelScore": {
-    "score": 2,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 0,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -254,10 +220,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 5,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -283,24 +249,24 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/findings.ts|security|Same manufactured LEFT '-' evidence reaches blocker/major/security findings through the real later-round fold: reconcile",
-      "src/ship/muse-ci.ts|security|Residual neutral-edit suppression bypass in touchedRangesFromPatch/flushChangeBlock (src/ship/muse-ci.ts): suppression o",
-      "|correctness|src/ship/findings.ts reconcileRound/rangesOverlapFinding/touchedPathOk: union ranges clear findings for ranges-only call",
-      "|correctness|src/ship/muse-ci.ts neutralBlockKeyText/flushChangeBlock: the neutral key is computed per line with no block-comment sta"
+      "src/ship/muse-ci.ts|security|Block-comment state reset in neutralBlockKeyText manufactures LEFT evidence in a single hunk with no line move: the neut",
+      "src/ship/muse-ci.ts|security|Saturation-forced --unified=0 local-diff supplement defeats neutral-edit suppression: touchedRangesFromPatch/flushChange"
     ],
     "incumbentOnly": [
-      "src/ship/findings.ts|security|The rubric states ranges evidence never substitutes for a missing per-head touched-path entry and union ranges never sup",
-      "src/ship/muse-check.ts|security|isCheckAuthFailure accepts a bare 'gh: Bad credentials' / 'GraphQL: Bad credentials' anchored line without requiring '(H",
-      "src/ship/muse-ci.ts|correctness|In armAndReport, when the post-arm gh pr view reports no autoMergeRequest commit (older gh, or a request that has merged",
-      "src/ship/muse-ci.ts|correctness|docs/review-rubric.md promises that semantically neutral edits produce no '-' evidence and cannot launder a finding thro",
-      "src/ship/muse-ci.ts|correctness|findingEvidenceEligible contains contradictory severity contracts in adjacent comments and muse-ci.ts verificationRefold",
-      "src/ship/muse-ci.ts|security|Verification refold launders high-severity findings via cosmetic edit manufacturing LEFT overlap, despite rubric ban. fi"
+      "src/ship/findings.ts|correctness|Union ranges clear findings for ranges-only callers and alongside a union touchedPaths channel (ledger2/ledger3 tests pi",
+      "src/ship/findings.ts|security|The same manufactured LEFT '-' evidence clears minor/nit non-security findings with no new review at all through the bou",
+      "src/ship/findings.ts|security|reconcileRound's main fold has no severity ban: eligible requires only laterRound && headMoved && touchedPathOk && range",
+      "src/ship/muse-check.ts|security|isCheckAuthFailure accepts bare 'gh: Bad credentials' / 'GraphQL: Bad credentials' anchored lines in earlier logic paths",
+      "src/ship/muse-ci.ts|correctness|In armAndReport, when post-arm gh pr view reports no autoMergeRequest commit (older gh or merged race), code trusts --ma",
+      "src/ship/muse-ci.ts|correctness|findingEvidenceEligible comment/doc contradicts implementation severity contract: doc says SPE-47514 arbitration gate is",
+      "src/ship/muse-ci.ts|correctness|neutralBlockKeyText is computed per change block with no block-comment state carried across lines/hunks as specified: a ",
+      "src/ship/muse-ci.ts|security|Residual neutral-edit suppression bypass manufactures LEFT '-' evidence that clears high-severity findings through the r"
     ]
   },
   "perLens": [
@@ -313,9 +279,9 @@
     },
     {
       "lens": "ember",
-      "raised": 2,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -341,7 +307,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-521-d6f0f1e59c58",
+    "runId": "ci-swcstudiospace/ultrathink-521-fc545486f8b4",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

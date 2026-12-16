@@ -1862,7 +1862,7 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
 	});
 
-	test("F-19: an arm whose autoMergeRequest reports no commit trusts the --match-head-commit pin (older gh)", async () => {
+	test("F-20: an arm whose autoMergeRequest reports no commit is unverified and fails closed (older gh)", async () => {
 		const h = harness({ reviews: [pass] });
 		const fr = fixRun();
 		const run: Run = (argv) => {
@@ -1879,8 +1879,12 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 			return fr.run(argv);
 		};
 		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
-		expect(out.status).toBe("armed");
-		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(false);
+		// F-20: no reported armed commit = unverified arm, even when
+		// headRefOid matches; fail closed and disable attempted.
+		expect(out.status === "blocked" || out.status === "failed").toBe(true);
+		if (out.status === "blocked" || out.status === "failed")
+			expect(out.reason).toContain("could not be verified");
+		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
 	});
 
 	// F-11: a throwing post-arm gh pr view (view stays undefined) must

@@ -42,10 +42,12 @@ no longer raises it. Severity gate: blocker, major and security-kind
 findings require a later round, so a same-round fold of a fresh run
 seeded from the prior verdict comment never clears them - a
 cosmetic/comment-only touch to its file plus one reviewer miss cannot
-launder them; they clear when a later round no longer reproduces them
-on a moved head whose net diff touched the flagged lines/hunks (not
-merely the same file) when a ranges channel is supplied; touched-file
-evidence alone never suffices for any located finding (F-14/F-15),
+launder them; they clear only when a later round no longer reproduces
+them on a moved head whose net diff touched the flagged lines/hunks
+(not merely the same file) AND a ranges channel was supplied with an
+overlapping '-' hunk (F-17); touched-file evidence alone never suffices
+for high-stakes findings, and never suffices for any located finding
+when a ranges channel is supplied (F-14/F-15),
 or by an explicit human
 waived/false-positive disposition. Minor and nit non-security
 findings likewise require a later round: a same-round fold never
@@ -58,9 +60,11 @@ overlap alone is not proof of a patch); they clear only in a real
 later round that re-reviews the moved head, on the same evidence
 gate. Semantically neutral edits produce no '-' evidence: a change
 block whose token stream (whitespace and trailing comments removed)
-is unchanged, and blank/whitespace-only deletions, are suppressed in
-`touchedRangesFromPatch`, so a cosmetic edit cannot launder a
-finding through the refold or a real round.
+is unchanged - with block-comment state carried across lines and
+hunks, change blocks not flushed on hunk headers, and line reorders
+treated as neutral - and blank/whitespace-only deletions, are
+suppressed in `touchedRangesFromPatch`, so a cosmetic edit cannot
+launder a finding through the refold or a real round.
 Unlocated findings have no file evidence to fold on and fail closed
 at every severity in any evidence-supplied fold; path-only findings
 likewise fail closed. A finding the

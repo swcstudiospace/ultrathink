@@ -625,10 +625,11 @@ describe("reconcileRound", () => {
 	// head's touched paths (and a moved head when supplied); ranges alone
 	// do not make a candidate. F-9: union ranges never supply per-head
 	// evidence alongside a per-head touched-path channel.
-	// SPE-47514 arbitration: the refold gate is the evidence gate, not a
-	// severity ban - a MAJOR clears as a candidate on moved-head own-path
-	// overlapping '-' evidence, and a cosmetic/no-evidence, same-head or
-	// same-round fold makes nothing a candidate.
+	// F-21: the refold gate is a severity BAN - blocker/major/security
+	// NEVER clear synthetically, however strong the '-' overlap; only
+	// minor/nit non-security candidates clear on moved-head own-path
+	// overlapping '-' evidence. Cosmetic/no-evidence, same-head and
+	// same-round folds make nothing a candidate at any severity.
 	test("evidence eligibility requires own-head touched path; union ranges cannot leak (F-8/F-9)", () => {
 		const f = finding({
 			severity: "major",
@@ -952,14 +953,18 @@ describe("reconcileRound", () => {
 				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
 			});
 			expect(sameRound.addressed).toEqual([]);
-			// No ranges channel at all: touched-path evidence suffices.
+			// F-17: no ranges channel at all - touched-path evidence
+			// suffices only for minor/nit non-security; high-stakes
+			// (major / security-kind) require a supplied ranges channel
+			// with overlapping '-' hunk, so they clear nothing here.
+			const hs = over.severity === "major" || over.kind === "security";
 			expect(
 				reconcileRound(ledger, [], {
 					round: 2,
 					headSha: "b".repeat(40),
 					touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
 				}).addressed.map((f) => f.id),
-			).toEqual(["F-1"]);
+			).toEqual(hs ? [] : ["F-1"]);
 			const later = reconcileRound(ledger, [], {
 				round: 2,
 				headSha: "b".repeat(40),
