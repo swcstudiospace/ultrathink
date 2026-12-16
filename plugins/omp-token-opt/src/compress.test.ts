@@ -91,7 +91,7 @@ describe("shrinkToolText", () => {
 	});
 	test("headTail omitted does not count stray PDIs dropped by balance in retained slices (F-3)", () => {
 		// Head slice (300 of cap 500) is all stray PDIs: balance drops them, but they were
-		// retained-range chars, not cut chars — omitted is only the 300 a's between cuts.
+		// retained-range chars, not cut chars - omitted is only the 300 a's between cuts.
 		const text = "\u2069".repeat(300) + "a".repeat(300) + "b".repeat(300);
 		const out = shrinkToolText(text, 500).text;
 		const omitted = Number(out.match(/omitted (\d+) chars/)?.[1] ?? -1);

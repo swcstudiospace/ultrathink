@@ -347,7 +347,7 @@ function graphemeSafeSlice(text: string, limit: number): string {
 		(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
 		/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
 	// Isolate depth at each boundary up to the cut (F-4): reserve room for the PDIs balance will
-	// append, so balancing never trims this grapheme-cleaned head — its trim could drop one RI
+	// append, so balancing never trims this grapheme-cleaned head - its trim could drop one RI
 	// of a pair (or re-append PDIs past the parity boundary) after parity was settled here.
 	const depthAt: number[] = new Array<number>(limit + 3).fill(0);
 	{
@@ -804,7 +804,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (sized === cur) return sized;
 			cur = sized;
 		}
-		// Iteration cap exhausted (F-2/F-4): never return a fresh normalize unchecked —
+		// Iteration cap exhausted (F-2/F-4): never return a fresh normalize unchecked -
 		// neutralizeMixedDirection re-expands and can exceed cap, and shrink cuts since the
 		// last scan can leave isolates unbalanced. Close bounded and balanced instead: the
 		// final normalize is escape-free with balanced wraps, and shrinkToolText /
@@ -819,7 +819,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	/**
 	 * Final pass for text already normalized and shrunk (F-2): balance isolates and re-cap
 	 * WITHOUT re-running normalizeCheckedOutput, which strips every incoming isolate and
-	 * re-wraps each run fresh — losing shrink's balanced PDIs/re-openers, expanding past cap,
+	 * re-wraps each run fresh - losing shrink's balanced PDIs/re-openers, expanding past cap,
 	 * and oscillating to the iteration fallback. Shrink cuts of escape-free text cannot
 	 * recombine an escape, so balancing is the only closure these paths need.
 	 */

@@ -33,7 +33,7 @@ interface BalanceInfo {
 /**
  * Balances isolates, recording the depth at every copied-prefix boundary during the scan (F-3).
  * The `maxLen` trim picks the longest copied prefix whose own depth fits (`pos + depth <= maxLen`),
- * with depth recomputed per prefix from the scan — never mutated live while trimming from the end,
+ * with depth recomputed per prefix from the scan - never mutated live while trimming from the end,
  * where dropping a trailing PDI would push a closer and dropping an opener would pop one. Empty is
  * returned only when no non-empty prefix fits (e.g. `maxLen < 2` starting with an opener).
  */

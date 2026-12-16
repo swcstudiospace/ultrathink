@@ -560,7 +560,7 @@ export function escapeSequenceEndAt(text: string, start: number): number {
  * between an emoji/keycap base and its FE0F/U+20E3 does not break the sequence, exactly as the
  * mark-stripped significant predecessor preserves that FE0F). FE0F is returned as a candidate,
  * never skipped: its preservation is decided against the significant predecessor, so width
- * lookahead must use this same notion of adjacency — raw neighbours made e.g.
+ * lookahead must use this same notion of adjacency - raw neighbours made e.g.
  * U+00A9+U+200B+U+FE0F count the base as one cell while the FE0F was preserved, expanding a
  * following TAB by one extra space (F-3).
  */
