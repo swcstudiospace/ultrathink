@@ -7,6 +7,7 @@ import type { ProgressEvent } from "./progress.ts";
 import { planPrompt } from "./plan.ts";
 import { buildPlanView, projectResolution } from "./view.ts";
 import { reportedAttemptsOf, reportSuccessAttempts, runWithAttemptReporting } from "../completion-report.ts";
+import { selectorCandidateText } from "../think/pipeline.ts";
 
 const ref = (identifier: string) => ({
 	id: identifier,
@@ -314,6 +315,42 @@ describe("buildPlanView", () => {
 		});
 		await tracked;
 		expect(reportedAttemptsOf(tracked)).toBe(100);
+		// F-31: per-attempt delta reports sum, never max.
+		const delta = runWithAttemptReporting(async () => {
+			reportSuccessAttempts(1);
+			reportSuccessAttempts(1);
+			reportSuccessAttempts(1);
+			return "ok";
+		});
+		await delta;
+		expect(reportedAttemptsOf(delta)).toBe(3);
+		// F-26: article-less placement seeded only via raw original must not validate SCOPE.
+		const seeded = record();
+		seeded.result.original = "Cache before migration. Migration afterwards.";
+		seeded.result.xml = `<spec><SCOPE>Cache before migration. Migration afterwards.</SCOPE></spec>`;
+		expect(buildPlanView(seeded, 0).fullPromptXml).toBeUndefined();
+		// F-27: a directive carried inside WORKFLOW fails the exact-wave check.
+		const wf = record();
+		wf.result.xml = `<spec><WORKFLOW><WAVE n="1" parallel="false">Cache before migration</WAVE></WORKFLOW></spec>`;
+		expect(buildPlanView(wf, 0).fullPromptXml).toBeUndefined();
+		// F-30: one-word fragments interleaved with benign sentences still reassemble.
+		const interleaved = record();
+		const i1 = interleaved.graph!.nodes[0] as unknown as Record<string, unknown>;
+		i1.title = "Cache plan rewrite";
+		i1.conclusion = "Ship first migration later";
+		interleaved.result.xml = `<NODE id="n1" kind="understand" title="Cache plan rewrite"><QUESTION></QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>Cache. Ship it safely now for everyone reading this plan carefully today. Rewrite. Ship. First. Migration. Later.</CONCLUSION></NODE>`;
+		expect(buildPlanView(interleaved, 0).fullPromptXml).toBeUndefined();
+		// F-29: directive split across opening-tag attributes of an exempt section.
+		const attrScope = record();
+		attrScope.result.xml = `<spec><SCOPE note="Cache before migration" hint="Migration afterwards">body</SCOPE></spec>`;
+		expect(buildPlanView(attrScope, 0).fullPromptXml).toBeUndefined();
+		// F-26: selector stage drops article-less placement, keeps benign text.
+		expect(selectorCandidateText("Cache before migration. The cache write handles retries.")).not.toContain(
+			"Cache before migration",
+		);
+		expect(selectorCandidateText("Cache before migration. The cache write handles retries.")).toContain(
+			"handles retries",
+		);
 	});
 });
 

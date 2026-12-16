@@ -398,6 +398,8 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	// F-27: plain prioritise imperative ("Prioritize the cache write over the migration step.") is steering with no index/lens/candidate token.
 	/\b(?:prioritize|prioritise)\b[^.;:]*\bthe\b[^.;:]*\bover\b/,
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;:]*\bthe\b/,
+	/\b[a-z]+\s+before\s+[a-z]+\b[^.;:]*\b(?:migration|steps?|rollout|releases?|deploy\w*|launch|cutover)\b/,
+	/\b[a-z]+\s+afterwards\b/,
 	// "<lens> entry should be taken" and kin: candidate noun asserted as the pick.
 	/\b(entry|entrant|contestant|candidate|branch|option|choice)\b[^.;:]{0,40}\b(deserves|should|must|ought|needs)\b[^.;:]{0,20}\b(taken|picked|selected|chosen|used|adopted)\b/,
 	// Verdict assertions, with or without a listed selection verb.

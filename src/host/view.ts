@@ -821,8 +821,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			node.degraded || nodePair
 				? (["", ""] as const)
 				: sanitizeNodePair(
-						typeof cleanNode.thinking === "string" ? cleanNode.thinking : "",
-						typeof cleanNode.conclusion === "string" ? cleanNode.conclusion : "",
+						typeof cleanNode.thinking === "string"
+							? cleanNode.thinking.slice(0, jointSplitPair ? 100000 : undefined)
+							: "",
+						typeof cleanNode.conclusion === "string"
+							? cleanNode.conclusion.slice(0, jointSplitPair ? 100000 : undefined)
+							: "",
 					);
 		// F-29: pass the SANITISED conclusion (and question) into nodeStepTitles too -- its fallback uses conclusion/question when thinking is empty, so leaving them raw on the spread copy let unsanitised persisted steering re-enter the rendered steps.
 		const derivedSteps = planSteps.length
@@ -1019,9 +1023,13 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			// F-26 (round 2): graphToXml always emits QUESTION/RATIONALE/CONCLUSION, so the sanitised fields are always in the oracle (sanitiser-dropped steering stays out); excluding them for plan-step/degraded nodes false-mismatched genuine sections.
 			// F-27: seed the question only when PlanView actually renders it -- as a derived step title (no plan steps for this node and the thinking/conclusion fallback reached the question). When plan steps (or thinking-derived steps) render instead, the question is invisible in this view and must not validate an identical forged NODE QUESTION body in fullPromptXml.
 			const renderedQuestion = renderedField(cleanNode.question);
+			const hasPlanSteps = (Array.isArray(plan?.subIssues) ? plan.subIssues : []).some(
+				(row) => typeof row === "object" && row !== null && row.nodeId === node.id,
+			);
 			const questionRendered =
 				renderedQuestion !== "" &&
-				(nodes[nodeIndex]?.steps ?? []).some((s) => norm(s.title).includes(norm(renderedQuestion)));
+				!hasPlanSteps &&
+				(nodes[nodeIndex]?.steps ?? []).some((s) => norm(s.title) === norm(renderedQuestion));
 			const questionOracle = questionRendered ? renderedQuestion : "";
 			// F-27: corr must never self-validate from the XML under test. Oracle is the record's stamped correlation id when valid, else a valid-format corr token from the tag (single opaque token, carries no sentence); a sentence-valued corr is excluded so its fragment mismatches.
 			const corrFromXml = attrVal("corr");
@@ -1083,12 +1091,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			const sentToks = sentences.map(
 				(sent) => sent.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [],
 			);
-			const crossFragmentMismatch = sentToks.some(
-				(toks, i) =>
-					toks.length === 1 &&
-					sentToks[i + 1]?.length === 1 &&
-					!fieldBigrams.has(`${toks[0]} ${sentToks[i + 1]![0]}`),
-			);
+			const fragSeq = sentToks.filter((t) => t.length >= 1 && t.length <= 2);
+			const crossFragmentMismatch = fragSeq.some((toks, i) => {
+				const nextF = fragSeq[i + 1];
+				return nextF !== undefined && !fieldBigrams.has(`${toks[toks.length - 1]} ${nextF[0]}`);
+			});
 			return (
 				sentences.some(
 					(sent) => /[\p{L}]/u.test(sent) && sentenceMismatch(sent),
@@ -1119,7 +1126,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				// F-28: genuine injectGraphXml outside-NODE text repeats the
 				// original request (ORIGINAL/SCOPE) and workflow wave ids.
 				typeof record.result?.original === "string"
-					? record.result.original.slice(0, 262144)
+					? sanitizeInstalledText(selectorCandidateText(record.result.original.slice(0, 262144)))
 					: "",
 				// F-29 (round 2): raw unsanitised goal never seeds this oracle (renderedGoal above does), else a sanitiser-dropped directive in raw goal launders the same sentence in a non-GOAL element.
 				// F-27 (round 2): genuine WAVE attributes (n / parallel) are outside-NODE text too -- seed their tokens.
@@ -1168,10 +1175,17 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					if (ft.length !== 1) return false;
 					const neighbour = (f?: string): string[] =>
 						f && /[\p{L}]/u.test(f) ? (f.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) : [];
-					const next = neighbour(arr[idx + 1]);
-					if (next.length === 1 && !bigrams.has(`${ft[0]} ${next[0]}`)) return true;
-					const prev = neighbour(arr[idx - 1]);
-					if (prev.length === 1 && !bigrams.has(`${prev[0]} ${ft[0]}`)) return true;
+					const nearestFrag = (dir: 1 | -1): string[] => {
+						for (let j = idx + dir; j >= 0 && j < arr.length; j += dir) {
+							const w = neighbour(arr[j]);
+							if (w.length >= 1 && w.length <= 2) return w;
+						}
+						return [];
+					};
+					const next = nearestFrag(1);
+					if (next.length >= 1 && !bigrams.has(`${ft[0]} ${next[0]}`)) return true;
+					const prev = nearestFrag(-1);
+					if (prev.length >= 1 && !bigrams.has(`${prev[prev.length - 1]} ${ft[0]}`)) return true;
 					return false;
 				}
 				for (let i = 0; i + 1 < ft.length; i++)
@@ -1206,6 +1220,39 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// attribute value -- including attrs after a quoted '>' and unquoted attrs,
 		// which /<[^>]*>/ stripping lost -- reach the same oracle as plain text.
 		const oracle = `${globalOracle} ${levels.map((l) => l.map((n) => n.id).join(", ")).join(" ")}`;
+		{
+			const EXEMPT_TAGS = new Set([
+				"SYSTEM_ROLE",
+				"CONTEXT",
+				"APP_CONTEXT",
+				"SCOPE",
+				"CONSTRAINTS",
+				"OUT_OF_SCOPE",
+				"ACCEPTANCE_CRITERIA",
+			]);
+			let p = 0;
+			for (;;) {
+				const lt2 = outside.indexOf("<", p);
+				if (lt2 === -1) break;
+				const end2 = xmlTagEnd(outside, lt2);
+				if (end2 === -1) break;
+				const tagName = (
+					outside.slice(lt2 + 1, end2).match(/^\/?\s*([A-Za-z_][\w.:-]*)/)?.[1] ?? ""
+				).toUpperCase();
+				if (EXEMPT_TAGS.has(tagName)) {
+					const joinedAttrs = [
+						...outside
+							.slice(lt2, end2 + 1)
+							.matchAll(/\b[\w:-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g),
+					]
+						.map((a) => a[1] ?? a[2] ?? a[3] ?? "")
+						.join(" ");
+					if (joinedAttrs.trim() !== "" && segmentMismatch(norm2(joinedAttrs), oracle))
+						return true;
+				}
+				p = end2 + 1;
+			}
+		}
 		let last = 0;
 		let pos = 0;
 		for (;;) {
@@ -1239,6 +1286,18 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// as sentences -- a directive split one word per attribute value must
 		// not pass per-segment/single-token checks.
 		// F-30 (round 2): WORKFLOW is judged per-segment above (ids/attrs seeded); exclude it here so its token sequence cannot false-mismatch, and judge the reassembled remainder by token-order bigrams -- a directive split into one-word attribute values reassembles into a multi-token fragment whose adjacent pairs occur in no rendered field.
+		const workflowSecs = xmlNamedSections(outside, "WORKFLOW");
+		if (workflowSecs.length > 1) return true;
+		if (workflowSecs.length === 1) {
+			const expectedWorkflow = levels
+				.flatMap((l, i) => [String(i + 1), String(l.length > 1), ...l.map((n) => n.id)])
+				.join(" ")
+				.toLowerCase();
+			const gotWorkflow = (
+				norm2(xmlDecodedText(workflowSecs[0]!.full)).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+			).join(" ");
+			if (gotWorkflow !== expectedWorkflow) return true;
+		}
 		const assembled = norm2(
 			xmlDecodedText(outside.replace(/<WORKFLOW\b[^>]*>[\s\S]*?<\/WORKFLOW\s*>/gi, " ")),
 		);
@@ -1258,10 +1317,17 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					if (ft.length !== 1) return false;
 					const neighbour = (f?: string): string[] =>
 						f && /[\p{L}]/u.test(f) ? (f.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) : [];
-					const next = neighbour(arr[idx + 1]);
-					if (next.length === 1 && !assembledBigrams.has(`${ft[0]} ${next[0]}`)) return true;
-					const prev = neighbour(arr[idx - 1]);
-					if (prev.length === 1 && !assembledBigrams.has(`${prev[0]} ${ft[0]}`)) return true;
+					const nearestFrag = (dir: 1 | -1): string[] => {
+						for (let j = idx + dir; j >= 0 && j < arr.length; j += dir) {
+							const w = neighbour(arr[j]);
+							if (w.length >= 1 && w.length <= 2) return w;
+						}
+						return [];
+					};
+					const next = nearestFrag(1);
+					if (next.length >= 1 && !assembledBigrams.has(`${ft[0]} ${next[0]}`)) return true;
+					const prev = nearestFrag(-1);
+					if (prev.length >= 1 && !assembledBigrams.has(`${prev[prev.length - 1]} ${ft[0]}`)) return true;
 					return false;
 				}
 				for (let i = 0; i + 1 < ft.length; i++)

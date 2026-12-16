@@ -78,13 +78,15 @@ export function reportedSuccessAttempts(): number | undefined {
 /** F-26: per-call reported attempts are stored uncapped: the billed attempts already happened inside the completer, so capping the report at 48 would attest less spend than was incurred and hide the ceiling breach. Settlement (chargeCalls) likewise charges the full count; the 48 ceiling then blocks every new launch. */
 export function reportSuccessAttempts(attempts: number): void {
 	const store = successAttemptsStore.getStore();
-	// F-30: `attempts` is the TOTAL for this logical call so far (matching
-	// CompletionReport.attempts), not a per-attempt delta: a completer
-	// reporting cumulative totals (1, 2, 3) must settle at 3, not sum to 6.
-	// Repeated reports keep the largest total, never clobbered by a smaller.
+	// F-31: each report charges the attempts that one internal try/report
+	// billed (a completer calling reportSuccessAttempts(1) per attempt
+	// attests 3 after three tries, never 1): reports SUM, uncapped, so
+	// per-attempt deltas cannot understate measured spend past
+	// chargeCalls/stamps/shape. Overstating (a cumulative-total reporter)
+	// fails closed toward the ceiling, never hides a breach.
 	// F-29: ignore post-settlement reports; store uncapped so a >48 single-call report attests the real breach (the 48 ceiling then blocks new launches at settlement, it never rewrites incurred spend).
 	if (store !== undefined && !store.settled && Number.isInteger(attempts) && attempts >= 1)
-		store.attempts = Math.max(store.attempts ?? 0, attempts);
+		store.attempts = (store.attempts ?? 0) + attempts;
 }
 
 /**
