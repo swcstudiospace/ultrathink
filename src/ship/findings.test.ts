@@ -684,9 +684,8 @@ describe("reconcileRound", () => {
 				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
 			}).addressed,
 		).toEqual([]);
-		// F-18: a ranges-only caller (union ranges, untagged treated as
-		// raised-head) clears on overlapping ranges; the ranges record
-		// itself is the touched-path evidence when no path channel exists.
+		// F-17: ranges evidence never substitutes for a missing per-head
+		// touched-path entry - a ranges-only caller clears nothing.
 		const ledger2 = createLedger("acme/app", 7);
 		reconcileRound(ledger2, [raw({})], { round: 1, headSha: "a".repeat(40) });
 		expect(
@@ -695,8 +694,9 @@ describe("reconcileRound", () => {
 				headSha: "b".repeat(40),
 				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
 			}).addressed.map((x) => x.id),
-		).toEqual(["F-1"]);
-		// F-18: union touchedPaths + union touchedRanges clears likewise.
+		).toEqual([]);
+		// F-17: union ranges never supply evidence alongside any supplied
+		// path channel, so union paths + union ranges clears nothing.
 		const ledger3 = createLedger("acme/app", 7);
 		reconcileRound(ledger3, [raw({})], { round: 1, headSha: "a".repeat(40) });
 		expect(
@@ -706,7 +706,7 @@ describe("reconcileRound", () => {
 				touchedPaths: ["src/a.ts"],
 				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
 			}).addressed.map((x) => x.id),
-		).toEqual(["F-1"]);
+		).toEqual([]);
 		// Anchors never count for any finding in any round (rubric),
 		// in a real later round or the synthetic refold.
 		const ledger4 = createLedger("acme/app", 7);

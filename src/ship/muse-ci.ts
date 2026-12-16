@@ -422,8 +422,16 @@ function neutralBlockKeyText(text: string): string {
 	let quote: string | null = null;
 	let escaped = false;
 	let inBlock = false;
+	// F-16: line comments end at newline (not end of text) so a joined
+	// multi-line block keeps block-comment state across lines while
+	// code on following lines still contributes to the key.
+	let inLineComment = false;
 	for (let i = 0; i < text.length; i++) {
 		const ch = text[i] as string;
+		if (inLineComment) {
+			if (ch === "\n") inLineComment = false;
+			continue;
+		}
 		if (inBlock) {
 			if (ch === "*" && text[i + 1] === "/") {
 				inBlock = false;
@@ -438,13 +446,19 @@ function neutralBlockKeyText(text: string): string {
 			else if (ch === quote) quote = null;
 			continue;
 		}
-		if (ch === "/" && text[i + 1] === "/") break;
+		if (ch === "/" && text[i + 1] === "/") {
+			inLineComment = true;
+			continue;
+		}
 		if (ch === "/" && text[i + 1] === "*") {
 			inBlock = true;
 			i++;
 			continue;
 		}
-		if (ch === "#") break;
+		if (ch === "#" && !/[A-Za-z0-9_]/.test(out[out.length - 1] ?? "")) {
+			inLineComment = true;
+			continue;
+		}
 		if (ch === '"' || ch === "'" || ch === "`") {
 			quote = ch;
 			out += ch;
@@ -499,8 +513,11 @@ export function touchedRangesFromPatch(patch: string): {
 		// F-19: join with "" so splitting one line into two (or joining
 		// two into one) yields the same token-stream key and is still
 		// suppressed as semantically neutral.
+		// F-16: key the JOINED block so /* */ state spans lines: rewriting
+		// a multi-line block comment (opening + interior lines) with the
+		// same code tokens is neutral and emits no '-' evidence.
 		const blockKey = (texts: readonly string[]): string =>
-			texts.map((t) => neutralBlockKeyText(t)).join("");
+			neutralBlockKeyText(texts.join("\n"));
 		const delKey = blockKey(pendingDeletes.map((d) => d.text));
 		if (delKey.length > 0 && delKey === blockKey(pendingAdds)) {
 			for (const d of pendingDeletes) d.ref.lineStart = 0;
@@ -804,35 +821,32 @@ function armAutoMergeWithGh(input: {
 		};
 		if (parsed.state === "MERGED") return { ok: true, merged: true };
 		const req = parsed.autoMergeRequest;
-		if (!req) {
-			return { ok: false, error: "auto-merge was not armed on the PR", mayHaveArmed: true };
-		}
-		// F-11 (round 2): verify the ARMED commit itself. Older gh may omit
-		// commitOid/commit.oid from autoMergeRequest; then fall back to the
-		// PR headRefOid (the --match-head-commit pin is server-side, so an
-		// unchanged head at view time proves the pin held). If NEITHER is
-		// reported the arm is unverifiable: fail closed, never claim success.
 		const armedOid =
-			(typeof req.commitOid === "string" ? req.commitOid : undefined) ??
-			(typeof req.commit?.oid === "string" ? req.commit.oid : undefined);
-		// F-13: headRefOid is the CURRENT PR head, not the armed commit -
-		// substituting it would pass a push-and-revert/race. Fail closed
-		// when the armed commit itself is not reported.
-		if (armedOid && armedOid.toLowerCase() === input.headSha.toLowerCase())
-			return { ok: true, merged: false };
-		if (armedOid)
+			(typeof req?.commitOid === "string" ? req.commitOid : undefined) ??
+			(typeof req?.commit?.oid === "string" ? req.commit.oid : undefined);
+		if (armedOid) {
+			if (armedOid.toLowerCase() === input.headSha.toLowerCase())
+				return { ok: true, merged: false };
 			return {
 				ok: false,
 				error: "auto-merge armed on a different commit than reviewed",
 				mayHaveArmed: true,
 			};
-		// F-27: headRefOid is the CURRENT head, never proof the ARMED
-		// commit equals the reviewed head - no fallback substitution.
-		return {
-			ok: false,
-			error: "auto-merge arm could not be verified against the reviewed head",
-			mayHaveArmed: true,
-		};
+		}
+		// F-19: older gh may omit commitOid/commit.oid (or the request
+		// may appear null). The arm succeeded under the server-side
+		// --match-head-commit pin, so trust it unless a reported
+		// headRefOid observably differs from the reviewed head.
+		if (
+			typeof parsed.headRefOid === "string" &&
+			parsed.headRefOid.toLowerCase() !== input.headSha.toLowerCase()
+		)
+			return {
+				ok: false,
+				error: "auto-merge armed on a different commit than reviewed",
+				mayHaveArmed: true,
+			};
+		return { ok: true, merged: false };
 	} catch {
 		// F-19: post-arm failure - flag mayHaveArmed so armAndReport performs
 		// the single gated disable; pre-arm failures never disable.
@@ -1683,15 +1697,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	rounds.push(initial);
 	await reconcile(initial, 1);
 	// Bounded in-run verification fold (SPE-47514, #506 arbitration): the
-	// widened severity gate keeps seeded findings open at the cross-run
-	// round-1 fold. Per the SPE-47514 arbitration the fold clears
-	// line-located findings of ANY severity on the evidence contract
+	// synthetic refold carries no new review, so it clears ONLY
+	// minor/nit non-security located findings on the evidence contract
 	// (findingEvidenceEligible: moved head + own-head touched path +
-	// overlapping '-' hunk); unlocated findings only minor/nit
-	// non-security, strictly later on a moved head; path-only fails
-	// closed. Barring high stakes outright re-arms the latch through the
-	// back door - the refold is the only path seeded majors get in a
-	// fresh run.
+	// overlapping '-' hunk). Blocker/major/security findings NEVER
+	// clear here; they require a real later round. Unlocated and
+	// path-only findings fail closed.
 	// One single re-fold of the captured round-1 inputs, same raws/head/
 	// evidence, no extra model call, never a loop.
 	// Returns true when it addressed at least one finding.
@@ -1760,14 +1771,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		);
 		for (const [groupRound, group] of sortedGroups) {
 			const groupIds = new Set(group.map((f) => f.id));
+			// F-18: snapshot EVERY field so a re-raised match cannot
+			// permanently mutate a non-candidate's scoring fields
+			// (severity/kind/body/title/provenance/evidence/...).
 			const snap = new Map(
 				ledger.findings.map((f) => [
 					f.id,
 					{
+						...f,
 						disposition: { ...f.disposition },
-						roundResolved: f.roundResolved,
-						headSha: f.headSha,
-						roundRaised: f.roundRaised,
 						location: f.location ? { ...f.location } : undefined,
 					},
 				]),
@@ -1801,13 +1813,17 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (boundedIds.has(f.id)) continue;
 				const prior = snap.get(f.id);
 				if (!prior) continue;
-				f.disposition = prior.disposition;
-				if (prior.roundResolved === undefined) delete f.roundResolved;
-				else f.roundResolved = prior.roundResolved;
-				f.headSha = prior.headSha;
-				f.roundRaised = prior.roundRaised;
+				for (const k of Object.keys(f))
+					if (!(k in prior)) delete (f as Record<string, unknown>)[k];
+				Object.assign(f, prior, {
+					disposition: { ...prior.disposition },
+					location: prior.location ? { ...prior.location } : undefined,
+				});
 				if (prior.location === undefined) delete f.location;
-				else f.location = prior.location;
+				if (prior.roundResolved === undefined) delete f.roundResolved;
+				if (prior.evidence === undefined) delete f.evidence;
+				if (prior.lineCommentId === undefined) delete f.lineCommentId;
+				if (prior.kbPackPresent === undefined) delete f.kbPackPresent;
 			}
 		}
 		const refoldRound = addressedRound || Math.max(...candidates.map((f) => f.roundRaised + 1));
@@ -2067,18 +2083,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					const armedOid =
 						(typeof req?.commitOid === "string" ? req.commitOid : undefined) ??
 						(typeof req?.commit?.oid === "string" ? req.commit.oid : undefined);
-					// F-11 (round 2): when a request is armed but reports no
-					// commitOid/commit.oid (older gh), verify via headRefOid;
-					// if neither proves the reviewed head, fail closed
-					// (disable + hold) instead of falling through to the racy
-					// head re-read alone.
-					// F-13: headRefOid proves only the current head, not the
-					// armed commit; absent armedOid is unverifiable - fail
-					// closed, never substitute the current head.
-					// F-27: absent armedOid is unverifiable - never treat
-					// headRefOid (current head) as the armed commit.
-					const unverifiable = !req || !armedOid;
-					if (unverifiable || (armedOid && armedOid.toLowerCase() !== finalHead.toLowerCase())) {
+					// F-19: only a REPORTED armed commit that differs from
+					// the reviewed head disables the arm. Absent commit
+					// (older gh omits commitOid/commit.oid, or a null
+					// request) trusts the server-side --match-head-commit
+					// pin and falls through to the head re-read below,
+					// which disables only on an observed different head.
+					if (armedOid && armedOid.toLowerCase() !== finalHead.toLowerCase()) {
 						const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 						return {
 							// F-11: a failed disable is NOT a safe hold - report

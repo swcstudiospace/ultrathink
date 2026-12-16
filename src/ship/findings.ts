@@ -411,11 +411,8 @@ export function findingEvidenceEligible(
 ): boolean {
 	// F-13: mirror reconcileRound's predicate for the refold round: only an
 	// OPEN finding, strictly earlier than the fold round, on a moved head.
-	// SPE-47514 arbitration: the laterRound guard binds every severity,
-	// including blockers; there is NO blanket high-stakes ban - located
-	// findings clear on exactly the main fold's evidence (moved head +
-	// own-head touched path + overlapping '-' hunk, no anchors), which is
-	// what distinguishes a patched defect from a merely-missed one.
+	// The synthetic refold carries no new review, so the severity ban
+	// below is the contract: blocker/major/security NEVER clear here.
 	if (finding.disposition.status !== "open") return false;
 	if (round !== undefined && round <= finding.roundRaised) return false;
 	// Rubric: the synthetic refold carries no new review, so
@@ -637,10 +634,15 @@ export function reconcileRound(
 		// isolation. A union touchedPaths caller supplies union ranges
 		// too; suppressing them whenever any path channel exists made
 		// the documented fallback unusable.
+		// F-17: union ranges never supply evidence alongside ANY supplied
+		// path channel (per-head or union); only a ranges-only caller may
+		// use them, and touchedPathOk still requires a path entry there.
+		const pathChannel =
+			input.touchedPaths !== undefined || input.touchedPathsByHead !== undefined;
 		const perHead =
 			input.touchedRangesByHead !== undefined
 				? (ownArr(perHeadRangesByHead, path) ?? ownArr(perHeadRangesByHead, path.trim()))
-				: input.touchedPathsByHead !== undefined
+				: pathChannel
 					? undefined
 					: (ownArr(input.touchedRanges, path) ?? ownArr(input.touchedRanges, path.trim()));
 		const valid = (perHead ?? []).filter(
@@ -726,19 +728,15 @@ export function reconcileRound(
 		// F-12: ranges presence counts as an evidence channel, and ranges
 		// overlap NEVER substitutes for touched-path evidence. A ranges-only
 		// caller (union ranges, no per-head path entry) clears nothing.
-		const pathChannelSupplied =
-			input.touchedPaths !== undefined || input.touchedPathsByHead !== undefined;
 		const rangesChannelSupplied =
 			input.touchedRanges !== undefined || input.touchedRangesByHead !== undefined;
 		const rangesOverlap = located && rangesOverlapFinding(finding, locatedPath);
 		// F-17/F-12: touched-path evidence is mandatory from the path
 		// channel itself; ranges overlap NEVER substitutes for a missing
 		// per-head path entry (ranges-only callers clear nothing).
-		// F-18: a ranges-only caller (no path channel at all) proves the
-		// touched path through the overlapping ranges record itself.
-		const touchedPathOk =
-			touchedForFinding ||
-			(!pathChannelSupplied && rangesChannelSupplied && rangesOverlap);
+		// F-17: ranges evidence never substitutes for a missing per-head
+		// touched-path entry - a ranges-only caller clears nothing located.
+		const touchedPathOk = touchedForFinding;
 		// F-8: ranges are mandatory whenever a ranges channel is supplied.
 		// With a per-head map, a missing entry for this head (ranges fetch
 		// skipped/unavailable, or recorded only paths) fails closed exactly

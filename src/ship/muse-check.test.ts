@@ -224,6 +224,8 @@ describe("isCheckAuthFailure", () => {
 	test.each([
 		['{"message":"Bad credentials","documentation_url":"https://docs.github.com/rest"}', true],
 		["gh: Bad credentials (HTTP 401)", true],
+		["gh: Bad credentials", false],
+		["GraphQL: Bad credentials", false],
 		["HTTP 401: Unauthorized", false],
 		["gh: This installation has been revoked", false],
 		["gh: token expired", false],

@@ -91,7 +91,10 @@ export function isCheckAuthFailure(text: string): boolean {
 	// shapes or line-start JSON objects appearing later are echoed /
 	// PR-controlled content and must never drive a credential remint.
 	// A bare phrase anywhere never counts.
-	const anchoredGh = /^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i;
+	// F-20: the anchored shape requires the "(HTTP 401)" qualifier real
+	// GitHub credential rejections carry; a bare anchored phrase may be
+	// echoed/PR-controlled text and must never drive a remint/replay.
+	const anchoredGh = /^(?:gh|GraphQL):\s*Bad credentials\s*\(HTTP\s*401\)\.?\s*$/i;
 	if (nonEmpty.slice(0, 3).some((l) => anchoredGh.test(l.trim()))) return true;
 	// JSON shape: the first balanced object beginning at a line start
 	// within the first 3 non-empty lines; trailing gh lines ignored.
