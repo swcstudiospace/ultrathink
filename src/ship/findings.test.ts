@@ -248,7 +248,7 @@ describe("reconcileRound", () => {
 		expect(ledger.findings[0]?.disposition.status).toBe("open");
 	});
 
-	test("a finding citing only a file clears on any change in it, after two clean heads; one citing no file never clears", () => {
+	test("a finding citing only a file clears on any change in it; one citing no file never clears", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(
 			ledger,
@@ -263,10 +263,12 @@ describe("reconcileRound", () => {
 			{ round: 1, headSha: "a".repeat(40) },
 		);
 		const evidence = { changedSince: () => changed("src/a.ts", 500, 500) };
-		const first = reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40), ...evidence });
-		expect(first.addressed).toEqual([]);
-		const second = reconcileRound(ledger, [], { round: 1, headSha: "c".repeat(40), ...evidence });
-		expect(second.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		const { addressed } = reconcileRound(ledger, [], {
+			round: 1,
+			headSha: "b".repeat(40),
+			...evidence,
+		});
+		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
 		expect(ledger.findings[1]?.disposition.status).toBe("open");
 	});
 
@@ -281,21 +283,24 @@ describe("reconcileRound", () => {
 		expect(addressed).toEqual([]);
 	});
 
-	test("blockers and security findings need two distinct clean heads; a re-raise resets the count", () => {
+	test("a blocker clears on one fresh head only when its line changed and the review dropped it", () => {
 		const ledger = createLedger("acme/app", 7);
-		reconcileRound(ledger, [raw({ severity: "blocker" })], { round: 1, headSha: "a".repeat(40) });
-		const evidence = { changedSince: () => changed("src/a.ts", 12, 12) };
-		const first = reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40), ...evidence });
-		expect(first.addressed).toEqual([]);
-		// The same head again adds nothing.
-		reconcileRound(ledger, [], { round: 2, headSha: "b".repeat(40), ...evidence });
-		expect(ledger.findings[0]?.cleanHeads).toEqual(["b".repeat(40)]);
-		// A re-raise (the reviewer sees it again) restarts the count.
-		reconcileRound(ledger, [raw({ severity: "blocker" })], { round: 1, headSha: "c".repeat(40) });
-		expect(ledger.findings[0]?.cleanHeads).toBeUndefined();
-		reconcileRound(ledger, [], { round: 1, headSha: "d".repeat(40), ...evidence });
-		const done = reconcileRound(ledger, [], { round: 1, headSha: "e".repeat(40), ...evidence });
-		expect(done.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		reconcileRound(ledger, [raw({ severity: "blocker", kind: "security" })], {
+			round: 1,
+			headSha: "a".repeat(40),
+		});
+		const untouched = reconcileRound(ledger, [], {
+			round: 1,
+			headSha: "b".repeat(40),
+			changedSince: () => changed("src/a.ts", 80, 90),
+		});
+		expect(untouched.addressed).toEqual([]);
+		const fixed = reconcileRound(ledger, [], {
+			round: 1,
+			headSha: "c".repeat(40),
+			changedSince: () => changed("src/a.ts", 12, 12),
+		});
+		expect(fixed.addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
 
 	test("a disputed finding is not auto-addressed by disappearance", () => {

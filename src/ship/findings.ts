@@ -116,12 +116,6 @@ export interface Finding {
 	 * ablation can compare rounds with and without a pack on record.
 	 */
 	kbPackPresent?: boolean;
-	/**
-	 * Distinct heads, other than the one that raised this finding, whose full
-	 * review did not re-raise it while its location had changed. Reset when the
-	 * finding is raised again; see CLEAN_HEADS_REQUIRED.
-	 */
-	cleanHeads?: string[];
 }
 
 /** A raw finding as one review round produces it, before ledger reconciliation assigns identity. */
@@ -302,20 +296,6 @@ export interface ReconcileResult {
 }
 
 /**
- * Clean reviews of changed code a finding needs before it clears: blockers and
- * security findings need two distinct heads, everything else one. Majors stay
- * at one deliberately: a fix loop produces one fixer commit per round, so a
- * second clean head would stop every fix loop one review short of arming.
- */
-const CLEAN_HEADS_REQUIRED = { strict: 2, other: 1 } as const;
-
-function cleanHeadsRequired(finding: Finding): number {
-	return finding.severity === "blocker" || finding.kind === "security"
-		? CLEAN_HEADS_REQUIRED.strict
-		: CLEAN_HEADS_REQUIRED.other;
-}
-
-/**
  * Folds one round's raw findings into the ledger. A raw finding matching an
  * open ledger finding (same match key) re-raises it: location and head move
  * to the new round's values, identity and disposition stay. An unmatched
@@ -323,13 +303,12 @@ function cleanHeadsRequired(finding: Finding): number {
  *
  * An open finding this round does not raise is addressed only on evidence,
  * never on disappearance alone (a reviewer miss must not launder a finding):
- * the reviewed head differs from the head that raised it, its location is in
- * the diff between the two heads (`changedSince`; absent evidence keeps a
- * located finding open), and enough distinct heads have reviewed it clean
- * (CLEAN_HEADS_REQUIRED). A finding citing only a file clears on any change in
- * that file, after two clean heads; a finding citing no file has nothing to
- * check and is never auto-addressed (a human waives or disposes of it). Rounds
- * restart at 1 on every CI run, so the head, not the round number, is what
+ * the reviewed head differs from the head that raised it and its location is
+ * in the diff between the two heads (`changedSince`; absent evidence keeps a
+ * located finding open). A finding citing only a file clears on any change in
+ * that file; a finding citing no file has nothing to check and is never
+ * auto-addressed (a human waives or disposes of it). Rounds restart at 1 on
+ * every CI run, so the head, not the round number, is what
  * separates a fresh review from a repeat. Disputed findings are exempt: a
  * dispute is a human stance.
  */
@@ -364,7 +343,6 @@ export function reconcileRound(
 		if (existing) {
 			if (seen.has(existing.id)) continue; // the round raised it twice; one record stands
 			existing.headSha = input.headSha;
-			delete existing.cleanHeads;
 			if (raw.path) {
 				existing.location = {
 					path: raw.path,
@@ -423,21 +401,13 @@ export function reconcileRound(
 		const location = finding.location;
 		if (!location) continue;
 		const ranges = rangesFor(finding.headSha);
-		// A cited line must itself have changed. A finding that cites only a file
-		// is weaker evidence (any change in the file) and so needs a second clean head.
+		// A cited line must itself have changed; a finding that cites only a file
+		// settles for any change in that file.
 		const lineCited = location.lineStart !== undefined;
 		const changed = lineCited
 			? locationChanged(ranges, location.path, location.lineStart)
 			: ranges?.has(location.path) === true;
 		if (!changed) continue;
-		const heads = finding.cleanHeads ?? [];
-		if (!heads.includes(input.headSha)) heads.push(input.headSha);
-		finding.cleanHeads = heads;
-		const required = Math.max(
-			cleanHeadsRequired(finding),
-			lineCited ? 1 : CLEAN_HEADS_REQUIRED.strict,
-		);
-		if (heads.length < required) continue;
 		finding.disposition = { status: "addressed", round: input.round };
 		finding.roundResolved = input.round;
 		addressed.push(finding);

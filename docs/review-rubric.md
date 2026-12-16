@@ -39,14 +39,12 @@ review stopped mentioning it: the reviewed head differs from the head that
 raised it (rounds restart at 1 on every CI run, so the head is what
 separates a fresh review from a repeat), a located finding's line lies in
 the `git diff -U0` between the two heads (no diff available means no
-clear), and enough distinct heads reviewed it clean - one, or two for a
-blocker or a security finding (`CLEAN_HEADS_REQUIRED` in
-`src/ship/findings.ts`). A finding that cites only a file clears on any
-change in that file, after two clean heads; one that cites no file is never
+clear). A finding that cites only a file clears on any
+change in that file; one that cites no file is never
 auto-addressed (a human waives or disposes of it). The evidence is necessary,
 not sufficient: a whitespace-only or comment-only edit on the flagged line
 counts as a change (no language-aware filtering), so a clear still depends on
-the review dropping the finding on enough clean heads. Re-raising a finding resets the count. Identity
+the review dropping the finding. Identity
 across rounds is
 path + kind + the finding's opening text (the line number is not part of
 identity; fixes move lines). A disputed finding is not auto-addressed by
