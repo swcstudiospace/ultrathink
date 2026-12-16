@@ -163,6 +163,15 @@ export function routeTurn(
 				{ stickinessOverride: true, inheritedFromId: previous.id, isBudgetForced: true },
 			);
 		}
+		if (previous.tier === "high" && !previous.escalationId) {
+			return build(
+				"medium",
+				"sticky",
+				"Sticky continuation: the previous Wonder decision carries no escalation trace, so it cannot land on Wonder untraceable; downgraded to Default.",
+				signals,
+				{ stickinessOverride: true, inheritedFromId: previous.id },
+			);
+		}
 		return {
 			...previous,
 			id,
