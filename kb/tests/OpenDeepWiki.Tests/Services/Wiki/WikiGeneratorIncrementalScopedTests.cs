@@ -228,6 +228,23 @@ public class WikiGeneratorIncrementalScopedTests
     }
 
     [Fact]
+    public void ScoutLeafCorresponds_DeepPathOver200Chars_ExactAndSanitizedExactMatch()
+    {
+        // F-2: a legitimate deep path must be representable by the scout —
+        // the exact (4096-bounded) sanitized channel preserves it whole.
+        var deep = "src/" + string.Join("/", Enumerable.Repeat("segment", 30)) + "/deep.cs";
+        Assert.True(deep.Length > 200);
+        Assert.Equal(deep, WikiGenerator.SanitizeUntrustedPath(deep, 4096));
+
+        var exact = new WikiCatalogLeaf(deep, "Deep", 0, null, null);
+        Assert.True(WikiGenerator.ScoutLeafCorresponds(exact, [deep], Array.Empty<ChangedPath>()));
+
+        var sanitizedLeaf = new WikiCatalogLeaf(WikiGenerator.SanitizeUntrustedPath(deep, 4096), "Deep", 0, null, null);
+        Assert.True(WikiGenerator.ScoutLeafCorresponds(sanitizedLeaf, [deep], Array.Empty<ChangedPath>()));
+        Assert.False(WikiGenerator.HasUnrepresentedOrphan([exact], [deep]));
+    }
+
+    [Fact]
     public void HasMetadataLessDocPage_IgnoresNavigationNodes()
     {
         var navOnly = new[] { new WikiCatalogLeaf("1-overview", "Overview", 0, null, null) };

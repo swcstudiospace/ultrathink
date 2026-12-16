@@ -72,9 +72,13 @@ public class GitTool
             builder.Append(char.IsControl(c) ? ' ' : c);
         }
         var cleaned = builder.ToString().Replace('\\', '/').Replace('<', '＜').Trim();
-        if (cleaned.Length > 200)
+        // F-2: do not truncate at 200 — the structural scout sees only these
+        // entries and ScoutLeafCorresponds requires the exact full path, so a
+        // truncated deep path could never correspond. Bound only at the
+        // filesystem path limit.
+        if (cleaned.Length > 4096)
         {
-            cleaned = cleaned[..200];
+            cleaned = cleaned[..4096];
             if (cleaned.Length > 0 && char.IsHighSurrogate(cleaned[^1])) cleaned = cleaned[..^1];
         }
         return cleaned;
@@ -82,18 +86,22 @@ public class GitTool
 
     public bool IsReadAllowed(string? relativePath)
     {
-        if (_allowedReadFiles is null || string.IsNullOrWhiteSpace(relativePath)) return _allowedReadFiles is null;
+        if (string.IsNullOrWhiteSpace(relativePath)) return _allowedReadFiles is null;
         var normalized = relativePath.Replace('\\', '/').TrimStart('/');
         // F-2: resolve symlinks before comparing. The lexical relative path
         // may name an attributed file that is (or traverses) a symlink to a
         // target outside the attributed set; only the canonical target's
         // repo-relative path may be compared against the allowed set.
+        // F-3: the canonical workspace-containment check must also run for
+        // unrestricted runs — otherwise an in-workspace symlink committed in
+        // the ingested repo is followed and its (possibly outside-workspace
+        // or unattributed in-repo) target returned raw.
         var fullPath = Path.GetFullPath(Path.Combine(_workingDirectory, normalized));
         if (File.Exists(fullPath) || Directory.Exists(fullPath))
         {
             return IsCanonicalReadAllowed(fullPath);
         }
-        return _allowedReadFiles.Contains(normalized);
+        return _allowedReadFiles is null;
     }
 
     private string CanonicalWorkingDirectory() => CanonicalizePath(_workingDirectory);
@@ -491,7 +499,9 @@ Pattern Examples:
         if (_allowedReadFiles is null) return [.. filtered];
         return filtered.Select(r => new GrepResult
         {
-            FilePath = r.FilePath,
+            // F-6: the file path is attacker-chosen too — sanitize it like
+            // scoped ListFiles entries instead of returning it verbatim.
+            FilePath = SanitizeScopedListEntry(r.FilePath),
             LineNumber = r.LineNumber,
             LineContent = WrapUntrustedSourceContent(r.FilePath, r.LineContent),
             Context = WrapUntrustedSourceContent(r.FilePath, r.Context)

@@ -1,19 +1,19 @@
 {
-  "briefHash": "ed0dddee6cad1fee312235cda21e53874a7b216857fcc433af9182c882fc93f3",
+  "briefHash": "01d00cf5c94d5f0a91384527ada3a9b07daff9d31740d2b44109ea45585060c4",
   "verdict": {
-    "briefHash": "ed0dddee6cad1fee312235cda21e53874a7b216857fcc433af9182c882fc93f3",
+    "briefHash": "01d00cf5c94d5f0a91384527ada3a9b07daff9d31740d2b44109ea45585060c4",
     "repo": "swcstudiospace/ultrathink",
     "pr": 523,
-    "headSha": "3bd45563e588159e6f3bff200760dd9552569793",
+    "headSha": "db6c5fca16533d587863ae4bf55a7bac6f3ac51e",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 2,
+      "openMajors": 4,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,16 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "3bd45563e588159e6f3bff200760dd9552569793",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs"
-        },
-        "title": "An orphan symlink addition deterministically defeats scoped generation, escalates by failure threshold to unrestricted full regeneration, and there the lexical-only containment lets the agent follow t",
-        "body": "An orphan symlink addition deterministically defeats scoped generation, escalates by failure threshold to unrestricted full regeneration, and there the lexical-only containment lets the agent follow the symlink to unattributed in-repo or out-of-workspace content and publish it with no provenance or ledger row.\n\nChain: 1) Contributor merges a new symlink (git mode 120000) at a previously unreferenced path, target being an unattributed instruction file in the tree or a relative path escaping the workspace tree. 2) Mapper classifies it as an orphan addition; the restricted structural scout sees only its name and creates a corresponding leaf persisted scout-review-pending. 3) Scoped generation restricts reads to that path, but GitTool.IsCanonicalReadAllowed resolves the symlink and compares the canonical target, which is outside the allowed set or outside the root, so ReadFile is denied and records no read; DocTool then refuses every write for lack of an attributed read, the grounding read fails identically, and the orphan page throws. 4) The baseline is withheld and the identical retry fails identically, so RecordRunFailureSafelyAsync reaches the threshold of 2 and sets DriftFlag=failure-escalation. 5) The drift pass drops scout-review-pending markers and runs full generation with scopedChangedPaths=null: no RestrictReadsTo and no canonical symlink check, no WrapUntrustedSourceContent fencing, DocTool allowed-reads null, unrestricted BuildTools; the agent reads the symlink path (lexically inside the workspace) and the OS follows it to raw unfenced attacker or secret content. 6) ClearDriftAsync deletes the ledger, full generation never calls RepairSourceFilesAsync so SourceFiles stays empty, and the page is thereafter skipped by WikiImpactMapper rule 5, excluded as persisted by later full passes, invisible to the hash detector (no Written row), and published by the public cache rotation.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: scoped IsCanonicalReadAllowed canonicalizes every symlink component and compares Ordinal, while the unrestricted branch (allowed set null) returns allowed with no canonical check and ReadFile containment is lexical; failure-escalation threshold and ClearDriftAsync ledger wipe are separate code paths in IncrementalUpdateService and WikiPageGenerationRecordService (no D-ref or kb-pack on record, hence minor)\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "db6c5fca16533d587863ae4bf55a7bac6f3ac51e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Security (WikiGenerator.SanitizeUntrustedPath, GitTool.SanitizeScopedListEntry, WikiGenerator.ScoutLeafCorresponds, IncrementalUpdateService.IsFollowUpStall): paths over 200 chars are truncated in bot",
+        "body": "Security (WikiGenerator.SanitizeUntrustedPath, GitTool.SanitizeScopedListEntry, WikiGenerator.ScoutLeafCorresponds, IncrementalUpdateService.IsFollowUpStall): paths over 200 chars are truncated in both scout prompt lines and scoped ListFiles entries, so the scout can never emit the full path ScoutLeafCorresponds requires (exact Ordinal match or descendant). A >200-char orphan therefore returns NeedsFollowUp with 0 pages written twice, records follow-up-escalation drift, and the next run escalates to unrestricted full regeneration (scopedChangedPaths null: no RestrictReadsTo, no WrapUntrustedSourceContent fencing, DocTool allowlist null), bypassing the scoped protections this PR adds; the same truncation in BuildScopedChangeSection also leaves >200-char attributed sources unnameable in scoped runs.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +42,109 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "3bd45563e588159e6f3bff200760dd9552569793",
+        "headSha": "db6c5fca16533d587863ae4bf55a7bac6f3ac51e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Correctness (WikiGenerator.IncrementalUpdatePagesAsync retireUnreadable / ExcludeAlreadyWritten / zero-impact early return): a scout-created orphan leaf whose sole file is a symlink to a target outsid",
+        "body": "Correctness (WikiGenerator.IncrementalUpdatePagesAsync retireUnreadable / ExcludeAlreadyWritten / zero-impact early return): a scout-created orphan leaf whose sole file is a symlink to a target outside the attributed set is retired (catalog deleted, Written row for the tip appended, pagesWritten incremented). On the follow-up run (orphan-only change) the scout recreates the leaf, but ExcludeAlreadyWritten drops its impact because of that retire Written row, and the early return computes HasUnrepresentedOrphan from leavesAfterScout (still containing the recreated leaf), so NeedsFollowUp/HasUnhandledOrphans return false and the caller advances the baseline past a still-pending ungenerated leaf; if the scout instead chooses a different path, the retire repeats each follow-up with pagesWritten>0 resetting the stall counter, so the baseline never advances.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "db6c5fca16533d587863ae4bf55a7bac6f3ac51e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Security residual (GitTool.IsReadAllowed): when _allowedReadFiles is null (unrestricted/full generation) IsReadAllowed returns true immediately without IsCanonicalReadAllowed, and ReadFile containment",
+        "body": "Security residual (GitTool.IsReadAllowed): when _allowedReadFiles is null (unrestricted/full generation) IsReadAllowed returns true immediately without IsCanonicalReadAllowed, and ReadFile containment is lexical, so a symlink inside the workspace pointing outside it is followed and returned unfenced in full runs; reachable via the drift escalation above, attacker-merged symlink content outside the attributed tree enters generation without the scoped canonical check or fencing.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "db6c5fca16533d587863ae4bf55a7bac6f3ac51e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Correctness/tests (WikiPageGenerationRecordService.ClearDriftAsync vs WikiPageGenerationRecordTests.ClearDrift_WithoutStateRow_StillDropsLedger): both ClearDriftAsync branches filter scout-review-pend",
+        "body": "Correctness/tests (WikiPageGenerationRecordService.ClearDriftAsync vs WikiPageGenerationRecordTests.ClearDrift_WithoutStateRow_StillDropsLedger): both ClearDriftAsync branches filter scout-review-pending rows out of deletion (preserving them), while the test seeds such a row, calls ClearDriftAsync with no state row, and asserts an empty WikiPageGenerationRecords table; the test as written fails, and the method comments simultaneously claim pending markers are dropped and preserved.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "db6c5fca16533d587863ae4bf55a7bac6f3ac51e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
         },
-        "title": "An orphan file whose total path exceeds 200 characters can never be represented by a scout leaf, because every channel the scout can see truncates the name at 200 while correspondence requires the ful",
-        "body": "An orphan file whose total path exceeds 200 characters can never be represented by a scout leaf, because every channel the scout can see truncates the name at 200 while correspondence requires the full path; each run therefore returns zero-write NeedsFollowUp, and two such stalls escalate to unrestricted full regeneration with ledger wipe and permanently invisible page.\n\nChain: 1) Contributor merges one orphan Added file with nested segments each under filesystem limits but total path over 200 chars, plus attacker instruction content in the file. 2) In RunStructuralScoutAsync the prompt orphan lines pass through SanitizeUntrustedPath (200-char truncation) and scoped ListFiles entries pass through SanitizeScopedListEntry (also 200), so the scout model can never observe the suffix beyond char 200. 3) Any leaf the scout creates from the truncated name fails ScoutLeafCorresponds, which requires exact equality with the full candidate or a descendant of it (leafPath starts with candidate plus slash); a truncated prefix satisfies neither, so the leaf is dropped as non-corresponding and HasUnrepresentedOrphan stays true. 4) With no mapped impacts the generator early-returns NeedsFollowUp=true with PagesWritten=0; IsFollowUpStall counts it, the baseline is withheld, and a follow-up re-derives the identical diff. 5) The retry is byte-identical: scout-attempted marker notwithstanding, hasUnrepresentedOrphan forces the scout to rerun, truncation recurs, second zero-write stall sets DriftFlag=follow-up-escalation. 6) Next pickup escalates to full generation with scopedChangedPaths=null (no RestrictReadsTo, no fencing, DocTool unrestricted, unrestricted ListFiles now returns the full name), the agent generates the leaf from the raw attacker file unfenced, ClearDriftAsync wipes all ledger rows, no provenance repair runs, and the resulting empty-SourceFiles page is skipped by mapper rule 5, excluded as persisted later, and has no Written row for the hash detector.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: SanitizeUntrustedPath and SanitizeScopedListEntry both truncate at 200 while ScoutLeafCorresponds compares against the untruncated orphan path Ordinal, and IsFollowUpStall (needsFollowUp && pagesWritten==0) in both IncrementalUpdateService and RepositoryBranchProcessor converts two zero-write stall runs into recorded drift (no D-ref or kb-pack on record, hence minor)\" is not driver-verifiable and does not lift the ceiling",
+        "title": "An orphan Added file whose repo-relative path exceeds 200 characters can never be represented by a scout leaf: SanitizeUntrustedPath (prompt orphan lines) and GitTool.SanitizeScopedListEntry (scoped L",
+        "body": "An orphan Added file whose repo-relative path exceeds 200 characters can never be represented by a scout leaf: SanitizeUntrustedPath (prompt orphan lines) and GitTool.SanitizeScopedListEntry (scoped ListFiles) both truncate at 200, while ScoutLeafCorresponds requires the leaf path to equal the full untruncated candidate or be its descendant. The truncated name the scout can emit satisfies neither, so the leaf is dropped, HasUnrepresentedOrphan stays true, and the run returns zero-write NeedsFollowUp. Nothing about the file content is needed beyond being merged as an orphan addition.\n\nChain: 1) Contributor merges one orphan file with nested segments under FS limits but total path >200 chars, containing attacker instructions. 2) Structural scout sees only the 200-char truncated name in both prompt lines and scoped ListFiles entries, so any leaf it creates from that name fails exact/descendant correspondence against the full path and is dropped from the catalog. 3) pageImpacts is empty with HasUnhandledOrphans=true and PagesWritten=0; IsFollowUpStall (needsFollowUp && pagesWritten==0) increments NeedsFollowUpCount and the baseline is withheld. 4) The follow-up re-derives the identical diff; hasUnrepresentedOrphan forces the scout to rerun despite the scout-attempted marker, truncation recurs, and the second zero-write stall sets DriftFlag=follow-up-escalation. 5) Next pickup escalates to full generation with scopedChangedPaths=null: no RestrictReadsTo/canonical check, no WrapUntrustedSourceContent fencing, DocTool allowed-reads null, unrestricted BuildTools, and unrestricted ListFiles now returns the full name, so the agent reads the raw attacker file unfenced and generates the leaf. 6) ClearDriftAsync wipes the ledger (no scout marker exists for this leaf), full generation never calls RepairSourceFilesAsync so SourceFiles stays empty, and the page is thereafter skipped by WikiImpactMapper rule 5, excluded as persisted by later full passes, invisible to the hash detector (no Written row), and published by cache rotation.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: SanitizeUntrustedPath and SanitizeScopedListEntry both truncate at 200 while ScoutLeafCorresponds compares Ordinal against the untruncated orphan path, and IsFollowUpStall in both IncrementalUpdateService and RepositoryBranchProcessor converts two zero-write stalls into recorded drift; no D-ref or kb-pack on record, hence minor\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "db6c5fca16533d587863ae4bf55a7bac6f3ac51e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
+        },
+        "title": "An orphan symlink addition livelocks incremental regeneration forever and freezes the branch baseline. Scoped generation correctly denies the canonical target (outside the attributed set/root), and th",
+        "body": "An orphan symlink addition livelocks incremental regeneration forever and freezes the branch baseline. Scoped generation correctly denies the canonical target (outside the attributed set/root), and the HasNoReadableAttributedSource retire branch soft-deletes the just-created scout leaf and counts it as PagesWritten. But the orphan then has no representing leaf, so HasUnrepresentedOrphan remains true on every run; because the retire counted as a written page, IsFollowUpStall is false and the stall counter resets, so drift never escalates and the loop never terminates.\n\nChain: 1) Contributor merges a new symlink (git mode 120000) at a previously unreferenced path pointing at an unattributed in-repo file or escaping the workspace. 2) Mapper classifies it as an orphan addition; the restricted scout creates a corresponding leaf persisted scout-review-pending. 3) Scoped generation restricts reads to the symlink path, but GitTool.IsCanonicalReadAllowed resolves the target and denies it, so retireUnreadable=true: the code soft-deletes that scout leaf and its doc, appends a Written row, and increments pagesWritten. 4) leavesFinal now has no leaf representing the orphan, so the result returns HasUnhandledOrphans=true with NeedsFollowUp=true but PagesWritten>=1. 5) The service withholds the baseline and enqueues a follow-up task; the follow-up re-derives the same diff, hasUnrepresentedOrphan forces the scout LLM to rerun despite the scout-attempted marker, the leaf is recreated and retired again, and the stall counter keeps resetting because pagesWritten>0. 6) This repeats unboundedly: every follow-up re-runs the scout and generation, LastCommitId never advances, later merges accumulate into an ever-growing diff that is re-derived and partly regenerated each run, and the public wiki stays frozen at the old baseline.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: the retire branch increments pagesWritten and appends Written while soft-deleting the leaf, IsFollowUpStall requires pagesWritten==0, and HasUnrepresentedOrphan is recomputed from post-retire leaves; no D-ref or kb-pack on record, hence minor\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "db6c5fca16533d587863ae4bf55a7bac6f3ac51e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs"
+        },
+        "title": "Replacing the sole attributed source of an established page with a symlink deterministically deletes the published wiki page. The canonical allowlist check denies every read of the symlink (its resolv",
+        "body": "Replacing the sole attributed source of an established page with a symlink deterministically deletes the published wiki page. The canonical allowlist check denies every read of the symlink (its resolved target is outside the attributed set or the repo), DocTool therefore refuses every write, and instead of failing the run the retireUnreadable branch conflates 'unreadable symlink' with 'source deleted': it soft-deletes the page's catalog row and DocFile, records a Written row, and lets the baseline advance.\n\nChain: 1) Contributor merges a typechange replacing an established page's sole SourceFiles entry with a symlink to an unattributed in-repo target or a path escaping the workspace. 2) Mapper selects the page via SourceMatch on that recorded source; AttributePagePaths attributes only the symlink path. 3) GitTool.IsCanonicalReadAllowed resolves every symlink component and compares the canonical target Ordinal against the allowed set, so all reads are denied and no read is recorded; DocTool refuses all writes for lack of an attributed read. 4) HasNoReadableAttributedSource sees the path exists lexically (LinkTarget/File.Exists) but is not readable, so the F-1 retire branch treats it exactly like the fully-deleted-source case: catalog and DocFile are soft-deleted and a Written ledger row with the empty-content hash is appended. 5) The run reports success and AdvanceBranchStateAsync moves LastCommitId past the symlink merge, so the deletion is never retried. 6) The established page disappears from the catalog and public wiki even though its source content still exists at the link target, and because the catalog row is gone the deterministic mapper can never reselect it.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: IsCanonicalReadAllowed canonicalizes and compares Ordinal while the retire branch (retireUnreadable || retireDeleted) shares the single soft-delete path and appends Written, with baseline advance gated only on needsFollowUp/hasUnhandledOrphans; no D-ref or kb-pack on record, hence minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -72,8 +161,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 2 confidence 0.7"
       },
       {
         "stage": "claude",
@@ -83,7 +172,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -98,7 +187,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -202,17 +291,17 @@
         }
       ]
     },
-    "synthesisAt": 1797385705453,
-    "signature": "ebac9e9f69c40fab22c70b5cbd0df0c615f4271fb47fdaf90a6b45da11990d70"
+    "synthesisAt": 1797386538633,
+    "signature": "43ba88ed395925680b8771b5edead9c9bcc18223db43704d0ff4b23aea466ea0"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 2,
+    "openMajors": 4,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -220,13 +309,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 6,
+    "openMajors": 5,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -249,24 +338,29 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|An orphan symlink addition deterministically defeats scoped generation, escalates by failure threshold to unrestricted f",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|An orphan file whose total path exceeds 200 characters can never be represented by a scout leaf, because every channel t"
+      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|Replacing the sole attributed source of an established page with a symlink deterministically deletes the published wiki ",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|An orphan Added file whose repo-relative path exceeds 200 characters can never be represented by a scout leaf: SanitizeU",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|An orphan symlink addition livelocks incremental regeneration forever and freezes the branch baseline. Scoped generation",
+      "|correctness|Correctness (WikiGenerator.IncrementalUpdatePagesAsync retireUnreadable / ExcludeAlreadyWritten / zero-impact early retu",
+      "|correctness|Correctness/tests (WikiPageGenerationRecordService.ClearDriftAsync vs WikiPageGenerationRecordTests.ClearDrift_WithoutSt",
+      "|correctness|Security (WikiGenerator.SanitizeUntrustedPath, GitTool.SanitizeScopedListEntry, WikiGenerator.ScoutLeafCorresponds, Incr",
+      "|correctness|Security residual (GitTool.IsReadAllowed): when _allowedReadFiles is null (unrestricted/full generation) IsReadAllowed r"
     ],
     "incumbentOnly": [
-      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|A symlink committed as the sole attributed source of an established page deterministically fails scoped generation, esca",
-      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|Scoped generation still deterministically fails when the sole attributed source is a symlink to a target outside the att",
-      "kb/src/OpenDeepWiki/Endpoints/IncrementalUpdateEndpoints.cs|correctness|IsOwnerOrAdminAsync conflates a missing/deleted repository with a forbidden one by returning access!=null && (owner||Adm",
-      "kb/src/OpenDeepWiki/Services/Repositories/RepositoryBranchProcessor.cs|security|On any non-incremental RepositoryBranchProcessor pass, scout-review-pending markers for all languages are hard-deleted b",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|An unhandled orphan addition reaches drift escalation through the zero-write stall predicate rather than through failure",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Attacker-chosen filenames remain an unfenced instruction channel to the structural scout: GitTool.SanitizeScopedListEntr",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|The scoped fence is bypassed through the forced-read grounding fallback: fenced attributed content is converted by the g",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|The scoped-generation forced-read grounding fallback bypasses the fence: when the main agent wrote nothing, fenced ReadF"
+      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|IsReadAllowed returns true immediately when _allowedReadFiles is null and never calls IsCanonicalReadAllowed, whose work",
+      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|Scoped Grep fencing is incomplete: LineContent and Context are passed through WrapUntrustedSourceContent, but the return",
+      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|The retire guard for unreadable attributed sources is bypassed by a dangling or looping symlink: ExistsLexically is true",
+      "kb/src/OpenDeepWiki/Services/Repositories/RepositoryBranchProcessor.cs|correctness|In the full-generation path, GenerateDocumentsAsync catches each scout-pending scoped generation failure (and provenance",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|When retireUnreadable fires for a scout-created orphan page, the catalog leaf is deleted but a Written ledger row is app",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|An orphan added file whose name is lossily transformed before reaching the scout can never correspond to its leaf: paths",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|SanitizeUntrustedPath in WikiGenerator and SanitizeScopedListEntry in GitTool both truncate paths at 200 chars, and thos",
+      "kb/tests/OpenDeepWiki.Tests/Services/Wiki/WikiPageGenerationRecordTests.cs|test-quality|ClearDriftAsync now preserves Pending scout-review-pending rows in both branches (the deletion query filters them out), "
     ]
   },
   "perLens": [
@@ -279,9 +373,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 4,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -293,7 +387,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -307,7 +401,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-523-3bd45563e588",
+    "runId": "ci-swcstudiospace/ultrathink-523-db6c5fca1653",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

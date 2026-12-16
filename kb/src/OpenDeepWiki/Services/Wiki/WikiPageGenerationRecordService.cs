@@ -229,19 +229,15 @@ public sealed class WikiPageGenerationRecordService
         // the incremental ledger; stale Written hashes would otherwise make
         // the (now all-runs) detector re-flag every page. Drop this
         // language's ledger rows as the new epoch starts.
-        // F-2: drift full regeneration is the clearing path for any remaining
-        // scout-review-pending markers — drop them with the stale ledger so
-        // full generation covers those leaves instead of skipping them forever.
-        // Drop scout-review-pending markers too: preserving them strands the
-        // leaf (full generation excludes it, and the deferred re-add window
-        // no longer matches after the baseline advances to the tip).
+        // Epoch reset (both branches): drop the stale ledger but preserve
+        // scout-review-pending markers. Preserving keeps a still-pending
+        // scout leaf scoped-only (never legitimized for unrestricted full
+        // generation); the full pass that just ran generated it scoped or
+        // withheld the baseline via follow-up, so its marker is retried
+        // scoped on the next pass rather than stranded.
         var staleLedger = (await _context.WikiPageGenerationRecords
             .Where(r => r.BranchLanguageId == branchLanguageId)
             .ToListAsync(cancellationToken))
-            // F-2: preserve scout-review-pending markers (see above) so a
-            // drift-escalated full regeneration cannot silently legitimize a
-            // still-pending scout leaf; it stays scoped-only until written
-            // with attributed provenance.
             .Where(r => !(r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending")).ToList();
         _context.WikiPageGenerationRecords.RemoveRange(staleLedger);
         state.UpdateTimestamp();

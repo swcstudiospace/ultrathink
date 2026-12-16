@@ -570,6 +570,7 @@ Execute the workflow now. The runtime context already contains the directory tre
         // marker and stays ungenerated instead of becoming permanent
         // steered content with empty SourceFiles.
         var scoutPendingItems = catalogItems.Where(i => scoutPendingByPath.ContainsKey(i.Path)).ToList();
+        var scoutPendingFailed = 0;
         if (scoutPendingItems.Count > 0)
         {
             var pendingRecordService = new WikiPageGenerationRecordService(_context);
@@ -582,15 +583,15 @@ Execute the workflow now. The runtime context already contains the directory tre
                     var markerChangedPaths = WikiImpactMapper.DeserializeChangedPaths(scoutPendingByPath[pendingItem.Path]);
                     var pendingLeaf = allLeaves.FirstOrDefault(l => string.Equals(WikiCatalogLeaf.NormalizePath(l.Path), WikiCatalogLeaf.NormalizePath(pendingItem.Path), StringComparison.OrdinalIgnoreCase));
                     var attributed = AttributePagePaths(pendingLeaf, markerChangedPaths, ImpactReason.OrphanAddition);
-                    if (attributed.Count == 0) { _logger.LogWarning("Scout-pending page {Path} has no attributable changed paths in its marker; leaving it ungenerated.", pendingItem.Path); continue; }
+                    if (attributed.Count == 0) { scoutPendingFailed++; _logger.LogWarning("Scout-pending page {Path} has no attributable changed paths in its marker; leaving it ungenerated.", pendingItem.Path); continue; }
                     var allowed = attributed.SelectMany(p => new[] { p.Path }.Concat(p.OldPath is null ? Array.Empty<string>() : new[] { p.OldPath })).Concat(pendingLeaf?.ParseSourceFiles() ?? Array.Empty<string>()).Distinct(StringComparer.Ordinal).ToList();
                     var outcome = await GenerateDocumentContentAsync(workspace, branchLanguage, pendingItem.Path, DeriveCatalogTitleFromPath(pendingItem.Path), toolSnapshot, cancellationToken, scopedChangedPaths: attributed, scopedAllowedReadPaths: allowed);
                     var (pendingDocId, _) = await ReadPageDocStateAsync(branchLanguage.Id, pendingItem.Path, cancellationToken);
-                    if (string.IsNullOrEmpty(pendingDocId)) continue;
+                    if (string.IsNullOrEmpty(pendingDocId)) { scoutPendingFailed++; continue; }
                     var provenance = FilterReadFilesForProvenance(outcome.ReadFiles, attributed).Distinct(StringComparer.Ordinal).ToList();
                     await RepairSourceFilesAsync(pendingDocId!, provenance, cancellationToken, attributed);
                     var merged = await _context.DocFiles.AsNoTracking().Where(d => d.Id == pendingDocId).Select(d => d.SourceFiles).FirstOrDefaultAsync(cancellationToken);
-                    if (!HasSourceProvenance(merged)) { _logger.LogWarning("Scout-pending page {Path} earned no attributed provenance; leaving it ungenerated.", pendingItem.Path); EfContextTransaction.ClearPendingChanges(_context); continue; }
+                    if (!HasSourceProvenance(merged)) { scoutPendingFailed++; _logger.LogWarning("Scout-pending page {Path} earned no attributed provenance; leaving it ungenerated.", pendingItem.Path); EfContextTransaction.ClearPendingChanges(_context); continue; }
                     var markers = await _context.WikiPageGenerationRecords.Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending" && r.CatalogPath == pendingItem.Path).ToListAsync(cancellationToken);
                     foreach (var marker in markers) { marker.IsDeleted = true; marker.DeletedAt = DateTime.UtcNow; marker.UpdateTimestamp(); }
                     pendingRecordService.Append(Guid.NewGuid().ToString(), branchLanguage.RepositoryBranchId, branchLanguage.Id, workspace.CommitId, workspace.PreviousCommitId, scoutPendingByPath[pendingItem.Path], pendingItem.Path, ImpactReason.OrphanAddition, WikiPageGenerationRecordStatus.Written, modelId: outcome.ModelId, toolCallCount: outcome.ToolCallCount);
@@ -599,10 +600,13 @@ Execute the workflow now. The runtime context already contains the directory tre
                     Interlocked.Decrement(ref skippedCount);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                catch (Exception ex) { EfContextTransaction.ClearPendingChanges(_context); _logger.LogError(ex, "Scoped generation of scout-pending page failed; leaving it ungenerated. Path: {Path}", pendingItem.Path); }
+                catch (Exception ex) { scoutPendingFailed++; EfContextTransaction.ClearPendingChanges(_context); _logger.LogError(ex, "Scoped generation of scout-pending page failed; leaving it ungenerated. Path: {Path}", pendingItem.Path); }
             }
         }
 
+        // F-5: scout-pending scoped failures count as generation failures so
+        // callers do not mistake this pass for complete.
+        failCount += scoutPendingFailed;
         stopwatch.Stop();
         var successCount = skippedCount + generatedCount;
         _logger.LogInformation(
@@ -1077,6 +1081,41 @@ Execute the workflow now. The runtime context already contains the directory tre
             _logger.LogInformation(
                 "Scoped incremental update: no affected pages. Repository: {Org}/{Repo}, Language: {Language}, ScoutRan: {ScoutRan}, Duration: {Duration}ms",
                 workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode, scoutRan, stopwatch.ElapsedMilliseconds);
+            // F-4: the scout may have recreated a leaf this run that a retire
+            // Written row for this exact tip already excluded. Delete that
+            // ungenerated recreated leaf (and its marker) instead of
+            // advancing the baseline past it stranded.
+            var writtenPathSet = new HashSet<string>(writtenPaths, StringComparer.OrdinalIgnoreCase);
+            var retiredRecreatedPaths = leavesAfterScout
+                .Where(l => string.IsNullOrEmpty(l.DocFileId) && writtenPathSet.Contains(l.Path)
+                            && ScoutLeafCorresponds(l, orphanAdditions, changedPaths))
+                .Select(l => l.Path).ToList();
+            if (retiredRecreatedPaths.Count > 0)
+            {
+                var recreatedCatalogs = await _context.DocCatalogs
+                    .Where(c => c.BranchLanguageId == branchLanguage.Id && !c.IsDeleted && retiredRecreatedPaths.Contains(c.Path))
+                    .ToListAsync(cancellationToken);
+                foreach (var recreated in recreatedCatalogs)
+                {
+                    recreated.IsDeleted = true;
+                    recreated.DeletedAt = DateTime.UtcNow;
+                    recreated.UpdateTimestamp();
+                }
+                var recreatedMarkers = await _context.WikiPageGenerationRecords
+                    .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
+                                && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending"
+                                && retiredRecreatedPaths.Contains(r.CatalogPath))
+                    .ToListAsync(cancellationToken);
+                foreach (var marker in recreatedMarkers)
+                {
+                    marker.IsDeleted = true;
+                    marker.DeletedAt = DateTime.UtcNow;
+                    marker.UpdateTimestamp();
+                }
+                await _context.SaveChangesAsync(cancellationToken);
+                _logger.LogInformation("Removed {Count} scout-recreated leaves already retired for this tip; orphans are handled.", retiredRecreatedPaths.Count);
+                return new IncrementalPageUpdateResult { ScoutRan = scoutRan, HasUnhandledOrphans = false, NeedsFollowUp = false };
+            }
             var unhandledAtZero = HasUnrepresentedOrphan(leavesAfterScout, orphanAdditions);
             return new IncrementalPageUpdateResult { ScoutRan = scoutRan, HasUnhandledOrphans = unhandledAtZero, NeedsFollowUp = unhandledAtZero };
         }
@@ -1215,6 +1254,20 @@ Execute the workflow now. The runtime context already contains the directory tre
                             retireDoc.DeletedAt = DateTime.UtcNow;
                             retireDoc.UpdateTimestamp();
                         }
+                    }
+                    // F-4: the retired leaf is gone — its scout-review-pending
+                    // marker must go with it, not outlive it outside the next
+                    // run's deferred window.
+                    var retireMarkers = await _context.WikiPageGenerationRecords
+                        .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
+                                    && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending"
+                                    && r.CatalogPath == impact.CatalogPath)
+                        .ToListAsync(cancellationToken);
+                    foreach (var retireMarker in retireMarkers)
+                    {
+                        retireMarker.IsDeleted = true;
+                        retireMarker.DeletedAt = DateTime.UtcNow;
+                        retireMarker.UpdateTimestamp();
                     }
                     recordService.Append(
                         runId,
@@ -1503,6 +1556,8 @@ Execute the workflow now. The runtime context already contains the directory tre
             // file be auto-generated without approval (F-6).
             var c = WikiCatalogLeaf.NormalizePath(candidate);
             if (string.Equals(c, leafPath, StringComparison.Ordinal)) return true;
+            // F-2: a scout leaf copied the sanitized form it was shown.
+            if (string.Equals(SanitizeUntrustedPath(c, 4096), leafPath, StringComparison.Ordinal)) return true;
             // F-6: a leaf narrower than the candidate is fine; a broad
             // ancestor leaf of an orphan is not (injected file steering a
             // broad new page).
@@ -1585,7 +1640,7 @@ Execute the workflow now. The runtime context already contains the directory tre
     /// model prompt: control/newline characters (which could forge prompt
     /// sections) become spaces, backslashes normalize, length is bounded.
     /// </summary>
-    internal static string SanitizeUntrustedPath(string? path)
+    internal static string SanitizeUntrustedPath(string? path, int maxLength = 200)
     {
         if (string.IsNullOrEmpty(path))
         {
@@ -1633,9 +1688,9 @@ Execute the workflow now. The runtime context already contains the directory tre
         // closes the fence (e.g. </untrusted_paths/> variants).
         cleaned = cleaned.Replace('<', '＜');
         cleaned = cleaned.Trim();
-        if (cleaned.Length > 200)
+        if (cleaned.Length > maxLength)
         {
-            cleaned = cleaned[..200];
+            cleaned = cleaned[..maxLength];
             if (cleaned.Length > 0 && char.IsHighSurrogate(cleaned[^1]))
             {
                 cleaned = cleaned[..^1];
@@ -2002,10 +2057,13 @@ For minor deltas prefer EditDoc(oldContent, newContent, path) against this page 
             readOnlyGitTools.Concat(catalogTool.GetTools().Where(t => t.Name is "ReadCatalog" or "EditCatalog")),
             toolSnapshot);
 
+        // F-2: scout prompt paths must not be truncated at 200 chars —
+        // ScoutLeafCorresponds requires the exact full path, so a truncated
+        // deep path could never be represented by a scout leaf.
         var changeLines = changedPaths
-            .Select(path => $"- {SanitizeUntrustedPath(path.Path)} ({path.Status}{(string.IsNullOrEmpty(path.OldPath) ? string.Empty : $" from {SanitizeUntrustedPath(path.OldPath)}")})");
+            .Select(path => $"- {SanitizeUntrustedPath(path.Path, 4096)} ({path.Status}{(string.IsNullOrEmpty(path.OldPath) ? string.Empty : $" from {SanitizeUntrustedPath(path.OldPath, 4096)}")})");
         var orphanLines = orphanAdditions
-            .Select(path => $"- {SanitizeUntrustedPath(path)}");
+            .Select(path => $"- {SanitizeUntrustedPath(path, 4096)}");
 
         var userMessage = $@"A merge introduced new source files that no wiki page currently references. Decide the catalog structure only.
 

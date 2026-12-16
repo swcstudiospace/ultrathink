@@ -132,7 +132,7 @@ public class WikiPageGenerationRecordTests : IDisposable
     }
 
     [Fact]
-    public async Task ClearDrift_WithoutStateRow_StillDropsLedger()
+    public async Task ClearDrift_WithoutStateRow_StillDropsLedgerButPreservesScoutMarker()
     {
         _service.Append(_branchId, _branchId, _languageId, "sha", "prev", null, "1-auth", ImpactReason.SourceMatch, WikiPageGenerationRecordStatus.Written, afterContentSha256: "abc");
         _service.Append(_branchId, _branchId, _languageId, "sha", "prev", null, "2-scout", ImpactReason.OrphanAddition, WikiPageGenerationRecordStatus.Pending, error: "scout-review-pending");
@@ -141,7 +141,12 @@ public class WikiPageGenerationRecordTests : IDisposable
 
         await _service.ClearDriftAsync(_languageId);
 
-        Assert.Empty(await _context.WikiPageGenerationRecords.ToListAsync());
+        // Epoch reset drops the Written ledger row but preserves the
+        // scout-review-pending marker (consistent in both branches).
+        var remaining = await _context.WikiPageGenerationRecords.ToListAsync();
+        var marker = Assert.Single(remaining);
+        Assert.Equal("2-scout", marker.CatalogPath);
+        Assert.Equal("scout-review-pending", marker.Error);
     }
 
     [Fact]

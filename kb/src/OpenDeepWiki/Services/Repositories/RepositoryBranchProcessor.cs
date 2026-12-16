@@ -471,6 +471,18 @@ public sealed class RepositoryBranchProcessor(
         {
             await wikiGenerator.GenerateCatalogAsync(workspace, language, cancellationToken);
             await wikiGenerator.GenerateDocumentsAsync(workspace, language, cancellationToken);
+            // F-5: a scout-pending leaf whose scoped generation failed in the
+            // full pass keeps its marker; withhold the baseline (follow-up)
+            // instead of advancing past it stranded outside the next
+            // incremental deferred window.
+            var pendingRemains = await context.WikiPageGenerationRecords
+                .AnyAsync(r => !r.IsDeleted && r.BranchLanguageId == language.Id
+                               && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending", cancellationToken);
+            if (pendingRemains)
+            {
+                needsFollowUp = true;
+                hasUnhandledOrphans = true;
+            }
         }
 
         if (repository.GenerateSkill && skillMarkdownBuilder is not null)
