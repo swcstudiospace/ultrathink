@@ -872,23 +872,73 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 	const win = joinedSlice(texts, windowStart, tailStart);
 	const lastLf = win.lastIndexOf("\n");
 	// Judge sequences on an extended fragment past the cut, not the cut fragment alone (F-7): a terminator just past tailStart ends the sequence there in full text too. Same window/LF logic as preCapRaw (F-3/F-7); LF aborts every scanner type, so scanning from lastLf+1 matches the full-text scan alignment. Inconclusive past the lookahead drops the tail. With no LF in the window, a spanning introducer inside the window can still be resolved against the lookahead (F-1); only when none is found is the tail inconclusive.
+	// No LF in the window (and it does not reach offset 0): extend the scan to the
+	// last LF before the window (or offset 0) instead of dropping the tail. A plain
+	// run resolves to no spanning introducer and keeps its tail, and a sequence
+	// begun before the window (e.g. a BEL-terminated OSC) resolves against the
+	// lookahead past the cut, advancing the tail past its terminator.
+	let scanStart = windowStart;
+	let scanFrom = lastLf + 1;
+	if (lastLf === -1 && windowStart > 0) {
+		let lfBefore = -1;
+		let segStart = 0;
+		for (let idx = 0; idx < texts.length; idx += 1) {
+			const t = texts[idx] ?? "";
+			if (idx > 0 && segStart - 1 < windowStart) lfBefore = Math.max(lfBefore, segStart - 1);
+			const lim = Math.min(t.length, Math.max(0, windowStart - segStart));
+			if (lim > 0) {
+				const p = t.lastIndexOf("\n", lim - 1);
+				if (p >= 0) lfBefore = Math.max(lfBefore, segStart + p);
+			}
+			segStart += t.length + 1;
+		}
+		scanStart = lfBefore + 1;
+		scanFrom = 0;
+	}
 	const extEnd = Math.min(length, tailStart + TAIL_ESCAPE_WINDOW);
-	const ext = joinedSlice(texts, windowStart, extEnd);
-	ESCAPE_INTRO_RE.lastIndex = lastLf + 1;
+	const ext = joinedSlice(texts, scanStart, extEnd);
+	const cutInExt = tailStart - scanStart;
+	ESCAPE_INTRO_RE.lastIndex = scanFrom;
 	let m: RegExpExecArray | null;
-	while ((m = ESCAPE_INTRO_RE.exec(ext)) !== null && m.index < win.length) {
+	while ((m = ESCAPE_INTRO_RE.exec(ext)) !== null && m.index < cutInExt) {
 		const seqEnd = escapeSequenceEndAt(ext, m.index);
-		if (seqEnd > win.length) {
+		if (seqEnd > cutInExt) {
 			ESCAPE_INTRO_RE.lastIndex = 0;
-			return seqEnd >= ext.length && extEnd < length ? length : windowStart + seqEnd;
+			return seqEnd >= ext.length && extEnd < length ? length : scanStart + seqEnd;
 		}
 		ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
 	}
 	ESCAPE_INTRO_RE.lastIndex = 0;
-	// No spanning introducer resolved in the window: with no LF and the window not
-	// at offset 0 a pre-window sequence cannot be ruled out, so drop the tail (F-1).
-	if (lastLf === -1 && windowStart > 0) return length;
 	return tailStart;
+}
+
+/** Collapse repeated lines in the already-materialized bounded splice before the emission cut (F-3): legit text in the bounded prefix past the emission head (e.g. after an LF-aborted OSC) becomes retainable once repeated filler collapses, instead of being omitted before collapse runs. The true length shrinks by exactly the chars collapse removed from the retained splice. */
+function collapseBoundedSplice(
+	bounded: { text: string; length: number; truncated: boolean; prefix: string; tail: string },
+	headLen: number,
+	tailLen: number,
+): { text: string; length: number; truncated: boolean; prefix: string; tail: string } {
+	const lines = bounded.text.split("\n");
+	const out: string[] = [];
+	let i = 0;
+	while (i < lines.length) {
+		const line = lines[i] ?? "";
+		let j = i + 1;
+		while (j < lines.length && lines[j] === line) j += 1;
+		const count = j - i;
+		out.push(count > 1 ? `${line} ×${count}` : line);
+		i = j;
+	}
+	const collapsed = out.join("\n");
+	const removed = bounded.text.length - collapsed.length;
+	if (removed <= 0) return bounded;
+	return {
+		text: collapsed,
+		length: Math.max(collapsed.length, bounded.length - removed),
+		truncated: true,
+		prefix: collapsed.slice(0, headLen),
+		tail: collapsed.slice(Math.max(0, collapsed.length - tailLen)),
+	};
 }
 
 function boundedJoined(
@@ -1124,7 +1174,7 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number): s
 		if (priorOmitted !== undefined) {
 			if (h.length === 0 || t.length === 0) return false;
 			const total0 = h.length + t.length;
-			const slack0 = Math.max(256, total0 * 0.15);
+			const slack0 = Math.max(256, total0 * 0.25);
 			return Math.abs(h.length - total0 * 0.6) <= slack0 && Math.abs(t.length - total0 * 0.4) <= slack0;
 		}
 		if (!Number.isSafeInteger(claimed) || claimed < m[0].length) return false;
@@ -1137,7 +1187,7 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number): s
 		if (h.length + t.length + m[0].length > Math.max(cap, DEFAULT_CAP) * 8 + 1024) return false;
 		if (h.length === 0 || t.length === 0) return false;
 		const total = h.length + t.length;
-		const slack = Math.max(256, total * 0.15);
+		const slack = Math.max(256, total * 0.25);
 		return Math.abs(h.length - total * 0.6) <= slack && Math.abs(t.length - total * 0.4) <= slack;
 	};
 	const candidates = matches.filter(plausible);
@@ -1540,29 +1590,31 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const windowStart = Math.max(0, tailStart - TAIL_ESCAPE_WINDOW);
 			const win = text.slice(windowStart, tailStart);
 			const lastLf = win.lastIndexOf("\n");
-			let spanningResolved = false;
+			// No LF in the window: extend the scan to the last LF before it (or
+			// offset 0) rather than dropping the tail, so plain long lines keep
+			// their tail and a pre-window sequence resolves past the cut.
+			let scanStart = windowStart;
+			let scanFrom = lastLf + 1;
+			if (lastLf === -1 && windowStart > 0) {
+				scanStart = text.lastIndexOf("\n", windowStart - 1) + 1;
+				scanFrom = 0;
+			}
 			{
 				const extEnd = Math.min(text.length, tailStart + TAIL_ESCAPE_WINDOW);
-				const ext = text.slice(windowStart, extEnd);
-				const cutInExt = tailStart - windowStart;
-				ESCAPE_INTRO_RE.lastIndex = lastLf + 1;
+				const ext = text.slice(scanStart, extEnd);
+				const cutInExt = tailStart - scanStart;
+				ESCAPE_INTRO_RE.lastIndex = scanFrom;
 				let m: RegExpExecArray | null;
 				while ((m = ESCAPE_INTRO_RE.exec(ext)) !== null && m.index < cutInExt) {
 					const seqEnd = escapeSequenceEndAt(ext, m.index);
 					if (seqEnd > cutInExt) {
 						if (seqEnd >= ext.length && extEnd < text.length) dropTail = true;
-						else {
-							tailStart = windowStart + seqEnd;
-							spanningResolved = true;
-						}
+						else tailStart = scanStart + seqEnd;
 						break;
 					}
 					ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
 				}
 				ESCAPE_INTRO_RE.lastIndex = 0;
-				// No spanning introducer resolved in the window: with no LF and the
-				// window not at offset 0 a pre-window sequence cannot be ruled out (F-1).
-				if (!spanningResolved && lastLf === -1 && windowStart > 0) dropTail = true;
 			}
 		}
 		if (tailStart < text.length) {
@@ -1996,7 +2048,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return `${head}${head.length > 0 ? "\n" : ""}… omitted ${omitted} chars …${tail.length > 0 ? "\n" : ""}${tail}`;
 				})();
 				// Re-cut preserving the true prior omission (F-1): when preCapRaw truncated the span or cappedLines inserted/adjusted the marker, its claim is ours (parsed here at generation); otherwise any marker in the normalized span is content and must be recomputed (-1), never trusted. shrinkToolText would recompute from the already-capped text and understate (and could discard marker/tail).
-				const cappedClaim = Number(cappedLines.match(/\n… omitted (\d+) chars …\n/)?.[1] ?? cappedLines.match(/^… omitted (\d+) chars …$/)?.[1] ?? -1);
+				const cappedClaims = [...cappedLines.matchAll(/\n… omitted (\d+) chars …\n/g)];
+				const cappedClaim = Number(cappedClaims.length > 0 ? cappedClaims[cappedClaims.length - 1]?.[1] : cappedLines.match(/^… omitted (\d+) chars …$/)?.[1] ?? -1);
 				const spanPrior =
 					checkedSpan?.preCapped || cappedLines !== normalized
 						? Number.isSafeInteger(cappedClaim) && cappedClaim >= 0
@@ -2514,7 +2567,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// attacker-controlled ESC/C1/bare-CR as bash output and reaches the same transcript.
 			// Truncated bounded view (F-1): emit the true-omitted-count capped view, never
 			// re-cut the spliced prefix+tail text (understated omission, mismatched spend).
-			const boundedSource = bounded?.truncated ? emissionFromBounded(bounded, capNow()) : joined;
+			const boundedSource = bounded?.truncated ? emissionFromBounded(collapseBoundedSplice(bounded, headBound, capForJoin), capNow()) : joined;
 			const checked = flags.normalizeOutput ? normalizeCheckedBounded(boundedSource, capNow()) : null;
 			const normalizedText = checked ? checked.text : boundedSource;
 			// Normalize FIRST (TAB expansion/CRLF folding/Cf stripping all count as changed), then

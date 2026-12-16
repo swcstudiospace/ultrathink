@@ -736,8 +736,14 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 		);
 	};
 	const hasSkinBase = (): boolean => {
-		// Emitted-grapheme adjacency (F-6): a skin tone extends only an immediately preceding emoji, or a preserved FE0F that immediately followed that emoji. An intervening emitted mark/selector breaks adjacency (prevCp is that mark), so the significant predecessor must not be skipped to.
-		const b = prevCp === 0xfe0f ? prevSignificantCp : prevCp;
+		// Emitted-grapheme adjacency: a skin tone extends the last significant base, skipping preserved extend points emitted on that base (FE0F/selectors, combining/spacing marks, ZWJ) exactly as keycap/FE0F handling skips them. prevSignificantCp still holds that base because extend points never update it.
+		const b =
+			prevCp === 0x200d ||
+			(prevCp >= 0xfe00 && prevCp <= 0xfe0f) ||
+			(prevCp >= 0xe0100 && prevCp <= 0xe01ef) ||
+			(prevCp > 0 && (hasProperty(MARK_RE, prevCp) || hasProperty(SPACE_MARK_RE, prevCp)))
+				? prevSignificantCp
+				: prevCp;
 		return b > 0 && !(b >= 0x1f3fb && b <= 0x1f3ff) && isEmojiCodePoint(b);
 	};
 	while (i < text.length) {
