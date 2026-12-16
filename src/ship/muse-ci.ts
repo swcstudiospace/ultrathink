@@ -53,7 +53,7 @@ import {
 	resolveMuseBotConfig,
 	scrubMuseBotSecrets,
 } from "./muse-bot.ts";
-import { postMuseCheck } from "./muse-check.ts";
+import { postMuseCheck, postMuseSkippedCheck } from "./muse-check.ts";
 import {
 	fixMuseFindings,
 	runMuseFixLoop,
@@ -165,7 +165,7 @@ export type MuseCiOutcome =
 	| { status: "failed"; headSha: string; rounds: ReviewResult[]; reason: string };
 
 /** PR label that suspends the automated fix loop for that PR; review and merge gate are unchanged. */
-export const FIX_LOOP_SUSPEND_LABEL = "muse:no-fix";
+const FIX_LOOP_SUSPEND_LABEL = "muse:no-fix";
 
 function fixLoopSuspended(
 	run: Run,
@@ -198,6 +198,96 @@ function fixLoopSuspended(
 /** One line of a failure message, at most 200 chars (postMuseCheck already redacts its own). */
 function short(text: string): string {
 	return text.replace(/\s+/g, " ").trim().slice(0, 200) || "unknown error";
+}
+
+/**
+ * One credential-refusal reason per gate shape. A dependabot-authored PR is
+ * named explicitly: Dependabot-triggered `pull_request` runs receive no
+ * org/repo or inherited org secrets (GitHub resolves `secrets.*` from the
+ * Dependabot actor, which holds none - verified on runs 49351757778 and
+ * 49351858719, where every credential was empty while all other steps were
+ * green), so every hierarchy leg is uncredentialable by construction: an
+ * origin property, not a broken secret. Other authors get the login appended
+ * so the log names the origin.
+ */
+function uncredentialedReason(base: string, login: string | undefined): string {
+	// A GitHub login is [A-Za-z0-9-] plus the `[bot]` suffix; the env value is
+	// still attacker-influenced text, so anything else is dropped before it can
+	// reach the annotation or the check summary.
+	const origin = login?.replace(/[^A-Za-z0-9[\]-]/g, "").slice(0, 60);
+	if (!origin) return base;
+	if (origin.toLowerCase() === "dependabot[bot]") {
+		return `${base}; Dependabot-triggered runs receive no org/repo secrets, so no leg can be credentialed for this PR origin (dependabot[bot]) - manual review required`;
+	}
+	return `${base} (PR author: ${origin})`;
+}
+
+/** Escape a workflow-command message body (actions/toolkit `escapeData`): `%`, CR and LF only. */
+function workflowCommandData(text: string): string {
+	return text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+}
+
+/**
+ * Degraded exit when no reviewer leg is credentialed. Fail-closed contract is
+ * kept (REQ-MR-04): the run never fakes a score and never exits 0 without a
+ * merge or armed auto-merge. What changes is the SURFACE: before returning 2,
+ * the driver emits a labeled check annotation (works on every token,
+ * including Dependabot's read-only one) and posts the clearly labeled
+ * `action_required` verdict check (muse-check.ts) on the live PR head SHA
+ * when the token may write checks, so the PR page itself says
+ * "review skipped ... manual review required" instead of a bare red X.
+ */
+function exitDegradedUncredentialed(input: {
+	env: Record<string, string | undefined>;
+	repo: string;
+	prNumber: number;
+	reason: string;
+	run?: Run;
+	postSkipped?: typeof postMuseSkippedCheck;
+}): number {
+	const run = input.run ?? defaultRun;
+	const cwd = process.cwd();
+	console.error(`muse-ci: ${input.reason}; refusing to review`);
+	// The labeled line that survives every origin: Actions turns this workflow
+	// command into a titled check annotation on the PR even when the check-run
+	// POST below is refused (Dependabot-triggered tokens are API-restricted on
+	// some surfaces, and gh may be missing entirely on self-hosted runners).
+	console.log(
+		`::error title=Ultrathink Muse Review skipped - manual review required::${workflowCommandData(input.reason)}`,
+	);
+	const view = run(["gh", "pr", "view", String(input.prNumber), "--json", "headRefOid"], {
+		cwd,
+	});
+	let headSha = "";
+	if (view.exitCode === 0) {
+		try {
+			const parsed = JSON.parse(view.stdout) as { headRefOid?: unknown };
+			headSha = typeof parsed.headRefOid === "string" ? parsed.headRefOid : "";
+		} catch {
+			headSha = "";
+		}
+	}
+	if (!headSha) {
+		console.error(
+			"muse-ci: could not resolve the PR head SHA (gh unavailable or PR unreadable); no degraded verdict check posted",
+		);
+		return 2;
+	}
+	const posted = (input.postSkipped ?? postMuseSkippedCheck)({
+		...(input.run ? { run: input.run } : {}),
+		cwd,
+		repo: input.repo,
+		headSha,
+		reason: input.reason,
+	});
+	if (posted.ok) {
+		console.log(
+			`muse-ci: posted the degraded "action_required" verdict check on ${headSha.slice(0, 12)}`,
+		);
+	} else {
+		console.error(`muse-ci: degraded verdict check could not be posted: ${posted.error}`);
+	}
+	return 2;
 }
 
 /** Default auto-merge arming: `gh pr merge --auto`, then confirm the request is armed (or already merged). */
@@ -1023,8 +1113,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	return finish(loop.rounds.at(-1) ?? initial);
 }
 
-/** Env-driven entry: REPO, PR_NUMBER, HEAD_REF (the head SHA is re-read live). Exit 0 on merge/armed. */
-export async function main(env: Record<string, string | undefined>): Promise<number> {
+/**
+ * Env-driven entry: REPO, PR_NUMBER, HEAD_REF (the head SHA is re-read live).
+ * Exit 0 on merge/armed. `seams` exist for tests: a credential refusal would
+ * otherwise shell out to the real `gh` for the degraded verdict.
+ */
+export async function main(
+	env: Record<string, string | undefined>,
+	seams?: { run?: Run; postSkipped?: typeof postMuseSkippedCheck },
+): Promise<number> {
 	const repo = env.REPO ?? "";
 	const prNumber = Number(env.PR_NUMBER ?? "");
 	const headRef = env.HEAD_REF ?? "";
@@ -1040,16 +1137,30 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 	const source = adoptAuthorMuseToken({ env, login: env.PR_AUTHOR_LOGIN });
 	if (hierarchyEnabled(env)) {
 		if (!anyHierarchyLegCredentialed(env)) {
-			console.error(
-				"muse-ci: no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no qwen auth, and no OpenRouter key); refusing to review",
-			);
-			return 2;
+			return exitDegradedUncredentialed({
+				env,
+				repo,
+				prNumber,
+				reason: uncredentialedReason(
+					"no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no qwen auth, and no OpenRouter key)",
+					env.PR_AUTHOR_LOGIN,
+				),
+				...(seams?.run ? { run: seams.run } : {}),
+				...(seams?.postSkipped ? { postSkipped: seams.postSkipped } : {}),
+			});
 		}
 	} else if (!env.MUSE_OAUTH_TOKEN) {
-		console.error(
-			"muse-ci: no Muse OAuth token available (no MUSE_OAUTH_TOKEN secret and the PR author is not enrolled); refusing to review",
-		);
-		return 2;
+		return exitDegradedUncredentialed({
+			env,
+			repo,
+			prNumber,
+			reason: uncredentialedReason(
+				"no Muse OAuth token available (no MUSE_OAUTH_TOKEN secret and the PR author is not enrolled)",
+				env.PR_AUTHOR_LOGIN,
+			),
+			...(seams?.run ? { run: seams.run } : {}),
+			...(seams?.postSkipped ? { postSkipped: seams.postSkipped } : {}),
+		});
 	}
 	if (env.MUSE_OAUTH_TOKEN) {
 		console.log(`muse-ci: Muse token source: ${source ?? "shared"}`);
