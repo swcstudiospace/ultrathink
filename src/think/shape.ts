@@ -476,7 +476,8 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 			if (mode === "per-node" || mode === "selector-fallback") selectCalls += 1;
 			else if (mode === undefined) {
 				// Pre-fill/mixed derivation (F-15): one call per node needing it.
-				if (node.degraded) continue;
+				// F-29: degraded nodes with a present fill count here, mirroring
+				// promptAccounting (line above already skips fill-less degraded).
 				const count =
 					(Array.isArray(node.totEvidence?.branches) && node.totEvidence.branches.length > 0
 						? node.totEvidence.branches.filter((b) => b?.survived !== false).length

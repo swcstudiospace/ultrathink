@@ -311,7 +311,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				TITLE_MAX,
 				ctx,
 			),
-			kind: isNodeKind(source.kind) ? source.kind : "understand",
+			kind: isNodeKind(source.kind) ? source.kind : "critique",
 			question: bound(question, QUESTION_MAX, ctx),
 			dependsOn: [...(dependsById.get(id) ?? [])],
 			wave: waveOf.get(id) ?? 1,

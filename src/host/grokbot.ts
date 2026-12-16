@@ -547,9 +547,19 @@ function presentedCandidateIndices(user: string): number[] {
 	// and duplicates [1,1] present [1], matching parseSelectionReply membership
 	// over presented indices. Only genuinely index-less payloads fall back to
 	// the contiguous 1..openings bound.
-	if (indices.length > 0) return [...new Set(indices)].filter((k) => Number.isInteger(k) && k >= 1);
-	const openings = section.match(/<candidate(?=[\s>])/g)?.length ?? 0;
-	return Array.from({ length: Math.min(openings, MAX_BRANCHES) }, (_, i) => i + 1);
+	const valid = [...new Set(indices)].filter(
+		(k) => Number.isInteger(k) && k >= 1 && k <= MAX_BRANCHES,
+	);
+	if (valid.length > 0) return valid;
+	if (indices.length > 0)
+		return Array.from(
+			{ length: Math.min(section.match(/<candidate(?=[\s>])/g)?.length ?? 0, MAX_BRANCHES) },
+			(_, i) => i + 1,
+		);
+	// F-31: index-less (positional) payloads fail closed -- without allocated
+	// index attributes the positional reply cannot be mapped by the resumed
+	// pipeline's parseSelectionReply over allocated indexes without laundering.
+	return [];
 }
 
 export function validateBranchSelection(
@@ -570,7 +580,7 @@ export function validateBranchSelection(
 			: request.candidateIndices !== undefined
 				? Array.isArray(request.candidateIndices) &&
 					request.candidateIndices.every(
-						(k) => Number.isInteger(k) && k >= 1,
+						(k) => Number.isInteger(k) && k >= 1 && k <= MAX_BRANCHES,
 					) &&
 					new Set(request.candidateIndices).size === request.candidateIndices.length
 					? request.candidateIndices
@@ -598,9 +608,9 @@ export function validateBranchSelection(
 							// survivors); count fallback only for index-less payloads.
 							const parsed = presentedCandidateIndices(user);
 							if (parsed.length > 0) return parsed;
-							const section = candidateSection(user);
-							const openings = section ? (section.match(/<candidate(?=[\s>])/g)?.length ?? 0) : 0;
-							return Array.from({ length: Math.min(openings, MAX_BRANCHES) }, (_, i) => i + 1);
+							// F-31: unstamped index-less payloads fail closed (see
+							// presentedCandidateIndices) -- never positional 1..n here.
+							return [];
 						})();
 	const presented = presentedIndices.length;
 	// F-28: a payload spanning several nodes (wave-style) cannot bound a
@@ -624,7 +634,7 @@ export function validateBranchSelection(
 	// rejected valid selections of branches 6-8.
 	const allowed: readonly number[] =
 		request !== undefined
-			? presentedIndices.filter((k) => k >= 1)
+			? presentedIndices.filter((k) => k >= 1 && k <= MAX_BRANCHES)
 			: Array.from({ length: MAX_BRANCHES }, (_, i) => i + 1);
 	// F-27: same whole-reply shape as pipeline parseSelectionReply -- the
 	// entire reply must be one <selection> block with a non-empty <reason>,

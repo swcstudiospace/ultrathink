@@ -2314,9 +2314,12 @@ async function fillWave(
 			for (const node of group) { started.add(node.id); await fillNode(ctx, graph, node); completed.add(node.id); }
 		} catch (e) {
 			if (isAbortError(rootCause(e))) {
+				// F-32: same sweep as the concurrent path -- degrade every
+				// unfinished node in the wave (started or not), emit done
+				// only for started nodes below.
 				for (const node of group) {
 					if (completed.has(node.id)) continue;
-					if (!ctx.doneNodes?.has(node.id) && !node.degraded && !node.conclusion?.trim() && !node.totEvidence) degradeNode(ctx, node, e);
+					if (!node.degraded && !node.conclusion?.trim() && !node.totEvidence) degradeNode(ctx, node, e);
 					if (started.has(node.id) && !ctx.doneNodes?.has(node.id)) { ctx.doneNodes?.add(node.id); try { ctx.emit({ type: "node", phase: "done", ...nodeEventBase(graph, node), fallback: true, steps: nodeStepTitles(node) }); } catch {} }
 				}
 			}

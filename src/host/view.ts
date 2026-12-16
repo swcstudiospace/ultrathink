@@ -23,7 +23,7 @@ import {
 import { sanitizeNodePair, selectorCandidateText } from "../think/pipeline.ts";
 import { promptAccounting } from "../think/double-uplift.ts";
 import { allocateBranches } from "../think/shape.ts";
-import type { ThoughtNode } from "../think/types.ts";
+import { isNodeKind, type ThoughtNode } from "../think/types.ts";
 import { nodeStepTitles } from "../track/plan.ts";
 import type { ModelResolution } from "./engine.ts";
 import { isRecord } from "../shared.ts";
@@ -557,7 +557,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// after the same selector+installed sanitisation as graph-view.ts --
 		// never raw node.thinking via nodeStepTitles/splitRationaleSteps.
 		const cleanNode = crossCleanedNodes[nodeIndex] ?? node;
-		const [sanitizedThinking, sanitizedConclusion] = node.degraded || jointSplitPair
+		// F-27: blank only a node carrying a pair half itself (its halves are
+		// already dropped in crossCleanedNodes); innocent sibling nodes retain.
+		const nodeTextsForPair = [cleanNode.title, cleanNode.question, cleanNode.thinking, cleanNode.conclusion, ...planSteps.map((s) => s.title)].filter((t): t is string => typeof t === "string");
+		const nodePair = jointSplitPair && hasPairHalfTexts(nodeTextsForPair);
+		const [sanitizedThinking, sanitizedConclusion] = node.degraded || nodePair
 			? (["", ""] as const)
 			: sanitizeNodePair(
 					typeof cleanNode.thinking === "string" ? cleanNode.thinking : "",
@@ -577,7 +581,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					step: i + 1,
 					title,
 				}));
-		const steps = jointSplitPair
+		const steps = nodePair
 			? derivedSteps.map((s) => ({ ...s, title: "" }))
 			: derivedSteps;
 		const notionUrl = tracking?.notion?.nodes?.[node.id];
@@ -585,10 +589,10 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		return {
 			id: node.id,
 			// F-29: persisted titles carry the same steering risk as conclusions: sanitise through the selector+installed pair, never verbatim.
-			title: jointSplitPair ? "" : sanitizeInstalledText(
+			title: nodePair ? "" : sanitizeInstalledText(
 				selectorCandidateText(typeof cleanNode.title === "string" ? cleanNode.title : ""),
 			),
-			kind: node.kind,
+			kind: isNodeKind(node.kind) ? node.kind : "critique",
 			wave: waveOf.get(node.id) ?? 0,
 			dependsOn: Array.isArray(node.dependsOn) ? [...node.dependsOn] : [],
 			...(conclusion ? { conclusion } : {}),
@@ -614,13 +618,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			const rawAnswer = typeof c.answer === "string" ? c.answer : "";
 			const rawRecommended = recommended ?? "";
 			const answerPair =
-				rawAnswer !== "" &&
-				(jointSplitPair ||
-					hasSplitPairTexts([rawAnswer, typeof c.question === "string" ? c.question : "", rawRecommended, ...nodeTexts]));
+				rawAnswer !== "" && jointSplitPair && hasPairHalfTexts([rawAnswer]);
 			const recommendedPair =
-				rawRecommended !== "" &&
-				(jointSplitPair ||
-					hasSplitPairTexts([rawRecommended, typeof c.question === "string" ? c.question : "", rawAnswer, ...nodeTexts]));
+				rawRecommended !== "" && jointSplitPair && hasPairHalfTexts([rawRecommended]);
 			const answer = answerPair
 				? ""
 				: rawAnswer !== ""
@@ -634,10 +634,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			return {
 				id: c.id,
 				// F-26: forged non-string question must fail closed like title/thinking/conclusion, never reach text.split.
-				question: jointSplitPair || hasSplitPairTexts([
-					typeof c.question === "string" ? c.question : "",
-					...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
-				])
+				question: jointSplitPair && hasPairHalfTexts([typeof c.question === "string" ? c.question : ""])
 					? ""
 					: sanitizeInstalledText(
 							selectorCandidateText(typeof c.question === "string" ? c.question : ""),
@@ -659,6 +656,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// F-26/F-31: stamp/budget/pair gates all derive from the same unauthenticated persisted record, so they cannot authenticate result.xml -- a lone imperative-ing steering sentence (no omission partner, passing jointSplitPair) must fail the same installed-text sanitisation every other field passes. Suppress fullPromptXml entirely when that sanitiser would drop any sentence from the stripped xml (whitespace-normalised comparison, so clean multi-sentence xml still exposes verbatim); this gate is independent of forged stamps at the derived floor.
 	const xmlText =
 		typeof record.result?.xml === "string" ? record.result.xml.replace(/<[^>]*>/g, " ") : "";
+	// F-30: any raw node dropped by first-wins dedupe (duplicate/empty id) may
+	// carry text present in result.xml but absent from every view text set --
+	// suppress verbatim xml rather than relay the phantom half downstream.
+	const hasDroppedRawNodes =
+		(Array.isArray(graph?.nodes) ? graph.nodes : []).length !== graphNodes.length;
 	const xmlSanitizedDrops =
 		xmlText.trim() !== "" &&
 		sanitizeInstalledText(selectorCandidateText(xmlText)).replace(/\s+/g, " ").trim() !==
@@ -674,11 +676,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(record.skill ? { skill: record.skill.name } : {}),
 		...(plan?.graphId ? { graphId: plan.graphId } : {}),
 		...(typeof graph?.goal === "string" &&
-		!jointSplitPair &&
-		!hasSplitPairTexts([
-			graph.goal,
-			...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
-		]) &&
+		!(jointSplitPair && hasPairHalfTexts([graph.goal])) &&
 		sanitizeInstalledText(selectorCandidateText(graph.goal))
 			? { goal: sanitizeInstalledText(selectorCandidateText(graph.goal)) }
 			: {}),
@@ -693,6 +691,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		record.result.xml !== "" &&
 		!branchExceeded &&
 		!accountingLaundered &&
+		!hasDroppedRawNodes &&
 		!xmlSanitizedDrops &&
 		!jointSplitPair &&
 		!hasSplitPairTexts([
