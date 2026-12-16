@@ -544,12 +544,10 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		]) {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
-		expect(
-			targetsPluginSource("bash", { command: `awk 'BEGIN{system("echo hi")}'` }, "/tmp"),
-		).toBe(false);
-		expect(targetsPluginSource("bash", { command: "make test" }, "/tmp")).toBe(false);
-		expect(targetsPluginSource("bash", { command: "sed -n 's/x/y/p' /tmp/x" }, "/tmp")).toBe(
+		expect(targetsPluginSource("bash", { command: `awk 'BEGIN{system("echo hi")}'` }, "/tmp")).toBe(
 			false,
 		);
+		expect(targetsPluginSource("bash", { command: "make test" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "sed -n 's/x/y/p' /tmp/x" }, "/tmp")).toBe(false);
 	});
 });

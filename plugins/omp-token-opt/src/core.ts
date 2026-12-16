@@ -1010,7 +1010,7 @@ export function targetsPluginSource(
 			if (!WRAPPERS.has(base)) break;
 			i++;
 			const argFlags = WRAPPER_ARG_FLAGS[base] ?? new Set<string>();
-			let durationPending = base === "timeout";
+			const durationPending = base === "timeout";
 			while (i < toks.length) {
 				const t = toks[i] ?? "";
 				if (t === "--") {
@@ -1269,17 +1269,15 @@ export function targetsPluginSource(
 			const dispBase = tokenBase((toks[dispIdx] ?? "").toLowerCase());
 			if (dispBase === "make" || dispBase === "gmake") {
 				if (
-					toks
-						.slice(dispIdx + 1)
-						.some((t) => {
-							const l = (t ?? "").toLowerCase();
-							return (
-								l === "-f" ||
-								(l.startsWith("-f") && l.length > 2 && !l.startsWith("--")) ||
-								l.startsWith("--file") ||
-								l.startsWith("--makefile")
-							);
-						})
+					toks.slice(dispIdx + 1).some((t) => {
+						const l = (t ?? "").toLowerCase();
+						return (
+							l === "-f" ||
+							(l.startsWith("-f") && l.length > 2 && !l.startsWith("--")) ||
+							l.startsWith("--file") ||
+							l.startsWith("--makefile")
+						);
+					})
 				)
 					return true;
 			} else if (
@@ -1298,8 +1296,7 @@ export function targetsPluginSource(
 					if (/system\s*\(/.test(s)) {
 						for (const sm of s.matchAll(/"([^"]+)"/g))
 							if (sm[1] && isScriptExecution(sm[1], depth + 1, budget)) return true;
-					} else if (/s[/|#][^/|#]*[/|#][^/|#]*[/|#][a-z]*e[a-z]*$/i.test(s.trim()))
-						return true;
+					} else if (/s[/|#][^/|#]*[/|#][^/|#]*[/|#][a-z]*e[a-z]*$/i.test(s.trim())) return true;
 				}
 			}
 		}
@@ -1707,7 +1704,9 @@ export function targetsPluginSource(
 					if (
 						chain.length > 0 &&
 						prevEnd >= 0 &&
-						/^(?:[\s+,()\[\]]|\.\s*(?:decode|toString)\s*\([^)]*\))*$/.test(value.slice(prevEnd, f.at))
+						/^(?:[\s+,()\[\]]|\.\s*(?:decode|toString)\s*\([^)]*\))*$/.test(
+							value.slice(prevEnd, f.at),
+						)
 					)
 						chain.push(f.text);
 					else {
