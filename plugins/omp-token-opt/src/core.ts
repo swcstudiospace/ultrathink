@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
@@ -320,6 +320,11 @@ export const KNOWN_NON_SHELL_TOOLS: ReadonlySet<string> = new Set([
 	"enterplanmode",
 	"skill",
 	"askuserquestion",
+	// This plugin's own registered tools (see the registerTool calls in createTokenOpt): never ask/block them.
+	"read_span",
+	"graph_query",
+	"graph_path",
+	"graph_explain",
 ]);
 
 export function isShellLikeTool(name: string | undefined): boolean {
@@ -345,20 +350,22 @@ export function commandFieldOf(input: Record<string, unknown>): string | undefin
 	return Object.keys(input).find((field) => NORMALIZED_COMMAND_FIELDS.has(normalizedFieldName(field)));
 }
 
-/** True when a call looks shell-executing regardless of its tool's name: a shell-like or missing name, or any command-carrying field. */
+/** True when a call looks shell-executing regardless of its tool's name: a shell-like or missing name, or any command-carrying field. A known non-shell tool is never likely-shell, even when its input carries a command-named field (`Skill` carries `args`). */
 export function isLikelyShellCall(
 	name: string | undefined,
 	input: Record<string, unknown>,
 ): boolean {
 	if (name === undefined || name.trim() === "") return true;
+	if (isKnownNonShellTool(name)) return false;
 	return isShellLikeTool(name) || commandFieldOf(input) !== undefined;
 }
 
-/** The field to rewrite for a call: its command field, or `command` for a likely shell call that has not named one yet. */
+/** The field to rewrite for a call: its command field, or `command` for a likely shell call that has not named one yet. Known non-shell tools have no shell field to rewrite. */
 export function shellCommandField(
 	toolName: string | undefined,
 	input: Record<string, unknown>,
 ): string | undefined {
+	if (isKnownNonShellTool(toolName)) return undefined;
 	return commandFieldOf(input) ?? (isLikelyShellCall(toolName, input) ? "command" : undefined);
 }
 
@@ -396,7 +403,7 @@ function sanitizedEnv(_cwd?: string): Record<string, string> {
 	return env;
 }
 
-/** Canonical (realpath) form of `path` when its canonical dirname is a trusted dir; a lexical dirname check accepts traversal/symlink escapes to workspace binaries. */
+/** Canonical (realpath) form of `path` when it resolves into a trusted location; a lexical dirname check accepts traversal/symlink escapes to workspace binaries. Homebrew `bin` entries are symlinks into `<prefix>/Cellar/<pkg>/<version>/bin/`, so a Cellar bin under a trusted prefix (or reached from a trusted-dir entry) is trusted too. */
 function canonicalInTrustedDir(path: string): string | null {
 	if (!isAbsolute(path)) return null;
 	let real: string;
@@ -405,8 +412,18 @@ function canonicalInTrustedDir(path: string): string | null {
 	} catch {
 		return null;
 	}
+	if (!isExecutableFile(real)) return null;
 	const dirs = TRUSTED_BIN_DIRS.map((dir) => canonicalPath(dir));
-	return dirs.includes(dirname(real)) && isExecutableFile(real) ? real : null;
+	if (dirs.includes(dirname(real))) return real;
+	if (basename(real) !== basename(path)) return null;
+	const inCellarBin = basename(dirname(real)) === "bin" && real.split(sep).includes("Cellar");
+	if (!inCellarBin) return null;
+	const inTrustedCellar = dirs.some((dir) =>
+		real.startsWith(join(dirname(dir), "Cellar") + sep),
+	);
+	if (inTrustedCellar) return real;
+	// A direct entry in a trusted dir symlinking into a Cellar-shaped bin: trust anchors on the trusted entry.
+	return dirs.includes(dirname(resolve(path))) ? real : null;
 }
 
 /** Absolute rtk from a trusted dir or TOKEN_OPT_RTK inside a trusted dir (canonical dirname membership, symlinks resolved); never a relative PATH entry, user-writable home bin, or the process cwd. */
@@ -467,7 +484,7 @@ async function runRtk(
 
 /** True when `next` starts a shell expansion (`$VAR`, `${...}`, `$(...)`, `$'...'`, `$"..."`, positional/special params) — any expansion outside single quotes can alter the command's semantics, so a breakout check that allows it does not prove the rewrite equals the original. */
 function isExpansionStart(next: string | undefined): boolean {
-	return next !== undefined && /[A-Za-z0-9_{(*@#?$!'"-]/.test(next);
+	return next !== undefined && /[_A-Za-z0-9{(*@#?$!'"-]/.test(next);
 }
 
 /** True when a rewrite tries to break out of its single `rtk ...` command (quote-aware for `;|&<>`; any expansion anywhere outside single quotes). */

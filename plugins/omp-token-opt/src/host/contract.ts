@@ -248,6 +248,20 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			expect(
 				await full.emit("toolCall", { toolName: "read", cwd, input: { path: "a.ts" } }),
 			).toBeUndefined();
+			// Known non-shell tools pass through even with a command-named field, and the plugin's own tools are never asked/blocked.
+			expect(
+				await full.emit("toolCall", { toolName: "Skill", cwd, input: { args: "git status" } }),
+			).toBeUndefined();
+			expect(
+				await full.emit("toolCall", {
+					toolName: "read_span",
+					cwd,
+					input: { path: "a.ts", start: 1, end: 2 },
+				}),
+			).toBeUndefined();
+			expect(
+				await full.emit("toolCall", { toolName: "graph_query", cwd, input: { question: "x" } }),
+			).toBeUndefined();
 			// Unknown tool with no listed command field (e.g. `execute`/`cmdline`) fails closed in the core, not only in the Muse binding.
 			expect(
 				await full.emit("toolCall", { toolName: "execute", cwd, input: { cmdline: "git status" } }),

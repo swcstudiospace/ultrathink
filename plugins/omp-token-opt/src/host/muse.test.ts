@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hasShellBreakout } from "../core.ts";
 import { ALL_FLAGS_OFF } from "../flags.ts";
 import { drainCleanups, tempDir, useHome } from "../index-test-helpers.ts";
 import { GRAPH_POINTER } from "../pointer.ts";
@@ -170,6 +171,43 @@ describe("muse binding", () => {
 			{ mode: 0o755 },
 		);
 		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => clipped })).toEqual(askOriginal);
+	});
+
+	test("Skill with args and the plugin's own read_span pass through; underscore expansions are breakouts", async () => {
+		useHome();
+		for (const [tool_name, tool_input] of [
+			["Skill", { args: "git status" }],
+			["read_span", { path: "a.ts", start: 1, end: 2 }],
+			["Read", { args: "x" }],
+		] as const) {
+			expect(
+				await runMuseHook(
+					{ hook_event_name: "PreToolUse", session_id: "s", cwd: "/tmp", tool_name, tool_input },
+					deps(),
+				),
+			).toBeNull();
+		}
+		expect(hasShellBreakout("rtk echo $_")).toBe(true);
+		expect(hasShellBreakout("rtk echo $__x")).toBe(true);
+		expect(hasShellBreakout('rtk echo "$_"')).toBe(true);
+		expect(hasShellBreakout("rtk echo '$_'")).toBe(false);
+		expect(hasShellBreakout("rtk git status")).toBe(false);
+	});
+
+	test("TOKEN_OPT_BUN=/bin/cat is rejected by both hooks instead of forwarding cat output", () => {
+		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+			const run = spawnSync(
+				"sh",
+				[fileURLToPath(new URL(`../../hooks/${hook}`, import.meta.url))],
+				{
+					encoding: "utf8",
+					input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { path: "a.ts" } }),
+					env: { ...process.env, TOKEN_OPT_BUN: "/bin/cat" },
+				},
+			);
+			expect(run.status).toBe(0);
+			expect(run.stdout).not.toContain("askOnOriginal");
+		}
 	});
 
 	test("a fake bun planted on PATH is never executed by either hook script", () => {

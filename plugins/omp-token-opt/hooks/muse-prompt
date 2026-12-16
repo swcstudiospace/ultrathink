@@ -3,7 +3,7 @@
 # absolute locations only (never inherited PATH). Loader/interpreter
 # injection vars are stripped and bun spawns from a neutral cwd.
 # On failure: emit nothing (no context injection).
-unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_IMAGE_SUFFIX BUN_OPTIONS BUN_INSTALL NODE_OPTIONS NODE_PATH ENV
+unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_IMAGE_SUFFIX BUN_OPTIONS BUN_INSTALL NODE_OPTIONS NODE_PATH ENV HOME XDG_CONFIG_HOME
 PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin
 export PATH
 root=$(CDPATH= cd -- "${0%/*}/.." && pwd) || exit 0
@@ -21,11 +21,19 @@ check_bun() {
 	if [ -n "$realpath" ]; then
 		canon=$("$realpath" "$1" 2>/dev/null) || return
 		[ -n "$canon" ] || return
+		[ "${canon##*/}" = bun ] || return
 		dir=${canon%/*}
 		[ -n "$dir" ] || dir=/
 		case "$dir" in
 		/usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin)
 			[ -f "$canon" ] && [ -x "$canon" ] && checked="$canon" ;;
+		/usr/local/Cellar/*/bin|/opt/homebrew/Cellar/*/bin|/usr/Cellar/*/bin|/Cellar/*/bin)
+			[ -f "$canon" ] && [ -x "$canon" ] && checked="$canon" ;;
+		*/Cellar/*/bin)
+			case "$1" in
+			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun)
+				[ -f "$canon" ] && [ -x "$canon" ] && checked="$canon" ;;
+			esac ;;
 		esac
 	else
 		case "$1" in
@@ -36,6 +44,7 @@ check_bun() {
 		*) return ;;
 		esac
 		case "$rest" in ''|.*|*/*) return ;; esac
+		[ "$rest" = bun ] || return
 		[ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] && checked="$1"
 	fi
 }
