@@ -1277,8 +1277,16 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 	};
 	const freshFile = (p: string): boolean => {
 		try {
+			// F-59: bare existence/mtime never authenticates -- require real file, same uid, 0600, parseable cwd-bound fresh content.
 			const st = lstatSync(p);
-			return st.isFile() && fresh(st.mtimeMs);
+			if (st.isSymbolicLink() || !st.isFile() || (st.mode & 0o777) !== 0o600) return false;
+			const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+			if (euid !== undefined && st.uid !== euid) return false;
+			if (!fresh(st.mtimeMs)) return false;
+			const o = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
+			if (o.cwdHash !== trexQuarantineCwdHash(cwd) || o.reason !== TREX_QUARANTINE_REASON) return false;
+			if (typeof o.at === "string" && !fresh(Date.parse(o.at))) return false;
+			return typeof o.mac === "string" && o.mac.length >= 16;
 		} catch {
 			return false;
 		}
@@ -1327,16 +1335,18 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 		// live outside the marker-file set.
 		const anchorPresent = (p: string): boolean => {
 			try {
-				if (!lstatSync(p).isFile()) return false;
-				try {
-					const parsed = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
-					if (typeof parsed.at === "string") {
-						const age = Date.now() - Date.parse(parsed.at);
-						if (Number.isFinite(age) && (age < -300_000 || age > TREX_QUARANTINE_TTL_MS))
-							return false;
-					}
-				} catch {
-					/* unparseable content still counts as present */
+				// F-59: unparseable content no longer counts; require validated cwd-bound content, same uid/mode.
+				const st = lstatSync(p);
+				if (st.isSymbolicLink() || !st.isFile() || (st.mode & 0o777) !== 0o600) return false;
+				const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+				if (euid !== undefined && st.uid !== euid) return false;
+				const parsed = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
+				if (parsed.cwdHash !== trexQuarantineCwdHash(cwd) || parsed.reason !== TREX_QUARANTINE_REASON) return false;
+				if (typeof parsed.mac !== "string" || parsed.mac.length < 16) return false;
+				if (typeof parsed.at === "string") {
+					const age = Date.now() - Date.parse(parsed.at);
+					if (Number.isFinite(age) && (age < -300_000 || age > TREX_QUARANTINE_TTL_MS)) return false;
+					if (!Number.isFinite(age)) return false;
 				}
 				return true;
 			} catch {
@@ -1413,28 +1423,39 @@ function snapshotLivePids(): Map<number, string> {
 function trexPersistentPath(cwd: string, kind: string): string {
 	return join(trexQuarantineBaseDir(), `.loop-${kind}-${trexQuarantineCwdHash(cwd)}.json`);
 }
+/** F-60: mirror persistent records into the cache quarantine dir (different sweep set than state dir) so deleting one dir's records cannot clear unavailable/window/digest state. */
+function trexPersistentMirrorPath(path: string): string {
+	return join(dirname(trexQuarantineCachePath("")), `.loop-mirror-${path.split("/").pop() ?? path}`);
+}
 function writeTrexPersistentJson(path: string, value: unknown): void {
-	try {
-		mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-		writeFileNoFollow(path, Buffer.from(`${JSON.stringify(value)}\n`));
-	} catch {
-		/* best-effort */
+	for (const p of [path, trexPersistentMirrorPath(path)]) {
+		try {
+			mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
+			writeFileNoFollow(p, Buffer.from(`${JSON.stringify(value)}\n`));
+		} catch {
+			/* best-effort per copy */
+		}
 	}
 }
 function readTrexPersistentJson(path: string): Record<string, unknown> | null {
-	try {
-		const o = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-		return o && typeof o === "object" ? o : null;
-	} catch {
-		return null;
+	for (const p of [path, trexPersistentMirrorPath(path)]) {
+		try {
+			const o = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
+			if (o && typeof o === "object") return o;
+		} catch {
+			/* try mirror */
+		}
 	}
+	return null;
 }
 /** F-58: deleting the superseded persistent record keeps a later process from reading a stale digest/unavailable/window state as current. */
 function deleteTrexPersistent(cwd: string, kind: string): void {
-	try {
-		rmSync(trexPersistentPath(cwd, kind), { force: true });
-	} catch {
-		/* absent */
+	for (const p of [trexPersistentPath(cwd, kind), trexPersistentMirrorPath(trexPersistentPath(cwd, kind))]) {
+		try {
+			rmSync(p, { force: true });
+		} catch {
+			/* absent */
+		}
 	}
 }
 function persistTrexFinishDigest(cwd: string, digest: string): void {
@@ -4290,7 +4311,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					unrestoredTrexCwds.add(input.cwd);
 					writeTrexQuarantineMarker(input.cwd);
 				}
-			} else if (!finishAuditFingerprints || planted.length === 0) {
+			} else if ((finishAuditFingerprints || !firstFixerPidsBefore) && planted.length === 0) {
+				// F-61: fixer-ran finishes without an audited baseline fall to else (unavailable) below -- fresh-vs-settled stability alone never mints a trusted digest that muse-ci adopts as git-surface baseline.
 				if (!fresh.truncated && !fresh.enumerationTruncated) {
 					const h = createHash("sha256");
 					h.update("F\n");
@@ -4305,6 +4327,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					lastFinishDigestUnavailable = { cwd: input.cwd };
 					persistTrexDigestUnavailable(input.cwd);
 				}
+			} else {
+				// F-61: unaudited fixer finish -- fail closed, no trusted baseline.
+				lastFinishTreeDigest = undefined;
+				lastFinishDigestUnavailable = { cwd: input.cwd };
+				persistTrexDigestUnavailable(input.cwd);
 			}
 		} catch {
 			lastFinishTreeDigest = undefined;
@@ -4820,6 +4847,31 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				for (const k of Object.keys(process.env)) delete process.env[k];
 				Object.assign(process.env, savedEnv);
 			}
+			// F-58: env scrub + runSandboxed hint do not contain an in-process fixer; any non-bubblewrap host process it spawned (owned or unattributed, incl. via a supervisor) voids trust in its edits -- throw into the audit/restore path.
+			try {
+				recordOwnDescendantPids(fixerPidsBefore);
+				recordNewWindowPids(fixerPidsBefore);
+			} catch {
+				/* poll evidence below still applies */
+			}
+			{
+				const hostSpawned: string[] = [];
+				const checkPid = (pid: number): void => {
+					try {
+						const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+						if (!cmd.includes("bubblewrap") && !cmd.includes("bwrap")) hostSpawned.push(String(pid));
+					} catch {
+						hostSpawned.push(String(pid));
+					}
+				};
+				for (const pid of fixerOwnedPids.keys()) checkPid(pid);
+				for (const key of fixerUnattributedSeen) {
+					const pid = Number(key.split(":")[0]);
+					if (Number.isInteger(pid)) checkPid(pid);
+				}
+				if (hostSpawned.length > 0)
+					throw new Error(`fixer spawned host processes (${hostSpawned.join(",")}); refusing to trust in-process fixer edits`);
+			}
 			clearInterval(fixerPoll);
 			killFixerSpawnedProcesses(fixerPidsBefore);
 		} catch (error) {
@@ -4992,6 +5044,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						(afterNorm.includes(rev) && !beforeNorm.includes(rev))
 					)
 						return true;
+					// F-62: rotated aggregate forms (fragments joined out of order) must also fail closed.
+					for (let k = 1; k < norm.length; k += 1) {
+						const rot = norm.slice(k) + norm.slice(0, k);
+						if (afterNorm.includes(rot) && !beforeNorm.includes(rot)) return true;
+					}
 				}
 				// F-49: decimal char codes, rot13, base32, \xNN escapes, and single-byte-xor decimal/hex byte sequences.
 				{
@@ -5064,7 +5121,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const present = texts.filter((t): t is string => !!t);
 			const candidates = [...present, ...present.map(alnum)];
 			const reachable = new Set<number>([0]);
-			for (const t of candidates) {
+			// F-62: fixpoint over candidates -- fragments published in reverse file order (suffix first) must tile; repeat passes until no growth.
+			for (let pass = 0; pass <= candidates.length; pass += 1) {
+				const passStartSize = reachable.size;
+				for (const t of candidates) {
 				if (reachable.has(form.length)) return true;
 				const occCache = new Map<string, number[]>();
 				const occOf = (sub: string): number[] => {
@@ -5127,6 +5187,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					}
 					if (reachable.has(form.length)) return true;
 				}
+				}
+				if (reachable.has(form.length)) return true;
+				if (reachable.size === passStartSize) break;
 			}
 			return reachable.has(form.length);
 		};
@@ -5219,6 +5282,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				bytes.map((b) => `\\u00${b.toString(16).padStart(2, "0")}`).join(""),
 				...typedForms(s),
 				...xorForms,
+				// F-62: every rotation (reverse file/fragment order publication) tiles too.
+				...[...s].map((_, k) => s.slice(k) + s.slice(0, k)).filter((r) => r.length >= 4),
+				...[...alnum(s)].map((_, k) => alnum(s).slice(k) + alnum(s).slice(0, k)),
 			];
 			// F-49: forms shorter than 8 (e.g. rot13/char-code of a short
 			// secret) tile too -- the before-text guard above suppresses

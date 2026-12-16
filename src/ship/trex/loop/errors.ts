@@ -77,7 +77,8 @@ const FILE_LINE =
 // marker mid-word, so a leading \b alone never matches them; allow the
 // word to END in "error", and assert-prefixed words (AssertionError).
 const ERROR_MARKER =
-	/\b(?:errors?|fails?|failed|failing|failures?|exceptions?|panics?|panicked|panicking)\b|\b[A-Za-z]{2,}error\b/i;
+	// F-63: trailing \b matches at a hyphen (fail-safe, error-free, errors-free, no-error are benign compounds, not markers); require the next char not be '-'/'_'/alnum.
+	/\b(?:errors?|fails?|failed|failing|failures?|exceptions?|panics?|panicked|panicking)(?![-\w])|\b[A-Za-z]{2,}error(?![-\w])/i;
 
 function isZeroCountSummary(line: string): boolean {
 	if (/^not ok\b/i.test(line) || /[✗✕✘✖]/.test(line)) return false;
@@ -86,8 +87,10 @@ function isZeroCountSummary(line: string): boolean {
 		.replace(/\b(?:fail\w*|error\w*)\s*[:=]?\s*0\b/gi, " ")
 		// F-60: benign passing phrases (error-free, no errors found,
 		// 0 errors handled) must not mint errors on exit-0 runs.
-		.replace(/\berror[-\s]?free\b/gi, " ")
-		.replace(/\bno\s+errors?\b/gi, " ");
+		// F-63: benign compounds fail-safe / errors-free / fails-free / no-error(s) / error-free.
+		.replace(/\b(?:errors?|fails?|failures?)[-\s]?free\b/gi, " ")
+		.replace(/\bfail[-\s]?safe\b/gi, " ")
+		.replace(/\bno[-\s]+errors?\b/gi, " ");
 	if (stripped === line) return false;
 	return !ERROR_MARKER.test(stripped);
 }

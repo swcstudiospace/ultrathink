@@ -1065,34 +1065,43 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				gitDir = isAbsolute(m[1] as string) ? (m[1] as string) : join(cwd, m[1] as string);
 			}
 			const h = createHash("sha256");
+			// F-57: linked worktree gitdir holds only per-worktree state; shared config/hooks live in commondir. Hash both (common first).
+			let commonDir = gitDir;
 			try {
-				// F-57: ignore the http extraheader line -- the bot branch
-				// deliberately unsets it between post checks so the Bot
-				// credential helper wins; it must not flip this digest.
-				const cfg = readFileSync(join(gitDir, "config"), "utf8")
-					.split(/\r?\n/)
-					.filter((l) => !/extraheader/i.test(l))
-					.join("\n");
-				h.update(cfg);
+				const cd = readFileSync(join(gitDir, "commondir"), "utf8").trim().split(/\r?\n/)[0]?.trim();
+				if (cd) commonDir = isAbsolute(cd) ? cd : join(gitDir, cd);
 			} catch {
-				h.update("no-config");
+				/* not a linked worktree */
 			}
-			h.update("\0hooks\0");
-			let names: string[] = [];
-			try {
-				names = readdirSync(join(gitDir, "hooks")).sort();
-			} catch {
-				/* no hooks dir */
-			}
-			for (const n of names) {
-				h.update(n);
+			const hashSurface = (dir: string): void => {
 				try {
-					h.update(readFileSync(join(gitDir, "hooks", n)));
+					const cfg = readFileSync(join(dir, "config"), "utf8")
+						.split(/\r?\n/)
+						.filter((l) => !/extraheader/i.test(l))
+						.join("\n");
+					h.update(cfg);
 				} catch {
-					h.update("?");
+					h.update("no-config");
 				}
-				h.update("\0");
-			}
+				h.update("\0hooks\0");
+				let names: string[] = [];
+				try {
+					names = readdirSync(join(dir, "hooks")).sort();
+				} catch {
+					/* no hooks dir */
+				}
+				for (const n of names) {
+					h.update(n);
+					try {
+						h.update(readFileSync(join(dir, "hooks", n)));
+					} catch {
+						h.update("?");
+					}
+					h.update("\0");
+				}
+			};
+			hashSurface(commonDir);
+			if (commonDir !== gitDir) hashSurface(gitDir);
 			return h.digest("hex");
 		} catch {
 			return null;
@@ -1194,6 +1203,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			return result;
 		},
 		fix: async (findings, headSha, round) => {
+			// F-56: a new fix invocation legitimately produces a new commit/tree; re-pin per invocation (the two post calls within this invocation must still match).
+			postFixTreeDigest = undefined;
 			if (!(await trexSafeToCollectPatch())) {
 				ciSuitesBlocked = true;
 				return {

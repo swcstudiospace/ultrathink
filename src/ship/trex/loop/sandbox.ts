@@ -153,7 +153,16 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 	]);
 	if (!trimmed) return false;
 	if (benignShort.has(trimmed.toLowerCase())) return false;
-	if (/^\d+(?:\.\d+)*$/.test(trimmed)) return false;
+	// F-65: pure numbers are benign only under recognisably numeric names; a numeric PIN under an innocuous allowlisted name is a credential.
+	if (/^\d+(?:\.\d+)*$/.test(trimmed)) {
+		const numericName =
+			name !== undefined &&
+			/(port|count|size|length|ttl|timeout|retries|workers|threads|mb|kb|bytes|ms|seconds|limit|max|min|interval|delay|batch|version|page|offset|index|level|ratio|factor|capacity|quota|width|height|depth|year|month|day|hour)/i.test(
+				name,
+			);
+		if (numericName) return false;
+		return trimmed.replace(/[^0-9]/g, "").length >= 4;
+	}
 	// F-45: fail closed -- only recognisably benign shapes survive, and a
 	// path shape survives only under a path-shaped name. Previously the
 	// symbol/blob checks exempted any URL/path-like value (so
@@ -219,6 +228,8 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 	// Recognisably benign shapes already returned above (short tokens,
 	// numbers, booleans/levels, strict PATH lists under path names,
 	// LANG/TERM/TZ/HOSTNAME under their own names).
+	// F-65: an 8-11 char alphanumeric password (abcd1234) under an innocuous name is a credential even though <12.
+	if (/[A-Za-z]/.test(trimmed) && /\d/.test(trimmed) && trimmed.length >= 6) return true;
 	return trimmed.length >= 12;
 }
 

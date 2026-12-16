@@ -417,8 +417,9 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				// honest text remains implausible).
 				// F-58: long secrets split into <4-char fragments padded
 				// into arbitrarily long filler strings must still tile.
-				const smallFromAnyPart = s.length >= 8;
-				const labelled = smallFromAnyPart || part.trim().length <= 24 + 3;
+				// F-64: short secrets (<8) split into 2-3 char fragments in long filler must tile too; small fragments count from any part for every length (deadline + >=2-fragment rule bound false positives).
+				const smallFromAnyPart = s.length >= 2;
+				const labelled = true;
 				for (let i = 0; i < s.length; i += 1) {
 					if (!Number.isFinite(dp[i])) continue;
 					// Longest prefix of s[i..] contained in this one part.
@@ -434,7 +435,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					}
 					for (let len = 1; len <= best; len += 1) {
 						if (len < 4 && !labelled) continue;
-						if (len < 4 && !smallFromAnyPart && part.trim().length > len + 24) continue;
+						if (len < 4 && !smallFromAnyPart) continue;
 						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dp[i] as number) + 1);
 					}
 				}
