@@ -767,11 +767,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (seen.has(hash)) {
 					// Name the call so the model can re-run it after the original result left its context.
 					const rawSubject = str(event.input?.path) || str(event.input?.command);
-					const subject =
-						flags.normalizeOutput && event.toolName === "bash"
-							? normalizeOutput(rawSubject)
-							: rawSubject;
-					const pointer = `token-opt: repeated ${toolName} result omitted (${joined.length} chars)${subject.length > 0 ? ` for ${subject.slice(0, 80)}` : ""}`;
+					const subject = flags.normalizeOutput ? normalizeOutput(rawSubject) : rawSubject;
+					let subjectSlice = subject.slice(0, 80);
+					if (subjectSlice.length > 0) {
+						const last = subjectSlice.charCodeAt(subjectSlice.length - 1);
+						if (last >= 0xd800 && last <= 0xdbff) subjectSlice = subjectSlice.slice(0, -1);
+					}
+					const pointer = `token-opt: repeated ${toolName} result omitted (${joined.length} chars)${subject.length > 0 ? ` for ${subjectSlice}` : ""}`;
 					const gated = rewrite(pointer);
 					const baseline = estimateTokens(joined);
 					const current = estimateTokens(gated.text);
@@ -835,7 +837,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// point) so line endings survive exactly as before normalization existed. Any other difference (ESC/C1/
 			// C0 stripped, or a bare CR folded to LF) is sanitization and rewrites unconditionally (F-3): it must
 			// not be gated on estimateTokens(out) < estimateTokens(joined), which a short escape may not cross.
-			const sanitized = normalizedText !== joined.replace(/\r\n/g, "\n");
+			const sanitized = flags.normalizeOutput && normalizedText !== joined.replace(/\r\n/g, "\n");
 			const text = sanitized ? normalizedText : joined;
 			const shrunk = budget
 				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP))

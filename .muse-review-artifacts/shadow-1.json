@@ -1,22 +1,20 @@
 {
-  "briefHash": "3bd541e7fd4ff214e58bca52a48d17df3f67dc727797b4f867420d8e594e10a5",
+  "briefHash": "e2af3162a2bff721683684b0167266d47235e9107c7bb91a71571884f433fc3d",
   "verdict": {
-    "briefHash": "3bd541e7fd4ff214e58bca52a48d17df3f67dc727797b4f867420d8e594e10a5",
+    "briefHash": "e2af3162a2bff721683684b0167266d47235e9107c7bb91a71571884f433fc3d",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "1c3a576a13563e88c8bf5fcdd8cee7f4c43b2555",
+    "headSha": "62b94ffcf51136375b12daf7e9c43d98c8d6b550",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 1,
+      "openMajors": 1,
+      "openMinors": 0,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 0,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,16 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1c3a576a13563e88c8bf5fcdd8cee7f4c43b2555",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/normalize.ts"
-        },
-        "title": "normalizeOutput preserves Unicode bidirectional controls (U+202A-U+202E, U+2066-U+2069, U+200E/U+200F) and TAB, and core.ts treats a normalize-noop result as safe to emit verbatim: the main path retur",
-        "body": "normalizeOutput preserves Unicode bidirectional controls (U+202A-U+202E, U+2066-U+2069, U+200E/U+200F) and TAB, and core.ts treats a normalize-noop result as safe to emit verbatim: the main path returns undefined when !sanitized and there is no shrink saving, and the rtk path returns undefined when normalization differs only by CRLF. A bidi/TAB-only payload therefore bypasses the central rewrite gate entirely (or survives it unchanged when a rewrite does occur) and reaches the transcript with TOKEN_OPT_FF_NORMALIZE_OUTPUT on, despite ESC/C1/CR stripping succeeding.\n\nChain: 1. Attacker-controlled file/test output read via grep/read/bash contains only bidi overrides/isolates and TAB bracketing FAIL vs PASS text, with no ESC, C1 or CR. 2. With the normalize flag on, normalizeOutput copies those code points verbatim; in core.ts main path sanitized=false (or the rtk CRLF-only check passes), and below cap with no shrink saving the handler returns undefined so the host emits the original joined text untouched, while rewrite(normalizeOutput(x)) likewise preserves the controls when it does fire. 3. The transcript terminal/log renderer applies the Unicode bidi algorithm and tab expansion. 4. Genuine failure text is visually reordered or hidden and attacker-chosen PASS text is presented, spoofing the displayed result despite the output being nominally escape-free.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: core.ts main path (current >= baseline && !sanitized -> return undefined) and rtk path (CRLF-only difference -> return undefined) treat normalizeOutput-noop output as safe verbatim, while rewrite() claims central sanitization for every tool; no deterministic D-ref this round so capped at minor\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "62b94ffcf51136375b12daf7e9c43d98c8d6b550",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts main path: when TOKEN_OPT_FF_NORMALIZE_OUTPUT is off, normalizedText is joined unchanged, so sanitized (normalizedText !== joined.replace(/\\r\\n/g, \"\\n\")) is spuriousl",
+        "body": "plugins/omp-token-opt/src/core.ts main path: when TOKEN_OPT_FF_NORMALIZE_OUTPUT is off, normalizedText is joined unchanged, so sanitized (normalizedText !== joined.replace(/\\r\\n/g, \"\\n\")) is spuriously true for any CRLF-containing result. A below-cap CRLF result therefore bypasses the current >= baseline && !sanitized return-undefined guard and is rewritten as a single joined text block instead of being left verbatim, contrary to the stated CRLF-only intent; the off test only covers a coloured string with bare CR, not CRLF.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -53,8 +47,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 4 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -64,7 +58,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "0 trio findings"
       },
       {
         "stage": "sca",
@@ -79,7 +73,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "0 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -183,30 +177,28 @@
         }
       ]
     },
-    "synthesisAt": 1797426410531,
-    "signature": "818988e716635777a0f8b0d144ce78196740caa3b86e40dd23cf28b546c2dde4"
+    "synthesisAt": 1797426781289,
+    "signature": "058e1e99cc84653db9f45b9ede6df63f1e9d70ba1d37977f7f9c1f6d465da204"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 1,
+    "openMajors": 1,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 0,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2.5,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
+    "openMajors": 2,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -238,13 +230,14 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput preserves Unicode bidirectional controls (U+202A-U+202E, U+2066-U+2069, U+200E/U+200F) and TAB, and core"
+      "|correctness|plugins/omp-token-opt/src/core.ts main path: when TOKEN_OPT_FF_NORMALIZE_OUTPUT is off, normalizedText is joined unchang"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|The dedupe pointer applies the bash-only pre-normalization only to the subject slice-then-estimate, but the final emitte",
-      "plugins/omp-token-opt/src/core.ts|correctness|When sanitized text is not shortened by shrinkToolText, the code records a separate 'normalize' point (baseline->normali",
-      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput copies every code unit >=0x20 except DEL/C1 verbatim, so Unicode bidi controls U+202A-U+202E/U+2066-U+20",
-      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput leaves Unicode bidirectional controls intact while core.ts presents its output as sanitized/escape-free "
+      "plugins/omp-token-opt/src/core.ts|correctness|Dedupe pointer subject handling is inconsistent and can emit a lone surrogate: only bash subjects are pre-normalized bef",
+      "plugins/omp-token-opt/src/core.ts|correctness|Flag-off CRLF regression in the main path: when TOKEN_OPT_FF_NORMALIZE_OUTPUT is off, normalizedText===joined, so `sanit",
+      "plugins/omp-token-opt/src/normalize.ts|security|Bidi stripping is incomplete: isBidiControl covers U+202A-U+202E/U+2066-U+2069/U+200E/U+200F/U+061C but not the deprecat",
+      "plugins/omp-token-opt/src/normalize.ts|security|TAB is preserved verbatim by normalizeOutput. Combined with the now-stripped ESC/C1/CR/bidi set, a TAB-bracketed payload",
+      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput in plugins/omp-token-opt/src/normalize.ts strips explicit bidi controls (isBidiControl drops U+202A-U+20"
     ]
   },
   "perLens": [
@@ -257,9 +250,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 1,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -271,9 +264,9 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -285,7 +278,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-1c3a576a1356",
+    "runId": "ci-swcstudiospace/ultrathink-530-62b94ffcf511",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

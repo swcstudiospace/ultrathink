@@ -17,11 +17,11 @@ function isC1(code: number): boolean {
 	return code >= 0x80 && code <= 0x9f;
 }
 
-/** Unicode bidi controls: embeddings/overrides/isolates and directional marks can visually reorder surrounding text. */
+/** Unicode bidi controls: embeddings/overrides/isolates (incl. deprecated U+206A-U+206F directional formatting) and directional marks can visually reorder surrounding text. */
 function isBidiControl(code: number): boolean {
 	return (
 		(code >= 0x202a && code <= 0x202e) ||
-		(code >= 0x2066 && code <= 0x2069) ||
+		(code >= 0x2066 && code <= 0x206f) ||
 		code === 0x200e ||
 		code === 0x200f ||
 		code === 0x061c
@@ -89,13 +89,15 @@ function scanOtherEsc(text: string, start: number): number {
 /**
  * Stateful scanner (not a regex) so aborted sequences cannot recombine with following text into a live escape: every
  * ESC and C1 introducer is consumed with its sequence, stray C1 controls and C0 controls other than TAB/LF are
- * dropped, and TAB/LF aborting a sequence are preserved as ordinary text while CR (bare or in CRLF) folds to LF.
+ * dropped, LF aborting a sequence is preserved as ordinary text, CR (bare or in CRLF) folds to LF, and TAB expands
+ * to spaces up to the next 8-column stop so it cannot visually displace/hide following text in a renderer.
  * A scanner abort returns the aborting ESC/C1 unconsumed only so the main loop re-scans it as its own sequence and
  * strips it there; that index is never copied to the output, so no live escape can survive via recombination.
  */
 export function normalizeOutput(text: string): string {
 	let out = "";
 	let i = 0;
+	let col = 0;
 	while (i < text.length) {
 		const code = text.charCodeAt(i);
 		if (code === ESC) {
@@ -120,7 +122,15 @@ export function normalizeOutput(text: string): string {
 		}
 		if (code === CR || code === 0x2028 || code === 0x2029) {
 			out += "\n";
+			col = 0;
 			i += code === CR && i + 1 < text.length && text.charCodeAt(i + 1) === LF ? 2 : 1;
+			continue;
+		}
+		if (code === TAB) {
+			const width = 8 - (col % 8);
+			out += " ".repeat(width);
+			col += width;
+			i += 1;
 			continue;
 		}
 		if (isBidiControl(code) || isC1(code) || code === 0x7f || (code < 0x20 && code !== TAB && code !== LF)) {
@@ -128,6 +138,8 @@ export function normalizeOutput(text: string): string {
 			continue;
 		}
 		out += text[i];
+		if (code === LF) col = 0;
+		else if (code < 0xdc00 || code > 0xdfff) col += 1;
 		i += 1;
 	}
 	return out;

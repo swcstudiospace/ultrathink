@@ -41,6 +41,20 @@ describe("normalizeOutput", () => {
 	test("plain text is returned unchanged", () => {
 		expect(normalizeOutput("plain  text\n\n\n\n\nend ")).toBe("plain  text\n\n\n\n\nend ");
 	});
+	test("deprecated directional formatting controls U+206A-U+206F are stripped (F-2)", () => {
+		for (let code = 0x206a; code <= 0x206f; code += 1) {
+			expect(normalizeOutput(`a${String.fromCharCode(code)}b`)).toBe("ab");
+		}
+	});
+	test("tabs expand to the next 8-column stop so they cannot displace columns (F-4)", () => {
+		expect(normalizeOutput("\tb")).toBe("        b");
+		expect(normalizeOutput("a\tb")).toBe("a       b");
+		expect(normalizeOutput("1234567\tb")).toBe("1234567 b");
+		expect(normalizeOutput("12345678\tb")).toBe("12345678        b");
+		expect(normalizeOutput("a\n\tb")).toBe("a\n        b");
+		expect(normalizeOutput("a\rb\tc")).toBe("a\nb       c");
+		expect(normalizeOutput("a\tb").includes("\t")).toBe(false);
+	});
 	test("CSI aborted by a control drops the control but keeps following text and newlines", () => {
 		expect(normalizeOutput("\x1b[31\x07RED")).toBe("RED");
 		expect(normalizeOutput("\x1b[31\nred")).toBe("\nred");
@@ -135,6 +149,17 @@ describe("normalizeOutput through the core", () => {
 		expect(await host.emit("toolResult", { toolName: "bash", texts: [coloured] })).toBeUndefined();
 	});
 
+	test("off: a CRLF result below the cap is left alone (F-1)", async () => {
+		const host = mount(false);
+		await host.emit("sessionStart", { sessionId: "norm-off-crlf" });
+		expect(
+			await host.emit("toolResult", {
+				toolName: "bash",
+				texts: ["plain\r\nlines here\r\n".repeat(5)],
+			}),
+		).toBeUndefined();
+	});
+
 	test("on: escapes are removed, every frame is kept, and the saving is published", async () => {
 		const host = mount(true);
 		await host.emit("sessionStart", { sessionId: "norm-on" });
@@ -198,6 +223,41 @@ describe("normalizeOutput through the core", () => {
 		});
 		expect(again?.text.includes("\x1b")).toBe(false);
 		expect(again?.text.includes("\r")).toBe(false);
+	});
+
+	test("on: dedupe pointer subject is normalized before slicing for non-bash tools (F-3)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-dedupe-subject" });
+		const path = `\x1b[31m\x1b[0m${"y".repeat(100)}`;
+		await host.emit("toolResult", { toolName: "grep", input: { path }, texts: [coloured] });
+		const again = await host.emit("toolResult", {
+			toolName: "grep",
+			input: { path },
+			texts: [coloured],
+		});
+		expect(again?.text).toContain("y".repeat(80));
+	});
+
+	test("on: dedupe pointer subject slicing cannot split a surrogate pair (F-3)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-dedupe-surrogate" });
+		const path = `${"a".repeat(79)}\u{1f600}${"b".repeat(20)}`;
+		await host.emit("toolResult", { toolName: "grep", input: { path }, texts: [coloured] });
+		const again = await host.emit("toolResult", {
+			toolName: "grep",
+			input: { path },
+			texts: [coloured],
+		});
+		const text = again?.text ?? "";
+		for (let i = 0; i < text.length; i += 1) {
+			const code = text.charCodeAt(i);
+			if (code >= 0xd800 && code <= 0xdbff) {
+				const next = text.charCodeAt(i + 1);
+				expect(next >= 0xdc00 && next <= 0xdfff).toBe(true);
+			} else {
+				expect(code >= 0xdc00 && code <= 0xdfff).toBe(false);
+			}
+		}
 	});
 
 	test("on: a result with nothing to strip is not rewritten", async () => {
