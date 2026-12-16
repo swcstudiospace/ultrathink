@@ -955,6 +955,7 @@ export function walkRepoSource(
 	// per-link logical path; only an ancestor-cycle (same real dir already
 	// on the current logical chain) is suppressed.
 	const out: WalkedFile[] = [];
+	const visitedDirs = new Set<string>();
 	const visit = (
 		dir: string,
 		logicalRel: string[] = [],
@@ -989,10 +990,13 @@ export function walkRepoSource(
 		} catch {
 			// Fall back to the path string.
 		}
-		// F-16: suppress only a cycle back to an ancestor real dir; a
-		// distinct alias logical path to the same dir walks again so its
-		// per-link files are reported under the alias path.
+		// Suppress a cycle back to an ancestor real dir, and any re-walk of
+		// a real dir already visited under another logical alias: entries
+		// are reported under canonical paths, so re-walking only duplicates
+		// work (nested aliases would multiply visits combinatorially).
 		if (ancestors.includes(dirKey)) return;
+		if (visitedDirs.has(dirKey)) return;
+		visitedDirs.add(dirKey);
 		const childAncestors = [...ancestors, dirKey];
 		const entries = readdirSync(dir, { withFileTypes: true })
 			.slice()
@@ -1065,8 +1069,11 @@ export function walkRepoSource(
 					// to one dedup key. `realRelSegs` comes from
 					// relative(rootReal, realDir) for a contained dir, so
 					// it cannot climb out of the tree here.
-					// F-23: report the git-tracked logical (alias) path for symlink files, not solely the canonical parent path, so pinned filtering sees the tracked path.
-					const linkRel = logicalOwnRel;
+					// Report the canonical (real parent dir + link name) path,
+					// exactly as regular files under the same directory: a
+					// symlink reached via a dir alias must collapse to the
+					// canonical path, not also appear under the alias.
+					const linkRel = ownRel;
 					out.push({ path: linkRel.join("/"), bytes: st.size });
 				}
 				continue;
@@ -1942,15 +1949,17 @@ export async function buildUnifiedIndex(
 					if (localPaths.has(path) || !isWalkIndexablePath(path)) continue;
 					let canonicalCovered = false;
 					try {
-						const canonicalRel = relative(
-							rootReal,
-							repoRealpathSync(join(rootReal, ...path.split("/"))),
-						)
-							.split(sep)
-							.join("/");
+						const targetReal = repoRealpathSync(join(rootReal, ...path.split("/")));
+						const canonicalRel = relative(rootReal, targetReal).split(sep).join("/");
 						// F-25: lexical path must still exist; a parent swapped to a symlink to a walked in-tree dir must not exempt a genuinely deleted pinned file.
 					lstatSync(rawRepoJoin(rootReal, repoRelSegs(path)));
-					canonicalCovered = localPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel);
+					// An out-of-tree canonical path (../...) is not a walk-excluded
+					// in-tree path: only a contained target may exempt via the
+					// !isWalkIndexablePath branch, else a pinned path swapped to
+					// an out-of-tree symlink silently escapes the HEAD-text check.
+					canonicalCovered =
+						isContainedPath(rootReal, targetReal) &&
+						(localPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel));
 					} catch {
 						// Missing/dangling at coverage time: not covered.
 					}

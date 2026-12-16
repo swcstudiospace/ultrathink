@@ -880,14 +880,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				// header-shape scrubs below still apply.
 				let v: unknown;
 				if ("value" in desc) v = desc.value;
-				else if (desc.get !== undefined && isCred) {
-					// F-18: harvest credential-keyed prototype getters (best-effort, guarded); non-credential getters are never invoked.
-					try { v = desc.get.call(o); } catch { continue; }
-					if (typeof v !== "string") {
-						if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
-						continue;
-					}
-				} else continue;
+				else continue;
 				if (typeof v === "string") {
 					if (isCred && harvestable(v)) pushHarvested(v);
 				} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);

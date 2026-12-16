@@ -1673,7 +1673,18 @@ function normalizeShaArg(repoRoot: string, sha: string): string {
 			return "";
 		}
 	}
-	// F-27: abbreviated SHAs are rejected (full 40/64 hex only, matching the CLI): an abbreviation unique at bootstrap can become ambiguous after object-database growth.
+	// Abbreviated SHAs (any case) resolve through git to the full commit;
+	// an ambiguous or unknown abbreviation fails rev-parse and returns "".
+	// (The CLI validates full SHAs separately; this API contract accepts
+	// short forms and records the resolved full head.)
+	if (/^[0-9a-fA-F]{4,64}$/.test(sha)) {
+		try {
+			const full = gitOut(repoRoot, ["rev-parse", "--verify", `${sha}^{commit}`]).trim();
+			return HEX_ANY.test(full) ? full.toLowerCase() : "";
+		} catch {
+			return "";
+		}
+	}
 	return "";
 }
 
@@ -2143,9 +2154,11 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		// file (F-20/F-19/F-22 contract) must fail closed here (TAB
 		// stays allowed, F-17) rather than be treated as not-walked
 		// while a generation is recorded.
-		// F-29: on POSIX a backslash (and LF/CR) are legitimate filename characters the full builder indexes; reject them only where sep is "\\" (Windows traversal) / other controls.
-		!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(path) &&
-		!(sep === "\\" && path.includes("\\")) &&
+		// LF (0x0a) and CR (0x0d) are rejected on every platform too: the
+		// range below spans 0x0a-0x1f (TAB 0x09 stays allowed, F-17), and a
+		// backslash is rejected unconditionally, not only where sep is "\\".
+		!/[\x00-\x08\x0a-\x1f\x7f]/.test(path) &&
+		!path.includes("\\") &&
 		path.split("/").every(
 			(seg) =>
 				seg !== "" &&
@@ -3582,13 +3595,15 @@ export async function applyGeneration(
 				let canonicalCovered = false;
 				try {
 					const rootReal = repoRealpathSync(resolve(root));
-					const canonicalRel = relative(
-						rootReal,
-						repoRealpathSync(join(rootReal, ...item.entry.path.split("/"))),
-					)
-						.split(sep)
-						.join("/");
-					canonicalCovered = walkedPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel);
+					const targetReal = repoRealpathSync(join(rootReal, ...item.entry.path.split("/")));
+					const canonicalRel = relative(rootReal, targetReal).split(sep).join("/");
+					// An out-of-tree canonical path (../...) is not walk-excluded
+					// in-tree: only a contained target may exempt, else a pinned
+					// file swapped to an out-of-tree symlink is treated as
+					// legitimately unindexed and its rows deleted.
+					canonicalCovered =
+						isContainedPath(rootReal, targetReal) &&
+						(walkedPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel));
 				} catch {
 					// Missing/dangling at coverage time: not covered.
 				}
