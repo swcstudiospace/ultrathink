@@ -129,6 +129,17 @@ describe("shapeToolText and shapeAndShrink", () => {
 		const r = shapeAndShrink(big, { normalizeOutput: false, blobElision: true }, 1200, "k");
 		expect(r.elided).toBe(1);
 		expect(hasElisionMarker(r.text, "k")).toBe(true);
+		// F-16: a cap whose tail lands after the elided blob must still yield
+		// exactly one intact marker as the final line, never a duplicate.
+		const tailHeavy = shapeAndShrink(
+			`${b64(600)}\n${"tail line\n".repeat(900)}`,
+			{ normalizeOutput: false, blobElision: true },
+			1200,
+			"k2",
+		);
+		expect(tailHeavy.elided).toBe(1);
+		expect(tailHeavy.text.split("read_span path=k2")).toHaveLength(2);
+		expect(hasElisionMarker(tailHeavy.text, "k2")).toBe(true);
 		const none = shapeAndShrink("short", { normalizeOutput: false, blobElision: true }, 1200, "k");
 		expect(none).toMatchObject({ text: "short", elided: 0 });
 	});

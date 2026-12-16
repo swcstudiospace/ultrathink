@@ -60,6 +60,12 @@ describe("skimSource", () => {
 });
 
 describe("skim archive ownership", () => {
+	test("archived bodies are normalized at write time regardless of caller (F-14)", () => {
+		clearSkimArchive();
+		rememberSkim("src/raw.ts", `\x1b_Gsecret\x1b\\visible\nline2`, "norm-owner");
+		expect(readSkimSpan("src/raw.ts", 1, 2, "norm-owner")).toBe("visible\nline2");
+		clearSkimArchive();
+	});
 	test("an entry is only served to its owning instance+session", () => {
 		clearSkimArchive();
 		rememberSkim("result:x:1", "secret-body", "instance-a:session-1");

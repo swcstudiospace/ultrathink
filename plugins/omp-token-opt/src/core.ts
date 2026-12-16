@@ -382,6 +382,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	// Per-instance random namespace: the skim archive is module-global, so two
 	// instances in one process must not mint the same predictable recovery keys.
 	const instanceNamespace = randomBytes(8).toString("hex");
+	/** Live recovery keys emitted in visible text. A key mentioned by a later
+	 * tool result is burned (F-12): an injection referencing the in-context
+	 * key must not be able to harvest the withheld text in a second stage. */
+	const liveRecoveryKeys = new Set<string>();
 	let turnStartedAt: number | null = null;
 	let lastMessageEndAt: number | null = null;
 	let budget: BudgetState | null = null;
@@ -424,6 +428,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 		clearSkimArchive(previousOwner);
 		if (nextOwner !== previousOwner) clearSkimArchive(nextOwner);
+		liveRecoveryKeys.clear();
 	}
 
 	function loadSnapshot(sessionId: string): void {
@@ -574,8 +579,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// possession alone must not stay replayable. Serving a span
 				// consumes the entry; a later prompt cannot resurrect it again.
 				dropSkimEntry(path, archiveOwner());
-				// Archived form is always normalized at write time.
-				const visible = text;
+				liveRecoveryKeys.delete(path);
+				// Never serve raw terminal payloads, even if an entry was
+				// archived before normalization-at-write (F-14).
+				const visible = normalizeOutput(text);
 				const capped = visible.split("\n").slice(0, 200).join("\n");
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
@@ -749,6 +756,16 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const rewrite = (text: string) => ({ text });
 			const joined = texts.join("\n");
 			const toolName = event.toolName ?? "tool";
+			// F-12: a later tool result referencing a live recovery key burns
+			// it, so a same-session injection cannot harvest withheld text
+			// by naming the in-context key. The emitting result itself is
+			// unaffected: its key is only added after this scan.
+			for (const key of [...liveRecoveryKeys]) {
+				if (joined.includes(key)) {
+					liveRecoveryKeys.delete(key);
+					dropSkimEntry(key, archiveOwner());
+				}
+			}
 			if (isEmptyToolResult(joined)) {
 				const pointer = `token-opt: ${toolName} empty`;
 				const baseline = estimateTokens(joined);
@@ -801,10 +818,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					// Bind recovery to this result: archive under a random token emitted
 					// only here, never the predictable file path.
 					skimKey = `skim:${randomBytes(16).toString("hex")}`;
-					skimmed = `${skimmed}\nfull text: read_span path=${skimKey}`;
 				}
+				// F-13: shrink first, then append the recovery pointer, so a
+				// tight budget cap cannot clip it and silently strand the
+				// skimmed text. Mirrors shapeAndShrink's strip/re-append.
 				if (budget) {
 					skimmed = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP)).text;
+				}
+				if (skimKey !== null && skimmed.replace(/\s+$/, "").length > 0) {
+					skimmed = `${skimmed.replace(/\s+$/, "")}\nfull text: read_span path=${skimKey}`;
+				} else {
+					skimKey = null;
 				}
 				const baseline = estimateTokens(joined);
 				const current = estimateTokens(skimmed);
@@ -814,8 +838,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					if (
 						skimKey !== null &&
 						skimmed.replace(/\s+$/, "").endsWith(`full text: read_span path=${skimKey}`)
-					)
+					) {
 						rememberSkim(skimKey, archivedText, archiveOwner());
+						liveRecoveryKeys.add(skimKey);
+					}
 					compressRecord(baseline, current, skimmed);
 					return rewrite(skimmed);
 				}
@@ -832,7 +858,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 			// shapeAndShrink zeroes elided when no marker survived; that is the
 			// single archive gate (no redundant re-check here).
-			if (shaped.elided > 0) rememberSkim(recoveryKey, shaped.archivableText, archiveOwner());
+			if (shaped.elided > 0) {
+				rememberSkim(recoveryKey, shaped.archivableText, archiveOwner());
+				liveRecoveryKeys.add(recoveryKey);
+			}
 			compressRecord(shaped.baseline, shaped.current, shaped.text);
 			return rewrite(shaped.text);
 		} catch {

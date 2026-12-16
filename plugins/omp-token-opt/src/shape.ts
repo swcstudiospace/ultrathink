@@ -164,40 +164,32 @@ export function shapeAndShrink(
 ): ShapedShrink {
 	const shaped = shapeToolText(text, flags, recoveryKey);
 	const archivableText = shaped.archivableText;
-	const shrunk = shrinkToolText(shaped.text, cap);
-	let out = shrunk.saved > 0 ? shrunk.text : shaped.text;
 	const baseline = estimateTokens(text);
-	// The cap's head/tail cut can clip the trailing recovery marker; re-append
-	// it so an elided blob is never sent onward with a broken pointer. The
-	// check is a suffix match on the final line, not a substring search, so a
-	// recovery key pre-seeded in the tool output cannot satisfy it. Only a
-	// surviving marker counts as recoverable, so elided is zeroed otherwise.
+	// Strip our marker BEFORE the cap and re-append it afterwards (F-16): the
+	// cap's head/tail assembly can place tail content after a marker or clip
+	// it to a prefix/suffix, so final-line detection after shrinking cannot
+	// be trusted. Removing exact marker lines (ours or planted with the same
+	// key) before shrinking makes the appended marker the sole final line.
 	let markerKept = false;
+	let out: string;
 	if (shaped.elided > 0 && recoveryKey.length > 0) {
-		// Never trust a marker-shaped final line that survived the cap: it may
-		// be planted partial content, and the cap may have clipped our own
-		// marker to a prefix. Strip every trailing marker line (or clipped
-		// marker prefix) for this key, then append exactly one marker of our
-		// own. An empty base keeps no marker: there is nothing to recover to.
 		const marker = elisionMarker(shaped.elided, recoveryKey);
-		let base = out.replace(/\s+$/, "");
-		for (;;) {
-			const cut = base.lastIndexOf("\n");
-			const lastLine = cut === -1 ? base : base.slice(cut + 1);
-			const isMarkerLine = hasElisionMarker(base, recoveryKey);
-			const isClippedMarker =
-				lastLine.length > 0 &&
-				lastLine.startsWith("token-opt:") &&
-				marker.startsWith(lastLine);
-			if (!isMarkerLine && !isClippedMarker) break;
-			base = cut === -1 ? "" : base.slice(0, cut).replace(/\s+$/, "");
-		}
+		const baseText = shaped.text
+			.split("\n")
+			.filter((line) => line !== marker)
+			.join("\n")
+			.replace(/\s+$/, "");
+		const shrunk = shrinkToolText(baseText, cap);
+		const base = (shrunk.saved > 0 ? shrunk.text : baseText).replace(/\s+$/, "");
 		if (base.length > 0) {
 			out = `${base}\n${marker}`;
 			markerKept = true;
 		} else {
 			out = base;
 		}
+	} else {
+		const shrunk = shrinkToolText(shaped.text, cap);
+		out = shrunk.saved > 0 ? shrunk.text : shaped.text;
 	}
 	const current = estimateTokens(out);
 	if (current >= baseline) {

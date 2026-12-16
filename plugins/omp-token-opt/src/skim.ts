@@ -1,3 +1,5 @@
+import { normalizeOutput } from "./shape.ts";
+
 const SOURCE_EXT = /\.(ts|tsx|js|jsx|py|go|rs)$/;
 const SKIM_LINE =
 	/^(export\s+|function\s+|class\s+|def\s+|type\s+|interface\s+|async\s+function\s+)/;
@@ -72,7 +74,13 @@ export function rememberSkim(path: string, original: string, owner?: string): vo
 	pruneExpired(now);
 	const key = archiveKey(owner, path);
 	if (skimArchive.has(key)) skimArchive.delete(key);
-	skimArchive.set(key, { body: original, owner, expiresAt: now + SKIM_ARCHIVE_TTL_MS });
+	// Archive always normalized, regardless of caller or flags: recovery must
+	// never return raw terminal/APC/OSC payloads (F-14).
+	skimArchive.set(key, {
+		body: normalizeOutput(original),
+		owner,
+		expiresAt: now + SKIM_ARCHIVE_TTL_MS,
+	});
 	let owned = 0;
 	for (const entry of skimArchive.values()) if (entry.owner === owner) owned += 1;
 	// Every eviction pass must make progress: if only the new entry can be

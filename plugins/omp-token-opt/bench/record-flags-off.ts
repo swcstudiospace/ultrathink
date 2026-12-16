@@ -230,6 +230,16 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 	const emitted: EmittedEvent[] = [];
 	const hooks = instantiate(emitted, home);
 	emitted.length = 0;
+	// Cumulative ledger state at the end of the previous fixture. Each
+	// fixture's golden keeps only the points/provider totals it added itself
+	// (F-15), so goldens are reproducible per fixture regardless of order.
+	let prevPointCount = 0;
+	const prevProvider: Record<string, number> = {
+		providerInput: 0,
+		providerCacheRead: 0,
+		providerCacheWrite: 0,
+		providerOutput: 0,
+	};
 	for (const file of listFixtureFiles()) {
 		emitted.length = 0;
 			const fixture = loadFixture(file);
@@ -254,6 +264,57 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 			});
 			// Lets fire-and-forget work (rtk delta refresh) settle before this fixture's events are read.
 			await Bun.sleep(0);
+			// Isolate this fixture's snapshots: keep only points added since
+			// the previous fixture, recompute totals from them, and delta the
+			// provider totals. A snapshot with no provider delta is a record
+			// event, so carried provider/cache fields are dropped from it.
+			const events: EmittedEvent[] = [];
+			let lastPointCount = prevPointCount;
+			const lastProvider = { ...prevProvider };
+			for (const ev of emitted) {
+				const payload = ev.payload;
+				if (
+					ev.event !== "token-opt:savings" ||
+					typeof payload !== "object" ||
+					payload === null
+				) {
+					events.push(ev);
+					continue;
+				}
+				const snap = payload as Record<string, unknown>;
+				const allPoints = Array.isArray(snap.points) ? snap.points : [];
+				const pts = allPoints.slice(prevPointCount);
+				const sum = (key: string) =>
+					pts.reduce((acc, p) => {
+						const v = (p as Record<string, unknown>)[key];
+						return acc + (typeof v === "number" ? v : 0);
+					}, 0);
+				const iso: Record<string, unknown> = {
+					...snap,
+					points: pts,
+					baselineTokens: sum("baseline"),
+					currentTokens: sum("current"),
+					savedTokens: sum("saved"),
+				};
+				let providerChanged = false;
+				for (const key of Object.keys(prevProvider)) {
+					const v = snap[key];
+					if (typeof v === "number") {
+						const d = v - (prevProvider[key] ?? 0);
+						iso[key] = d;
+						if (d !== 0) providerChanged = true;
+						lastProvider[key] = v;
+					}
+				}
+				if (!providerChanged) {
+					for (const key of Object.keys(prevProvider)) delete iso[key];
+					delete iso.cacheHitPct;
+				}
+				lastPointCount = allPoints.length;
+				events.push({ event: ev.event, payload: iso });
+			}
+			prevPointCount = lastPointCount;
+			Object.assign(prevProvider, lastProvider);
 			replays.push({
 				fixture: file,
 				tokens: {
@@ -262,7 +323,7 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 				},
 				toolCall: toolCall ?? null,
 				toolResult: toolResult ?? null,
-				events: [...emitted],
+				events,
 			});
 	}
 	return replays;
@@ -273,11 +334,15 @@ export function serializeGolden(replay: FixtureReplay): string {
 	return `${JSON.stringify(sortKeys(replay), null, 2)}\n`;
 }
 
-/** Per-result recovery tokens are random; mask the hex so goldens stay deterministic. */
+/**
+ * Per-result recovery tokens are random; mask the hex so goldens stay deterministic.
+ * Fixed-length placeholder (not length-preserving): re-running the recorder
+ * produces identical bytes regardless of the random token or its length (F-15).
+ */
 function maskRecoveryTokens(text: string): string {
 	return text.replace(
-		/((?:skim|result(?::[A-Za-z0-9_-]+)*):)([0-9a-f]{16,})/g,
-		(_match, prefix: string, hex: string) => `${prefix}${"0".repeat(hex.length)}`,
+		/((?:skim|result(?::[A-Za-z0-9_-]+)*):)[0-9a-f]{16,}/g,
+		(_match, prefix: string) => `${prefix}${"0".repeat(32)}`,
 	);
 }
 

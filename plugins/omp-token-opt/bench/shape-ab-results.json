@@ -24,7 +24,6 @@
   ],
   "rejected": [
     "toolProfiles (tail-weighted cap): 0 token change.",
-    "skimExtended (md/yaml/json skim): 82-92% cuts but unbounded lossy-skim edge cases (fences, YAML block scalars, JSON pins); removed pending a parser-based design.",
-    "normalizeOutput on already-capped output: 0.1% (bash-ansi-progress); it only pays below the cap."
+    "skimExtended (md/yaml/json skim): 82-92% cuts, but review rounds kept finding lossy-skim edge cases (fences, YAML block scalars, JSON pins); removed pending a design with a real parser."
   ]
 }

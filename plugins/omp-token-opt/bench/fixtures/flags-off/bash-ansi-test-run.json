@@ -3,16 +3,9 @@
     {
       "event": "token-opt:savings",
       "payload": {
-        "baselineTokens": 12543,
-        "cacheHitPct": 0,
-        "currentTokens": 3013,
+        "baselineTokens": 1866,
+        "currentTokens": 1506,
         "points": [
-          {
-            "baseline": 10677,
-            "current": 1507,
-            "saved": 9170,
-            "source": "compress"
-          },
           {
             "baseline": 1866,
             "current": 1506,
@@ -20,11 +13,7 @@
             "source": "compress"
           }
         ],
-        "providerCacheRead": 0,
-        "providerCacheWrite": 0,
-        "providerInput": 10677,
-        "providerOutput": 0,
-        "savedTokens": 9530,
+        "savedTokens": 360,
         "sessionId": "bench-session",
         "v": 1
       }
@@ -32,16 +21,10 @@
     {
       "event": "token-opt:savings",
       "payload": {
-        "baselineTokens": 12543,
+        "baselineTokens": 1866,
         "cacheHitPct": 0,
-        "currentTokens": 3013,
+        "currentTokens": 1506,
         "points": [
-          {
-            "baseline": 10677,
-            "current": 1507,
-            "saved": 9170,
-            "source": "compress"
-          },
           {
             "baseline": 1866,
             "current": 1506,
@@ -51,9 +34,9 @@
         ],
         "providerCacheRead": 0,
         "providerCacheWrite": 0,
-        "providerInput": 12543,
+        "providerInput": 1866,
         "providerOutput": 0,
-        "savedTokens": 9530,
+        "savedTokens": 360,
         "sessionId": "bench-session",
         "v": 1
       }
