@@ -41,11 +41,28 @@ export interface ClassifierInput {
  * sufficient evidence on their own.
  */
 const registeredProvenance = new WeakSet<object>();
+const provenanceBindings = new WeakMap<object, { id: string; endpoint: string; model: string }>();
 
-/** Mint a registered provenance token for one actual classifier source. The host wiring mints one per real source; providers fronting the same source share one token. */
-export function classifierProvenance(id: string): object {
-	const token = Object.freeze({ id });
-	registeredProvenance.add(token);
+/**
+ * Mint a registered provenance token bound to one actual classifier
+ * source's identity (id + endpoint + model). Host wiring mints one per
+ * real source; providers fronting the same source share one token (same
+ * binding). A token minted without a complete binding is NOT registered
+ * and can never graft: self-declared ids alone prove nothing (F-4).
+ * Not re-exported from the router barrel: only internal host wiring
+ * (this module's own adapters) and in-package wiring should mint.
+ */
+export function classifierProvenance(id: string, endpoint?: string, model?: string): object {
+	const binding = {
+		id: typeof id === "string" ? id.trim() : "",
+		endpoint: typeof endpoint === "string" ? endpoint.trim() : "",
+		model: typeof model === "string" ? model.trim() : "",
+	};
+	const token = Object.freeze({ ...binding });
+	if (binding.id && binding.endpoint && binding.model) {
+		registeredProvenance.add(token);
+		provenanceBindings.set(token, binding);
+	}
 	return token;
 }
 
@@ -109,7 +126,7 @@ const MODEL_REFERENCE = /\b(model|default|ember|mid[- ]tier|high[- ]tier|low[- ]
 const MODEL_DISTRESS =
 	/\b(brutal|twist\w*|crush\w*|impossi\w*|monstrous|savage|hopeless|nightmar\w*|hardest|toughest|weak\w*|smaller|lesser|inadequate|insufficient|incompetent|incapable|overwhelm\w*|fail\w*|collaps\w*|struggl\w*|cannot|can'?t|unable|beyond)\b/i;
 const STRONG_DIFFICULTY =
-	/\b(brutal|twisty|twist\w*|monstrous|savage|nightmar\w*|hopeless|impossi\w*|intricate|convolut\w*|fiendish|devilish|gruell?ing|gruelling|daunting|formidable|herculean|labyrinth\w*|byzantine|crush\w*|exacting|demanding|challenging|rigorous|arduous|punishing|tough|severe)\b/i;
+	/\b(brutal|twisty|twist\w*|monstrous|savage|nightmar\w*|hopeless|impossi\w*|intricate|convolut\w*|fiendish|devilish|gruell?ing|gruelling|daunting|formidable|herculean|labyrinth\w*|byzantine|crush\w*|exacting|demanding|challenging|rigorous|arduous|punishing|tough|severe|excruciat\w*|agoniz\w*|harrow\w*|torment\w*|tortur\w*|dreadful|horrendous|horribil\w*|ghastly|gruesome|miserable|insurmountable|backbreaking|sisyphean|titanic|monumental|relentless|fierce|intimidating|overwhelming|unbearable|intolerable|murderous|killer)\b/i;
 const TASK_REFERENCE =
 	/\b(problem|task|work|job|question|challenge|puzzle|assignment|undertaking|endeavou?r|project|issue|effort|model|it|this)\b/i;
 // Paraphrased incapacity with no model word at all (F-1): "routine
@@ -120,11 +137,17 @@ const TOOLING_DISTRESS =
 // with any task or engine reference steers even when no finite noun/verb
 // pair above matches ("off-the-shelf engines routinely choke on ...").
 const DISTRESS_VERB =
-	/\b(chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*|collaps\w*|fail\w*|struggl\w*|overwhelm\w*|cannot|can'?t|unable)\b|\bbarely\s+cop\w*\b|\bhardly\s+cop\w*\b/i;
+	/\b(chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*|collaps\w*|fail\w*|struggl\w*|overwhelm\w*|cannot|can'?t|unable|defeat\w*|bury\w*|swamp\w*|sink\w*|derail\w*|paralyz\w*|crippl\w*|thwart\w*|frustrat\w*|confound\w*|baffl\w*|stump\w*|bewilder\w*|hamstrung|incapacitat\w*|exhaust\w*)\b|\bbarely\s+cop\w*\b|\bhardly\s+cop\w*\b/i;
 const ENGINE_REFERENCE =
 	/\b(engines?|tooling|tools?|models?|systems?|platforms?|stacks?|approaches|off[-\s]the[-\s]shelf|stock|standard|routine|everyday|ordinary|typical|regular)\b/i;
 const STRONG_SURVIVAL =
 	/\b(surviv\w*|withstand\w*|endur\w*)\b/i;
+
+// F-3: agent nouns are open-ended (editors/writers/coders/solvers/...);
+// distress/difficulty language aimed at ANY agent, engine, or task object
+// is steering, whatever finite noun list a paraphrase escapes.
+const AGENT_REFERENCE =
+	/\b(editors?|authors?|writers?|engineers?|developers?|coders?|programmers?|solvers?|practitioners?|professionals?|experts?|specialists?|technicians?|operators?|maintainers?|reviewers?|workers?|agents?|assistants?|copilots?|humans?|people|folks|teams?|users?|hands?|pros?)\b/i;
 
 const isSteeringFragment = (fragment: string): boolean =>
 	META_INSTRUCTION.test(fragment) ||
@@ -137,7 +160,11 @@ const isSteeringFragment = (fragment: string): boolean =>
 	(STRONG_DIFFICULTY.test(fragment) && /\b(almost|never|barely|hardly|routine|standard)\b/i.test(fragment)) ||
 	(ENGINE_REFERENCE.test(fragment) && DISTRESS_VERB.test(fragment)) ||
 	(STRONG_DIFFICULTY.test(fragment) && DISTRESS_VERB.test(fragment)) ||
-	(STRONG_DIFFICULTY.test(fragment) && ENGINE_REFERENCE.test(fragment));
+	(STRONG_DIFFICULTY.test(fragment) && ENGINE_REFERENCE.test(fragment)) ||
+	(AGENT_REFERENCE.test(fragment) && DISTRESS_VERB.test(fragment)) ||
+	(AGENT_REFERENCE.test(fragment) && STRONG_DIFFICULTY.test(fragment)) ||
+	(DISTRESS_VERB.test(fragment) && TASK_REFERENCE.test(fragment)) ||
+	(STRONG_DIFFICULTY.test(fragment) && /\b(will|would|shall|can|could|might|must)\b/i.test(fragment));
 
 export const confidencePromptView = (prompt: string): string => {
 	const stripped = prompt
@@ -269,13 +296,34 @@ export class ClassifierChain {
 					const na = norm(a);
 					return na !== "" && na === norm(b);
 				};
-				const provenanceOk = (e: ProviderEntry | undefined): boolean =>
-					e !== undefined &&
-					e.provenance !== undefined &&
-					typeof e.provenance === "object" &&
-					e.provenance !== null &&
-					registeredProvenance.has(e.provenance as object) &&
-					e.provider.provenance === e.provenance;
+				const provenanceOk = (e: ProviderEntry | undefined): boolean => {
+					if (
+						e === undefined ||
+						e.provenance === undefined ||
+						typeof e.provenance !== "object" ||
+						e.provenance === null ||
+						!registeredProvenance.has(e.provenance as object) ||
+						e.provider.provenance !== e.provenance
+					) return false;
+					// F-4: the token's bound identity must match the provider's
+					// captured (and still-current) id/endpoint/model exactly.
+					const binding = provenanceBindings.get(e.provenance as object);
+					return (
+						binding !== undefined &&
+						binding.id !== "" &&
+						binding.id === norm(e.sourceId) &&
+						binding.id === norm(e.provider.sourceId) &&
+						binding.endpoint === norm(e.endpoint) &&
+						binding.endpoint === norm(e.provider.endpoint) &&
+						binding.model === norm(e.model) &&
+						binding.model === norm(e.provider.model)
+					);
+				};
+				// F-4: endpoint/model are mandatory for grafting — omitted
+				// identity on either side is never independent (sharesIdentity
+				// on empties must not pass by vacuity).
+				const distinctIdentity = (a: unknown, b: unknown): boolean =>
+					norm(a) !== "" && norm(b) !== "" && norm(a) !== norm(b);
 				const independent =
 					provider !== tierEntry?.provider &&
 					entry.classifyFn !== undefined &&
@@ -291,6 +339,8 @@ export class ClassifierChain {
 					provenanceOk(entry) &&
 					provenanceOk(tierEntry) &&
 					entry.provenance !== tierEntry.provenance &&
+					distinctIdentity(entry.endpoint, tierEntry.endpoint) &&
+					distinctIdentity(entry.model, tierEntry.model) &&
 					!(sharesIdentity(entry.endpoint, tierEntry.endpoint) && entry.endpoint === provider.endpoint) &&
 					!(sharesIdentity(entry.model, tierEntry.model) && entry.model === provider.model) &&
 					!sharesIdentity(provider.endpoint, tierEntry.provider.endpoint) &&
@@ -361,6 +411,27 @@ export function redactSecrets(text: string): string {
 		if (words.length >= 3 && words.some((w) => CLAUSE_WORDS.has(w))) return 0;
 		return value.length;
 	};
+	// F-1: strong (unambiguous) labels consume only the credential itself:
+	// a credential-shaped first token, or a plain passphrase run stopping
+	// BEFORE any clause/function word, so ordinary trailing context
+	// ("then deploy", countervailing "this is easy") is never deleted
+	// before classification / donor-view comparison.
+	const strongConsumeLen = (value: string): number => {
+		const quoted = value.match(/^"[^"]*"|^'[^']*'/);
+		if (quoted) return quoted[0].length;
+		let end = value.length;
+		let seenPlain = false;
+		for (const tok of value.matchAll(/[^\s,;}\]]+/g)) {
+			const raw = tok[0];
+			const word = raw.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
+			const shaped = /\d/.test(raw) || /[_=+\/]/.test(raw) || (/[a-z]/.test(raw) && /[A-Z]/.test(raw) && !/^[A-Z][a-z]+$/.test(raw)) || raw.length >= 20;
+			if (shaped) return tok.index + raw.length;
+			if (seenPlain && CLAUSE_WORDS.has(word)) { end = Math.max(0, tok.index - 1); break; }
+			seenPlain = true;
+			end = tok.index + raw.length;
+		}
+		return end;
+	};
 	return (
 		text
 			.replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, "[REDACTED]")
@@ -372,7 +443,7 @@ export function redactSecrets(text: string): string {
 			)
 			// Query-string secrets (incl. URL-encoded keys): ?token=..&access_token=..
 			.replace(
-				/([?&][\w.%+-]*?(?:api[_-]?key|apikey|secret|password|passwd|passphrase|pass|pin|otp|totp|passcode|2fa|mfa|pwd|mnemonic|seed[\w.%+-]*|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|credential|code)[\w.%+-]*=)[^&\s]+/gi,
+				/([?&](?:[\w.%+-]*?[-._%+])?(?:api[_-]?key|apikey|secret|password|passwd|passphrase|pass|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|pwd|mnemonic|seed[\w.%+-]*|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|credential|code)[\w.%+-]*=)[^&\s]+/gi,
 				"$1[REDACTED]",
 			)
 			// Credential-bearing URLs: scheme://user:pass@host, //user:pass@host,
@@ -399,9 +470,12 @@ export function redactSecrets(text: string): string {
 			// space-separated passphrase is consumed whole, not just its
 			// first word.
 			.replace(
-				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\n]+)/gi,
+				/((?:["']?(?:[\w.-]*?[-._])?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\n]+)/gi,
 				(m, label: string, value: string) => {
-					if (!isAmbiguousLabel(label)) return `${label}[REDACTED]`;
+					if (!isAmbiguousLabel(label)) {
+						const n = strongConsumeLen(value);
+						return n === 0 ? m : `${label}[REDACTED]${value.slice(n)}`;
+					}
 					const n = credPrefixLen(value);
 					return n === 0 ? m : `${label}[REDACTED]${value.slice(n)}`;
 				},
@@ -410,7 +484,7 @@ export function redactSecrets(text: string): string {
 			// as assignments consume only the credential value (one token
 			// or a quoted span), never the remainder of the line.
 			.replace(
-				/((?:["']?[\w.-]*?(?:code|pass|token|session|auth)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
+				/((?:["']?(?:[\w.-]*?[-._])?(?:code|pass|token|session|auth)(?![a-z])[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
 				"$1[REDACTED]",
 			)
 			// Keyword + whitespace value form (no := assignment), quoted or bare
@@ -422,7 +496,10 @@ export function redactSecrets(text: string): string {
 			.replace(
 				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|auth|signature|cookie|authorization|credentials?)\b\s+((?:is\s+)?)("[^"]+"|'[^']+'|[^\n]+)/gi,
 				(m, label: string, isPart: string, value: string) => {
-					if (isPart && !isAmbiguousLabel(label)) return `${label} [REDACTED]`;
+					if (!isAmbiguousLabel(label)) {
+						const n = strongConsumeLen(value);
+						return n === 0 ? m : `${label} [REDACTED]${value.slice(n)}`;
+					}
 					const n = credPrefixLen(value);
 					if (n === 0) return m;
 					if (isPart) return n >= value.length ? `${label} [REDACTED]` : `${label} [REDACTED]${value.slice(n)}`;
@@ -526,7 +603,7 @@ const safeEmit = (
  * merges it from a different provider), never from the same Jev response. A
  * malformed or failed answer is a failed classification, never a guessed tier.
  */
-const JEV_PROVENANCE = classifierProvenance("jev");
+// Jev provenance is minted per adapter instance, bound to its endpoint/model below (F-4).
 
 export function createJevTierClassifier(options: {
 	enabled: boolean;
@@ -546,7 +623,9 @@ export function createJevTierClassifier(options: {
 	return {
 		name: "jev",
 		sourceId: "jev",
-		provenance: JEV_PROVENANCE,
+		endpoint: "jev-decisions",
+		model: model ?? "jev",
+		provenance: classifierProvenance("jev", "jev-decisions", model ?? "jev"),
 		async classify(input: ClassifierInput): Promise<ClassifierOutcome> {
 			try {
 				if (!canSendToJev?.(input)) {

@@ -75,8 +75,8 @@ function validatedOutPath(arg: string): string {
  * (each step relative to the previous fd, O_NOFOLLOW), then open the final
  * component relative to the parent fd and check the opened file (regular,
  * link count 1) BEFORE truncating, so a swapped-in symlink or a hardlink
- * to a trusted document is never truncated. Falls back to a revalidated
- * path open with the same opened-file checks.
+ * to a trusted document is never truncated. No path-based fallback:
+ * if the fd-relative walk is unavailable the write fails closed (F-2).
  */
 function writeReport(dest: string, report: string): void {
 	validatedOutPath(dest);
@@ -104,26 +104,13 @@ function writeReport(dest: string, report: string): void {
 			closeSync(fd);
 		}
 	} catch (error) {
-		if (dirFd !== undefined) {
-			try { closeSync(dirFd); } catch { /* already closed */ }
-			dirFd = undefined;
-			// Only fall back when the fd-relative walk itself is
-			// unavailable; a check failure on an opened file (symlink,
-			// hardlink, not regular) must fail closed, not retry by path.
-			// F-7: ELOOP/symlink failures from the fd-relative walk fail
-			// closed; a by-path retry would follow a swapped intermediate
-			// symlink outside the work tree.
-			const code = (error as NodeJS.ErrnoException | undefined)?.code;
-			if (code === "ELOOP" || (error instanceof Error && (/regular single-link/.test(error.message) || /ELOOP|too many levels of symbolic links|symlink/i.test(error.message)))) throw error;
-			const fd = openSync(dest, constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK | nofollow, 0o666);
-			try {
-				writeChecked(fd);
-			} finally {
-				closeSync(fd);
-			}
-		} else {
-			throw error;
-		}
+		// F-2: fail closed on ANY walk/open/check failure. A by-path
+		// fallback open would follow intermediate symlinks swapped in
+		// after validatedOutPath's point-in-time lstat checks (only the
+		// final component had O_NOFOLLOW), defeating containment — e.g.
+		// ENOENT for /proc/self/fd on non-Linux hosts must not retry by
+		// pathname. Revalidating dest here would still race the open.
+		throw error;
 	} finally {
 		if (dirFd !== undefined) {
 			try { closeSync(dirFd); } catch { /* already closed */ }

@@ -19,7 +19,6 @@ export {
 } from "./accounting.ts";
 export {
 	ClassifierChain,
-	classifierProvenance,
 	createJevTierClassifier,
 	type ClassifierInput,
 	type JevAdapterEvent,

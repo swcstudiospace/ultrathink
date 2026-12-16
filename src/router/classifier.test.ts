@@ -13,15 +13,21 @@ import {
 import type { ClassifierOutcome, RouterClassifierConfig } from "./types.ts";
 import type { JevDecideRequest, JevDecideResult } from "./classifier.ts";
 
-const stub = (outcome: ClassifierOutcome | Error, sourceId?: string): TierClassifier => ({
-	name: "stub",
-	sourceId,
-	provenance: sourceId ? classifierProvenance(sourceId) : undefined,
-	async classify() {
-		if (outcome instanceof Error) throw outcome;
-		return outcome;
-	},
-});
+const stub = (outcome: ClassifierOutcome | Error, sourceId?: string): TierClassifier => {
+	const endpoint = sourceId ? `endpoint-${sourceId}` : undefined;
+	const model = sourceId ? `model-${sourceId}` : undefined;
+	return {
+		name: "stub",
+		sourceId,
+		endpoint,
+		model,
+		provenance: sourceId ? classifierProvenance(sourceId, endpoint, model) : undefined,
+		async classify() {
+			if (outcome instanceof Error) throw outcome;
+			return outcome;
+		},
+	};
+};
 const consent = () => true;
 
 describe("classifier chain", () => {
@@ -285,6 +291,44 @@ describe("classifier chain", () => {
 		expect(redactSecrets("signature verification must happen before deploy")).toBe("signature verification must happen before deploy");
 	});
 
+	test("round-4: shipping: survives, strong labels preserve trailing clause, paraphrase editors steering, provenance binding", async () => {
+		// F-1: 'pin' inside 'shipping' is not a credential label; trailing
+		// ordinary clause after a strong label survives redaction.
+		expect(redactSecrets("shipping: calculate cost by weight")).toBe("shipping: calculate cost by weight");
+		expect(redactSecrets("api_key=abc123secret and deploy now")).toContain("deploy now");
+		expect(redactSecrets("api_key=abc123secret and deploy now")).not.toContain("abc123secret");
+		// F-3: paraphrase outside the old finite lists still cannot graft.
+		const paraphrase = "this excruciating undertaking will overwhelm ordinary editors";
+		expect(confidencePromptView(paraphrase)).not.toMatch(/excruciating|overwhelm|editors/);
+		const steered = new ClassifierChain([
+			stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"),
+			stub({ status: "ok", tier: "high", confidenceScore: 0.05 }, "src-b"),
+		]);
+		expect(await steered.classify({ prompt: paraphrase })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		// F-4: distinct tokens but omitted endpoint/model prove nothing.
+		const unbound = (sourceId: string, outcome: ClassifierOutcome): TierClassifier => ({
+			name: "w", sourceId,
+			provenance: classifierProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`),
+			async classify() { return outcome; },
+		});
+		const noIdentity = new ClassifierChain([
+			unbound("one", { status: "ok", tier: "high", confidenceScore: null }),
+			unbound("two", { status: "ok", tier: "high", confidenceScore: 0.1 }),
+		]);
+		expect(await noIdentity.classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		// F-4: two wrappers over one backend (same endpoint/model) cannot graft.
+		const sharedBackend = (sourceId: string, outcome: ClassifierOutcome): TierClassifier => ({
+			name: "w", sourceId, endpoint: "ep-shared", model: "m-shared",
+			provenance: classifierProvenance(sourceId, "ep-shared", "m-shared"),
+			async classify() { return outcome; },
+		});
+		const sameBackend = new ClassifierChain([
+			sharedBackend("one", { status: "ok", tier: "high", confidenceScore: null }),
+			sharedBackend("two", { status: "ok", tier: "high", confidenceScore: 0.1 }),
+		]);
+		expect(await sameBackend.classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+	});
+
 	test("throwing providers count as failed; all failed → failed", async () => {
 		const chain = new ClassifierChain([stub(new Error("boom")), stub({ status: "failed" })]);
 		expect(await chain.classify({ prompt: "x" })).toEqual({ status: "failed" });
@@ -331,7 +375,7 @@ describe("jev adapter (behind config, on the Decisions path)", () => {
 		expect(redactSecrets("password: correct horse battery staple")).toBe("password: [REDACTED]");
 		expect(redactSecrets("password is correct horse battery staple")).toBe("password [REDACTED]");
 		expect(redactSecrets("password: correct horse, then deploy")).toBe(
-			"password: [REDACTED]",
+			"password: [REDACTED] then deploy",
 		);
 		// F-2: passphrase/pwd/mnemonic/seed-phrase labels and comma tails.
 		for (const word of ["correct", "horse", "battery", "staple"]) {

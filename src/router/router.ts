@@ -64,14 +64,11 @@ const sanitizeScore = (score: number | null | undefined): number | null =>
 
 /**
  * Ledger of Wonder traces this module actually issued in this process.
- * One fingerprint per decision id, never evicted: evicting an early entry
- * would retroactively make a legitimate creator/heir untraceable merely
- * because later traces were registered. Bound (F-5): one entry per genuine
- * Wonder decision routed in this process, retained for the process
- * lifetime; a long-lived host process therefore grows O(Wonder turns) and
- * must restart (or snapshot the guardrail) to reclaim it. Creators are
- * never evicted because guardrail() traces early escalations for the life
- * of the process. The fingerprint binds the actual
+ * One fingerprint per decision id, bounded (F-5): TTL-expired traces are
+ * pruned and, past MAX_ISSUED_WONDER_TRACES, the oldest traces are
+ * FIFO-evicted, so a long-lived host grows O(MAX), not O(Wonder turns).
+ * Eviction trades away traceability of very old escalations — those are
+ * past the inheritance TTL/hop bounds in any case. The fingerprint binds the actual
  * model/label/phase (and every other guardrail-relevant field), so a
  * recorded copy mutated in any of them no longer matches. Inheritance
  * checks the supplied decision as-is against this ledger — no
@@ -94,7 +91,7 @@ const traceFingerprint = (d: RoutingDecision): string =>
 		d.signals?.heuristicTier ?? "", d.signals?.heuristicRule ?? "",
 	]);
 
-/** Retained for compatibility; traces are NOT FIFO-evicted (F-6): eviction would retroactively untrace genuine Wonder turns recorded earlier in the process. */
+/** Bound on retained issued traces; oldest are FIFO-evicted past this (F-5). */
 export const MAX_ISSUED_WONDER_TRACES = 1024;
 /** Maximum sticky/direct hops one escalation may be inherited through (F-4). */
 export const MAX_WONDER_INHERITANCE_HOPS = 32;
@@ -137,9 +134,18 @@ const registerIssuedWonderTrace = (d: RoutingDecision): void => {
 	if (typeof d.timestamp === "number" && Number.isFinite(d.timestamp) && Number.isFinite(escalationAt) && d.timestamp - escalationAt > WONDER_INHERITANCE_TTL_MS) return;
 	issuedWonderTraces.delete(d.id);
 	issuedWonderTraces.set(d.id, { fingerprint: traceFingerprint(d), depth, escalationAt });
-	// F-6: no FIFO eviction. Guardrail traceability is for the process
-	// lifetime, so a bounded ledger that evicts creators would
-	// retroactively make genuine recorded Wonder turns untraceable.
+	// F-5: keep the ledger bounded — prune TTL-expired traces first, then
+	// FIFO-evict the oldest entries past MAX_ISSUED_WONDER_TRACES.
+	if (typeof d.timestamp === "number" && Number.isFinite(d.timestamp)) {
+		for (const [key, trace] of issuedWonderTraces) {
+			if (d.timestamp - trace.escalationAt > WONDER_INHERITANCE_TTL_MS) issuedWonderTraces.delete(key);
+		}
+	}
+	while (issuedWonderTraces.size > MAX_ISSUED_WONDER_TRACES) {
+		const oldest = issuedWonderTraces.keys().next().value;
+		if (oldest === undefined) break;
+		issuedWonderTraces.delete(oldest);
+	}
 };
 
 /** True iff this module minted this exact Wonder trace in this process (accounting guardrail consumes this). */

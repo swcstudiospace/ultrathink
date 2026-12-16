@@ -235,7 +235,8 @@ describe("routeTurnWithClassifier", () => {
 	test("consults the chain for ordinary turns and skips it for sticky ones", async () => {
 		let calls = 0;
 		const mk = (sourceId: string): TierClassifier => ({
-			name: "stub", sourceId, provenance: classifierProvenance(sourceId),
+			name: "stub", sourceId, endpoint: `endpoint-${sourceId}`, model: `model-${sourceId}`,
+			provenance: classifierProvenance(sourceId, `endpoint-${sourceId}`, `model-${sourceId}`),
 			async classify() {
 				calls += 1;
 				return { status: "ok", tier: "high", confidenceScore: 0.2 };
@@ -267,7 +268,8 @@ describe("routeTurnWithClassifier", () => {
 	test("a continuation whose high pin breaks stickiness consults the classifier and can earn Wonder", async () => {
 		let calls = 0;
 		const mk = (sourceId: string): TierClassifier => ({
-			name: "stub", sourceId, provenance: classifierProvenance(sourceId),
+			name: "stub", sourceId, endpoint: `endpoint-${sourceId}`, model: `model-${sourceId}`,
+			provenance: classifierProvenance(sourceId, `endpoint-${sourceId}`, `model-${sourceId}`),
 			async classify() {
 				calls += 1;
 				return { status: "ok" as const, tier: "high" as const, confidenceScore: 0.2 };
@@ -319,19 +321,20 @@ describe("tier config", () => {
 });
 
 describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () => {
-	test("F-6: trace ledger retains the earliest trace past MAX (no retroactive untraceability)", () => {
+	test("F-5: trace ledger is bounded — oldest traces FIFO-evicted past MAX", () => {
 		const first = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "early-wonder");
-		for (let i = 0; i < MAX_ISSUED_WONDER_TRACES + 2; i++) {
+		for (let i = 0; i < MAX_ISSUED_WONDER_TRACES + 100; i++) {
 			turn({ prompt: "hard", classifier: ok("high", 0.2) }, `later-wonder-${i}`);
 		}
-		expect(hasIssuedWonderTrace(first)).toBe(true);
+		// Bounded ledger: the earliest trace is evicted and can no longer
+		// fund a sticky Wonder heir (fails closed to Default).
+		expect(hasIssuedWonderTrace(first)).toBe(false);
 		const cont = turn(
 			{ prompt: "log", trailingToolResult: true, previousDecision: first },
 			"early-cont",
 		);
-		expect(cont.tier).toBe("high");
-		expect(cont.escalationId).toBe(first.escalationId);
-		expect(hasIssuedWonderTrace(cont)).toBe(true);
+		expect(cont.tier).toBe("medium");
+		expect(cont.escalationId).toBeUndefined();
 	});
 
 	test("F-4: one escalation cannot be perpetuated past the hop cap or TTL", () => {
