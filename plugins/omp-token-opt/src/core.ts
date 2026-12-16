@@ -311,14 +311,20 @@ function isEmptyToolResult(text: string): boolean {
 function graphemeSafeSlice(text: string, limit: number): string {
 	if (text.length <= limit) return text;
 	let out = text.slice(0, limit);
-	const lastCpLen = (): number => {
-		if (out.length === 0) return 0;
-		const last = out.charCodeAt(out.length - 1);
-		return last >= 0xdc00 && last <= 0xdfff && out.length > 1 && out.charCodeAt(out.length - 2) >= 0xd800 && out.charCodeAt(out.length - 2) <= 0xdbff ? 2 : 1;
+	// Decodes the last code point before `end` in `out` (a lone surrogate decodes as itself, never as half a pair).
+	const decodeLast = (end: number): { cp: number; start: number } | null => {
+		if (end <= 0) return null;
+		const last = out.charCodeAt(end - 1);
+		if (last >= 0xdc00 && last <= 0xdfff && end > 1) {
+			const hi = out.charCodeAt(end - 2);
+			if (hi >= 0xd800 && hi <= 0xdbff)
+				return { cp: 0x10000 + ((hi - 0xd800) << 10) + (last - 0xdc00), start: end - 2 };
+		}
+		return { cp: last, start: end - 1 };
 	};
-	const lastCp = (): number => (out.length === 0 ? -1 : (out.codePointAt(out.length - lastCpLen()) ?? -1));
 	const dropLast = (): void => {
-		out = out.slice(0, out.length - lastCpLen());
+		const d = decodeLast(out.length);
+		if (d) out = out.slice(0, d.start);
 	};
 	if (out.length > 0) {
 		const last = out.charCodeAt(out.length - 1);
@@ -332,17 +338,19 @@ function graphemeSafeSlice(text: string, limit: number): string {
 		(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
 		/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
 	while (out.length > 0) {
-		if (lastCp() === 0x200d) {
+		if (decodeLast(out.length)?.cp === 0x200d) {
 			dropLast();
 			break;
 		}
+		// Count only the contiguous RI run at the very end, by code point, excluding any RI joined
+		// to the run by ZWJ (those are not flag pairs and must not affect parity).
 		let trailingRi = 0;
 		for (let end = out.length; end > 0;) {
-			const tail = out.slice(0, end);
-			const cp = tail.codePointAt(tail.length - (tail.charCodeAt(tail.length - 1) >= 0xdc00 && tail.charCodeAt(tail.length - 1) <= 0xdfff && tail.length > 1 ? 2 : 1)) ?? -1;
-			if (cp < 0x1f1e6 || cp > 0x1f1ff) break;
+			const d = decodeLast(end);
+			if (!d || d.cp < 0x1f1e6 || d.cp > 0x1f1ff) break;
+			if (decodeLast(d.start)?.cp === 0x200d) break;
 			trailingRi += 1;
-			end -= 2;
+			end = d.start;
 		}
 		if (trailingRi % 2 === 1) {
 			dropLast();
@@ -506,6 +514,34 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function normalizeRecord(baseline: number, current: number, text: string): void {
 		record({ at: Date.now(), source: "normalize", baseline, current, saved: baseline - current });
 		spendBudget(text);
+	}
+
+	/**
+	 * Telescoping booking (joined -> normalized -> emitted) with exactly one budget spend of the
+	 * emitted text: a normalize point when normalization itself saved, a compress point when the
+	 * emitted text shrank below the compress baseline, covering every path (main/rtk/skim) so a
+	 * sanitized-but-unshrunk result can never skip spendBudget and exceed the session budget.
+	 */
+	function bookTelescoped(baseline: number, normalizedTokens: number, emittedText: string): void {
+		const emittedTokens = estimateTokens(emittedText);
+		const compressBaseline = Math.min(baseline, normalizedTokens);
+		const hasNormalize = normalizedTokens < baseline && emittedTokens < baseline;
+		const hasCompress = emittedTokens < compressBaseline;
+		if (hasNormalize && !hasCompress) {
+			normalizeRecord(baseline, normalizedTokens, emittedText);
+			return;
+		}
+		if (hasNormalize) {
+			record({
+				at: Date.now(),
+				source: "normalize",
+				baseline,
+				current: normalizedTokens,
+				saved: baseline - normalizedTokens,
+			});
+		}
+		if (hasCompress) compressRecord(compressBaseline, emittedTokens, emittedText);
+		else spendBudget(emittedText);
 	}
 
 	function activeSession(): string {
@@ -847,21 +883,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const shrunk = normalized.length > rtkCap ? shrinkToolText(normalized, rtkCap) : null;
 						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
 						const emitted = rewrite(out);
-						const emittedTokens = estimateTokens(emitted.text);
-						if (emittedTokens < baseline) {
-							if (normalizedTokens < baseline) {
-								record({
-									at: Date.now(),
-									source: "normalize",
-									baseline,
-									current: normalizedTokens,
-									saved: baseline - normalizedTokens,
-								});
-							}
-							const compressBaseline = Math.min(baseline, normalizedTokens);
-							if (emittedTokens < compressBaseline) compressRecord(compressBaseline, emittedTokens, emitted.text);
-							else spendBudget(emitted.text);
-						} else spendBudget(emitted.text);
+						bookTelescoped(baseline, normalizedTokens, emitted.text);
 						return emitted;
 					}
 				}
@@ -890,23 +912,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (skimSaved || skimShrinkSaved || skimSanitized) {
 					const baseline = estimateTokens(joined);
 					const emitted = rewrite(skimmed);
-					const emittedTokens = estimateTokens(emitted.text);
 					// Telescoping split (joined -> normalized joined -> emitted); book only when the
 					// final emitted text actually saves against the original baseline.
-					const compressBaseline = skimSanitized ? Math.min(baseline, estimateTokens(skimBase)) : baseline;
-					if (emittedTokens < baseline) {
-						if (skimSanitized && compressBaseline < baseline) {
-							record({
-								at: Date.now(),
-								source: "normalize",
-								baseline,
-								current: compressBaseline,
-								saved: baseline - compressBaseline,
-							});
-						}
-						if (compressBaseline > emittedTokens) compressRecord(compressBaseline, emittedTokens, emitted.text);
-						else spendBudget(emitted.text);
-					} else spendBudget(emitted.text);
+					bookTelescoped(baseline, skimSanitized ? estimateTokens(skimBase) : baseline, emitted.text);
 					return emitted;
 				}
 			}
@@ -925,7 +933,6 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = estimateTokens(joined);
 			const emitted = rewrite(out);
-			const emittedTokens = estimateTokens(emitted.text);
 			if (!sanitized && shrunk.saved === 0) {
 				spendBudget(joined);
 				return undefined;
@@ -933,22 +940,19 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// Telescoping split (joined -> normalized -> emitted); the compress baseline is the
 			// normalized token count, never a pre-rewrite estimate.
 			const normalizedTokens = estimateTokens(text);
-			if (emittedTokens < baseline) {
-				if (sanitized && normalizedTokens < baseline) {
-					record({
-						at: Date.now(),
-						source: "normalize",
-						baseline,
-						current: normalizedTokens,
-						saved: baseline - normalizedTokens,
-					});
-				}
-				const compressBaseline = sanitized ? Math.min(baseline, normalizedTokens) : baseline;
-				if (emittedTokens < compressBaseline) compressRecord(compressBaseline, emittedTokens, emitted.text);
-				else spendBudget(emitted.text);
-			} else spendBudget(emitted.text);
+			bookTelescoped(baseline, sanitized ? normalizedTokens : baseline, emitted.text);
 			return emitted;
 		} catch {
+			// Fail closed when normalization is on: never emit the raw joined text (ESC/C1/bare CR
+			// intact) because a scanner/shrink/ledger step threw. Re-emit a sanitized fallback;
+			// if even that throws, emit nothing rather than the unsanitized original.
+			if (flags.normalizeOutput) {
+				try {
+					return { text: normalizeOutput((event.texts ?? []).join("\n")) };
+				} catch {
+					return { text: "" };
+				}
+			}
 			return undefined;
 		}
 	});

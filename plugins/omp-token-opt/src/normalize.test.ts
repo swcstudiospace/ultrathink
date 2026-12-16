@@ -486,4 +486,58 @@ describe("normalizeOutput through the core", () => {
 			expect(c.ok(again?.text ?? "")).toBe(true);
 		}
 	});
+
+	test("mixed strong RTL/LTR runs are isolated (F-1)", () => {
+		const he = "\u05e9\u05dc\u05d5\u05dd";
+		expect(normalizeOutput(`PASS ${he} file`)).toBe(`\u2066PASS\u2069 \u2067${he}\u2069 \u2066file\u2069`);
+		expect(normalizeCheckedOutput(he)).toEqual({ text: he, sanitized: false });
+	});
+	test("unassigned astral points do not preserve ZWJ/FE0F as emoji (F-6)", () => {
+		const cp = "\u{1f7ff}";
+		expect(normalizeOutput(`${cp}\u200d${cp}`)).toBe(`${cp}${cp}`);
+		expect(normalizeOutput(`${cp}\ufe0f`)).toBe(cp);
+	});
+	test("headTail keeps a tail RI pair on a boundary and drops a split pair's orphan (F-3)", () => {
+		const pair = "\u{1f1e6}\u{1f1e7}";
+		const t1 = `${"a".repeat(396)}${pair}${"x".repeat(196)}`;
+		const o1 = shrinkToolText(t1, 500).text;
+		expect(o1.slice(o1.lastIndexOf("\n") + 1).startsWith(pair)).toBe(true);
+		const t2 = `${"a".repeat(395)}${pair}${"x".repeat(198)}`;
+		const o2 = shrinkToolText(t2, 500).text;
+		expect(o2.slice(o2.lastIndexOf("\n") + 1).startsWith("x")).toBe(true);
+	});
+	test("on: dedupe slice excludes ZWJ-joined RI from parity (F-4)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f4-zwj" });
+		const path = `${"a".repeat(75)}\u{1f1e6}\u200d\u{1f1e7}${"b".repeat(20)}`;
+		await host.emit("toolResult", { toolName: "grep", input: { path }, texts: [coloured] });
+		const again = await host.emit("toolResult", { toolName: "grep", input: { path }, texts: [coloured] });
+		expect((again?.text ?? "").endsWith("\u{1f1e7}")).toBe(true);
+	});
+	test("on: a toolResult handler failure fails closed, never raw (F-2)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f2-failclosed" });
+		const bad = { toString() { throw new Error("boom"); } } as unknown as string;
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [bad] });
+		expect(reply?.text).toBe("");
+	});
+	test("on: sanitized-but-unshrunk result spends session budget (F-5)", async () => {
+		useHome();
+		process.env.TOKEN_OPT_SESSION_TOKEN_BUDGET = "100000";
+		try {
+			const host = new FakeHost();
+			createTokenOpt(host, {
+				flags: { ...ALL_FLAGS_OFF, normalizeOutput: true, sessionBudget: true },
+				rtkBinary: () => null,
+				rtkExtensionPresent: () => false,
+			});
+			await host.emit("sessionStart", { sessionId: "norm-f5-budget" });
+			delete process.env.TOKEN_OPT_SESSION_TOKEN_BUDGET;
+			const reply = await host.emit("toolResult", { toolName: "bash", texts: ["\x1b[32mok\x1b[0m ".repeat(20)] });
+			const notes = await host.runCommand("token-status", "");
+			expect(notes[0]?.message).toContain(`budget normal used ${estimateTokens(reply?.text ?? "")} limit 100000`);
+		} finally {
+			delete process.env.TOKEN_OPT_SESSION_TOKEN_BUDGET;
+		}
+	});
 });

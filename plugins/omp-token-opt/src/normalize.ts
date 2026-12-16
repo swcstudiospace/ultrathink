@@ -87,7 +87,12 @@ function isSupplementaryVariationSelector(cp: number): boolean {
 /** A code point that can be one side of an emoji sequence (pictograph, flag component, skin tone, symbol, keycap base). */
 function isEmojiCodePoint(cp: number): boolean {
 	if (cp < 0x2000) return cp === 0x00a9 || cp === 0x00ae || isKeycapBase(cp) || hasProperty(EMOJI_RE, cp);
-	if (cp >= 0x1f000 && cp <= 0x1faff) return true;
+	if (cp >= 0x1f000 && cp <= 0x1faff)
+		return (
+			hasProperty(EMOJI_RE, cp) ||
+			hasProperty(EMOJI_PRESENTATION_RE, cp) ||
+			(EMOJI_RE === null && EMOJI_PRESENTATION_RE === null && cp >= 0x1f300)
+		);
 	if (cp >= 0x2000 && cp <= 0x2bff) return hasProperty(EMOJI_RE, cp) || cp === 0x203c || cp === 0x2049;
 	if (cp === 0x3030 || cp === 0x303d || cp === 0x3297 || cp === 0x3299) return true;
 	return hasProperty(EMOJI_RE, cp);
@@ -102,6 +107,68 @@ function codePointAt(text: string, index: number): { cp: number; len: number } |
 		if (lo >= 0xdc00 && lo <= 0xdfff) return { cp: 0x10000 + ((code - 0xd800) << 10) + (lo - 0xdc00), len: 2 };
 	}
 	return { cp: code, len: 1 };
+}
+
+const LETTER_RE = unicodeRegExp("\\p{L}");
+
+/** Strong RTL letters (Hebrew/Arabic/Syriac/Thaana/Nko/Samaritan/Mandaic/Adlam and presentation forms). */
+function isStrongRtl(cp: number): boolean {
+	const inRange =
+		(cp >= 0x0590 && cp <= 0x05ff) ||
+		(cp >= 0x0600 && cp <= 0x06ff) ||
+		(cp >= 0x0700 && cp <= 0x074f) ||
+		(cp >= 0x0750 && cp <= 0x077f) ||
+		(cp >= 0x0780 && cp <= 0x07bf) ||
+		(cp >= 0x07c0 && cp <= 0x07ff) ||
+		(cp >= 0x0800 && cp <= 0x085f) ||
+		(cp >= 0x08a0 && cp <= 0x08ff) ||
+		(cp >= 0xfb1d && cp <= 0xfb4f) ||
+		(cp >= 0xfb50 && cp <= 0xfdff) ||
+		(cp >= 0xfe70 && cp <= 0xfeff) ||
+		(cp >= 0x1e900 && cp <= 0x1e95f);
+	return inRange && (LETTER_RE === null || hasProperty(LETTER_RE, cp));
+}
+
+/**
+ * Neutralizes intrinsic directionality: on a line mixing strong LTR and strong RTL runs, each run is
+ * wrapped in a directional isolate (LRI/RLI...PDI) so a strong run (e.g. a Hebrew filename fragment)
+ * cannot visually reorder surrounding Latin PASS/FAIL text. Single-direction lines are unchanged.
+ */
+function neutralizeMixedDirection(text: string): { text: string; runs: number } {
+	let runs = 0;
+	const lines = text.split("\n").map((line) => {
+		const toks: { s: string; dir: "ltr" | "rtl" | "mark" | "other" }[] = [];
+		for (let i = 0; i < line.length;) {
+			const d = codePointAt(line, i);
+			if (!d) break;
+			let dir: "ltr" | "rtl" | "mark" | "other" = "other";
+			if (isStrongRtl(d.cp)) dir = "rtl";
+			else if (hasProperty(LETTER_RE, d.cp)) dir = "ltr";
+			else if (d.cp === 0x200d || hasProperty(MARK_RE, d.cp) || hasProperty(SPACE_MARK_RE, d.cp)) dir = "mark";
+			toks.push({ s: line.slice(i, i + d.len), dir });
+			i += d.len;
+		}
+		if (!toks.some((t) => t.dir === "ltr") || !toks.some((t) => t.dir === "rtl")) return line;
+		let res = "";
+		for (let idx = 0; idx < toks.length;) {
+			const t = toks[idx] as (typeof toks)[number];
+			if (t.dir !== "ltr" && t.dir !== "rtl") {
+				res += t.s;
+				idx += 1;
+				continue;
+			}
+			let run = t.s;
+			idx += 1;
+			while (idx < toks.length && (toks[idx]?.dir === t.dir || toks[idx]?.dir === "mark")) {
+				run += toks[idx]?.s;
+				idx += 1;
+			}
+			res += (t.dir === "rtl" ? "\u2067" : "\u2066") + run + "\u2069";
+			runs += 1;
+		}
+		return res;
+	});
+	return { text: lines.join("\n"), runs };
 }
 
 // CSI body after ESC[ or U+009B: parameter bytes (0x30-0x3F), intermediates (0x20-0x2F), one final byte (0x40-0x7E).
@@ -584,7 +651,9 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 		}
 		i += 1;
 	}
-	return { text: out, sanitized };
+	const neutralized = neutralizeMixedDirection(out);
+	if (neutralized.runs > 0) sanitized = true;
+	return { text: neutralized.text, sanitized };
 }
 
 export function normalizeOutput(text: string): string {
