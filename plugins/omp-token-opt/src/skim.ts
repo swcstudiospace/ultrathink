@@ -4,6 +4,8 @@ const SKIM_LINE =
 const SKIM_MIN_CHARS = 12_000;
 const SKIM_MAX_LINES = 80;
 const SKIM_ARCHIVE_CAP = 8;
+/** Total entries across all owners; discarded instances never clear their own, so this bounds the module-global map. */
+const SKIM_ARCHIVE_GLOBAL_CAP = 64;
 /** Cap applied via the end bound for in-contract spans; the fallback preserves slice semantics. */
 const SPAN_MAX_LINES = 200;
 
@@ -64,6 +66,12 @@ export function rememberSkim(path: string, original: string, owner?: string): vo
 		}
 		if (owned > SKIM_ARCHIVE_CAP) continue;
 		break;
+	}
+	// Global bound: evict oldest entries (insertion order) across owners.
+	while (skimArchive.size > SKIM_ARCHIVE_GLOBAL_CAP) {
+		const oldest = skimArchive.keys().next().value;
+		if (oldest === undefined || oldest === key) break;
+		skimArchive.delete(oldest);
 	}
 }
 

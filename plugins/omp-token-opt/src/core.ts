@@ -378,7 +378,6 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	/** One `rtk gain` at a time; hook-driven calls are rate limited and a skipped one schedules a trailing read, /token-status forces a fresh read. */
 	const refreshRtkDelta = createTrailingRefresh(readRtkDelta, RTK_REFRESH_MIN_MS);
 	const seenResults = new Map<string, BoundedSet>();
-	let resultSeq = 0;
 	// Per-instance random namespace: the skim archive is module-global, so two
 	// instances in one process must not mint the same predictable recovery keys.
 	const instanceNamespace = randomBytes(8).toString("hex");
@@ -785,13 +784,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				return undefined;
 			}
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
-				let skimmed = skimSource(joined, event.input.path);
-				if (skimmed.length < joined.length)
-					rememberSkim(
-						event.input.path,
-						flags.normalizeOutput ? normalizeOutput(joined) : joined,
-						archiveOwner(),
-					);
+				// Skim from the normalized text so escapes never reach the visible view, matching the archive.
+				const sourceText = flags.normalizeOutput ? normalizeOutput(joined) : joined;
+				let skimmed = skimSource(sourceText, event.input.path);
+				if (skimmed.length < sourceText.length)
+					rememberSkim(event.input.path, sourceText, archiveOwner());
 				if (budget) {
 					skimmed = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP)).text;
 				}
@@ -802,13 +799,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return rewrite(skimmed);
 				}
 			}
-			resultSeq += 1;
 			const sessionNamespace = createHash("sha256")
 				.update(activeSession())
 				.digest("hex")
 				.slice(0, 12);
 			const safeToolName = toolName.replace(/[^A-Za-z0-9_-]/g, "-") || "tool";
-			const recoveryKey = `result:${instanceNamespace}:${sessionNamespace}:${safeToolName}:${resultSeq}`;
+			// Per-result random token: adjacent keys must not be derivable from a marker already in context.
+			const recoveryKey = `result:${instanceNamespace}:${sessionNamespace}:${safeToolName}:${randomBytes(16).toString("hex")}`;
 			const cap = budget ? capFor(budget.handle.tier(), DEFAULT_CAP) : DEFAULT_CAP;
 			const shaped = shapeAndShrink(joined, flags, cap, recoveryKey);
 			if (shaped.current >= shaped.baseline) {

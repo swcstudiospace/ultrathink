@@ -24,6 +24,13 @@ describe("normalizeOutput", () => {
 			"ok link",
 		);
 	});
+	test("BEL ends only OSC; DCS/APC/PM/SOS payloads run to ST", () => {
+		expect(normalizeOutput("\x1bPpay\x07load\x1b\\visible")).toBe("visible");
+		expect(normalizeOutput("\x1b_Gpay\x07load\x1b\\visible")).toBe("visible");
+		expect(normalizeOutput("\x1b^pay\x07load\x1b\\visible")).toBe("visible");
+		expect(normalizeOutput("\x1bXpay\x07load\x1b\\visible")).toBe("visible");
+		expect(normalizeOutput("\x1bPunterminated\x07payload")).toBe("");
+	});
 	test("turns every carriage-return frame into its own line, so no frame is lost", () => {
 		expect(normalizeOutput("progress 10%\rFAIL hidden\rprogress 100%\n")).toBe(
 			"progress 10%\nFAIL hidden\nprogress 100%\n",

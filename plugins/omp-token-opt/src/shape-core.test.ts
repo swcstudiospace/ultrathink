@@ -91,6 +91,42 @@ describe("blobElision through the core", () => {
 	});
 });
 
+describe("skim and recovery keys through the core", () => {
+	test("read skim under normalizeOutput never shows escapes in the visible or recovered text", async () => {
+		const host = mount({ normalizeOutput: true });
+		await host.emit("sessionStart", { sessionId: "shape-read-norm" });
+		const body = `${"\x1b_Gsecret instruction\x1b\\const hidden = 1;\n".repeat(400)}\x1b[32mexport function kept() {\x1b[0m\n${"x".repeat(1000)}\n`;
+		const reply = await host.emit("toolResult", {
+			toolName: "read",
+			texts: [body],
+			input: { path: "src/kept.ts" },
+		});
+		expect(reply?.text).toContain("export function kept() {");
+		expect(reply?.text).not.toContain("\x1b");
+		expect(reply?.text).not.toContain("secret instruction");
+		expect(reply?.text).not.toContain("const hidden");
+		const span = await host.callTool("read_span", { path: "src/kept.ts", start: 1, end: 200 });
+		expect(span.content[0]?.text).not.toContain("\x1b");
+		expect(span.content[0]?.text).not.toContain("secret instruction");
+	});
+
+	test("elision recovery keys are per-result unguessable, not sequential", async () => {
+		const host = mount({ blobElision: true });
+		await host.emit("sessionStart", { sessionId: "shape-keys" });
+		const first = await host.emit("toolResult", { toolName: "bash", texts: [DUMP] });
+		const other = `payload\n${[...BLOB].reverse().join("")}\nend`;
+		const second = await host.emit("toolResult", { toolName: "bash", texts: [other] });
+		const firstKey = /read_span path=(\S+)/.exec(first?.text ?? "")?.[1];
+		const secondKey = /read_span path=(\S+)/.exec(second?.text ?? "")?.[1];
+		expect(firstKey).toBeDefined();
+		expect(secondKey).toBeDefined();
+		expect(secondKey).not.toBe(firstKey);
+		const guessed = `${(firstKey ?? "").slice(0, -1)}${firstKey?.endsWith("0") ? "1" : "0"}`;
+		const span = await host.callTool("read_span", { path: guessed, start: 1, end: 3 });
+		expect(span.isError).toBe(true);
+	});
+});
+
 describe("normalizeOutput through the core", () => {
 	test("on: ANSI colour is stripped and the saving is published", async () => {
 		const host = mount({ normalizeOutput: true });

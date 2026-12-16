@@ -19,6 +19,15 @@ describe("skimSource", () => {
 		expect(out.length).toBeLessThan(body.length);
 	});
 
+	test("the archive is bounded in total across owners that never clear", () => {
+		clearSkimArchive();
+		for (let i = 0; i < 70; i++) rememberSkim(`src/g${i}.ts`, `body${i}`, `owner-${i}`);
+		expect(skimArchiveSize()).toBeLessThanOrEqual(64);
+		expect(readSkimSpan("src/g0.ts", 1, 1, "owner-0")).toBeNull();
+		expect(readSkimSpan("src/g69.ts", 1, 1, "owner-69")).toBe("body69");
+		clearSkimArchive();
+	});
+
 	test("returns the original text when no signature lines exist", () => {
 		const body = `${"const hidden = 1;\n".repeat(800)}`;
 		expect(body.length).toBeGreaterThan(12_000);

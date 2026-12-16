@@ -229,6 +229,7 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 		// from earlier fixtures on the shared host/session ledger.
 		clearSkimArchive();
 		const fixtureHome = mkdtempSync(join(home, "fixture-"));
+		try {
 		const previousHome = process.env.HOME;
 		process.env.HOME = fixtureHome;
 		const emitted: EmittedEvent[] = [];
@@ -271,6 +272,9 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 			toolResult: toolResult ?? null,
 			events: [...emitted],
 		});
+		} finally {
+			rmSync(fixtureHome, { recursive: true, force: true });
+		}
 	}
 	return replays;
 }

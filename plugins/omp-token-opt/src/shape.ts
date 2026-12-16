@@ -6,13 +6,15 @@ import { estimateTokens } from "./estimate.ts";
  *  - elide: lossy but recoverable; long base64/hex runs become a marker and the original goes to the skim archive.
  */
 
-// CSI (SGR colour, cursor movement, erase), OSC/DCS/APC string sequences
-// (hyperlinks, window titles) terminated by BEL or ST, and other ESC sequences
-// (charset selection, save/restore cursor, ...). CSI parameter bytes are
-// 0x30-0x3F (`0` to `?`, covering `:` sub-parameters and `> = < ?` privates),
-// intermediates 0x20-0x2F, final 0x40-0x7E.
+// CSI (SGR colour, cursor movement, erase), OSC string sequences
+// (hyperlinks, window titles) terminated by BEL or ST, DCS/APC/PM/SOS
+// string sequences terminated only by ST (BEL is ordinary payload content
+// there), and other ESC sequences (charset selection, save/restore
+// cursor, ...). CSI parameter bytes are 0x30-0x3F (`0` to `?`, covering
+// `:` sub-parameters and `> = < ?` privates), intermediates 0x20-0x2F,
+// final 0x40-0x7E.
 const ANSI =
-	/\x1b\[[0-?]*[ -/]*[@-~]|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\|(?=\x1b)|$)|\x1b(?:\[[0-?]*[ -/]*|[ -/]*)$|\x1b[ -/]*[0-~]/g;
+	/\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|(?=\x1b)|$)|\x1b[PX^_][^\x1b]*(?:\x1b\\|(?=\x1b)|$)|\x1b(?:\[[0-?]*[ -/]*|[ -/]*)$|\x1b[ -/]*[0-~]/g;
 // Standard and base64url alphabets on a single line.
 const BASE64_RUN = /[A-Za-z0-9+/_-]{400,}={0,2}/g;
 const HEX_RUN = /\b[0-9a-fA-F]{400,}\b/g;
