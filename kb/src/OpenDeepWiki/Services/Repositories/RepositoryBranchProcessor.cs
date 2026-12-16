@@ -223,12 +223,12 @@ public sealed class RepositoryBranchProcessor(
             {
                 foreach (var language in languages)
                 {
-                    var (needsFollowUp, pagesWritten, _) = outcomeByLanguage.GetValueOrDefault(language.Id);
+                    var (needsFollowUp, pagesWritten, hasUnhandledOrphans) = outcomeByLanguage.GetValueOrDefault(language.Id);
                     var state = await new WikiPageGenerationRecordService(context).GetOrCreateStateAsync(language.Id, cancellationToken);
                     state.LastIncrementalRunId = incrementalRunId;
                     state.LastIncrementalMergeSha = workspace.CommitId;
                     state.ConsecutiveFailures = 0;
-                    if (IncrementalUpdateService.IsFollowUpStall(needsFollowUp, pagesWritten))
+                    if (IncrementalUpdateService.IsFollowUpStall(needsFollowUp, pagesWritten, hasUnhandledOrphans))
                     {
                         state.NeedsFollowUpCount++;
                         if (state.NeedsFollowUpCount >= 2 && !state.DriftFlag)
@@ -416,11 +416,13 @@ public sealed class RepositoryBranchProcessor(
             var paths = candidates.Select(c => c.CatalogPath).ToList();
             var rows = await context.WikiPageGenerationRecords.AsNoTracking().Where(r => !r.IsDeleted && r.BranchLanguageId == language.Id && r.Status == WikiPageGenerationRecordStatus.Written && r.AfterContentSha256 != null && paths.Contains(r.CatalogPath)).Join(candidates, r => new { r.CatalogPath, r.CreatedAt }, l => new { l.CatalogPath, CreatedAt = l.Latest }, (r, _) => new { r.CatalogPath, r.AfterContentSha256 }).ToListAsync(cancellationToken);
             var contents = await context.DocCatalogs.AsNoTracking().Where(c => c.BranchLanguageId == language.Id && paths.Contains(c.Path) && !c.IsDeleted).Join(context.DocFiles.Where(d => !d.IsDeleted), c => c.DocFileId, d => d.Id, (c, d) => new { c.Path, d.Content }).ToListAsync(cancellationToken);
-            var byPath = contents.ToDictionary(c => c.Path, c => c.Content, StringComparer.Ordinal);
+            var groupedContents = contents.GroupBy(c => c.Path, StringComparer.Ordinal).ToList();
+            var byPath = groupedContents.ToDictionary(g => g.Key, g => g.First().Content, StringComparer.Ordinal);
+            var ambiguousPaths = groupedContents.Where(g => g.Select(c => c.Content).Distinct(StringComparer.Ordinal).Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
             foreach (var row in rows)
             {
                 var cur = byPath.GetValueOrDefault(row.CatalogPath);
-                if (cur is not null && !string.Equals(row.AfterContentSha256, WikiContentHash.Sha256Hex(cur), StringComparison.Ordinal))
+                if (ambiguousPaths.Contains(row.CatalogPath) || (cur is not null && !string.Equals(row.AfterContentSha256, WikiContentHash.Sha256Hex(cur), StringComparison.Ordinal)))
                 {
                     var reason = $"hash-ledger-mismatch:{row.CatalogPath}";
                     if (reason.Length > 500) reason = reason[..500];

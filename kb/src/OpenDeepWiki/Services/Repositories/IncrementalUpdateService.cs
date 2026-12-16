@@ -491,7 +491,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 needsFollowUp |= pageResult.NeedsFollowUp;
                 hasUnhandledOrphans |= pageResult.HasUnhandledOrphans;
 
-                await ApplyRunOutcomeToStateAsync(branchLanguage.Id, runId, currentCommitId, pageResult.NeedsFollowUp, cancellationToken, pagesWritten: pageResult.PagesWritten);
+                await ApplyRunOutcomeToStateAsync(branchLanguage.Id, runId, currentCommitId, pageResult.NeedsFollowUp, cancellationToken, pagesWritten: pageResult.PagesWritten, hasUnhandledOrphans: pageResult.HasUnhandledOrphans);
 
                 if (repository.GenerateSkill)
                 {
@@ -923,13 +923,18 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     // withheld, a moving tip re-selects already-written pages, which could
     // starve beyond-cap pages indefinitely if capped runs kept resetting.
     internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten)
+        => IsFollowUpStall(needsFollowUp, pagesWritten, hasUnhandledOrphans: false);
+
+    internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten, bool hasUnhandledOrphans)
     {
         // F-11: any capped run counts. Requiring pagesWritten == 0 reset the
         // counter on every run that wrote any page, so a capped chain whose
         // tip kept moving (re-selecting the first cap) never escalated and
         // burned follow-ups indefinitely.
+        // Unhandled-orphan follow-ups are attacker-controllable (an orphan the
+        // scout cannot legitimately represent) and must not escalate to drift.
         _ = pagesWritten;
-        return needsFollowUp;
+        return needsFollowUp && !hasUnhandledOrphans;
     }
 
     /// <summary>F-5: drift escalation once consecutive failures reach the configured threshold.</summary>
@@ -942,7 +947,8 @@ public class IncrementalUpdateService : IIncrementalUpdateService
         string currentCommitId,
         bool needsFollowUp,
         CancellationToken cancellationToken,
-        int pagesWritten = 0)
+        int pagesWritten = 0,
+        bool hasUnhandledOrphans = false)
     {
         try
         {
@@ -953,7 +959,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             state.LastIncrementalMergeSha = currentCommitId;
             state.ConsecutiveFailures = 0;
 
-            if (IsFollowUpStall(needsFollowUp, pagesWritten))
+            if (IsFollowUpStall(needsFollowUp, pagesWritten, hasUnhandledOrphans))
             {
                 state.NeedsFollowUpCount++;
                 if (state.NeedsFollowUpCount >= 2 && !state.DriftFlag)
@@ -1127,14 +1133,17 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                     doc => doc.Id,
                     (catalog, doc) => new { catalog.Path, doc.Content })
                 .ToListAsync(cancellationToken);
-            var contentByPath = contents.ToDictionary(c => c.Path, c => c.Content, StringComparer.Ordinal);
+            var groupedContents = contents.GroupBy(c => c.Path, StringComparer.Ordinal).ToList();
+            var contentByPath = groupedContents.ToDictionary(g => g.Key, g => g.First().Content, StringComparer.Ordinal);
+            var ambiguousPaths = groupedContents.Where(g => g.Select(c => c.Content).Distinct(StringComparer.Ordinal).Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
 
             foreach (var row in writtenRows)
             {
                 var currentSha = contentByPath.GetValueOrDefault(row.CatalogPath);
 
-                if (currentSha is not null
-                    && !string.Equals(row.AfterContentSha256, WikiContentHash.Sha256Hex(currentSha), StringComparison.Ordinal))
+                if (ambiguousPaths.Contains(row.CatalogPath)
+                    || (currentSha is not null
+                    && !string.Equals(row.AfterContentSha256, WikiContentHash.Sha256Hex(currentSha), StringComparison.Ordinal)))
                 {
                     // F-12: hash-ledger inconsistency is a recorded-drift
                     // trigger (Phase 192 docs): record drift so the next
@@ -1265,9 +1274,10 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     internal static bool ChangedPathSetsEqual(
         IReadOnlyList<ChangedPath> left, IReadOnlyList<ChangedPath> right)
     {
-        static string Key(ChangedPath p) => WikiCatalogLeaf.NormalizePath(p.Path);
-        return new HashSet<string>(left.Select(Key), StringComparer.Ordinal)
-            .SetEquals(right.Select(Key));
+        static string Key(ChangedPath p) =>
+            $"{WikiCatalogLeaf.NormalizePath(p.Path)}\n{(int)p.Status}\n{WikiCatalogLeaf.NormalizePath(p.OldPath ?? string.Empty)}";
+        return new HashSet<string>(left.Where(p => p is not null).Select(Key), StringComparer.Ordinal)
+            .SetEquals(right.Where(p => p is not null).Select(Key));
     }
 
     /// <summary>Scoped-content failures are attacker-controllable (crafted names,
@@ -1276,7 +1286,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     internal static bool IsAttackerControllableScopedFailure(string? error)
     {
         if (string.IsNullOrWhiteSpace(error)) return false;
-        string[] markers = ["no readable attributed source", "symlink target outside", "outside its attributed source set", "outside this page's attributed source set", "no attributed source provenance", "source-unreadable-symlink", "produced no attributed source provenance"];
+        string[] markers = ["no readable attributed source", "symlink target outside", "outside its attributed source set", "outside this page's attributed source set", "no attributed source provenance", "source-unreadable-symlink", "produced no attributed source provenance", "wrote no document", "did not persist a write", "WriteDoc did not persist content"];
         return markers.Any(m => error.Contains(m, StringComparison.OrdinalIgnoreCase));
     }
 

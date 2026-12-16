@@ -831,7 +831,7 @@ Execute the workflow now. The runtime context already contains the directory tre
                     // F-5: on scout failure also delete rows the scout inserted
                     // (incl. colliding duplicates under new Ids); the finally
                     // revert below only restores pre-existing rows by Id.
-                    try { await DeleteScoutInsertedRowsAsync(preScoutCatalogs, preScoutDocFiles); }
+                    try { await DeleteScoutInsertedRowsAsync(branchLanguage.Id, preScoutCatalogs, preScoutDocFiles); }
                     catch (Exception deleteEx) { _logger.LogError(deleteEx, "Failed to delete scout-inserted rows after scout failure."); }
                     throw;
                 }
@@ -2211,10 +2211,9 @@ Exact attributed paths (JSON strings; decode escapes verbatim when calling tools
     /// </summary>
     /// <summary>F-5: scout-failure cleanup — soft-delete catalog/DocFile rows the
     /// scout inserted (Ids absent from the pre-scout snapshot).</summary>
-    private async Task DeleteScoutInsertedRowsAsync(IReadOnlyList<DocCatalog> origCatalogs, IReadOnlyList<DocFile> origDocs)
+    private async Task DeleteScoutInsertedRowsAsync(string branchLanguageId, IReadOnlyList<DocCatalog> origCatalogs, IReadOnlyList<DocFile> origDocs)
     {
-        if (origCatalogs.Count == 0) return;
-        var branchLanguageId = origCatalogs[0].BranchLanguageId;
+        if (string.IsNullOrWhiteSpace(branchLanguageId)) return;
         var preIds = origCatalogs.Select(c => c.Id).ToList();
         var inserted = await _context.DocCatalogs.IgnoreQueryFilters()
             .Where(c => c.BranchLanguageId == branchLanguageId && !c.IsDeleted && !preIds.Contains(c.Id))

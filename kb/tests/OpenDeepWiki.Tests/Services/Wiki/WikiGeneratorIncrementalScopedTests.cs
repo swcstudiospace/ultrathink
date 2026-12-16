@@ -329,6 +329,18 @@ public class WikiGeneratorIncrementalScopedTests
         Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 5));
+        // Unhandled-orphan follow-ups are attacker-controllable: exempt from drift.
+        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 0, hasUnhandledOrphans: true));
+        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0, hasUnhandledOrphans: false));
+    }
+
+    [Fact]
+    public void IsAttackerControllableScopedFailure_IncludesNoWriteFailures()
+    {
+        Assert.True(IncrementalUpdateService.IsAttackerControllableScopedFailure("Scoped page generation for 'x' wrote no document; refusing"));
+        Assert.True(IncrementalUpdateService.IsAttackerControllableScopedFailure("Scoped page generation for 'x' did not persist a write"));
+        Assert.True(IncrementalUpdateService.IsAttackerControllableScopedFailure("required_tool_not_called: WriteDoc did not persist content for catalog path 'x'."));
+        Assert.False(IncrementalUpdateService.IsAttackerControllableScopedFailure("connection reset by peer"));
     }
 
     [Fact]
@@ -356,6 +368,18 @@ public class WikiGeneratorIncrementalScopedTests
         var caseVariant = new[] { new ChangedPath("SRC/auth/login.cs", ChangedPathStatus.Modified) };
         Assert.False(IncrementalUpdateService.ChangedPathSetsEqual(left, caseVariant));
         Assert.True(IncrementalUpdateService.ChangedPathSetsEqual(left, left));
+        // Status-only and rename old-path differences are not identical.
+        Assert.False(IncrementalUpdateService.ChangedPathSetsEqual(left,
+            [new ChangedPath("src/Auth/Login.cs", ChangedPathStatus.Deleted)]));
+        Assert.False(IncrementalUpdateService.ChangedPathSetsEqual(
+            [new ChangedPath("src/b.cs", ChangedPathStatus.Renamed, "src/a.cs")],
+            [new ChangedPath("src/b.cs", ChangedPathStatus.Renamed, "src/c.cs")]));
+        Assert.False(IncrementalUpdateService.ChangedPathSetsEqual(
+            [new ChangedPath("src/b.cs", ChangedPathStatus.Renamed, "src/a.cs")],
+            [new ChangedPath("src/b.cs", ChangedPathStatus.Modified)]));
+        Assert.True(IncrementalUpdateService.ChangedPathSetsEqual(
+            [new ChangedPath("src/b.cs", ChangedPathStatus.Renamed, "src/a.cs")],
+            [new ChangedPath("src/b.cs", ChangedPathStatus.Renamed, "src/a.cs")]));
     }
 
     [Fact]

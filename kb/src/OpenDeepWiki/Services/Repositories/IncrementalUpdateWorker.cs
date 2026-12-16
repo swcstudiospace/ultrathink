@@ -338,6 +338,21 @@ public class IncrementalUpdateWorker : BackgroundService
                     db.ChangeTracker.Clear();
                 }
 
+                if (payloadEnrichedAfterClaim && persisted?.Status != IncrementalUpdateStatus.Pending)
+                {
+                    // Enrichment of a still-Processing row persisted no Pending
+                    // status; persist it now or the enriched payload is stranded.
+                    var tracked = await context.IncrementalUpdateTasks
+                        .FirstOrDefaultAsync(t => t.Id == task.Id, stoppingToken);
+                    if (tracked is not null)
+                    {
+                        tracked.Status = IncrementalUpdateStatus.Pending;
+                        tracked.CompletedAt = null;
+                        tracked.UpdatedAt = DateTime.UtcNow;
+                        await context.SaveChangesAsync(stoppingToken);
+                    }
+                }
+
                 return;
             }
         }
