@@ -41,10 +41,8 @@ separates a fresh review from a repeat), a located finding's line lies in
 the `git diff -U0` between the two heads (no diff available means no
 clear), and enough distinct heads reviewed it clean - one, or two for a
 blocker or a security finding (`CLEAN_HEADS_REQUIRED` in
-`src/ship/findings.ts`). A located finding whose line moved outside those
-ranges while its file changed clears only after two distinct clean heads;
-a finding with no location, or a path-only finding with no line, is never
-auto-addressed. Re-raising a finding resets the count. Identity
+`src/ship/findings.ts`). A finding with no line is never auto-addressed; a
+human waives or disposes of it. Re-raising a finding resets the count. Identity
 across rounds is
 path + kind + the finding's opening text (the line number is not part of
 identity; fixes move lines). A disputed finding is not auto-addressed by

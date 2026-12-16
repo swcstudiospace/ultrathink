@@ -48,7 +48,7 @@ function status(over: Partial<PrStatus> = {}): PrStatus {
 }
 
 /** Scripted run for the fix path: muse exec ok, a dirty tree, each commit lands on a fresh sha, push ok. */
-function fixRun(diff = ""): { run: Run; calls: string[][] } {
+function fixRun(diff = FIX_TOUCHES_F3): { run: Run; calls: string[][] } {
 	const calls: string[][] = [];
 	let commits = 0;
 	const run: Run = (argv) => {
@@ -149,6 +149,10 @@ const base = {
 	securityStages: SECURITY_STAGES_ALL_RAN,
 };
 const pass = (headSha: string) => result({ score: 5, comments: [], headSha });
+/** A located finding and the `git diff -U0` of the fix that rewrote its line: the evidence a clear needs. */
+const FIXABLE = { body: "fix this", path: "src/f.ts", line: 3 };
+const FIX_TOUCHES_F3 =
+	"diff --git a/src/f.ts b/src/f.ts\n--- a/src/f.ts\n+++ b/src/f.ts\n@@ -3 +3 @@\n-old\n+new\n";
 
 describe("runMuseCiReview", () => {
 	test("a first-round 5/5 posts the verdict and arms auto-merge", async () => {
@@ -170,7 +174,7 @@ describe("runMuseCiReview", () => {
 		const fixedSha = String(1).padStart(40, "c");
 		const h = harness({
 			reviews: [
-				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) => result({ score: 3, comments: [FIXABLE], headSha }),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [status(), status({ headSha: fixedSha })],
@@ -293,7 +297,7 @@ describe("runMuseCiReview", () => {
 		let t = 0;
 		const h = harness({
 			reviews: [
-				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) => result({ score: 3, comments: [FIXABLE], headSha }),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [status(), status({ headSha: fixedSha, checks: "none" })],
@@ -312,7 +316,7 @@ describe("runMuseCiReview", () => {
 		let t = 0;
 		const h = harness({
 			reviews: [
-				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) => result({ score: 3, comments: [FIXABLE], headSha }),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [
@@ -339,7 +343,7 @@ describe("runMuseCiReview", () => {
 				return { exitCode: 0, stdout: "", stderr: "" };
 			return baseRun(argv);
 		};
-		const fail = (headSha: string) => result({ score: 2, comments: [{ body: "wrong" }], headSha });
+		const fail = (headSha: string) => result({ score: 2, comments: [FIXABLE], headSha });
 		const h = harness({ reviews: [fail], statuses: [status(), status({ headSha: SHA_B })] });
 		const out = await runMuseCiReview({ ...base, run, ...h });
 		expect(out.status).toBe("blocked");
@@ -361,7 +365,7 @@ describe("runMuseCiReview", () => {
 
 	test("a fix loop that stops without passing states the stop in the verdict comment", async () => {
 		const cleanRun: Run = () => ({ exitCode: 0, stdout: "", stderr: "" });
-		const fail = (headSha: string) => result({ score: 2, comments: [{ body: "wrong" }], headSha });
+		const fail = (headSha: string) => result({ score: 2, comments: [FIXABLE], headSha });
 		const h = harness({ reviews: [fail] });
 		const out = await runMuseCiReview({ ...base, run: cleanRun, ...h });
 		expect(out.status).toBe("blocked");
@@ -380,7 +384,7 @@ describe("runMuseCiReview", () => {
 		const fixedSha = String(1).padStart(40, "c");
 		const h = harness({
 			reviews: [
-				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) => result({ score: 3, comments: [FIXABLE], headSha }),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [status(), status({ headSha: fixedSha })],
@@ -446,8 +450,7 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 		};
 	}
 
-	const failing = (headSha: string) =>
-		result({ score: 3, comments: [{ body: "bad thing" }], headSha });
+	const failing = (headSha: string) => result({ score: 3, comments: [FIXABLE], headSha });
 
 	test("a passing review marks no work order", async () => {
 		const h = escalationHarness({ reviews: [pass], run: cleanTreeRun() });

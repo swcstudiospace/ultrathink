@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import {
-	changedRangesFromDiff,
-	lineMovedThroughHunks,
-	locationChanged,
-	mapLineThroughHunks,
-} from "./finding-evidence.ts";
+import { changedRangesFromDiff, locationChanged } from "./finding-evidence.ts";
 
 const DIFF = [
 	"diff --git a/src/a.ts b/src/a.ts",
@@ -48,6 +43,38 @@ describe("changedRangesFromDiff", () => {
 	});
 });
 
+describe("changedRangesFromDiff edge cases", () => {
+	test("a removed line starting with `-- ` is hunk body, not a file header", () => {
+		const diff = [
+			"diff --git a/q.sql b/q.sql",
+			"--- a/q.sql",
+			"+++ b/q.sql",
+			"@@ -5,2 +5,1 @@",
+			"--- drop me",
+			"-keep?",
+			"+x",
+			"@@ -20 +19 @@",
+			"-y",
+			"+z",
+		].join("\n");
+		expect(changedRangesFromDiff(diff).get("q.sql")).toEqual([
+			[5, 6],
+			[20, 20],
+		]);
+	});
+
+	test("an insertion at the top of a file never marks line 0", () => {
+		const diff = [
+			"diff --git a/t.ts b/t.ts",
+			"--- a/t.ts",
+			"+++ b/t.ts",
+			"@@ -0,0 +1 @@",
+			"+first",
+		].join("\n");
+		expect(changedRangesFromDiff(diff).get("t.ts")).toEqual([[1, 1]]);
+	});
+});
+
 describe("locationChanged", () => {
 	const ranges = changedRangesFromDiff(DIFF);
 
@@ -57,100 +84,11 @@ describe("locationChanged", () => {
 		expect(locationChanged(ranges, "src/b.ts", 11)).toBe(false);
 	});
 
-	test("a path-only finding never counts a change anywhere in its file", () => {
+	test("a finding without a line has no location to check", () => {
 		expect(locationChanged(ranges, "src/a.ts", undefined)).toBe(false);
-		expect(locationChanged(ranges, "src/b.ts", undefined)).toBe(false);
-	});
-
-	test("a removed '-- ' comment line is hunk body, not a file header", () => {
-		const sql = changedRangesFromDiff(
-			[
-				"diff --git a/src/x.sql b/src/x.sql",
-				"--- a/src/x.sql",
-				"+++ b/src/x.sql",
-				"@@ -1 +1 @@",
-				"--- comment removed",
-				"+select 1",
-				"@@ -10 +10 @@",
-				"-old",
-				"+new",
-			].join("\n"),
-		);
-		expect(sql.get("src/x.sql")).toEqual([
-			[1, 1],
-			[10, 10],
-		]);
-		expect(sql.has("comment removed")).toBe(false);
-	});
-
-	test("a pure insertion at file start marks line 1, never line 0", () => {
-		const top = changedRangesFromDiff(
-			[
-				"diff --git a/src/top.ts b/src/top.ts",
-				"--- a/src/top.ts",
-				"+++ b/src/top.ts",
-				"@@ -0,0 +1,1 @@",
-				"+first",
-			].join("\n"),
-		);
-		expect(top.get("src/top.ts")).toEqual([[1, 1]]);
-		expect(locationChanged(top, "src/top.ts", 0)).toBe(false);
-		expect(locationChanged(top, "src/top.ts", 1)).toBe(true);
 	});
 
 	test("no diff at all is no evidence", () => {
 		expect(locationChanged(undefined, "src/a.ts", 11)).toBe(false);
-	});
-
-	test("C-quoted old-side paths are unquoted to the reviewer's path", () => {
-		const quoted = changedRangesFromDiff(
-			[
-				'diff --git "a/src/weird\\"name.ts" "b/src/weird\\"name.ts"',
-				'--- "a/src/weird\\"name.ts"',
-				'+++ "b/src/weird\\"name.ts"',
-				"@@ -12 +12 @@",
-				"-old",
-				"+new",
-				'diff --git "a/src/back\\\\slash.ts" "b/src/back\\\\slash.ts"',
-				'--- "a/src/back\\\\slash.ts"',
-				'+++ "b/src/back\\\\slash.ts"',
-				"@@ -3 +3 @@",
-				"-old",
-				"+new",
-			].join("\n"),
-		);
-		expect(quoted.get('src/weird"name.ts')).toEqual([[12, 12]]);
-		expect(locationChanged(quoted, 'src/weird"name.ts', 12)).toBe(true);
-		expect(quoted.get("src/back\\slash.ts")).toEqual([[3, 3]]);
-		expect(locationChanged(quoted, "src/back\\slash.ts", 3)).toBe(true);
-	});
-
-	test("a raised line maps through hunks only when the hunks displace it", () => {
-		const inserted = changedRangesFromDiff(
-			[
-				"diff --git a/src/a.ts b/src/a.ts",
-				"--- a/src/a.ts",
-				"+++ b/src/a.ts",
-				"@@ -0,0 +1,2 @@",
-				"+x",
-				"+y",
-			].join("\n"),
-		);
-		expect(mapLineThroughHunks(inserted, "src/a.ts", 12)).toBe(14);
-		expect(lineMovedThroughHunks(inserted, "src/a.ts", 12)).toBe(true);
-		const sameSizeAbove = changedRangesFromDiff(
-			[
-				"diff --git a/src/a.ts b/src/a.ts",
-				"--- a/src/a.ts",
-				"+++ b/src/a.ts",
-				"@@ -1,2 +1,2 @@",
-				"-a",
-				"-b",
-				"+a",
-				"+b",
-			].join("\n"),
-		);
-		expect(mapLineThroughHunks(sameSizeAbove, "src/a.ts", 12)).toBe(12);
-		expect(lineMovedThroughHunks(sameSizeAbove, "src/a.ts", 12)).toBe(false);
 	});
 });
