@@ -368,11 +368,8 @@ export function isShellLikeTool(name: string | undefined): boolean {
 	if (tokens.some((token) => token === "shell" || token === "bash" || token === "zsh"))
 		return true;
 	// Single-token compounds with no separator to tokenise (`runshell` after a host lowercases `runShell`, `shellrunner`, `customshell`): a shell/bash/zsh substring in the sole token is still a shell-like name.
-	return (
-		tokens.length === 1 &&
-		(tokens[0] ?? "").includes("shell") ||
-		tokens.length === 1 && ((tokens[0] ?? "").includes("bash") || (tokens[0] ?? "").includes("zsh"))
-	);
+	const sole = tokens.length === 1 ? (tokens[0] ?? "") : "";
+	return sole.length > 0 && (sole.includes("shell") || sole.includes("bash") || sole.includes("zsh"));
 }
 
 export function isKnownNonShellTool(name: string | undefined): boolean {
@@ -670,7 +667,7 @@ function globSegmentMatches(pattern: string, segment: string): boolean {
 		} else re += c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	}
 	try {
-		return new RegExp(`${re}$`, "i").test(segment);
+		return new RegExp(re + "$", "i").test(segment);
 	} catch {
 		return false;
 	}
@@ -679,7 +676,7 @@ function globSegmentMatches(pattern: string, segment: string): boolean {
 /** Glob-shaped paths never literal-prefix-match PLUGIN_ROOT (`$HOME/*/plugins/omp-token-opt/hooks/muse-pre-tool`): a glob segment before a run matching a suffix of the root (then any remainder under it), a sensitive plugin-relative suffix preceded by a glob segment, or a sensitive basename preceded by a glob segment all resolve under the tree once the shell expands the glob. */
 function globPathResolvesUnderPluginRoot(value: string, base: string): boolean {
 	const rootSegs = PLUGIN_ROOT.toLowerCase().split("/").filter((s) => s.length > 0);
-	const candidates = [resolve(base, value), isAbsolute(value) ? value : `${base.replace(/\/+$/, "")}/${value}`, value];
+	const candidates = [resolve(base, value), isAbsolute(value) ? value : base.replace(/\/+$/, "") + "/" + value, value];
 	for (const cand of candidates) {
 		const segs = cand.replace(/\\/g, "/").split("/").filter((s) => s.length > 0 && s !== ".");
 		if (!segs.some((s) => /[*?[]/.test(s))) continue;
@@ -869,6 +866,7 @@ export function targetsPluginSource(
 		"source",
 	]);
 	const tokenBase = (t: string): string => t.toLowerCase().split("/").pop() ?? "";
+	const isInterpreterBase = (base: string): boolean => INTERPRETERS.has(base) || /^(?:python|pypy|ruby|perl|php|lua|node|nodejs|dash|ash|ksh|mksh|tclsh)\d*(?:\.\d+)*$/.test(base);
 	// Wrapper prefixes that merely launch the real command, with the flags that consume a following value token: `timeout 5 cmd`, `timeout -k 2 5 cmd`, `sudo -u user cmd`, `env X=1 cmd`, `command cmd`, `exec cmd`, `nice -n 5 cmd`, `stdbuf -oL cmd`-style. `timeout` additionally consumes its duration operand.
 	const WRAPPER_ARG_FLAGS: Record<string, ReadonlySet<string>> = {
 		sudo: new Set(["-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-C", "--chdir", "-D", "--close-from", "-R", "--role", "-T", "--type", "-U", "--user"]),
@@ -1020,6 +1018,17 @@ export function targetsPluginSource(
 				}
 			}
 		}
+		// env -S/--split-string (incl. =/attached/quoted-flag forms), flock <lockfile> CMD, and versioned/unlisted interpreters: an interpreter token in command position (segment start, after env/flock, or after a -S flag) followed by a positional/code flag executes a script even when stripWrappers stops at a flag/lockfile token (`env -S '-u python3 setup'`, `env -S=python3 setup`, `flock lk python3.11 setup`).
+		for (let p = 0; p < toks.length; p++) {
+			const pb = tokenBase((toks[p] ?? "").toLowerCase());
+			if (!isInterpreterBase(pb)) continue;
+			const before = toks.slice(0, p);
+			const ctx = p === 0 || before.some((t) => t === "-S" || t.toLowerCase().startsWith("--split-string") || (t.startsWith("-S") && !t.startsWith("--"))) || before.some((t) => tokenBase(t.toLowerCase()) === "env" || tokenBase(t.toLowerCase()) === "flock");
+			if (!ctx) continue;
+			const tail = toks.slice(p + 1);
+			if (tail.some((t) => { const l = t.toLowerCase(); return l === "-c" || l === "-e" || l === "--eval" || l === "--execute" || l === "-m" || l.startsWith("--module=") || l.startsWith("-c=") || l.startsWith("-e="); })) return true;
+			if (tail.some((t) => t.length > 0 && !t.startsWith("-") && !isAssignment(t))) return true;
+		}
 		const i = stripWrappers(toks);
 		const first = (toks[i] ?? "").toLowerCase();
 		const firstBase = tokenBase(first);
@@ -1121,10 +1130,23 @@ export function targetsPluginSource(
 			const rev = (s: string): string => [...s].reverse().join("");
 			const joinedLits = literals.join("");
 			forms.push(rot13(value), rot13(joinedLits), rev(value), rev(joinedLits), rev(literals.join(" ")), literals.map(rev).join(""), [...literals].reverse().join(""), value.replace(/[*?]/g, ""));
+			// Bounded recursive-descent evaluator: never Function()/eval on untrusted content (a `9**9**9` in chr() would otherwise hang the hook). Lengths, token counts, digits, depth, shifts and absolute values are all capped; `**` is rejected.
 			const evalIntExpr = (expr: string): number | null => {
-				const dec = expr.replace(/0x([0-9a-fA-F]+)/g, (_m, h: string) => String(parseInt(h, 16)));
-				if (!/^[\d\s+\-*/%()&|^~]+$/.test(dec)) return null;
-				try { const v = Function(`"use strict";return (${dec})`)() as unknown; return typeof v === "number" && Number.isFinite(v) ? v : null; } catch { return null; }
+				if (expr.length === 0 || expr.length > 64 || expr.includes("**")) return null;
+				const toks: (number | string)[] = [];
+				for (let p = 0; p < expr.length; ) { const c = expr[p] ?? ""; if (/\s/.test(c)) { p++; continue; } if (c >= "0" && c <= "9") { let num = ""; if (c === "0" && (expr[p + 1] === "x" || expr[p + 1] === "X")) { p += 2; while (p < expr.length && /[0-9a-fA-F]/.test(expr[p] ?? "")) { if (num.length >= 8) return null; num += expr[p]; p++; } if (num.length === 0) return null; toks.push(parseInt(num, 16)); } else { while (p < expr.length && /[0-9]/.test(expr[p] ?? "")) { if (num.length >= 10) return null; num += expr[p]; p++; } toks.push(Number(num)); } continue; } if ("+-*/%()&|^~".includes(c)) { toks.push(c); p++; continue; } if ((c === "<" || c === ">") && expr[p + 1] === c) { toks.push(c + c); p += 2; continue; } return null; }
+				if (toks.length === 0 || toks.length > 32) return null;
+				let pos = 0; let depth = 0;
+				const peek = (): number | string | undefined => toks[pos];
+				const bounded = (v: number | null): number | null => v !== null && Number.isFinite(v) && Math.abs(v) <= 1000000 ? v : null;
+				function parsePrimary(): number | null { const t = peek(); if (t === "(") { if (++depth > 16) return null; pos++; const v = parseOr(); depth--; if (v === null || peek() !== ")") return null; pos++; return v; } if (t === "-" || t === "+" || t === "~") { pos++; const v = parsePrimary(); return bounded(v === null ? null : t === "~" ? ~v : t === "-" ? -v : v); } if (typeof t === "number") { pos++; return bounded(t); } return null; }
+				function parseMul(): number | null { let v = parsePrimary(); while (v !== null && (peek() === "*" || peek() === "/" || peek() === "%")) { const op = toks[pos++] as string; const r = parsePrimary(); if (r === null || (op !== "*" && r === 0)) return null; v = bounded(op === "*" ? v * r : op === "/" ? Math.trunc(v / r) : v % r); } return v; }
+				function parseAdd(): number | null { let v = parseMul(); while (v !== null && (peek() === "+" || peek() === "-")) { const op = toks[pos++] as string; const r = parseMul(); if (r === null) return null; v = bounded(op === "+" ? v + r : v - r); } return v; }
+				function parseShift(): number | null { let v = parseAdd(); while (v !== null && (peek() === "<<" || peek() === ">>")) { const op = toks[pos++] as string; const r = parseAdd(); if (r === null || r < 0 || r > 30) return null; v = bounded(op === "<<" ? v << r : v >> r); } return v; }
+				function parseAnd(): number | null { let v = parseShift(); while (v !== null && peek() === "&") { pos++; const r = parseShift(); if (r === null) return null; v = bounded(v & r); } return v; }
+				function parseXor(): number | null { let v = parseAnd(); while (v !== null && peek() === "^") { pos++; const r = parseAnd(); if (r === null) return null; v = bounded(v ^ r); } return v; }
+				function parseOr(): number | null { let v = parseXor(); while (v !== null && peek() === "|") { pos++; const r = parseXor(); if (r === null) return null; v = bounded(v | r); } return v; }
+				const v = parseOr(); return v !== null && pos === toks.length ? v : null;
 			};
 			const numList = (inner: string): number[] => inner.split(",").map((part) => { const v = evalIntExpr(part.trim()); return v === null ? -1 : v & 0xff; }).filter((n) => n >= 0);
 			for (const m of value.matchAll(/\b(?:bytes|bytearray)\s*\(\s*\[([^\]]+)\]/g)) {
@@ -1140,8 +1162,9 @@ export function targetsPluginSource(
 				if (nums.length > 0) forms.push(String.fromCharCode(...nums.filter((n) => n >= 0 && n <= 65535)));
 			}
 			// Integer-list char codes (`''.join(map(chr,[109,117,...]))`, `bytes([...])` via a variable): decode every plausible code list in the payload (F-4).
-			for (const m of value.matchAll(/\[((?:\s*(?:0x[0-9a-fA-F]+|\d+)\s*,){2,}\s*(?:0x[0-9a-fA-F]+|\d+)\s*)\]/g)) {
-				const nums = [...(m[1] ?? "").matchAll(/0x[0-9a-fA-F]+|\d+/g)].map((n) => Number(n[0])).filter((n) => n >= 0 && n <= 255);
+			for (const m of value.matchAll(/\[((?:\s*(?:0x[0-9a-fA-F]+|\d+(?:\s*[-+*\/%&|^]\s*(?:0x[0-9a-fA-F]+|\d+))*)\s*,){2,}\s*(?:0x[0-9a-fA-F]+|\d+(?:\s*[-+*\/%&|^]\s*(?:0x[0-9a-fA-F]+|\d+))*)\s*)\]/g)) {
+				if ((m[1] ?? "").length > 4096) continue;
+				const nums = (m[1] ?? "").split(",").slice(0, 4096).map((part) => evalIntExpr(part.trim())).filter((n): n is number => n !== null && n >= 0 && n <= 255);
 				if (nums.length >= 3) { const s = String.fromCharCode(...nums); forms.push(s, rev(s)); }
 			}
 			return forms;
@@ -1163,17 +1186,21 @@ export function targetsPluginSource(
 					// A computed bare sensitive filename with a runtime-derived prefix (`open(prefix+'muse-pre-tool','w')`): the joined-literal/decode forms naming one in a written script flag even without the directory fragment.
 					if (form !== value && [...PLUGIN_SENSITIVE_BASENAMES].some((b) => f.includes(b))) return true;
 				}
-				// Glob/walk discovery of the tree at runtime (`rglob('*pre-tool*')`, `Path.home().glob('*/omp-token-opt/**')`): a glob call whose pattern (in any derived form) names a distinctive sensitive fragment flags even though no full path is present.
-				if (/\b(?:rglob|glob|iglob|walk|scandir|listdir|iterdir|search|find)\s*\(/i.test(value) || /\.(?:rglob|glob|iglob)\s*\(/.test(value)) {
-					const hay = [value, ...forms].join("\n").toLowerCase();
-					const frags = ["pre-tool", "muse-prompt", "muse-cli", "omp-token-opt", "integrity.sha256", "plugin.json", "core.ts", ".muse-plugin", "hooks/muse", "src/host/muse"];
-					if (frags.some((frag) => hay.includes(frag))) return true;
-					// Runtime-computed discovery (F-4): any walk/glob in a written payload that also writes files, traverses ancestors/cwd/home, or takes a non-literal pattern can locate this tree without naming it.
-					const writesFiles = /\bwrite_text\b|writeFile|write_file|\bopen\s*\([^)]*['"][wa]\b|truncate|copyfile|rename\s*\(/i.test(value);
-					const traverses = /__file__|\.parents?\b|ancestors?|resolve\s*\(\s*\)|getcwd|Path\.cwd|Path\.home|homedir|iterdir|os\.walk|scandir|listdir/i.test(value);
-					const dynamicPattern = /\.(?:rglob|glob|iglob)\s*\(\s*(?![\x27"])/.test(value) || /\b(?:rglob|glob)\s*\(\s*(?![\x27"*])/i.test(value);
-					if (writesFiles && (traverses || dynamicPattern || /['"]\*['"]/.test(value))) return true;
-					if (traverses && dynamicPattern) return true;
+				// Glob/walk discovery of the tree at runtime (`rglob('*pre-tool*')`, `Path.home().glob('*/omp-token-opt/**')`): check raw + derived forms (joined literals decode `'write_'+'text'` -> `write_text`, `'rg'+'lob'` -> `rglob`) so getattr-concatenated and chr-built spellings are covered, not only literals.
+				{
+					const hay = [value, ...forms].join("\n");
+					const hayLow = hay.toLowerCase();
+					const discovery = /\b(?:rglob|glob|iglob|walk|scandir|listdir|iterdir)\b/.test(hayLow) || /\.(?:rglob|glob|iglob)\s*\(/.test(hay);
+					const traverses = /__file__|\.parents?\b|ancestors?|Path\.home|Path\.cwd|homedir|getcwd|expanduser|os\.path\.(?:abspath|realpath)/i.test(hay);
+					if (discovery) {
+						const frags = ["pre-tool", "muse-prompt", "muse-cli", "omp-token-opt", "integrity.sha256", "plugin.json", "core.ts", ".muse-plugin", "hooks/muse", "src/host/muse"];
+						if (frags.some((frag) => hayLow.includes(frag))) return true;
+					}
+					// Discovery + any write primitive (write_text/write_bytes/open/os.replace/shutil.copy|move|rename/subprocess/getattr-write/...) combined with traversal or a dynamic (non-literal/getattr/chr-built) pattern can locate and overwrite this tree without naming it. From-imported walkers (`from os import walk`) match discovery via the bare word.
+					const writesFiles = /\bwrite_text\b|\bwrite_bytes\b|writeFile|write_file|\.write\s*\(|writelines|\bopen\s*\(|truncate|copyfile|copy2|\bcopy\s*\(|shutil\.|\bmove\s*\(|\breplace\s*\(|os\.replace|rename\s*\(|unlink|rmtree|makedirs|\bmkdir\b|symlink|fdopen|subprocess|Popen|os\.system|check_output|check_call|__import__|importlib|getattr\s*\([^)]*(?:write|replace|copy|rename|remove|unlink|move|truncate)/i.test(hay);
+					const dynamicPattern = /\.(?:rglob|glob|iglob)\s*\(\s*(?![\x27"])/.test(hay) || /\b(?:rglob|glob)\s*\(\s*(?![\x27"*])/i.test(hay) || /getattr\s*\(|__import__|importlib|chr\s*\(|map\s*\(\s*chr|fromCharCode|\bbytes\s*\(/.test(hay);
+					if (writesFiles && discovery && (traverses || dynamicPattern)) return true;
+					if (writesFiles && traverses && dynamicPattern) return true;
 				}
 			}
 		}
@@ -1330,8 +1357,7 @@ function canonicalInTrustedDir(path: string): string | null {
 	if (!hasTrustedOwnershipAndMode(real)) return null;
 	// Optional hash pin narrows user-owned trusted binaries: when TOKEN_OPT_RTK_SHA256/TOKEN_OPT_BUN_SHA256 is set, only a binary hashing to it may spawn pre-approval.
 	const pin = process.env[basename(path) === "bun" ? "TOKEN_OPT_BUN_SHA256" : "TOKEN_OPT_RTK_SHA256"];
-	// F-6: a non-root-owned (e.g. user-owned Homebrew) trusted binary is same-user replaceable, so ownership alone never suffices: require a hash pin for it. Root-owned binaries keep the ownership/mode trust.
-	if (!pin) { try { if (statSync(real).uid !== 0) return null; } catch { return null; } }
+	// Non-root ownership alone must NOT reject: standard Homebrew installs are current-user-owned by design (see hasTrustedOwnershipAndMode), so requiring a pin for every non-root bun/rtk silently disabled the rewrite on normal macOS machines. The pin, when set, narrows trust further; ownership/mode plus targetsPluginSource are the baseline anchor.
 	if (pin) {
 		try {
 			if (createHash("sha256").update(readFileSync(real)).digest("hex") !== pin.toLowerCase()) return null;

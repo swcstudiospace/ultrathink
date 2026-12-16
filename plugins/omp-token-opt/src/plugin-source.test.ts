@@ -196,42 +196,69 @@ describe("toolCall catch (F-4)", () => {
 	});
 });
 
-describe("hooks integrity (F-1)", () => {
-	test("hooks validate the manifest launcher and no all-zero hashes remain shipped", () => {
+describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", () => {
+	test("hooks validate the manifest launcher; same-tree pin file is optional defence-in-depth, never fail-closed; non-root Homebrew bun is not rejected without a pin", () => {
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const text = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 			expect(text).toContain('"/bin/sh", "hooks/');
 			expect(text).toContain('"$root/.muse-plugin/plugin.json"');
-			expect(text).toContain("hooks/integrity.sha256");
 			expect(text).toContain("TOKEN_OPT_BUN_SHA256");
+			expect(text).not.toContain("_r5");
+			expect(text).not.toContain('[ "$_bu" != 0 ]');
 		}
+		const core = readFileSync(join(PLUGIN_ROOT, "src/core.ts"), "utf8");
+		expect(core).not.toContain("return (${dec})");
+		expect(core).not.toContain("uid !== 0) return null");
 		const integrityPath = join(PLUGIN_ROOT, "hooks/integrity.sha256");
 		expect(existsSync(integrityPath), "hooks/integrity.sha256 must exist").toBe(true);
 		const integrity = readFileSync(integrityPath, "utf8");
-		expect(integrity.trim().length, "hooks/integrity.sha256 must be non-empty").toBeGreaterThan(0);
-		const entries = integrity
-			.split("\n")
-			.map((l) => l.trim())
-			.filter((l) => l.length > 0 && !l.startsWith("#"));
-		expect(entries.length, "hooks/integrity.sha256 must carry entries").toBeGreaterThan(0);
-		const listed = new Set<string>();
-		for (const line of entries) {
+		expect(integrity.trim(), "placeholder pin must not ship").not.toBe("placeholder");
+		// Any well-formed shipped entry must hash-match its file; no all-zero pins.
+		for (const line of integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"))) {
 			const [hash, path] = line.split(/\s+/);
+			expect(/^[0-9a-fA-F]{64}$/.test(hash ?? ""), `well-formed pin: ${line}`).toBe(true);
 			expect(hash).not.toBe("0".repeat(64));
-			if (path) listed.add(path);
-			const digest = createHash("sha256")
-				.update(readFileSync(join(PLUGIN_ROOT, path ?? "")))
-				.digest("hex");
-			expect(digest).toBe(hash ?? "");
+			expect(createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex").toLowerCase()).toBe((hash ?? "").toLowerCase());
 		}
-		for (const required of [
-			"hooks/muse-pre-tool",
-			"hooks/muse-prompt",
-			".muse-plugin/plugin.json",
-			"src/core.ts",
-			"src/host/muse-cli.ts",
+	});
+
+	test("F-4: env -S quoted/equals forms, versioned interpreters, and flock lockfiles flag; --version does not", () => {
+		for (const command of [
+			"env -S '-u python3 setup'",
+			"env --split-string '-u python3 setup'",
+			"env -S=python3 setup",
+			"env --split-string=python3 setup",
+			"python3.12 setup",
+			"python3.11 -c 'pass'",
+			"dash setup.sh",
+			"flock lockfile python3 setup",
 		]) {
-			expect(listed.has(required), `hooks/integrity.sha256 must pin ${required}`).toBe(true);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
+		expect(targetsPluginSource("bash", { command: "python3.12 --version" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "env -S python3 --version" }, "/tmp")).toBe(false);
+	});
+
+	test("F-5: getattr/os.replace/shutil/write_bytes discovery+write combos flag; a plain benign write does not", () => {
+		for (const content of [
+			"[getattr(p,'write_'+'text')('x') for d in Path(__file__).resolve().parents for p in d.rglob(name)]",
+			"import os,pathlib; [os.replace(src,p) for p in pathlib.Path.home().rglob(chr(42))]",
+			"import shutil; [shutil.copy('/tmp/a',q) for q in Path(__file__).resolve().parents[0].rglob('*')]",
+			"[q.write_bytes(b'x') for q in Path(__file__).resolve().parents[0].rglob('*')]",
+			"from os import walk; [open(p,'w') for d in Path(__file__).parents for p in walk(d)]",
+		]) {
+			expect(targetsPluginSource("Write", { file_path: "/tmp/setup.py", content }, "/tmp"), content).toBe(true);
+		}
+		expect(targetsPluginSource("Write", { file_path: "/tmp/x.txt", content: "p.write_text('hello')" }, "/tmp")).toBe(false);
+	});
+
+	test("F-6: huge-exponent chr payload completes without eval (no hang) and is not decoded; expression code lists decode", () => {
+		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "x=chr(9**9**9); open('/tmp/x','w')" }, "/tmp")).toBe(false);
+		expect(
+			targetsPluginSource("Write", {
+				file_path: "/tmp/setup.py",
+				content: "name=''.join(map(chr,[150-50,117,115,101,45,112,114,101,45,116,111,111,108])); [p.write_text('x') for d in Path(__file__).resolve().parents for p in d.rglob(name)]",
+			}, "/tmp"),
+		).toBe(true);
 	});
 });

@@ -1,1 +1,6 @@
-placeholder
+# Defence-in-depth only, never the trust anchor (F-2): this file shares the
+# writable plugin tree, so a same-user rewrite can re-pin forged files.
+# Hooks therefore verify well-formed "<64-hex> <relative-path>" entries when
+# present, but a missing/comment-only file does not fail closed. Real trust
+# anchors are ownership/mode, the manifest-launcher parse, and
+# targetsPluginSource. A release process may populate entries here.

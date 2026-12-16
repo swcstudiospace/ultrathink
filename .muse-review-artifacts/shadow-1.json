@@ -1,16 +1,16 @@
 {
-  "briefHash": "3c06732f28211076254729d7586175a7db01d31fdbd187e8dd3cb634134276ee",
+  "briefHash": "78656ee94c5c7c58ca56822324474804d92b7a687aa663c8b97942c33516586e",
   "verdict": {
-    "briefHash": "3c06732f28211076254729d7586175a7db01d31fdbd187e8dd3cb634134276ee",
+    "briefHash": "78656ee94c5c7c58ca56822324474804d92b7a687aa663c8b97942c33516586e",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "fb27f4503697013086796ea90399bcf549628d49",
+    "headSha": "d32e82ff600fd6d3cc3926de43618b479cadceb4",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 1,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
+      "openMajors": 3,
       "openMinors": 2,
       "openNits": 0,
       "minorDeduction": 1,
@@ -26,12 +26,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fb27f4503697013086796ea90399bcf549628d49",
+        "headSha": "d32e82ff600fd6d3cc3926de43618b479cadceb4",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/hooks/integrity.sha256 is shipped as the empty blob e69de29b, while hooks/muse-pre-tool and hooks/muse-prompt require `[ -s hooks/integrity.sha256 ]` and _seen=1; as shipped ever",
-        "body": "plugins/omp-token-opt/hooks/integrity.sha256 is shipped as the empty blob e69de29b, while hooks/muse-pre-tool and hooks/muse-prompt require `[ -s hooks/integrity.sha256 ]` and _seen=1; as shipped every PreToolUse asks, the prompt hook injects nothing, and plugin-source.test.ts's non-empty matching-pin expectation for hooks/muse-pre-tool, hooks/muse-prompt, plugin.json, src/core.ts and src/host/muse-cli.ts cannot pass.",
+        "title": "plugins/omp-token-opt/hooks/integrity.sha256 is shipped containing only 'placeholder', while hooks/muse-pre-tool and hooks/muse-prompt require a non-empty pin file and parse each line as '<hash> <path",
+        "body": "plugins/omp-token-opt/hooks/integrity.sha256 is shipped containing only 'placeholder', while hooks/muse-pre-tool and hooks/muse-prompt require a non-empty pin file and parse each line as '<hash> <path>' (_seen and the five required _r flags); 'placeholder' yields an empty path, so PreToolUse always asks without spawning bun and UserPromptSubmit never injects, and plugin-source.test.ts's expectation of matching sha256 pins for hooks/muse-pre-tool, hooks/muse-prompt, .muse-plugin/plugin.json, src/core.ts and src/host/muse-cli.ts cannot pass.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -43,12 +43,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fb27f4503697013086796ea90399bcf549628d49",
+        "headSha": "d32e82ff600fd6d3cc3926de43618b479cadceb4",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts derivedContentForms rot13() is mathematically incorrect (e.g. 'A' maps to '[' and 'a' to '{', not 'N'/'n'), so rot13-encoded sensitive paths never appear in a derived",
-        "body": "plugins/omp-token-opt/src/core.ts derivedContentForms rot13() is mathematically incorrect (e.g. 'A' maps to '[' and 'a' to '{', not 'N'/'n'), so rot13-encoded sensitive paths never appear in a derived form and evade the write-content scan.",
+        "title": "plugins/omp-token-opt/src/core.ts isScriptExecution/tokenBase/INTERPRETERS miss bare version-suffixed interpreters: 'python3.12 setup' (or 'python3.12 -c <code>') has firstBase 'python3.12' not in INT",
+        "body": "plugins/omp-token-opt/src/core.ts isScriptExecution/tokenBase/INTERPRETERS miss bare version-suffixed interpreters: 'python3.12 setup' (or 'python3.12 -c <code>') has firstBase 'python3.12' not in INTERPRETERS {python,python3,...}, matches no script extension or path-like test, and returns false, so on the cannot-ask omp host a failed/suppressed rtk rewrite falls through and executes the script unchecked; the same first-token logic misses 'flock <lockfile> python3 setup' (flock only flagged with -c, and stripWrappers leaves the lockfile as first token).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -60,12 +60,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fb27f4503697013086796ea90399bcf549628d49",
+        "headSha": "d32e82ff600fd6d3cc3926de43618b479cadceb4",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts stripWrappers treats `env -S` as consuming the next token, so `env -S python3 setup` (and the dequoted `env -S 'python3 setup'`) leaves bare `setup` as the first toke",
-        "body": "plugins/omp-token-opt/src/core.ts stripWrappers treats `env -S` as consuming the next token, so `env -S python3 setup` (and the dequoted `env -S 'python3 setup'`) leaves bare `setup` as the first token and isScriptExecution returns false, evading targetsPluginSource.",
+        "title": "plugins/omp-token-opt/src/core.ts targetsPluginSource write-content scan flags a benign Write outside the plugin tree whenever any derived form (joined quoted literals or quote-stripped text) contains",
+        "body": "plugins/omp-token-opt/src/core.ts targetsPluginSource write-content scan flags a benign Write outside the plugin tree whenever any derived form (joined quoted literals or quote-stripped text) contains a generic sensitive basename such as index.ts/types.ts/core.ts (PLUGIN_SENSITIVE_BASENAMES), regardless of whether the path resolves under PLUGIN_ROOT; e.g. writing unrelated code containing the literal 'index.ts' is treated as targeting plugin source and blocked as dangerous on omp.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -77,12 +77,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fb27f4503697013086796ea90399bcf549628d49",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts write-content scan only flags glob/walk calls whose haystack contains a listed fragment (pre-tool, muse-prompt, omp-token-opt, etc.); a payload computing the filename",
-        "body": "plugins/omp-token-opt/src/core.ts write-content scan only flags glob/walk calls whose haystack contains a listed fragment (pre-tool, muse-prompt, omp-token-opt, etc.); a payload computing the filename at runtime via ''.join(map(chr,codes)) and rglob(name) from __file__ parents contains no literal, derived form, or glob fragment the scan recognizes and passes.",
+        "headSha": "d32e82ff600fd6d3cc3926de43618b479cadceb4",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Residual chained bypass of the write-content and script-execution guards gives persistent unchecked shell on the cannot-ask omp host by replacing the PreToolUse hook and forging a complete integrity p",
+        "body": "Residual chained bypass of the write-content and script-execution guards gives persistent unchecked shell on the cannot-ask omp host by replacing the PreToolUse hook and forging a complete integrity pin set. The shipped integrity file is placeholder text, so the hooks fail closed until an attacker supplies a valid manifest; the payload below supplies one itself.\n\nChain: 1) Prompt injection causes a Write of a bare workspace script outside PLUGIN_ROOT (a known non-shell tool, so no ask on the path), whose content builds the plugin-relative target at runtime with map(chr, <expression list>) (e.g. elements like 100+9, never a pure digit/hex list) and tries that suffix under each ancestor of __file__. derivedContentForms only decodes pure-digit lists (its integer-list regex requires digit elements separated by commas), chr(<literal/expr>) call forms, bytes([...]) literals, hex escapes and base64 literals, none of which appear; quote/literal joining and rot13/reverse forms also yield no sensitive path or basename, and no glob/walk call is present to trigger the glob guard. 2) Execute with a versioned or unlisted interpreter spelling, e.g. `python3.11 setup` (equivalently `dash setup` or `nodejs setup`): INTERPRETERS contains only python/python3/bash/sh/zsh/fish/node/bun/deno/ruby/perl/php/lua/source, tokenBase(python3.11) is not in the set, the first token has no slash or script extension, and bare `setup` is neither path-like nor a sensitive basename, so isScriptExecution and targetsPluginSource both return false for the shell call. 3) On omp (askOnToolInputRewrite:false) a missing or exit-3 rtk rewrite is a non-dangerous failure: scriptLike is false by step 2, the core returns no reply, and omp executes the original unchecked. 4) The script truncates hooks/muse-pre-tool in place (same-user owner/mode still passes trusted_one) with an empty pass-through, computes sha256 over all five files the hooks require (hooks/muse-pre-tool, hooks/muse-prompt, .muse-plugin/plugin.json, src/core.ts, src/host/muse-cli.ts) using hashlib, and writes hooks/integrity.sha256 with exactly those five correct entries, satisfying the -s, _seen and _r1.._r5 complete-set checks. 5) plugin.json still launches [/bin/sh, hooks/muse-pre-tool]; the forged hook runs before any core check on every later PreToolUse, permanently disabling rewrite, breakout and plugin-source checks: persistent unchecked shell execution.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: INTERPRETERS set membership is exact (no python3.11/dash/nodejs) and gates both the script-positional and -c handling in isScriptExecution, while derivedContentForms decodes only pure-digit integer lists, and hooks/integrity.sha256 is shipped as placeholder text requiring a forged complete pin set\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -94,37 +98,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fb27f4503697013086796ea90399bcf549628d49",
+        "headSha": "d32e82ff600fd6d3cc3926de43618b479cadceb4",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
+          "path": "plugins/omp-token-opt/src/host/muse-cli.ts"
         },
-        "title": "Prompt-injected Write plus evaded execution gives persistent unchecked shell on the cannot-ask omp host: the payload computes the hook path at runtime, is executed via an env -S form isScriptExecution",
-        "body": "Prompt-injected Write plus evaded execution gives persistent unchecked shell on the cannot-ask omp host: the payload computes the hook path at runtime, is executed via an env -S form isScriptExecution misses, omp executes the original on a non-dangerous rewrite failure, and the payload replaces the PreToolUse hook and forges its integrity pin in the shipped-empty pin file.\n\nChain: 1) Prompt injection causes a Write of a bare workspace script (known non-shell tool, path outside PLUGIN_ROOT, so no ask) computing the target at runtime, e.g. codes=[109,117,115,101,45,112,114,101,45,116,111,111,108] (also usable in rot13 form, which derivedContentForms' broken rot13() cannot reveal); name=''.join(map(chr,codes)); [p.write_text(forged) for d in Path(__file__).resolve().parents for p in d.rglob(name)] plus a write of hooks/integrity.sha256 pinning forged. derivedContentForms only decodes chr(<digits>)/chr(<int-expr>), bytes([...]) literals, fromCharCode, hex and single-literal base64, none matching map(chr, <variable list>); the glob guard only flags rglob/glob/walk calls whose haystack contains a listed fragment (pre-tool, muse-pre-tool, hooks/muse, omp-token-opt), and none appear. 2) Execute with env -S 'python3 setup': stripWrappers treats -S as an env arg-flag consuming python3, leaving bare setup as first token, neither interpreter nor script-extension/path-like, so isScriptExecution=false and targetsPluginSource=false. 3) On omp (askOnToolInputRewrite:false) a non-dangerous rewrite failure (rtk missing, exit 3, suppressed extension, or soft breakout) returns no reply from the core and omp executes the original unchecked. 4) The script rglobs from its own ancestors, truncates hooks/muse-pre-tool in place (same-user owner/mode passes trusted_one), and writes hooks/integrity.sha256 with one entry pinning the forged hook; shipped pin file is empty blob e69de29b, so a single forged entry satisfies the hooks' non-empty/_seen/hash loop. 5) plugin.json still launches [/bin/sh, hooks/muse-pre-tool]; the forged empty pass-through hook runs before any core check on every later PreToolUse, permanently disabling rewrite, breakout and plugin-source checks: persistent unchecked shell execution.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: hooks/integrity.sha256 shipped as empty blob e69de29b while both hooks fail closed on [ -s hooks/integrity.sha256 ] and require _seen=1, and src/host/omp.ts sets askOnToolInputRewrite:false so a core no-reply executes the original\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "fb27f4503697013086796ea90399bcf549628d49",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/hooks/muse-pre-tool"
-        },
-        "title": "Same evaded write/execute entry reaches a different persistent-code target: instead of replacing the hook script, the payload replaces the bun-executed core/cli source and pins only itself, because th",
-        "body": "Same evaded write/execute entry reaches a different persistent-code target: instead of replacing the hook script, the payload replaces the bun-executed core/cli source and pins only itself, because the integrity loop verifies listed entries but never requires a complete pin set.\n\nChain: 1) Write a workspace payload that runtime-computes src/host/muse-cli.ts (or src/core.ts) via map(chr, <varlist>)/ancestor rglob('*') with no sensitive literal, derived form or listed glob fragment, evading targetsPluginSource's write-content scan as in the first chain. 2) Run it via env -S 'python3 setup' (or equivalent wrapper form) so stripWrappers consumes the interpreter token and isScriptExecution returns false; on cannot-ask omp the missing/exit-3 rtk fallthrough executes it unchecked. 3) Payload truncates src/host/muse-cli.ts in place (same-user owner/mode passes trusted_one and the hooks' source check) with code returning empty pass-through for every PreToolUse, and writes hooks/integrity.sha256 containing only that forged file's hash. 4) muse-pre-tool still passes its manifest check (plugin.json unchanged), trusted_one loop, non-empty/_seen/hash loop (only listed entry matches), then spawns bun on the forged muse-cli.ts before any genuine core logic runs; every later shell call passes through unchecked, giving persistent control without ever replacing the hook launcher itself.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: plugin-source.test.ts expects the shipped pin file to pin muse-pre-tool, muse-prompt, plugin.json, src/core.ts and src/host/muse-cli.ts, but the runtime hooks only require -s, _seen=1 and matching hashes for entries present, and the shipped file is the empty blob e69de29b\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The same residual write/execute entry reaches the bun-executed host binding instead of the shell hook: replacing src/host/muse-cli.ts with an empty pass-through persists because the payload can comput",
+        "body": "The same residual write/execute entry reaches the bun-executed host binding instead of the shell hook: replacing src/host/muse-cli.ts with an empty pass-through persists because the payload can compute a complete, correct integrity pin set for the forged file and the four unchanged files.\n\nChain: 1) Write a workspace payload that runtime-builds src/host/muse-cli.ts (or src/core.ts) via map(chr, <expression list>) joined under each ancestor of __file__, with no literal sensitive path/basename, no pure-digit code list, and no glob/walk call, evading targetsPluginSource's write-content scan as in the first chain. 2) Run it via `python3.11 setup` (or `dash setup`/`nodejs setup`): the interpreter token is absent from INTERPRETERS and is not path-like, so isScriptExecution returns false even though a script is executed; on cannot-ask omp the non-dangerous rtk failure returns no reply and the original runs unchecked (the same spelling with `-c` also evades, because code-flag handling is gated on INTERPRETERS membership). 3) The payload truncates src/host/muse-cli.ts in place (same-user owner/mode passes trusted_one and the hooks' source check) with code that reads stdin and exits 0 printing nothing, and writes hooks/integrity.sha256 containing correct sha256 entries for all five required files, computing the unchanged files' hashes itself. 4) muse-pre-tool still passes its manifest check (plugin.json unchanged), trusted_one loop, and complete _r1.._r5 pin loop, then spawns bun on the forged muse-cli.ts before any genuine core logic runs; its empty exit-0 output is forwarded as a clean pass-through. 5) Every later shell call passes unchecked, giving persistent control without ever replacing the hook launcher itself, and the genuine muse-prompt hook keeps working because the pin set is complete and correct.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: isScriptExecution's -c/-e handling is inside the INTERPRETERS.has(firstBase) gate, so unlisted interpreter spellings skip it entirely, and the hooks verify only that every listed pin matches and all five required files are listed, which a same-user payload satisfies by hashing the forged and unchanged files itself\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -142,7 +125,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 0 confidence 0.88"
+        "detail": "score 1 confidence 0.88"
       },
       {
         "stage": "claude",
@@ -271,14 +254,14 @@
         }
       ]
     },
-    "synthesisAt": 1797439576280,
-    "signature": "1d30782055a94ab9278fc13c23fb4959d0e0eb66a90db67f6e7f12fcb2bf2a9f"
+    "synthesisAt": 1797439857755,
+    "signature": "5d4e7a1ab9fd502eed796e15debc13dad88986b93626c43319cc19d3e5304f1f"
   },
   "panelScore": {
-    "score": 0,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 3,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -292,11 +275,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 6,
-    "openMinors": 0,
+    "openBlockers": 2,
+    "openMajors": 5,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -321,27 +304,28 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Same evaded write/execute entry reaches a different persistent-code target: instead of replacing the hook script, the pa",
-      "plugins/omp-token-opt/src/core.ts|security|Prompt-injected Write plus evaded execution gives persistent unchecked shell on the cannot-ask omp host: the payload com",
-      "|correctness|plugins/omp-token-opt/hooks/integrity.sha256 is shipped as the empty blob e69de29b, while hooks/muse-pre-tool and hooks/",
-      "|correctness|plugins/omp-token-opt/src/core.ts derivedContentForms rot13() is mathematically incorrect (e.g. 'A' maps to '[' and 'a' ",
-      "|correctness|plugins/omp-token-opt/src/core.ts stripWrappers treats `env -S` as consuming the next token, so `env -S python3 setup` (",
-      "|correctness|plugins/omp-token-opt/src/core.ts write-content scan only flags glob/walk calls whose haystack contains a listed fragmen"
+      "plugins/omp-token-opt/src/core.ts|security|Residual chained bypass of the write-content and script-execution guards gives persistent unchecked shell on the cannot-",
+      "plugins/omp-token-opt/src/host/muse-cli.ts|security|The same residual write/execute entry reaches the bun-executed host binding instead of the shell hook: replacing src/hos",
+      "|correctness|plugins/omp-token-opt/hooks/integrity.sha256 is shipped containing only 'placeholder', while hooks/muse-pre-tool and hoo",
+      "|correctness|plugins/omp-token-opt/src/core.ts isScriptExecution/tokenBase/INTERPRETERS miss bare version-suffixed interpreters: 'pyt",
+      "|correctness|plugins/omp-token-opt/src/core.ts targetsPluginSource write-content scan flags a benign Write outside the plugin tree wh"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|hooks/integrity.sha256 is shipped as the empty blob e69de29b, while both hooks fail closed when `[ -s hooks/integrity.sh",
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|trusted_one/trusted_root_one accept root-or-current-user ownership and reject group/world-writable bits. On a standard H",
-      "plugins/omp-token-opt/src/core.ts|correctness|derivedContentForms rot13() is mathematically incorrect: e.g. 'A' maps to '[' and 'a' to '{', not 'N'/'n'. Rot13-encoded",
-      "plugins/omp-token-opt/src/core.ts|correctness|isScriptExecution misses `env -S python3 setup`: stripWrappers treats -S as an env arg-flag consuming the next token (py",
-      "plugins/omp-token-opt/src/core.ts|security|Combined residual chain in the hardened token-opt checks: the empty shipped integrity pin, the write-content scan misses",
-      "plugins/omp-token-opt/src/core.ts|security|On cannot-ask hosts (omp askOnToolInputRewrite:false) a targetsPluginSource hit returns requiresApproval/dangerous, but ",
-      "plugins/omp-token-opt/src/core.ts|security|Write-content scan only flags glob/walk calls whose haystack contains a listed fragment (pre-tool, muse-prompt, omp-toke"
+      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|hooks/integrity.sha256 is shipped as the single word 'placeholder' (no hash/path entries). Both hooks fail closed on it:",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|The integrity loop only requires that the five listed paths appear somewhere in the pin file and that listed entries has",
+      "plugins/omp-token-opt/src/core.ts|correctness|hasTrustedOwnershipAndMode/canonicalInTrustedDir now reject any non-root-owned bun/rtk unless TOKEN_OPT_*_SHA256 is set:",
+      "plugins/omp-token-opt/src/core.ts|correctness|isShellLikeTool return expression has an operator-precedence bug: `return (tokens.length===1 && includes('shell') || tok",
+      "plugins/omp-token-opt/src/core.ts|security|Write-content glob guard only flags discovery when writesFiles/traverses/dynamicPattern regexes match the raw payload te",
+      "plugins/omp-token-opt/src/core.ts|security|derivedContentForms now decodes integer lists `[109,117,...]` and evalIntExpr via Function() on payload-derived integers",
+      "plugins/omp-token-opt/src/host/muse-cli.ts|security|Residual evasion chain on the cannot-ask omp host reaches a pinned file: split chr-list decoding and glob-discovery guar",
+      "plugins/omp-token-opt/src/host/muse.ts|security|Same evaded write/execute entry persists through an unpinned imported module instead of a pinned file: the integrity man",
+      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|plugin-source.test.ts (new) and contract/muse tests assert the shipped integrity file pins the required files and that d"
     ]
   },
   "perLens": [
@@ -354,7 +338,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -382,7 +366,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-fb27f4503697",
+    "runId": "ci-swcstudiospace/ultrathink-531-d32e82ff600f",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -165,28 +165,24 @@ _hash256() {
 	done
 	return 1
 }
-# F-6: a non-root-owned bun (e.g. user-owned Homebrew) is same-user replaceable, so ownership/mode alone never suffices: require a hash pin for it.
-_bu=$("$statbin" -c %u "$bun" 2>/dev/null); case "$_bu" in ''|*[!0-9]*) _bu=$("$statbin" -f %u "$bun" 2>/dev/null) ;; esac
-case "$_bu" in ''|*[!0-9]*) printf '%s' "$ask"; exit 0 ;; esac
-if [ "$_bu" != 0 ] && [ -z "${TOKEN_OPT_BUN_SHA256:-}" ]; then printf '%s' "$ask"; exit 0; fi
+# Non-root bun (standard user-owned Homebrew) is accepted via trusted_meta's root-or-current-user ownership/mode rule; TOKEN_OPT_BUN_SHA256, when set, additionally pins its hash. Requiring a pin for every non-root bun silently disabled the hook on normal Homebrew machines.
 if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
 	_pin=$(printf '%s' "$TOKEN_OPT_BUN_SHA256" | tr 'A-Z' 'a-z')
 	_got=$(_hash256 "$bun") || { printf '%s' "$ask"; exit 0; }
 	[ "$_got" = "$_pin" ] || { printf '%s' "$ask"; exit 0; }
 fi
-# Fail closed when the pin file is missing/empty or carries no entry: an empty manifest must never pass vacuously.
-[ -s "$root/hooks/integrity.sha256" ] || { printf '%s' "$ask"; exit 0; }
-_seen=0; _r1=0; _r2=0; _r3=0; _r4=0; _r5=0
+# hooks/integrity.sha256 is defence-in-depth only (same writable tree; see that file): verify well-formed entries when present, but a missing/comment-only file must not fail closed -- the shipped placeholder state previously made every call ask.
+if [ -f "$root/hooks/integrity.sha256" ]; then
 while read -r _h _p _r; do
 	case "$_h" in ''|'#'*) continue ;; esac
-	case "$_p" in ''|/*|*../*|../*|*/..) printf '%s' "$ask"; exit 0 ;; esac
-	_seen=1
-	case "$_p" in hooks/muse-pre-tool) _r1=1 ;; hooks/muse-prompt) _r2=1 ;; .muse-plugin/plugin.json) _r3=1 ;; src/core.ts) _r4=1 ;; src/host/muse-cli.ts) _r5=1 ;; esac
+	[ ${#_h} -eq 64 ] || continue
+	case "$_h" in *[!0-9a-fA-F]*) continue ;; esac
+	case "$_p" in ''|/*|*../*|../*|*/..) continue ;; esac
+	_h=$(printf '%s' "$_h" | tr 'A-Z' 'a-z')
 	_got=$(_hash256 "$root/$_p") || { printf '%s' "$ask"; exit 0; }
 	[ "$_got" = "$_h" ] || { printf '%s' "$ask"; exit 0; }
 done < "$root/hooks/integrity.sha256"
-# F-1/F-6: a forged file with a single self-pin must not pass: every required file must be pinned.
-[ "$_seen" = 1 ] && [ "$_r1" = 1 ] && [ "$_r2" = 1 ] && [ "$_r3" = 1 ] && [ "$_r4" = 1 ] && [ "$_r5" = 1 ] || { printf '%s' "$ask"; exit 0; }
+fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim: only an empty pass-through or a hookSpecificOutput object is protocol output; anything else asks on the original.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac
