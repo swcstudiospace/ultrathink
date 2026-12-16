@@ -2,7 +2,15 @@
 	"$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
 	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
 	"files": {
-		"includes": ["**/*.ts", "!plugins", "!hosts", "!.semgrep", "!adapters/pstack", "!kb"]
+		"includes": [
+			"**/*.ts",
+			"!plugins/ultrathink-connector",
+			"!plugins/ultrathink-opencode",
+			"!hosts",
+			"!.semgrep",
+			"!adapters/pstack",
+			"!kb"
+		]
 	},
 	"formatter": {
 		"enabled": true,
@@ -38,5 +46,15 @@
 			"style": { "noNonNullAssertion": "off" }
 		}
 	},
-	"assist": { "actions": { "source": { "organizeImports": "off" } } }
+	"assist": { "actions": { "source": { "organizeImports": "off" } } },
+	"overrides": [
+		{
+			"includes": [
+				"plugins/omp-token-opt/**/*.test.ts",
+				"plugins/omp-token-opt/src/index-test-helpers.ts",
+				"plugins/omp-token-opt/bench/**"
+			],
+			"linter": { "rules": { "suspicious": { "noEmptyBlockStatements": "off" } } }
+		}
+	]
 }

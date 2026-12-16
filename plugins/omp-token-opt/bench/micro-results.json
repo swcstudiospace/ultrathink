@@ -1,0 +1,76 @@
+{
+  "host": "linux x64, bun 1.4.0, overlay fs",
+  "method": "median of 15 timed runs after one warm-up",
+  "before": [
+    {
+      "name": "ledger.record x300 (sync writes)",
+      "medianMs": 974.129,
+      "p95Ms": 4682.836,
+      "n": 15
+    },
+    {
+      "name": "ledger.record x300 (async writes)",
+      "medianMs": 1.023,
+      "p95Ms": 4.893,
+      "n": 15
+    },
+    {
+      "name": "skimSource 1MB",
+      "medianMs": 1.363,
+      "p95Ms": 12.858,
+      "n": 15
+    },
+    {
+      "name": "readSkimSpan(1,200) x200 on 1MB",
+      "medianMs": 200.729,
+      "p95Ms": 293.527,
+      "n": 15
+    },
+    {
+      "name": "readSkimSpan(near end) x200 on 1MB",
+      "medianMs": 206.839,
+      "p95Ms": 315.474,
+      "n": 15
+    }
+  ],
+  "after": [
+    {
+      "name": "ledger.record x300 (sync writes)",
+      "medianMs": 980.002,
+      "p95Ms": 2107.758,
+      "n": 15
+    },
+    {
+      "name": "ledger.record x300 (async writes)",
+      "medianMs": 1.078,
+      "p95Ms": 2.565,
+      "n": 15
+    },
+    {
+      "name": "skimSource 1MB",
+      "medianMs": 0.059,
+      "p95Ms": 0.167,
+      "n": 15
+    },
+    {
+      "name": "readSkimSpan(1,200) x200 on 1MB",
+      "medianMs": 0.618,
+      "p95Ms": 1.898,
+      "n": 15
+    },
+    {
+      "name": "readSkimSpan(near end) x200 on 1MB",
+      "medianMs": 65.685,
+      "p95Ms": 74.55,
+      "n": 15
+    }
+  ],
+  "kept": [
+    "skim.ts: skimSource scans with indexOf and stops at 80 kept lines (1.363 -> 0.059 ms, 23x)",
+    "skim.ts: readSkimSpan walks to the requested line instead of splitting the whole body (head 200.7 -> 0.6 ms per 200 calls; near-end 206.8 -> 65.7 ms)"
+  ],
+  "rejected": [
+    "ledger.ts: one lock for both snapshot files. Median 974 -> 980 ms per 300 records (no gain). The cost is the rename over an existing file (about 1.4 ms each on this filesystem), not the lock. Reverted.",
+    "Making asyncLedger the default: 1.0 ms per 300 records versus 974 ms, but it changes durability (writes are coalesced and flushed on a timer), so it stays behind the existing default-off flag."
+  ]
+}

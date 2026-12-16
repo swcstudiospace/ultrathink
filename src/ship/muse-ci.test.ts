@@ -7,7 +7,7 @@ import type { Github } from "./github.ts";
 import { parseKbRequestMarker, type KbPackHeader } from "./kb-context.ts";
 import { main, runMuseCiReview } from "./muse-ci.ts";
 import { museBotAuthor } from "./muse-bot.ts";
-import type { postMuseCheck } from "./muse-check.ts";
+import type { postMuseCheck, postMuseSkippedCheck } from "./muse-check.ts";
 import {
 	buildVerdictComment,
 	MUSE_VERDICT_MARKER,
@@ -48,11 +48,14 @@ function status(over: Partial<PrStatus> = {}): PrStatus {
 }
 
 /** Scripted run for the fix path: muse exec ok, a dirty tree, each commit lands on a fresh sha, push ok. */
-function fixRun(): { run: Run; calls: string[][] } {
+function fixRun(diff = FIX_TOUCHES_F3): { run: Run; calls: string[][] } {
 	const calls: string[][] = [];
 	let commits = 0;
 	const run: Run = (argv) => {
 		calls.push(argv);
+		// `git diff -U0` between the raised head and the reviewed head: what the fix changed.
+		if (argv[0] === "git" && argv.includes("diff"))
+			return { exitCode: 0, stdout: diff, stderr: "" };
 		if (argv[0] === "git" && argv[1] === "status")
 			return { exitCode: 0, stdout: " M f.ts\n", stderr: "" };
 		if (argv[0] === "git" && argv[1] === "rev-parse") {
@@ -146,6 +149,10 @@ const base = {
 	securityStages: SECURITY_STAGES_ALL_RAN,
 };
 const pass = (headSha: string) => result({ score: 5, comments: [], headSha });
+/** A located finding and the `git diff -U0` of the fix that rewrote its line: the evidence a clear needs. */
+const FIXABLE = { body: "fix this", path: "src/f.ts", line: 3 };
+const FIX_TOUCHES_F3 =
+	"diff --git a/src/f.ts b/src/f.ts\n--- a/src/f.ts\n+++ b/src/f.ts\n@@ -3 +3 @@\n-old\n+new\n";
 
 describe("runMuseCiReview", () => {
 	test("a first-round 5/5 posts the verdict and arms auto-merge", async () => {
@@ -162,12 +169,31 @@ describe("runMuseCiReview", () => {
 		expect(out.status).toBe("merged");
 	});
 
+	test("a PR labelled muse:no-fix keeps its review and gate but gets no fix commit", async () => {
+		const inner = fixRun();
+		const run: Run = (argv) => {
+			if (argv[0] === "gh" && argv.includes("labels")) {
+				return { exitCode: 0, stdout: "bug\nmuse:no-fix\n", stderr: "" };
+			}
+			return inner.run(argv);
+		};
+		const h = harness({
+			reviews: [(headSha) => result({ score: 3, comments: [FIXABLE], headSha })],
+		});
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("blocked");
+		expect(out.rounds).toHaveLength(1);
+		expect(inner.calls.some((argv) => argv[0] === "git" && argv[1] === "push")).toBe(false);
+		expect(h.armed).toEqual([]);
+		expect(h.verdicts[0]?.body).toContain("muse:no-fix");
+	});
+
 	test("a failing round is fixed, pushed and re-reviewed to a pass", async () => {
 		const { run, calls } = fixRun();
 		const fixedSha = String(1).padStart(40, "c");
 		const h = harness({
 			reviews: [
-				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) => result({ score: 3, comments: [FIXABLE], headSha }),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [status(), status({ headSha: fixedSha })],
@@ -290,7 +316,7 @@ describe("runMuseCiReview", () => {
 		let t = 0;
 		const h = harness({
 			reviews: [
-				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) => result({ score: 3, comments: [FIXABLE], headSha }),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [status(), status({ headSha: fixedSha, checks: "none" })],
@@ -309,7 +335,7 @@ describe("runMuseCiReview", () => {
 		let t = 0;
 		const h = harness({
 			reviews: [
-				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) => result({ score: 3, comments: [FIXABLE], headSha }),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [
@@ -336,7 +362,7 @@ describe("runMuseCiReview", () => {
 				return { exitCode: 0, stdout: "", stderr: "" };
 			return baseRun(argv);
 		};
-		const fail = (headSha: string) => result({ score: 2, comments: [{ body: "wrong" }], headSha });
+		const fail = (headSha: string) => result({ score: 2, comments: [FIXABLE], headSha });
 		const h = harness({ reviews: [fail], statuses: [status(), status({ headSha: SHA_B })] });
 		const out = await runMuseCiReview({ ...base, run, ...h });
 		expect(out.status).toBe("blocked");
@@ -358,7 +384,7 @@ describe("runMuseCiReview", () => {
 
 	test("a fix loop that stops without passing states the stop in the verdict comment", async () => {
 		const cleanRun: Run = () => ({ exitCode: 0, stdout: "", stderr: "" });
-		const fail = (headSha: string) => result({ score: 2, comments: [{ body: "wrong" }], headSha });
+		const fail = (headSha: string) => result({ score: 2, comments: [FIXABLE], headSha });
 		const h = harness({ reviews: [fail] });
 		const out = await runMuseCiReview({ ...base, run: cleanRun, ...h });
 		expect(out.status).toBe("blocked");
@@ -377,7 +403,7 @@ describe("runMuseCiReview", () => {
 		const fixedSha = String(1).padStart(40, "c");
 		const h = harness({
 			reviews: [
-				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) => result({ score: 3, comments: [FIXABLE], headSha }),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [status(), status({ headSha: fixedSha })],
@@ -443,8 +469,7 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 		};
 	}
 
-	const failing = (headSha: string) =>
-		result({ score: 3, comments: [{ body: "bad thing" }], headSha });
+	const failing = (headSha: string) => result({ score: 3, comments: [FIXABLE], headSha });
 
 	test("a passing review marks no work order", async () => {
 		const h = escalationHarness({ reviews: [pass], run: cleanTreeRun() });
@@ -545,9 +570,17 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 
 const ALL_SECURITY_RAN = SECURITY_STAGES_ALL_RAN;
 
+/** `git diff -U0` output: a fix that rewrote src/c.ts line 9. */
+const FIX_TOUCHES_C9 =
+	"diff --git a/src/c.ts b/src/c.ts\n--- a/src/c.ts\n+++ b/src/c.ts\n@@ -9 +9 @@\n-old\n+new\n";
+/** A fix that rewrote src/c.ts line 12 and src/d.ts line 20. */
+const FIX_TOUCHES_C12_D20 =
+	"diff --git a/src/c.ts b/src/c.ts\n--- a/src/c.ts\n+++ b/src/c.ts\n@@ -12 +12 @@\n-old\n+new\n" +
+	"diff --git a/src/d.ts b/src/d.ts\n--- a/src/d.ts\n+++ b/src/d.ts\n@@ -20 +20 @@\n-old\n+new\n";
+
 describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 	test("rounds reconcile into the ledger: ids bind to comments, the driver score is recorded and gates (Wave 2 flip)", async () => {
-		const { run } = fixRun();
+		const { run } = fixRun(FIX_TOUCHES_C9);
 		const fixedSha = String(1).padStart(40, "c");
 		const h = harness({
 			reviews: [
@@ -623,6 +656,35 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		expect(h.armed).toEqual([]);
 	});
 
+	test("a clean re-review does not clear a located finding whose code the fix never touched", async () => {
+		const { run } = fixRun(FIX_TOUCHES_C9);
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			reviews: [
+				(headSha) =>
+					result({
+						score: 3,
+						comments: [
+							{
+								body: "unchecked input reaches exec",
+								path: "src/e.ts",
+								line: 40,
+								severity: "major",
+								kind: "security",
+							},
+						],
+						headSha,
+					}),
+				(headSha) => result({ score: 5, comments: [], headSha }),
+			],
+			statuses: [status(), status({ headSha: fixedSha })],
+		});
+		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
+		// The reviewer went quiet but src/e.ts was never changed: the finding stays open and the gate holds.
+		expect(out.status).toBe("blocked");
+		expect(out.rounds[1]?.driverScore?.openMajors).toBe(1);
+	});
+
 	test("a later run seeds from the prior verdict's ledger: ids continue and a re-raised finding keeps its id", async () => {
 		const priorLedger = createLedger("acme/app", 7);
 		reconcileRound(
@@ -644,7 +706,7 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 			outcome: { status: "blocked", reason: "held" },
 			ledger: priorLedger,
 		});
-		const { run } = fixRun();
+		const { run } = fixRun(FIX_TOUCHES_C12_D20);
 		const fixedSha = String(1).padStart(40, "c");
 		const h = harness({
 			priorVerdict,
@@ -905,6 +967,39 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 		expect(posted[0]?.signalSource).toBeUndefined();
 	});
 
+	/** One degraded-verdict post captured by the test seams. */
+	interface SkippedPost {
+		cwd: string;
+		repo: string;
+		headSha: string;
+		reason: string;
+	}
+	const DEGRADED_HEAD = "0123456789abcdef0123456789abcdef01234567";
+
+	/** `gh pr view --json headRefOid` resolves; every other child no-ops. */
+	function degradedSeams(): { run: Run } {
+		const run: Run = (argv) => {
+			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") {
+				return {
+					exitCode: 0,
+					stdout: JSON.stringify({ headRefOid: DEGRADED_HEAD }),
+					stderr: "",
+				};
+			}
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		return { run };
+	}
+
+	/** Captures every degraded-verdict post and reports success. */
+	function captureSkipped(posts: SkippedPost[]): typeof postMuseSkippedCheck {
+		const postSkipped = ((input: SkippedPost) => {
+			posts.push(input);
+			return { ok: true as const };
+		}) as unknown as typeof postMuseSkippedCheck;
+		return postSkipped;
+	}
+
 	test("main exits 2 when no hierarchy leg has credentials (and when hierarchy is off)", async () => {
 		const env: Record<string, string | undefined> = {
 			REPO: "acme/app",
@@ -912,8 +1007,117 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 			HEAD_REF: "feat/x",
 			HOME: "/nonexistent-ci-home",
 		};
-		expect(await main(env)).toBe(2);
-		expect(await main({ ...env, ULTRATHINK_REVIEW_HIERARCHY: "off" })).toBe(2);
+		const { run } = degradedSeams();
+		const posts: SkippedPost[] = [];
+		const postSkipped = captureSkipped(posts);
+		expect(await main(env, { run, postSkipped })).toBe(2);
+		expect(await main({ ...env, ULTRATHINK_REVIEW_HIERARCHY: "off" }, { run, postSkipped })).toBe(
+			2,
+		);
+		// Both gate shapes post exactly one degraded verdict each, never a score.
+		expect(posts.length).toBe(2);
+		for (const post of posts) {
+			expect(post.reason).toMatch(/no (review credentials|Muse OAuth token)/);
+			expect(post.headSha).toBe(DEGRADED_HEAD);
+			expect(post.repo).toBe("acme/app");
+		}
+	});
+
+	test("dependabot PRs get an origin-named degraded verdict and still exit 2", async () => {
+		const env: Record<string, string | undefined> = {
+			REPO: "acme/app",
+			PR_NUMBER: "512",
+			HEAD_REF: "dependabot/bun/bun-a2e5fc365e",
+			PR_AUTHOR_LOGIN: "dependabot[bot]",
+			HOME: "/nonexistent-ci-home",
+		};
+		const { run } = degradedSeams();
+		const posts: SkippedPost[] = [];
+		expect(await main(env, { run, postSkipped: captureSkipped(posts) })).toBe(2);
+		expect(posts.length).toBe(1);
+		// The reason names the Dependabot origin and demands manual review -
+		// it is never readable as a passing review.
+		expect(posts[0]?.reason).toContain("dependabot[bot]");
+		expect(posts[0]?.reason).toContain("manual review required");
+		expect(posts[0]?.reason).toContain("no review credentials available for any hierarchy leg");
+	});
+
+	test("a named non-dependabot author is recorded in the degraded reason", async () => {
+		const env: Record<string, string | undefined> = {
+			REPO: "acme/app",
+			PR_NUMBER: "8",
+			HEAD_REF: "feat/x",
+			PR_AUTHOR_LOGIN: "octocat",
+			HOME: "/nonexistent-ci-home",
+		};
+		const { run } = degradedSeams();
+		const posts: SkippedPost[] = [];
+		expect(await main(env, { run, postSkipped: captureSkipped(posts) })).toBe(2);
+		expect(posts[0]?.reason).toContain("PR author: octocat");
+		expect(posts[0]?.reason).not.toContain("Dependabot");
+	});
+
+	test("a hostile PR author login cannot inject a workflow command or newline into the degraded surfaces", async () => {
+		const env: Record<string, string | undefined> = {
+			REPO: "acme/app",
+			PR_NUMBER: "9",
+			HEAD_REF: "feat/x",
+			PR_AUTHOR_LOGIN: "evil\n::warning::pwned%0A",
+			HOME: "/nonexistent-ci-home",
+		};
+		const { run } = degradedSeams();
+		const posts: SkippedPost[] = [];
+		const logged: string[] = [];
+		const realLog = console.log;
+		console.log = (...args: unknown[]) => {
+			logged.push(args.join(" "));
+		};
+		try {
+			expect(await main(env, { run, postSkipped: captureSkipped(posts) })).toBe(2);
+		} finally {
+			console.log = realLog;
+		}
+		expect(posts[0]?.reason).not.toContain("::warning");
+		expect(posts[0]?.reason).toContain("PR author: evilwarningpwned0A");
+		const annotation = logged.find((line) =>
+			line.startsWith("::error title=Ultrathink Muse Review"),
+		);
+		expect(annotation).toBeDefined();
+		expect(annotation).not.toContain("\n");
+		expect(logged.some((line) => line.startsWith("::warning"))).toBe(false);
+	});
+
+	test("degraded path without a resolvable head SHA still exits 2 and posts nothing", async () => {
+		const env: Record<string, string | undefined> = {
+			REPO: "acme/app",
+			PR_NUMBER: "7",
+			HEAD_REF: "feat/x",
+			HOME: "/nonexistent-ci-home",
+		};
+		// gh pr view fails (read-only Dependabot token / no gh): the run must
+		// stay fail-closed and never fabricate a verdict.
+		const run: Run = () => ({ exitCode: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" });
+		const posts: SkippedPost[] = [];
+		expect(await main(env, { run, postSkipped: captureSkipped(posts) })).toBe(2);
+		expect(posts.length).toBe(0);
+	});
+
+	test("a failed degraded check post keeps exit 2 (read-only token case)", async () => {
+		const env: Record<string, string | undefined> = {
+			REPO: "acme/app",
+			PR_NUMBER: "512",
+			HEAD_REF: "dependabot/bun/bun-a2e5fc365e",
+			PR_AUTHOR_LOGIN: "dependabot[bot]",
+			HOME: "/nonexistent-ci-home",
+		};
+		const { run } = degradedSeams();
+		const posts: SkippedPost[] = [];
+		const postSkipped = ((input: SkippedPost) => {
+			posts.push(input);
+			return { ok: false as const, error: "HTTP 403: Resource not accessible by integration" };
+		}) as unknown as typeof postMuseSkippedCheck;
+		expect(await main(env, { run, postSkipped })).toBe(2);
+		expect(posts.length).toBe(1);
 	});
 });
 /** Fake panel adapters: every lens ran, the security lens with its trio stages. */
