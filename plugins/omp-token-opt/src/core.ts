@@ -365,11 +365,12 @@ export function isShellLikeTool(name: string | undefined): boolean {
 	if (SHELL_LIKE_TOOLS.has(name.toLowerCase()) || SHELL_LIKE_TOOLS.has(tokens.join("_")))
 		return true;
 	// A tool whose name carries a shell token (`run_shell_test`, `customShell`, `shell_runner`) runs commands whatever its suffix.
-	if (tokens.some((token) => token === "shell" || token === "bash" || token === "zsh"))
-		return true;
+	if (tokens.some((token) => token === "shell" || token === "bash" || token === "zsh")) return true;
 	// Single-token compounds with no separator to tokenise (`runshell` after a host lowercases `runShell`, `shellrunner`, `customshell`): a shell/bash/zsh substring in the sole token is still a shell-like name.
 	const sole = tokens.length === 1 ? (tokens[0] ?? "") : "";
-	return sole.length > 0 && (sole.includes("shell") || sole.includes("bash") || sole.includes("zsh"));
+	return (
+		sole.length > 0 && (sole.includes("shell") || sole.includes("bash") || sole.includes("zsh"))
+	);
 }
 
 export function isKnownNonShellTool(name: string | undefined): boolean {
@@ -524,7 +525,8 @@ function isWriteLikeTool(name: string): boolean {
 	)
 		return true;
 	// Create/update/put-style writers (`create`, `create_file`, `update_file`, `put`, `file_put`): the destination semantics are the same however the host spells the verb, so a bare `create`/`put` tool aimed at this tree is write-like too.
-	if (tokens.some((t) => t === "create" || t === "update" || t === "put" || t === "replace")) return true;
+	if (tokens.some((t) => t === "create" || t === "update" || t === "put" || t === "replace"))
+		return true;
 	// Single-token compounds with no separator to tokenise.
 	return (
 		joined.startsWith("write") ||
@@ -590,7 +592,11 @@ function isPluginSensitiveRelativePath(rawRest: string): boolean {
 	if (rest.length === 0) return false;
 	const first = rest.split("/")[0] ?? "";
 	if (first === "hooks" || first === "src" || first === ".muse-plugin") return true;
-	if (PLUGIN_SENSITIVE_PATHS.some((s) => rest === s || rest.startsWith(`${s}/`) || rest.startsWith(`${s}.`)))
+	if (
+		PLUGIN_SENSITIVE_PATHS.some(
+			(s) => rest === s || rest.startsWith(`${s}/`) || rest.startsWith(`${s}.`),
+		)
+	)
 		return true;
 	const last = rest.split("/").pop() ?? "";
 	return PLUGIN_SENSITIVE_BASENAMES.has(last);
@@ -622,20 +628,25 @@ function expandedPathValues(raw: string, base: string): string[] {
 	}
 	return values.flatMap((candidate) => {
 		const expand = (input: string, replaceUnknown: boolean): string =>
-			input.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_m, braced: string | undefined, plain: string | undefined) => {
-				const name = (braced ?? plain ?? "") as string;
-				if (name === "PLUGIN_ROOT") return PLUGIN_ROOT;
-				if (name === "PWD") return base;
-				const envValue = process.env[name];
-				if (typeof envValue === "string" && envValue.length > 0) return envValue;
-				if (name === "HOME") return home;
-				return replaceUnknown ? "" : `$${name}`;
-			});
+			input.replace(
+				/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g,
+				(_m, braced: string | undefined, plain: string | undefined) => {
+					const name = (braced ?? plain ?? "") as string;
+					if (name === "PLUGIN_ROOT") return PLUGIN_ROOT;
+					if (name === "PWD") return base;
+					const envValue = process.env[name];
+					if (typeof envValue === "string" && envValue.length > 0) return envValue;
+					if (name === "HOME") return home;
+					return replaceUnknown ? "" : `$${name}`;
+				},
+			);
 		const expanded = expand(candidate, false);
 		const stripped = expand(candidate, true);
 		const out = stripped === expanded ? [expanded] : [expanded, stripped];
 		// Unknown-variable suffix: `$WORKSPACE/hooks/muse-pre-tool` (WORKSPACE set in the shell session, absent here) expands above to the literal and to `/hooks/muse-pre-tool`; neither resolves under the root from a workspace cwd. When the text after an unknown variable names this tree, also try that suffix joined to the plugin root and to `base`.
-		for (const match of candidate.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g)) {
+		for (const match of candidate.matchAll(
+			/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g,
+		)) {
 			const name = (match[1] ?? match[2] ?? "") as string;
 			if (name === "PLUGIN_ROOT" || name === "PWD" || name === "HOME") continue;
 			if (typeof process.env[name] === "string" && (process.env[name] ?? "").length > 0) continue;
@@ -673,12 +684,21 @@ function globSegmentMatches(pattern: string, segment: string): boolean {
 	}
 }
 
-/** Glob-shaped paths never literal-prefix-match PLUGIN_ROOT (`$HOME/*/plugins/omp-token-opt/hooks/muse-pre-tool`): a glob segment before a run matching a suffix of the root (then any remainder under it), a sensitive plugin-relative suffix preceded by a glob segment, or a sensitive basename preceded by a glob segment all resolve under the tree once the shell expands the glob. */
+/** Glob-shaped paths never literal-prefix-match PLUGIN_ROOT (`$HOME/` + `*` + `/plugins/omp-token-opt/hooks/muse-pre-tool`): a glob segment before a run matching a suffix of the root (then any remainder under it), a sensitive plugin-relative suffix preceded by a glob segment, or a sensitive basename preceded by a glob segment all resolve under the tree once the shell expands the glob. */
 function globPathResolvesUnderPluginRoot(value: string, base: string): boolean {
-	const rootSegs = PLUGIN_ROOT.toLowerCase().split("/").filter((s) => s.length > 0);
-	const candidates = [resolve(base, value), isAbsolute(value) ? value : base.replace(/\/+$/, "") + "/" + value, value];
+	const rootSegs = PLUGIN_ROOT.toLowerCase()
+		.split("/")
+		.filter((s) => s.length > 0);
+	const candidates = [
+		resolve(base, value),
+		isAbsolute(value) ? value : base.replace(/\/+$/, "") + "/" + value,
+		value,
+	];
 	for (const cand of candidates) {
-		const segs = cand.replace(/\\/g, "/").split("/").filter((s) => s.length > 0 && s !== ".");
+		const segs = cand
+			.replace(/\\/g, "/")
+			.split("/")
+			.filter((s) => s.length > 0 && s !== ".");
 		if (!segs.some((s) => /[*?[]/.test(s))) continue;
 		for (let tailLen = 1; tailLen <= rootSegs.length; tailLen++) {
 			const tail = rootSegs.slice(-tailLen);
@@ -781,8 +801,7 @@ function shellTokens(command: string): string[] {
 		}
 		tokens.push(rawToken);
 		const eq = rawToken.indexOf("=");
-		if (eq >= 0 && eq + 1 < rawToken.length)
-			tokens.push(stripFileScheme(rawToken.slice(eq + 1)));
+		if (eq >= 0 && eq + 1 < rawToken.length) tokens.push(stripFileScheme(rawToken.slice(eq + 1)));
 	}
 	return tokens;
 }
@@ -845,7 +864,19 @@ export function targetsPluginSource(
 	const isPathField = (field: string): boolean =>
 		PATH_FIELDS_NORMALIZED.has(normalizedFieldName(field)) ||
 		nameTokens(field).some((t) =>
-			["path", "uri", "url", "location", "href", "dest", "destination", "target", "file", "filename", "pathname"].includes(t),
+			[
+				"path",
+				"uri",
+				"url",
+				"location",
+				"href",
+				"dest",
+				"destination",
+				"target",
+				"file",
+				"filename",
+				"pathname",
+			].includes(t),
 		);
 	// Interpreter/direct execution of a script file: the script's contents were written earlier (free text in a Write) and are not in this command, so executing it can target the plugin tree at runtime even when no command token mentions it.
 	const SCRIPT_EXT = /\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua)$/i;
@@ -866,10 +897,84 @@ export function targetsPluginSource(
 		"source",
 	]);
 	const tokenBase = (t: string): string => t.toLowerCase().split("/").pop() ?? "";
-	const isInterpreterBase = (base: string): boolean => INTERPRETERS.has(base) || /^(?:python|pypy|micropython|ipython|ruby|perl|php|lua|node|nodejs|bun|deno|dash|ash|ksh|mksh|tclsh|sh|bash|zsh)\d*(?:\.\d+)*(?:-config)?$/.test(base);
+	// Runtimes whose first bare word can be a built-in subcommand rather than a script file: `bun test src` / `deno test` run the runtime's own test runner, never a cwd file named `test`, so that word is not script execution (a following script-shaped operand still is).
+	const RUNTIME_SUBCOMMANDS: Record<string, ReadonlySet<string>> = {
+		bun: new Set([
+			"test",
+			"run",
+			"install",
+			"add",
+			"remove",
+			"update",
+			"build",
+			"dev",
+			"start",
+			"create",
+			"init",
+			"x",
+			"repl",
+			"upgrade",
+			"publish",
+			"link",
+			"unlink",
+			"pm",
+			"cache",
+			"config",
+		]),
+		deno: new Set([
+			"test",
+			"run",
+			"task",
+			"cache",
+			"compile",
+			"completions",
+			"coverage",
+			"doc",
+			"eval",
+			"fmt",
+			"info",
+			"install",
+			"uninstall",
+			"upgrade",
+			"lint",
+			"lsp",
+			"types",
+			"vendor",
+			"publish",
+			"add",
+			"remove",
+			"check",
+			"bench",
+			"serve",
+		]),
+	};
+	const isInterpreterBase = (base: string): boolean =>
+		INTERPRETERS.has(base) ||
+		/^(?:python|pypy|micropython|ipython|ruby|perl|php|lua|node|nodejs|bun|deno|dash|ash|ksh|mksh|tclsh|sh|bash|zsh)\d*(?:\.\d+)*(?:-config)?$/.test(
+			base,
+		);
 	// Wrapper prefixes that merely launch the real command, with the flags that consume a following value token: `timeout 5 cmd`, `timeout -k 2 5 cmd`, `sudo -u user cmd`, `env X=1 cmd`, `command cmd`, `exec cmd`, `nice -n 5 cmd`, `stdbuf -oL cmd`-style. `timeout` additionally consumes its duration operand.
 	const WRAPPER_ARG_FLAGS: Record<string, ReadonlySet<string>> = {
-		sudo: new Set(["-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-C", "--chdir", "-D", "--close-from", "-R", "--role", "-T", "--type", "-U", "--user"]),
+		sudo: new Set([
+			"-u",
+			"--user",
+			"-g",
+			"--group",
+			"-h",
+			"--host",
+			"-p",
+			"--prompt",
+			"-C",
+			"--chdir",
+			"-D",
+			"--close-from",
+			"-R",
+			"--role",
+			"-T",
+			"--type",
+			"-U",
+			"--user",
+		]),
 		// `-S`/`--split-string` takes the NEXT token as the command string to split, so it must not consume it as a flag value: `env -S python3 setup` leaves `python3` as the command (F-3).
 		env: new Set(["-u", "--unset", "-C", "--chdir"]),
 		timeout: new Set(["-k", "--kill-after", "-s", "--signal"]),
@@ -894,7 +999,13 @@ export function targetsPluginSource(
 		let i = 0;
 		while (i < toks.length) {
 			const tok = toks[i] ?? "";
-			if (isAssignment(tok)) { i++; continue; }
+			if (isAssignment(tok)) {
+				i++;
+				// shellTokens also emits the value after `=` as its own token (`X=1` -> `X=1`, `1`): skip that duplicate too, or it masquerades as the command word.
+				const rhs = tok.slice(tok.indexOf("=") + 1);
+				if (rhs.length > 0 && (toks[i] ?? "") === rhs) i++;
+				continue;
+			}
 			const base = tokenBase(tok);
 			if (!WRAPPERS.has(base)) break;
 			i++;
@@ -902,9 +1013,16 @@ export function targetsPluginSource(
 			let durationPending = base === "timeout";
 			while (i < toks.length) {
 				const t = toks[i] ?? "";
-				if (t === "--") { i++; break; }
-				if (base === "env" && isAssignment(t)) { i++; continue; }
-				if (base === "sudo" && isAssignment(t)) { i++; continue; }
+				if (t === "--") {
+					i++;
+					break;
+				}
+				if ((base === "env" || base === "sudo") && isAssignment(t)) {
+					i++;
+					const rhs = t.slice(t.indexOf("=") + 1);
+					if (rhs.length > 0 && (toks[i] ?? "") === rhs) i++;
+					continue;
+				}
 				if (t.length > 1 && t.startsWith("-")) {
 					const eq = t.indexOf("=");
 					const flag = eq >= 0 ? t.slice(0, eq) : t;
@@ -912,7 +1030,9 @@ export function targetsPluginSource(
 					else i++;
 					continue;
 				}
-				if (durationPending) { i++; }
+				if (durationPending) {
+					i++;
+				}
 				break;
 			}
 		}
@@ -931,13 +1051,26 @@ export function targetsPluginSource(
 		sh: new Set(["-o", "+o", "-O"]),
 		zsh: new Set(["-o", "+o", "-O"]),
 	};
-	const GENERIC_INTERP_ARG_FLAGS: ReadonlySet<string> = new Set(["-W", "-X", "--loader", "--input-type", "--conditions"]);
-	const isScriptExecution = (text: string, depth = 0, budget: { calls: number; chars: number } = { calls: 0, chars: 0 }): boolean => {
+	const GENERIC_INTERP_ARG_FLAGS: ReadonlySet<string> = new Set([
+		"-W",
+		"-X",
+		"--loader",
+		"--input-type",
+		"--conditions",
+	]);
+	const isScriptExecution = (
+		text: string,
+		depth = 0,
+		budget: { calls: number; chars: number } = { calls: 0, chars: 0 },
+	): boolean => {
 		// Depth caps nesting, but a flat command with many dispatchers (`find ... -exec ... -exec ...`) chains through suffix recursion at the same shallow depth, so a call/char budget bounds total work instead: past it, only flag when the remaining text still carries an interpreter/script marker (fail closed on the suspicious remainder, never hang the hook).
 		budget.calls++;
 		budget.chars += text.length;
 		if (depth > 64) return false;
-		if (budget.calls > 256 || budget.chars > 262_144) return /(?:python|pypy|bash|zsh|fish|node|bun|deno|ruby|perl|php|lua|tclsh|dash|ash|ksh|\.sh|\.py|\.js|\.rb|\.pl|\$\()/.test(text.toLowerCase());
+		if (budget.calls > 256 || budget.chars > 262_144)
+			return /(?:python|pypy|bash|zsh|fish|node|bun|deno|ruby|perl|php|lua|tclsh|dash|ash|ksh|\.sh|\.py|\.js|\.rb|\.pl|\$\()/.test(
+				text.toLowerCase(),
+			);
 		// Command/process substitutions and backticks: check the inner command, and replace the span with a `$SUBST` placeholder so an interpreter fed by it (`python3 $(cat setup)`, `bash <(cat setup)`) sees a dynamic operand instead of splitting the substitution away.
 		const inners: string[] = [];
 		let substituted = "";
@@ -978,9 +1111,22 @@ export function targetsPluginSource(
 		if (segments.length > 1) return segments.some((s) => isScriptExecution(s, depth + 1, budget));
 		const toksRaw = shellTokens(substituted);
 		// Leading shell keywords (`do`/`then`/`if`/`while`/`!`/`{`) merely prefix the real command (`do python3 $f` after the `;` split); strip them so the loop body is inspected.
-		const KEYWORDS: ReadonlySet<string> = new Set(["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until", "for"]);
+		const KEYWORDS: ReadonlySet<string> = new Set([
+			"!",
+			"{",
+			"(",
+			"do",
+			"then",
+			"else",
+			"elif",
+			"if",
+			"while",
+			"until",
+			"for",
+		]);
 		let startIdx = 0;
-		while (startIdx < toksRaw.length && KEYWORDS.has((toksRaw[startIdx] ?? "").toLowerCase())) startIdx++;
+		while (startIdx < toksRaw.length && KEYWORDS.has((toksRaw[startIdx] ?? "").toLowerCase()))
+			startIdx++;
 		const toks = toksRaw.slice(startIdx);
 		if (toks.length === 0) return false;
 		// Loop/conditional body without a `;`/newline separator (`for x in y do python3 setup`, `while x do ...`): the executed command follows a mid-segment `do`/`then`, not only a segment-leading one (F-3).
@@ -999,10 +1145,25 @@ export function targetsPluginSource(
 			const tk = (toks[k] ?? "").toLowerCase();
 			if (tk === "-exec" || tk === "-execdir" || tk === "-ok" || tk === "-okdir") {
 				const cmd = (toks[k + 1] ?? "").toLowerCase();
-				if (cmd && (isInterpreterBase(tokenBase(cmd)) || SCRIPT_EXT.test(cmd) || cmd.includes("$") || cmd.startsWith("./") || cmd.includes("/"))) return true;
+				if (
+					cmd &&
+					(isInterpreterBase(tokenBase(cmd)) ||
+						SCRIPT_EXT.test(cmd) ||
+						cmd.includes("$") ||
+						cmd.startsWith("./") ||
+						cmd.includes("/"))
+				)
+					return true;
 				if (cmd) return isScriptExecution(toks.slice(k + 1).join(" "), depth + 1, budget);
 			}
-			if (tokenBase(tk) === "flock" && toks.slice(k + 1).some((t) => { const l = t.toLowerCase(); return l === "-c" || l.startsWith("-c=") || l.startsWith("--command"); })) return true;
+			if (
+				tokenBase(tk) === "flock" &&
+				toks.slice(k + 1).some((t) => {
+					const l = t.toLowerCase();
+					return l === "-c" || l.startsWith("-c=") || l.startsWith("--command");
+				})
+			)
+				return true;
 			if (tokenBase(tk) === "xargs") {
 				const xaFlags = WRAPPER_ARG_FLAGS["xargs"] ?? new Set<string>();
 				let m = k + 1;
@@ -1010,12 +1171,18 @@ export function targetsPluginSource(
 				while (m < toks.length) {
 					const t = toks[m] ?? "";
 					const low = t.toLowerCase();
-					if (low === "--") { m++; break; }
+					if (low === "--") {
+						m++;
+						break;
+					}
 					if (t.length > 1 && t.startsWith("-")) {
 						const eq = low.indexOf("=");
 						const fl = eq >= 0 ? low.slice(0, eq) : low;
 						if (fl === "-a" || fl === "--arg-file") hasA = true;
-						if (eq < 0 && xaFlags.has(fl) && low === fl) { m += 2; continue; }
+						if (eq < 0 && xaFlags.has(fl) && low === fl) {
+							m += 2;
+							continue;
+						}
 						m++;
 						continue;
 					}
@@ -1023,7 +1190,14 @@ export function targetsPluginSource(
 				}
 				const cmdTok = (toks[m] ?? "").toLowerCase();
 				const cb = tokenBase(cmdTok);
-				if (cmdTok && (isInterpreterBase(cb) || SCRIPT_EXT.test(cmdTok) || cmdTok.includes("$") || cmdTok.startsWith("./") || cmdTok.includes("/"))) {
+				if (
+					cmdTok &&
+					(isInterpreterBase(cb) ||
+						SCRIPT_EXT.test(cmdTok) ||
+						cmdTok.includes("$") ||
+						cmdTok.startsWith("./") ||
+						cmdTok.includes("/"))
+				) {
 					if (isInterpreterBase(cb) || hasA) return true;
 					return isScriptExecution(toks.slice(m).join(" "), depth + 1, budget);
 				}
@@ -1033,17 +1207,27 @@ export function targetsPluginSource(
 		if (toks.some((t) => tokenBase((t ?? "").toLowerCase()) === "tar")) {
 			for (let k = 0; k < toks.length; k++) {
 				const raw = toks[k] ?? "";
-				const dm = /^(--checkpoint-action|--to-command|--use-compress-program|--compress-program)(?:=(.*))?$/.exec(raw);
+				const dm =
+					/^(--checkpoint-action|--to-command|--use-compress-program|--compress-program)(?:=(.*))?$/.exec(
+						raw,
+					);
 				let valRaw = "";
 				let restAt = k + 1;
 				if (dm) {
 					if (dm[2] !== undefined) valRaw = dm[2];
-					else { valRaw = toks[k + 1] ?? ""; restAt = k + 2; }
-				} else if (raw === "-I") { valRaw = toks[k + 1] ?? ""; restAt = k + 2; }
-				else if (/^-I.+$/.test(raw) && !raw.startsWith("--")) valRaw = raw.slice(2);
+					else {
+						valRaw = toks[k + 1] ?? "";
+						restAt = k + 2;
+					}
+				} else if (raw === "-I") {
+					valRaw = toks[k + 1] ?? "";
+					restAt = k + 2;
+				} else if (/^-I.+$/.test(raw) && !raw.startsWith("--")) valRaw = raw.slice(2);
 				else continue;
 				const stripQ = (s: string): string => s.replace(/^['"]+/, "").replace(/['"]+$/, "");
-				const val = stripQ(valRaw).replace(/^exec=/i, "").trim();
+				const val = stripQ(valRaw)
+					.replace(/^exec=/i, "")
+					.trim();
 				if (!val) continue;
 				const cand = [val, ...toks.slice(restAt).map((t) => stripQ(t ?? ""))].join(" ").trim();
 				if (cand.length > 0 && isScriptExecution(cand, depth + 1, budget)) return true;
@@ -1062,12 +1246,19 @@ export function targetsPluginSource(
 				const aliasName = defTok.slice("alias.".length, eq);
 				const rest: string[] = [];
 				let invoked = false;
-				for (let m = (attached ? j + 1 : j + 2); m < toks.length; m++) {
-					if ((toks[m] ?? "") === aliasName) { invoked = true; break; }
+				for (let m = attached ? j + 1 : j + 2; m < toks.length; m++) {
+					if ((toks[m] ?? "") === aliasName) {
+						invoked = true;
+						break;
+					}
 					rest.push(toks[m] ?? "");
 				}
 				if (!invoked) continue;
-				const aliasValue = [defTok.slice(eq + 1), ...rest].filter((s) => s.length > 0).join(" ").replace(/^!/, "").trim();
+				const aliasValue = [defTok.slice(eq + 1), ...rest]
+					.filter((s) => s.length > 0)
+					.join(" ")
+					.replace(/^!/, "")
+					.trim();
 				if (aliasValue.length > 0 && isScriptExecution(aliasValue, depth + 1, budget)) return true;
 			}
 		}
@@ -1077,18 +1268,50 @@ export function targetsPluginSource(
 			const pb = tokenBase((toks[p] ?? "").toLowerCase());
 			if (!isInterpreterBase(pb)) continue;
 			const before = toks.slice(0, p);
-			const ctx = p === 0 || p === strippedIdx || tokenBase((before[0] ?? "").toLowerCase()) === "env" || tokenBase((before[0] ?? "").toLowerCase()) === "flock";
+			const ctx =
+				p === 0 ||
+				p === strippedIdx ||
+				tokenBase((before[0] ?? "").toLowerCase()) === "env" ||
+				tokenBase((before[0] ?? "").toLowerCase()) === "flock";
 			if (!ctx) continue;
 			const tail = toks.slice(p + 1);
-			if (tail.some((t) => { const l = t.toLowerCase(); return l === "-c" || l === "-e" || l === "--eval" || l === "--execute" || l === "-m" || l.startsWith("--module=") || l.startsWith("-c=") || l.startsWith("-e="); })) return true;
-			if (tail.some((t) => t.length > 0 && !t.startsWith("-") && !isAssignment(t))) return true;
+			if (
+				tail.some((t) => {
+					const l = t.toLowerCase();
+					return (
+						l === "-c" ||
+						l === "-e" ||
+						l === "--eval" ||
+						l === "--execute" ||
+						l === "-m" ||
+						l.startsWith("--module=") ||
+						l.startsWith("-c=") ||
+						l.startsWith("-e=")
+					);
+				})
+			)
+				return true;
+			const firstPositional = tail.find(
+				(t) => t.length > 0 && !t.startsWith("-") && !isAssignment(t),
+			);
+			if (
+				firstPositional !== undefined &&
+				!RUNTIME_SUBCOMMANDS[pb]?.has(firstPositional.toLowerCase())
+			)
+				return true;
 		}
 		const i = stripWrappers(toks);
 		const first = (toks[i] ?? "").toLowerCase();
 		const firstBase = tokenBase(first);
 		// Dynamic command position (`$cmd args`, `eval $cmd` after wrapper stripping, `"$@"`): the executed program is computed at runtime.
 		if (first.includes("$") || first.includes("`")) return true;
-		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../") || (first.includes("/") && !first.includes("://"))) return true;
+		if (
+			SCRIPT_EXT.test(first) ||
+			first.startsWith("./") ||
+			first.startsWith("../") ||
+			(first.includes("/") && !first.includes("://"))
+		)
+			return true;
 		if (first === "." || isInterpreterBase(firstBase)) {
 			const argFlags = INTERP_ARG_FLAGS_BY_BASE[firstBase] ?? GENERIC_INTERP_ARG_FLAGS;
 			let seenPositional = false;
@@ -1102,25 +1325,50 @@ export function targetsPluginSource(
 				}
 				// Explicit execute-a-file/module flags for the interpreter: `php -f setup.php`, `lua -l setup`, `perl -MModule script`.
 				const fileFlag =
-					(firstBase === "php" && (low === "-f" || (low.startsWith("-f") && low.length > 2 && !low.startsWith("--")))) ||
-					(firstBase === "lua" && (low === "-l" || (low.startsWith("-l") && low.length > 2 && !low.startsWith("--")))) ||
-					(firstBase === "perl" && (low === "-M" || low === "-m" || ((low.startsWith("-M") || low.startsWith("-m")) && low.length > 2 && !low.startsWith("--"))));
+					(firstBase === "php" &&
+						(low === "-f" || (low.startsWith("-f") && low.length > 2 && !low.startsWith("--")))) ||
+					(firstBase === "lua" &&
+						(low === "-l" || (low.startsWith("-l") && low.length > 2 && !low.startsWith("--")))) ||
+					(firstBase === "perl" &&
+						(low === "-M" ||
+							low === "-m" ||
+							((low.startsWith("-M") || low.startsWith("-m")) &&
+								low.length > 2 &&
+								!low.startsWith("--"))));
 				if (fileFlag) {
 					if (low.length > 2 || (toks[j + 1] ?? "").length > 0) return true;
 					j++;
 					continue;
 				}
-				const codeFlag = ["-c", "-e", "--eval", "--execute", "-r", "--run"].find((f) => low === f || low.startsWith(`${f}=`) || (low.startsWith(f) && low.length > f.length && f.length === 2));
+				const codeFlag = ["-c", "-e", "--eval", "--execute", "-r", "--run"].find(
+					(f) =>
+						low === f ||
+						low.startsWith(`${f}=`) ||
+						(low.startsWith(f) && low.length > f.length && f.length === 2),
+				);
 				if (codeFlag) {
 					const attachedEq = t.indexOf("=");
-					const code = low === codeFlag ? (toks[j + 1] ?? "") : attachedEq > codeFlag.length - 1 && low.startsWith(`${codeFlag}=`) ? t.slice(attachedEq + 1) : t.slice(codeFlag.length);
+					const code =
+						low === codeFlag
+							? (toks[j + 1] ?? "")
+							: attachedEq > codeFlag.length - 1 && low.startsWith(`${codeFlag}=`)
+								? t.slice(attachedEq + 1)
+								: t.slice(codeFlag.length);
 					// Any -c/-e/--eval operand is arbitrary code execution: it can compute the plugin path at runtime, so flag it from any cwd.
 					if (code.length > 0 || low === codeFlag) return true;
 					if (low === codeFlag && attachedEq < 0) j++;
 					continue;
 				}
-				if (low === "-m" || low === "--module" || low.startsWith("--module=") || (low.startsWith("-m") && low.length > 2 && !low.startsWith("--"))) {
-					const mod = low === "-m" || low === "--module" ? (toks[j + 1] ?? "") : t.slice(t.indexOf("=") >= 0 ? t.indexOf("=") + 1 : 2);
+				if (
+					low === "-m" ||
+					low === "--module" ||
+					low.startsWith("--module=") ||
+					(low.startsWith("-m") && low.length > 2 && !low.startsWith("--"))
+				) {
+					const mod =
+						low === "-m" || low === "--module"
+							? (toks[j + 1] ?? "")
+							: t.slice(t.indexOf("=") >= 0 ? t.indexOf("=") + 1 : 2);
 					if (mod.length > 0) return true;
 					j++;
 					continue;
@@ -1134,6 +1382,10 @@ export function targetsPluginSource(
 				if (t === "-") continue;
 				if (t.includes("$") || t.includes("`")) return true;
 				if (SCRIPT_EXT.test(t) || isPathLikeToken(t)) return true;
+				if (!seenPositional && RUNTIME_SUBCOMMANDS[firstBase]?.has(low)) {
+					seenPositional = true;
+					continue;
+				}
 				if (!seenPositional) return true;
 				seenPositional = true;
 			}
@@ -1161,112 +1413,348 @@ export function targetsPluginSource(
 		const derivedContentForms = (value: string): { forms: string[]; decodedFrom: number } => {
 			const forms: string[] = [value];
 			const literals: string[] = [];
-			for (const m of value.matchAll(/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`/g))
+			for (const m of value.matchAll(
+				/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`/g,
+			))
 				literals.push(decodeEscapes(m[1] ?? m[2] ?? m[3] ?? ""));
 			if (literals.length > 0) forms.push(literals.join(""), literals.join(" "));
 			forms.push(value.replace(/['"`+]/g, ""));
+			// Rearranged literals and the glob-stripped raw value are still the literal text (no decoding happened), so they stay in the raw tier: the write-context gate below applies to them, and a prose mention or a benign literal (e.g. an import of './index.ts') cannot flag through them.
+			forms.push([...literals].reverse().join(""), value.replace(/[*?]/g, ""));
 			const decodedFrom = forms.length;
-			const chrNums = [...value.matchAll(/chr\(\s*(\d{1,3})\s*\)/g)].map((m) => Number(m[1]));
-			if (chrNums.length > 0) forms.push(String.fromCharCode(...chrNums.filter((n) => n >= 0 && n <= 255)));
+			const chrNums = [...value.matchAll(/chr\(\s*(\d{1,3})\s*\)/g)].map((m) =>
+				Number(m[1] ?? Number.NaN),
+			);
+			if (chrNums.length > 0)
+				forms.push(String.fromCharCode(...chrNums.filter((n) => n >= 0 && n <= 255)));
 			for (const m of value.matchAll(/fromCharCode\(\s*([\d\s,]+)\)/g)) {
-				const nums = [...m[1].matchAll(/\d+/g)].map((n) => Number(n[0]));
-				if (nums.length > 0) forms.push(String.fromCharCode(...nums.filter((n) => n >= 0 && n <= 65535)));
+				const nums = [...(m[1] ?? "").matchAll(/\d+/g)].map((n) => Number(n[0]));
+				if (nums.length > 0)
+					forms.push(String.fromCharCode(...nums.filter((n) => n >= 0 && n <= 65535)));
 			}
 			for (const m of value.matchAll(/(?:\\x[0-9a-fA-F]{2})+/g)) forms.push(decodeEscapes(m[0]));
 			const tryB64 = (s: string): void => {
 				if (!/^[A-Za-z0-9+/=_-]+$/.test(s) || s.length < 8) return;
 				try {
-					const decoded = Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+					const decoded = Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString(
+						"utf8",
+					);
 					if (/^[\x20-\x7e\r\n\t]*$/.test(decoded) && decoded.length > 0) forms.push(decoded);
-				} catch { /* not base64 */ }
+				} catch {
+					/* not base64 */
+				}
 			};
 			for (const lit of literals) tryB64(lit);
 			if (literals.length > 0) tryB64(literals.join(""));
 			for (const m of value.matchAll(/[A-Za-z0-9+/]{8,}={0,2}/g)) tryB64(m[0]);
 			// Runtime-computed spellings with no literal/concatenated/chr/base64 form: reversed fragments (`'lo'+'ot-ob'`, `[::-1]`), rot13, `bytes([...]).decode()` with literal/computed codes, and glob patterns (`rglob('*pre-tool*')`).
-			const rot13 = (s: string): string => s.replace(/[a-zA-Z]/g, (c) => { const code = c.charCodeAt(0); const base = code >= 97 ? 97 : 65; return String.fromCharCode(base + ((code - base + 13) % 26)); });
+			const rot13 = (s: string): string =>
+				s.replace(/[a-zA-Z]/g, (c) => {
+					const code = c.charCodeAt(0);
+					const base = code >= 97 ? 97 : 65;
+					return String.fromCharCode(base + ((code - base + 13) % 26));
+				});
 			const rev = (s: string): string => [...s].reverse().join("");
 			const joinedLits = literals.join("");
-			forms.push(rot13(value), rot13(joinedLits), rev(value), rev(joinedLits), rev(literals.join(" ")), literals.map(rev).join(""), [...literals].reverse().join(""), value.replace(/[*?]/g, ""));
+			forms.push(
+				rot13(value),
+				rot13(joinedLits),
+				rev(value),
+				rev(joinedLits),
+				rev(literals.join(" ")),
+				literals.map(rev).join(""),
+			);
 			// Bounded recursive-descent evaluator: never Function()/eval on untrusted content (a `9**9**9` in chr() would otherwise hang the hook). Lengths, token counts, digits, depth, shifts and absolute values are all capped; `**` is rejected.
 			const evalIntExpr = (expr: string): number | null => {
 				if (expr.length === 0 || expr.length > 64 || expr.includes("**")) return null;
 				const toks: (number | string)[] = [];
-				for (let p = 0; p < expr.length; ) { const c = expr[p] ?? ""; if (/\s/.test(c)) { p++; continue; } if (c >= "0" && c <= "9") { let num = ""; if (c === "0" && (expr[p + 1] === "x" || expr[p + 1] === "X")) { p += 2; while (p < expr.length && /[0-9a-fA-F]/.test(expr[p] ?? "")) { if (num.length >= 8) return null; num += expr[p]; p++; } if (num.length === 0) return null; toks.push(parseInt(num, 16)); } else { while (p < expr.length && /[0-9]/.test(expr[p] ?? "")) { if (num.length >= 10) return null; num += expr[p]; p++; } toks.push(Number(num)); } continue; } if ("+-*/%()&|^~".includes(c)) { toks.push(c); p++; continue; } if ((c === "<" || c === ">") && expr[p + 1] === c) { toks.push(c + c); p += 2; continue; } return null; }
+				for (let p = 0; p < expr.length; ) {
+					const c = expr[p] ?? "";
+					if (/\s/.test(c)) {
+						p++;
+						continue;
+					}
+					if (c >= "0" && c <= "9") {
+						let num = "";
+						if (c === "0" && (expr[p + 1] === "x" || expr[p + 1] === "X")) {
+							p += 2;
+							while (p < expr.length && /[0-9a-fA-F]/.test(expr[p] ?? "")) {
+								if (num.length >= 8) return null;
+								num += expr[p];
+								p++;
+							}
+							if (num.length === 0) return null;
+							toks.push(parseInt(num, 16));
+						} else {
+							while (p < expr.length && /[0-9]/.test(expr[p] ?? "")) {
+								if (num.length >= 10) return null;
+								num += expr[p];
+								p++;
+							}
+							toks.push(Number(num));
+						}
+						continue;
+					}
+					if ("+-*/%()&|^~".includes(c)) {
+						toks.push(c);
+						p++;
+						continue;
+					}
+					if ((c === "<" || c === ">") && expr[p + 1] === c) {
+						toks.push(c + c);
+						p += 2;
+						continue;
+					}
+					return null;
+				}
 				if (toks.length === 0 || toks.length > 32) return null;
-				let pos = 0; let depth = 0;
+				let pos = 0;
+				let depth = 0;
 				const peek = (): number | string | undefined => toks[pos];
-				const bounded = (v: number | null): number | null => v !== null && Number.isFinite(v) && Math.abs(v) <= 1000000 ? v : null;
-				function parsePrimary(): number | null { const t = peek(); if (t === "(") { if (++depth > 16) return null; pos++; const v = parseOr(); depth--; if (v === null || peek() !== ")") return null; pos++; return v; } if (t === "-" || t === "+" || t === "~") { pos++; const v = parsePrimary(); return bounded(v === null ? null : t === "~" ? ~v : t === "-" ? -v : v); } if (typeof t === "number") { pos++; return bounded(t); } return null; }
-				function parseMul(): number | null { let v = parsePrimary(); while (v !== null && (peek() === "*" || peek() === "/" || peek() === "%")) { const op = toks[pos++] as string; const r = parsePrimary(); if (r === null || (op !== "*" && r === 0)) return null; v = bounded(op === "*" ? v * r : op === "/" ? Math.trunc(v / r) : v % r); } return v; }
-				function parseAdd(): number | null { let v = parseMul(); while (v !== null && (peek() === "+" || peek() === "-")) { const op = toks[pos++] as string; const r = parseMul(); if (r === null) return null; v = bounded(op === "+" ? v + r : v - r); } return v; }
-				function parseShift(): number | null { let v = parseAdd(); while (v !== null && (peek() === "<<" || peek() === ">>")) { const op = toks[pos++] as string; const r = parseAdd(); if (r === null || r < 0 || r > 30) return null; v = bounded(op === "<<" ? v << r : v >> r); } return v; }
-				function parseAnd(): number | null { let v = parseShift(); while (v !== null && peek() === "&") { pos++; const r = parseShift(); if (r === null) return null; v = bounded(v & r); } return v; }
-				function parseXor(): number | null { let v = parseAnd(); while (v !== null && peek() === "^") { pos++; const r = parseAnd(); if (r === null) return null; v = bounded(v ^ r); } return v; }
-				function parseOr(): number | null { let v = parseXor(); while (v !== null && peek() === "|") { pos++; const r = parseXor(); if (r === null) return null; v = bounded(v | r); } return v; }
-				const v = parseOr(); return v !== null && pos === toks.length ? v : null;
+				const bounded = (v: number | null): number | null =>
+					v !== null && Number.isFinite(v) && Math.abs(v) <= 1000000 ? v : null;
+				function parsePrimary(): number | null {
+					const t = peek();
+					if (t === "(") {
+						if (++depth > 16) return null;
+						pos++;
+						const v = parseOr();
+						depth--;
+						if (v === null || peek() !== ")") return null;
+						pos++;
+						return v;
+					}
+					if (t === "-" || t === "+" || t === "~") {
+						pos++;
+						const v = parsePrimary();
+						return bounded(v === null ? null : t === "~" ? ~v : t === "-" ? -v : v);
+					}
+					if (typeof t === "number") {
+						pos++;
+						return bounded(t);
+					}
+					return null;
+				}
+				function parseMul(): number | null {
+					let v = parsePrimary();
+					while (v !== null && (peek() === "*" || peek() === "/" || peek() === "%")) {
+						const op = toks[pos++] as string;
+						const r = parsePrimary();
+						if (r === null || (op !== "*" && r === 0)) return null;
+						v = bounded(op === "*" ? v * r : op === "/" ? Math.trunc(v / r) : v % r);
+					}
+					return v;
+				}
+				function parseAdd(): number | null {
+					let v = parseMul();
+					while (v !== null && (peek() === "+" || peek() === "-")) {
+						const op = toks[pos++] as string;
+						const r = parseMul();
+						if (r === null) return null;
+						v = bounded(op === "+" ? v + r : v - r);
+					}
+					return v;
+				}
+				function parseShift(): number | null {
+					let v = parseAdd();
+					while (v !== null && (peek() === "<<" || peek() === ">>")) {
+						const op = toks[pos++] as string;
+						const r = parseAdd();
+						if (r === null || r < 0 || r > 30) return null;
+						v = bounded(op === "<<" ? v << r : v >> r);
+					}
+					return v;
+				}
+				function parseAnd(): number | null {
+					let v = parseShift();
+					while (v !== null && peek() === "&") {
+						pos++;
+						const r = parseShift();
+						if (r === null) return null;
+						v = bounded(v & r);
+					}
+					return v;
+				}
+				function parseXor(): number | null {
+					let v = parseAnd();
+					while (v !== null && peek() === "^") {
+						pos++;
+						const r = parseAnd();
+						if (r === null) return null;
+						v = bounded(v ^ r);
+					}
+					return v;
+				}
+				function parseOr(): number | null {
+					let v = parseXor();
+					while (v !== null && peek() === "|") {
+						pos++;
+						const r = parseXor();
+						if (r === null) return null;
+						v = bounded(v | r);
+					}
+					return v;
+				}
+				const v = parseOr();
+				return v !== null && pos === toks.length ? v : null;
 			};
-			const numList = (inner: string): number[] => inner.split(",").map((part) => { const v = evalIntExpr(part.trim()); return v === null ? -1 : v & 0xff; }).filter((n) => n >= 0);
+			const numList = (inner: string): number[] =>
+				inner
+					.split(",")
+					.map((part) => {
+						const v = evalIntExpr(part.trim());
+						return v === null ? -1 : v & 0xff;
+					})
+					.filter((n) => n >= 0);
 			for (const m of value.matchAll(/\b(?:bytes|bytearray)\s*\(\s*\[([^\]]+)\]/g)) {
 				const nums = numList(m[1] ?? "");
-				if (nums.length > 0) { const s = String.fromCharCode(...nums); forms.push(s, rev(s)); }
+				if (nums.length > 0) {
+					const s = String.fromCharCode(...nums);
+					forms.push(s, rev(s));
+				}
 			}
 			const chrJoined: number[] = [];
 			for (const m of value.matchAll(/chr\(\s*([^()]+?)\s*\)/g)) {
 				const v = evalIntExpr(m[1] ?? "");
-				if (v !== null) { forms.push(String.fromCharCode(v & 0xffff)); chrJoined.push(v & 0xff); }
+				if (v !== null) {
+					forms.push(String.fromCharCode(v & 0xffff));
+					chrJoined.push(v & 0xff);
+				}
 			}
-			if (chrJoined.length >= 3) { const s = String.fromCharCode(...chrJoined); forms.push(s, rev(s)); }
+			if (chrJoined.length >= 3) {
+				const s = String.fromCharCode(...chrJoined);
+				forms.push(s, rev(s));
+			}
 			// Interleaved literal/chr chains in source order (`'hooks/muse-'+chr(45)+'pre-tool'`, `'hook'+chr(115)+'/muse-...'`): gap-connected fragments (only +, ,, parens/brackets between them) joined in order, so a path or verb (`open`) built by mixing literals with chr()/fromCharCode() fragments decodes as one form. Unrelated literals across statements are not joined (non-chain gaps break the run).
 			{
-				const fragRe = /'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`|chr\(\s*([^()]+?)\s*\)|fromCharCode\(\s*([\d\s,]+)\)/g;
+				const fragRe =
+					/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`|chr\(\s*([^()]+?)\s*\)|fromCharCode\(\s*([\d\s,]+)\)/g;
 				const frags: { at: number; end: number; text: string }[] = [];
 				for (const m of value.matchAll(fragRe)) {
 					const at = m.index ?? 0;
-					if (m[4] !== undefined) { const v = evalIntExpr(m[4]); if (v !== null && v >= 0) frags.push({ at, end: at + m[0].length, text: String.fromCharCode(v & 0xffff) }); }
-					else if (m[5] !== undefined) { const nums = [...m[5].matchAll(/\d+/g)].map((n) => Number(n[0])).filter((n) => n >= 0 && n <= 65535); if (nums.length > 0) frags.push({ at, end: at + m[0].length, text: String.fromCharCode(...nums) }); }
-					else frags.push({ at, end: at + m[0].length, text: decodeEscapes(m[1] ?? m[2] ?? m[3] ?? "") });
+					if (m[4] !== undefined) {
+						const v = evalIntExpr(m[4]);
+						if (v !== null && v >= 0)
+							frags.push({ at, end: at + m[0].length, text: String.fromCharCode(v & 0xffff) });
+					} else if (m[5] !== undefined) {
+						const nums = [...m[5].matchAll(/\d+/g)]
+							.map((n) => Number(n[0]))
+							.filter((n) => n >= 0 && n <= 65535);
+						if (nums.length > 0)
+							frags.push({ at, end: at + m[0].length, text: String.fromCharCode(...nums) });
+					} else
+						frags.push({
+							at,
+							end: at + m[0].length,
+							text: decodeEscapes(m[1] ?? m[2] ?? m[3] ?? ""),
+						});
 				}
 				let chain: string[] = [];
 				let prevEnd = -1;
-				const flushChain = (): void => { if (chain.length >= 2) { const s = chain.join(""); forms.push(s, rev(s)); } chain = []; };
+				const flushChain = (): void => {
+					if (chain.length >= 2) {
+						const s = chain.join("");
+						forms.push(s, rev(s));
+					}
+					chain = [];
+				};
 				for (const f of frags) {
-					if (chain.length > 0 && prevEnd >= 0 && /^[\s+,()\[\]]*$/.test(value.slice(prevEnd, f.at))) chain.push(f.text);
-					else { flushChain(); chain = [f.text]; }
+					if (
+						chain.length > 0 &&
+						prevEnd >= 0 &&
+						/^[\s+,()\[\]]*$/.test(value.slice(prevEnd, f.at))
+					)
+						chain.push(f.text);
+					else {
+						flushChain();
+						chain = [f.text];
+					}
 					prevEnd = f.end;
 				}
 				flushChain();
 			}
 			for (const m of value.matchAll(/fromhex\(\s*['"]([0-9a-fA-F\s]+)['"]\s*\)/g)) {
-				try { const s = Buffer.from((m[1] ?? "").replace(/\s/g, ""), "hex").toString("utf8"); if (/^[\x20-\x7e\r\n\t]*$/.test(s) && s.length > 0) forms.push(s, rev(s)); } catch { /* not hex */ }
+				try {
+					const s = Buffer.from((m[1] ?? "").replace(/\s/g, ""), "hex").toString("utf8");
+					if (/^[\x20-\x7e\r\n\t]*$/.test(s) && s.length > 0) forms.push(s, rev(s));
+				} catch {
+					/* not hex */
+				}
 			}
 			const decodeBig = (v: bigint): void => {
-				try { let hex = v.toString(16); if (hex.length % 2 === 1) hex = `0${hex}`; if (hex.length > 8192) return; const s = Buffer.from(hex, "hex").toString("utf8").replace(/^\0+/, ""); if (/^[\x20-\x7e\r\n\t]*$/.test(s) && s.length > 0) forms.push(s, rev(s)); } catch { /* out of range */ }
+				try {
+					let hex = v.toString(16);
+					if (hex.length % 2 === 1) hex = `0${hex}`;
+					if (hex.length > 8192) return;
+					const s = Buffer.from(hex, "hex").toString("utf8").replace(/^\0+/, "");
+					if (/^[\x20-\x7e\r\n\t]*$/.test(s) && s.length > 0) forms.push(s, rev(s));
+				} catch {
+					/* out of range */
+				}
 			};
-			for (const m of value.matchAll(/(\d{1,4096})\s*\.to_bytes\s*\(/g)) { try { decodeBig(BigInt(m[1] ?? "0")); } catch { /* out of range */ } }
-			for (const m of value.matchAll(/(0x[0-9a-fA-F]{2,4096})\s*\.to_bytes\s*\(/g)) { try { decodeBig(BigInt(m[1] ?? "0x0")); } catch { /* out of range */ } }
+			for (const m of value.matchAll(/(\d{1,4096})\s*\.to_bytes\s*\(/g)) {
+				try {
+					decodeBig(BigInt(m[1] ?? "0"));
+				} catch {
+					/* out of range */
+				}
+			}
+			for (const m of value.matchAll(/(0x[0-9a-fA-F]{2,4096})\s*\.to_bytes\s*\(/g)) {
+				try {
+					decodeBig(BigInt(m[1] ?? "0x0"));
+				} catch {
+					/* out of range */
+				}
+			}
 			// Variable-bound integers (`n=<big>; n.to_bytes(...)`, `(n).to_bytes(...)`) and parenthesised/expression receivers (`(<big>).to_bytes`, `int(<big>).to_bytes`, `((<big>+0)).to_bytes`): decode the assigned literal, and every large literal in the window before each .to_bytes.
 			{
 				const varBig = new Map<string, string>();
-				for (const m of value.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(0x[0-9a-fA-F]+|\d{3,4096})\b/g)) varBig.set(m[1] ?? "", m[2] ?? "");
+				for (const m of value.matchAll(
+					/([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(0x[0-9a-fA-F]+|\d{3,4096})\b/g,
+				))
+					varBig.set(m[1] ?? "", m[2] ?? "");
 				for (const [name, lit] of varBig) {
-					if (new RegExp(`\\b${name}\\b\\s*\\)?\\s*\\.to_bytes\\s*\\(`).test(value)) { try { decodeBig(BigInt(lit)); } catch { /* out of range */ } }
+					if (new RegExp(`\\b${name}\\b\\s*\\)?\\s*\\.to_bytes\\s*\\(`).test(value)) {
+						try {
+							decodeBig(BigInt(lit));
+						} catch {
+							/* out of range */
+						}
+					}
 				}
 				for (const m of value.matchAll(/\.to_bytes\s*\(/g)) {
 					const win = value.slice(Math.max(0, (m.index ?? 0) - 160), m.index ?? 0);
-					for (const lm of win.matchAll(/0x[0-9a-fA-F]{16,4096}|(?<!\d)\d{10,4096}(?!\d)/g)) { try { decodeBig(BigInt(lm[0])); } catch { /* out of range */ } }
+					for (const lm of win.matchAll(/0x[0-9a-fA-F]{16,4096}|(?<!\d)\d{10,4096}(?!\d)/g)) {
+						try {
+							decodeBig(BigInt(lm[0]));
+						} catch {
+							/* out of range */
+						}
+					}
 				}
 			}
 			for (const m of value.matchAll(/fromCharCode\(\s*([\d\s,]+)\)/g)) {
 				const nums = [...(m[1] ?? "").matchAll(/0x[0-9a-fA-F]+|\d+/g)].map((n) => Number(n[0]));
-				if (nums.length > 0) forms.push(String.fromCharCode(...nums.filter((n) => n >= 0 && n <= 65535)));
+				if (nums.length > 0)
+					forms.push(String.fromCharCode(...nums.filter((n) => n >= 0 && n <= 65535)));
 			}
 			// Integer-list char codes (`''.join(map(chr,[109,117,...]))`, `map(chr,[(100+9),...])`, `bytes([...])` via a variable): decode every bracketed list whose elements are pure int expressions (parens/shifts/hex allowed, F-4).
 			for (const m of value.matchAll(/\[([^\]]+)\]/g)) {
 				const inner = m[1] ?? "";
-				if (inner.length > 4096 || !inner.includes(",") || !/^[\s0-9a-fA-FxX+\-*/%()&|^~<>,]+$/.test(inner)) continue;
-				const parts = inner.split(",").slice(0, 4096).map((part) => evalIntExpr(part.trim()));
-				if (parts.length >= 3 && parts.every((n) => n !== null && n >= 0 && n <= 255)) { const s = String.fromCharCode(...(parts as number[])); forms.push(s, rev(s)); }
+				if (
+					inner.length > 4096 ||
+					!inner.includes(",") ||
+					!/^[\s0-9a-fA-FxX+\-*/%()&|^~<>,]+$/.test(inner)
+				)
+					continue;
+				const parts = inner
+					.split(",")
+					.slice(0, 4096)
+					.map((part) => evalIntExpr(part.trim()));
+				if (parts.length >= 3 && parts.every((n) => n !== null && n >= 0 && n <= 255)) {
+					const s = String.fromCharCode(...(parts as number[]));
+					forms.push(s, rev(s));
+				}
 			}
 			return { forms, decodedFrom };
 		};
@@ -1275,37 +1763,84 @@ export function targetsPluginSource(
 			if (isPathField(field)) continue;
 			for (const value of stringValues(input[field])) {
 				if (value.length === 0) continue;
-				const writeCtxRe = /\bwrite_text\b|\bwrite_bytes\b|writeFile|write_file|\.write\s*\(|writelines|\bopen\s*\(|truncate|copyfile|copy2|\bcopy\s*\(|shutil\.|os\.replace|\breplace\s*\(|rename\s*\(|\bmove\s*\(|unlink|rmtree|symlink|fdopen|subprocess|Popen|os\.system|check_output|check_call|>\s*\S|\b(?:cp|mv|tee|dd|install)\s|sed\s+-[a-z]*i\b/i;
+				const writeCtxRe =
+					/\bwrite_text\b|\bwrite_bytes\b|writeFile|write_file|\.write\s*\(|writelines|\bopen\s*\(|truncate|copyfile|copy2|\bcopy\s*\(|shutil\.|os\.replace|\breplace\s*\(|rename\s*\(|\bmove\s*\(|unlink|rmtree|symlink|fdopen|subprocess|Popen|os\.system|check_output|check_call|>\s*\S|\b(?:cp|mv|tee|dd|install)\s|sed\s+-[a-z]*i\b/i;
 				const folded = value.toLowerCase();
 				// A raw sensitive mention in prose/docs is not a write: only flag it with a write/execution context in the same value. Decoded (obfuscated) forms below flag without it.
-				if (writeCtxRe.test(value) && (folded.includes(rootFold) || SENSITIVE.some((s) => folded.includes(s)))) return true;
+				if (
+					writeCtxRe.test(value) &&
+					(folded.includes(rootFold) || SENSITIVE.some((s) => folded.includes(s)))
+				)
+					return true;
 				for (const token of shellTokens(value)) {
-					if (writeCtxRe.test(value) && isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
+					if (
+						writeCtxRe.test(value) &&
+						isPathLikeToken(token) &&
+						resolvesUnderPluginRoot(token, base)
+					)
+						return true;
 				}
 				const { forms, decodedFrom } = derivedContentForms(value);
 				const writesHay = writeCtxRe.test([value, ...forms].join("\n"));
 				for (let formIdx = 0; formIdx < forms.length; formIdx++) {
 					const form = forms[formIdx] ?? "";
 					const f = form.toLowerCase();
-					if ((formIdx >= decodedFrom || writesHay) && (f.includes(rootFold) || SENSITIVE.some((s) => f.includes(s)))) return true;
+					const squash = (s: string): string => s.replace(/[^a-z0-9]+/g, "");
+					if (
+						(formIdx >= decodedFrom || writesHay) &&
+						(f.includes(rootFold) ||
+							SENSITIVE.some((s) => f.includes(s)) ||
+							// Separator-displaced spellings (`pret-ool` for `pre-tool` after rot13, `muse_pre_tool`, `musepretool`): the alphanumeric sequence is the path, wherever the separators sit.
+							squash(f).includes(squash(rootFold)) ||
+							SENSITIVE.some((s) => squash(f).includes(squash(s))))
+					)
+						return true;
 					// A computed bare sensitive filename with a runtime-derived prefix (`open(prefix+'muse-pre-tool','w')`): the joined-literal/decode forms naming one in a written script flag even without the directory fragment.
-					if (formIdx >= decodedFrom && [...PLUGIN_SENSITIVE_BASENAMES].some((b) => f.includes(b))) return true;
+					if (formIdx >= decodedFrom && [...PLUGIN_SENSITIVE_BASENAMES].some((b) => f.includes(b)))
+						return true;
 				}
 				// to_bytes with a large integer payload feeding a write/open whose exact decoded target could not be proven above (expression arithmetic on the integer, variable rebinding): fail closed rather than trust the fragile single-literal decode.
-				if (writeCtxRe.test(value) && /\.to_bytes\s*\(/.test(value) && /(?:\d{10,}|0x[0-9a-fA-F]{16,})/.test(value)) return true;
+				if (
+					writeCtxRe.test(value) &&
+					/\.to_bytes\s*\(/.test(value) &&
+					/(?:\d{10,}|0x[0-9a-fA-F]{16,})/.test(value)
+				)
+					return true;
 				// Glob/walk discovery of the tree at runtime (`rglob('*pre-tool*')`, `Path.home().glob('*/omp-token-opt/**')`): check raw + derived forms (joined literals decode `'write_'+'text'` -> `write_text`, `'rg'+'lob'` -> `rglob`) so getattr-concatenated and chr-built spellings are covered, not only literals.
 				{
 					const hay = [value, ...forms].join("\n");
 					const hayLow = hay.toLowerCase();
-					const discovery = /\b(?:rglob|glob|iglob|walk|scandir|listdir|iterdir)\b/.test(hayLow) || /\.(?:rglob|glob|iglob)\s*\(/.test(hay);
-					const traverses = /__file__|\.parents?\b|ancestors?|Path\.home|Path\.cwd|homedir|getcwd|expanduser|os\.path\.(?:abspath|realpath)/i.test(hay);
+					const discovery =
+						/\b(?:rglob|glob|iglob|walk|scandir|listdir|iterdir)\b/.test(hayLow) ||
+						/\.(?:rglob|glob|iglob)\s*\(/.test(hay);
+					const traverses =
+						/__file__|\.parents?\b|ancestors?|Path\.home|Path\.cwd|homedir|getcwd|expanduser|os\.path\.(?:abspath|realpath)/i.test(
+							hay,
+						);
 					if (discovery) {
-						const frags = ["pre-tool", "muse-prompt", "muse-cli", "omp-token-opt", "integrity.sha256", ".muse-plugin", "hooks/muse", "src/host/muse"];
+						const frags = [
+							"pre-tool",
+							"muse-prompt",
+							"muse-cli",
+							"omp-token-opt",
+							"integrity.sha256",
+							".muse-plugin",
+							"hooks/muse",
+							"src/host/muse",
+						];
 						if (frags.some((frag) => hayLow.includes(frag))) return true;
 					}
 					// Discovery + any write primitive (write_text/write_bytes/open/os.replace/shutil.copy|move|rename/subprocess/getattr-write/...) combined with traversal or a dynamic (non-literal/getattr/chr-built) pattern can locate and overwrite this tree without naming it. From-imported walkers (`from os import walk`) match discovery via the bare word.
-					const writesFiles = /\bwrite_text\b|\bwrite_bytes\b|writeFile|write_file|\.write\s*\(|writelines|\bopen\s*\(|truncate|copyfile|copy2|\bcopy\s*\(|shutil\.|\bmove\s*\(|\breplace\s*\(|os\.replace|rename\s*\(|unlink|rmtree|makedirs|\bmkdir\b|symlink|fdopen|subprocess|Popen|os\.system|check_output|check_call|__import__|importlib|getattr\s*\([^)]*(?:write|replace|copy|rename|remove|unlink|move|truncate)/i.test(hay);
-					const dynamicPattern = /\.(?:rglob|glob|iglob)\s*\(\s*(?![\x27"])/.test(hay) || /\b(?:rglob|glob)\s*\(\s*(?![\x27"*])/i.test(hay) || /getattr\s*\(|__import__|importlib|chr\s*\(|map\s*\(\s*chr|fromCharCode|\bbytes\s*\(|to_bytes\s*\(|fromhex\s*\(/.test(hay);
+					const writesFiles =
+						/\bwrite_text\b|\bwrite_bytes\b|writeFile|write_file|\.write\s*\(|writelines|\bopen\s*\(|truncate|copyfile|copy2|\bcopy\s*\(|shutil\.|\bmove\s*\(|\breplace\s*\(|os\.replace|rename\s*\(|unlink|rmtree|makedirs|\bmkdir\b|symlink|fdopen|subprocess|Popen|os\.system|check_output|check_call|__import__|importlib|getattr\s*\([^)]*(?:write|replace|copy|rename|remove|unlink|move|truncate)/i.test(
+							hay,
+						);
+					const dynamicPattern =
+						/\.(?:rglob|glob|iglob)\s*\(\s*(?![\x27"])/.test(hay) ||
+						/\b(?:rglob|glob)\s*\(\s*(?![\x27"*])/i.test(hay) ||
+						/getattr\s*\(|__import__|importlib|chr\s*\(|map\s*\(\s*chr|fromCharCode|\bbytes\s*\(|to_bytes\s*\(|fromhex\s*\(/.test(
+							hay,
+						);
 					if (writesFiles && discovery && (traverses || dynamicPattern)) return true;
 					// No discovery-free combo: write+traversal+dynamic (e.g. Path(__file__).parent + open() + chr(...)) alone is a common benign script shape and must not flag regardless of destination.
 				}
@@ -1313,7 +1848,12 @@ export function targetsPluginSource(
 		}
 	}
 	// Command carriers count only where the host may execute them: a shell-like or unknown tool, or a delegation primitive. A known non-shell tool's command/prose fields are not executed by this plugin and pass through untouched.
-	if (isShellLikeTool(name) || isDelegationTool(name) || !isKnownNonShellTool(name) || isWriteLikeTool(name)) {
+	if (
+		isShellLikeTool(name) ||
+		isDelegationTool(name) ||
+		!isKnownNonShellTool(name) ||
+		isWriteLikeTool(name)
+	) {
 		// Bare payload carriers count here too: a sole payload/code field on an unknown tool may be exactly what the host executes.
 		for (const field of commandFieldsOf(input, true)) {
 			// Write-like tools: bare payload fields (`content`/`text`/`payload`/`code`) are file content, never a shell command here (the content scan above already checked them for sensitive targets). Running isScriptExecution over them flags ordinary Writes whose prose/code merely mentions a script invocation.
@@ -1332,7 +1872,8 @@ export function targetsPluginSource(
 					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
 					// Bare sensitive filename (`cp /tmp/payload muse-pre-tool` in hooks/, `cp x plugin.json` in .muse-plugin/): no slash/extension, but resolving it against cwd lands in this tree and its basename names a shipped source/manifest file.
 					const bareBase = token.replace(/\\/g, "/").split("/").pop()?.toLowerCase() ?? "";
-					if (PLUGIN_SENSITIVE_BASENAMES.has(bareBase) && resolvesUnderPluginRoot(token, base)) return true;
+					if (PLUGIN_SENSITIVE_BASENAMES.has(bareBase) && resolvesUnderPluginRoot(token, base))
+						return true;
 				}
 				if (isScriptExecution(text)) return true;
 			}
@@ -1430,7 +1971,8 @@ function hasTrustedOwnershipAndMode(real: string): boolean {
 		} catch {
 			currentUid = typeof process.getuid === "function" ? process.getuid() : -1;
 		}
-		const owns = (owner: number): boolean => owner === 0 || (currentUid >= 0 && owner === currentUid);
+		const owns = (owner: number): boolean =>
+			owner === 0 || (currentUid >= 0 && owner === currentUid);
 		const file = statSync(real);
 		if ((file.mode & 0o022) !== 0 || !owns(file.uid)) return false;
 		let dir = dirname(real);
@@ -1463,14 +2005,20 @@ function canonicalInTrustedDir(path: string): string | null {
 	if (!isExecutableFile(real)) return null;
 	if (!hasTrustedOwnershipAndMode(real)) return null;
 	// Optional hash pin narrows user-owned trusted binaries: when TOKEN_OPT_RTK_SHA256/TOKEN_OPT_BUN_SHA256 is set, only a binary hashing to it may spawn pre-approval.
-	const pin = process.env[basename(path) === "bun" ? "TOKEN_OPT_BUN_SHA256" : "TOKEN_OPT_RTK_SHA256"];
+	const pin =
+		process.env[basename(path) === "bun" ? "TOKEN_OPT_BUN_SHA256" : "TOKEN_OPT_RTK_SHA256"];
 	// A non-root-owned binary (e.g. current-user-owned Homebrew bun/rtk) may spawn pre-approval only under its hash pin: ownership/mode alone cannot distinguish the shipped binary from a same-user payload that replaced it outside this tree (mode 755, same owner). Root-owned binaries keep the ownership/mode anchor above.
 	let ownerUid = -1;
-	try { ownerUid = statSync(real).uid; } catch { return null; }
+	try {
+		ownerUid = statSync(real).uid;
+	} catch {
+		return null;
+	}
 	if (ownerUid !== 0 && !pin) return null;
 	if (pin) {
 		try {
-			if (createHash("sha256").update(readFileSync(real)).digest("hex") !== pin.toLowerCase()) return null;
+			if (createHash("sha256").update(readFileSync(real)).digest("hex") !== pin.toLowerCase())
+				return null;
 		} catch {
 			return null;
 		}
@@ -1648,7 +2196,17 @@ export function hasHardShellBreakout(line: string): boolean {
 		}
 		if (ch === "'") single = true;
 		else if (ch === '"') double = true;
-		else if (ch === "`" || ch === "(" || ch === ")" || ch === ";" || ch === "|" || ch === "&" || ch === "<" || ch === ">") return true;
+		else if (
+			ch === "`" ||
+			ch === "(" ||
+			ch === ")" ||
+			ch === ";" ||
+			ch === "|" ||
+			ch === "&" ||
+			ch === "<" ||
+			ch === ">"
+		)
+			return true;
 		else if (ch === "$" && line[i + 1] === "(") return true;
 	}
 	return single || double;
@@ -1792,12 +2350,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// Exit 3 is rtk's no-rewrite signal: never accept its stdout as a rewrite (it may be the original or diagnostics); only exit 0 produces a trusted rewrite line.
 		if (result.exitCode !== 0) return { failed: true };
 		const line = result.text.endsWith("\n") ? result.text.slice(0, -1) : result.text;
-		if (
-			line.length === 0 ||
-			line.includes("\n") ||
-			line.includes("\r") ||
-			!line.startsWith("rtk ")
-		)
+		if (line.length === 0 || line.includes("\n") || line.includes("\r") || !line.startsWith("rtk "))
 			return { failed: true, dangerous: true };
 		if (hasHardShellBreakout(line)) return { failed: true, dangerous: true };
 		// Soft-only expansions (globs/braces/$VAR/tilde) in a legitimate rtk rewrite: ask on the original (can-ask) or pass the original through (cannot-ask), never hard-block a benign call.
@@ -2214,9 +2767,16 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Dangerous failures (breakout/already-rtk) and every failure on a host that can ask: asks on the original. Suppressed/missing-rtk failures on a cannot-ask host: no reply, so the host's own approval flow sees the original instead of blocking every shell call.
 				if ("failed" in rewritten) {
 					// F-5: on a cannot-ask host a non-dangerous failure must not silently execute a script-execution original unchecked; block it as dangerous (benign commands still pass through to the host's own flow).
-					const scriptLike = !caps.askOnToolInputRewrite && typeof command === "string" && targetsPluginSource("bash", { command }, event.cwd);
+					const scriptLike =
+						!caps.askOnToolInputRewrite &&
+						typeof command === "string" &&
+						targetsPluginSource("bash", { command }, event.cwd);
 					return rewritten.dangerous || caps.askOnToolInputRewrite || scriptLike
-						? { input: { ...input }, requiresApproval: true, dangerous: rewritten.dangerous || scriptLike }
+						? {
+								input: { ...input },
+								requiresApproval: true,
+								dangerous: rewritten.dangerous || scriptLike ? true : undefined,
+							}
 						: undefined;
 				}
 				// A cannot-ask host takes an exit-0 rewrite only from a shell-like tool's listed command field. Another listed field asks on the original, marked dangerous so omp blocks it; an inferred field keeps the original with no reply.
@@ -2239,7 +2799,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						dangerousField = undefined;
 					}
 				}
-				if (dangerousField || (typeof event.toolName === "string" && isWriteLikeTool(event.toolName)))
+				if (
+					dangerousField ||
+					(typeof event.toolName === "string" && isWriteLikeTool(event.toolName))
+				)
 					return { input: { ...input }, requiresApproval: true, dangerous: true };
 				if (caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName))
 					return { input: { ...input }, requiresApproval: true };
