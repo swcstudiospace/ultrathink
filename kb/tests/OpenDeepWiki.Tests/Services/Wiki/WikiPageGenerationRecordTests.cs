@@ -132,6 +132,18 @@ public class WikiPageGenerationRecordTests : IDisposable
     }
 
     [Fact]
+    public async Task ClearDrift_WithoutStateRow_StillDropsLedger()
+    {
+        _service.Append(_branchId, _branchId, _languageId, "sha", "prev", null, "1-auth", ImpactReason.SourceMatch, WikiPageGenerationRecordStatus.Written, afterContentSha256: "abc");
+        await _context.SaveChangesAsync();
+        Assert.Empty(await _context.WikiRegenerationStates.ToListAsync());
+
+        await _service.ClearDriftAsync(_languageId);
+
+        Assert.Empty(await _context.WikiPageGenerationRecords.ToListAsync());
+    }
+
+    [Fact]
     public async Task PruneKeepsLastNRuns_PerBranch()
     {
         // 5 runs, retention 2 → the three oldest runs' rows are hard-deleted.

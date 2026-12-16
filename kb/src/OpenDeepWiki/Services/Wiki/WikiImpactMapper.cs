@@ -146,7 +146,7 @@ public sealed class WikiImpactMapper
             .ToList();
 
         // 规则 4 的支撑集合：所有页面引用过的路径。
-        var referencedPaths = new HashSet<string>(StringComparer.Ordinal);
+        var referencedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (_, sources) in leafSources)
         {
             foreach (var source in sources)
@@ -155,14 +155,14 @@ public sealed class WikiImpactMapper
             }
         }
 
-        // 变更集合分类（Ordinal：Linux 生产文件系统与 git 树大小写敏感，
-        // 仅大小写不同的两个文件是不同文件，不得互相命中归属）。
+        // 变更集合分类（OrdinalIgnoreCase：与 MergeSourceFilesJson 的去重及
+        // 其余来源查找一致；规范化只处理斜杠，大小写变体视为同一来源）。
         var modifiedOrAdded = new HashSet<string>(
             changedPaths
                 .Where(p => p.Status is ChangedPathStatus.Added or ChangedPathStatus.Modified
                             || (p.Status == ChangedPathStatus.Renamed && referencedPaths.Contains(WikiCatalogLeaf.NormalizePath(p.Path))))
                 .Select(p => WikiCatalogLeaf.NormalizePath(p.Path)),
-            StringComparer.Ordinal);
+            StringComparer.OrdinalIgnoreCase);
 
         var deletedPaths = changedPaths
             .Where(p => p.Status == ChangedPathStatus.Deleted)
@@ -173,7 +173,7 @@ public sealed class WikiImpactMapper
             changedPaths
                 .Where(p => p.Status == ChangedPathStatus.Renamed && !string.IsNullOrEmpty(p.OldPath))
                 .Select(p => WikiCatalogLeaf.NormalizePath(p.OldPath!)),
-            StringComparer.Ordinal);
+            StringComparer.OrdinalIgnoreCase);
 
         foreach (var (leaf, sources) in leafSources.OrderBy(x => x.Leaf.Order).ThenBy(x => x.Leaf.Path, StringComparer.Ordinal))
         {
@@ -191,7 +191,7 @@ public sealed class WikiImpactMapper
             }
 
             // 规则 2a：DeletedSourceMatch
-            if (sources.Any(s => deletedPaths.Any(d => string.Equals(d, s, StringComparison.Ordinal))))
+            if (sources.Any(s => deletedPaths.Any(d => string.Equals(d, s, StringComparison.OrdinalIgnoreCase))))
             {
                 impacts.Add(new PageImpact(leaf.Path, leaf.DocFileId, ImpactReason.DeletedSourceMatch));
                 continue;
@@ -206,7 +206,7 @@ public sealed class WikiImpactMapper
 
             // 规则 3：DirectoryRemoval（删除路径作为目录前缀命中）
             if (sources.Any(s => deletedPaths.Any(d =>
-                    s.StartsWith(d + "/", StringComparison.Ordinal))))
+                    s.StartsWith(d + "/", StringComparison.OrdinalIgnoreCase))))
             {
                 impacts.Add(new PageImpact(leaf.Path, leaf.DocFileId, ImpactReason.DirectoryRemoval));
             }
@@ -216,7 +216,7 @@ public sealed class WikiImpactMapper
         orphanAdditions = changedPaths
             .Where(p => p.Status == ChangedPathStatus.Added && !referencedPaths.Contains(WikiCatalogLeaf.NormalizePath(p.Path)))
             .Select(p => WikiCatalogLeaf.NormalizePath(p.Path))
-            .Distinct(StringComparer.Ordinal)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(p => p, StringComparer.Ordinal)
             .ToList();
 
@@ -290,8 +290,10 @@ public sealed class WikiImpactMapper
     {
         // Phase 192 contract (incremental-updates.mdx): ANY orphan addition
         // runs the scout in that run; the baseline is never withheld for
-        // orphan accumulation. maxOrphanAddsBeforeScout is retained for
-        // config compatibility but no longer gates the scout (F-5).
+        // orphan accumulation. maxOrphanAddsBeforeScout is retained only for
+        // config compatibility and is intentionally not a setting surface:
+        // it no longer gates the scout and must not be documented as a
+        // tolerated-orphan count.
         _ = maxOrphanAddsBeforeScout;
         return orphanCount > 0 || hasTopLevelDirectoryRename;
     }
@@ -333,10 +335,10 @@ public sealed class WikiImpactMapper
             var oldSide = change.OldPath is null ? null : WikiCatalogLeaf.NormalizePath(change.OldPath);
 
             var hit = pageSourcePaths.Any(s =>
-                string.Equals(s, newSide, StringComparison.Ordinal)
-                || (oldSide is not null && string.Equals(s, oldSide, StringComparison.Ordinal))
+                string.Equals(s, newSide, StringComparison.OrdinalIgnoreCase)
+                || (oldSide is not null && string.Equals(s, oldSide, StringComparison.OrdinalIgnoreCase))
                 || (change.Status == ChangedPathStatus.Deleted
-                    && s.StartsWith(newSide + "/", StringComparison.Ordinal)));
+                    && s.StartsWith(newSide + "/", StringComparison.OrdinalIgnoreCase)));
 
             if (hit)
             {

@@ -297,12 +297,24 @@ public class WikiGeneratorIncrementalScopedTests
     }
 
     [Fact]
-    public void IsFollowUpStall_ProgressDoesNotCountAsStall()
+    public void IsFollowUpStall_AnyCappedRunCounts()
     {
-        // F-9: a capped run that wrote pages is draining, not stalling.
-        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 24));
+        // A capped run only returns NeedsFollowUp after writing >=1 page, so
+        // any capped run counts; two consecutive capped runs escalate to drift.
+        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 24));
         Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 0));
+        Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 5));
+    }
+
+    [Fact]
+    public void HasSourceProvenance_RequiresParseableSourceEntry()
+    {
+        Assert.True(WikiGenerator.HasSourceProvenance("[\"src/a.cs\"]"));
+        Assert.False(WikiGenerator.HasSourceProvenance(null));
+        Assert.False(WikiGenerator.HasSourceProvenance(""));
+        Assert.False(WikiGenerator.HasSourceProvenance("[]"));
+        Assert.False(WikiGenerator.HasSourceProvenance("not-json"));
     }
 
     [Fact]

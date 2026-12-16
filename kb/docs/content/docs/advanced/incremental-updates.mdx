@@ -69,7 +69,7 @@ curl -X POST https://wiki.example.com/api/v1/repositories/{repositoryId}/increme
 其他保证：
 
 - 单次运行再生页面数上限 `MaxPagesPerIncremental`（默认 12），超出页面记入台账并置
-  `NeedsFollowUp`；仅当连续两次超限运行均未写出任何页面（停滞）时升级为已记录漂移，有进展的超限运行重置计数。
+  `NeedsFollowUp`；连续两次超限（`NeedsFollowUp`）运行即升级为已记录漂移。
 - 每个受影响页面的运行台账（`WikiPageGenerationRecords`）记录 before/after sha256
   与影响原因，可经 `GET /api/v1/incremental-updates/{taskId}/impact` 查询——这是
   “仅受影响页面变化”的页面级证据。

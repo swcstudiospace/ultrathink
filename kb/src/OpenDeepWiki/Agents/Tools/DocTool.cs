@@ -324,6 +324,7 @@ newContent: '## New Section\n\nUpdated content here'")]
         {
             return "ERROR: Catalog path is required. Provide the path parameter for incremental updates.";
         }
+        if (DisallowedReadError() is { } disallowedEdit) return disallowedEdit;
 
         try
         {

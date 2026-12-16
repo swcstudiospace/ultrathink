@@ -1,16 +1,16 @@
 {
-  "briefHash": "184d6d1d2b0517ecb7d357e88e9d67104579fd9a7997f9bc3233903c2c1fd913",
+  "briefHash": "f0d520658238a45799d0101bf0e0862b1f7ca38454172d2702df94b33a124037",
   "verdict": {
-    "briefHash": "184d6d1d2b0517ecb7d357e88e9d67104579fd9a7997f9bc3233903c2c1fd913",
+    "briefHash": "f0d520658238a45799d0101bf0e0862b1f7ca38454172d2702df94b33a124037",
     "repo": "swcstudiospace/ultrathink",
     "pr": 523,
-    "headSha": "37a6ddf99646dcdbe4e85fb1f6f3f9d55ebf3c4e",
+    "headSha": "4432a4fc0ce5ad996baf3a6e9e1bedca9fa0e705",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 5,
       "openMinors": 2,
       "openNits": 0,
       "minorDeduction": 1,
@@ -25,16 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "37a6ddf99646dcdbe4e85fb1f6f3f9d55ebf3c4e",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs"
-        },
-        "title": "GitTool.IsCanonicalReadAllowed treats a symlink target inside the workspace as allowed when an allowed entry canonicalizes to that same target, and containment is checked only against the workspace ro",
-        "body": "GitTool.IsCanonicalReadAllowed treats a symlink target inside the workspace as allowed when an allowed entry canonicalizes to that same target, and containment is checked only against the workspace root (which includes .git). A contributor can therefore replace an attributed file with a symlink to an unattributed in-tree target such as .git/config or a committed secret/instruction file elsewhere in the tree, and scoped reads of that target pass. DocTool.DisallowedReadError and WikiGenerator.IsScopedReadAllowed both re-check only the lexical read names recorded by GitTool (the symlink path), so neither second gate sees the canonical target. The read content is fenced but fully model-visible, the agent can write it into its pinned page, provenance unions the symlink path, and RotatePublicReadCacheAsync publishes the result with a Written ledger hash matching the leaked content.\n\nChain: 1) Contributor replaces a file recorded in a page's SourceFiles with a git symlink to an unattributed in-tree target (e.g. .git/config or another tracked file containing secrets/instructions); checkout recreates the link in the workspace. 2) Scoped generation computes allowedReadPaths from the attributed list containing the symlink path; RestrictReadsTo allows it lexically. 3) ReadFile/Grep canonicalizes the target inside the workspace root and the canonicalized-allowed-entries comparison passes because the allowed symlink entry resolves to the same target. 4) DocTool's write gate and the post-generation read check compare only the recorded lexical symlink name against the attributed set, so they also pass. 5) The agent, believing it is documenting the attributed file, writes target content into its assigned page; provenance repair unions the symlink path so future merges touching it reselect the page. 6) The public cache is rotated and the Written row hashes the leaked body, so DetectOutOfBandMutationAsync never fires.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: DocTool.DisallowedReadError in DocTool.cs and WikiGenerator.IsScopedReadAllowed both validate the lexical names from GitTool.GetReadFiles() against the attributed set, never the canonical target returned by IsCanonicalReadAllowed\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "4432a4fc0ce5ad996baf3a6e9e1bedca9fa0e705",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Major: WikiGenerator scout markers use RunId 'scout:'+runId (42 chars for a Guid runId), but WikiPageGenerationRecord.RunId is StringLength(36) and varchar(36) in the Postgres migration/model; inserts",
+        "body": "Major: WikiGenerator scout markers use RunId 'scout:'+runId (42 chars for a Guid runId), but WikiPageGenerationRecord.RunId is StringLength(36) and varchar(36) in the Postgres migration/model; inserts of scout-review-pending/scout-attempted rows therefore fail on migration-created Postgres databases (SQLite TEXT and InMemory tests mask this), breaking the structural scout path there.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +42,105 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "37a6ddf99646dcdbe4e85fb1f6f3f9d55ebf3c4e",
+        "headSha": "4432a4fc0ce5ad996baf3a6e9e1bedca9fa0e705",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "WikiImpactMapperTests.Compute_MatchingIsCaseInsensitiveAcrossNormalizedForms deterministically fails: it expects case-insensitive matching ('src/Auth/Login.cs' vs 'SRC/auth/login.cs') but WikiImpactMa",
+        "body": "WikiImpactMapperTests.Compute_MatchingIsCaseInsensitiveAcrossNormalizedForms deterministically fails: it expects case-insensitive matching ('src/Auth/Login.cs' vs 'SRC/auth/login.cs') but WikiImpactMapper.Compute now uses StringComparer.Ordinal hash sets, so no impact is produced and Assert.Single throws.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "4432a4fc0ce5ad996baf3a6e9e1bedca9fa0e705",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "WikiGenerator.AttributePagePaths for a source-less (scout) leaf only attributes Added/Renamed paths, while ScoutLeafCorresponds also accepts leaves corresponding to Modified paths; such a leaf gets em",
+        "body": "WikiGenerator.AttributePagePaths for a source-less (scout) leaf only attributes Added/Renamed paths, while ScoutLeafCorresponds also accepts leaves corresponding to Modified paths; such a leaf gets empty attributed/allowed reads, cannot read its source, and if force-written its scout-review-pending marker is cleared with empty provenance, so WikiImpactMapper can never select it again.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "4432a4fc0ce5ad996baf3a6e9e1bedca9fa0e705",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "WikiGenerator.IncrementalUpdatePagesAsync snapshots every DocFile content/hash for the language in SnapshotAllPageStatesAsync before the page loop but never compares the snapshot (FindOutOfBandMutatio",
+        "body": "WikiGenerator.IncrementalUpdatePagesAsync snapshots every DocFile content/hash for the language in SnapshotAllPageStatesAsync before the page loop but never compares the snapshot (FindOutOfBandMutations has no production caller); the claimed out-of-band mutation abort never happens and every scoped run that processes pages pays a full-catalog load and hash.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "4432a4fc0ce5ad996baf3a6e9e1bedca9fa0e705",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "WikiImpactMapper.ShouldRunStructuralScout discards maxOrphanAddsBeforeScout (any orphan runs the scout), but deploy/kb/kb.env.example still documents IncrementalUpdate__MaxOrphanAddsBeforeScout as the",
+        "body": "WikiImpactMapper.ShouldRunStructuralScout discards maxOrphanAddsBeforeScout (any orphan runs the scout), but deploy/kb/kb.env.example still documents IncrementalUpdate__MaxOrphanAddsBeforeScout as the number of orphans tolerated before the scout, so the tuning knob has no effect.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "4432a4fc0ce5ad996baf3a6e9e1bedca9fa0e705",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
         },
-        "title": "Scout-created pages are generated and published in-run, but their SourceFiles provenance is deliberately restored to the pre-run (empty) value while the scout-review-pending ledger marker is never tra",
-        "body": "Scout-created pages are generated and published in-run, but their SourceFiles provenance is deliberately restored to the pre-run (empty) value while the scout-review-pending ledger marker is never transitioned or deleted on Written (only same-RunId Skipped rows are soft-deleted). The deterministic mapper therefore never selects these pages by source, the deferred re-add logic only matches pending markers keyed to the original baseline-to-tip pair, PruneLedgerAsync and ClearDriftAsync both preserve scout-review-pending rows indefinitely, and the full-generation content pass excludes pendingReviewPaths from regeneration. A poisoned scout page published from an attacker-planted orphan file thus survives deletion of that source file and survives full regeneration, with its Written hash matching its content so the hash detector stays silent.\n\nChain: 1) Contributor merges an orphan Added file containing prompt-injection text; any orphan count now triggers the structural scout in-run. 2) The scout adds a corresponding catalog leaf; scoped generation reads the orphan file (fenced against markup escape but not semantic instruction-following) and WriteDoc publishes attacker-steered content to that leaf's page. 3) Provenance repair is skipped/restored for scout pages, so SourceFiles stays empty, while the Pending scout-review-pending row (RunId scout:<run>) remains because Written cleanup only soft-deletes same-RunId Skipped rows. 4) With no follow-up needed, the baseline advances past the orphan and RotatePublicReadCacheAsync makes the page public. 5) A later merge deleting or modifying the orphan file does not select the page: the mapper skips empty-SourceFiles leaves, and deferred re-add requires a Skipped/deferred marker matching the new baseline-to-tip pair, which the stale M1 marker does not. 6) Even a drift-triggered full regeneration does not remediate it: ClearDriftAsync preserves the pending marker and the content pass excludes pendingReviewPaths, so the poisoned body persists indefinitely as the hash-verified baseline.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: WikiPageGenerationRecordService.PruneLedgerAsync and ClearDriftAsync both explicitly preserve scout-review-pending rows, and the full-generation path in WikiGenerator.cs excludes pendingReviewPaths from itemsToGenerate\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A scout-created leaf deferred by the per-run cap can be first generated by the unrestricted full-generation path instead of the scoped path, bypassing every Phase 192 scoped gate (read restriction, so",
+        "body": "A scout-created leaf deferred by the per-run cap can be first generated by the unrestricted full-generation path instead of the scoped path, bypassing every Phase 192 scoped gate (read restriction, source fencing, fail-closed tool allowlist, DocTool read-set check, provenance repair), and is then permanently excluded from regeneration and from deterministic impact mapping: full generation persists its DocFile, the full content pass excludes persisted paths, its SourceFiles stays empty so WikiImpactMapper never selects it, and ClearDriftAsync deletes the scout-review-pending marker and the language's whole ledger, leaving no Written hash for the out-of-band detector and no deferred-work evidence for re-add logic.\n\nChain: 1) Contributor merges a commit touching at least MaxPagesPerIncremental (12) attributed pages plus one orphan file whose body contains prompt-injection text (and, if desired, a second unattributed in-tree file the unrestricted agent could be steered to read). OrderImpactsForRun ranks OrphanAddition last, so the scout leaf lands beyond the cap and is recorded Skipped (scout-review-pending), while the baseline is withheld for follow-up. 2) Before the follow-up drains, a full regeneration runs via the documented recovery surface (operator regenerate from runbook section 14.6, or drift escalation after failures): RepositoryBranchProcessor/IncrementalUpdateService route to full generation, and the deferred leaf has no persisted content yet, so it is included in the full content pass. 3) Full generation calls GenerateDocumentContentAsync with scopedChangedPaths null: GitTool is never RestrictReadsTo'd, ReadFile/Grep return unfenced text (WrapUntrustedSourceContent only when _allowedReadFiles is non-null), DocTool receives allowedReadFiles null so DisallowedReadError is a no-op, and tools go through BuildTools without the scoped fail-closed filter. The agent reads the whole tree, follows the injected instructions, and writes the poisoned body to the scout page. 4) Full generation does not run RepairSourceFilesAsync, so SourceFiles stays empty; ClearDriftAsync then RemoveRange-deletes all of the language's ledger rows including the scout-review-pending marker and the latest-Written hashes. 5) RotatePublicReadCacheAsync/the full-gen publish makes the page public with no Written ledger row, so DetectOutOfBandMutationAsync has nothing to compare and stays silent. 6) Permanence: the full content pass excludes already-persisted paths (excludedPaths is built only from GetPersistedDocumentPathsAsync), and WikiImpactMapper skips leaves with empty SourceFiles (rule 5), so neither a later full regeneration nor a later deletion/modification of the orphan source ever reselects the page.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: WikiGenerator.OrderImpactsForRun ranks OrphanAddition last while the cap defaults to 12, GenerateDocumentContentAsync applies RestrictReadsTo/fencing/tool-filtering/DocTool read-set only when scopedChangedPaths is non-null, and WikiPageGenerationRecordService.ClearDriftAsync deletes every ledger row for the language while the full-gen pass builds excludedPaths solely from persistedDocumentPaths.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "4432a4fc0ce5ad996baf3a6e9e1bedca9fa0e705",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
+        },
+        "title": "The structural scout reintroduces unfenced attacker-controlled text through a channel the scoped fences never cover: its GitTool is created without RestrictReadsTo, so ListFiles/ListDirectory/GetDirec",
+        "body": "The structural scout reintroduces unfenced attacker-controlled text through a channel the scoped fences never cover: its GitTool is created without RestrictReadsTo, so ListFiles/ListDirectory/GetDirectoryTree tool results (attacker-chosen file names) reach the scout model as raw tool output outside <untrusted_paths>, and a leaf title the scout derives from those names is later interpolated into scoped generation as catalogTitle without SanitizeUntrustedPath, outside both <untrusted_paths> and <untrusted_source>. A steered scout only needs to create a corresponding leaf (the one shape the post-scout revert deliberately retains); provenance repair then legitimizes the page and clears its review-pending marker.\n\nChain: 1) Contributor merges an orphan Added file with an instruction-bearing name (for example a path whose segments read as an instruction to add a catalog node with attacker text as its title) alongside a benign-looking body. Any orphan count triggers the scout in-run (ShouldRunStructuralScout ignores MaxOrphanAddsBeforeScout). 2) RunStructuralScoutAsync constructs GitTool with no RestrictReadsTo and offers ListFiles/ListDirectory/GetDirectoryTree; those results return raw relative paths and are not passed through WrapUntrustedSourceContent (which only fences scoped ReadFile/Grep bodies) or SanitizeUntrustedPath (which is applied only to the paths pre-listed in the scout userMessage). The scout model therefore sees attacker prose as ordinary trusted tool output. 3) Steered by the file name/tool output, the scout adds a leaf that passes ScoutLeafCorresponds (exact or descendant match to the orphan path) with an attacker-chosen title; the post-scout revert restores pre-existing rows and drops non-corresponding leaves but intentionally keeps corresponding leaves, and scoutRetainedPaths/the review-pending marker are persisted for exactly this leaf. 4) Scoped generation for that leaf derives catalogTitle from leaf.Title and interpolates it into the generation prompt outside the <untrusted_paths> section (sanitized) and outside <untrusted_source> fencing (which only defuses '<' and format chars in file bodies); plain instruction text in the title needs no markup to be followed. 5) The agent, reading only the allowed orphan file through GitTool so every scoped read/write gate passes, writes attacker-steered content to the pinned page. 6) RepairSourceFilesAsync unions the orphan path into SourceFiles and the scout-review-pending marker is soft-deleted on Written, converting the page into an ordinary mapper-selected page; the Written ledger hash matches the poisoned body and RotatePublicReadCacheAsync publishes it, so neither the hash detector nor later deletion of the orphan (which correctly reselects the now-legitimized page to regenerate from the same attacker file/title) remediates it.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: SanitizeUntrustedPath is applied to changed/orphan paths in BuildScopedChangeSection and the scout userMessage, but RunStructuralScoutAsync never calls RestrictReadsTo and ListFiles/GetDirectoryTree results are returned unwrapped, while IncrementalUpdatePagesAsync passes leaf.Title unsanitized as catalogTitle into GenerateDocumentContentAsync.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -72,8 +157,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 2 confidence 0.7"
       },
       {
         "stage": "claude",
@@ -202,14 +287,14 @@
         }
       ]
     },
-    "synthesisAt": 1797380431028,
-    "signature": "3ee0b68166ce868742d2df5c9747655ec1e0f8b00d48fa9d0c2ecac2c075bf32"
+    "synthesisAt": 1797381547893,
+    "signature": "bb99f1fc893fa4d536df31c025c12c517d4e32ffd654d63c6c449f32567266c9"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 5,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -224,7 +309,7 @@
     "rubricVersion": "v2",
     "openBlockers": 1,
     "openMajors": 3,
-    "openMinors": 5,
+    "openMinors": 8,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -255,19 +340,27 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|GitTool.IsCanonicalReadAllowed treats a symlink target inside the workspace as allowed when an allowed entry canonicaliz",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Scout-created pages are generated and published in-run, but their SourceFiles provenance is deliberately restored to the"
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|A scout-created leaf deferred by the per-run cap can be first generated by the unrestricted full-generation path instead",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|The structural scout reintroduces unfenced attacker-controlled text through a channel the scoped fences never cover: its",
+      "|correctness|Major: WikiGenerator scout markers use RunId 'scout:'+runId (42 chars for a Guid runId), but WikiPageGenerationRecord.Ru",
+      "|correctness|WikiGenerator.AttributePagePaths for a source-less (scout) leaf only attributes Added/Renamed paths, while ScoutLeafCorr",
+      "|correctness|WikiGenerator.IncrementalUpdatePagesAsync snapshots every DocFile content/hash for the language in SnapshotAllPageStates",
+      "|correctness|WikiImpactMapper.ShouldRunStructuralScout discards maxOrphanAddsBeforeScout (any orphan runs the scout), but deploy/kb/k",
+      "|correctness|WikiImpactMapperTests.Compute_MatchingIsCaseInsensitiveAcrossNormalizedForms deterministically fails: it expects case-in"
     ],
     "incumbentOnly": [
-      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|IsCanonicalReadAllowed still lets an attributed symlink read an unattributed in-repo target: it returns true when the ca",
-      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|Symlink laundering through the canonicalized allowlist lets an unattributed in-repo instruction file enter a scoped page",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|Scout-created pages can never be maintained again: on Written, the provenance branch restores SourceFiles to the leaf's ",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|The '__structural-scout__' scout-attempted marker is persisted immediately after RunStructuralScoutAsync returns, before",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|optimisation|IncrementalUpdatePagesAsync loads and hashes every catalog DocFile in SnapshotAllPageStatesAsync before the loop and aga",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Cap churn defeats follow-up draining and amplifies per-run cost: ExcludeAlreadyWritten keys only on the exact tip, a cap",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Scout-created poisoned pages are unremediable by design interactions: scout pages deliberately gain no SourceFiles, the ",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiImpactMapper.cs|security|Attribution and read allowance are OrdinalIgnoreCase (WikiImpactMapper HashSets and GitTool RestrictReadsTo/IsCanonicalR",
-      "kb/tests/OpenDeepWiki.Tests/Services/Repositories/IncrementalUpdateServiceImpactTests.cs|test-quality|TwoConsecutiveFailures_DoNotRecordDriftOnState_RecordsDriftAtThreshold will fail deterministically: RecordRunFailureSafe"
+      "kb/src/OpenDeepWiki/Agents/Tools/DocTool.cs|security|DisallowedReadError is enforced at the start of WriteDoc and AppendDoc but not in EditDoc. A scoped agent can therefore ",
+      "kb/src/OpenDeepWiki/Endpoints/IncrementalUpdateEndpoints.cs|runtime|TriggerMergePingAsync validation dereferences each ChangedPaths element (p.Path/p.OldPath) without a null-element check,",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|IsFollowUpStall requires needsFollowUp && pagesWritten==0, but WikiGenerator only returns NeedsFollowUp=true after succe",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Contributor-triggered generation failures escalate to recorded drift, and drift escalation runs the unrestricted full-ge",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|The per-run page cap, exact-tip already-Written exclusion, baseline withholding, follow-up requeue, and progress-resets-",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|optimisation|IncrementalUpdatePagesAsync calls SnapshotAllPageStatesAsync on every run, loading and SHA256-hashing every DocFile cont",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|runtime|Scout ledger rows are appended with RunId 'scout:' + runId. runId is a 36-char Guid/task id, so the value is 42 chars, e",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|On Written, scout-review-pending markers are deleted without requiring any provenance increase: if the agent writes the ",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Scout prompt lists are sanitized, but the scout's own directory/tree tool outputs are returned raw and unfenced, so a cr",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiImpactMapper.cs|correctness|ShouldRunStructuralScout discards maxOrphanAddsBeforeScout and now returns orphanCount>0, but IncrementalUpdateOptions, ",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiPageGenerationRecordService.cs|correctness|ClearDriftAsync returns early when no WikiRegenerationState row exists, before deleting the language's ledger rows. Ledg",
+      "kb/tests/OpenDeepWiki.Tests/Services/Wiki/WikiImpactMapperTests.cs|test-quality|Compute_MatchingIsCaseInsensitiveAcrossNormalizedForms expects src/Auth/Login.cs to match SRC/auth/login.cs, but WikiImp"
     ]
   },
   "perLens": [
@@ -280,9 +373,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 5,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -308,7 +401,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-523-37a6ddf99646",
+    "runId": "ci-swcstudiospace/ultrathink-523-4432a4fc0ce5",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

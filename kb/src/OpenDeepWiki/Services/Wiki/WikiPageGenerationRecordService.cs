@@ -194,6 +194,15 @@ public sealed class WikiPageGenerationRecordService
 
         if (state is null)
         {
+            // Ledger rows are committed per page during generation, before the
+            // state row is created afterwards; a crash in between leaves
+            // Written rows with no state. Still drop this language's ledger
+            // so stale AfterContentSha256 rows are not flagged as drift.
+            var orphanLedger = await _context.WikiPageGenerationRecords
+                .Where(r => r.BranchLanguageId == branchLanguageId)
+                .ToListAsync(cancellationToken);
+            _context.WikiPageGenerationRecords.RemoveRange(orphanLedger);
+            await _context.SaveChangesAsync(cancellationToken);
             return;
         }
 

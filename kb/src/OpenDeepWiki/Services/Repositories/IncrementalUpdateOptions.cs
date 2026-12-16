@@ -64,8 +64,9 @@ public class IncrementalUpdateOptions
     public int DriftEscalationFailureThreshold { get; set; } = 2;
 
     /// <summary>
-    /// Orphan (unreferenced) added paths tolerated before the bounded structural
-    /// scout runs (DESIGN §1.4).
+    /// Retained for config compatibility only: ANY orphan addition runs the
+    /// bounded structural scout in that run (DESIGN §1.4); this value does
+    /// not gate the scout and is not a tolerated-orphan count.
     /// </summary>
     public int MaxOrphanAddsBeforeScout { get; set; } = 3;
 

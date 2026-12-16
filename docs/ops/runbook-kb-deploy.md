@@ -603,8 +603,8 @@ live probe evidence closes SC1.
    template in `deploy/kb/kb.env.example`):
    `IncrementalUpdate__MaxPagesPerIncremental`,
    `IncrementalUpdate__DriftEscalationFailureThreshold`,
-   `IncrementalUpdate__MaxOrphanAddsBeforeScout`,
-   `IncrementalUpdate__LedgerRetentionRuns`.
+   `IncrementalUpdate__LedgerRetentionRuns`
+   (any orphan addition runs the structural scout; there is no tolerated-count setting).
 4. Rerun the section 7 checklist, then probe the new surface:
    `curl -X POST $KB/api/v1/repositories/<repoId>/branches/<branchId>/merge-ping`
    with `{"mergeSha":"<sha>","changedPaths":[{"path":"src/x.cs","status":"Modified"}]}`

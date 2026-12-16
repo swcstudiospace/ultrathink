@@ -652,7 +652,8 @@ public class IncrementalUpdateService : IIncrementalUpdateService
         }
 
         if (changedPaths is not null && changedPaths.Any(p =>
-                p.Path is { Length: > MaxMergePingPathLength }
+                p is null
+                || p.Path is { Length: > MaxMergePingPathLength }
                 || p.OldPath is { Length: > MaxMergePingPathLength }))
         {
             throw new ArgumentException($"changed path length cannot exceed {MaxMergePingPathLength}", nameof(changedPaths));
@@ -866,12 +867,16 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     /// <summary>Any capped (NeedsFollowUp) run counts toward drift escalation,
     /// even one that wrote pages: resetting on progress let a capped chain
     /// re-derive the full diff/ledger work unboundedly.</summary>
-    // F-9: only a capped run that wrote NOTHING is a stall. A capped run that
-    // wrote pages is draining a legitimate >cap impact set via follow-ups;
-    // counting it toward drift escalated >24-page sets to full regeneration
-    // after two batches and discarded the scoped path.
-    internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten) =>
-        needsFollowUp && pagesWritten == 0;
+    // Every capped run counts toward drift escalation. WikiGenerator only
+    // returns NeedsFollowUp after writing at least one page (failures throw),
+    // so requiring pagesWritten == 0 was unreachable; and with the baseline
+    // withheld, a moving tip re-selects already-written pages, which could
+    // starve beyond-cap pages indefinitely if capped runs kept resetting.
+    internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten)
+    {
+        _ = pagesWritten;
+        return needsFollowUp;
+    }
 
     /// <summary>F-5: drift escalation once consecutive failures reach the configured threshold.</summary>
     internal static bool IsDriftEscalationThresholdReached(int consecutiveFailures, int threshold) =>
