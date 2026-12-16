@@ -14,13 +14,13 @@ public class GitTool
 {
     private readonly string _workingDirectory;
     private readonly List<GitIgnoreRule> _gitIgnoreRules;
-    private readonly HashSet<string> _readFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _readFiles = new(StringComparer.Ordinal);
     private HashSet<string>? _allowedReadFiles;
 
     /// <summary>Restricts ReadFile/Grep/ListFiles to allowed repo-relative paths (scoped runs).</summary>
     public void RestrictReadsTo(IEnumerable<string> allowedPaths)
     {
-        _allowedReadFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        _allowedReadFiles = new HashSet<string>(StringComparer.Ordinal);
         foreach (var p in allowedPaths.Where(p => !string.IsNullOrWhiteSpace(p)))
             _allowedReadFiles.Add(p.Replace('\\', '/').TrimStart('/'));
     }
@@ -103,19 +103,17 @@ public class GitTool
     {
         var canonicalRoot = CanonicalWorkingDirectory();
         var canonical = CanonicalizePath(Path.GetFullPath(fullPath));
-        if (!canonical.StartsWith(canonicalRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(canonical, canonicalRoot, StringComparison.OrdinalIgnoreCase))
+        if (!canonical.StartsWith(canonicalRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            && !string.Equals(canonical, canonicalRoot, StringComparison.Ordinal))
         {
             return false;
         }
         if (_allowedReadFiles is null) return true;
         var canonicalRel = Path.GetRelativePath(canonicalRoot, canonical).Replace('\\', '/');
-        // Compare canonical target against canonicalized allowed entries too,
-        // so an allowed entry that is itself a symlink resolves consistently.
-        return _allowedReadFiles.Contains(canonicalRel)
-            || _allowedReadFiles.Any(a => string.Equals(
-                Path.GetRelativePath(canonicalRoot, CanonicalizePath(Path.Combine(_workingDirectory, a))).Replace('\\', '/'),
-                canonicalRel, StringComparison.OrdinalIgnoreCase));
+        // Only the canonical target itself may be allowed (Ordinal — Linux git
+        // trees are case-sensitive). Canonicalizing allowed entries too would
+        // let an attributed symlink read its unattributed in-repo target.
+        return _allowedReadFiles.Contains(canonicalRel);
     }
 
     /// <summary>

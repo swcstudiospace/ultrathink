@@ -400,14 +400,16 @@ public sealed class RepositoryBranchProcessor(
         {
             var state = await context.WikiRegenerationStates.FirstOrDefaultAsync(s => !s.IsDeleted && s.BranchLanguageId == language.Id, cancellationToken);
             if (state?.DriftFlag == true) continue;
-            var impacted = impactsByLanguage.TryGetValue(language.Id, out var impacts) ? impacts.Select(i => i.CatalogPath).ToHashSet(StringComparer.OrdinalIgnoreCase) : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var latest = await context.WikiPageGenerationRecords.AsNoTracking().Where(r => !r.IsDeleted && r.BranchLanguageId == language.Id && r.Status == WikiPageGenerationRecordStatus.Written && r.AfterContentSha256 != null).GroupBy(r => r.CatalogPath).Select(g => new { CatalogPath = g.Key, Latest = g.Max(r => r.CreatedAt) }).ToListAsync(cancellationToken);
+            var impacted = impactsByLanguage.TryGetValue(language.Id, out var impacts) ? impacts.Select(i => i.CatalogPath).ToHashSet(StringComparer.Ordinal) : new HashSet<string>(StringComparer.Ordinal);
+            var impactedList = impacted.ToList();
+            // F-6: exclude impacted pages in the database instead of materializing/filtering all latest rows client-side.
+            var latest = await context.WikiPageGenerationRecords.AsNoTracking().Where(r => !r.IsDeleted && r.BranchLanguageId == language.Id && r.Status == WikiPageGenerationRecordStatus.Written && r.AfterContentSha256 != null && (impactedList.Count == 0 || !impactedList.Contains(r.CatalogPath))).GroupBy(r => r.CatalogPath).Select(g => new { CatalogPath = g.Key, Latest = g.Max(r => r.CreatedAt) }).ToListAsync(cancellationToken);
             var candidates = latest.Where(l => !impacted.Contains(l.CatalogPath)).ToList();
             if (candidates.Count == 0) continue;
             var paths = candidates.Select(c => c.CatalogPath).ToList();
             var rows = await context.WikiPageGenerationRecords.AsNoTracking().Where(r => !r.IsDeleted && r.BranchLanguageId == language.Id && r.Status == WikiPageGenerationRecordStatus.Written && r.AfterContentSha256 != null && paths.Contains(r.CatalogPath)).Join(candidates, r => new { r.CatalogPath, r.CreatedAt }, l => new { l.CatalogPath, CreatedAt = l.Latest }, (r, _) => new { r.CatalogPath, r.AfterContentSha256 }).ToListAsync(cancellationToken);
             var contents = await context.DocCatalogs.AsNoTracking().Where(c => c.BranchLanguageId == language.Id && paths.Contains(c.Path) && !c.IsDeleted).Join(context.DocFiles.Where(d => !d.IsDeleted), c => c.DocFileId, d => d.Id, (c, d) => new { c.Path, d.Content }).ToListAsync(cancellationToken);
-            var byPath = contents.ToDictionary(c => c.Path, c => c.Content, StringComparer.OrdinalIgnoreCase);
+            var byPath = contents.ToDictionary(c => c.Path, c => c.Content, StringComparer.Ordinal);
             foreach (var row in rows)
             {
                 var cur = byPath.GetValueOrDefault(row.CatalogPath);

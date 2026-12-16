@@ -959,14 +959,16 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             {
                 var state = await _recordService.GetOrCreateStateAsync(branchLanguageId, CancellationToken.None);
                 state.ConsecutiveFailures++;
-                // F-6: generation failures alone must NEVER record drift.
-                // Two contributor-inducible failures (e.g. a file that
-                // deterministically exhausts WriteDoc retries) would otherwise
-                // convert the scoped/fenced path into unscoped full
-                // regeneration and erase the hash ledger. Drift is recorded
-                // only by explicit operator/detector signals (hash mismatch,
-                // follow-up stall, POST /drift), never by failure count.
-                _ = IsDriftEscalationThresholdReached(state.ConsecutiveFailures, _options.DriftEscalationFailureThreshold);
+                if (IsDriftEscalationThresholdReached(state.ConsecutiveFailures, _options.DriftEscalationFailureThreshold) && !state.DriftFlag)
+                {
+                    state.DriftFlag = true;
+                    state.DriftReason = "failure-escalation";
+                    state.DriftRecordedAt = DateTime.UtcNow;
+                    state.DriftRecordedBy = "internal:detector";
+                    _logger.LogWarning(
+                        "Consecutive failure threshold reached; recording drift for full-regeneration escalation. BranchLanguageId: {BranchLanguageId}, ConsecutiveFailures: {Count}",
+                        branchLanguageId, state.ConsecutiveFailures);
+                }
                 _logger.LogWarning(
                     "Incremental run failed. BranchLanguageId: {BranchLanguageId}, ConsecutiveFailures: {Count}, LastError: {Error}",
                     branchLanguageId, state.ConsecutiveFailures, error);
@@ -1012,8 +1014,9 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             // Pages about to be regenerated legitimately for this merge are exempt:
             // their content moving since the last run is expected work, not drift.
             var impactedPaths = impactsByLanguage.TryGetValue(branchLanguage.Id, out var impacts)
-                ? impacts.Select(i => i.CatalogPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
-                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                ? impacts.Select(i => i.CatalogPath).ToHashSet(StringComparer.Ordinal)
+                : new HashSet<string>(StringComparer.Ordinal);
+            var impactedPathList = impactedPaths.ToList();
 
             // F-3: latest Written row per page across ALL runs, not only the
             // last run — a mutation of a page written in an earlier run (or
@@ -1022,12 +1025,15 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             // F-7: set-based latest-per-page (DB-side GROUP BY/MAX, then one
             // joined fetch of those rows and one bulk content fetch) instead
             // of loading every retained row and querying per page.
+            // F-6: exclude impacted pages in the database (NOT IN) instead of
+            // materializing every Written page's latest row and filtering here.
             var latestPerPage = await _context.WikiPageGenerationRecords
                 .AsNoTracking()
                 .Where(r => !r.IsDeleted
                             && r.BranchLanguageId == branchLanguage.Id
                             && r.Status == WikiPageGenerationRecordStatus.Written
-                            && r.AfterContentSha256 != null)
+                            && r.AfterContentSha256 != null
+                            && (impactedPathList.Count == 0 || !impactedPathList.Contains(r.CatalogPath)))
                 .GroupBy(r => r.CatalogPath)
                 .Select(g => new { CatalogPath = g.Key, Latest = g.Max(r => r.CreatedAt) })
                 .ToListAsync(cancellationToken);
@@ -1062,7 +1068,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                     doc => doc.Id,
                     (catalog, doc) => new { catalog.Path, doc.Content })
                 .ToListAsync(cancellationToken);
-            var contentByPath = contents.ToDictionary(c => c.Path, c => c.Content, StringComparer.OrdinalIgnoreCase);
+            var contentByPath = contents.ToDictionary(c => c.Path, c => c.Content, StringComparer.Ordinal);
 
             foreach (var row in writtenRows)
             {

@@ -47,7 +47,7 @@ public class DocTool
         _maxAppendOperations = maxAppendOperations is > 0 ? maxAppendOperations : null;
         _allowedReadFiles = allowedReadFiles is null
             ? null
-            : new HashSet<string>(allowedReadFiles.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Replace('\\', '/').TrimStart('/')), StringComparer.OrdinalIgnoreCase);
+            : new HashSet<string>(allowedReadFiles.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Replace('\\', '/').TrimStart('/')), StringComparer.Ordinal);
     }
 
     private string? DisallowedReadError()

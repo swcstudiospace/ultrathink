@@ -146,7 +146,7 @@ public sealed class WikiImpactMapper
             .ToList();
 
         // 规则 4 的支撑集合：所有页面引用过的路径。
-        var referencedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var referencedPaths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (_, sources) in leafSources)
         {
             foreach (var source in sources)
@@ -155,13 +155,14 @@ public sealed class WikiImpactMapper
             }
         }
 
-        // 变更集合分类（OrdinalIgnoreCase，与 GitTool.NormalizePath 写入形式一致）。
+        // 变更集合分类（Ordinal：Linux 生产文件系统与 git 树大小写敏感，
+        // 仅大小写不同的两个文件是不同文件，不得互相命中归属）。
         var modifiedOrAdded = new HashSet<string>(
             changedPaths
                 .Where(p => p.Status is ChangedPathStatus.Added or ChangedPathStatus.Modified
                             || (p.Status == ChangedPathStatus.Renamed && referencedPaths.Contains(WikiCatalogLeaf.NormalizePath(p.Path))))
                 .Select(p => WikiCatalogLeaf.NormalizePath(p.Path)),
-            StringComparer.OrdinalIgnoreCase);
+            StringComparer.Ordinal);
 
         var deletedPaths = changedPaths
             .Where(p => p.Status == ChangedPathStatus.Deleted)
@@ -172,7 +173,7 @@ public sealed class WikiImpactMapper
             changedPaths
                 .Where(p => p.Status == ChangedPathStatus.Renamed && !string.IsNullOrEmpty(p.OldPath))
                 .Select(p => WikiCatalogLeaf.NormalizePath(p.OldPath!)),
-            StringComparer.OrdinalIgnoreCase);
+            StringComparer.Ordinal);
 
         foreach (var (leaf, sources) in leafSources.OrderBy(x => x.Leaf.Order).ThenBy(x => x.Leaf.Path, StringComparer.Ordinal))
         {
@@ -190,7 +191,7 @@ public sealed class WikiImpactMapper
             }
 
             // 规则 2a：DeletedSourceMatch
-            if (sources.Any(s => deletedPaths.Any(d => string.Equals(d, s, StringComparison.OrdinalIgnoreCase))))
+            if (sources.Any(s => deletedPaths.Any(d => string.Equals(d, s, StringComparison.Ordinal))))
             {
                 impacts.Add(new PageImpact(leaf.Path, leaf.DocFileId, ImpactReason.DeletedSourceMatch));
                 continue;
@@ -205,7 +206,7 @@ public sealed class WikiImpactMapper
 
             // 规则 3：DirectoryRemoval（删除路径作为目录前缀命中）
             if (sources.Any(s => deletedPaths.Any(d =>
-                    s.StartsWith(d + "/", StringComparison.OrdinalIgnoreCase))))
+                    s.StartsWith(d + "/", StringComparison.Ordinal))))
             {
                 impacts.Add(new PageImpact(leaf.Path, leaf.DocFileId, ImpactReason.DirectoryRemoval));
             }
@@ -215,7 +216,7 @@ public sealed class WikiImpactMapper
         orphanAdditions = changedPaths
             .Where(p => p.Status == ChangedPathStatus.Added && !referencedPaths.Contains(WikiCatalogLeaf.NormalizePath(p.Path)))
             .Select(p => WikiCatalogLeaf.NormalizePath(p.Path))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(StringComparer.Ordinal)
             .OrderBy(p => p, StringComparer.Ordinal)
             .ToList();
 
@@ -306,7 +307,7 @@ public sealed class WikiImpactMapper
             && !string.Equals(
                 TopLevelSegment(change.Path),
                 TopLevelSegment(change.OldPath!),
-                StringComparison.OrdinalIgnoreCase));
+                StringComparison.Ordinal));
     }
 
     private static string TopLevelSegment(string path)
@@ -332,10 +333,10 @@ public sealed class WikiImpactMapper
             var oldSide = change.OldPath is null ? null : WikiCatalogLeaf.NormalizePath(change.OldPath);
 
             var hit = pageSourcePaths.Any(s =>
-                string.Equals(s, newSide, StringComparison.OrdinalIgnoreCase)
-                || (oldSide is not null && string.Equals(s, oldSide, StringComparison.OrdinalIgnoreCase))
+                string.Equals(s, newSide, StringComparison.Ordinal)
+                || (oldSide is not null && string.Equals(s, oldSide, StringComparison.Ordinal))
                 || (change.Status == ChangedPathStatus.Deleted
-                    && s.StartsWith(newSide + "/", StringComparison.OrdinalIgnoreCase)));
+                    && s.StartsWith(newSide + "/", StringComparison.Ordinal)));
 
             if (hit)
             {

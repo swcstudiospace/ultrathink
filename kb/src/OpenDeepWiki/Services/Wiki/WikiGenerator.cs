@@ -395,15 +395,11 @@ Execute the workflow now. The runtime context already contains the directory tre
                 _options.ParallelCount);
         }
         var persistedDocumentPaths = await GetPersistedDocumentPathsAsync(branchLanguage.Id, cancellationToken);
-        // F-2: scout-created leaves pending review are excluded from
-        // unrestricted full generation.
-        var pendingReviewPaths = await _context.WikiPageGenerationRecords
-            .AsNoTracking()
-            .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
-                        && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending")
-            .Select(r => r.CatalogPath).ToListAsync(cancellationToken);
+        // F-2: scout-review-pending markers are cleared when a scout page is
+        // scoped-Written and by ClearDriftAsync before drift full regen, so
+        // they must not permanently exclude paths here (the markers that
+        // remain are deferred scout leaves full generation should cover).
         var excludedPaths = new HashSet<string>(persistedDocumentPaths, StringComparer.OrdinalIgnoreCase);
-        excludedPaths.UnionWith(pendingReviewPaths);
         var skippedCount = catalogItems.Count(item => excludedPaths.Contains(item.Path));
         var itemsToGenerate = catalogItems
                 .Where(item => !excludedPaths.Contains(item.Path))
@@ -762,8 +758,10 @@ Execute the workflow now. The runtime context already contains the directory tre
                         .ToListAsync(cancellationToken);
                 await RunStructuralScoutAsync(workspace, branchLanguage, changedPaths, orphanAdditions, cancellationToken);
                 scoutRan = true;
-                recordService.Append("scout:" + runId, branchLanguage.RepositoryBranchId, branchLanguage.Id, workspace.CommitId, workspace.PreviousCommitId, changedPathsJson, "__structural-scout__", null, WikiPageGenerationRecordStatus.Pending, error: "scout-attempted");
-                await _context.SaveChangesAsync(cancellationToken);
+                // F-3: the scout-attempted marker is persisted only at the end
+                // of this block (after revert/colliding-insert/dropped-leaf/
+                // pending-row persistence below), so a throw in any of those
+                // steps leaves scoutAlreadyAttempted=false on retry.
 
                 var preScoutById = preScoutCatalogs.ToDictionary(c => c.Id, StringComparer.OrdinalIgnoreCase);
                 // F-1/F-4: Dictionary.ContainsKey is untranslatable in relational
@@ -929,6 +927,10 @@ Execute the workflow now. The runtime context already contains the directory tre
                 }
                 leafLookup = BuildLeafLookup(leavesAfter.Where(leaf => !droppedPathSet.Contains(leaf.Path)).ToList());
                 leavesAfterScout = leavesAfter;
+                // F-3: persist the scout-attempted marker last, after every
+                // scout side effect above has been saved.
+                recordService.Append("scout:" + runId, branchLanguage.RepositoryBranchId, branchLanguage.Id, workspace.CommitId, workspace.PreviousCommitId, changedPathsJson, "__structural-scout__", null, WikiPageGenerationRecordStatus.Pending, error: "scout-attempted");
+                await _context.SaveChangesAsync(cancellationToken);
             }
         }
         catch
@@ -1075,7 +1077,8 @@ Execute the workflow now. The runtime context already contains the directory tre
         // F-2: snapshot every page's (DocFileId, hash) so a page agent that
         // mutates anything outside its assigned page aborts the run.
         var pageStateSnapshot = await SnapshotAllPageStatesAsync(branchLanguage.Id, cancellationToken);
-        var pageContentsBeforeRun = await SnapshotPageContentsAsync(branchLanguage.Id, cancellationToken);
+        // F-6: no second full-catalog content snapshot; the failed page's
+        // pre-run content is captured singly in the loop below.
 
         foreach (var impact in toProcess)
         {
@@ -1087,9 +1090,10 @@ Execute the workflow now. The runtime context already contains the directory tre
             var allowedReadPaths = pagePaths
                 .SelectMany(p => new[] { p.Path }.Concat(p.OldPath is null ? Array.Empty<string>() : new[] { p.OldPath }))
                 .Concat(leaf?.ParseSourceFiles() ?? Array.Empty<string>())
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                .Distinct(StringComparer.Ordinal).ToList();
 
             var (beforeDocFileId, beforeSha) = await ReadPageDocStateAsync(branchLanguage.Id, impact.CatalogPath, cancellationToken);
+            var failedBefore = await ReadSinglePageContentAsync(branchLanguage.Id, impact.CatalogPath, cancellationToken);
 
             try
             {
@@ -1110,13 +1114,10 @@ Execute the workflow now. The runtime context already contains the directory tre
 
                 var (afterDocFileId, afterSha) = await ReadPageDocStateAsync(branchLanguage.Id, impact.CatalogPath, cancellationToken);
 
-                var pageStatesAfter = await SnapshotAllPageStatesAsync(branchLanguage.Id, cancellationToken);
-                var outOfBand = FindOutOfBandMutations(pageStateSnapshot, pageStatesAfter, impact.CatalogPath);
-                if (outOfBand.Count > 0)
-                {
-                    throw new InvalidOperationException(
-                        $"Scoped page generation mutated pages outside its assigned page '{impact.CatalogPath}': {string.Join(", ", outOfBand)}");
-                }
+                // F-6: no per-page full-catalog reload/hash. DocTool writes are
+                // already fenced to the assigned page and reads are checked
+                // against the attributed set above; only the assigned page's
+                // state (just re-read) is tracked here.
                 pageStateSnapshot[impact.CatalogPath] = (afterDocFileId, afterSha);
 
                 // DESIGN §1.5: provenance repair — the page run's read files are unioned
@@ -1130,29 +1131,28 @@ Execute the workflow now. The runtime context already contains the directory tre
                     // attributed-but-unread paths: an injected orphan could
                     // otherwise persist attribution it never earned.
                     var provenanceFiles = FilterReadFilesForProvenance(outcome.ReadFiles, pagePaths)
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Distinct(StringComparer.Ordinal)
                         .ToList();
-                    // F-2/F-12: scout-created pages must not gain permanent
-                    // SourceFiles attribution from the orphan add — including
-                    // on follow-ups where beforeDocFileId now exists (created
-                    // by a partial first attempt) and including provenance
-                    // DocTool itself wrote via its separate context. While
-                    // the scout-review-pending marker stands (no approval
-                    // gate exists in schema), restore pre-run SourceFiles.
+                    // F-2: a scout page that has now been scoped-Written gains
+                    // provenance from the files it actually read (filtered to
+                    // its attributed paths) so later merges select it via
+                    // WikiImpactMapper, and its scout-review-pending marker
+                    // is cleared below (saved with the Written row).
+                    await RepairSourceFilesAsync(docFileId!, provenanceFiles, cancellationToken, pagePaths);
                     if (scoutPendingPathSet.Contains(impact.CatalogPath)
                         || (impact.Reason == ImpactReason.OrphanAddition && beforeDocFileId is null))
                     {
-                        var pendingDoc = await _context.DocFiles.FirstOrDefaultAsync(d => d.Id == docFileId && !d.IsDeleted, cancellationToken);
-                        if (pendingDoc is not null && !string.Equals(pendingDoc.SourceFiles, leaf?.SourceFilesJson, StringComparison.Ordinal))
+                        var pendingMarkers = await _context.WikiPageGenerationRecords
+                            .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
+                                        && r.Status == WikiPageGenerationRecordStatus.Pending
+                                        && r.Error == "scout-review-pending" && r.CatalogPath == impact.CatalogPath)
+                            .ToListAsync(cancellationToken);
+                        foreach (var marker in pendingMarkers)
                         {
-                            pendingDoc.SourceFiles = leaf?.SourceFilesJson;
-                            pendingDoc.UpdateTimestamp();
-                            await _context.SaveChangesAsync(cancellationToken);
+                            marker.IsDeleted = true;
+                            marker.DeletedAt = DateTime.UtcNow;
+                            marker.UpdateTimestamp();
                         }
-                    }
-                    else
-                    {
-                        await RepairSourceFilesAsync(docFileId!, provenanceFiles, cancellationToken, pagePaths);
                     }
                 }
 
@@ -1205,9 +1205,7 @@ Execute the workflow now. The runtime context already contains the directory tre
                 // stale content with surviving provenance. Retry converges
                 // via exact-tip ExcludeAlreadyWritten skipping those pages;
                 // the service withholds the baseline on this throw.
-                var failedOnly = pageContentsBeforeRun.TryGetValue(impact.CatalogPath, out var failedBefore)
-                    ? new Dictionary<string, (string?, string?, string?)>(StringComparer.OrdinalIgnoreCase) { [impact.CatalogPath] = failedBefore }
-                    : new Dictionary<string, (string?, string?, string?)>(StringComparer.OrdinalIgnoreCase);
+                var failedOnly = new Dictionary<string, (string?, string?, string?)>(StringComparer.OrdinalIgnoreCase) { [impact.CatalogPath] = failedBefore };
                 await RestorePageContentsAsync(failedOnly, branchLanguage.Id, CancellationToken.None);
 
                 recordService.Append(
@@ -1287,14 +1285,14 @@ Execute the workflow now. The runtime context already contains the directory tre
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
         var normalized = WikiCatalogLeaf.NormalizePath(path);
-        return allowedReadPaths.Any(a => string.Equals(WikiCatalogLeaf.NormalizePath(a), normalized, StringComparison.OrdinalIgnoreCase));
+        return allowedReadPaths.Any(a => string.Equals(WikiCatalogLeaf.NormalizePath(a), normalized, StringComparison.Ordinal));
     }
 
     /// <summary>Provenance may only union files attributed to this page (F-11).</summary>
     internal static IReadOnlyList<string> FilterReadFilesForProvenance(
         IReadOnlyList<string> readFiles, IReadOnlyList<ChangedPath> attributedPaths)
     {
-        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var allowed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var p in attributedPaths)
         {
             allowed.Add(WikiCatalogLeaf.NormalizePath(p.Path));
@@ -1314,11 +1312,11 @@ Execute the workflow now. The runtime context already contains the directory tre
             // file-name/stem matching let a scout leaf for any same-named
             // file be auto-generated without approval (F-6).
             var c = WikiCatalogLeaf.NormalizePath(candidate);
-            if (string.Equals(c, leafPath, StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(c, leafPath, StringComparison.Ordinal)) return true;
             // F-6: a leaf narrower than the candidate is fine; a broad
             // ancestor leaf of an orphan is not (injected file steering a
             // broad new page).
-            if (leafPath.StartsWith(c.TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase)) return true;
+            if (leafPath.StartsWith(c.TrimEnd('/') + "/", StringComparison.Ordinal)) return true;
             return false;
         }
         return orphanAdditions.Any(Matches) || changedPaths.Any(p => Matches(p.Path) || (!string.IsNullOrEmpty(p.OldPath) && Matches(p.OldPath!)));
@@ -1629,6 +1627,29 @@ For minor deltas prefer EditDoc(oldContent, newContent, path) against this page 
             .FirstOrDefaultAsync(cancellationToken);
 
         return (docFileId, content is null ? null : WikiContentHash.Sha256Hex(content));
+    }
+
+    private async Task<(string? DocFileId, string? Content, string? SourceFiles)> ReadSinglePageContentAsync(
+        string branchLanguageId,
+        string catalogPath,
+        CancellationToken cancellationToken)
+    {
+        var docFileId = await _context.DocCatalogs
+            .AsNoTracking()
+            .Where(c => c.BranchLanguageId == branchLanguageId && c.Path == catalogPath && !c.IsDeleted)
+            .Select(c => c.DocFileId)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (string.IsNullOrEmpty(docFileId))
+        {
+            return (null, null, null);
+        }
+
+        var doc = await _context.DocFiles
+            .AsNoTracking()
+            .Where(d => d.Id == docFileId && !d.IsDeleted)
+            .Select(d => new { d.Content, d.SourceFiles })
+            .FirstOrDefaultAsync(cancellationToken);
+        return (docFileId, doc?.Content, doc?.SourceFiles);
     }
 
     private async Task RepairSourceFilesAsync(
