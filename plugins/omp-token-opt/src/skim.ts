@@ -39,6 +39,15 @@ const skimPinCache = new Map<string, { fp: string; hash: string; ok: boolean }>(
 /** Token -> canonical path cache for mention scans (F-3), bounded by clearing when full. */
 const skimTokenCanonCache = new Map<string, string>();
 
+function cachedCanonicalSkimPath(token: string): string {
+	const hit = skimTokenCanonCache.get(token);
+	if (hit !== undefined) return hit;
+	const c = canonicalSkimPath(token);
+	if (skimTokenCanonCache.size >= 1024) skimTokenCanonCache.clear();
+	skimTokenCanonCache.set(token, c);
+	return c;
+}
+
 function skimHash(body: string): string {
 	// SHA-256 over the full body (F-8): a 32-bit prefix hash is collidable and must not pin a version.
 	return `${body.length}:${createHash("sha256").update(body).digest("hex")}`;
@@ -83,6 +92,7 @@ export function forgetStatLessSkim(): void {
 export function clearSkimArchive(): void {
 	skimArchive.clear();
 	skimMemo.clear();
+	skimPinCache.clear();
 }
 
 export function skimArchiveSize(): number {
@@ -163,6 +173,7 @@ export function forgetSkim(path: string): void {
 	const key = canonicalSkimPath(path);
 	skimArchive.delete(key);
 	skimMemo.delete(key);
+	skimPinCache.delete(key);
 }
 
 /** Evict only the archived body, keeping the skim memo (F-9): a non-shortening re-read supersedes the archive entry but must not force a memo re-scan. */
@@ -189,7 +200,7 @@ export function forgetSkimMentioned(text: string): void {
 		if (!t.includes("/") && !t.includes("\\") && !t.includes(".")) continue;
 		if (seenTokens.has(t)) continue;
 		seenTokens.add(t);
-		canonical.add(canonicalSkimPath(t));
+		canonical.add(cachedCanonicalSkimPath(t));
 	}
 	for (const p of [...skimArchive.keys()]) {
 		// F-3: basename substring over the FULL text catches relative/non-canonical
@@ -227,7 +238,7 @@ export function skimMentionSets(text: string): { canonical: Set<string>; basenam
 		if (!t.includes("/") && !t.includes("\\") && !t.includes(".")) continue;
 		if (seen.has(t)) continue;
 		seen.add(t);
-		const c = canonicalSkimPath(t);
+		const c = cachedCanonicalSkimPath(t);
 		canonical.add(c);
 		basenames.add(c.slice(c.lastIndexOf("/") + 1));
 		basenames.add(t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1));
@@ -296,10 +307,7 @@ export function readSkimSpan(
 		// Without O_NONBLOCK a FIFO swapped in at the canonical path would block
 		// openSync forever (F-3): fail closed instead of opening by pathname.
 		const pinFp = `${now.mtimeMs}:${now.size}:${now.dev}:${now.ino}`;
-		const pinHit = skimPinCache.get(key);
-		if (pinHit && pinHit.fp === pinFp && pinHit.hash === entry.hash) {
-			if (!pinHit.ok) return null;
-		} else {
+		{
 			if (constants.O_NONBLOCK === undefined) return null;
 			try {
 				const fd = openSync(

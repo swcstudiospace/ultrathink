@@ -456,11 +456,7 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 						if (!st.isFile()) throw new Error("not a regular file");
 						const scriptFp = `${st.mtimeMs}:${st.size}:${st.dev}:${st.ino}`;
 						const cachedScript = scriptTextCache.get(canonTok);
-						if (cachedScript && cachedScript.fp === scriptFp) {
-							// Unchanged script (F-2/F-3): re-apply the cached mention sets by set lookup only, never re-tokenize/re-canonicalize/rescan the cached text; a script that ran still evicts stat-less entries (F-4).
-							forgetSkimByMentionSets(cachedScript.canonical, cachedScript.basenames, cachedScript.overflow);
-							forgetStatLessSkim();
-						} else if (st.size > scriptReadBudget) {
+						if (st.size > scriptReadBudget) {
 							clearSkimArchive();
 							break outer;
 						} else {
@@ -473,7 +469,10 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 							}
 							scriptReadBudget -= filled;
 							const scriptText = buf.subarray(0, filled).toString("utf8");
-							const mentions = skimMentionSets(scriptText);
+							const mentions =
+								cachedScript && cachedScript.text === scriptText
+									? { canonical: cachedScript.canonical, basenames: cachedScript.basenames, overflow: cachedScript.overflow }
+									: skimMentionSets(scriptText);
 							scriptTextCache.set(canonTok, { fp: scriptFp, text: scriptText, canonical: mentions.canonical, basenames: mentions.basenames, overflow: mentions.overflow });
 							while (scriptTextCache.size > 8) scriptTextCache.delete(scriptTextCache.keys().next().value as string);
 							forgetSkimByMentionSets(mentions.canonical, mentions.basenames, mentions.overflow);
@@ -1373,7 +1372,7 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number): s
 			// split-ratio gate may reject the marker either (TAB expansion can
 			// distort a genuine 60/40 split beyond any slack); the closest-to-
 			// 60/40 candidate below locates the cut.
-			return h.length > 0 && t.length > 0;
+			return true;
 		}
 		if (!Number.isSafeInteger(claimed) || claimed < m[0].length) return false;
 		// F-2: bound the claim and the marked emission. A genuine marked emission
@@ -1994,6 +1993,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		preCapped: boolean;
 		priorOmitted: number;
 		preCapOmitted: number;
+		preCapMarkerLine: number;
 	} {
 		const boundedInfo = preCapRaw(text, cap);
 		const bounded = boundedInfo.text;
@@ -2030,7 +2030,16 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 		}
 		// F-3: pre-cap truncation is not sanitization; callers book it as compress, never normalize.
-		return { text: result.text, sanitized: result.sanitized, preCapped: preCapped || priorOmitted > 0, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0, preCapOmitted: (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted };
+		const preCapMarkerLine =
+			boundedInfo.omitted > 0 && boundedInfo.markerIndex >= 0
+				? ((): number => {
+						const headSeg = bounded.slice(0, boundedInfo.markerIndex);
+						const nHeadLen = normalizeCheckedOutput(headSeg).text.length;
+						const pos = nHeadLen + (headSeg.endsWith("\r") ? 0 : 1);
+						return result.text.slice(0, pos).split("\n").length - 1;
+					})()
+				: -1;
+		return { text: result.text, sanitized: result.sanitized, preCapped: preCapped || priorOmitted > 0, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0, preCapOmitted: (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted, preCapMarkerLine };
 	}
 
 	function normalizeBounded(text: string, cap: number): string {
@@ -2223,21 +2232,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const known = priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted : 0;
 				// F-1: never trust the in-text claim when prior is undefined (raw/non-truncated text): a forged marker must not supply the omission base. Only a preCapRaw-generated marker (boundedInfo.omitted>0) or an explicit prior>0 is trusted.
 				// F-4: with no threaded prior, a strictly plausible in-text marker (60/40 split within slack, claim at least the marker length, bounded claim and total — the trusted-emission gates in recutMarkedOmitted) may supply the base so a genuine headTail/preCap omission is not laundered by recomputing from the truncated text; an implausible marker supplies nothing.
-				const strictPlausible = ((): boolean => {
-					const claimed = Number(preM[1]);
-					if (!Number.isSafeInteger(claimed) || claimed < preM[0].length || claimed > 100_000_000) return false;
-					const h = preM.index;
-					const t = preNorm.length - preM.index - preM[0].length;
-					if (h === 0 || t === 0) return false;
-					if (preNorm.length > Math.max(cap, DEFAULT_CAP) * 8 + 1024) return false;
-					const total = h + t;
-					const slack = Math.max(256, total * 0.25);
-					return Math.abs(h - total * 0.6) <= slack && Math.abs(t - total * 0.4) <= slack;
-				})();
 				const base =
 					boundedInfo.omitted > 0 ? known + boundedInfo.omitted
 					: priorOmitted !== undefined && priorOmitted >= 0 ? priorOmitted
-					: strictPlausible ? Number(preM[1])
 					: -1;
 				// F-1: count units normalize actually drops in retained segments, not net length diff (which counts balance-appended PDIs/synthetic re-openers in preNorm and lets TAB expansion/isolate wraps cancel real stripping). Balance-appended PDIs are excluded via retainedOut; tail synthetic leading openers are excluded; expansions in normalized never subtract.
 				// F-3: judge escapes in seg coordinates via strippedByNormalize, never balanceInfo retainedOut (stray-PDI drops recombine ESC+PDI+CSI into a phantom escape and overcount kept payload as dropped).
@@ -2437,47 +2434,21 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					// F-2: flag-off sanitizeFlagOff may itself have pre-capped (inserting/adjusting a genuine marker) even though checkedSpan is null; only then is its marker genuine (preCapRaw on the raw span proves truncation). Otherwise any marker is content.
 					const flagOffPreCapped = flagOffPreOmitted > 0;
 					const markerIdx = checkedSpan?.preCapped
-						? ((): number => {
-								const exact = lines.findLastIndex((l) => l === `… omitted ${checkedSpan.preCapOmitted} chars …`);
-								return exact;
-								let bestDev = Infinity;
-								let best = -1;
-								let headChars = 0;
-								const totalChars = lines.reduce((n, l) => n + l.length + 1, 0);
-								for (let li = 0; li < lines.length; li += 1) {
-									const line = lines[li] ?? "";
-									if (/^… omitted (\d+) chars …$/.test(line.trim())) {
-										const tailChars = Math.max(0, totalChars - headChars - line.length - 1);
-										const dev = Math.abs(headChars - totalChars * 0.6) + Math.abs(tailChars - totalChars * 0.4);
-										if (dev < bestDev) { bestDev = dev; best = li; }
-									}
-									headChars += line.length + 1;
-								}
-								return best;
-							})()
+						? checkedSpan.preCapMarkerLine >= 0 &&
+								lines[checkedSpan.preCapMarkerLine]?.trim() === `… omitted ${checkedSpan.preCapOmitted} chars …`
+							? checkedSpan.preCapMarkerLine
+							: -1
 						: flagOffPreCapped
 							? ((): number => {
-									// Closest-to-60/40 selection (F-3), preferring markers whose
-									// claim can cover the true pre-cap omission: a small forged
-									// claim at a coincidentally exact split must not win over
-									// the genuine pre-cap marker.
-									let bestDev = Infinity;
-									let bestQ = -1;
-									let bestQDev = Infinity;
-									let headChars = 0;
-									const totalChars = lines.reduce((n, l) => n + l.length + 1, 0);
-									for (let li = 0; li < lines.length; li += 1) {
-										const line = lines[li] ?? "";
-										const mm = /^… omitted (\d+) chars …$/.exec(line.trim());
-										if (mm) {
-											const tailChars = Math.max(0, totalChars - headChars - line.length - 1);
-											const dev = Math.abs(headChars - totalChars * 0.6) + Math.abs(tailChars - totalChars * 0.4);
-											if (dev < bestDev) { bestDev = dev; }
-											if (Number(mm[1]) === flagOffAdjustedOmitted && dev < bestQDev) { bestQDev = dev; bestQ = li; }
-										}
-										headChars += line.length + 1;
-									}
-									return bestQ;
+									const headSeg = (flagOffPreInfo as NonNullable<typeof flagOffPreInfo>).text.slice(
+										0,
+										(flagOffPreInfo as NonNullable<typeof flagOffPreInfo>).markerIndex,
+									);
+									const nHeadLen = normalizeCheckedOutput(headSeg).text.length;
+									const pos = nHeadLen + (headSeg.endsWith("\r") ? 0 : 1);
+									const idx = normalized.slice(0, pos).split("\n").length - 1;
+									const mm = idx >= 0 ? /^… omitted (\d+) chars …$/.exec((lines[idx] ?? "").trim()) : null;
+									return mm !== null && Number(mm[1]) === flagOffAdjustedOmitted ? idx : -1;
 								})()
 							: -1;
 					const markerLine = markerIdx >= 0 ? (lines[markerIdx] ?? "") : null;
