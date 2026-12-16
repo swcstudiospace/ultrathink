@@ -4119,6 +4119,68 @@ describe("session↔PR binding commands", () => {
 		}
 	});
 
+	test("F-4: deleting the sessions dir during the GitHub call does not repoint the anchor", async () => {
+		seedSession();
+		const before = JSON.parse(readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8"));
+		const base = deps();
+		const racing: ShipDeps = {
+			...base,
+			github: (cwd) => {
+				const inner = base.github(cwd);
+				return {
+					...inner,
+					prStatus: (n, repo) => {
+						rmSync(sessionsDir(), { recursive: true, force: true });
+						mkdirSync(sessionsDir(), { recursive: true });
+						writeFileSync(bindPath(), JSON.stringify({ sessionId: "s", at: 1, workRepos: ["o/r"], ship: { phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 } }));
+						return inner.prStatus(n, repo);
+					},
+				};
+			},
+		};
+		expect((await runShip(bindArgv(), racing)).output).toMatchObject({ ok: false });
+		const after = JSON.parse(readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8"));
+		expect(after).toMatchObject({ dev: before.dev, ino: before.ino });
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
+	});
+
+	test("F-5: a missing anchor never bootstraps from an empty sessions dir", async () => {
+		seedSession();
+		rmSync(join(bindStateDir, ".sessions-anchor.json"));
+		rmSync(bindPath());
+		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ ok: false });
+		writeFileSync(bindPath(), JSON.stringify({ sessionId: "s", at: 1, workRepos: ["o/r"], ship: { phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 } }));
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
+	});
+
+	test("F-6/F-7: a corrupt anchor surfaces the reset recovery and the reset re-anchors it", async () => {
+		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 });
+		writeFileSync(join(bindStateDir, ".sessions-anchor.json"), "{ truncated");
+		const out = await runShip(["bound", "--state", bindPath()], deps());
+		expect(out.output).toMatchObject({ ok: false });
+		const text = JSON.stringify(out.output);
+		expect(text).toContain(".sessions-anchor");
+		expect(text).toContain("ULTRATHINK_SESSIONS_ANCHOR_RESET=1");
+		process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
+		try {
+			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true, pr: { number: 7 } });
+		} finally { delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET; }
+		const recovered = JSON.parse(readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8"));
+		expect(recovered).toMatchObject({ dev: expect.any(Number), ino: expect.any(Number) });
+	});
+
+	test("F-8: bound rejects a cross-repository PR and find rejects a forged history author", async () => {
+		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 });
+		expect((await runShip(["bound", "--state", bindPath()], deps({ status: { isCrossRepository: true, headRepo: "evil/r" } }))).output).toMatchObject({ ok: false });
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			history: [{ phase: "merged", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "mallory" }, updatedAt: 1 }],
+			updatedAt: 1,
+		} as Record<string, unknown>);
+		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ ok: true, matches: [] });
+	});
+
 	test("F-8/F-10: same-inode rewrite during the GitHub call mismatches bind; bound write replaces the inode atomically", async () => {
 		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 });
 		const base = deps();

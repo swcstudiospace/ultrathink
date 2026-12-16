@@ -10,6 +10,7 @@ import {
 	fsyncSync,
 	lstatSync,
 	openSync,
+	readFileSync,
 	readSync,
 	renameSync,
 	unlinkSync,
@@ -25,9 +26,11 @@ function readRecord(statePath: string): Record<string, unknown> | undefined {
 	try {
 		let text: string;
 		if (constants.O_NOFOLLOW === undefined) {
-			// Fail closed: without O_NOFOLLOW a plain read follows a swapped-in
-			// symlink and cannot be bound to the opened file (F-5).
-			return undefined;
+			// F-10: this unbound reader backs every ship read path, so on platforms
+			// without O_NOFOLLOW fall back to the pre-hardening plain read instead
+			// of degrading the whole CLI to missing-state. Bound readers (binding
+			// paths) still fail closed there.
+			text = readFileSync(statePath, "utf8");
 		} else {
 			// O_NOFOLLOW so a symlink swapped in after the caller's confinement
 			// check fails the open instead of being followed on read paths.
@@ -211,28 +214,33 @@ function writeRecordConfined(
 			const dir = dirname(statePath);
 			const tmp = join(dir, `.${basename(statePath)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
 			let tmpFd: number | undefined;
+			let landed = false;
 			try {
 				tmpFd = openSync(tmp, (constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
 				fchmodSync(tmpFd, 0o600);
 				let off = 0;
 				while (off < bytes.length) {
 					const n = writeSync(tmpFd, bytes, off, bytes.length - off, off);
-					if (n <= 0) return false;
+					if (n <= 0) throw new Error("record short write");
 					off += n;
 				}
 				fsyncSync(tmpFd);
 				const tst = fstatSync(tmpFd);
-				if (!tst.isFile()) return false;
+				if (!tst.isFile()) throw new Error("record temp not a file");
 				closeSync(tmpFd);
 				tmpFd = undefined;
+				// F-9: confinement and bound-inode revalidation happen BEFORE the rename;
+				// once renameSync lands the write took effect, so never report failure after it.
+				if (confine && !confine(statePath)) throw new Error("record confinement lost");
+				const lstPre = lstatSync(statePath);
+				if (lstPre.isSymbolicLink() || !lstPre.isFile() || lstPre.dev !== bound.dev || lstPre.ino !== bound.ino)
+					throw new Error("record inode changed");
 				renameSync(tmp, statePath);
+				landed = true;
 				try { const dfd = openSync(dir, constants.O_RDONLY ?? 0); try { fsyncSync(dfd); } catch { /* best effort */ } closeSync(dfd); } catch { /* best effort */ }
-				if (confine && !confine(statePath)) return false;
-				const lst = lstatSync(statePath);
-				if (lst.isSymbolicLink() || !lst.isFile() || lst.dev !== tst.dev || lst.ino !== tst.ino) return false;
 				return true;
 			} catch {
-				try { unlinkSync(tmp); } catch { /* temp already gone */ }
+				if (!landed) { try { unlinkSync(tmp); } catch { /* temp already gone */ } }
 				return false;
 			} finally {
 				if (tmpFd !== undefined) closeSync(tmpFd);
@@ -245,12 +253,8 @@ function writeRecordConfined(
 		}
 		return true;
 	}
+	// Confinement was already revalidated above, before the write; a landed write is a success.
 	if (!writeRecord(statePath, record)) return false;
-	try {
-		if (confine && !confine(statePath)) return false;
-	} catch {
-		return false;
-	}
 	return true;
 }
 
