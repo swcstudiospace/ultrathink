@@ -20,9 +20,9 @@ public class GitTool
     /// <summary>Restricts ReadFile/Grep/ListFiles to allowed repo-relative paths (scoped runs).</summary>
     public void RestrictReadsTo(IEnumerable<string> allowedPaths)
     {
-        _allowedReadFiles = new HashSet<string>(StringComparer.Ordinal);
+        _allowedReadFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in allowedPaths.Where(p => !string.IsNullOrWhiteSpace(p)))
-            _allowedReadFiles.Add(p.Replace('\\', '/').TrimStart('/'));
+            _allowedReadFiles.Add(ToRepoRelative(p));
     }
 
     /// <summary>
@@ -85,14 +85,31 @@ public class GitTool
     }
 
     /// <summary>F-2: resolve a supplied (possibly sanitized-form) path to the exact allowed raw path, or null.</summary>
+    private string ToRepoRelative(string input)
+    {
+        var s = input.Replace('\\', '/');
+        if (Path.IsPathRooted(input) || Path.IsPathFullyQualified(input))
+        {
+            try
+            {
+                var rel = Path.GetRelativePath(_workingDirectory, Path.GetFullPath(input)).Replace('\\', '/');
+                if (!rel.StartsWith("../", StringComparison.Ordinal) && rel != "..") return rel;
+            }
+            catch { /* fall through to lexical form */ }
+        }
+        return s.TrimStart('/');
+    }
+
     internal string? ResolveAllowedPath(string? supplied)
     {
         if (_allowedReadFiles is null || string.IsNullOrWhiteSpace(supplied)) return null;
-        var normalized = supplied.Replace('\\', '/').TrimStart('/');
+        var normalized = ToRepoRelative(supplied);
         if (_allowedReadFiles.Contains(normalized)) return normalized;
+        var caseMatches = _allowedReadFiles.Where(a => string.Equals(a, normalized, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (caseMatches.Count == 1) return caseMatches[0];
         var matches = _allowedReadFiles.Where(a =>
-            string.Equals(SanitizeScopedListEntry(a), normalized, StringComparison.Ordinal)
-            || string.Equals(Services.Wiki.WikiGenerator.SanitizeUntrustedPath(a, 4096), normalized, StringComparison.Ordinal)).Distinct(StringComparer.Ordinal).ToList();
+            string.Equals(SanitizeScopedListEntry(a), normalized, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(Services.Wiki.WikiGenerator.SanitizeUntrustedPath(a, 4096), normalized, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (matches.Count != 1) return null;
         // F-2: lossy sanitized matching must never alias a genuine distinct
         // file. If the supplied clean path exists on disk as its own file,
@@ -109,9 +126,10 @@ public class GitTool
     public bool IsReadAllowed(string? relativePath)
     {
         if (string.IsNullOrWhiteSpace(relativePath)) return _allowedReadFiles is null;
-        if (_allowedReadFiles is not null && ResolveAllowedPath(relativePath) is null && !_allowedReadFiles.Contains(relativePath.Replace('\\', '/').TrimStart('/'))) return false;
+        relativePath = ToRepoRelative(relativePath);
+        if (_allowedReadFiles is not null && ResolveAllowedPath(relativePath) is null && !_allowedReadFiles.Contains(relativePath)) return false;
         if (_allowedReadFiles is not null && ResolveAllowedPath(relativePath) is { } resolved) relativePath = resolved;
-        var normalized = relativePath.Replace('\\', '/').TrimStart('/');
+        var normalized = relativePath;
         // F-2: resolve symlinks before comparing. The lexical relative path
         // may name an attributed file that is (or traverses) a symlink to a
         // target outside the attributed set; only the canonical target's

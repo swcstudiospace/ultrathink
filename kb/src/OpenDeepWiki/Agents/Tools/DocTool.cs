@@ -47,7 +47,7 @@ public class DocTool
         _maxAppendOperations = maxAppendOperations is > 0 ? maxAppendOperations : null;
         _allowedReadFiles = allowedReadFiles is null
             ? null
-            : new HashSet<string>(allowedReadFiles.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Replace('\\', '/').TrimStart('/')), StringComparer.Ordinal);
+            : new HashSet<string>(allowedReadFiles.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Replace('\\', '/').TrimStart('/')), StringComparer.OrdinalIgnoreCase);
     }
 
     private string? DisallowedReadError()
@@ -60,8 +60,8 @@ public class DocTool
         {
             var n = f.Replace('\\', '/').TrimStart('/');
             if (_allowedReadFiles.Contains(n)) return false;
-            var matches = _allowedReadFiles.Where(a => string.Equals(WikiGenerator.SanitizeUntrustedPath(a, 4096), n, StringComparison.Ordinal)
-                || string.Equals(GitTool.SanitizeScopedListEntry(a), n, StringComparison.Ordinal)).Distinct(StringComparer.Ordinal).Count();
+            var matches = _allowedReadFiles.Where(a => string.Equals(WikiGenerator.SanitizeUntrustedPath(a, 4096), n, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(GitTool.SanitizeScopedListEntry(a), n, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).Count();
             return matches != 1;
         });
         return bad is null ? null : $"ERROR: Read of '{bad}' is outside this page's attributed source set; refusing to write.";

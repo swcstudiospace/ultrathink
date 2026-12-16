@@ -257,11 +257,15 @@ public sealed class WikiImpactMapper
     /// <summary>
     /// 反序列化变更路径列表；null / 空 / 不可解析时返回空列表。
     /// </summary>
-    public static IReadOnlyList<ChangedPath> DeserializeChangedPaths(string? json)
+    public static IReadOnlyList<ChangedPath> DeserializeChangedPaths(string? json) =>
+        TryDeserializeChangedPaths(json, out var paths) ? paths : Array.Empty<ChangedPath>();
+
+    public static bool TryDeserializeChangedPaths(string? json, out IReadOnlyList<ChangedPath> paths)
     {
         if (string.IsNullOrWhiteSpace(json))
         {
-            return Array.Empty<ChangedPath>();
+            paths = Array.Empty<ChangedPath>();
+            return true;
         }
 
         try
@@ -269,10 +273,11 @@ public sealed class WikiImpactMapper
             var dtos = JsonSerializer.Deserialize<List<ChangedPathDto>>(json);
             if (dtos is null)
             {
-                return Array.Empty<ChangedPath>();
+                paths = Array.Empty<ChangedPath>();
+                return false;
             }
 
-            return dtos
+            paths = dtos
                 .Where(d => !string.IsNullOrWhiteSpace(d.Path))
                 .Select(d => new ChangedPath(
                     d.Path!,
@@ -281,10 +286,12 @@ public sealed class WikiImpactMapper
                         : ChangedPathStatus.Modified,
                     d.OldPath))
                 .ToList();
+            return true;
         }
         catch (JsonException)
         {
-            return Array.Empty<ChangedPath>();
+            paths = Array.Empty<ChangedPath>();
+            return false;
         }
     }
 

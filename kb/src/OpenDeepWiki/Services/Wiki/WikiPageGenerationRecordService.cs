@@ -201,9 +201,15 @@ public sealed class WikiPageGenerationRecordService
             // state row is created afterwards; a crash in between leaves
             // Written rows with no state. Still drop this language's ledger
             // so stale AfterContentSha256 rows are not flagged as drift.
-            var orphanLedger = (await _context.WikiPageGenerationRecords
-                .Where(r => r.BranchLanguageId == branchLanguageId)
-                .ToListAsync(cancellationToken))
+            var orphanLedgerAll = await _context.WikiPageGenerationRecords
+                .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguageId)
+                .ToListAsync(cancellationToken);
+            var latestWrittenIdsOrphan = orphanLedgerAll
+                .Where(r => r.Status == WikiPageGenerationRecordStatus.Written && r.AfterContentSha256 != null)
+                .GroupBy(r => (r.BranchLanguageId, r.CatalogPath), new LatestWrittenKeyComparer())
+                .Select(g => g.OrderByDescending(r => r.CreatedAt).First().Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var orphanLedger = orphanLedgerAll.Where(r => !latestWrittenIdsOrphan.Contains(r.Id))
                 // F-2: preserve scout-review-pending markers across the epoch
                 // reset; dropping them would legitimize the leaf for
                 // unrestricted generation on the next full pass.
@@ -235,10 +241,16 @@ public sealed class WikiPageGenerationRecordService
         // generation); the full pass that just ran generated it scoped or
         // withheld the baseline via follow-up, so its marker is retried
         // scoped on the next pass rather than stranded.
-        var staleLedger = (await _context.WikiPageGenerationRecords
-            .Where(r => r.BranchLanguageId == branchLanguageId)
-            .ToListAsync(cancellationToken))
-            .Where(r => !(r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending")).ToList();
+        var staleLedgerAll = await _context.WikiPageGenerationRecords
+            .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguageId)
+            .ToListAsync(cancellationToken);
+        var latestWrittenIds = staleLedgerAll
+            .Where(r => r.Status == WikiPageGenerationRecordStatus.Written && r.AfterContentSha256 != null)
+            .GroupBy(r => (r.BranchLanguageId, r.CatalogPath), new LatestWrittenKeyComparer())
+            .Select(g => g.OrderByDescending(r => r.CreatedAt).First().Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var staleLedger = staleLedgerAll
+            .Where(r => !latestWrittenIds.Contains(r.Id) && !(r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending")).ToList();
         _context.WikiPageGenerationRecords.RemoveRange(staleLedger);
         state.UpdateTimestamp();
         await _context.SaveChangesAsync(cancellationToken);

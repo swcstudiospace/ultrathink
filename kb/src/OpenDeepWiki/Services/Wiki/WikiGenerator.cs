@@ -593,7 +593,7 @@ Execute the workflow now. The runtime context already contains the directory tre
                     var provenance = FilterReadFilesForProvenance(outcome.ReadFiles, attributed).Distinct(StringComparer.Ordinal).ToList();
                     await RepairSourceFilesAsync(pendingDocId!, provenance, cancellationToken, attributed);
                     var merged = await _context.DocFiles.AsNoTracking().Where(d => d.Id == pendingDocId).Select(d => d.SourceFiles).FirstOrDefaultAsync(cancellationToken);
-                    if (!HasSourceProvenance(merged)) { scoutPendingFailed++; Interlocked.Decrement(ref skippedCount); _logger.LogWarning("Scout-pending page {Path} earned no attributed provenance; leaving it ungenerated.", pendingItem.Path); EfContextTransaction.ClearPendingChanges(_context); await RestorePageContentsAsync(new Dictionary<string, (string?, string?, string?, string?)>(StringComparer.OrdinalIgnoreCase) { [pendingItem.Path] = pendingBefore }, branchLanguage.Id, CancellationToken.None); continue; }
+                    if (!HasSourceProvenance(merged)) { scoutPendingFailed++; Interlocked.Decrement(ref skippedCount); _logger.LogWarning("Scout-pending page {Path} earned no attributed provenance; leaving it ungenerated.", pendingItem.Path); EfContextTransaction.ClearPendingChanges(_context); if (pendingBefore.Item1 is not null || pendingBefore.Item2 is not null) { try { await RestorePageContentsAsync(new Dictionary<string, (string?, string?, string?, string?)>(StringComparer.OrdinalIgnoreCase) { [pendingItem.Path] = pendingBefore }, branchLanguage.Id, CancellationToken.None); } catch (Exception restoreEx) { _logger.LogError(restoreEx, "Failed to restore scout-pending page after provenance failure. Path: {Path}", pendingItem.Path); } } continue; }
                     var markers = await _context.WikiPageGenerationRecords.Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending" && r.CatalogPath == pendingItem.Path).ToListAsync(cancellationToken);
                     foreach (var marker in markers) { marker.IsDeleted = true; marker.DeletedAt = DateTime.UtcNow; marker.UpdateTimestamp(); }
                     pendingRecordService.Append(Guid.NewGuid().ToString(), branchLanguage.RepositoryBranchId, branchLanguage.Id, workspace.CommitId, workspace.PreviousCommitId, scoutPendingByPath[pendingItem.Path], pendingItem.Path, ImpactReason.OrphanAddition, WikiPageGenerationRecordStatus.Written, modelId: outcome.ModelId, toolCallCount: outcome.ToolCallCount);
@@ -602,7 +602,7 @@ Execute the workflow now. The runtime context already contains the directory tre
                     Interlocked.Decrement(ref skippedCount);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                catch (Exception ex) { scoutPendingFailed++; Interlocked.Decrement(ref skippedCount); EfContextTransaction.ClearPendingChanges(_context); try { await RestorePageContentsAsync(new Dictionary<string, (string?, string?, string?, string?)>(StringComparer.OrdinalIgnoreCase) { [pendingItem.Path] = pendingBefore }, branchLanguage.Id, CancellationToken.None); } catch (Exception restoreEx) { _logger.LogError(restoreEx, "Failed to restore scout-pending page after failure. Path: {Path}", pendingItem.Path); } _logger.LogError(ex, "Scoped generation of scout-pending page failed; leaving it ungenerated. Path: {Path}", pendingItem.Path); }
+                catch (Exception ex) { scoutPendingFailed++; Interlocked.Decrement(ref skippedCount); EfContextTransaction.ClearPendingChanges(_context); if (pendingBefore.Item1 is not null || pendingBefore.Item2 is not null) { try { await RestorePageContentsAsync(new Dictionary<string, (string?, string?, string?, string?)>(StringComparer.OrdinalIgnoreCase) { [pendingItem.Path] = pendingBefore }, branchLanguage.Id, CancellationToken.None); } catch (Exception restoreEx) { _logger.LogError(restoreEx, "Failed to restore scout-pending page after failure. Path: {Path}", pendingItem.Path); } } _logger.LogError(ex, "Scoped generation of scout-pending page failed; leaving it ungenerated. Path: {Path}", pendingItem.Path); }
             }
         }
 
@@ -1716,9 +1716,11 @@ Execute the workflow now. The runtime context already contains the directory tre
         var normalized = WikiCatalogLeaf.NormalizePath(path);
         var allowed = allowedReadPaths.Select(WikiCatalogLeaf.NormalizePath).ToList();
         if (allowed.Any(a => string.Equals(a, normalized, StringComparison.Ordinal))) return true;
+        var caseInsensitive = allowed.Where(a => string.Equals(a, normalized, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (caseInsensitive.Count == 1) return true;
         // Sanitized-form match is accepted only when unambiguous (F-9).
-        var sanitized = allowed.Where(a => string.Equals(SanitizeUntrustedPath(a, 4096), normalized, StringComparison.Ordinal)
-            || string.Equals(GitTool.SanitizeScopedListEntry(a), normalized, StringComparison.Ordinal)).Distinct(StringComparer.Ordinal).ToList();
+        var sanitized = allowed.Where(a => string.Equals(SanitizeUntrustedPath(a, 4096), normalized, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(GitTool.SanitizeScopedListEntry(a), normalized, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         return sanitized.Count == 1;
     }
 
@@ -1735,15 +1737,15 @@ Execute the workflow now. The runtime context already contains the directory tre
             allowed.Add(WikiCatalogLeaf.NormalizePath(p.Path));
             if (!string.IsNullOrEmpty(p.OldPath)) allowed.Add(WikiCatalogLeaf.NormalizePath(p.OldPath!));
         }
-        var allowedSet = new HashSet<string>(allowed, StringComparer.Ordinal);
+        var allowedSet = new HashSet<string>(allowed, StringComparer.OrdinalIgnoreCase);
         var result = new List<string>();
         foreach (var f in readFiles)
         {
             var n = WikiCatalogLeaf.NormalizePath(f);
             if (allowedSet.Contains(n)) { result.Add(n); continue; }
             // Map a sanitized read to its exact raw attributed path only when unambiguous.
-            var matches = allowed.Where(a => string.Equals(SanitizeUntrustedPath(a, 4096), n, StringComparison.Ordinal)
-                || string.Equals(GitTool.SanitizeScopedListEntry(a), n, StringComparison.Ordinal)).Distinct(StringComparer.Ordinal).ToList();
+            var matches = allowed.Where(a => string.Equals(SanitizeUntrustedPath(a, 4096), n, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(GitTool.SanitizeScopedListEntry(a), n, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (matches.Count == 1) result.Add(matches[0]);
         }
         return result;
@@ -2147,7 +2149,8 @@ Exact attributed paths (JSON strings; decode escapes verbatim when calling tools
 
         return changedPaths
             .Where(path => path.Status is ChangedPathStatus.Added or ChangedPathStatus.Renamed or ChangedPathStatus.Modified
-                && ScoutLeafCorresponds(leaf, Array.Empty<string>(), new[] { path }))
+                && (ScoutLeafCorresponds(leaf, Array.Empty<string>(), new[] { path })
+                    || (path.OldPath is not null && ScoutLeafCorresponds(leaf, Array.Empty<string>(), new[] { new ChangedPath(path.OldPath, path.Status) }))))
             .ToList();
     }
 

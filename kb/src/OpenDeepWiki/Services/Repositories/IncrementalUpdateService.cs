@@ -414,7 +414,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             // recording drift for it would block every uncovered docs/config
             // change and escalate the next run to full regeneration (F-2).
 
-            if (totalImpacts == 0 && !scoutMayRun && !hasUnhandledOrphans && changedFiles.Length == 0 && !string.IsNullOrEmpty(previousCommitId))
+            if (totalImpacts == 0 && !scoutMayRun && !hasUnhandledOrphans && changedPaths.Count == 0 && !string.IsNullOrEmpty(previousCommitId))
             {
                 // Successful zero-impact run: reset per-language streaks/state
                 // (mirrors RepositoryBranchProcessor) before advancing.
@@ -769,13 +769,17 @@ public class IncrementalUpdateService : IIncrementalUpdateService
         var branch = await _context.RepositoryBranches
             .FirstOrDefaultAsync(b => b.Id == branchId && b.RepositoryId == repositoryId && !b.IsDeleted,
                 cancellationToken);
+        if (branch is null)
+        {
+            throw new InvalidOperationException($"Branch not found. RepositoryId: {repositoryId}, BranchId: {branchId}");
+        }
 
         var task = new IncrementalUpdateTask
         {
             Id = Guid.NewGuid().ToString(),
             RepositoryId = repositoryId,
             BranchId = branchId,
-            PreviousCommitId = branch?.LastCommitId,
+            PreviousCommitId = branch.LastCommitId,
             MergeCommitSha = normalizedSha,
             ChangedPathsJson = changedPaths is { Count: > 0 }
                 ? WikiImpactMapper.SerializeChangedPaths(changedPaths)
@@ -1321,7 +1325,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             return;
         }
 
-        _context.IncrementalUpdateTasks.Add(new IncrementalUpdateTask
+        var newTask = new IncrementalUpdateTask
         {
             Id = Guid.NewGuid().ToString(),
             RepositoryId = repository.Id,
@@ -1335,7 +1339,8 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             Priority = 0,
             IsManualTrigger = false,
             CreatedAt = DateTime.UtcNow
-        });
+        };
+        _context.IncrementalUpdateTasks.Add(newTask);
         try
         {
             await _context.SaveChangesAsync(cancellationToken);
@@ -1344,7 +1349,12 @@ public class IncrementalUpdateService : IIncrementalUpdateService
         {
             // Unique (RepositoryId,BranchId,MergeCommitSha) index: the executing
             // ping task holds this SHA — requeue that row as the follow-up.
-            if (_context is DbContext db) { db.ChangeTracker.Clear(); }
+            // Detach only the failed insert; Clear() would detach Repository/Branch/state tracked earlier.
+            if (_context is DbContext db)
+            {
+                var entry = db.ChangeTracker.Entries<IncrementalUpdateTask>().FirstOrDefault(e => ReferenceEquals(e.Entity, newTask));
+                if (entry is not null) entry.State = EntityState.Detached;
+            }
             var existing = await _context.IncrementalUpdateTasks
                 .FirstOrDefaultAsync(t => !t.IsDeleted && t.RepositoryId == repository.Id
                     && t.BranchId == branch.Id && t.MergeCommitSha == currentCommitId, CancellationToken.None);

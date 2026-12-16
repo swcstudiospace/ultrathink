@@ -283,12 +283,18 @@ public static class IncrementalUpdateEndpoints
             });
         }
 
-        var repository = await context.Repositories
+        var ownerLower = request.Owner.ToLowerInvariant();
+        var repoLower = request.Repo.ToLowerInvariant();
+        var repoCandidates = await context.Repositories
             .AsNoTracking()
-            .FirstOrDefaultAsync(r => !r.IsDeleted
-                                      && r.OrgName == request.Owner
-                                      && r.RepoName == request.Repo,
-                cancellationToken);
+            .Where(r => !r.IsDeleted
+                        && r.OrgName.ToLower() == ownerLower
+                        && r.RepoName.ToLower() == repoLower)
+            .ToListAsync(cancellationToken);
+        var repository = repoCandidates.FirstOrDefault(r =>
+                string.Equals(r.OrgName, request.Owner, StringComparison.Ordinal)
+                && string.Equals(r.RepoName, request.Repo, StringComparison.Ordinal))
+            ?? (repoCandidates.Count == 1 ? repoCandidates[0] : null);
 
         // Uniform 404 (F-1/F-8): existence is never revealed before the
         // owner/admin decision; missing, anonymous and forbidden all return
@@ -311,12 +317,18 @@ public static class IncrementalUpdateEndpoints
         }
 
         var branchFilter = request.Branch;
-        var branchIds = await context.RepositoryBranches
-            .Where(b => !b.IsDeleted
-                        && b.RepositoryId == repository.Id
-                        && b.BranchName == branchFilter)
-            .Select(b => b.Id)
+        var branchCandidates = await context.RepositoryBranches
+            .AsNoTracking()
+            .Where(b => !b.IsDeleted && b.RepositoryId == repository.Id)
+            .Select(b => new { b.Id, b.BranchName })
             .ToListAsync(cancellationToken);
+        var exactBranches = branchCandidates.Where(b => string.Equals(b.BranchName, branchFilter, StringComparison.Ordinal)).ToList();
+        var ignoreCaseBranches = branchCandidates.Where(b => string.Equals(b.BranchName, branchFilter, StringComparison.OrdinalIgnoreCase)).ToList();
+        var branchIds = exactBranches.Count > 0
+            ? exactBranches.Select(b => b.Id).ToList()
+            : ignoreCaseBranches.Count == 1
+                ? ignoreCaseBranches.Select(b => b.Id).ToList()
+                : new List<string>();
 
         if (branchIds.Count == 0)
         {
@@ -551,7 +563,7 @@ public static class IncrementalUpdateEndpoints
             var task = await context.IncrementalUpdateTasks
                 .Include(t => t.Repository)
                 .Include(t => t.Branch)
-                .FirstOrDefaultAsync(t => t.Id == taskId, cancellationToken);
+                .FirstOrDefaultAsync(t => t.Id == taskId && !t.IsDeleted, cancellationToken);
 
             if (task == null)
             {
@@ -569,27 +581,31 @@ public static class IncrementalUpdateEndpoints
             // neither existence nor activity. A missing/deleted parent
             // repository is a distinct REPOSITORY_NOT_FOUND, never conflated
             // with forbidden access to an existing repository (F-4).
-            var denied = DeniedForRepositoryAccess(await CheckRepositoryAccessAsync(context, userContext, task.RepositoryId, cancellationToken));
-            if (denied is not null) return denied;
-
+            var decision = await CheckRepositoryAccessAsync(context, userContext, task.RepositoryId, cancellationToken);
+            if (decision == RepositoryAccessDecision.NotFound) return RepositoryNotFound();
+            var fullAccess = decision == RepositoryAccessDecision.Allowed;
+            // Non-owner pollers (dashboards/monitors) keep the minimal status
+            // contract; only owner/admin get the ledger, and only once terminal
+            // (avoid a full ledger query on every status poll).
+            var loadImpact = fullAccess && task.Status is IncrementalUpdateStatus.Completed or IncrementalUpdateStatus.Failed;
             return Results.Ok(new IncrementalUpdateTaskResponse
             {
                 Success = true,
                 TaskId = task.Id,
                 RepositoryId = task.RepositoryId,
-                RepositoryName = task.Repository != null
+                RepositoryName = fullAccess && task.Repository != null
                     ? $"{task.Repository.OrgName}/{task.Repository.RepoName}"
                     : null,
                 BranchId = task.BranchId,
-                BranchName = task.Branch?.BranchName,
+                BranchName = fullAccess ? task.Branch?.BranchName : null,
                 Status = task.Status.ToString(),
                 Priority = task.Priority,
                 IsManualTrigger = task.IsManualTrigger,
                 PreviousCommitId = task.PreviousCommitId,
                 TargetCommitId = task.TargetCommitId,
                 MergeCommitSha = task.MergeCommitSha,
-                ChangedPathsCount = WikiImpactMapper.DeserializeChangedPaths(task.ChangedPathsJson).Count,
-                AffectedPages = PresentableRunRecords(await context.WikiPageGenerationRecords
+                ChangedPathsCount = fullAccess ? WikiImpactMapper.DeserializeChangedPaths(task.ChangedPathsJson).Count : 0,
+                AffectedPages = loadImpact ? PresentableRunRecords(await context.WikiPageGenerationRecords
                         .AsNoTracking()
                         .Where(r => !r.IsDeleted && r.RunId == task.Id)
                         .OrderBy(r => r.CreatedAt)
@@ -603,9 +619,9 @@ public static class IncrementalUpdateEndpoints
                         Status = r.Status.ToString(),
                         Error = r.Error
                     })
-                    .ToList(),
+                    .ToList() : [],
                 RetryCount = task.RetryCount,
-                ErrorMessage = task.ErrorMessage,
+                ErrorMessage = fullAccess ? task.ErrorMessage : null,
                 CreatedAt = task.CreatedAt,
                 StartedAt = task.StartedAt,
                 CompletedAt = task.CompletedAt
