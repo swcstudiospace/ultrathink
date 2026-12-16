@@ -1561,6 +1561,12 @@ export async function createCiSuitesSession(
 					const artefactSecrets = [...secrets];
 					try { for (const v of trexHostSecretValues()) if (v && !artefactSecrets.includes(v)) artefactSecrets.push(v); } catch { /* session secrets still apply */ }
 					const redactedArtefact = await redactArtefact(loopArtefact, artefactSecrets);
+					// F-51: a fail-closed redaction (encoded/fragmented leak suspected) blocks this round and quarantines the cwd -- patch collection must never proceed on a withheld-leak artefact.
+					if (redactedArtefact === REDACT_FAIL_CLOSED || (typeof redactedArtefact === "object" && redactedArtefact !== null && (redactedArtefact as { redacted?: unknown }).redacted === true)) {
+						writeTrexQuarantineMarker(cwd);
+						trexLoopQuarantined = true;
+						blockedThisRound = true;
+					}
 					// F-51: post-redact stability audit -- during the redact
 					// await a surviving fixer helper could re-apply a restored
 					// edit or strip quarantine anchors. Re-sweep recorded

@@ -859,19 +859,24 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// between ci-suites' late digest check and this collection must differ
 	// from the finish-time baseline and refuse collection, not be committed
 	// as a legitimate change. Unavailable baseline + blocked flag fail closed.
-	const trexSafeToCollectPatch = async (): Promise<boolean> => {
+	let trexPostFixDigest: string | undefined;
+	const trexSafeToCollectPatch = async (phase: "pre" | "post" = "pre"): Promise<boolean> => {
 		if (ciSuitesBlocked || lastCiSuitesInfo?.blocked === true) return false;
 		try { if (killSurvivingTrexFixerProcesses()) return false; } catch { return false; }
+		if (phase === "post") {
+			// F-45: never compare against the stale pre-fix TREX finish baseline (legitimate fixer edits+commit changed content and .git). First post-fix observation becomes the baseline; the pre-push re-check compares against it.
+			if (trexPostFixDigest !== undefined) {
+				try { return (await trexTreeDigest(input.cwd)) === trexPostFixDigest; } catch { return false; }
+			}
+			try { const d = await trexTreeDigest(input.cwd); if (!d) return false; trexPostFixDigest = d; return true; } catch { return false; }
+		}
+		trexPostFixDigest = undefined;
 		const baseline = trexFinishTreeDigestFor(input.cwd);
 		if (baseline !== undefined) {
 			try { return (await trexTreeDigest(input.cwd)) === baseline; } catch { return false; }
 		}
-		// F-47: a TREX finish that recorded its digest as unavailable
-		// fails closed -- never collect on a missing baseline (a
-		// surviving helper could write in the gap). No recorded TREX
-		// finish at all (no fixer window) is the only safe absence.
+		// F-47/F-50: a TREX finish that recorded its digest as unavailable (in-memory or persistent) fails closed. Absence is safe only when no fixer window ever ran (also persistent-aware).
 		try { if (trexFinishDigestUnavailableFor(input.cwd)) return false; } catch { return false; }
-		// F-48: a TREX fixer window ran for this cwd but no finish baseline survives -- a helper write during fixMuseFindings collection would be committed as the shared-cwd diff with nothing to differ from. Fail closed; absence is safe only when no window ever ran.
 		try { if (trexFixerWindowSeenFor(input.cwd)) return false; } catch { return false; }
 		return true;
 	};
@@ -907,7 +912,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// F-49: re-check after the long fix await -- a helper spawned
 			// during the fix window may have written after the pre-fix
 			// digest/survivor check; refuse to collect/push its writes.
-			if (!(await trexSafeToCollectPatch())) {
+			if (!(await trexSafeToCollectPatch("post"))) {
 				ciSuitesBlocked = true;
 				return { ok: false, error: "trex quarantine: tree changed or fixer survivors present after fix window; refusing to collect/push" };
 			}
@@ -925,7 +930,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// F-48: re-validate immediately before push -- HEAD must still be the commit fixMuseFindings produced (a helper committing in the post-check gap moves HEAD and would be pushed).
 			{
 				const headNow = run(["git", "rev-parse", "HEAD"], { cwd: input.cwd, timeoutMs });
-				if (headNow.exitCode !== 0 || headNow.stdout.trim() !== fixed.headSha || !(await trexSafeToCollectPatch())) {
+				if (headNow.exitCode !== 0 || headNow.stdout.trim() !== fixed.headSha || !(await trexSafeToCollectPatch("post"))) {
 					ciSuitesBlocked = true;
 					return { ok: false, error: "trex quarantine: HEAD/tree changed after fix window; refusing to push" };
 				}

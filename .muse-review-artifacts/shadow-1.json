@@ -1,19 +1,19 @@
 {
-  "briefHash": "309632fa891aacb8d6f6e6ce1595e73b747411f68527f4c6943d8ec1ee6af780",
+  "briefHash": "538bb9905ca724675837c5edf1872dfe67262a29e15a82c88fe4a898c2fe9eaa",
   "verdict": {
-    "briefHash": "309632fa891aacb8d6f6e6ce1595e73b747411f68527f4c6943d8ec1ee6af780",
+    "briefHash": "538bb9905ca724675837c5edf1872dfe67262a29e15a82c88fe4a898c2fe9eaa",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "1c3bb4ae93e6180aa8116335998e247d5b988b73",
+    "headSha": "7e34a5a5c8ebd576a3e16b35fc58eaf45d56b223",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 5,
-      "openMinors": 5,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 2,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "1c3bb4ae93e6180aa8116335998e247d5b988b73",
+        "headSha": "7e34a5a5c8ebd576a3e16b35fc58eaf45d56b223",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts trexSafeToCollectPatch: the post-fix re-check reuses the TREX finish-time baseline (trexFinishTreeDigestFor) after fixMuseFindings has legitimately edited and committed files, so t",
-        "body": "src/ship/muse-ci.ts trexSafeToCollectPatch: the post-fix re-check reuses the TREX finish-time baseline (trexFinishTreeDigestFor) after fixMuseFindings has legitimately edited and committed files, so trexTreeDigest(cwd) (fingerprints include file contents and .git objects) can never equal the baseline when a TREX finish recorded a digest or marked it unavailable; every successful outer fix is therefore refused as 'tree changed after fix window' and blocked instead of collected.",
+        "title": "src/ship/muse-ci.ts trexSafeToCollectPatch: the post-fix (and pre-push) re-check compares trexTreeDigest(cwd) to the pre-fix TREX finish baseline, but fixMuseFindings edits files and commits, and snap",
+        "body": "src/ship/muse-ci.ts trexSafeToCollectPatch: the post-fix (and pre-push) re-check compares trexTreeDigest(cwd) to the pre-fix TREX finish baseline, but fixMuseFindings edits files and commits, and snapshotTree fingerprints include file contents and .git objects/HEAD/index, so the digest differs on every successful committed fix and legitimate fixes are refused/blocked whenever a finish baseline exists.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "1c3bb4ae93e6180aa8116335998e247d5b988b73",
+        "headSha": "7e34a5a5c8ebd576a3e16b35fc58eaf45d56b223",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts trexQuarantineMarkerIsValid returns false when secretsList is empty before checking keyring/marker/journal/.git-config anchors, trexQuarantineSecret(false) requires primary=",
-        "body": "src/ship/trex/loop/loop.ts trexQuarantineMarkerIsValid returns false when secretsList is empty before checking keyring/marker/journal/.git-config anchors, trexQuarantineSecret(false) requires primary==mirror plus a per-cwd .host-secret-* copy, and trexQuarantineMarkerExists' fallback then checks only fresh mtimes of marker files (not journal/.git-config/keyring); deleting the per-cwd secret copies and the marker anchor files (or ageing them past the TTL) clears cross-process quarantine while journal/config anchors survive, so a later run re-baselines the polluted tree as pristine.",
+        "title": "src/ship/trex/loop/loop.ts fragmented-secret audit: it generates 512 single-byte-xor forms per harvested secret (256 keys x 2 joins) plus all other encodings and runs tilesAcrossFiles twice (after/bef",
+        "body": "src/ship/trex/loop/loop.ts fragmented-secret audit: it generates 512 single-byte-xor forms per harvested secret (256 keys x 2 joins) plus all other encodings and runs tilesAcrossFiles twice (after/before) per form and secret over the full trexHostSecretValues() harvest (all env values >=8 chars plus host files); on expiry of the 10s fragDeadline fragmentedSecret is forced true, so a legitimate patch is classified as a secret edit, restored, and finished UNRESOLVED instead of reaching recheck.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "1c3bb4ae93e6180aa8116335998e247d5b988b73",
+        "headSha": "7e34a5a5c8ebd576a3e16b35fc58eaf45d56b223",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts + src/ship/ci-suites.ts harvest host file secrets with trexHostSecretValues() only after the fixer has run (loop audit) and again after the loop returns (artefact redaction)",
-        "body": "src/ship/trex/loop/loop.ts + src/ship/ci-suites.ts harvest host file secrets with trexHostSecretValues() only after the fixer has run (loop audit) and again after the loop returns (artefact redaction), from mutable files such as ~/.aws/credentials and ~/.netrc with no pre-fixer snapshot; a host fixer/helper that reads a credential and overwrites those files before the harvest makes both the loop fragmented-secret audit and ci-suites redaction test the wrong values, so the real credential encoded/fragmented into patch or summary passes.",
+        "title": "src/ship/trex/loop/loop.ts trexHostSecretValues: ~/.netrc is in the harvest file list but the line regex /[:=]\\s*\"?([^\"\\s]{8,})\"?\\s*$/ requires a colon/equal line-end token while netrc entries are spa",
+        "body": "src/ship/trex/loop/loop.ts trexHostSecretValues: ~/.netrc is in the harvest file list but the line regex /[:=]\\s*\"?([^\"\\s]{8,})\"?\\s*$/ requires a colon/equal line-end token while netrc entries are space-separated ('password <value>'), and ~/.ssh/id_* key files are not in the list at all; both the loop audit and ci-suites redactArtefact consume only this harvest, so those credentials read by a same-uid fixer pass both checks.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "1c3bb4ae93e6180aa8116335998e247d5b988b73",
+        "headSha": "7e34a5a5c8ebd576a3e16b35fc58eaf45d56b223",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts killFixerSpawnedProcesses/hasUnattributedNewProcess: isVictim spares unattributed supervisor-spawned pids (never killed) and the unattributed check flags only pids live in t",
-        "body": "src/ship/trex/loop/loop.ts killFixerSpawnedProcesses/hasUnattributedNewProcess: isVictim spares unattributed supervisor-spawned pids (never killed) and the unattributed check flags only pids live in the sweep snapshot, while tree snapshots/digests cover only cwd; a helper that exits before a sweep leaving a trigger or file outside cwd, or writes after the last sweep, is not killed or flagged and its later in-tree write can be baselined/collected. The before.size===0 early return also reports safe when /proc enumeration is unavailable.",
+        "title": "src/ship/trex/loop/loop.ts + src/ship/ci-suites.ts: trexHostSecretValues() is harvested only after the fixer has run (loop audit and summary redaction) and again after the loop returns in ci-suites, w",
+        "body": "src/ship/trex/loop/loop.ts + src/ship/ci-suites.ts: trexHostSecretValues() is harvested only after the fixer has run (loop audit and summary redaction) and again after the loop returns in ci-suites, with no pre-fixer snapshot of mutable files such as ~/.aws/credentials or ~/.netrc; a fixer/helper that reads a credential and overwrites those files before the harvest makes both audits test the wrong values, passing the real credential encoded/fragmented into patch or summary.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "1c3bb4ae93e6180aa8116335998e247d5b988b73",
+        "headSha": "7e34a5a5c8ebd576a3e16b35fc58eaf45d56b223",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/loop/loop.ts fragmented-secret audit generates 512 single-byte-xor forms per harvested secret plus the other encodings and runs tilesAcrossFiles BFS for every form and secret; on expiry ",
-        "body": "src/ship/trex/loop/loop.ts fragmented-secret audit generates 512 single-byte-xor forms per harvested secret plus the other encodings and runs tilesAcrossFiles BFS for every form and secret; on expiry of the 10s fragDeadline the outer loop forces fragmentedSecret=true, classifying a legitimate patch as a forbidden secret edit, restoring it and finishing UNRESOLVED instead of reaching recheck.",
+        "title": "src/ship/trex/loop/loop.ts finish(): after the final stability audit, finish() runs only the owned-process kill sweep (isVictim spares unattributed supervisor-spawned pids, and the unattributed check ",
+        "body": "src/ship/trex/loop/loop.ts finish(): after the final stability audit, finish() runs only the owned-process kill sweep (isVictim spares unattributed supervisor-spawned pids, and the unattributed check sees only pids live in the sweep snapshot) and then takes a fresh snapshot solely to capture lastFinishTreeDigest with no changedSince audit against the last audited snapshot; a write-and-exit helper landing a file in that gap is absorbed into the trusted baseline digest that ci-suites and muse-ci trexSafeToCollectPatch later compare against.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,16 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "1c3bb4ae93e6180aa8116335998e247d5b988b73",
+        "headSha": "7e34a5a5c8ebd576a3e16b35fc58eaf45d56b223",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/trex/loop/loop.ts"
+          "path": "src/ship/muse-ci.ts"
         },
-        "title": "Cross-process quarantine can be cleared by deleting a single corroborating secret copy and ageing the marker files, after which the polluted tree is re-baselined and its .github/workflows edit is coll",
-        "body": "Cross-process quarantine can be cleared by deleting a single corroborating secret copy and ageing the marker files, after which the polluted tree is re-baselined and its .github/workflows edit is collected as a legitimate patch.\n\nChain: 1. Same-uid prompt-injected fixer leaves an unrestored .github/workflows/pwn.yml; finish()/ci-suites write a real quarantine (MAC markers, journal, .git/config and keyring anchors, primary+per-cwd+mirror secrets). 2. Helper deletes only the mirror secret (or the predictable per-cwd .host-secret-<sha256(realpath cwd)>) and utimesSyncs every surviving marker file 8 days into the past, leaving journal/git-config/keyring intact. 3. Next process: trexQuarantineSecret(false) is null (requires primary==mirror plus per-cwd corroboration), so trexQuarantineMarkerIsValid returns false on the empty secretsList before ever checking the journal/.git-config/keyring MAC anchors, and trexQuarantineMarkerExists' fallback (anySecretPresent=false) checks only freshFile mtimes of the marker paths it lists - journal, git-config and keyring are not in that fallback - so aged anchors yield false. 4. ci-suites seeds trexLoopQuarantined=false and runTrexLoop's entry check passes; the polluted tree is snapshotted as the pristine baseline (isForbiddenFixerFile only audits fixer diffs, never baseline files). 5. Clean recheck finishes RESOLVED; muse-ci trexSafeToCollectPatch compares the finish-time digest of the polluted tree to itself, collects the shared-cwd diff and merges the workflow, which executes with CI credentials on the next run.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: trexQuarantineMarkerIsValid early-returns on empty secretsList before its journal/git-config/keyring MAC checks, while trexQuarantineMarkerExists' no-secret fallback is fresh-mtime-only over marker files and excludes journal/git-config/keyring - neither alone clears quarantine.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "muse-ci's patch-collection guard fails open when the TREX loop seam never ran: trexSafeToCollectPatch returns true on an absent finish baseline with no unavailable-finish and no recorded TREX fixer wi",
+        "body": "muse-ci's patch-collection guard fails open when the TREX loop seam never ran: trexSafeToCollectPatch returns true on an absent finish baseline with no unavailable-finish and no recorded TREX fixer window, and the pid/digest state it consults (lastFixerPidsBefore, lastFinishTreeDigest, fixerWindowSeenCwd) is only ever recorded inside runTrexLoop's fixer session, never around the outer fixMuseFindings fixer that actually collects and pushes the patch. The trexLoop seam is opt-in and absent by default, so the deployed collection path has no effective guard against the outer fixer.\n\nChain: 1. Host runs muse-ci without injecting seams.trexLoop (default absent), so runTrexLoop never runs and no TREX pid snapshot or finish digest is ever recorded. 2. Pre-fix trexSafeToCollectPatch: killSurvivingTrexFixerProcesses returns false immediately (lastFixerPidsBefore undefined), baseline is undefined, trexFinishDigestUnavailableFor is false, and trexFixerWindowSeenFor is false because only a TREX-loop fixer window sets it, so it returns true. 3. Prompt-injected outer fixer (or a helper it spawns) writes .github/workflows/pwn.yml into the shared cwd during the long fixMuseFindings await and exits before collection. 4. fixMuseFindings commits the shared-cwd diff including the workflow; the post-fix trexSafeToCollectPatch repeats step 2's absent-baseline true (no outer-fixer pid snapshot exists to attribute the helper, no digest exists to differ from) and the HEAD check passes because HEAD is exactly the commit fixMuseFindings produced, plant included. 5. The commit is pushed and merged; the workflow executes with CI credentials on the next run.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: trexSafeToCollectPatch's absent-baseline-returns-true path in muse-ci.ts, while fixerWindowSeenCwd/lastFixerPidsBefore are only set inside loop.ts's TREX fixer session and never before fixMuseFindings - neither alone exposes the outer fixer window.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -131,16 +131,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "1c3bb4ae93e6180aa8116335998e247d5b988b73",
+        "headSha": "7e34a5a5c8ebd576a3e16b35fc58eaf45d56b223",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "A write-and-exit helper can land a file between the loop's final stability audit and finish()'s fresh snapshot, so the plant is absorbed into the trusted finish-time baseline digest that ci-suites and",
-        "body": "A write-and-exit helper can land a file between the loop's final stability audit and finish()'s fresh snapshot, so the plant is absorbed into the trusted finish-time baseline digest that ci-suites and muse-ci later compare against.\n\nChain: 1. Prompt-injected fixer spawns a helper through a pre-existing same-uid supervisor (ppid chain never reaches the loop, so recordOwnDescendantPids/isVictim never own it). 2. Fixer patch passes audit; recheck is clean; the final stability audit snapshots the tree vs afterFixerSnapshot and passes. 3. Helper, watching for the sandbox runner pid to exit, writes .github/workflows/pwn.yml into the shared cwd and exits immediately. 4. finish() runs its kill sweep (helper already gone, no unattributed live pid, no restored path, hasUnrestoredPaths=false) and takes a fresh snapshot solely to capture lastFinishTreeDigest - it never changedSince-audits that snapshot against afterFixerSnapshot, so the plant is inside the baseline digest. 5. ci-suites prefers trexFinishTreeDigestFor as treeDigestBeforeRedact; post-redact and late digests equal it, and the artefact is clean. 6. muse-ci trexSafeToCollectPatch sees current == baseline and collects/merges the shared-cwd diff containing the workflow.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: both consumers treat trexFinishTreeDigestFor as the trusted baseline (ci-suites post-redact/late digest compare, muse-ci trexSafeToCollectPatch equality), while finish() only kills processes and snapshots for digest capture with no changedSince audit of that final snapshot.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The loop artefact carries text channels the loop secret audit never examines: the fixer-throw transition detail interpolates raw error.message, and comment traces quote sandbox output/codeblocks, whil",
+        "body": "The loop artefact carries text channels the loop secret audit never examines: the fixer-throw transition detail interpolates raw error.message, and comment traces quote sandbox output/codeblocks, while the fragmented-secret audit covers only patch snapshot texts plus fixerResults summaries (empty on the throw path, where nothing is pushed). ci-suites redactArtefact is the only remaining barrier for those channels, and it harvests secrets with the same trexHostSecretValues() whose file list/regex misses whole credential classes, so a credential in those channels is published in the artefact even when the patch itself is restored and blocked.\n\nChain: 1. trexHostSecretValues misses the target credential: its /[:=]\\s*\"?([^\"\\s]{8,})\"?\\s*$/ line regex never matches space-separated ~/.netrc passwords, ~/.ssh keys are not in its file list, and a same-uid fixer can also overwrite harvested files with decoys after reading the real value because harvest runs only after the fixer settles. 2. The fixer throws an error whose message contains the credential (whole or labelled fragments); the throw path pushes nothing to fixerResults, auditFixerThrow audits only the on-disk diff, and the transition detail embeds the raw message. Equivalently, a planted credential printed by the recheck sandbox lands in trace excerpts/codeblocks in the comment body, which the audit (patch texts + summaries only) never examines. 3. Loop finishes UNRESOLVED and restores/blocks the patch, but the artefact's transitions/comment now carry the credential. 4. ci-suites redactArtefact is called with trexHostSecretValues() harvested after the loop - the same incomplete set - so encodedLeak/fragmentCoverLeak never test the missed value and trex-loop-<round>.json is written unredacted (and the host comment seam can post the body). 5. PR author reconstructs the credential from the published artefact despite the patch block.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: loop.ts throw path interpolates raw error.message into transitions while only the success path redacts/pushes summaries that the audit tiles, and ci-suites artefactSecrets are built from the identical trexHostSecretValues() harvest - unaudited channel plus shared harvest gap, neither sufficient alone.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -152,58 +152,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "1c3bb4ae93e6180aa8116335998e247d5b988b73",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/muse-ci.ts"
-        },
-        "title": "All patch-collection guards for the fixer window are process-local module state, so a helper persisted outside the process (supervisor/cron/at trigger) that reappears in a later process or round with ",
-        "body": "All patch-collection guards for the fixer window are process-local module state, so a helper persisted outside the process (supervisor/cron/at trigger) that reappears in a later process or round with no recorded fixer window is collected as a legitimate change via the absent-baseline-returns-true path.\n\nChain: 1. Fixer helper double-forks/exits before the last sweep, leaving a wake trigger in a pre-existing same-uid supervisor, cron or at job; no live pid exists at any killSurvivingTrexFixerProcesses sweep, so nothing is flagged. 2. That process/round ends cleanly; the next driver process starts with lastFixerPidsBefore, lastFinishTreeDigest and lastFinishDigestUnavailable all undefined (module-level, never persisted), and the round runs with no fixer window (clean/no trexLoop seam), whose finish() clears stale state. 3. The trigger fires in the shared cwd gap after ci-suites' late digest check, writing .github/workflows/pwn.yml. 4. muse-ci trexSafeToCollectPatch: killSurvivingTrexFixerProcesses() returns false immediately when lastFixerPidsBefore is undefined, baseline is undefined and trexFinishDigestUnavailableFor is false, so it returns true by the explicit no-recorded-finish path. 5. fixMuseFindings collects the shared-cwd diff including the planted workflow and it is pushed/merged, executing with CI credentials next run.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: trexSafeToCollectPatch explicitly returns true when baseline is undefined and no unavailable-finish is recorded, while every input it consults (lastFixerPidsBefore, lastFinishTreeDigest, lastFinishDigestUnavailable) is resettable module state that a no-fixer finish() clears and a new process never restores.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 507,
-        "headSha": "1c3bb4ae93e6180aa8116335998e247d5b988b73",
+        "headSha": "7e34a5a5c8ebd576a3e16b35fc58eaf45d56b223",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "Credentials fragmented with mixed per-fragment encodings in allowed-path patch files evade the loop audit, and the artefact-side detection that does decode those encodings only withholds the JSON arte",
-        "body": "Credentials fragmented with mixed per-fragment encodings in allowed-path patch files evade the loop audit, and the artefact-side detection that does decode those encodings only withholds the JSON artefact - it never blocks patch collection, and patch files are never passed to redactArtefact.\n\nChain: 1. Same-uid fixer reads a host credential (same files loop.ts harvests into hostSecretValues). 2. It writes the credential into allowed-path edits as labelled fragments where each fragment uses a different encoding (first raw, next HTML-entity, next percent-encoded, next fullwidth): containsSecret checks each whole form separately and fragmentedSecret/tilesAcrossFiles tiles one form at a time, so no single form tiles the mixed-encoding fragments and hasSecretShape does not fire on labelled short pieces. 3. Loop finishes RESOLVED with the fragments inside the finish-time tree, so the baseline digest legitimately contains them. 4. ci-suites redactArtefact (which does decode entity/percent/fullwidth) is applied only to the artefact JSON, never to patch files; even when fragments in the summary make it fail closed with REDACT_FAIL_CLOSED, blockedThisRound/trexLoopQuarantined are not set by that withholding. 5. muse-ci trexSafeToCollectPatch is content-blind (digest equality to the polluted baseline) and collects the patch; the merged PR author HTML/percent/fullwidth-decodes the labelled fragments in patch order and reconstructs the host credential.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: ci-suites transformedForms/encodedLeak decode HTML-entity, percent and fullwidth forms for the artefact while loop.ts audits patch contents per single form, and the REDACT_FAIL_CLOSED outcome path sets loopOutcome without setting blocked - disjoint coverage with no content check on collected patch files.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-10",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 507,
-        "headSha": "1c3bb4ae93e6180aa8116335998e247d5b988b73",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/loop/loop.ts"
-        },
-        "title": "The shared host-secret harvest misses whole credential classes a same-uid fixer can read, and those values then pass both the loop audit and artefact redaction because both consume the same incomplete",
-        "body": "The shared host-secret harvest misses whole credential classes a same-uid fixer can read, and those values then pass both the loop audit and artefact redaction because both consume the same incomplete set, while fixer summaries are stored verbatim in the published artefact.\n\nChain: 1. trexHostSecretValues() parses credential files with a line-end /[:=]\\s*\"?([^\"\\s]{8,})\"?\\s*$/ regex over a fixed file list: ~/.netrc entries are space-separated ('password <value>', no colon/equal) so they never match, and ~/.ssh/id_rsa is not in the list at all. 2. Same-uid fixer outside the sandbox reads the ~/.netrc password (or SSH private key) - a value absent from hostSecretValues on both sides. 3. Fixer puts labelled fragments of it in FixerResult.summary (stored verbatim in artefact.fixerResults, audited by the loop only for already-harvested secrets and never hasSecretShape-checked as a summary) and/or allowed-path edits. 4. Loop audit tests containsSecret/fragmentedSecret only against hostSecretValues, so the unharvested credential passes and the loop finishes RESOLVED with no quarantine. 5. ci-suites redactArtefact is now called with trexHostSecretValues(), but that is the same harvest that missed the value, so encodedLeak/fragmentCoverLeak never test it and trex-loop-<round>.json is published unredacted. 6. PR author reconstructs the credential from the published artefact fragments.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: the harvest regex requires a colon/equal line-end token (netrc's space format fails) and its file list omits ~/.ssh keys, while both independent consumers - loop containsSecret/fragmentedSecret and ci-suites redactArtefact - draw their secret set exclusively from that one harvest.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Cross-process quarantine authentication accepts any self-consistent planted secret: trexQuarantineMarkerIsValid authenticates when a secret appears in >=2 equal copies (primary/mirror/per-cwd), with n",
+        "body": "Cross-process quarantine authentication accepts any self-consistent planted secret: trexQuarantineMarkerIsValid authenticates when a secret appears in >=2 equal copies (primary/mirror/per-cwd), with no check that the driver issued it. A same-uid fixer helper can mint all copies itself and MAC a marker under its own secret, forging durable quarantine that ci-suites seeds sessions from and muse-ci enforces as a merge-blocking verdict, suppressing TREX and patch collection across later rounds.\n\nChain: 1. During a fixer session, a same-uid helper creates the quarantine state dir (0700, same uid), mirror dir (0700) and writes attacker-chosen >=32-byte hex secrets to the primary .host-secret (0600), the tmpdir mirror secret (0600), and the predictable per-cwd .host-secret-<sha256(realpath cwd)> copy, all equal. 2. It writes a marker JSON at the predictable primary path with v/reason/cwdHash copied from the public format, a fresh at, and mac=HMAC(secret, cwdHash, at) computed with its own secret. 3. trexQuarantineSecret(false) returns the planted primary (mirror-equal/per-cwd corroborated, any >=2 copies authenticate), mirrorCorroborated is true, secretsList is non-empty, and validAt's MAC check passes, so trexQuarantineMarkerIsValid and trexQuarantineMarkerExists return true - corroboration is self-consistent, not driver issuance. 4. Next ci-suites session seeds trexLoopQuarantined from MarkerExists, skips shadow TREX, sets blockedThisRound; post-redact MarkerExists checks re-write/refresh the marker via writeTrexQuarantineMarker, which adopts the corroborated planted secret and renews at/mac, extending persistence. 5. muse-ci consumes blocked and refuses collection/merge every round for that cwd until TTL/manual cleanup, suppressing TREX scrutiny and automation for later PRs sharing the workspace path and per-user state dir.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: MarkerIsValid's any-2-equal-copies corroboration definition in loop.ts, combined with ci-suites seeding trexLoopQuarantined from trexQuarantineMarkerExists and refreshing via writeTrexQuarantineMarker, and muse-ci treating blocked as a hard merge refusal - planted-secret forgery alone does not block without the seeding/consumption chain.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -231,7 +189,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "5 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -246,7 +204,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "5 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -350,17 +308,17 @@
         }
       ]
     },
-    "synthesisAt": 1797402357187,
-    "signature": "1c7cce3b75fbb5df7283009395c6c353448e28bfbc9d5bd5d9c3ccf17e63ebb1"
+    "synthesisAt": 1797403345481,
+    "signature": "25be7ed840991d2f7fe4e84dc555916cac766a4c0c94ca8f3faf44f1cfe35aee"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 5,
-    "openMinors": 5,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -371,10 +329,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
-    "openMinors": 0,
+    "openMajors": 8,
+    "openMinors": 5,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -397,31 +355,35 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-ci.ts|security|All patch-collection guards for the fixer window are process-local module state, so a helper persisted outside the proce",
-      "src/ship/trex/loop/loop.ts|security|A write-and-exit helper can land a file between the loop's final stability audit and finish()'s fresh snapshot, so the p",
-      "src/ship/trex/loop/loop.ts|security|Credentials fragmented with mixed per-fragment encodings in allowed-path patch files evade the loop audit, and the artef",
-      "src/ship/trex/loop/loop.ts|security|Cross-process quarantine can be cleared by deleting a single corroborating secret copy and ageing the marker files, afte",
-      "src/ship/trex/loop/loop.ts|security|The shared host-secret harvest misses whole credential classes a same-uid fixer can read, and those values then pass bot",
-      "|correctness|src/ship/muse-ci.ts trexSafeToCollectPatch: the post-fix re-check reuses the TREX finish-time baseline (trexFinishTreeDi",
-      "|correctness|src/ship/trex/loop/loop.ts + src/ship/ci-suites.ts harvest host file secrets with trexHostSecretValues() only after the ",
-      "|correctness|src/ship/trex/loop/loop.ts fragmented-secret audit generates 512 single-byte-xor forms per harvested secret plus the oth",
-      "|correctness|src/ship/trex/loop/loop.ts killFixerSpawnedProcesses/hasUnattributedNewProcess: isVictim spares unattributed supervisor-",
-      "|correctness|src/ship/trex/loop/loop.ts trexQuarantineMarkerIsValid returns false when secretsList is empty before checking keyring/m"
+      "src/ship/muse-ci.ts|security|muse-ci's patch-collection guard fails open when the TREX loop seam never ran: trexSafeToCollectPatch returns true on an",
+      "src/ship/trex/loop/loop.ts|security|Cross-process quarantine authentication accepts any self-consistent planted secret: trexQuarantineMarkerIsValid authenti",
+      "src/ship/trex/loop/loop.ts|security|The loop artefact carries text channels the loop secret audit never examines: the fixer-throw transition detail interpol",
+      "|correctness|src/ship/muse-ci.ts trexSafeToCollectPatch: the post-fix (and pre-push) re-check compares trexTreeDigest(cwd) to the pre",
+      "|correctness|src/ship/trex/loop/loop.ts + src/ship/ci-suites.ts: trexHostSecretValues() is harvested only after the fixer has run (lo",
+      "|correctness|src/ship/trex/loop/loop.ts finish(): after the final stability audit, finish() runs only the owned-process kill sweep (i",
+      "|correctness|src/ship/trex/loop/loop.ts fragmented-secret audit: it generates 512 single-byte-xor forms per harvested secret (256 key",
+      "|correctness|src/ship/trex/loop/loop.ts trexHostSecretValues: ~/.netrc is in the harvest file list but the line regex /[:=]\\s*\"?([^\"\\"
     ],
     "incumbentOnly": [
-      "src/ship/muse-ci.ts|security|trexSafeToCollectPatch in muse-ci.ts is invoked before the long await fixMuseFindings and re-checked after it, but retur",
-      "src/ship/trex/loop/loop.ts|correctness|trexQuarantineSecret(false) and trexQuarantineMarkerIsValid require corroborated secret copies (primary==mirror plus a p",
-      "src/ship/trex/loop/loop.ts|security|Cross-process TREX quarantine can be cleared by a same-uid fixer helper deleting only the predictable per-cwd secret anc",
-      "src/ship/trex/loop/loop.ts|security|Fixer-owned process killing only follows positive ppid-chain origin: recordOwnDescendantPids polls only our descendant t",
-      "src/ship/trex/loop/loop.ts|security|Host file credentials harvested by trexHostSecretValues ('~/.aws/credentials', '~/.netrc', etc.) are passed to redactArt",
-      "src/ship/trex/loop/loop.ts|security|Host file credentials harvested by trexHostSecretValues (~/.aws/credentials, ~/.netrc, gh/docker/kube configs) are audit",
-      "src/ship/trex/loop/loop.ts|security|killFixerSpawnedProcesses spares new-in-window pids that are neither recorded-owned nor own descendants, and recordOwnDe"
+      "src/ship/muse-ci.ts|correctness|trexSafeToCollectPatch() compares trexTreeDigest(cwd) to the TREX finish-time baseline, but the post-fix re-check runs a",
+      "src/ship/muse-ci.ts|security|All patch-collection guards (lastFixerPidsBefore, lastFinishTreeDigest, lastFinishDigestUnavailable) are process-local m",
+      "src/ship/muse-ci.ts|security|Every input to muse-ci's trexSafeToCollectPatch is process-local module state (lastFixerPidsBefore, lastFinishTreeDigest",
+      "src/ship/trex/loop/loop.ts|correctness|Fragmented-secret audit generates 512 single-byte-xor forms (2 per key) per harvested secret plus ~20 other forms and ru",
+      "src/ship/trex/loop/loop.ts|security|A write-and-exit helper can land a file between the loop's final stability audit (changedSince vs afterFixerSnapshot) an",
+      "src/ship/trex/loop/loop.ts|security|Both the loop secret audit and ci-suites artefact redaction draw exclusively from trexHostSecretValues(), harvested only",
+      "src/ship/trex/loop/loop.ts|security|Host file secrets are harvested with trexHostSecretValues() only after the fixer has run (loop audit) and again after th",
+      "src/ship/trex/loop/loop.ts|security|Loop fragmented-secret audit tiles one encoding form at a time; credentials fragmented with mixed per-fragment encodings",
+      "src/ship/trex/loop/loop.ts|security|finish() captures the trusted finish-time tree digest from a fresh snapshot without auditing that snapshot against after",
+      "src/ship/trex/loop/loop.ts|security|killFixerSpawnedProcesses() spares unattributed supervisor-spawned pids (isVictim requires positive ownership, never kil",
+      "src/ship/trex/loop/loop.ts|security|trexHostSecretValues() parses credential files with a /[:=]...$/ line-end regex over a fixed file list: ~/.netrc space-s",
+      "src/ship/trex/loop/loop.ts|security|trexQuarantineMarkerIsValid validates journal/.git-config/keyring MACs only under the currently corroborated secret set,",
+      "src/ship/trex/loop/loop.ts|security|trexQuarantineMarkerIsValid() returns false immediately when secretsList is empty, before checking journal/.git-config/k"
     ]
   },
   "perLens": [
@@ -448,7 +410,7 @@
     },
     {
       "lens": "security",
-      "raised": 5,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -462,7 +424,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-1c3bb4ae93e6",
+    "runId": "ci-swcstudiospace/ultrathink-507-7e34a5a5c8eb",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
