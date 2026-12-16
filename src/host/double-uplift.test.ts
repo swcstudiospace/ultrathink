@@ -97,7 +97,9 @@ describe("buildPlanView double uplift projection", () => {
 		// 1)"): the stamp sum renders marked (derived) -- never honoured verbatim
 		// (F-26) -- and the over-ceiling spend surfaces in branchBudgetExceeded.
 		const view = buildPlanView({ ...stamped, promptAccounting: measured }, 0);
-		expect(view.promptAccounting).toBe(`${measured} (derived)`);
+		expect(view.promptAccounting).toBe(
+			"1 graph + 7 node trees (47 branches + 7 selections) + 2 uplifts = 57 (derived)",
+		);
 		expect(view.branchBudgetExceeded).toBe(true);
 	});
 

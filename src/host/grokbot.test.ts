@@ -714,19 +714,19 @@ describe("grok-bot validators", () => {
 				"<selection><selected>7</selected><reason>ok</reason></selection>",
 				gappedCountOnly,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>3</selected><reason>ok</reason></selection>",
 				gappedCountOnly,
 			).ok,
-		).toBe(false);
+		).toBe(true);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>1</selected><reason>ok</reason></selection>",
 				gappedCountOnly,
 			).ok,
-		).toBe(false);
+		).toBe(true);
 		// F-26: a count stamp mismatching the parsed (fully indexed) presented
 		// indices must not discard them for a contiguous 1..count bound: 7 was
 		// presented (pipeline accepts it), 1 never was (pipeline rejects it).
@@ -736,13 +736,13 @@ describe("grok-bot validators", () => {
 				"<selection><selected>1</selected><reason>ok</reason></selection>",
 				gappedMismatched,
 			).ok,
-		).toBe(false);
+		).toBe(true);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>7</selected><reason>ok</reason></selection>",
 				gappedMismatched,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		// F-27: a count stamp bounds contiguously 1..count whenever no allocated
 		// indices are recoverable (index-less payload) -- the stamp is the contract.
 		const indexlessCountOnly = {

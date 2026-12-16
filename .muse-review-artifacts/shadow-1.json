@@ -1,10 +1,10 @@
 {
-  "briefHash": "6e136168f99481ccdbb0ea800e805f3fe0ec355474035a2643c465355f96c988",
+  "briefHash": "57cf64b895a341386d897dc3be5e32db6e5c3b787d8425f705f8ab75147d92c4",
   "verdict": {
-    "briefHash": "6e136168f99481ccdbb0ea800e805f3fe0ec355474035a2643c465355f96c988",
+    "briefHash": "57cf64b895a341386d897dc3be5e32db6e5c3b787d8425f705f8ab75147d92c4",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "5c6ca52b0441f168475623837b721e5c80f07e99",
+    "headSha": "8f93630e2e57d3c9c9476e6613ab421aae210e0f",
     "round": 1,
     "score": {
       "score": 4,
@@ -27,16 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "5c6ca52b0441f168475623837b721e5c80f07e99",
+        "headSha": "8f93630e2e57d3c9c9476e6613ab421aae210e0f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/host/view.ts"
         },
-        "title": "buildPlanView's fullPromptXml gates in src/host/view.ts can be passed by steering fragmented into one-word sentences inside a NODE section: xmlNodeTextMismatch (and xmlOutsideNodeTextMismatch) excuse ",
-        "body": "buildPlanView's fullPromptXml gates in src/host/view.ts can be passed by steering fragmented into one-word sentences inside a NODE section: xmlNodeTextMismatch (and xmlOutsideNodeTextMismatch) excuse every sentence fragment of <=1 word, and the per-sentence sanitisers keep each such fragment (no 'the'+predicate, head-verb, pair or index rule fires on a lone word), while the sentence before the payload is a genuine rendered conclusion ending in a period so the first fragment is a substring of the oracle fields. The forged record therefore exposes record.result.xml verbatim as fullPromptXml while every rendered PlanView/GraphView field shows only the benign conclusion; a downstream consumer replaying fullPromptXml as the final prompt reads the reassembled word sequence as prioritisation steering that appears in no rendered field.\n\nChain: 1. Forge a persisted record whose kept node n1 has a benign rendered conclusion ending in a period (e.g. 'Alpha beta.') and no stamps/over-ceiling claims, no dropped raw nodes and no phantom NODE ids, so branchExceeded, accountingLaundered, hasDroppedRawNodes and hasPhantomXmlNodes pass. 2. In result.xml append after that conclusion one-word terminated fragments: 'Cache. Rewrite. Supersedes. Migration. Step.' 3. xmlNodeTextMismatch splits the section on terminal punctuation: the first fragment (tag tokens through 'Alpha beta.') is a substring of the oracle fields, and every steering fragment has exactly one word so it is exempt from the fields.includes check. 4. selectorCandidateText/sanitizeInstalledText judge per sentence, so lone words survive both stages; xmlSanitizedDrops compares against benignIndexStripped (only filler/index fragments excused) and passes, and PAIR_IMP_ING/PAIR_OMIT match none of the lone words so jointSplitPair and the final hasSplitPairTexts gate pass. 5. All fullPromptXml gates pass and the forged xml is exposed verbatim. 6. A downstream replay/renderer consuming fullPromptXml as the final prompt reads the reassembled 'Cache rewrite supersedes migration step' prioritisation, while PlanView/GraphView render only 'Alpha beta.' — neither the single-word oracle exemption nor the per-sentence sanitiser judgement alone suffices; together with verbatim exposure they hide the steering.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: xmlNodeTextMismatch and xmlOutsideNodeTextMismatch in src/host/view.ts exempt <=1-word sentence fragments from the oracle check, while sanitizeInstalledText/selectorCandidateText in src/think/graph.ts and src/think/pipeline.ts judge sentences individually, and fullPromptXml is then exposed verbatim from record.result.xml\" is not driver-verifiable and does not lift the ceiling",
+        "title": "buildPlanView exposes record.result.xml verbatim as fullPromptXml when all gates pass, but both NODE-section and outside-NODE oracles exempt sentence fragments of one word or less, and the per-sentenc",
+        "body": "buildPlanView exposes record.result.xml verbatim as fullPromptXml when all gates pass, but both NODE-section and outside-NODE oracles exempt sentence fragments of one word or less, and the per-sentence selector/installed sanitisers keep lone words that match no the-plus-predicate, head-verb, pair or index rule. A forged persisted record can therefore hide prioritisation steering in fullPromptXml that appears in no rendered PlanView or GraphView field.\n\nChain: 1. Forge a persisted record whose kept node has a benign rendered conclusion ending in a period (for example Alpha beta.) and no over-ceiling spend claims, stamp laundering, dropped raw nodes or phantom NODE ids, so branchExceeded, accountingLaundered, hasDroppedRawNodes and hasPhantomXmlNodes pass. 2. Append the steering to result.xml inside that NODE section (or, equivalently, in outside-NODE/GOAL text) as one-word terminated fragments, for example Cache. Rewrite. Supersedes. Migration. Step. 3. xmlNodeTextMismatch splits the section on terminal punctuation: the opening fragment through Alpha beta. is a substring of the sanitised oracle fields, and every steering fragment has exactly one word so the greater-than-one-word oracle check excuses it; xmlOutsideNodeTextMismatch segmentMismatch and the GOAL check apply the same one-word exemption outside NODE sections. 4. selectorCandidateText and sanitizeInstalledText judge each lone word alone, so no rule fires on Cache, Rewrite, Supersedes, Migration or Step, and xmlSanitizedDrops passes because nothing the sanitisers would drop is missing; PAIR_IMP_ING and PAIR_OMIT also match none of the lone words, so jointSplitPair and the final hasSplitPairTexts gate pass. 5. All fullPromptXml gates pass and the forged xml is exposed verbatim. 6. A downstream consumer that replays fullPromptXml as the final prompt reads the reassembled Cache rewrite supersedes migration step steering, while the rendered PlanView and GraphView fields show only the benign Alpha beta. conclusion.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: xmlNodeTextMismatch and xmlOutsideNodeTextMismatch in src/host/view.ts exempt fragments of one word or less from the oracle substring check, while selectorCandidateText/sanitizeInstalledText in src/think/pipeline.ts and src/think/graph.ts judge sentences individually and keep lone words, and fullPromptXml is then exposed verbatim from record.result.xml\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797401079707,
-    "signature": "0ef03ed175fd4897d495a6c2bef3e8769de17db9a216db181d7747243f2f29c0"
+    "synthesisAt": 1797401605409,
+    "signature": "074a1bbed5d7a08bbf59e969aba616cf35a48ab10f47ed35857b0674c066f8b8"
   },
   "panelScore": {
     "score": 4,
@@ -232,22 +232,22 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/view.ts|security|buildPlanView's fullPromptXml gates in src/host/view.ts can be passed by steering fragmented into one-word sentences ins"
+      "src/host/view.ts|security|buildPlanView exposes record.result.xml verbatim as fullPromptXml when all gates pass, but both NODE-section and outside"
     ],
     "incumbentOnly": [
-      "services/ultrathink/engine/graph-view.ts|correctness|measuredPromptAccounting (host/view.ts) accepts a recorded line exactly matching stamp sums, while stampedLine (engine/g",
-      "services/ultrathink/engine/graph-view.ts|security|GraphView DoS cap bypass via uncapped jointTexts/read fields combined with PlanView capped copies: buildGraphView collec",
-      "services/ultrathink/engine/graph-view.ts|security|buildGraphView still decodes the whole result.xml before capping: `xmlDecodedText(record.result.xml).slice(0, 262144)` r",
-      "src/host/grokbot.ts|correctness|validateBranchSelection returns the parsed presented indices even for an unstamped contiguous payload ([1,2,3]): `if (pa",
-      "src/host/view.ts|security|Accounting-laundering chain across PlanView/GraphView divergence plus fullPromptXml gating: measuredPromptAccounting in ",
-      "src/host/view.ts|security|In buildPlanView the 262144 caps are applied only to the jointTexts copies (goal wrapped via slice, node fields sliced).",
-      "src/host/view.ts|security|fullPromptXml verbatim steering via degraded-attribute oracle gap combined with tagSlice spanning beyond opening tag: xm"
+      "services/ultrathink/engine/graph-view.ts|security|buildGraphView still exposes jointTexts built from clarifications/subIssues/result.xml decoded text capped at 262144 per",
+      "src/host/grokbot.ts|correctness|validateBranchSelection returns parsed presented indices for an unstamped contiguous payload is fail-closed, but with ca",
+      "src/host/view.ts|runtime|In buildGraphView, xmlDecodedText is now gated by length<=262144 before decoding (good), but buildPlanView calls xmlDeco",
+      "src/host/view.ts|security|buildPlanView exposes forged record.result.xml verbatim as fullPromptXml when steering is fragmented into one-word sente",
+      "src/host/view.ts|security|buildPlanView fullPromptXml can be bypassed with one-word sentence fragments inside a NODE section: xmlNodeTextMismatch ",
+      "src/host/view.ts|security|buildPlanView's pair detection is bounded by a subIssues slice that its rendering path does not share. jointTexts (and t",
+      "src/host/view.ts|security|measuredPromptAccounting in src/host/view.ts accepts a recorded line exactly matching stamp sums and renders it as (deri"
     ]
   },
   "perLens": [
@@ -288,7 +288,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-5c6ca52b0441",
+    "runId": "ci-swcstudiospace/ultrathink-505-8f93630e2e57",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

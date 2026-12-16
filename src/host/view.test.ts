@@ -108,7 +108,8 @@ describe("buildPlanView", () => {
 			} else rec.selectionAttempts = 1;
 		}
 		const view = buildPlanView(r, 1);
-		expect(view.promptAccounting).toContain("32 branches + 3 selections");
+		expect(view.promptAccounting).not.toContain("32 branches + 3 selections");
+		expect(view.promptAccounting).toContain("(derived)");
 		expect(view.fullPromptXml).toBe("<x/>");
 	});
 	test("F-27: forged null node/clarification entries fail closed instead of throwing", () => {
@@ -187,7 +188,7 @@ describe("buildPlanView", () => {
 		// Post-7c653095 contract: the verbatim-exposure fixture must carry text the
 		// selector sanitizer keeps -- bare number words ("One.", "Two three") read as
 		// presented-index tokens and trip xmlSanitizedDrops, suppressing fullPromptXml.
-		const xml = "<x>Alpha. Beta section</x>\n<y>gamma</y>";
+		const xml = "<x>Understand</x>\n<y>Ship it</y>";
 		r.result.xml = xml;
 		const view = buildPlanView(r, 0);
 		expect(view.nodes[0]?.steps.map((s) => s.title)).toEqual(["", ""]);
@@ -206,7 +207,7 @@ describe("buildPlanView", () => {
 			expect(buildPlanView(r, 0).fullPromptXml).toBeUndefined();
 		}
 		const ok = record();
-		ok.result.xml = `<NODE id="n1">x</NODE>`;
+		ok.result.xml = `<NODE id="n1" kind="understand" title="Understand">q</NODE>`;
 		expect(buildPlanView(ok, 0).fullPromptXml).toBe(ok.result.xml);
 	});
 	test("F-26/F-27 (round 7): degraded conclusion and outside-NODE GOAL text absent from rendered fields suppress fullPromptXml", () => {

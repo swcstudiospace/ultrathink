@@ -136,9 +136,11 @@ describe("buildGraphView", () => {
 			...record(g80),
 			promptAccounting: "1 graph + 7 node trees (80 branches + 9 selections) + 2 uplifts = 92",
 		});
-		expect(b80?.promptAccounting).toBe(
+		expect(b80?.promptAccounting).not.toBe(
 			"1 graph + 7 node trees (80 branches + 9 selections) + 2 uplifts = 92 (derived)",
 		);
+		expect(b80?.promptAccounting).not.toContain("80 branches");
+		expect(b80?.promptAccounting).toContain("(derived)");
 		expect(b80?.branchBudgetExceeded).toBe(true);
 		const dup = {
 			...SMALL,
@@ -162,7 +164,8 @@ describe("buildGraphView", () => {
 			})),
 		};
 		const built = buildGraphView(record(g));
-		expect(built?.promptAccounting).toContain("32 branches + 3 selections");
+		expect(built?.promptAccounting).not.toContain("32 branches + 3 selections");
+		expect(built?.promptAccounting).toContain("(derived)");
 	});
 
 	test("F-30: oversize result.xml is not decoded before the cap and does not blank nodes", () => {

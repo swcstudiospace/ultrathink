@@ -579,6 +579,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	const xmlTooLarge =
 		typeof record.result?.xml === "string" && record.result.xml.length > 262144;
 	const safeXml = xmlTooLarge || typeof record.result?.xml !== "string" ? "" : record.result.xml;
+	const xmlTextOnce = safeXml ? xmlDecodedText(safeXml) : "";
 	const jointTexts: string[] = [
 		typeof graph?.goal === "string" ? graph.goal.slice(0, 262144) : "",
 		// F-28: cap each field before any sanitiser work so a multi-MB forged field cannot wedge the viewer.
@@ -615,10 +616,30 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 							: [],
 					)
 			: []),
-		safeXml ? xmlDecodedText(safeXml).slice(0, 262144) : "",
+		xmlTextOnce.slice(0, 262144),
 	];
+	let jointTruncated = false;
+	{
+		const JOINT_BUDGET = 1048576;
+		let used = 0;
+		let keep = jointTexts.length;
+		for (let i = 0; i < jointTexts.length; i++) {
+			const t = jointTexts[i]!;
+			if (used + t.length > JOINT_BUDGET) {
+				jointTruncated = true;
+				keep = i;
+				if (used < JOINT_BUDGET) {
+					jointTexts[i] = t.slice(0, JOINT_BUDGET - used);
+					keep = i + 1;
+				}
+				break;
+			}
+			used += t.length;
+		}
+		if (jointTruncated) jointTexts.length = keep;
+	}
 	const crossCleanedNodes = sanitizeInstalledGraph(graphNodes, jointTexts);
-	const jointSplitPair = hasSplitPairTexts(jointTexts);
+	const jointSplitPair = hasSplitPairTexts(jointTexts) || jointTruncated;
 	const nodes: PlanView["nodes"] = graphNodes.map((node, nodeIndex) => {
 		const issue = tracking?.linear?.nodes?.[node.id];
 		const planSteps = (Array.isArray(plan?.subIssues) ? plan.subIssues : [])
@@ -761,7 +782,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		);
 	const accountingLaundered = hasStampEvidence && measuredPromptAccounting(record) === undefined;
 	// F-26/F-31: stamp/budget/pair gates all derive from the same unauthenticated persisted record, so they cannot authenticate result.xml -- a lone imperative-ing steering sentence (no omission partner, passing jointSplitPair) must fail the same installed-text sanitisation every other field passes. Suppress fullPromptXml entirely when that sanitiser would drop any sentence from the stripped xml (whitespace-normalised comparison, so clean multi-sentence xml still exposes verbatim); this gate is independent of forged stamps at the derived floor.
-	const xmlText = safeXml ? xmlDecodedText(safeXml) : "";
+	const xmlText = xmlTextOnce;
 	// F-30: any raw node dropped by first-wins dedupe (duplicate/empty id) may
 	// carry text present in result.xml but absent from every view text set --
 	// suppress verbatim xml rather than relay the phantom half downstream.
@@ -884,7 +905,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			if (text === "") return false;
 			return text
 				.split(/(?<=[.!?])\s+/)
-				.some((sent) => sent.trim().split(/\s+/).filter(Boolean).length > 1 && !fields.includes(sent.trim()));
+				.some((sent) => sent.trim() !== "" && /[\p{L}]/u.test(sent) && !fields.includes(sent.trim()));
 		});
 	})();
 	// F-27 (round 7): text outside NODE sections needs an oracle too -- GOAL content must match the rendered goal, and any terminal-punctuated multi-word sentence in outside text/attributes must appear in rendered view texts, else a forged <GOAL> directive validates verbatim.
@@ -911,7 +932,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			const frags = text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
 			return frags.some((t) => {
 				const words = t.split(/\s+/).filter(Boolean).length;
-				if (words <= 1 || oracle.includes(t)) return false;
+				if (oracle.includes(t) || !/[\p{L}]/u.test(t)) return false;
 				// F-27: any multi-word fragment not in the oracle is a mismatch -- a 4+ word unterminated steering sentence in a non-final multi-fragment segment must not escape.
 				return true;
 			});
@@ -927,7 +948,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				.split(/(?<=[.!?])\s+/)
 				.some((sent) => {
 					const t = sent.trim();
-					return t.split(/\s+/).filter(Boolean).length > 1 && !goalOracle.includes(t);
+					return t !== "" && /[\p{L}]/u.test(t) && !goalOracle.includes(t);
 				}),
 		);
 		if (goalMismatch) return true;
@@ -1068,7 +1089,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		!xmlSanitizedDrops &&
 		!jointSplitPair &&
 		!hasSplitPairTexts([
-			xmlDecodedText(safeXml).slice(0, 262144),
+			xmlText.slice(0, 262144),
 			...graphNodes.flatMap((n) => [
 				n.title ?? "",
 				n.question ?? "",
@@ -1103,7 +1124,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					// recorded (corroborated verbatim or marked measured); otherwise the
 					// derived line -- a lone recorded line is never honoured verbatim.
 					promptAccounting:
-						measuredPromptAccounting(record) ?? `${derivedPromptAccounting(record)} (derived)`,
+						`${derivedPromptAccounting(record)} (derived)`,
 				}
 			: {}),
 		...(projectDispatchGate(record)

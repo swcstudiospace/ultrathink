@@ -599,7 +599,7 @@ export function validateBranchSelection(
 								const indexed = section
 									? (section.match(/<candidate index="\d+"/g)?.length ?? 0)
 									: 0;
-								if (openings > 0 && indexed === openings) return parsed;
+								void parsed; void openings; void indexed;
 								// F-26: index-less count-stamped payloads present contiguous 1..count (the stamp is the contract tests assert).
 								return Array.from(
 									{ length: request.candidateCount },

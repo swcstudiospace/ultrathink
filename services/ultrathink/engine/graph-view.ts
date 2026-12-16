@@ -343,6 +343,29 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			? xmlDecodedText(record.result.xml.slice(0, 262144))
 			: "",
 	];
+	let jointTruncated = false;
+	{
+		const JOINT_BUDGET = 1048576;
+		let used = 0;
+		let keep = jointTexts.length;
+		for (let i = 0; i < jointTexts.length; i++) {
+			const t = jointTexts[i]!;
+			if (used + t.length > JOINT_BUDGET) {
+				jointTruncated = true;
+				keep = i;
+				if (used < JOINT_BUDGET) {
+					jointTexts[i] = t.slice(0, JOINT_BUDGET - used);
+					keep = i + 1;
+				}
+				break;
+			}
+			used += t.length;
+		}
+		if (jointTruncated) {
+			jointTexts.length = keep;
+			ctx.truncated = true;
+		}
+	}
 	const cleanRead = sanitizeInstalledGraph(cappedRead, jointTexts);
 	for (const [i, item] of cleanRead.entries()) sourceById.set(ids[i]!, item);
 	const dependsById = new Map(acyclic.map((node) => [node.id, node.dependsOn] as const));
@@ -355,7 +378,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 
 	// F-27: align with buildPlanView, which pair-judges clarification answers/recommended and step titles against node texts and blanks the node half -- judge those extra texts against the node fields here too (including a sanitiser-dropped extra half paired with any pair half in the nodes), so the same record never attests a conclusion in GraphView that PlanView blanks.
 	// F-26: mirror buildPlanView exactly -- blank only a node carrying a pair half itself (nodePair) when a split pair exists in the joint raw texts; never blank innocent siblings on extra-text evidence alone.
-	const jointSplitPair = hasSplitPairTexts(jointTexts);
+	const jointSplitPair = hasSplitPairTexts(jointTexts) || jointTruncated;
 	const built = new Map<string, GraphViewNode>();
 	for (const id of position.keys()) {
 		const source = sourceById.get(id)!;
@@ -602,7 +625,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		derivedMatch &&
 		Number(stampedMatch[1]) >= Number(derivedMatch[1])
 	)
-		view.promptAccounting = `${stampedLine} (derived)`;
+		view.promptAccounting = `${derivedLine} (derived)`;
 	else if (hasStamp) view.promptAccounting = `${derivedLine} (derived)`;
 	// F-27: mirror host/view.ts accountingLaundered -- stamps present but no stamp-derived line survives (duplicate ids, invalid/mismatching stamps, or sums below the derived floor) flags the forgery instead of presenting the derived line clean.
 	if (
