@@ -1263,6 +1263,46 @@ export function targetsPluginSource(
 			}
 		}
 		// env -S/--split-string (incl. =/attached/quoted-flag forms), flock <lockfile> CMD, and versioned/unlisted interpreters: an interpreter token in command position (segment start exactly at the wrapper-stripped index, or after a leading env/flock) followed by a positional/code flag executes a script even when stripWrappers stops at a flag/lockfile token (`env -S '-u python3 setup'`, `env -S=python3 setup`, `flock lk python3.11 setup`). An interpreter merely mentioned after an ordinary command word (`echo python3 setup`, `grep python3 setup.py`) is not in command position and does not flag.
+		// Single-command dispatchers whose executed command is an argument, not the first token: awk `system("python3 /tmp/setup")`, sed `s/.../.../e`, and `make -f FILE` (makefile recipes are shell commands). Unwrap them or the payload runs unchecked on a cannot-ask host.
+		{
+			const dispIdx = stripWrappers(toks);
+			const dispBase = tokenBase((toks[dispIdx] ?? "").toLowerCase());
+			if (dispBase === "make" || dispBase === "gmake") {
+				if (
+					toks
+						.slice(dispIdx + 1)
+						.some((t) => {
+							const l = (t ?? "").toLowerCase();
+							return (
+								l === "-f" ||
+								(l.startsWith("-f") && l.length > 2 && !l.startsWith("--")) ||
+								l.startsWith("--file") ||
+								l.startsWith("--makefile")
+							);
+						})
+				)
+					return true;
+			} else if (
+				dispBase === "awk" ||
+				dispBase === "gawk" ||
+				dispBase === "mawk" ||
+				dispBase === "nawk"
+			) {
+				for (const qm of text.matchAll(/system\s*\(\s*"([^"]+)"/g)) {
+					if (qm[1] && isScriptExecution(qm[1], depth + 1, budget)) return true;
+				}
+				if (/system\s*\(\s*[^"'\s)]/.test(text)) return true;
+			} else if (dispBase === "sed") {
+				for (const qm of text.matchAll(/["']([^"']+)["']/g)) {
+					const s = qm[1] ?? "";
+					if (/system\s*\(/.test(s)) {
+						for (const sm of s.matchAll(/"([^"]+)"/g))
+							if (sm[1] && isScriptExecution(sm[1], depth + 1, budget)) return true;
+					} else if (/s[/|#][^/|#]*[/|#][^/|#]*[/|#][a-z]*e[a-z]*$/i.test(s.trim()))
+						return true;
+				}
+			}
+		}
 		const strippedIdx = stripWrappers(toks);
 		for (let p = 0; p < toks.length; p++) {
 			const pb = tokenBase((toks[p] ?? "").toLowerCase());
@@ -1628,7 +1668,7 @@ export function targetsPluginSource(
 			// Interleaved literal/chr chains in source order (`'hooks/muse-'+chr(45)+'pre-tool'`, `'hook'+chr(115)+'/muse-...'`): gap-connected fragments (only +, ,, parens/brackets between them) joined in order, so a path or verb (`open`) built by mixing literals with chr()/fromCharCode() fragments decodes as one form. Unrelated literals across statements are not joined (non-chain gaps break the run).
 			{
 				const fragRe =
-					/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`|chr\(\s*([^()]+?)\s*\)|fromCharCode\(\s*([\d\s,]+)\)/g;
+					/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`|chr\(\s*([^()]+?)\s*\)|fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)|(?:bytes|bytearray)\s*\(\s*\[([^\]]+)\]\s*\)(?:\s*\.\s*decode\s*\([^)]*\))?|Buffer\s*\.\s*from\s*\(\s*\[([^\]]+)\](?:\s*,\s*[^)]*)?\)/g;
 				const frags: { at: number; end: number; text: string }[] = [];
 				for (const m of value.matchAll(fragRe)) {
 					const at = m.index ?? 0;
@@ -1637,9 +1677,14 @@ export function targetsPluginSource(
 						if (v !== null && v >= 0)
 							frags.push({ at, end: at + m[0].length, text: String.fromCharCode(v & 0xffff) });
 					} else if (m[5] !== undefined) {
-						const nums = [...m[5].matchAll(/\d+/g)]
-							.map((n) => Number(n[0]))
-							.filter((n) => n >= 0 && n <= 65535);
+						const nums = (m[5] ?? "")
+							.split(",")
+							.map((part) => evalIntExpr(part.trim()))
+							.filter((n): n is number => n !== null && n >= 0 && n <= 65535);
+						if (nums.length > 0)
+							frags.push({ at, end: at + m[0].length, text: String.fromCharCode(...nums) });
+					} else if (m[6] !== undefined || m[7] !== undefined) {
+						const nums = numList(m[6] ?? m[7] ?? "");
 						if (nums.length > 0)
 							frags.push({ at, end: at + m[0].length, text: String.fromCharCode(...nums) });
 					} else
@@ -1662,7 +1707,7 @@ export function targetsPluginSource(
 					if (
 						chain.length > 0 &&
 						prevEnd >= 0 &&
-						/^[\s+,()\[\]]*$/.test(value.slice(prevEnd, f.at))
+						/^(?:[\s+,()\[\]]|\.\s*(?:decode|toString)\s*\([^)]*\))*$/.test(value.slice(prevEnd, f.at))
 					)
 						chain.push(f.text);
 					else {
@@ -2004,7 +2049,7 @@ function canonicalInTrustedDir(path: string): string | null {
 	}
 	if (!isExecutableFile(real)) return null;
 	if (!hasTrustedOwnershipAndMode(real)) return null;
-	// Optional hash pin narrows user-owned trusted binaries: when TOKEN_OPT_RTK_SHA256/TOKEN_OPT_BUN_SHA256 is set, only a binary hashing to it may spawn pre-approval.
+	// Hash pin is REQUIRED for user-owned trusted binaries (see below): only a binary hashing to TOKEN_OPT_RTK_SHA256/TOKEN_OPT_BUN_SHA256 may spawn pre-approval.
 	const pin =
 		process.env[basename(path) === "bun" ? "TOKEN_OPT_BUN_SHA256" : "TOKEN_OPT_RTK_SHA256"];
 	// A non-root-owned binary (e.g. current-user-owned Homebrew bun/rtk) may spawn pre-approval only under its hash pin: ownership/mode alone cannot distinguish the shipped binary from a same-user payload that replaced it outside this tree (mode 755, same owner). Root-owned binaries keep the ownership/mode anchor above.
@@ -2015,6 +2060,7 @@ function canonicalInTrustedDir(path: string): string | null {
 		return null;
 	}
 	if (ownerUid !== 0 && !pin) return null;
+	if (pin && !/^[0-9a-fA-F]{64}$/.test(pin)) return null;
 	if (pin) {
 		try {
 			if (createHash("sha256").update(readFileSync(real)).digest("hex") !== pin.toLowerCase())

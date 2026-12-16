@@ -187,7 +187,7 @@ while read -r _h _p _r; do
 	[ "$_got" = "$_h" ] || exit 0
 	case "|hooks/muse-pre-tool|hooks/muse-prompt|src/host/muse-cli.ts|src/core.ts|.muse-plugin/plugin.json|" in *"|$_p|"*) _seen="$_seen|$_p" ;; esac; _any=1
 done < "$root/hooks/integrity.sha256"
-if [ -n "$_any" ]; then for _req in hooks/muse-pre-tool hooks/muse-prompt src/host/muse-cli.ts src/core.ts .muse-plugin/plugin.json; do case "$_seen|" in *"|$_req|"*) ;; *) exit 0 ;; esac; done; fi
+for _req in hooks/muse-pre-tool hooks/muse-prompt src/host/muse-cli.ts src/core.ts .muse-plugin/plugin.json; do case "$_seen|" in *"|$_req|"*) ;; *) exit 0 ;; esac; done
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
 # Never forward arbitrary bun stdout verbatim: only an empty reply or a hookSpecificOutput object is protocol output.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) exit 0 ;; esac

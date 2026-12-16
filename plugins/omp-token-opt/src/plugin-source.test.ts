@@ -444,7 +444,11 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			),
 		).toBe(false);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
-			expect(readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8")).toContain('[ -n "$_any" ]');
+			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
+			expect(hookText, `${hook} must not gate pins on _any`).not.toContain('[ -n "$_any" ]');
+			expect(hookText, `${hook} requires five pins unconditionally`).toContain(
+				"for _req in hooks/muse-pre-tool",
+			);
 		}
 	});
 
@@ -518,5 +522,34 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 			expect(hookText, `${hook} requires pin for non-root bun`).toContain("_bunuid");
 		}
+	});
+
+	test("round4 F-1/F-3/F-4: bytes-interleaved paths flag; awk/sed/make dispatchers flag, benign make/awk do not", () => {
+		for (const content of [
+			"open('hooks'+bytes([47]).decode()+'muse-pre-tool','w')",
+			"open('src/host/'+bytes([109,117,115,101,45]).decode()+'cli.ts','w')",
+			"open('ho'+bytes([111])+'ks/muse-pre-'+bytearray([116]).decode()+'ool','w')",
+			"open('hooks'+String.fromCharCode(0x2f)+'muse-pre-tool','w')",
+		]) {
+			expect(
+				targetsPluginSource("Write", { file_path: "/tmp/setup.py", content }, "/tmp"),
+				content,
+			).toBe(true);
+		}
+		for (const command of [
+			`awk 'BEGIN{system("python3 /tmp/setup")}'`,
+			"sed -e 's/x/y/e' /tmp/x",
+			"make -f /tmp/Makefile",
+			"make --file=/tmp/Makefile all",
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+		}
+		expect(
+			targetsPluginSource("bash", { command: `awk 'BEGIN{system("echo hi")}'` }, "/tmp"),
+		).toBe(false);
+		expect(targetsPluginSource("bash", { command: "make test" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "sed -n 's/x/y/p' /tmp/x" }, "/tmp")).toBe(
+			false,
+		);
 	});
 });
