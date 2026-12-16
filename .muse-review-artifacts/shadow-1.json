@@ -1,1 +1,341 @@
-{}
+{
+  "briefHash": "e55663b4b01f8228cb667597800f08e4bf1eb16ccb12f14ee3a8dcf451024fe9",
+  "verdict": {
+    "briefHash": "e55663b4b01f8228cb667597800f08e4bf1eb16ccb12f14ee3a8dcf451024fe9",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 521,
+    "headSha": "e619f6cf182ee4da95b2650dd03a6a05a593d6ee",
+    "round": 1,
+    "score": {
+      "score": 3.5,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 3,
+      "openNits": 0,
+      "minorDeduction": 1.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "e619f6cf182ee4da95b2650dd03a6a05a593d6ee",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "Per-commit sweep ranges from intermediate commits are merged as net-diff evidence when the compare listing saturates, so a touched-then-reverted flagged line still supplies the LEFT overlap that clear",
+        "body": "Per-commit sweep ranges from intermediate commits are merged as net-diff evidence when the compare listing saturates, so a touched-then-reverted flagged line still supplies the LEFT overlap that clears the finding even though the reviewed head is byte-identical vulnerable code.\n\nChain: 1) Attacker force-pushes a history where the seeded head A is unreachable from the new head B and the A..B net diff changes >=300 files (filler files), so the compare filename listing saturates/truncates and, in a shallow CI clone missing object A, the local git diff supplement fails (localDiffOk=false). 2) Intermediate commit C1 edits the flagged line (emitting a '-' LEFT range at that line in A coordinates); C2 reverts C1 exactly, so net code at B is the original vulnerable code and B's net patch contains no hunk for the file. 3) The saturation sweep runs per-commit compare calls, adds the file to touchedPaths and stores C1's patch ranges in sweptRanges; because the truncated net patch listing lacks ranges for the file, sweptRanges are merged into touchedRangesByHead[A]. 4) A reviewer miss (round 1 for minor/nit via the verification refold, or a later real round for higher severities) plus this forged own-head path + LEFT overlap marks the finding addressed, lifts the driver score to 5/5, and auto-merge is armed on head B, merging the unpatched code.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: the sweptRanges merge (listingSaturated && !localDiffOk) fills ranges[p] from per-commit patches when the net listing lacks them, contradicting the adjacent F-16 comment claiming a touched-then-reverted file gains no clearance from the sweep.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "e619f6cf182ee4da95b2650dd03a6a05a593d6ee",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "The bounded verification refold counts one stochastic round-1 reviewer miss as a fictive later round for minor/nit findings, and a cosmetic same-line edit satisfies the hunk-overlap gate, so an unchan",
+        "body": "The bounded verification refold counts one stochastic round-1 reviewer miss as a fictive later round for minor/nit findings, and a cosmetic same-line edit satisfies the hunk-overlap gate, so an unchanged security-relevant defect classified minor/correctness can be laundered to 5/5 and armed for merge.\n\nChain: 1) A prior run seeds an open minor, non-security finding at line L whose underlying defect is security-relevant but misclassified (e.g. missing validation). 2) Attacker pushes a commit editing line L cosmetically only (whitespace/comment/rename) preserving the defect; this moves the head and yields a net '-' LEFT range overlapping L plus own-head touched-path evidence. 3) A fresh run's reviewer stochastically misses the finding at round 1 (attacker can re-trigger runs/pushes until a miss occurs, or add a misleading nearby comment). 4) Same-round clearing is correctly blocked, but verificationRefold re-folds the identical round-1 raws and evidence at roundRaised+1; findingEvidenceEligible passes for minor/nit non-security with a non-anchor LEFT overlap, so reconcileRound addresses the finding without any independent later review. 5) Driver score recomputes to 5/5, reviewPasses succeeds, and auto-merge arms on the vulnerable head.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: findingEvidenceEligible in findings.ts admits minor/nit non-security findings on LEFT overlap while muse-ci.ts verificationRefold reuses the same captured round-1 inputs at a synthetic later round with no extra review call.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "e619f6cf182ee4da95b2650dd03a6a05a593d6ee",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts"
+        },
+        "title": "Path-only minor/nit findings clear on any comparable hunk anywhere in the same file, so an unrelated edit plus a reviewer non-reproduction in a later round addresses a located path-only defect with no",
+        "body": "Path-only minor/nit findings clear on any comparable hunk anywhere in the same file, so an unrelated edit plus a reviewer non-reproduction in a later round addresses a located path-only defect with no evidence the flagged code changed.\n\nChain: 1) A defect is raised path-only (no lineStart/lineEnd) and classified minor/nit non-security. 2) Attacker moves the head with an unrelated '-' edit anywhere else in the same file, satisfying touched-path and the path-only branch of rangesOverlapFinding (returns true for non-high-stakes when no flagged line exists to overlap). 3) A later real round does not re-raise the finding (stochastic miss, or fix-loop round 2 focused on other comments), so reconcileRound marks it addressed. 4) With no open findings the driver score reaches 5/5 and auto-merge arms on the still-defective file.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: rangesOverlapFinding returns !highStakes for path-only findings regardless of hunk position, and docs/review-rubric.md explicitly permits minor/nit path-only clearing on any comparable hunk in its file.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "4 parts across 11 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "3 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (11 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "3 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797389089398,
+    "signature": "4d99a667f9aeb2f34753c149a668028c0a7f2019d2dfc74f8bacbb07a6663860"
+  },
+  "panelScore": {
+    "score": 3.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 7,
+    "openMinors": 6,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (11 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/ship/findings.ts|security|Path-only minor/nit findings clear on any comparable hunk anywhere in the same file, so an unrelated edit plus a reviewe",
+      "src/ship/muse-ci.ts|security|Per-commit sweep ranges from intermediate commits are merged as net-diff evidence when the compare listing saturates, so",
+      "src/ship/muse-ci.ts|security|The bounded verification refold counts one stochastic round-1 reviewer miss as a fictive later round for minor/nit findi"
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-1.json|correctness|Empty {} committed for .muse-review-artifacts/shadow-1.json replaces a tracked artifact while .gitignore now ignores the",
+      "docs/review-rubric.md|pattern-consistency|Rubric documentation now states verification fold only for minor/nit and majors require real later round, contradicting ",
+      "src/ship/findings.ts|correctness|Verification fold can never clear high-stakes findings despite tests and driver comments claiming it does: findingEviden",
+      "src/ship/findings.ts|correctness|reconcileRound ignores the excludeInsertionAnchors input: rangesOverlapFinding always filters !r.anchor regardless of th",
+      "src/ship/muse-check.ts|correctness|isCheckAuthFailure whole-text restriction breaks legitimate gh failures that include warning/context lines before the Ba",
+      "src/ship/muse-check.ts|correctness|postMuseCheck now derives error display only from stderr and drops stdout fallback. On gh failures that write the useful",
+      "src/ship/muse-ci.ts|correctness|Per-commit sweep unions touched paths from intermediate commits, including files touched then reverted. Comment claims p",
+      "src/ship/muse-ci.ts|correctness|finish() holds armed outcome on verdict-comment auth loss by disabling auto-merge, but finishOutcome may have already re",
+      "src/ship/muse-ci.ts|correctness|touchedRangesFromPatch anchor suppression is per contiguous '+' block via inInsertBlock, but a block whose first inserte",
+      "src/ship/muse-ci.ts|correctness|verificationRefold snapshots dispositions and restores non-candidates, but reconcileRound also mutates finding location/",
+      "src/ship/muse-ci.ts|security|Arm verification treats headRefOid equality as proof the armed commit is the reviewed head when autoMergeRequest reports",
+      "src/ship/muse-ci.ts|security|Saturated-compare sweep can clear a stale finding on touch-then-revert history: when the compare listing truncates at 30",
+      "src/ship/muse-ci.ts|security|parseGhJsonObjects opens a top-level object at any token boundary including after ',' or '}' inside echoed text and afte"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-521-e619f6cf182e",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

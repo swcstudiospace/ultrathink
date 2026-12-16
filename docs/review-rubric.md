@@ -85,7 +85,10 @@ clear on any comparable hunk in a real later round, never through
 the synthetic refold. '+' insertion anchors prove only proximity,
 not that the flagged code changed, and a dead/no-op insertion is
 indistinguishable from a real guard by ranges alone: anchors never
-suffice in ANY round at ANY severity. A
+suffice for blocker/major/security findings nor in the synthetic
+verification fold; they may count only for minor/nit non-security
+findings in a real later round (the `excludeInsertionAnchors` flag on
+`reconcileRound` marks the synthetic case). A
 LEFT-side (base-anchored) finding carrying a line likewise never
 auto-addresses: its line is in base coordinates, unmapped through
 the PR diff and therefore incomparable to raised-head '-' ranges,

@@ -617,12 +617,15 @@ export function reconcileRound(
 		// a real later round.
 		const highStakes =
 			finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security";
-		// F-10: insertion anchors prove only proximity; a dead/no-op
-		// insertion (void 0;, if(false){}, unused const) is structurally
-		// indistinguishable from a real guard by ranges alone, so anchors
-		// never count as overlap evidence at any severity or round.
+		// F-9: honor excludeInsertionAnchors. Anchors never count for
+		// high-stakes findings nor in the synthetic verification refold
+		// (excludeInsertionAnchors: true); they may count only for
+		// minor/nit non-security findings in a real later round, where
+		// the reviewer's non-reproduction on the fixed head is separate
+		// evidence beyond proximity.
+		const anchorAllowed = input.excludeInsertionAnchors !== true && !highStakes;
 		const comparable = valid.filter(
-			(r) => (r.side === undefined || r.side === "LEFT") && !r.anchor,
+			(r) => (r.side === undefined || r.side === "LEFT") && (anchorAllowed || !r.anchor),
 		);
 		if (comparable.length === 0) return false;
 		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;

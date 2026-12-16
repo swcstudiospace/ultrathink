@@ -247,6 +247,16 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 	let start = -1;
 	let inString = false;
 	let escaped = false;
+	let inTopArray = false;
+	let lastNonWsAtTop = "";
+	const atLineStart = (idx: number): boolean => {
+		for (let j = idx - 1; j >= 0; j--) {
+			const c = stdout[j] as string;
+			if (c === "\n") return true;
+			if (!/\s/.test(c)) return false;
+		}
+		return true;
+	};
 	for (let i = 0; i < stdout.length; i++) {
 		const ch = stdout[i] as string;
 		if (inString) {
@@ -255,19 +265,19 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 			else if (ch === '"') inString = false;
 			continue;
 		}
-		if (ch === '"') inString = true;
+		if (depth === 0 && ch === "[") inTopArray = true;
+		if (depth === 0 && ch === "]") inTopArray = false;
+		if (ch === '"' && depth > 0) inString = true;
 		else if (ch === "{") {
-			// F-11/F-12: only a brace at the start of a line (modulo
-			// whitespace) can begin a top-level `gh --jq` object; a
-			// mid-line brace inside echoed/forged text never opens one.
 			if (depth === 0) {
-				// F-16: a '{' at a token boundary (start, whitespace, '[',
-				// ',' or '}' from a previous object) opens a top-level
-				// object - covers '[{', '{"a":1}{"b":2}', 'log {"a":1}' and
-				// pretty arrays - while a mid-token brace (evil{...}) in
-				// forged text never opens one.
+				// F-14: a top-level object opens only at a line start
+				// (modulo whitespace), adjacent to a just-closed object,
+				// or inside a top-level array started at a line start.
+				// Whitespace mid-line in echoed/log text never opens one.
 				const prev = i === 0 ? "" : (stdout[i - 1] as string);
-				if (i === 0 || /\s/.test(prev) || prev === "[" || prev === "," || prev === "}") {
+				const inArraySlot =
+					inTopArray && (lastNonWsAtTop === "[" || lastNonWsAtTop === ",");
+				if (atLineStart(i) || prev === "}" || inArraySlot) {
 					start = i;
 					depth++;
 				}
@@ -283,6 +293,7 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 				start = -1;
 			}
 		}
+		if (depth === 0 && !/\s/.test(ch)) lastNonWsAtTop = ch;
 	}
 	return out;
 }
@@ -332,11 +343,24 @@ export function touchedRangesFromPatch(patch: string): {
 	// non-'+' line (context, deletion, marker, hunk header) so anchors are
 	// never suppressed or carried across hunk/block boundaries.
 	let inInsertBlock = false;
+	// F-10: a block anchors iff ANY line in the contiguous '+' block is
+	// code (order-independent): buffer the block's anchor decision and
+	// flush it at block end, so comment-first + code-second still anchors.
+	let blockAnchorLine = 0;
+	let blockHasCode = false;
 	let oldAnchorMax = 0;
 	let hasOldSide = false;
+	const flushBlockAnchor = () => {
+		if (blockHasCode && blockAnchorLine >= 1)
+			out.push({ lineStart: blockAnchorLine, lineEnd: blockAnchorLine, side: "LEFT", anchor: true });
+		blockHasCode = false;
+		blockAnchorLine = 0;
+		inInsertBlock = false;
+	};
 	for (const line of patch.split("\n")) {
 		const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
 		if (m) {
+			flushBlockAnchor();
 			// F-9: a zero-count old hunk (-N,0) inserts AFTER line N, so
 			// the insertion gap precedes line N+1 - anchor there, never
 			// at N (which the insertion did not touch).
@@ -375,25 +399,27 @@ export function touchedRangesFromPatch(patch: string): {
 				!inserted.startsWith("/*") &&
 				!(inserted === "*" || inserted.startsWith("* ") || inserted.startsWith("*/")) &&
 				!(inserted === "#" || inserted.startsWith("# ") || inserted.startsWith("#\t"));
-			if (isCode && !inInsertBlock && hasOldSide && oldLine >= 1 && oldLine <= oldAnchorMax) {
-				out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT", anchor: true });
+			if (!inInsertBlock) {
 				inInsertBlock = true;
+				if (hasOldSide && oldLine >= 1 && oldLine <= oldAnchorMax) blockAnchorLine = oldLine;
 			}
+			if (isCode) blockHasCode = true;
 			newLine++;
 		} else if (line.startsWith("-")) {
+			flushBlockAnchor();
 			if (oldLine >= 1) out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT" });
 			oldLine++;
-			inInsertBlock = false;
 		} else if (line.startsWith(" ")) {
+			flushBlockAnchor();
 			oldLine++;
 			newLine++;
-			inInsertBlock = false;
 		} else {
 			// F-11: "\\ No newline..." and any other non-'+' line ends the block.
-			inInsertBlock = false;
+			flushBlockAnchor();
 		}
 		// "\\ No newline at end of file" markers touch no line.
 	}
+	flushBlockAnchor();
 	return out;
 }
 
@@ -510,24 +536,17 @@ function armAutoMergeWithGh(input: {
 		const armedOid =
 			(typeof req.commitOid === "string" ? req.commitOid : undefined) ??
 			(typeof req.commit?.oid === "string" ? req.commit.oid : undefined);
-		const headOid = typeof parsed.headRefOid === "string" ? parsed.headRefOid : undefined;
-		if (armedOid) {
-			if (armedOid.toLowerCase() === input.headSha.toLowerCase())
-				return { ok: true, merged: false };
+		// F-13: headRefOid is the CURRENT PR head, not the armed commit -
+		// substituting it would pass a push-and-revert/race. Fail closed
+		// when the armed commit itself is not reported.
+		if (armedOid && armedOid.toLowerCase() === input.headSha.toLowerCase())
+			return { ok: true, merged: false };
+		if (armedOid)
 			return {
 				ok: false,
 				error: "auto-merge armed on a different commit than reviewed",
 				mayHaveArmed: true,
 			};
-		}
-		if (headOid) {
-			if (headOid.toLowerCase() === input.headSha.toLowerCase()) return { ok: true, merged: false };
-			return {
-				ok: false,
-				error: "auto-merge armed on a different commit than reviewed",
-				mayHaveArmed: true,
-			};
-		}
 		return {
 			ok: false,
 			error: "auto-merge arm could not be verified against the reviewed head",
@@ -1077,7 +1096,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// changed paths, and the sweep would only union in files
 				// touched then reverted by intermediate commits.
 				let localDiffOk = false;
-				const sweptRanges: Record<string, ReturnType<typeof touchedRangesFromPatch>> = {};
 				if (listingSaturated) {
 					try {
 						const local = run(["git", "diff", "--name-only", "-z", `${oldHead}..${currentHead}`], {
@@ -1124,11 +1142,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 										if (typeof o !== "object" || o === null) continue;
 										const rec = o as { filename?: unknown; patch?: unknown };
 										if (typeof rec.filename !== "string") continue;
+										// F-15: sweep paths only. Per-commit patch
+										// ranges are in intermediate-commit
+										// coordinates, incomparable to raised-head
+										// lines, and touched-then-reverted paths must
+										// never gain hunk evidence from the sweep.
 										touched.add(rec.filename);
-										if (typeof rec.patch === "string") {
-											const r = touchedRangesFromPatch(rec.patch);
-											if (r.length > 0) (sweptRanges[rec.filename] ??= []).push(...r);
-										}
 									}
 								} catch {
 									// Fail closed for this commit.
@@ -1213,13 +1232,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 									}
 								}
 							}
-							// F-16: saturated + local-diff-failed sweeps supply ranges
-							// for wanted paths the truncated patch listing lacks.
-							if (listingSaturated && !localDiffOk) {
-								for (const [p, r] of Object.entries(sweptRanges)) {
-									if (!ranges[p]?.length && r.length > 0) ranges[p] = r;
-								}
-							}
+							// F-15: no swept ranges are merged (per-commit
+							// coordinates); a swept path without a net-diff
+							// overlapping hunk stays fail-closed above.
 							touchedRangesByHead[oldHead] = ranges;
 						} else {
 							// F-11: present-but-empty entry = ranges supplied
@@ -1330,15 +1345,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	rounds.push(initial);
 	await reconcile(initial, 1);
 	// Bounded in-run verification fold (SPE-47514, #506 arbitration): the
-	// widened severity gate keeps seeded blocker/major/security findings
-	// open at the cross-run round-1 fold even when the moved head and the
-	// touched-path evidence prove they no longer reproduce. When the
-	// reviewer also raised nothing new, the fix loop has nothing to apply
-	// and the run would latch (self 5/5, driver <5). One single re-fold of
-	// the captured round-1 inputs at round 2 clears those findings through
-	// the laterRound clause the gate already permits: same raws, same
-	// head, same touched-path and hunk-range evidence, no extra model
-	// call, never a loop.
+	// widened severity gate keeps seeded findings open at the cross-run
+	// round-1 fold. The fold clears ONLY minor/nit non-security
+	// line-located findings with an overlapping '-' hunk (findingEvidenceEligible
+	// excludes blocker/major/security and path-only) - reusing one round-1
+	// reviewer miss as a fictive later round for high-stakes findings would
+	// count one stochastic miss twice and could arm on an unpatched head;
+	// those require a real later review or human disposition (F-8/F-19).
+	// One single re-fold of the captured round-1 inputs, same raws/head/
+	// evidence, no extra model call, never a loop.
 	// Returns true when it addressed at least one finding.
 	const verificationRefold = (): boolean => {
 		const fold = firstFold;
@@ -1371,8 +1386,23 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// F-13: reconcileRound re-evaluates the whole ledger; snapshot every
 		// disposition so any non-candidate it addresses can be restored -
 		// the refold stays bounded to candidates.
-		const priorDispositions = new Map(ledger.findings.map((f) => [f.id, { ...f.disposition }]));
-		const priorResolved = new Map(ledger.findings.map((f) => [f.id, f.roundResolved]));
+		// F-16: snapshot every field reconcileRound can mutate on re-raise
+		// (headSha/location/roundRaised too, not only disposition), plus
+		// nextId, so non-candidates are restored exactly and any finding
+		// the synthetic fold creates is dropped.
+		const priorState = new Map(
+			ledger.findings.map((f) => [
+				f.id,
+				{
+					disposition: { ...f.disposition },
+					roundResolved: f.roundResolved,
+					headSha: f.headSha,
+					roundRaised: f.roundRaised,
+					location: f.location ? { ...f.location } : undefined,
+				},
+			]),
+		);
+		const priorNextId = ledger.nextId;
 		// A raw matching a waived/false-positive record would re-create it
 		// under a fresh open id (only open/disputed records hold identity
 		// across folds). Those dispositions are the human's, settled outside
@@ -1400,13 +1430,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			},
 		);
 		const boundedAddressed = addressed.filter((f) => candidateIds.has(f.id));
-		for (const f of addressed) {
-			if (candidateIds.has(f.id)) continue;
-			const prior = priorDispositions.get(f.id);
-			if (prior) f.disposition = prior;
-			const resolved = priorResolved.get(f.id);
-			if (resolved === undefined) delete f.roundResolved;
-			else f.roundResolved = resolved;
+		const boundedIds = new Set(boundedAddressed.map((f) => f.id));
+		ledger.findings = ledger.findings.filter((f) => priorState.has(f.id));
+		ledger.nextId = priorNextId;
+		for (const f of ledger.findings) {
+			if (boundedIds.has(f.id)) continue;
+			const prior = priorState.get(f.id);
+			if (!prior) continue;
+			f.disposition = prior.disposition;
+			if (prior.roundResolved === undefined) delete f.roundResolved;
+			else f.roundResolved = prior.roundResolved;
+			f.headSha = prior.headSha;
+			f.roundRaised = prior.roundRaised;
+			if (prior.location === undefined) delete f.location;
+			else f.location = prior.location;
 		}
 		verificationAddressed = boundedAddressed.length;
 		verificationRound = refoldRound;
@@ -1664,12 +1701,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					// if neither proves the reviewed head, fail closed
 					// (disable + hold) instead of falling through to the racy
 					// head re-read alone.
-					const headProven =
-						typeof parsed.headRefOid === "string" &&
-						parsed.headRefOid.toLowerCase() === finalHead.toLowerCase();
-					// F-11: an absent autoMergeRequest is unverifiable after
-					// a successful arm call: fail closed, never fall through.
-					const unverifiable = !req || (!armedOid && !headProven);
+					// F-13: headRefOid proves only the current head, not the
+					// armed commit; absent armedOid is unverifiable - fail
+					// closed, never substitute the current head.
+					const unverifiable = !req || !armedOid;
 					if (unverifiable || (armedOid && armedOid.toLowerCase() !== finalHead.toLowerCase())) {
 						const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 						return {
@@ -1813,7 +1848,28 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// does not seed its ledger latch from a stale prior verdict while
 		// auto-merge sits armed with no living comment.
 		const holdArmedOutcome = async (o: MuseCiOutcome, note: string): Promise<MuseCiOutcome> => {
+			// F-17: merged outcomes cannot be unmerged/disabled (verdict
+			// loss is logged by the caller); only an armed outcome whose
+			// head is still the reviewed head may be disabled - disabling
+			// after the head moved could tear down a human re-arm.
 			if (o.status !== "armed") return o;
+			let currentHead: string | undefined;
+			try {
+				currentHead = github.prStatus(input.prNumber)?.headSha;
+			} catch {
+				currentHead = undefined;
+			}
+			if (currentHead !== o.headSha) {
+				console.error(
+					`muse-ci: ${note}; PR head moved or is unreadable after arming - not disabling auto-merge (may belong to a newer head/human arm)`,
+				);
+				return {
+					status: "blocked",
+					headSha: o.headSha,
+					rounds,
+					reason: `review passed; merge held: ${note}; PR head moved after arming, auto-merge not disabled to avoid tearing down a newer arm`,
+				};
+			}
 			const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 			return {
 				status: disabled ? "blocked" : "failed",
@@ -1940,11 +1996,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	if (initial.status !== "completed") return finish(initial);
 	if (initial.comments.length === 0) {
 		// Before declaring the convergence stop, try the bounded verification
-		// fold: a seeded stale finding whose file the moved head touched and
-		// the reviewer no longer reproduces is evidence-backed, and the
-		// widened severity gate only defers it past the same round (F-1/F-6/
-		// F-7). One fold of the captured round-1 inputs at round 2; if the
-		// re-fold lifts the gating score, the review passes on its merits.
+		// fold: only a seeded minor/nit non-security line-located finding
+		// whose flagged lines an overlapping '-' hunk touched (never
+		// blocker/major/security or path-only; F-8/F-19). One fold of the
+		// captured round-1 inputs; if it lifts the gating score, the review
+		// passes on its merits.
 		if (verificationRefold() && reviewPasses(config, initial)) return finish(initial);
 		// A completed sub-5/5 review with no findings leaves the loop nothing
 		// to iterate on: the convergence stop, reached without a round.

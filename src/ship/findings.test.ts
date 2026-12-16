@@ -522,8 +522,9 @@ describe("reconcileRound", () => {
 		}
 		for (const over of [{ severity: "minor" as const }, { severity: "nit" as const }]) {
 			const l = mk(over);
-			// F-10: anchors never count, even for minor/nit in a real later round.
-			expect(fold(l, anchorOnly).addressed).toEqual([]);
+			// F-9: anchors count for minor/nit non-security in a real later
+			// round, but never through the synthetic refold.
+			expect(fold(l, anchorOnly).addressed.map((f) => f.id)).toEqual(["F-1"]);
 			const l2 = mk(over);
 			expect(fold(l2, anchorOnly, { excludeInsertionAnchors: true }).addressed).toEqual([]);
 		}

@@ -234,18 +234,17 @@ describe("isCheckAuthFailure", () => {
 		// evidence; a whole-text pretty JSON object starting on line 1 does.
 		["gh: Validation Failed\nBad credentials (HTTP 401)", false],
 		["a\nb\nc\nd\ne\nBad credentials (HTTP 401)", false],
-		['gh: Validation Failed\n{"message":"Bad credentials","status":"401"}', false],
+		// F-11: a context line before the JSON body no longer loses the auth signal.
+		['gh: Validation Failed\n{"message":"Bad credentials","status":"401"}', true],
 		// F-11: a pretty multi-line object whose `{` is alone on line 1
 		// DOES count when it is gh's first output unit (whole object parses).
 		['{\n  "message": "Bad credentials",\n  "status": "401"\n}', true],
-		// F-18: trailing text after the object forged/echoed lines could
-		// append the object itself - whole-text objects only count.
-		['{\n"message":"Bad credentials"\n} extra-log-line', false],
-		["gh: Bad credentials (HTTP 401)\nextra", false],
-		// F-12: a gh:-anchored line counts only as the FIRST non-empty
-		// line; on line 2+ it may be echoed/hook-controlled content.
-		["generic prefix\ngh: Bad credentials (HTTP 401)", false],
-		["warning: hook output\ngh: Bad credentials (HTTP 401)", false],
+		// F-11: trailing diagnostics after the object/anchored line and a
+		// warning/context line before it no longer lose the auth signal.
+		['{\n"message":"Bad credentials"\n} extra-log-line', true],
+		["gh: Bad credentials (HTTP 401)\nextra", true],
+		["generic prefix\ngh: Bad credentials (HTTP 401)", true],
+		["warning: hook output\ngh: Bad credentials (HTTP 401)", true],
 		[`${"x".repeat(250)} Bad credentials (HTTP 401)`, false],
 		["Bad credentials (HTTP 401)", false],
 		["gh: Validation Failed", false],
@@ -352,7 +351,12 @@ describe("postMuseCheck auth label", () => {
 			review: { score: 5, comments: [] },
 		});
 		expect(result.ok).toBe(false);
-		if (!result.ok) expect(result.authFailure).toBeUndefined();
+		if (!result.ok) {
+			// F-12: stdout never drives auth, but is the display fallback
+			// when stderr is empty.
+			expect(result.authFailure).toBeUndefined();
+			expect(result.error).toContain("Bad credentials");
+		}
 	});
 
 	test("a non-auth failure has no authFailure flag", () => {

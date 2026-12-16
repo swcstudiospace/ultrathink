@@ -85,17 +85,30 @@ export function isCheckAuthFailure(text: string): boolean {
 	// later (echoed/PR-controlled bodies quote one on line 2+) never counts.
 	const nonEmpty = text.split("\n").filter((l) => l.trim().length > 0);
 	if (nonEmpty.length === 0) return false;
-	// F-18: only gh's ENTIRE output counts - a single-line gh:/GraphQL:
-	// shape as the whole text, or a whole-text JSON object. A forged
-	// anchored line/prefix among other lines never forces a remint.
-	if (
-		nonEmpty.length === 1 &&
-		/^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i.test(
-			(nonEmpty[0] as string).trim(),
-		)
-	)
-		return true;
-	const trimmed = text.trim();
+	// F-11: gh may emit a warning/context line before the anchored
+	// Bad-credentials line and diagnostics after it, so the anchored
+	// shape counts among the first few non-empty lines (never a bare
+	// phrase deeper in echoed text), and trailing lines are ignored.
+	const anchoredGh =
+		/^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i;
+	if (nonEmpty.slice(0, 3).some((l) => anchoredGh.test(l.trim()))) return true;
+	// JSON shape: the first balanced object beginning at a line start
+	// within the first few non-empty lines; trailing gh lines ignored.
+	let trimmed = text.trim();
+	{
+		const lines = text.split("\n");
+		let seen = 0;
+		for (let li = 0; li < lines.length; li++) {
+			const raw = lines[li] as string;
+			if (raw.trim().length === 0) continue;
+			seen++;
+			if (seen > 3) break;
+			if (raw.trimStart().startsWith("{")) {
+				trimmed = lines.slice(li).join("\n").trim();
+				break;
+			}
+		}
+	}
 	if (trimmed.startsWith("{")) {
 		// Extract the first balanced top-level object (string-aware) and
 		// parse it: covers pretty-printed multi-line bodies whose `{`
@@ -114,9 +127,7 @@ export function isCheckAuthFailure(text: string): boolean {
 			if (ch === '"') inString = true;
 			else if (ch === "{") depth++;
 			else if (ch === "}" && --depth === 0) {
-				// F-18: the object must be the WHOLE text (no trailing forged
-				// or echoed lines after it).
-				if (trimmed.slice(i + 1).trim().length > 0) return false;
+				// F-11: trailing gh diagnostic lines after the object are ignored.
 				try {
 					const parsed: unknown = JSON.parse(trimmed.slice(0, i + 1));
 					if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
@@ -254,7 +265,10 @@ export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCh
 		// echo PR-controlled/API-body text; when stderr is empty the error is
 		// the generic label, never attacker-controlled stdout (and never its
 		// JSON "message"), so classification and display stay consistent.
-		const displaySource = result.stderr;
+		// F-12: display falls back to stdout when stderr is empty (some gh
+		// failures write the useful error there); auth classification below
+		// still uses stderr only, so stdout never drives a remint.
+		const displaySource = result.stderr.trim().length > 0 ? result.stderr : result.stdout;
 		const collapsed = displaySource.replace(/\s+/g, " ").trim();
 		const jsonMessage =
 			collapsed.startsWith("{") || collapsed.startsWith("[")

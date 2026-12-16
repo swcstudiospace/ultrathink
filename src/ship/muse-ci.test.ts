@@ -61,8 +61,8 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 			touchedPathsByHead: { [SHA_A]: ["src/a.ts"] },
 			touchedRangesByHead: { [SHA_A]: { "src/a.ts": ranges } },
 		});
-		// F-10: anchors never count as overlap evidence at any severity.
-		expect(out.addressed).toEqual([]);
+		// F-9: the anchor counts for this minor in a real later round.
+		expect(out.addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
 
 	// F-9: a zero-count old hunk (-12,0) inserts AFTER line 12, so its
@@ -81,6 +81,18 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 	test("parseGhJsonObjects recovers a '[{' pretty array with trailing logs (F-17)", () => {
 		const stdout = '[{\n  "filename": "src/a.ts",\n  "patch": "x"\n}]\nlog line after\n';
 		expect(parseGhJsonObjects(stdout)).toEqual([{ filename: "src/a.ts", patch: "x" }]);
+	});
+
+	test("parseGhJsonObjects never opens a whitespace-preceded mid-line forged object (F-14)", () => {
+		expect(parseGhJsonObjects('log {"filename":"src/a.ts","patch":"x"}')).toEqual([]);
+		expect(parseGhJsonObjects('echoed {"filename":"src/a.ts"} tail')).toEqual([]);
+	});
+
+	test("comment-first insertion block still anchors when a later line is code (F-10)", () => {
+		const ranges = touchedRangesFromPatch(
+			"@@ -12,1 +12,3 @@\n+// guard follows\n+if (!ok) return;\n ctx\n",
+		);
+		expect(ranges).toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true });
 	});
 
 	test("zero-count insertion anchors at the next line, once per block", () => {
@@ -966,11 +978,10 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		]);
 	});
 
-	// The widened severity gate (F-1/F-6/F-7) keeps a seeded blocker/major/
-	// security finding open at the cross-run round-1 fold. The driver's
-	// bounded verification fold resolves the latch: one re-fold of the same
-	// round-1 inputs at round 2, no new review.
-	test("a seeded stale major clears via the one-shot verification fold, with no extra review", async () => {
+	// F-8/F-19: the verification fold never clears blocker/major/security
+	// findings (one stochastic miss must not count twice); a seeded major
+	// requires a real later round or a human disposition.
+	test("a seeded stale major is NOT cleared by the verification fold", async () => {
 		const priorLedger = createLedger("acme/app", 7);
 		reconcileRound(
 			priorLedger,
@@ -1032,14 +1043,15 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 			securityStages: ALL_SECURITY_RAN,
 			...h,
 		});
-		// One review only: the fold reuses round 1's inputs, never a model call.
+		// One review only, and the major stays open: no fold, no arm.
 		expect(out.rounds).toHaveLength(1);
-		expect(out.rounds[0]?.driverScore?.score).toBe(5);
-		expect(out.status).toBe("armed");
-		expect(h.verdicts[0]?.body).toContain("**Verification fold:** 1 seeded stale finding(s)");
+		expect(out.rounds[0]?.driverScore?.score).toBe(4);
+		expect(out.status).toBe("blocked");
+		expect(h.armed).toEqual([]);
+		expect(h.verdicts[0]?.body).not.toContain("**Verification fold:**");
 		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
-		expect(ledger?.findings.map((f) => [f.id, f.disposition.status, f.roundResolved])).toEqual([
-			["F-1", "addressed", 2],
+		expect(ledger?.findings.map((f) => [f.id, f.disposition.status])).toEqual([
+			["F-1", "open"],
 		]);
 	});
 
@@ -1681,16 +1693,18 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
 	});
 
-	test("F-11: an arm whose autoMergeRequest reports no commit and no matching headRefOid fails closed", async () => {
+	test("F-13: an arm whose autoMergeRequest reports no commit fails closed even when headRefOid matches", async () => {
 		const h = harness({ reviews: [pass] });
 		const fr = fixRun();
 		const run: Run = (argv) => {
 			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
 				return {
 					exitCode: 0,
-					// Older gh: request present, commitOid/commit.oid absent,
-					// and headRefOid does not prove the reviewed head.
-					stdout: JSON.stringify({ state: "OPEN", autoMergeRequest: {}, headRefOid: SHA_B }),
+					// Older gh: request present, commitOid/commit.oid absent.
+					// headRefOid EQUALS the reviewed head (SHA_A via harness
+					// default arm view is overridden here) - F-13: current
+					// head must never substitute for the armed commit.
+					stdout: JSON.stringify({ state: "OPEN", autoMergeRequest: {}, headRefOid: SHA_A }),
 					stderr: "",
 				};
 			return fr.run(argv);
@@ -1718,9 +1732,9 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
 	});
 
-	// F-13: a seeded finding first raised at round 3 in a prior run
-	// clears in a fresh run via a refold strictly later than round 3.
-	test("F-13: a seeded round-3 finding clears via refold at round 4", async () => {
+	// F-13/F-8: a seeded round-3 MAJOR likewise never clears via the
+	// synthetic refold; it requires a real later round.
+	test("F-13: a seeded round-3 major does not clear via refold", async () => {
 		const priorLedger = createLedger("acme/app", 7);
 		reconcileRound(
 			priorLedger,
@@ -1776,11 +1790,11 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 			securityStages: ALL_SECURITY_RAN,
 			...h,
 		});
-		expect(out.rounds[0]?.driverScore?.score).toBe(5);
-		expect(out.status).toBe("armed");
+		expect(out.rounds[0]?.driverScore?.score).toBe(4);
+		expect(out.status).toBe("blocked");
 		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
-		expect(ledger?.findings.map((f) => [f.id, f.disposition.status, f.roundResolved])).toEqual([
-			["F-1", "addressed", 4],
+		expect(ledger?.findings.map((f) => [f.id, f.disposition.status])).toEqual([
+			["F-1", "open"],
 		]);
 	});
 });
