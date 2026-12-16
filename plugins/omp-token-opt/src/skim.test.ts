@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
 	clearSkimArchive,
+	liveSkimKeys,
 	readSkimSpan,
 	rememberSkim,
 	skimArchiveSize,
+	skimSpanReachesEnd,
 	skimSource,
 } from "./skim.ts";
 
@@ -137,6 +139,23 @@ describe("readSkimSpan bounds", () => {
 			const out = readSkimSpan("src/big.ts", start, end, "bounds-owner");
 			expect((out ?? "").split("\n").length).toBeLessThanOrEqual(200);
 		}
+	});
+
+	test("skimSpanReachesEnd only at the final window; liveSkimKeys reflects eviction (F-19/F-20)", () => {
+		clearSkimArchive();
+		rememberSkim(
+			"src/big.ts",
+			Array.from({ length: 250 }, (_, i) => `l${i}`).join("\n"),
+			"pages-owner",
+		);
+		expect(liveSkimKeys("pages-owner")).toEqual(["src/big.ts"]);
+		expect(skimSpanReachesEnd("src/big.ts", 1, 200, "pages-owner")).toBe(false);
+		expect(skimSpanReachesEnd("src/big.ts", 201, 250, "pages-owner")).toBe(true);
+		expect(skimSpanReachesEnd("src/big.ts", 10, 5, "pages-owner")).toBe(false);
+		expect(skimSpanReachesEnd("src/big.ts", 1, 250, "other-owner")).toBe(false);
+		for (let i = 0; i < 9; i++) rememberSkim(`src/e${i}.ts`, `b${i}`, "pages-owner");
+		expect(liveSkimKeys("pages-owner")).not.toContain("src/big.ts");
+		clearSkimArchive();
 	});
 
 	test("a negative, fractional or reversed bound returns nothing instead of a whole-body slice", () => {

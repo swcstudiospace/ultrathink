@@ -16,6 +16,8 @@ const SKIM_ARCHIVE_TTL_MS = 15 * 60 * 1000;
 
 interface ArchiveEntry {
 	body: string;
+	/** Archive path (the recovery key for core-minted entries). */
+	path: string;
 	/** Owning instance+session token. Entries are only served to the same owner. */
 	owner: string;
 	/** Entries past this timestamp are dropped on sight, never served. */
@@ -78,6 +80,7 @@ export function rememberSkim(path: string, original: string, owner?: string): vo
 	// never return raw terminal/APC/OSC payloads (F-14).
 	skimArchive.set(key, {
 		body: normalizeOutput(original),
+		path,
 		owner,
 		expiresAt: now + SKIM_ARCHIVE_TTL_MS,
 	});
@@ -152,6 +155,41 @@ export function readSkimSpan(
 		stop = nl + 1;
 	}
 	return "";
+}
+
+/** Paths of this owner's unexpired entries; expiry/eviction drops are reflected here immediately. */
+export function liveSkimKeys(owner: string): string[] {
+	if (typeof owner !== "string" || owner.length === 0) return [];
+	pruneExpired(Date.now());
+	const keys: string[] = [];
+	for (const entry of skimArchive.values()) if (entry.owner === owner) keys.push(entry.path);
+	return keys;
+}
+
+/**
+ * True when the span `readSkimSpan` would serve for these bounds reaches the
+ * last line of the archived body. False for missing/expired entries and for
+ * invalid or reversed bounds, so callers only consume an entry on a valid
+ * span that actually reaches the end (pagination keeps earlier windows live).
+ */
+export function skimSpanReachesEnd(
+	path: string,
+	start: number,
+	end: number,
+	owner?: string,
+): boolean {
+	if (typeof owner !== "string" || owner.length === 0) return false;
+	if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start)
+		return false;
+	const key = archiveKey(owner, path);
+	const entry = skimArchive.get(key);
+	if (entry === undefined || entry.owner !== owner) return false;
+	if (entry.expiresAt <= Date.now()) {
+		skimArchive.delete(key);
+		return false;
+	}
+	const lineCount = entry.body.split("\n").length;
+	return Math.min(end, start + SPAN_MAX_LINES - 1) >= lineCount;
 }
 
 function skipBody(text: string): boolean {

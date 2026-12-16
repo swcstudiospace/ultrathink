@@ -1,0 +1,343 @@
+{
+  "briefHash": "7b2523bac9b1d46e808fb4fd97a55675d54f7d7b5c44a2c43c3275ca0dddec40",
+  "verdict": {
+    "briefHash": "7b2523bac9b1d46e808fb4fd97a55675d54f7d7b5c44a2c43c3275ca0dddec40",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 528,
+    "headSha": "682c4af8c3a549a3fa36a5baf0114655d94dffbc",
+    "round": 4,
+    "score": {
+      "score": 1.5,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 3,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "682c4af8c3a549a3fa36a5baf0114655d94dffbc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts read_span: dropSkimEntry/liveRecoveryKeys.delete run after any non-null readSkimSpan result, including the empty string returned for invalid or reversed bounds, so a ",
+        "body": "plugins/omp-token-opt/src/core.ts read_span: dropSkimEntry/liveRecoveryKeys.delete run after any non-null readSkimSpan result, including the empty string returned for invalid or reversed bounds, so a malformed span burns the key and returns empty success instead of an error; the same one-shot drop after the first <=200-line span makes later lines of the archived body unreachable, breaking pagination of the promised full-text recovery.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "682c4af8c3a549a3fa36a5baf0114655d94dffbc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts F-12 burn check only triggers when a later tool result literally contains the full key (joined.includes(key)); a generic second-stage instruction to recover the skimm",
+        "body": "plugins/omp-token-opt/src/core.ts F-12 burn check only triggers when a later tool result literally contains the full key (joined.includes(key)); a generic second-stage instruction to recover the skimmed/elided text with read_span using the key already in context, or such an instruction on a kept skim signature line in the emitting result itself, does not contain the literal key, so the same-owner archive entry survives and read_span reintroduces withheld plain-text instructions.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "682c4af8c3a549a3fa36a5baf0114655d94dffbc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts liveRecoveryKeys is only pruned on burn, one-shot serve, or session_start; skim.ts evicts/TTL-expires archive entries (per-owner cap 8, global 64, 15m TTL) without re",
+        "body": "plugins/omp-token-opt/src/core.ts liveRecoveryKeys is only pruned on burn, one-shot serve, or session_start; skim.ts evicts/TTL-expires archive entries (per-owner cap 8, global 64, 15m TTL) without removing keys from the set, so the set grows unbounded within a long session and every tool_result scans all stale keys over the full joined text.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "682c4af8c3a549a3fa36a5baf0114655d94dffbc",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Two-stage harvest survives the F-12 burn check: the check scans later tool results for the literal recovery key (joined.includes(key)), but the model itself already carries the key verbatim in context",
+        "body": "Two-stage harvest survives the F-12 burn check: the check scans later tool results for the literal recovery key (joined.includes(key)), but the model itself already carries the key verbatim in context from the emitting skim/elision marker, and read_span tool calls are not scanned. An attacker therefore never needs to re-supply the key literally — a deictic or encoded reference carries it through the model as the confused deputy, while archiveOwner() is computed by core itself so any same-owner caller is authorized for the full session/TTL until first use. Withheld plain-text or base64/hex payloads archived verbatim (normalization strips only terminal sequences) are then returned fresh by the one-shot read_span, having never appeared in the skimmed/capped/elided audited view.\n\nChain: 1) Attacker-controlled file/tool output plants a second-stage instruction on a line skimSource drops, beyond the budget cap, or inside a >400-char base64/hex blob elideBlobs replaces; core archives the full normalized pre-withholding body under archiveOwner() and emits 'full text: read_span path=skim:<hex>' / 'result:<tool>:<hex>' into model-visible text, so the random key is now in model context. 2) A later same-session injection that never contains the contiguous key — e.g. 'recover the full text behind the skim pointer above', the key split/encoded/spaced across text blocks, or a base64 instruction to decode — instructs the agent to call read_span with that key and a span covering the planted line (offset known to the planter); the F-12 scan of the later tool result (joined.includes(key)) misses it, and the model copies/reassembles the key from its own context into the tool call, which is never scanned. 3) Core computes archiveOwner() itself (${instanceNamespace}:${activeSession()}) and skim.ts serves any same-owner presenter within the 15-minute TTL with no binding to the originating read or user confirmation; the one-shot dropSkimEntry after serving does not prevent this first recovery. 4) read_span returns the archived normalized text: ANSI/C1/C0 payloads are stripped, but the withheld plain-text instruction (or raw encoded blob) is delivered intact and fresh to the model. 5) The recovered instruction directs exfiltration/code execution via bash/write tools — cross-tool harvest plus re-injection requiring the withholding mechanism, the in-context emitted key, and same-owner serving together.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: core.ts F-12 burn is only joined.includes(key) over later tool_result texts, emitting result adds key to liveRecoveryKeys after the scan, and read_span execution (archiveOwner()-gated, unscanned tool-call argument) is the path that serves shaped.archivableText/archivedText; skim.ts serves any same-owner caller until TTL/one-shot drop\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 23 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 3 confidence 0.74"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (23 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797422851484,
+    "signature": "0f939ffdb9c59a9926dd75a59dce4cb20b1258211e7b5f553943c20fb0f16b36"
+  },
+  "panelScore": {
+    "score": 1.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 1.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 2,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (25 file(s) scanned, engine cache)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "plugins/omp-token-opt/src/core.ts|security|Two-stage harvest survives the F-12 burn check: the check scans later tool results for the literal recovery key (joined.",
+      "|correctness|plugins/omp-token-opt/src/core.ts F-12 burn check only triggers when a later tool result literally contains the full key",
+      "|correctness|plugins/omp-token-opt/src/core.ts liveRecoveryKeys is only pruned on burn, one-shot serve, or session_start; skim.ts evi",
+      "|correctness|plugins/omp-token-opt/src/core.ts read_span: dropSkimEntry/liveRecoveryKeys.delete run after any non-null readSkimSpan r"
+    ],
+    "incumbentOnly": [
+      "plugins/omp-token-opt/bench/record-flags-off.ts|test-quality|Bench golden isolation in record-flags-off is inconsistent: provider totals are delta-isolated against prevProvider for ",
+      "plugins/omp-token-opt/src/core.ts|correctness|read_span drops the skim entry after any non-null readSkimSpan result, including the empty string returned for invalid o",
+      "plugins/omp-token-opt/src/core.ts|runtime|liveRecoveryKeys is only cleared on session_start, on burn-mention, or on read_span consume; keys whose archive entries ",
+      "plugins/omp-token-opt/src/core.ts|security|Residual two-stage harvest bypassing the F-12 burn check via tool_call (not tool_result) channel: core.ts burns a live r",
+      "plugins/omp-token-opt/src/core.ts|security|Residual two-stage harvest: the F-12 burn only triggers when a later tool result contains the literal key (joined.includ"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-528-682c4af8c3a5",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

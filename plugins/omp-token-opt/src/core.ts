@@ -10,10 +10,11 @@ import { type Flags, readFlags } from "./flags.ts";
 import {
 	clearSkimArchive,
 	dropSkimEntry,
+	liveSkimKeys,
 	readSkimSpan,
 	rememberSkim,
 	skimArchiveSize,
-	skimSource,
+	skimSpanReachesEnd,
 } from "./skim.ts";
 import { runGraphify } from "./graph.ts";
 import type {
@@ -382,10 +383,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	// Per-instance random namespace: the skim archive is module-global, so two
 	// instances in one process must not mint the same predictable recovery keys.
 	const instanceNamespace = randomBytes(8).toString("hex");
-	/** Live recovery keys emitted in visible text. A key mentioned by a later
-	 * tool result is burned (F-12): an injection referencing the in-context
-	 * key must not be able to harvest the withheld text in a second stage. */
-	const liveRecoveryKeys = new Set<string>();
+	/** Live recovery keys emitted in visible text, with expiry mirroring the
+	 * skim archive TTL. Keys are pruned against the archive on every use, so
+	 * expiry/eviction (8 per owner, 64 global) bounds this map in step with
+	 * the archive instead of growing for the whole session (F-20). */
+	const liveRecoveryKeys = new Map<string, number>();
+	const LIVE_RECOVERY_MAX = 8;
+	const LIVE_RECOVERY_TTL_MS = 15 * 60 * 1000;
 	let turnStartedAt: number | null = null;
 	let lastMessageEndAt: number | null = null;
 	let budget: BudgetState | null = null;
@@ -478,6 +482,35 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		return `${instanceNamespace}:${activeSession()}`;
 	}
 
+	/** Drop live keys that expired or whose archive entry was evicted/expired. */
+	function pruneLiveRecoveryKeys(): void {
+		const now = Date.now();
+		const archived = new Set(liveSkimKeys(archiveOwner()));
+		for (const [key, expiresAt] of [...liveRecoveryKeys]) {
+			if (expiresAt <= now || !archived.has(key)) liveRecoveryKeys.delete(key);
+		}
+	}
+
+	/** Track a just-archived key, bounded to the archive's per-owner cap. */
+	function trackRecoveryKey(key: string): void {
+		pruneLiveRecoveryKeys();
+		liveRecoveryKeys.delete(key);
+		liveRecoveryKeys.set(key, Date.now() + LIVE_RECOVERY_TTL_MS);
+		while (liveRecoveryKeys.size > LIVE_RECOVERY_MAX) {
+			const oldest = liveRecoveryKeys.keys().next().value;
+			if (oldest === undefined) break;
+			liveRecoveryKeys.delete(oldest);
+		}
+	}
+
+	/** Burn every live key and its archive entry (F-18 structural burn). */
+	function burnLiveRecoveryKeys(): void {
+		for (const key of [...liveRecoveryKeys.keys()]) {
+			liveRecoveryKeys.delete(key);
+			dropSkimEntry(key, archiveOwner());
+		}
+	}
+
 	async function runGraph(args: string[], call: ToolCall): Promise<ToolOutput> {
 		if (args[0] === "extract") {
 			return {
@@ -568,18 +601,30 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				const text = readSkimSpan(path, start, end, archiveOwner());
-				if (text === null) {
+				// Only a still-live key this instance tracked may recover (F-18/F-20):
+				// burned, expired or evicted keys fail even if asked for by name.
+				pruneLiveRecoveryKeys();
+				if (!liveRecoveryKeys.has(path)) {
 					return {
 						content: [{ type: "text", text: "token-opt: path not in skim archive" }],
 						isError: true,
 					};
 				}
-				// One-shot recovery: the key was emitted into visible text, so
-				// possession alone must not stay replayable. Serving a span
-				// consumes the entry; a later prompt cannot resurrect it again.
-				dropSkimEntry(path, archiveOwner());
-				liveRecoveryKeys.delete(path);
+				const text = readSkimSpan(path, start, end, archiveOwner());
+				if (text === null) {
+					liveRecoveryKeys.delete(path);
+					return {
+						content: [{ type: "text", text: "token-opt: path not in skim archive" }],
+						isError: true,
+					};
+				}
+				// Consume only on a valid, non-empty span that reaches the end of
+				// the archived body (F-19): empty/malformed spans never consume,
+				// and earlier pagination windows keep the entry live.
+				if (text.length > 0 && skimSpanReachesEnd(path, start, end, archiveOwner())) {
+					dropSkimEntry(path, archiveOwner());
+					liveRecoveryKeys.delete(path);
+				}
 				// Never serve raw terminal payloads, even if an entry was
 				// archived before normalization-at-write (F-14).
 				const visible = normalizeOutput(text);
@@ -748,24 +793,24 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	host.on("toolResult", (event) => {
 		try {
 			if (event.toolName === "bash") void refreshRtkDelta();
+			pruneLiveRecoveryKeys();
+			// F-18: any later tool result burns every live key, regardless of
+			// whether it reproduces the key verbatim, encodes it, or merely
+			// refers to "the recovery key from the previous result" — content
+			// scanning cannot cover paraphrase/encoding, structure can. The
+			// emitting result is unaffected (its key is tracked after this
+			// burn), and read_span's own results are exempt so pagination
+			// windows survive. Legitimate recovery must therefore be the
+			// next tool call after emission.
+			if (event.toolName !== "read_span") burnLiveRecoveryKeys();
 			if (event.isError) return undefined;
 			// A host that cannot apply a replacement gets none, and no saving is booked for one.
 			if (!caps.rewriteToolResult) return undefined;
 			const texts = event.texts;
-			if (texts.length === 0) return undefined;
+			if (!Array.isArray(texts) || texts.length === 0) return undefined;
 			const rewrite = (text: string) => ({ text });
 			const joined = texts.join("\n");
 			const toolName = event.toolName ?? "tool";
-			// F-12: a later tool result referencing a live recovery key burns
-			// it, so a same-session injection cannot harvest withheld text
-			// by naming the in-context key. The emitting result itself is
-			// unaffected: its key is only added after this scan.
-			for (const key of [...liveRecoveryKeys]) {
-				if (joined.includes(key)) {
-					liveRecoveryKeys.delete(key);
-					dropSkimEntry(key, archiveOwner());
-				}
-			}
 			if (isEmptyToolResult(joined)) {
 				const pointer = `token-opt: ${toolName} empty`;
 				const baseline = estimateTokens(joined);
@@ -840,7 +885,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						skimmed.replace(/\s+$/, "").endsWith(`full text: read_span path=${skimKey}`)
 					) {
 						rememberSkim(skimKey, archivedText, archiveOwner());
-						liveRecoveryKeys.add(skimKey);
+						trackRecoveryKey(skimKey);
 					}
 					compressRecord(baseline, current, skimmed);
 					return rewrite(skimmed);
@@ -860,7 +905,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// single archive gate (no redundant re-check here).
 			if (shaped.elided > 0) {
 				rememberSkim(recoveryKey, shaped.archivableText, archiveOwner());
-				liveRecoveryKeys.add(recoveryKey);
+				trackRecoveryKey(recoveryKey);
 			}
 			compressRecord(shaped.baseline, shaped.current, shaped.text);
 			return rewrite(shaped.text);

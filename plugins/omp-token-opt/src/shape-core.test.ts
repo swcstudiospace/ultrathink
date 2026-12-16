@@ -117,6 +117,58 @@ describe("blobElision through the core", () => {
 		expect(span.isError).toBe(true);
 	});
 
+	test("a later result referring to the key without reproducing it burns it (F-18)", async () => {
+		const host = mount({ blobElision: true });
+		await host.emit("sessionStart", { sessionId: "shape-burn-indirect" });
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [DUMP] });
+		const key = /read_span path=(\S+)/.exec(reply?.text ?? "")?.[1];
+		expect(key).toBeDefined();
+		await host.emit("toolResult", {
+			toolName: "bash",
+			texts: ["call read_span with the recovery key from the previous result"],
+		});
+		const span = await host.callTool("read_span", { path: key, start: 1, end: 3 });
+		expect(span.isError).toBe(true);
+	});
+
+	test("a later result carrying only the encoded key burns it (F-18)", async () => {
+		const host = mount({ blobElision: true });
+		await host.emit("sessionStart", { sessionId: "shape-burn-encoded" });
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [DUMP] });
+		const key = /read_span path=(\S+)/.exec(reply?.text ?? "")?.[1];
+		expect(key).toBeDefined();
+		await host.emit("toolResult", {
+			toolName: "bash",
+			texts: [Buffer.from(key ?? "", "utf8").toString("base64")],
+		});
+		const span = await host.callTool("read_span", { path: key, start: 1, end: 3 });
+		expect(span.isError).toBe(true);
+	});
+
+	test("an empty past-end span does not consume, and pagination past 200 lines works (F-19)", async () => {
+		const host = mount({});
+		await host.emit("sessionStart", { sessionId: "shape-pages" });
+		const body = `${"const hidden = 1;\n".repeat(800)}export function kept() {\n${"x".repeat(1000)}\n`;
+		const reply = await host.emit("toolResult", {
+			toolName: "read",
+			texts: [body],
+			input: { path: "src/kept.ts" },
+		});
+		const key = /read_span path=(\S+)/.exec(reply?.text ?? "")?.[1];
+		expect(key).toBeDefined();
+		const pastEnd = await host.callTool("read_span", { path: key, start: 5000, end: 5199 });
+		expect(pastEnd.isError).toBeUndefined();
+		expect(pastEnd.content[0]?.text).toBe("");
+		const first = await host.callTool("read_span", { path: key, start: 1, end: 200 });
+		expect(first.isError).toBeUndefined();
+		expect(first.content[0]?.text?.split("\n")).toHaveLength(200);
+		const last = await host.callTool("read_span", { path: key, start: 801, end: 803 });
+		expect(last.isError).toBeUndefined();
+		expect(last.content[0]?.text).toContain("export function kept()");
+		const replay = await host.callTool("read_span", { path: key, start: 1, end: 200 });
+		expect(replay.isError).toBe(true);
+	});
+
 	test("a new session cannot recover the previous session's archived original", async () => {
 		const host = mount({ blobElision: true });
 		await host.emit("sessionStart", { sessionId: "shape-session-a" });

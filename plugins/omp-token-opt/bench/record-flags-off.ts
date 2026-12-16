@@ -269,6 +269,10 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 			// provider totals. A snapshot with no provider delta is a record
 			// event, so carried provider/cache fields are dropped from it.
 			const events: EmittedEvent[] = [];
+			// Running baselines advance per snapshot, not per fixture: each
+			// snapshot's deltas are against the previous snapshot in this
+			// fixture (or the fixture-start state for the first), never the
+			// fixture-start state repeated for every snapshot.
 			let lastPointCount = prevPointCount;
 			const lastProvider = { ...prevProvider };
 			for (const ev of emitted) {
@@ -283,7 +287,7 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 				}
 				const snap = payload as Record<string, unknown>;
 				const allPoints = Array.isArray(snap.points) ? snap.points : [];
-				const pts = allPoints.slice(prevPointCount);
+				const pts = allPoints.slice(lastPointCount);
 				const sum = (key: string) =>
 					pts.reduce((acc, p) => {
 						const v = (p as Record<string, unknown>)[key];
@@ -300,7 +304,7 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 				for (const key of Object.keys(prevProvider)) {
 					const v = snap[key];
 					if (typeof v === "number") {
-						const d = v - (prevProvider[key] ?? 0);
+						const d = v - (lastProvider[key] ?? 0);
 						iso[key] = d;
 						if (d !== 0) providerChanged = true;
 						lastProvider[key] = v;
@@ -309,6 +313,23 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 				if (!providerChanged) {
 					for (const key of Object.keys(prevProvider)) delete iso[key];
 					delete iso.cacheHitPct;
+				} else {
+					// Recompute from this snapshot's deltas, never carry the
+					// cumulative snapshot's percentage into the golden.
+					const denom =
+						(typeof iso.providerInput === "number" ? iso.providerInput : 0) +
+						(typeof iso.providerCacheRead === "number" ? iso.providerCacheRead : 0) +
+						(typeof iso.providerCacheWrite === "number" ? iso.providerCacheWrite : 0);
+					iso.cacheHitPct =
+						denom === 0
+							? 0
+							: Math.round(
+									((typeof iso.providerCacheRead === "number"
+										? iso.providerCacheRead
+										: 0) *
+										100) /
+										denom,
+								);
 				}
 				lastPointCount = allPoints.length;
 				events.push({ event: ev.event, payload: iso });
