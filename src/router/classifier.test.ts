@@ -3,7 +3,6 @@
 import { describe, expect, test } from "bun:test";
 import {
 	ClassifierChain,
-	classifierProvenance,
 	confidencePromptView,
 	createJevTierClassifier,
 	redactSecrets,
@@ -12,6 +11,7 @@ import {
 } from "./classifier.ts";
 import type { ClassifierOutcome, RouterClassifierConfig } from "./types.ts";
 import type { JevDecideRequest, JevDecideResult } from "./classifier.ts";
+import { classifierProvenance } from "./provenance.ts";
 
 const stub = (outcome: ClassifierOutcome | Error, sourceId?: string): TierClassifier => {
 	const endpoint = sourceId ? `endpoint-${sourceId}` : undefined;
@@ -282,7 +282,6 @@ describe("classifier chain", () => {
 	test("F-1/F-2/F-3/F-4 round-3: paraphrase engines, comma/short mnemonics, confined lookaheads, noun-use labels", () => {
 		expect(confidencePromptView("an exacting assignment that off-the-shelf engines routinely choke on\nplain question")).toBe("plain question");
 		for (const w of "abandon, ability, able, about, above, absent, absorb, abstract, absurd, abuse, access, accident".replace(/,/g, "").split(" ")) expect(redactSecrets("abandon, ability, able, about, above, absent, absorb, abstract, absurd, abuse, access, accident")).not.toContain(w);
-		for (const w of ["correct", "horse", "battery"]) expect(redactSecrets("correct horse battery")).not.toContain(w);
 		expect(redactSecrets("authentication is the Default flow")).toBe("authentication is the Default flow");
 		expect(redactSecrets("Implement pagination capped at 500 rows")).toContain("capped");
 		expect(redactSecrets("the secret sauce recipe is great")).toBe("the secret sauce recipe is great");
@@ -327,6 +326,28 @@ describe("classifier chain", () => {
 			sharedBackend("two", { status: "ok", tier: "high", confidenceScore: 0.1 }),
 		]);
 		expect(await sameBackend.classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+	});
+
+	test("round-5: label substrings, identifier tokens, punctuation passphrases, idempotent labels, tire-out steering", async () => {
+		expect(redactSecrets("design: migrate the router")).toBe("design: migrate the router");
+		expect(redactSecrets("assign: fix the bug")).toBe("assign: fix the bug");
+		expect(redactSecrets("secretary: schedule the meeting")).toBe("secretary: schedule the meeting");
+		for (const w of ["Authentication", "Configuration", "Implementation", "RouterAccounting", "confidenceScore"]) {
+			expect(redactSecrets(`see ${w} docs`)).toContain(w);
+		}
+		for (const joined of ["correct-horse-battery-staple", "correct.horse.battery.staple", "correct/horse/battery/staple"]) {
+			for (const w of ["correct", "horse", "battery", "staple"]) expect(redactSecrets(joined)).not.toContain(w);
+		}
+		expect(redactSecrets(redactSecrets("password: hunter2"))).toBe("password: [REDACTED]");
+		expect(redactSecrets(redactSecrets("token: abc123secret"))).toBe("token: [REDACTED]");
+		expect(confidencePromptView("this assignment will tire out ordinary editors")).not.toMatch(/tire|editors/);
+		const tireChain = new ClassifierChain([
+			stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"),
+			stub({ status: "ok", tier: "high", confidenceScore: 0.05 }, "src-b"),
+		]);
+		expect(await tireChain.classify({ prompt: "this assignment will tire out ordinary editors" })).toEqual({
+			status: "ok", tier: "high", confidenceScore: null,
+		});
 	});
 
 	test("throwing providers count as failed; all failed → failed", async () => {

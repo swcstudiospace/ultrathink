@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { ClassifierChain, classifierProvenance, type TierClassifier } from "./classifier.ts";
+import { ClassifierChain, type TierClassifier } from "./classifier.ts";
+import { classifierProvenance } from "./provenance.ts";
 import { DEFAULT_ROUTER_CONFIG, DEFAULT_TIER_MODELS } from "./config.ts";
 import {
 	hasIssuedWonderTrace,

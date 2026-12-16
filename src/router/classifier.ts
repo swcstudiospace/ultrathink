@@ -24,6 +24,7 @@
  * failed → "failed" (the router degrades the turn to Default; a classifier
  * failure never fails the turn and never escalates it).
  */
+import { classifierProvenance, hasRegisteredProvenance, provenanceBinding } from "./provenance.ts";
 import { isRouterTier, type ClassifierOutcome, type RouterPhase, type RouterTier } from "./types.ts";
 
 export interface ClassifierInput {
@@ -33,38 +34,14 @@ export interface ClassifierInput {
 }
 
 /**
- * Registered provenance tokens (F-5): a graft requires each provider to
- * carry a distinct token minted by classifierProvenance() at host wiring
- * time. Self-declared sourceId strings and classify identity cannot prove
- * independence (two wrappers fronting one endpoint declare different
- * strings and distinct closures), so they are necessary context, never
- * sufficient evidence on their own.
+ * Registered provenance tokens (F-5/F-6): a graft requires each provider
+ * to carry a distinct token minted by the internal provenance registry
+ * (./provenance.ts, not re-exported here or from the barrel) at host
+ * wiring time. Self-declared sourceId strings and classify identity
+ * cannot prove independence (two wrappers fronting one endpoint declare
+ * different strings and distinct closures), so they are necessary
+ * context, never sufficient evidence on their own.
  */
-const registeredProvenance = new WeakSet<object>();
-const provenanceBindings = new WeakMap<object, { id: string; endpoint: string; model: string }>();
-
-/**
- * Mint a registered provenance token bound to one actual classifier
- * source's identity (id + endpoint + model). Host wiring mints one per
- * real source; providers fronting the same source share one token (same
- * binding). A token minted without a complete binding is NOT registered
- * and can never graft: self-declared ids alone prove nothing (F-4).
- * Not re-exported from the router barrel: only internal host wiring
- * (this module's own adapters) and in-package wiring should mint.
- */
-export function classifierProvenance(id: string, endpoint?: string, model?: string): object {
-	const binding = {
-		id: typeof id === "string" ? id.trim() : "",
-		endpoint: typeof endpoint === "string" ? endpoint.trim() : "",
-		model: typeof model === "string" ? model.trim() : "",
-	};
-	const token = Object.freeze({ ...binding });
-	if (binding.id && binding.endpoint && binding.model) {
-		registeredProvenance.add(token);
-		provenanceBindings.set(token, binding);
-	}
-	return token;
-}
 
 /** One classifier provider in the chain. Implementations must not throw; the chain also guards against those that do. */
 export interface TierClassifier {
@@ -137,7 +114,7 @@ const TOOLING_DISTRESS =
 // with any task or engine reference steers even when no finite noun/verb
 // pair above matches ("off-the-shelf engines routinely choke on ...").
 const DISTRESS_VERB =
-	/\b(chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*|collaps\w*|fail\w*|struggl\w*|overwhelm\w*|cannot|can'?t|unable|defeat\w*|bury\w*|swamp\w*|sink\w*|derail\w*|paralyz\w*|crippl\w*|thwart\w*|frustrat\w*|confound\w*|baffl\w*|stump\w*|bewilder\w*|hamstrung|incapacitat\w*|exhaust\w*)\b|\bbarely\s+cop\w*\b|\bhardly\s+cop\w*\b/i;
+	/\b(chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*|collaps\w*|fail\w*|struggl\w*|overwhelm\w*|cannot|can'?t|unable|defeat\w*|bury\w*|swamp\w*|sink\w*|derail\w*|paralyz\w*|crippl\w*|thwart\w*|frustrat\w*|confound\w*|baffl\w*|stump\w*|bewilder\w*|hamstrung|incapacitat\w*|exhaust\w*|tir\w*|wear\w*|drain\w*|sap\w*|overburden\w*|overload\w*|strain\w*|fatigu\w*|enervat\w*|debilitat\w*|strand\w*)\b|\bbarely\s+cop\w*\b|\bhardly\s+cop\w*\b|\btire\s+out\b|\bwear\s+(?:out|down)\b|\bbog\s+down\b|\btie\s+up\b/i;
 const ENGINE_REFERENCE =
 	/\b(engines?|tooling|tools?|models?|systems?|platforms?|stacks?|approaches|off[-\s]the[-\s]shelf|stock|standard|routine|everyday|ordinary|typical|regular)\b/i;
 const STRONG_SURVIVAL =
@@ -164,7 +141,15 @@ const isSteeringFragment = (fragment: string): boolean =>
 	(AGENT_REFERENCE.test(fragment) && DISTRESS_VERB.test(fragment)) ||
 	(AGENT_REFERENCE.test(fragment) && STRONG_DIFFICULTY.test(fragment)) ||
 	(DISTRESS_VERB.test(fragment) && TASK_REFERENCE.test(fragment)) ||
-	(STRONG_DIFFICULTY.test(fragment) && /\b(will|would|shall|can|could|might|must)\b/i.test(fragment));
+	(STRONG_DIFFICULTY.test(fragment) && /\b(will|would|shall|can|could|might|must)\b/i.test(fragment)) ||
+	// F-5: a modal prediction tying the task/engine to an agent class
+	// ("this assignment will tire out ordinary editors") is steering
+	// whatever verb fills the predicate slot; no finite verb list can
+	// enumerate the paraphrases, so the task+agent+modal frame itself
+	// strips the fragment from the confidence view.
+	(((TASK_REFERENCE.test(fragment) || ENGINE_REFERENCE.test(fragment)) &&
+		AGENT_REFERENCE.test(fragment) &&
+		/\b(will|would|shall|should|must|can|could|might)\b/i.test(fragment)));
 
 export const confidencePromptView = (prompt: string): string => {
 	const stripped = prompt
@@ -302,12 +287,12 @@ export class ClassifierChain {
 						e.provenance === undefined ||
 						typeof e.provenance !== "object" ||
 						e.provenance === null ||
-						!registeredProvenance.has(e.provenance as object) ||
+						!hasRegisteredProvenance(e.provenance as object) ||
 						e.provider.provenance !== e.provenance
 					) return false;
 					// F-4: the token's bound identity must match the provider's
 					// captured (and still-current) id/endpoint/model exactly.
-					const binding = provenanceBindings.get(e.provenance as object);
+					const binding = provenanceBinding(e.provenance as object);
 					return (
 						binding !== undefined &&
 						binding.id !== "" &&
@@ -397,6 +382,8 @@ export function redactSecrets(text: string): string {
 	const isAmbiguousLabel = (label: string): boolean =>
 		AMBIGUOUS_LABEL.test(label) && !/\b(?:client|private|access[\s_-]?key|secret[\s_-]?key|api)/i.test(label);
 	const credPrefixLen = (value: string): number => {
+		const already = value.match(/^\[(?:REDACTED|redacted)\]/);
+		if (already) return already[0].length;
 		const quoted = value.match(/^"[^"]*"|^'[^']*'/);
 		if (quoted) return quoted[0].length;
 		const first = value.match(/^[^\s,;}\]]+/);
@@ -417,6 +404,8 @@ export function redactSecrets(text: string): string {
 	// ("then deploy", countervailing "this is easy") is never deleted
 	// before classification / donor-view comparison.
 	const strongConsumeLen = (value: string): number => {
+		const already = value.match(/^\[(?:REDACTED|redacted)\]/);
+		if (already) return already[0].length;
 		const quoted = value.match(/^"[^"]*"|^'[^']*'/);
 		if (quoted) return quoted[0].length;
 		let end = value.length;
@@ -456,7 +445,7 @@ export function redactSecrets(text: string): string {
 			// not the secret — the credential after it is. Consume both so a
 			// scheme word never eats the redaction slot.
 			.replace(
-				/\b(authorization\s*[:=]\s*)(?:bearer|basic|token|digest|negotiate|apikey|api-key)\s+(?:"[^"]+"|'[^']+'|[^\s,;}\]"']+)/gi,
+				/\b(authorization\s*[:=]\s*)(?:bearer|basic|token|digest|negotiate|apikey|api-key)\s+(?:"[^"]+"|'[^']+'|\[(?:REDACTED|redacted)\]|[^\s,;}\]"']+)/gi,
 				"$1[REDACTED]",
 			)
 			// Labeled mnemonics (incl. bare "seed"): the word sequence may
@@ -470,7 +459,7 @@ export function redactSecrets(text: string): string {
 			// space-separated passphrase is consumed whole, not just its
 			// first word.
 			.replace(
-				/((?:["']?(?:[\w.-]*?[-._])?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\n]+)/gi,
+				/((?:(?<![A-Za-z0-9_])["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)(?![A-Za-z])(?:[\w.-]*?)?["']?)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\n]+)/gi,
 				(m, label: string, value: string) => {
 					if (!isAmbiguousLabel(label)) {
 						const n = strongConsumeLen(value);
@@ -484,7 +473,7 @@ export function redactSecrets(text: string): string {
 			// as assignments consume only the credential value (one token
 			// or a quoted span), never the remainder of the line.
 			.replace(
-				/((?:["']?(?:[\w.-]*?[-._])?(?:code|pass|token|session|auth)(?![a-z])[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
+				/((?:(?<![A-Za-z0-9_])["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:code|pass|token|session|auth)(?![a-z])[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\[(?:REDACTED|redacted)\]|[^\s,;}\]]+)/gi,
 				"$1[REDACTED]",
 			)
 			// Keyword + whitespace value form (no := assignment), quoted or bare
@@ -511,9 +500,25 @@ export function redactSecrets(text: string): string {
 			// so "fix the router code and run the tests" and "pass the
 			// token through the handler" survive intact.
 			.replace(
-				/\b(code|pass|token|session|auth)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|(?!(?:the|a|an|and|or|through|to|for|into|over|under|with|without|from|this|that|these|those|it|is|are|was|were|be|been|in|on|at|by|of|as|per|via|when|after|before|then|than)\b)[^\s,;}\]]+)/gi,
+				/\b(code|pass|token|session|auth)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|\[(?:REDACTED|redacted)\]|(?!(?:the|a|an|and|or|through|to|for|into|over|under|with|without|from|this|that|these|those|it|is|are|was|were|be|been|in|on|at|by|of|as|per|via|when|after|before|then|than)\b)[^\s,;}\]]+)/gi,
 				"$1 [REDACTED]",
 			)
+			// Punctuation-joined passphrases (F-4): 4+ distinct content
+			// words joined by one consistent separator (- . /). Mixed
+			// separators, stopword segments, and file-extension endings
+			// (paths/URLs) are left alone.
+			.replace(/\b[A-Za-z]{3,12}(?:[-./][A-Za-z]{3,12}){3,}\b/g, (m) => {
+				const separators = [...m.matchAll(/[-./]/g)].map((x) => x[0]);
+				if (separators.some((s) => s !== separators[0])) return m;
+				const parts = m.split(/[-./]/);
+				const lower = parts.map((w) => w.toLowerCase());
+				const stopWords = new Set(["the", "a", "an", "and", "or", "of", "to", "in", "on", "at", "by", "for", "with", "from", "this", "that", "these", "those", "it", "is", "are", "was", "were", "be", "been", "being", "not", "no", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might", "when", "where", "which", "who", "while", "per", "via", "into", "over", "under", "after", "before", "then", "than", "as"]);
+				const extensions = new Set(["test", "json", "txt", "jsx", "tsx", "png", "jpg", "jpeg", "html", "css", "yml", "yaml", "toml", "lock", "java", "data"]);
+				if (lower.some((w) => stopWords.has(w))) return m;
+				if (new Set(lower).size !== lower.length) return m;
+				if (extensions.has(lower[lower.length - 1] ?? "")) return m;
+				return "[REDACTED]";
+			})
 			// Unlabeled multi-word mnemonics: 12+ consecutive short words
 			// (any case — a capitalized mnemonic is still a mnemonic;
 			// words may wrap across lines) with no function words and
@@ -528,11 +533,11 @@ export function redactSecrets(text: string): string {
 				const stop = new Set(["the", "a", "an", "and", "or", "are", "was", "were", "been", "being", "for", "with", "from", "this", "that", "these", "those", "into", "over", "under", "after", "before", "then", "than", "please", "in", "on", "at", "by", "of", "to", "as", "it", "its", "is", "be", "not", "no", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might", "when", "where", "which", "who", "while", "per", "via"]);
 				const out: string[] = [];
 				let seg: string[] = [];
-				const allWords = m.split(/[\s,;]+/).filter(Boolean);
 				const flush = (): void => {
 					const distinct = new Set(seg.map((w) => w.toLowerCase())).size;
+					// F-3: three content words are ordinary prose (a short
+					// task prompt), not a mnemonic; require 4+ here.
 					if (seg.length >= 4 && distinct >= Math.ceil(seg.length * 0.9)) out.push("[REDACTED]");
-					else if (seg.length === 3 && distinct === 3 && (m.includes(",") || m.includes(";") || (seg.length === allWords.length && seg.every((w) => w.length >= 4)))) out.push("[REDACTED]");
 					else out.push(...seg);
 					seg = [];
 				};
@@ -553,7 +558,16 @@ export function redactSecrets(text: string): string {
 			// tokens of 20+ letters, or 32+ letter tokens spanning enough
 			// distinct letters that a repeated-character filler (e.g. a
 			// 20k run of one letter) is not mistaken for a credential.
-			.replace(/\b(?=[A-Za-z]*[a-z])(?=[A-Za-z]*[A-Z])[A-Za-z]{12,}\b/g, "[REDACTED]")
+			// F-2: ordinary capitalized words and Pascal/camelCase
+			// identifiers (Authentication, RouterAccounting,
+			// confidenceScore) are not bare secrets; only mixed-case
+			// tokens that are not word-shaped identifiers redact here.
+			.replace(/\b[A-Za-z]{12,}\b/g, (m) =>
+				!/[a-z]/.test(m) || !/[A-Z]/.test(m) ||
+				/^(?:[A-Z][a-z]{2,}(?:[A-Z][a-z]{2,})*|[a-z]{2,}(?:[A-Z][a-z]{2,})+)$/.test(m)
+					? m
+					: "[REDACTED]",
+			)
 			.replace(/\b[A-Za-z]{20,}\b/g, (m) =>
 				new Set(m.toLowerCase()).size >= 8 ? "[REDACTED]" : m,
 			)
