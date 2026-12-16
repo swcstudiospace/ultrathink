@@ -1845,13 +1845,15 @@ export function deriveChangedSet(
 	assertRepoRootIsTopLevel(repoRoot);
 	// F-20: validate SHAs before interpolating the range: a value starting
 	// with `-` (e.g. --output=<path>) would be parsed by git as an option.
-	for (const [label, sha] of [
-		["baseSha", baseSha],
-		["headSha", headSha],
+	const resolvedBase = normalizeShaArg(repoRoot, baseSha);
+	const resolvedHead = normalizeShaArg(repoRoot, headSha);
+	for (const [label, sha, resolved] of [
+		["baseSha", baseSha, resolvedBase],
+		["headSha", headSha, resolvedHead],
 	] as const) {
-		if (!/^(?:[0-9a-fA-F]{4,40}|[0-9a-fA-F]{64})$/.test(sha))
+		if (resolved === "")
 			throw new GenerationError(
-				`deriveChangedSet requires a hex commit sha for ${label}, got ${JSON.stringify(sha)}`,
+				`deriveChangedSet requires a resolvable hex commit sha for ${label}, got ${JSON.stringify(sha)}`,
 			);
 	}
 	// Pin rename detection: repo config (diff.renames) must not change the
@@ -1863,7 +1865,7 @@ export function deriveChangedSet(
 		"--name-status",
 		"-z",
 		"-M",
-		`${baseSha}..${headSha}`,
+		`${resolvedBase}..${resolvedHead}`,
 		"--",
 	]);
 	const out: ChangedFile[] = [];
@@ -2081,7 +2083,7 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		// stays allowed, F-17) rather than be treated as not-walked
 		// while a generation is recorded.
 		!/[\x00-\x08\x0a-\x1f\x7f]/.test(path) &&
-		!path.includes("\\") &&
+		!(sep === "\\" && path.includes("\\")) &&
 		path.split("/").every(
 			(seg) =>
 				seg !== "" &&
@@ -2701,8 +2703,17 @@ export async function bootstrapGenerations(
 		const bundlePath = join(generationsDir(dir), bundleFileName(0));
 		// F-21: drop any orphan gen-0 bundle left by a crashed bootstrap
 		// (written before recordGeneration) so the retry builds fresh.
+		lock.assertHeld();
+		if (readGenerationPointer(dir) !== null)
+			throw new GenerationError(
+				`generations already exist in ${resolve(dir)}; refusing to re-bootstrap over them`,
+			);
 		for (const suffix of ["", "-wal", "-shm", "-journal", ".state.json"])
 			rmSync(`${bundlePath}${suffix}`, { force: true });
+		if (readGenerationPointer(dir) !== null)
+			throw new GenerationError(
+				`generations already exist in ${resolve(dir)}; refusing to re-bootstrap over them`,
+			);
 		// F-19: build into a scratch path and rename under assertHeld (as the
 		// apply/escalated paths do), never directly into bundlePath: if the
 		// lock is stolen mid-bootstrap a successor can commit gen-0, and a
@@ -2803,9 +2814,10 @@ export async function bootstrapGenerations(
 		};
 		// F-19: rename the scratch bundle into place only under assertHeld,
 		// dropping stale target sidecars first (mirrors apply/escalated).
-		for (const suffix of ["-wal", "-shm", "-journal"])
-			rmSync(`${bundlePath}${suffix}`, { force: true });
 		try {
+			lock.assertHeld();
+			for (const suffix of ["-wal", "-shm", "-journal"])
+				rmSync(`${bundlePath}${suffix}`, { force: true });
 			lock.assertHeld();
 			renameSync(scratchPath, bundlePath);
 		} catch (error) {
@@ -3013,7 +3025,13 @@ export async function applyGeneration(
 							"SELECT COALESCE(SUM(chunk_count), 0) AS total FROM kb_files",
 						)
 						.get()?.total ?? -1;
-				inventoryMismatch = kbSum !== countRows(db, "chunks");
+				inventoryMismatch =
+					kbSum !== countRows(db, "chunks") ||
+					db
+						.query<Record<string, never>, []>(
+							`SELECT 1 FROM (SELECT path, COUNT(*) AS n FROM chunks GROUP BY path) c LEFT JOIN kb_files k ON k.path = c.path WHERE k.path IS NULL OR k.chunk_count != c.n UNION ALL SELECT 1 FROM kb_files k WHERE k.chunk_count > 0 AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.path = k.path) LIMIT 1`,
+						)
+						.get() != null;
 			} catch {
 				inventoryMismatch = false;
 			}
@@ -3610,7 +3628,14 @@ export async function applyGeneration(
 						"SELECT COALESCE(SUM(chunk_count), 0) AS total FROM kb_files",
 					)
 					.get();
-				if ((sumRow?.total ?? -1) !== countRows(db, "chunks"))
+				if (
+					(sumRow?.total ?? -1) !== countRows(db, "chunks") ||
+					db
+						.query<Record<string, never>, []>(
+							`SELECT 1 FROM (SELECT path, COUNT(*) AS n FROM chunks GROUP BY path) c LEFT JOIN kb_files k ON k.path = c.path WHERE k.path IS NULL OR k.chunk_count != c.n UNION ALL SELECT 1 FROM kb_files k WHERE k.chunk_count > 0 AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.path = k.path) LIMIT 1`,
+						)
+						.get() != null
+				)
 					throw new GenerationError(
 						"integrity check failed: chunk total does not equal sum of kb_files.chunk_count",
 					);

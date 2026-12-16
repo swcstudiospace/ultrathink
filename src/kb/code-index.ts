@@ -698,7 +698,10 @@ export function readContainedRepoFile(
 		// between validation and open. O_NOFOLLOW mode keeps opening the
 		// resolved target, whose final component cannot be a symlink.
 		const walkedPath = rawRepoJoin(rootReal, repoRelSegs(relPath));
-		const openPath = nofollow === undefined ? walkedPath : target;
+		// F-20: always open the validated real target, never the lexical
+		// walked path, so a swapped intermediate component cannot redirect
+		// the open to a same-inode hardlink under another name.
+		const openPath = target;
 		// O_NONBLOCK: a FIFO/device swapped in after validation must fail the
 		// fstat isFile check below instead of blocking the open indefinitely.
 		fd = openSync(openPath, constants.O_RDONLY | (nofollow ?? 0) | (constants.O_NONBLOCK ?? 0));
@@ -725,7 +728,6 @@ export function readContainedRepoFile(
 		// pre-open canonical/requested segs: a mid-open swap of an intermediate
 		// component to an excluded dir (kb/, node_modules, .git) or a walked
 		// alias into one must fail closed even when the inode matches.
-		if (isExcludedPath(requestedSegs)) return null;
 		for (const p of [again, ...(walkedReal !== undefined ? [walkedReal] : [])]) {
 			const segs = relative(rootReal, p)
 				.split(sep)
@@ -746,7 +748,6 @@ export function readContainedRepoFile(
 		// the validated target (case-folded equality only, for
 		// case-insensitive filesystems) before trusting the fd.
 		if (
-			!procPresent &&
 			walkedReal !== undefined &&
 			walkedReal !== again &&
 			walkedReal.toLowerCase() !== again.toLowerCase()
@@ -784,10 +785,7 @@ export function readContainedRepoFile(
 				// must still stat to the opened inode, realpath-contained
 				// and non-excluded, so a stripped spelling through a symlink
 				// to the same inode outside the root cannot bind the fd.
-				const acceptable = new Set<string>([
-					again,
-					...(walkedReal !== undefined ? [walkedReal] : []),
-				]);
+				const acceptable = new Set<string>([again]);
 				// F-16: case-insensitive filesystems may spell the fd path
 				// with different component casing than `again`/`walkedReal`;
 				// match case-folded (dev/ino below still proves same inode).
@@ -922,13 +920,17 @@ export function walkRepoSource(
 	} catch {
 		// Unreadable root: visit() below fails on readdir as before.
 	}
-	// realDir -> visited canonically (logical path == realpath/root).
-	// An alias-first visit must not suppress the canonical visit: a later
-	// canonical arrival walks again (duplicates deduped at the end), while
-	// an alias arriving after the canonical visit is suppressed.
-	const visitedDirs = new Map<string, boolean>();
+	// Each distinct logical path is walked in its own right (canonical dir
+	// and every symlink alias to it), so files are reported under every
+	// per-link logical path; only an ancestor-cycle (same real dir already
+	// on the current logical chain) is suppressed.
 	const out: WalkedFile[] = [];
-	const visit = (dir: string, logicalRel: string[] = [], isRoot = false): void => {
+	const visit = (
+		dir: string,
+		logicalRel: string[] = [],
+		isRoot = false,
+		ancestors: readonly string[] = [],
+	): void => {
 		let realDir = dir;
 		try {
 			realDir = repoRealpathSync(dir);
@@ -946,12 +948,7 @@ export function walkRepoSource(
 			isRoot ||
 			(logicalRel.length === realRelSegs.length &&
 				logicalRel.every((seg, i) => seg === realRelSegs[i]));
-		// F-19: no platform-based case-fold canonicalisation: non-Linux
-		// includes case-sensitive filesystems (APFS case-sensitive, WSL
-		// ext4) where `Src`/`src` are distinct and folding would suppress
-		// one. A case-variant alias visit is merely non-canonical here;
-		// the canonical re-walk still runs and reporting uses real segments.
-		const isCanonical = isExactCanonical;
+		void isExactCanonical;
 		// Key by dev+ino, not realpath string: case-insensitive filesystems
 		// (APFS) can realpath the same inode with different casing, missing
 		// the map and double-walking/deduping by case-variant strings.
@@ -962,10 +959,11 @@ export function walkRepoSource(
 		} catch {
 			// Fall back to the path string.
 		}
-		const wasCanonical = visitedDirs.get(dirKey);
-		if (wasCanonical === true) return;
-		if (wasCanonical === false && !isCanonical) return;
-		visitedDirs.set(dirKey, isCanonical);
+		// F-16: suppress only a cycle back to an ancestor real dir; a
+		// distinct alias logical path to the same dir walks again so its
+		// per-link files are reported under the alias path.
+		if (ancestors.includes(dirKey)) return;
+		const childAncestors = [...ancestors, dirKey];
 		const entries = readdirSync(dir, { withFileTypes: true })
 			.slice()
 			.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -1010,7 +1008,7 @@ export function walkRepoSource(
 				if (st.isDirectory()) {
 					if (targetExcluded) continue;
 					if (targetRel[0] === "kb" && targetRel.length > 1) continue;
-					visit(full, [...logicalRel, entry.name]);
+					visit(full, [...logicalRel, entry.name], false, childAncestors);
 				} else if (st.isFile()) {
 					if (targetExcluded) continue;
 					// F-17: mirror the regular-file guard - a symlink to the
@@ -1037,7 +1035,7 @@ export function walkRepoSource(
 					// to one dedup key. `realRelSegs` comes from
 					// relative(rootReal, realDir) for a contained dir, so
 					// it cannot climb out of the tree here.
-					const linkRel = [...realRelSegs, entry.name];
+					const linkRel = logicalOwnRel;
 					out.push({ path: linkRel.join("/"), bytes: st.size });
 				}
 				continue;
@@ -1086,7 +1084,7 @@ export function walkRepoSource(
 				// Root-only `kb/` vendored-tree exclusion: nested `kb` dirs (e.g.
 				// `.ultrathink/kb`) hold wiki-mirror markdown the index consumes.
 				if (entry.name === "kb" && dir === abs) continue;
-				visit(full, [...logicalRel, entry.name]);
+				visit(full, [...logicalRel, entry.name], false, childAncestors);
 			} else if (entry.isFile()) {
 				if (LOCKFILES.has(entry.name)) continue;
 				const dot = entry.name.lastIndexOf(".");
@@ -1097,7 +1095,7 @@ export function walkRepoSource(
 				// F-17: under a canonical dir report real parent segments +
 				// the on-disk entry name, not realpath's final-component
 				// casing, so the path matches the git (pinned) spelling.
-				const rel = (isCanonical ? [...realRelSegs, entry.name] : entryTargetRel).join("/");
+				const rel = [...logicalRel, entry.name].join("/");
 				let bytes: number;
 				try {
 					bytes = statSync(full).size;
@@ -1198,6 +1196,9 @@ function backfillKbFiles(db: Database): void {
 		.all()) {
 		insert.run(chunkRow.path, "", chunkRow.n, headSha);
 	}
+	db.exec(
+		"DELETE FROM kb_files WHERE chunk_count > 0 AND NOT EXISTS (SELECT 1 FROM chunks WHERE chunks.path = kb_files.path)",
+	);
 }
 
 /** Lowercased unique whitespace/punctuation tokens for the degraded lexical path. */
@@ -1342,7 +1343,13 @@ export function migrateIndexDb(db: Database): void {
 				}
 				expectedChunks ??=
 					db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM chunks").get()?.n ?? 0;
-				needsBackfill = kbSum !== expectedChunks;
+				needsBackfill =
+					kbSum !== expectedChunks ||
+					db
+						.query<Record<string, never>, []>(
+							`SELECT 1 FROM (SELECT path, COUNT(*) AS n FROM chunks GROUP BY path) c LEFT JOIN kb_files k ON k.path = c.path WHERE k.path IS NULL OR k.chunk_count != c.n UNION ALL SELECT 1 FROM kb_files k WHERE k.chunk_count > 0 AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.path = k.path) LIMIT 1`,
+						)
+						.get() != null;
 			}
 		}
 		if (needsBackfill)

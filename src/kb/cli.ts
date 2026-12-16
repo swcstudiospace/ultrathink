@@ -485,8 +485,17 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 		const buf = Buffer.alloc(64 * 1024);
 		let total = 0;
 		for (;;) {
-			const n = readSync(fd, buf, 0, buf.length, null);
-			if (n <= 0) break;
+			let n: number;
+			try {
+				n = readSync(fd, buf, 0, buf.length, null);
+			} catch (error) {
+				const code = (error as { code?: string })?.code;
+				if (code === "EAGAIN" || code === "EWOULDBLOCK")
+					return { id: `${p}:blocked-eagain`, blocked: true };
+				throw error;
+			}
+			if (n === 0) break;
+			if (n < 0) return { id: `${p}:blocked-read`, blocked: true };
 			total += n;
 			// F-16: past the in-memory size, stream-hash the whole file
 			// (identity bound to content, not size/mtime/ino); past a
@@ -652,7 +661,13 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// without a delimiter (OAUTH, AUTHKEY, MYAUTH) that are neither a
 		// whole AUTH segment nor a strong TOKEN/SECRET/etc. segment. An
 		// AUTHOR segment does not count.
-		const hasAuthSubstring = upperKey.includes("AUTH") && !segments.includes("AUTHOR");
+		const hasAuthorSegment = segments.some(
+			(s) =>
+				s.startsWith("AUTHOR") &&
+				!s.startsWith("AUTHORIZATION") &&
+				!s.startsWith("AUTHORISATION"),
+		);
+		const hasAuthSubstring = upperKey.includes("AUTH") && !hasAuthorSegment;
 		const strong =
 			segments.some((s) =>
 				["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS"].includes(s),

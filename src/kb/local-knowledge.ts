@@ -497,7 +497,7 @@ export function buildDigest(input: {
 	const note =
 		input.note && noteBudget > 0 ? ` ${capLine(collapseWhitespace(input.note), noteBudget)}` : "";
 	const header = `${baseHeader}${note}`;
-	let digest = header.slice(0, maxChars);
+	let digest = capLine(header, maxChars);
 	const index = input.docs.find((doc) => doc.path === INDEX);
 	const others = input.docs.filter((doc) => doc.path !== INDEX);
 	const append = (doc: { path: string; content: string }, budget: number) => {
