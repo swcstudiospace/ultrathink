@@ -1909,8 +1909,11 @@ export function targetsPluginSource(
 					let cfg = "";
 					if (lowF === "-f" || lowF === "--config") cfg = toks[k + 1] ?? "";
 					else if (/^--config=/.test(lowF)) cfg = rawF.slice("--config=".length);
-					else if (/^-[a-z]*f.+/.test(lowF) && !lowF.startsWith("--") && !lowF.startsWith("-o"))
-						cfg = rawF.slice(rawF.lastIndexOf("f") + 1).replace(/^=/, "");
+					else if (/^-[a-z]*f.+/.test(lowF) && !lowF.startsWith("--") && !lowF.startsWith("-o")) {
+						// The config value follows the flag f itself (at the end of the /^-[a-z]*f/ match), not the last f in the token -- a path like /tmp/sshconf contains its own f, which lastIndexOf would wrongly slice on, emptying cfg.
+						const fMatch = /^-[a-z]*f/.exec(lowF);
+						cfg = rawF.slice((fMatch?.[0] ?? "-f").length).replace(/^=/, "");
+					}
 					if (cfg.length > 0 && cfg.toLowerCase() !== "none") return true;
 				}
 				// ssh -o ProxyCommand=CMD (and LocalCommand with PermitLocalCommand) runs CMD locally before connecting: the launched command is an option value, never the first token, so unwrap it and recurse (`ssh -o ProxyCommand='python3 /tmp/p.py' host`).
