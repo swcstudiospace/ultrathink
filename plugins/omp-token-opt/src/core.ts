@@ -591,7 +591,7 @@ function stringValues(raw: unknown): string[] {
 
 /**
  * True when this call would write this plugin's own source tree, in either of the two dangerous shapes:
- * (1) a write-like tool (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`, any spelling) whose path-valued field resolves under PLUGIN_ROOT — read-only and other known non-shell tools (Read/Grep, this plugin's own read_span/graph tools) carrying such a path are never flagged, honouring the write-like-only contract; and
+ * (1) a write-like tool (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`, any spelling) whose path-valued field resolves under PLUGIN_ROOT - read-only and other known non-shell tools (Read/Grep, this plugin's own read_span/graph tools) carrying such a path are never flagged, honouring the write-like-only contract; and
  * (2) a shell-like, unknown, or delegation tool whose command field merely mentions the tree (`cp payload <root>/src/host/muse-cli.ts`, `echo ... > hooks/muse-pre-tool`, `sed -i ... <path>`, `bash ./setup.sh` run from the plugin root): any path-like word of the command resolving under PLUGIN_ROOT against `cwd` flags it, as does a whole command value that is itself such a path. Free-text fields (content/text/payload prose) are never scanned.
  * `cwd` resolves relative targets; absent/empty, the process cwd is used.
  */
@@ -717,7 +717,7 @@ function sanitizedEnv(): Record<string, string> {
 	return env;
 }
 
-/** Canonical (realpath) form of `path` when it resolves into a trusted location; a lexical dirname check accepts traversal/symlink escapes to workspace binaries. Homebrew `bin` entries are symlinks into `<prefix>/Cellar/<pkg>/<version>/bin/`, so a Cellar bin reached from a trusted-dir entry is trusted too — never on the Cellar-shaped canonical path alone, whose prefixes (`/Cellar`, a user-writable Homebrew prefix) are attacker-creatable. */
+/** Canonical (realpath) form of `path` when it resolves into a trusted location; a lexical dirname check accepts traversal/symlink escapes to workspace binaries. Homebrew `bin` entries are symlinks into `<prefix>/Cellar/<pkg>/<version>/bin/`, so a Cellar bin reached from a trusted-dir entry is trusted too - never on the Cellar-shaped canonical path alone, whose prefixes (`/Cellar`, a user-writable Homebrew prefix) are attacker-creatable. */
 /** Current uid from the process/passwd entry, or null when unavailable (then only root ownership is trusted). */
 function currentUid(): number | null {
 	try {
@@ -835,7 +835,7 @@ async function runRtk(
 	return { text: run.text, exitCode: run.exitCode };
 }
 
-/** True when `next` starts a shell expansion (`$VAR`, `${...}`, `$(...)`, `$'...'`, `$"..."`, positional/special params) — any expansion outside single quotes can alter the command's semantics, so a breakout check that allows it does not prove the rewrite equals the original. */
+/** True when `next` starts a shell expansion (`$VAR`, `${...}`, `$(...)`, `$'...'`, `$"..."`, positional/special params) - any expansion outside single quotes can alter the command's semantics, so a breakout check that allows it does not prove the rewrite equals the original. */
 function isExpansionStart(next: string | undefined): boolean {
 	return next !== undefined && /[_A-Za-z0-9{(*@#?$!'"-]/.test(next);
 }
