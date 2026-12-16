@@ -11,7 +11,7 @@
  * xml.ts; it does not replace it - `checkUpliftXml` keeps the legacy five-child skeleton
  * for its existing callers (host gates, fallback) but was tightened in this PR
  * (direct-root-child, root-namespace, inert-region-aware presence; self-closing
- * counts - see SUMMARY-UTAG.md), and grammar validation is the stricter gate
+ * counts), and grammar validation is the stricter gate
  * applied to canonical records.
  *
  * Cross-unit note (P-SPE-23 Wave 2): the FSM graph-state record (enhancement 9, U-SHAPE /
