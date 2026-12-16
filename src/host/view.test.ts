@@ -97,6 +97,20 @@ describe("buildPlanView", () => {
 		// 4 bogus-kind nodes derive at critique default (8 each), not MIN_BRANCHES.
 		expect(view.promptAccounting).toContain("32 branches");
 	});
+	test("F-28: partial stamps (branch-phase node without selectionAttempts) still yield stamp accounting and fullPromptXml", () => {
+		const r = record();
+		for (const [i, n] of (r.graph?.nodes ?? []).entries()) {
+			const rec = n as unknown as Record<string, unknown>;
+			rec.branchAttempts = 8;
+			if (i === 0) {
+				delete rec.selectionAttempts;
+				rec.degraded = true;
+			} else rec.selectionAttempts = 1;
+		}
+		const view = buildPlanView(r, 1);
+		expect(view.promptAccounting).toContain("32 branches + 3 selections");
+		expect(view.fullPromptXml).toBe("<x/>");
+	});
 	test("F-27: forged null node/clarification entries fail closed instead of throwing", () => {
 		const forged = record();
 		(forged.graph!.nodes as unknown[]).push(null, undefined);

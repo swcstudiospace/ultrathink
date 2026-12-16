@@ -565,13 +565,17 @@ export function validateBranchSelection(
 					? Number.isInteger(request.candidateCount) &&
 						request.candidateCount >= 0 &&
 						request.candidateCount <= MAX_BRANCHES
-						? // F-30: parsed presented indices govern when their count corroborates
-							// the count stamp (gapped survivors 2,5,7: reply 1 was never
-							// presented and must reprompt here, not degrade downstream);
-							// otherwise (index-less/mismatched/injected) fall back 1..count.
+						? // F-26: parsed presented indices govern whenever every candidate opening in the section is indexed (gapped survivors 2,5,7 with a mismatched count stamp: reply 1 was never presented and must reprompt here, not degrade downstream; reply 7 is correct), whatever the stamp count; index-less/injected openings (indexed count != openings) fall back to the stamp's contiguous 1..count.
 							(() => {
-								const parsed = presentedCandidateIndices(request.user ?? "");
-								return parsed.length === request.candidateCount && parsed.length > 0
+								const userText = request.user ?? "";
+								const parsed = presentedCandidateIndices(userText);
+								const open = userText.indexOf("<candidates>");
+								const close = open === -1 ? -1 : userText.indexOf("</candidates>", open);
+								const openings =
+									open === -1 || close === -1
+										? 0
+										: (userText.slice(open + "<candidates>".length, close).match(/<candidate[\s>]/g) ?? []).length;
+								return parsed.length > 0 && parsed.length === openings
 									? parsed
 									: Array.from({ length: request.candidateCount }, (_, i) => i + 1);
 							})()

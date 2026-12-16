@@ -115,6 +115,19 @@ describe("buildGraphView", () => {
 		expect(built?.promptAccounting).not.toContain("999 branches");
 	});
 
+	test("F-28: partial stamps (node without selectionAttempts) still yield stamp accounting", () => {
+		const g: ThoughtGraph = {
+			...SMALL,
+			nodes: SMALL.nodes.map((n, i) => ({
+				...n,
+				branchAttempts: 8,
+				...(i === 0 ? {} : { selectionAttempts: 1 }),
+			})),
+		};
+		const built = buildGraphView(record(g));
+		expect(built?.promptAccounting).toContain("32 branches + 3 selections");
+	});
+
 	test("is null without a graph, without nodes, for the boilerplate fallback and for malformed graphs", () => {
 		const fallback: ThoughtGraph = {
 			goal: FALLBACK_GRAPH.goal,

@@ -299,7 +299,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		goal: bound(
 			hasSplitPairTexts([
 				flat(graph.goal),
-				...cleanRead.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
+				...read.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
 			])
 				? ""
 				: sanitizeInstalledText(selectorCandidateText(flat(graph.goal))),
@@ -368,21 +368,27 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	const stampedLine = ((): string | undefined => {
 		let branches = 0;
 		let selections = 0;
+		let stampedAny = false;
 		for (const item of read) {
 			if (!isNodeKind(item.kind)) return undefined;
-			if (!Number.isInteger(item.branchAttempts) || (item.branchAttempts ?? -1) < 0)
+			// F-28: partial stamps are genuine (branch-phase degraded node: branchAttempts only) and a reported zero-attempt call stamps 0; missing contributes 0, present-but-invalid rejects. The derived-floor guard after derivedLine rejects laundered low sums.
+			if (
+				item.branchAttempts !== undefined &&
+				(!Number.isInteger(item.branchAttempts) || item.branchAttempts < 0)
+			)
 				return undefined;
-			if (!Number.isInteger(item.selectionAttempts) || (item.selectionAttempts ?? -1) < 0)
+			if (
+				item.selectionAttempts !== undefined &&
+				(!Number.isInteger(item.selectionAttempts) || item.selectionAttempts < 0)
+			)
 				return undefined;
-			// F-27: zero branch stamps in a persisted record are never measured spend (genuine attempts stamp >=1; skips carry no stamp) -- self-consistent zero stamps + matching forged line must not present as zero-spend.
-			if (item.branchAttempts === 0) return undefined;
-			if (item.selectionAttempts === 0) return undefined;
-			branches += item.branchAttempts!;
-			selections += item.selectionAttempts!;
+			if (item.branchAttempts !== undefined || item.selectionAttempts !== undefined)
+				stampedAny = true;
+			branches += item.branchAttempts ?? 0;
+			selections += item.selectionAttempts ?? 0;
 		}
-		// F-28: stamp sums below the kind-default floor (5/node, mirroring
-		// view.ts's trim-aware derived floor) are laundered low spend.
-		if (branches < read.length * 5) return undefined;
+		if (!stampedAny) return undefined;
+		// F-28: stamp sums below the trim-aware derived floor are laundered low spend -- enforced against derivedLine below (a flat 5/node floor rejected genuine partial-stamp records).
 		// F-28: a recorded line mismatching the stamp sums is unauthenticated,
 		// exactly as host/view measuredPromptAccounting treats it: fall back
 		// to the unstamped derivation below instead of showing stamp sums.
@@ -435,7 +441,17 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	const derivedLine = promptAccounting(unstamped);
 	const derivedMatch = /^\d+ graph \+ \d+ node trees \((\d+) branches/.exec(derivedLine);
 	if (derivedMatch && Number(derivedMatch[1]) > 48) view.branchBudgetExceeded = true;
-	if (stampedLine !== undefined) view.promptAccounting = `${stampedLine} (derived)`;
+	const stampedMatch =
+		stampedLine !== undefined
+			? /^\d+ graph \+ \d+ node trees \((\d+) branches/.exec(stampedLine)
+			: null;
+	if (
+		stampedLine !== undefined &&
+		stampedMatch &&
+		derivedMatch &&
+		Number(stampedMatch[1]) >= Number(derivedMatch[1])
+	)
+		view.promptAccounting = `${stampedLine} (derived)`;
 	else if (hasStamp) view.promptAccounting = `${derivedLine} (derived)`;
 	return view;
 }

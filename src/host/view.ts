@@ -434,16 +434,14 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 	for (const raw of rawNodes) {
 		if (!isRecord(raw)) return undefined;
 		if (typeof raw.kind !== "string" || !VALID_KINDS.includes(raw.kind)) return undefined;
-		if (!isNonNegativeInt(raw.branchAttempts) || !isNonNegativeInt(raw.selectionAttempts))
+		// F-28: partial stamps are genuine -- a branch-phase degraded node has branchAttempts but no selectionAttempts (selection never ran), and a reported zero-attempt call stamps 0. A missing stamp contributes 0; only a present-but-invalid stamp rejects. The derived-floor check below still rejects laundered low sums.
+		if (raw.branchAttempts !== undefined && !isNonNegativeInt(raw.branchAttempts))
 			return undefined;
-		// F-27: a zero branch stamp in a persisted record is never measured spend (a genuine attempt stamps >=1 before the call; graph-failure skips carry no stamp) -- self-consistent zero stamps + a matching forged line must not present as a (derived) zero-spend line. Fall back to the derived line.
-		if (raw.branchAttempts === 0) return undefined;
-		// F-28: a forged fully-stamped 1-branch/0-selection record must not
-		// present as measured spend below the derived floor.
-		if (raw.selectionAttempts === 0) return undefined;
-		stamped = true;
-		branches += raw.branchAttempts;
-		selections += raw.selectionAttempts;
+		if (raw.selectionAttempts !== undefined && !isNonNegativeInt(raw.selectionAttempts))
+			return undefined;
+		if (raw.branchAttempts !== undefined || raw.selectionAttempts !== undefined) stamped = true;
+		branches += Number(raw.branchAttempts ?? 0);
+		selections += Number(raw.selectionAttempts ?? 0);
 	}
 	if (!stamped) return undefined;
 	// F-28: stamp sums below the trim-aware derived floor are laundered low spend.
@@ -484,6 +482,32 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	});
 	// F-26: judge node texts graph-wide first -- a split directive across a node boundary (imp-ing ending one node, omission imperative starting its successor) passes per-node sanitisation alone yet rejoins in the rendered plan.
 	const crossCleanedNodes = sanitizeInstalledGraph(graphNodes);
+	// F-30: judge every text this view renders together -- goal vs clarifications, clarification vs clarification, step titles vs clarifications/goal, and fullPromptXml vs any of them. Per-field checks against node texts alone let a forged imp-ing half in goal/a step title and an omission half in a clarification answer both render and reassemble downstream.
+	const jointSplitPair = hasSplitPairTexts([
+		typeof graph?.goal === "string" ? graph.goal : "",
+		...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
+		...(Array.isArray(record.clarifications)
+			? record.clarifications
+					.filter((c) => typeof c === "object" && c !== null)
+					.flatMap((c) => {
+						const opts = Array.isArray(c.options) ? c.options : [];
+						const def = typeof c.default === "string" ? c.default : undefined;
+						const rec =
+							opts.find((o) => typeof o?.label === "string" && o.label === def)?.label ?? def ?? "";
+						return [
+							typeof c.question === "string" ? c.question : "",
+							typeof c.answer === "string" ? c.answer : "",
+							typeof rec === "string" ? rec : "",
+						];
+					})
+			: []),
+		...(Array.isArray(plan?.subIssues)
+			? plan.subIssues.flatMap((row) =>
+					typeof row?.item === "string" ? [row.item] : [],
+				)
+			: []),
+		typeof record.result?.xml === "string" ? record.result.xml.replace(/<[^>]*>/g, " ") : "",
+	]);
 	const nodes: PlanView["nodes"] = graphNodes.map((node, nodeIndex) => {
 		const issue = tracking?.linear?.nodes?.[node.id];
 		const planSteps = (Array.isArray(plan?.subIssues) ? plan.subIssues : [])
@@ -526,7 +550,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					step: i + 1,
 					title,
 				}));
-		const steps = derivedSteps;
+		const steps = jointSplitPair
+			? derivedSteps.map((s) => ({ ...s, title: "" }))
+			: derivedSteps;
 		const notionUrl = tracking?.notion?.nodes?.[node.id];
 		const conclusion = sanitizedConclusion;
 		return {
@@ -562,10 +588,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			const rawRecommended = recommended ?? "";
 			const answerPair =
 				rawAnswer !== "" &&
-				hasSplitPairTexts([rawAnswer, typeof c.question === "string" ? c.question : "", rawRecommended, ...nodeTexts]);
+				(jointSplitPair ||
+					hasSplitPairTexts([rawAnswer, typeof c.question === "string" ? c.question : "", rawRecommended, ...nodeTexts]));
 			const recommendedPair =
 				rawRecommended !== "" &&
-				hasSplitPairTexts([rawRecommended, typeof c.question === "string" ? c.question : "", rawAnswer, ...nodeTexts]);
+				(jointSplitPair ||
+					hasSplitPairTexts([rawRecommended, typeof c.question === "string" ? c.question : "", rawAnswer, ...nodeTexts]));
 			const answer = answerPair
 				? ""
 				: rawAnswer !== ""
@@ -579,7 +607,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			return {
 				id: c.id,
 				// F-26: forged non-string question must fail closed like title/thinking/conclusion, never reach text.split.
-				question: hasSplitPairTexts([
+				question: jointSplitPair || hasSplitPairTexts([
 					typeof c.question === "string" ? c.question : "",
 					...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
 				])
@@ -612,6 +640,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(record.skill ? { skill: record.skill.name } : {}),
 		...(plan?.graphId ? { graphId: plan.graphId } : {}),
 		...(typeof graph?.goal === "string" &&
+		!jointSplitPair &&
 		!hasSplitPairTexts([
 			graph.goal,
 			...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
@@ -630,6 +659,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		record.result.xml !== "" &&
 		!branchExceeded &&
 		!accountingLaundered &&
+		!jointSplitPair &&
 		!hasSplitPairTexts([
 			record.result.xml.replace(/<[^>]*>/g, " "),
 			...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
