@@ -295,18 +295,21 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		}
 		// Persisted thinking/conclusion are unauthenticated record text:
 		// render only after the independent installed-text sanitisation.
+		const nodeJoint =
+			goalJoint &&
+			hasPairHalfTexts([str(source.title), str(source.question), str(source.thinking), str(source.conclusion)]);
 		const [sanThinking, sanConclusion] = sanitizeNodePair(thinking, block(source.conclusion));
-		thinking = goalJoint ? "" : sanThinking;
-		const conclusion = source.degraded || goalJoint ? "" : sanConclusion;
+		thinking = nodeJoint ? "" : sanThinking;
+		const conclusion = source.degraded || nodeJoint ? "" : sanConclusion;
 		// F-27: persisted question text is unauthenticated steering surface
 		// exactly like thinking/conclusion: sanitise before it can ride
 		// verbatim into nodeSteps or the rendered question field.
-		const question = goalJoint ? "" : sanitizeInstalledText(selectorCandidateText(flat(source.question)));
+		const question = nodeJoint ? "" : sanitizeInstalledText(selectorCandidateText(flat(source.question)));
 		const steps = nodeSteps(thinking, conclusion, question);
 		if (steps.length > STEPS_MAX) ctx.truncated = true;
 		const node: GraphViewNode = {
 			id,
-			title: goalJoint ? "" : bound(
+			title: nodeJoint ? "" : bound(
 				sanitizeInstalledText(selectorCandidateText(flat(source.title))),
 				TITLE_MAX,
 				ctx,
@@ -331,7 +334,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	const view: GraphView = {
 		version: 1,
 		goal: bound(
-			goalJoint
+			goalJoint && hasPairHalfTexts([flat(graph.goal)])
 				? ""
 				: sanitizeInstalledText(selectorCandidateText(flat(graph.goal))),
 			GOAL_MAX,
@@ -418,7 +421,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			branches += item.branchAttempts ?? 0;
 			selections += item.selectionAttempts ?? 0;
 		}
-		if (!stampedAny || branches > 48) return undefined;
+		if (!stampedAny) return undefined;
 		// F-28: stamp sums below the trim-aware derived floor are laundered low spend -- enforced against derivedLine below (a flat 5/node floor rejected genuine partial-stamp records).
 		// F-28: a recorded line mismatching the stamp sums is unauthenticated,
 		// exactly as host/view measuredPromptAccounting treats it: fall back

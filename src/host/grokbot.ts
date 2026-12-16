@@ -593,7 +593,11 @@ export function validateBranchSelection(
 								const section = candidateSection(request.user ?? "");
 								const openings = section ? (section.match(/<candidate(?=[\s>])/g)?.length ?? 0) : 0;
 								const indexed = section ? (section.match(/<candidate index="\d+"/g)?.length ?? 0) : 0;
-								if (parsed.length > 0 && openings > 0 && indexed === openings) return parsed;
+								if (parsed.length > 0 && openings > 0 && indexed === openings) {
+									const contiguousFromOne = parsed.every((k, i) => k === i + 1);
+									return contiguousFromOne ? [] : parsed;
+								}
+								if (openings > 0) return [];
 								return Array.from({ length: request.candidateCount }, (_, i) => i + 1);
 							})()
 						: []

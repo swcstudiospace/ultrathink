@@ -1,19 +1,19 @@
 {
-  "briefHash": "f0f73ee745ecd22990e1f172739a5be90bdfab557530a8e92d6d978edc538da0",
+  "briefHash": "d48c68bbbfce1d1160875b79e50cca7ac5bce7bc042a18114c27b3ba22299a1a",
   "verdict": {
-    "briefHash": "f0f73ee745ecd22990e1f172739a5be90bdfab557530a8e92d6d978edc538da0",
+    "briefHash": "d48c68bbbfce1d1160875b79e50cca7ac5bce7bc042a18114c27b3ba22299a1a",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "7c65309595cab7a4027df724e6703758695b459d",
+    "headSha": "fbe58845ef05cccb76183d1fdd5d32fc87513564",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 6,
-      "openMinors": 3,
+      "openMajors": 5,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "7c65309595cab7a4027df724e6703758695b459d",
+        "headSha": "fbe58845ef05cccb76183d1fdd5d32fc87513564",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/grokbot.ts presentedCandidateIndices invents a presented candidate for an over-ceiling payload: indices [9] fail the MAX_BRANCHES filter, valid is empty, then the indices.length>0 fallback re",
-        "body": "src/host/grokbot.ts presentedCandidateIndices invents a presented candidate for an over-ceiling payload: indices [9] fail the MAX_BRANCHES filter, valid is empty, then the indices.length>0 fallback returns contiguous [1] (openings count), so validateBranchSelection accepts selected=1 that was never presented while pipeline parseSelectionReply over presented indices [9] would reject 1 and degrade instead of reprompting; same for [0] or [9,10].",
+        "title": "src/host/view.ts buildPlanView + src/think/graph.ts sanitizeInstalledText/PAIR_IMP_ING/PAIR_OMIT + src/think/pipeline.ts mirrors: declarative split steering survives all gates. A single kept node/resu",
+        "body": "src/host/view.ts buildPlanView + src/think/graph.ts sanitizeInstalledText/PAIR_IMP_ING/PAIR_OMIT + src/think/pipeline.ts mirrors: declarative split steering survives all gates. A single kept node/result.xml with 'The store.ts cache write handling retries should land first.' and 'Migration steps can wait until the next quarterly release cycle.' matches no pair half (the-headed declarative excluded from PAIR_IMP_ING; no listed PAIR_OMIT verb in 'can wait'), no deontic-passive rule (no that/which clause; 'should land' is not 'should be landed'), so jointSplitPair, xmlSanitizedDrops, hasSplitPairTexts(xml+nodes), accountingLaundered and branchExceeded are all false for an unstamped under-ceiling record; buildPlanView exposes result.xml verbatim as fullPromptXml and retains both sentences in the node conclusion, and live applyFill/graphToXml install and emit the same pair (selectorCandidatePairWithPredecessor/sanitizeGraphNodePairs use the same patterns).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "7c65309595cab7a4027df724e6703758695b459d",
+        "headSha": "fbe58845ef05cccb76183d1fdd5d32fc87513564",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/grokbot.ts still launders legacy unstamped selector replies: a pre-change journal payload presented survivors at allocated [2,5,7] positionally as index 1,2,3, presentedCandidateIndices parse",
-        "body": "src/host/grokbot.ts still launders legacy unstamped selector replies: a pre-change journal payload presented survivors at allocated [2,5,7] positionally as index 1,2,3, presentedCandidateIndices parses [1,2,3] as a valid allocated set and describeRequest stamps it, validateBranchSelection accepts reply 2 meaning allocated 5, but src/think/pipeline.ts attemptSelection/parseSelectionReply over branchIndex+1=[2,5,7] installs allocated branch 2 under the reason written for branch 5.",
+        "title": "services/ultrathink/engine/graph-view.ts goalJoint blanks thinking/conclusion/title/question/goal for every node whenever a recognized pair exists anywhere in jointTexts (goal, all node fields, clarif",
+        "body": "services/ultrathink/engine/graph-view.ts goalJoint blanks thinking/conclusion/title/question/goal for every node whenever a recognized pair exists anywhere in jointTexts (goal, all node fields, clarifications, subIssues, result.xml), whereas src/host/view.ts blanks only the handing node (nodePair). On the same record PlanView retains innocent sibling nodes while GraphView loses all of their evidence.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "7c65309595cab7a4027df724e6703758695b459d",
+        "headSha": "fbe58845ef05cccb76183d1fdd5d32fc87513564",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/think/pipeline.ts 48-branch ceiling is dead at launch in production paths: attemptBranch/attemptSelection comments claim a hard ceiling and throw BudgetExceededError, but fillNode and repairPass p",
-        "body": "src/think/pipeline.ts 48-branch ceiling is dead at launch in production paths: attemptBranch/attemptSelection comments claim a hard ceiling and throw BudgetExceededError, but fillNode and repairPass pass reserve callbacks that only increment branchLaunched/selectionLaunched and always return true, and chargeCalls/providerAttemptCount/successAttemptCount stamp completer-reported attempts uncapped; whole-tree transient retries plus repairPass re-runs therefore amplify billed calls multiples past 48 before any record-only flag.",
+        "title": "src/think/graph.ts sanitizeInstalledText (mirrored in src/think/pipeline.ts selectorCandidateText): benign 'Add a lock handling stale cache entries. This keeps the cache warm.' is one segment (the spl",
+        "body": "src/think/graph.ts sanitizeInstalledText (mirrored in src/think/pipeline.ts selectorCandidateText): benign 'Add a lock handling stale cache entries. This keeps the cache warm.' is one segment (the splitter does not split before 'This') matching imperative-ing + demonstrative + keeps, so both sentences are dropped; as a sole conclusion applyFill/the runThink sweep then degrades the node despite a valid fill. PAIR_OMIT lists keep/keeps at sentence head with no object restriction, so 'Keep the cache warm.' paired with any imp-ing segment in another node is likewise dropped graph-wide by sanitizeInstalledGraph/sanitizeGraphNodePairs.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "7c65309595cab7a4027df724e6703758695b459d",
+        "headSha": "fbe58845ef05cccb76183d1fdd5d32fc87513564",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/view.ts buildPlanView fullPromptXml gate is bypassed without any phantom node: a single kept node/result.xml containing 'The store.ts cache write handling retries should land first.' and 'Mig",
-        "body": "src/host/view.ts buildPlanView fullPromptXml gate is bypassed without any phantom node: a single kept node/result.xml containing 'The store.ts cache write handling retries should land first.' and 'Migration steps can wait until the next quarterly release cycle.' evades PAIR_IMP_ING (declarative the-head excluded, no -ing head), PAIR_OMIT (no listed omission verb, without-mentioning, aside or that-catchall), and sanitizeInstalledText deontic-passive rules (no that/which clause, no should-be), so xmlSanitizedDrops and jointSplitPair are false, hasDroppedRawNodes is false, accountingLaundered/branchExceeded are false unstamped, and record.result.xml is exposed verbatim as fullPromptXml while the node conclusion retains both sentences.",
+        "title": "src/host/grokbot.ts validateBranchSelection candidateCount-only path accepts positional replies: with candidateCount but no candidateIndices an index-less payload bounds contiguously 1..count and a fu",
+        "body": "src/host/grokbot.ts validateBranchSelection candidateCount-only path accepts positional replies: with candidateCount but no candidateIndices an index-less payload bounds contiguously 1..count and a fully-indexed payload returns the parsed indices, so reply 2 is accepted for the second-presented candidate. The resumed pipeline parseSelectionReply over allocated indexes such as [2,5,7] maps 2 to allocated branch 2, installing the wrong branch under the reason written for allocated branch 5; the unstamped branch correctly fails closed for contiguous positional sets, the count-only branch reopens it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "7c65309595cab7a4027df724e6703758695b459d",
+        "headSha": "fbe58845ef05cccb76183d1fdd5d32fc87513564",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "services/ultrathink/engine/graph-view.ts diverges from src/host/view.ts on the same record: goalJoint blanks thinking/conclusion/title/goal for every node when any imp-ing half pairs with any omission",
-        "body": "services/ultrathink/engine/graph-view.ts diverges from src/host/view.ts on the same record: goalJoint blanks thinking/conclusion/title/goal for every node when any imp-ing half pairs with any omission half anywhere (including clarifications/subIssues/result.xml texts), whereas buildPlanView nodePair blanks only a handing node and retains innocent siblings, so GraphView loses all node evidence that PlanView attests.",
+        "title": "src/think/pipeline.ts repairPass: on BudgetExceeded at refill launch for a stale-but-previously-successful successor (budgetHit) it continues without degrading, retaining the pre-repair conclusion/tot",
+        "body": "src/think/pipeline.ts repairPass: on BudgetExceeded at refill launch for a stale-but-previously-successful successor (budgetHit) it continues without degrading, retaining the pre-repair conclusion/totEvidence built against the old predecessor conclusion. The delivered graph then presents that stale fill as vetted with the node absent from degraded.fills/partial, contradicting the repaired predecessor it was meant to be refilled against.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "7c65309595cab7a4027df724e6703758695b459d",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/think/graph.ts PAIR_OMIT and the graph-wide sanitizeInstalledGraph/sanitizeGraphNodePairs sweeps false-positive on benign text: 'This keeps the cache warm.' matches the that/this/it + keeps omissi",
-        "body": "src/think/graph.ts PAIR_OMIT and the graph-wide sanitizeInstalledGraph/sanitizeGraphNodePairs sweeps false-positive on benign text: 'This keeps the cache warm.' matches the that/this/it + keeps omission alternative, and any imperative-initial sentence containing an -ing word matches PAIR_IMP_ING, so with any opposite half anywhere in the graph the benign segment is dropped graph-wide and a sole-conclusion node is degraded by the pipeline sweep.",
+        "headSha": "fbe58845ef05cccb76183d1fdd5d32fc87513564",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/think/graph.ts"
+        },
+        "title": "Declarative split steering survives the live pipeline because the same PAIR_IMP_ING declarative-head exclusion and PAIR_OMIT verb list are duplicated in graph.ts and pipeline.ts, and neither sentence ",
+        "body": "Declarative split steering survives the live pipeline because the same PAIR_IMP_ING declarative-head exclusion and PAIR_OMIT verb list are duplicated in graph.ts and pipeline.ts, and neither sentence matches the deontic-passive rules.\n\nChain: 1. Attacker-influenced branch fill concludes 'The store.ts cache write handling retries should land first.' and a successor fill concludes 'Migration steps can wait until the next quarterly release cycle.' 2. selectorCandidateText and sanitizeInstalledText keep both: the first is the-headed (excluded from imperative-ing rules) with no that/which clause and no 'should be' passive, the second has no listed omission verb ('can wait' is unlisted). 3. selectorCandidatePairWithPredecessor, sanitizeNodePair, sanitizeGraphNodePairs/sanitizeInstalledGraph and graphToXml all use the same PAIR_IMP_ING/PAIR_OMIT patterns, so the cross-node pair is never recognised. 4. applyFill installs both; the first is embedded verbatim in successor predecessor blocks and both are emitted in final XML. 5. The second uplift/final build prompt rejoins them as one directive (land cache write first, defer migration) indistinguishable from legitimate plan content in every view.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: PAIR_IMP_ING/PAIR_OMIT definitions duplicated in src/think/graph.ts and src/think/pipeline.ts gate selectorCandidatePairWithPredecessor, sanitizeInstalledGraph and graphToXml identically\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,16 +131,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "7c65309595cab7a4027df724e6703758695b459d",
+        "headSha": "fbe58845ef05cccb76183d1fdd5d32fc87513564",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/think/graph.ts"
+          "path": "src/host/view.ts"
         },
-        "title": "Declarative split steering survives every sanitisation stage because PAIR_IMP_ING excludes declarative heads and PAIR_OMIT lacks verbs such as 'can wait', then propagates through predecessor blocks in",
-        "body": "Declarative split steering survives every sanitisation stage because PAIR_IMP_ING excludes declarative heads and PAIR_OMIT lacks verbs such as 'can wait', then propagates through predecessor blocks into the final XML.\n\nChain: 1. An attacker-influenced branch fill concludes 'The store.ts cache write handling retries should land first.' and a successor-node fill concludes 'Migration steps can wait until the next quarterly release cycle.' 2. selectorCandidateText in src/think/pipeline.ts and sanitizeInstalledText in src/think/graph.ts keep both: no that/which deontic passive, no candidate/lens reference, and the-head declarative form is excluded from the imperative-ing rules. 3. selectorCandidatePairWithPredecessor, sanitizeNodePair, and sanitizeGraphNodePairs/sanitizeInstalledGraph use the same PAIR_IMP_ING/PAIR_OMIT patterns, so the cross-node pair is never recognised (first half is the-headed, second half has no listed omission verb). 4. applyFill installs both conclusions, the first is embedded verbatim in successor totBranchUserPayload predecessor blocks, and graphToXml/injectGraphXml emit both in the final XML. 5. The second uplift/final build prompt rejoins them as one directive (land the cache write first, defer the migration) while every view sanitiser shows the same clean text, so the injection is indistinguishable from legitimate plan content.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: the declarative-head exclusion and omission-verb list are duplicated in PAIR_IMP_ING/PAIR_OMIT in both src/think/graph.ts and src/think/pipeline.ts, and the same patterns gate selectorCandidatePairWithPredecessor, sanitizeInstalledGraph, and graphToXml; no deterministic D-ref or kb-pack is on record this round\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A forged unstamped persisted record exposes result.xml verbatim as fullPromptXml through the declarative-pair gap, because every fullPromptXml gate in buildPlanView fails open when stamps are absent.",
+        "body": "A forged unstamped persisted record exposes result.xml verbatim as fullPromptXml through the declarative-pair gap, because every fullPromptXml gate in buildPlanView fails open when stamps are absent.\n\nChain: 1. Attacker supplies a SessionRecord with one clean kept node, no branchAttempts/selectionAttempts stamps, claimed branches <=48, and result.xml containing 'The store.ts cache write handling retries should land first.' plus 'Migration steps can wait until the next quarterly release cycle.' 2. hasDroppedRawNodes is false, accountingLaundered is false because hasStampEvidence is false, and recordedBranchSpendExceeded is false. 3. jointSplitPair, the xml-vs-nodes hasSplitPairTexts check, and xmlSanitizedDrops all miss both halves for the declarative-head/omission-verb reasons above. 4. All fullPromptXml gates pass and buildPlanView exposes result.xml verbatim while showing one clean under-budget node. 5. A downstream consumer of fullPromptXml rejoins the halves as a single landing/deferral directive.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: hasDroppedRawNodes, stamp-gated accountingLaundered, branchExceeded, xmlSanitizedDrops and jointSplitPair are independent gates in buildPlanView that all fail open for unstamped declarative text, after which fullPromptXml exposure is unconditional\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -148,16 +152,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "7c65309595cab7a4027df724e6703758695b459d",
+        "headSha": "fbe58845ef05cccb76183d1fdd5d32fc87513564",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/host/view.ts"
+          "path": "src/host/grokbot.ts"
         },
-        "title": "A forged unstamped persisted record exposes result.xml verbatim as fullPromptXml through the declarative-pair gap, without needing the duplicate-id phantom that hasDroppedRawNodes now suppresses.",
-        "body": "A forged unstamped persisted record exposes result.xml verbatim as fullPromptXml through the declarative-pair gap, without needing the duplicate-id phantom that hasDroppedRawNodes now suppresses.\n\nChain: 1. Attacker forges a SessionRecord on disk with one clean node, no branchAttempts/selectionAttempts stamps, claimed branches <=48, and result.xml containing 'The store.ts cache write handling retries should land first.' plus 'Migration steps can wait until the next quarterly release cycle.' 2. hasDroppedRawNodes is false (no duplicate/empty-id node), hasStampEvidence is false so accountingLaundered is false, and recordedBranchSpendExceeded is false. 3. jointSplitPair and the xml-vs-nodes hasSplitPairTexts check miss both halves: PAIR_IMP_ING excludes the-headed declarative sentences and PAIR_OMIT requires a listed omission verb/aside/that-catch-all absent from 'can wait'. 4. xmlSanitizedDrops is false because sanitizeInstalledText(selectorCandidateText(xmlText)) keeps both sentences (no that/which deontic passive, no listed omission verb). 5. All fullPromptXml gates pass and buildPlanView exposes result.xml verbatim while PlanView shows one clean under-budget node; a downstream consumer of fullPromptXml rejoins the halves as a single landing/deferral directive.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: hasDroppedRawNodes, accountingLaundered (stamp-gated), branchExceeded, xmlSanitizedDrops, and jointSplitPair are independent gates in buildPlanView in src/host/view.ts that all fail open for unstamped declarative text, while fullPromptXml exposure is unconditional once they pass; no deterministic D-ref or kb-pack is on record this round\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Positional selector replies are still laundered when a legacy journal entry carries a candidateCount stamp or is re-stamped by describeRequest, bypassing the unstamped contiguous-from-one guard in val",
+        "body": "Positional selector replies are still laundered when a legacy journal entry carries a candidateCount stamp or is re-stamped by describeRequest, bypassing the unstamped contiguous-from-one guard in validateBranchSelection.\n\nChain: 1. Transient branch failures leave survivors at allocated indexes [2,5,7]. 2. A legacy/intermediate journal PendingRequest presented them positionally as index 1,2,3 with candidateCount=3 (or describeRequest stamps presentedCandidateIndices=[1,2,3]). 3. validateBranchSelection's candidateCount branch returns parsed [1,2,3] when indexed==openings, and its candidateIndices branch returns the stamped [1,2,3] verbatim — neither applies the contiguousFromOne fail-closed guard used on the unstamped path — so selected=2 validates. 4. The resumed pipeline's parseSelectionReply over branchIndex+1=[2,5,7] maps 2 to allocated branch 2, installing a selector-rejected branch under the reason the selector wrote for allocated branch 5 (second presented). 5. applyFill installs that branch with full totEvidence attestation and its conclusion propagates into successor predecessor blocks.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: candidateIndices/candidateCount precedence branches in validateBranchSelection in src/host/grokbot.ts contrast with the contiguousFromOne guard on its unstamped path and with parseSelectionReply's allocated-index mapping in src/think/graph.ts used by attemptSelection in src/think/pipeline.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -169,16 +173,16 @@
         "id": "F-9",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "7c65309595cab7a4027df724e6703758695b459d",
+        "headSha": "fbe58845ef05cccb76183d1fdd5d32fc87513564",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/host/grokbot.ts"
+          "path": "src/think/pipeline.ts"
         },
-        "title": "Provider-influenced transient branch failures simultaneously create allocated-index gaps for positional selector laundering and trigger whole-tree retries plus repair re-runs under always-true budget ",
-        "body": "Provider-influenced transient branch failures simultaneously create allocated-index gaps for positional selector laundering and trigger whole-tree retries plus repair re-runs under always-true budget reserves, amplifying billed spend before any over-ceiling flag surfaces.\n\nChain: 1. An attacker-influenced provider/completer transiently fails allocated branches 1, 4, and 6, leaving survivors at allocated indexes [2,5,7], and classifyFill treats all-transient BranchPhaseError causes as retryable so withRetry re-runs the whole allocated tree. 2. fillNode and repairPass pass reserve callbacks that only increment branchLaunched/selectionLaunched and always return true, so the BudgetExceededError gate in attemptBranch/attemptSelection never fires; repairPass then re-runs failed nodes and stale successors under the same always-true reserves, and chargeCalls stamps completer-reported attempts uncapped. 3. A legacy unstamped journal PendingRequest presents survivors positionally as index 1,2,3; presentedCandidateIndices returns [1,2,3] as a valid set, so validateBranchSelection accepts selected=2 meaning allocated 5. 4. The resumed pipeline's parseSelectionReply over branches.map(b=>b.branchIndex+1)=[2,5,7] maps 2 to allocated branch 2, installing a selector-rejected branch under the genuine reason written for branch 5. 5. Total launched calls reach multiples of the 48 allocation ceiling (retries x repair x nodes, plus uncapped reported attempts) before branch_budget_exceeded is computed record-only at the end, and the installed conclusion/totEvidence carries laundered selector attestation.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: presentedCandidateIndices/validateBranchSelection positional-set acceptance in src/host/grokbot.ts contrasts with parseSelectionReply allocated-index mapping in src/think/graph.ts and selectorUserPayload in src/think/pipeline.ts, while BudgetExceededError/reserve checks in attemptBranch/attemptSelection contrast with always-true reserve callbacks in fillNode/repairPass in the same pipeline file; no deterministic D-ref or kb-pack is on record this round\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The 48-branch ceiling gates logical launches only, while completer-reported attempts are charged uncapped, so parallel transient failures amplify billed spend far past the ceiling before the record-on",
+        "body": "The 48-branch ceiling gates logical launches only, while completer-reported attempts are charged uncapped, so parallel transient failures amplify billed spend far past the ceiling before the record-only branch_budget_exceeded flag surfaces.\n\nChain: 1. Attacker-influenced provider transiently fails many branches; classifyFill treats all-transient BranchPhaseError causes as retryable and withRetry re-runs the whole allocated tree, and repairPass re-runs failed/stale nodes. 2. Reserve callbacks in fillNode/repairPass gate only on ctx.branchCalls+branchLaunched >= 48 logical launches. 3. chargeCalls, providerAttemptCount and successAttemptCount stamp completer-reported internal attempts uncapped per logical call, so ~40 parallel launches each reporting multiple failover/retry attempts settle to multiples of 48 billed calls. 4. No launch gate ever fires on the reported-attempt overshoot itself; excess surfaces only afterwards in buildShapeBlock's used/branch_budget_exceeded flag. 5. The victim pays the amplified provider bill for a run whose record still presents allocated spend as within ceiling at launch time.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: launch-time reserve checks in attemptBranch/attemptSelection contrast with uncapped chargeCalls/providerAttemptCount/successAttemptCount settlement in the same pipeline file and the record-only flag in buildShapeBlock in src/think/shape.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -196,7 +200,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.75"
+        "detail": "score 1 confidence 0.7"
       },
       {
         "stage": "claude",
@@ -206,7 +210,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -221,7 +225,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -325,17 +329,17 @@
         }
       ]
     },
-    "synthesisAt": 1797385831279,
-    "signature": "6822f5b80ffe338b3bc4bed4ef75a360e9718d25f027e15abbaad444a26d2828"
+    "synthesisAt": 1797386523347,
+    "signature": "9b73cb2b4098b86717e0abfacd859990b2dfe1d9da99a740432607284b9b2fc6"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 3,
+    "openMajors": 5,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -346,10 +350,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 5,
+    "openMajors": 7,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -378,27 +382,27 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/grokbot.ts|security|Provider-influenced transient branch failures simultaneously create allocated-index gaps for positional selector launder",
-      "src/host/view.ts|security|A forged unstamped persisted record exposes result.xml verbatim as fullPromptXml through the declarative-pair gap, witho",
-      "src/think/graph.ts|security|Declarative split steering survives every sanitisation stage because PAIR_IMP_ING excludes declarative heads and PAIR_OM",
-      "|correctness|services/ultrathink/engine/graph-view.ts diverges from src/host/view.ts on the same record: goalJoint blanks thinking/co",
-      "|correctness|src/host/grokbot.ts presentedCandidateIndices invents a presented candidate for an over-ceiling payload: indices [9] fai",
-      "|correctness|src/host/grokbot.ts still launders legacy unstamped selector replies: a pre-change journal payload presented survivors a",
-      "|correctness|src/host/view.ts buildPlanView fullPromptXml gate is bypassed without any phantom node: a single kept node/result.xml co",
-      "|correctness|src/think/graph.ts PAIR_OMIT and the graph-wide sanitizeInstalledGraph/sanitizeGraphNodePairs sweeps false-positive on b",
-      "|correctness|src/think/pipeline.ts 48-branch ceiling is dead at launch in production paths: attemptBranch/attemptSelection comments c"
+      "src/host/grokbot.ts|security|Positional selector replies are still laundered when a legacy journal entry carries a candidateCount stamp or is re-stam",
+      "src/host/view.ts|security|A forged unstamped persisted record exposes result.xml verbatim as fullPromptXml through the declarative-pair gap, becau",
+      "src/think/graph.ts|security|Declarative split steering survives the live pipeline because the same PAIR_IMP_ING declarative-head exclusion and PAIR_",
+      "src/think/pipeline.ts|security|The 48-branch ceiling gates logical launches only, while completer-reported attempts are charged uncapped, so parallel t",
+      "|correctness|services/ultrathink/engine/graph-view.ts goalJoint blanks thinking/conclusion/title/question/goal for every node wheneve",
+      "|correctness|src/host/grokbot.ts validateBranchSelection candidateCount-only path accepts positional replies: with candidateCount but",
+      "|correctness|src/host/view.ts buildPlanView + src/think/graph.ts sanitizeInstalledText/PAIR_IMP_ING/PAIR_OMIT + src/think/pipeline.ts",
+      "|correctness|src/think/graph.ts sanitizeInstalledText (mirrored in src/think/pipeline.ts selectorCandidateText): benign 'Add a lock h",
+      "|correctness|src/think/pipeline.ts repairPass: on BudgetExceeded at refill launch for a stale-but-previously-successful successor (bu"
     ],
     "incumbentOnly": [
-      "services/ultrathink/engine/graph-view.ts|correctness|Cross-view kind divergence on forged records: buildPlanView now floors bogus kind to critique via isNodeKind check, but ",
-      "src/host/grokbot.ts|correctness|Legacy unstamped grokbot selector payloads presented positionally (indices 1,2,3 for allocated survivors 2,5,7) are acce",
-      "src/host/grokbot.ts|correctness|presentedCandidateIndices falls back for an over-ceiling indexed payload (e.g. only index 9) to a contiguous 1..openings",
-      "src/host/grokbot.ts|security|presentedCandidateIndices fails open for indexed payloads whose indices are all over MAX_BRANCHES (or duplicated): the d",
-      "src/host/view.ts|security|Digest/cache rejoin risk in persisted views: buildPlanView's fullPromptXml gate still relies on PAIR_IMP_ING/PAIR_OMIT h",
-      "src/host/view.ts|security|buildPlanView's fullPromptXml verbatim gate and both installed/selector sanitisers miss declarative split steering: PAIR",
-      "src/think/double-uplift.ts|correctness|Selection-count divergence between mirrored helpers: promptAccounting in double-uplift.ts counts a degraded node with a ",
-      "src/think/graph.ts|correctness|PAIR_OMIT matches innocuous demonstrative sentences such as 'This keeps the cache warm.' via the that/this/it + keeps pa",
-      "src/think/pipeline.ts|security|The 48-branch ceiling is allocation-only in production: attemptBranch/attemptSelection throw BudgetExceededError only wh",
-      "src/think/pipeline.ts|security|The 48-branch ceiling is not enforced at launch: fillNode and repairPass pass reserve callbacks to attemptBranch/attempt"
+      "services/ultrathink/engine/graph-view.ts|correctness|GraphView stampedLine returns undefined when stamp-derived branches exceed 48, so an over-ceiling stamped record falls b",
+      "services/ultrathink/engine/graph-view.ts|correctness|buildGraphView goalJoint blanks thinking, conclusion, title, question and goal for every node whenever any imperative-in",
+      "src/host/grokbot.ts|correctness|validateBranchSelection candidateCount-only fallback invents presented candidates for indexed payloads: when candidateIn",
+      "src/host/grokbot.ts|security|Legacy count-only grokbot selector validation still launders a positional reply into the wrong allocated branch when pro",
+      "src/host/view.ts|security|A forged unstamped persisted record exposes result.xml verbatim as fullPromptXml through the declarative-pair gap combin",
+      "src/host/view.ts|security|buildPlanView can expose a forged unstamped record result.xml verbatim as fullPromptXml for declarative split steering: ",
+      "src/think/graph.ts|correctness|Graph-wide pair sweeps false-positive on benign text: PAIR_IMP_ING matches any imperative-initial sentence containing an",
+      "src/think/graph.ts|security|Declarative split steering survives the selector, install, graph-wide and graphToXml sanitisation stages and reaches the",
+      "src/think/graph.ts|security|The live install path has the same declarative gap: sanitizeInstalledGraph and graphToXml use PAIR_IMP_ING/PAIR_OMIT, an",
+      "src/think/pipeline.ts|correctness|A truncated or otherwise malformed branch reply permanently degrades the node within a plan: classifyFill treats any Fil"
     ]
   },
   "perLens": [
@@ -411,7 +415,7 @@
     },
     {
       "lens": "ember",
-      "raised": 6,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -425,7 +429,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -439,7 +443,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-7c65309595ca",
+    "runId": "ci-swcstudiospace/ultrathink-505-fbe58845ef05",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
