@@ -287,7 +287,9 @@ function readResolvedSnapshotFd(
 			// a different inode than the fd's). On Linux the strict
 			// /proc binding above remains fail-closed with no fallback.
 			let fallbackOk = false;
-			if (process.platform !== "linux") {
+			// F-28: also when the /proc identity is unavailable (hidepid on
+			// Linux) - only a present-but-mismatching identity fails closed.
+			if (openedReal === null || process.platform !== "linux") {
 				try {
 					const currentReal = realpathSync(resolved);
 					const relNow = relative(base, currentReal);
