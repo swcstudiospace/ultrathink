@@ -4120,7 +4120,7 @@ describe("session↔PR binding commands", () => {
 		expect(saved.ship?.pr).toBeUndefined();
 	});
 
-	test("F-9: the trusted path under a legitimate symlink ancestor is accepted", async () => {
+	test("F-6/F-9: the trusted path under any non-OS symlink ancestor is refused (no ancestor exemption)", async () => {
 		const realBase = mkdtempSync(join(homedir(), ".ultrathink-bind-f9-real-"));
 		const linkBase = join(homedir(), `.ultrathink-bind-f9-link-${process.pid}`);
 		try {
@@ -4147,7 +4147,8 @@ describe("session↔PR binding commands", () => {
 				["bound", "--state", join(linkBase, "state", "sessions", "s.json")],
 				deps(),
 			);
-			expect(out.output).toMatchObject({ ok: true, done: true, pr: { number: 7 } });
+			expect(out.output).toMatchObject({ ok: false });
+			expect(String(out.output.reason)).toContain("sessions directory");
 		} finally {
 			process.env.ULTRATHINK_STATE_DIR = bindStateDir;
 			rmSync(linkBase, { force: true });

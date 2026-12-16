@@ -8,6 +8,7 @@ import {
 	fchmodSync,
 	fstatSync,
 	fsyncSync,
+	ftruncateSync,
 	lstatSync,
 	openSync,
 	readSync,
@@ -101,6 +102,18 @@ function readRecordBound(statePath: string): BoundRecord | undefined {
 			// lstat inode is the link's) would attribute another file's bytes to it.
 			return undefined;
 		}
+		// Parent dir identity (F-4): captured non-symlink so the confined write can reject a parent swap.
+		let dirDev: number | undefined;
+		let dirIno: number | undefined;
+		try {
+			const dir = dirname(statePath);
+			const lst = lstatSync(dir);
+			if (lst.isSymbolicLink() || !lst.isDirectory()) return undefined;
+			dirDev = lst.dev;
+			dirIno = lst.ino;
+		} catch {
+			return undefined;
+		}
 		let fd: number | undefined;
 		try {
 			fd = openSync(statePath, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
@@ -113,9 +126,41 @@ function readRecordBound(statePath: string): BoundRecord | undefined {
 				if (n <= 0) return undefined;
 				off += n;
 			}
+			// Stability (F-5): same checks as readRecord — size/mtime/ctime/dev/ino
+			// unchanged, no extra byte, and a second read byte-identical, so a torn
+			// concurrent in-place rewrite cannot yield a hybrid record.
+			const after = fstatSync(fd);
+			if (
+				!after.isFile() ||
+				after.size !== st.size ||
+				after.dev !== st.dev ||
+				after.ino !== st.ino ||
+				after.mtimeMs !== st.mtimeMs ||
+				after.ctimeMs !== st.ctimeMs
+			)
+				return undefined;
+			if (readSync(fd, Buffer.alloc(1), 0, 1, st.size) > 0) return undefined;
+			const verify = Buffer.alloc(st.size);
+			let voff = 0;
+			while (voff < st.size) {
+				const n = readSync(fd, verify, voff, st.size - voff, voff);
+				if (n <= 0) return undefined;
+				voff += n;
+			}
+			if (!verify.equals(buf)) return undefined;
+			const fin = fstatSync(fd);
+			if (
+				!fin.isFile() ||
+				fin.size !== st.size ||
+				fin.dev !== st.dev ||
+				fin.ino !== st.ino ||
+				fin.mtimeMs !== st.mtimeMs ||
+				fin.ctimeMs !== st.ctimeMs
+			)
+				return undefined;
 			const parsed: unknown = JSON.parse(buf.toString("utf8", 0, off));
 			return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-				? { record: parsed as Record<string, unknown>, dev: st.dev, ino: st.ino }
+				? { record: parsed as Record<string, unknown>, dev: st.dev, ino: st.ino, dirDev, dirIno }
 				: undefined;
 		} finally {
 			if (fd !== undefined) closeSync(fd);
@@ -142,10 +187,51 @@ function writeRecordConfined(
 	} catch {
 		return false;
 	}
+	// Fd-bound write (F-4): when bound, write in place through an O_NOFOLLOW fd
+	// whose fstat is the bound inode (parent dir fd revalidated too), so a swap
+	// of file or sessions dir between check and write cannot redirect the write.
+	// The bound inode is preserved, so the post-write revalidation verifies the
+	// record landed at that inode — not merely that some file at the pathname parses.
+	if (bound && constants.O_NOFOLLOW !== undefined) {
+		let fd: number | undefined;
+		let dirFd: number | undefined;
+		try {
+			if (bound.dirDev !== undefined && bound.dirIno !== undefined) {
+				dirFd = openSync(dirname(statePath), (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
+				const dst = fstatSync(dirFd);
+				if (!dst.isDirectory() || dst.dev !== bound.dirDev || dst.ino !== bound.dirIno) return false;
+			}
+			fd = openSync(statePath, (constants.O_WRONLY ?? 0) | constants.O_NOFOLLOW);
+			const st = fstatSync(fd);
+			if (!st.isFile() || st.dev !== bound.dev || st.ino !== bound.ino) return false;
+			const bytes = Buffer.from(`${JSON.stringify(record, null, 2)}\n`, "utf8");
+			ftruncateSync(fd, 0);
+			let off = 0;
+			while (off < bytes.length) {
+				const n = writeSync(fd, bytes, off, bytes.length - off, off);
+				if (n <= 0) return false;
+				off += n;
+			}
+			fsyncSync(fd);
+			const after = fstatSync(fd);
+			if (!after.isFile() || after.dev !== bound.dev || after.ino !== bound.ino) return false;
+		} catch {
+			return false;
+		} finally {
+			if (fd !== undefined) closeSync(fd);
+			if (dirFd !== undefined) closeSync(dirFd);
+		}
+		try {
+			if (confine && !confine(statePath)) return false;
+			const lst = lstatSync(statePath);
+			if (lst.isSymbolicLink() || !lst.isFile() || lst.dev !== bound.dev || lst.ino !== bound.ino)
+				return false;
+		} catch {
+			return false;
+		}
+		return true;
+	}
 	if (!writeRecord(statePath, record)) return false;
-	// Revalidate after the write (F-6): a swap during the pathname write must not
-	// be reported as a confined success — the caller writes nothing further and
-	// reports unavailable instead of bound/merged.
 	try {
 		if (confine && !confine(statePath)) return false;
 	} catch {

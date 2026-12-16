@@ -5,7 +5,7 @@
  * Prints one JSON object; always exits 0 except usage errors (2). Fails open; the merge gate on the phase record fails closed.
  * `phase verify` is read-only: it checks the phase record and never writes.
  */
-import { closeSync, constants, fsyncSync, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, realpathSync, writeSync } from "node:fs";
+import { closeSync, constants, fsyncSync, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, realpathSync, writeSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import type { ClaudeCompleter } from "../claude/complete.ts";
@@ -2010,8 +2010,18 @@ async function stepRun(ctx: Ctx): Promise<Output> {
 // A pinned dir that was deleted (not renamed — /proc fd link shows "(deleted)")
 // may be legitimately recreated and re-pinned.
 interface SessionsPin { real: string; dev: number; ino: number; fd: number }
-interface SessionsAnchor { dev: number; ino: number; real: string }
+interface SessionsAnchor { dev: number; ino: number; real: string; pdev: number; pino: number }
 const sessionsPins = new Map<string, SessionsPin>();
+/** Pins closed at the end of a top-level runShip (F-10); remembered so a legit delete/recreate between calls can still replace the anchor (F-9), unlike a fresh process. */
+const lastSessionsPins = new Map<string, { dev: number; ino: number }>();
+function closeSessionsPins(): void {
+	for (const [lexical, pin] of sessionsPins) {
+		if (pinWasDeleted(pin)) provenDeletedPins.set(lexical, { dev: pin.dev, ino: pin.ino });
+		lastSessionsPins.set(lexical, { dev: pin.dev, ino: pin.ino });
+		try { closeSync(pin.fd); } catch { /* already closed */ }
+	}
+	sessionsPins.clear();
+}
 /** Anchors (dev/ino) this process proved deleted via its fd; only these may be replaced in the persistent anchor. */
 const provenDeletedPins = new Map<string, { dev: number; ino: number }>();
 function anchorPath(lexical: string): string {
@@ -2034,9 +2044,10 @@ function readAnchor(lexical: string): SessionsAnchor | null | undefined {
 		}
 		const parsed: unknown = JSON.parse(buf.toString("utf8", 0, off));
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-		const { dev, ino, real } = parsed as SessionsAnchor;
+		const { dev, ino, real, pdev, pino } = parsed as SessionsAnchor;
 		if (typeof dev !== "number" || typeof ino !== "number" || typeof real !== "string" || !real) return undefined;
-		return { dev, ino, real };
+		if (typeof pdev !== "number" || typeof pino !== "number") return undefined;
+		return { dev, ino, real, pdev, pino };
 	} catch (error) {
 		return (error as { code?: string })?.code === "ENOENT" ? null : undefined;
 	} finally {
@@ -2044,10 +2055,22 @@ function readAnchor(lexical: string): SessionsAnchor | null | undefined {
 	}
 }
 function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean): boolean {
+	// F-11: never write the anchor without O_NOFOLLOW (a pathname atomic write could follow a swapped-in symlink).
+	if (constants.O_NOFOLLOW === undefined) return false;
 	try {
 		if (replace) {
-			writeFileAtomic(anchorPath(lexical), `${JSON.stringify(anchor)}\n`);
-			return true;
+			let fd: number | undefined;
+			try {
+				fd = openSync(anchorPath(lexical), (constants.O_WRONLY ?? 0) | constants.O_NOFOLLOW);
+				const existing = readAnchor(lexical);
+				if (existing === null || existing === undefined) return false;
+				ftruncateSync(fd, 0);
+				writeSync(fd, `${JSON.stringify(anchor)}\n`);
+				fsyncSync(fd);
+				return true;
+			} finally {
+				if (fd !== undefined) closeSync(fd);
+			}
 		}
 		let fd: number | undefined;
 		try {
@@ -2094,30 +2117,54 @@ function sessionsPin(): SessionsPin | undefined {
 	try {
 		lst = lstatSync(lexical);
 	} catch {
+		// F-9: a missing pathname drops the stale pin instead of failing closed forever;
+		// remember it so delete/recreate (any FS) can replace its own anchor next call.
+		if (cached) {
+			provenDeletedPins.set(lexical, { dev: cached.dev, ino: cached.ino });
+			lastSessionsPins.set(lexical, { dev: cached.dev, ino: cached.ino });
+			try { closeSync(cached.fd); } catch { /* already closed */ }
+			sessionsPins.delete(lexical);
+		}
 		return undefined;
 	}
 	if (cached) {
-		return !lst.isSymbolicLink() && lst.isDirectory() && lst.dev === cached.dev && lst.ino === cached.ino
-			? cached
-			: undefined;
+		if (!lst.isSymbolicLink() && lst.isDirectory() && lst.dev === cached.dev && lst.ino === cached.ino)
+			return cached;
+		// F-9: pathname inode changed — drop the stale pin (fd closed, F-10) and
+		// remember it for anchor replacement; do not pin the old inode forever.
+		if (pinWasDeleted(cached)) provenDeletedPins.set(lexical, { dev: cached.dev, ino: cached.ino });
+		lastSessionsPins.set(lexical, { dev: cached.dev, ino: cached.ino });
+		try { closeSync(cached.fd); } catch { /* already closed */ }
+		sessionsPins.delete(lexical);
+		return undefined;
 	}
 	if (lst.isSymbolicLink() || !lst.isDirectory()) return undefined;
+	// F-6: no symlink component (except exact OS links) anywhere, ancestors included —
+	// a pre-planted ancestor symlink makes lexical/real/anchor all resolve to the attacker dir.
+	if (hasSymlinkComponent(lexical)) return undefined;
 	let fd: number | undefined;
 	try {
 		const real = realpathSync(lexical);
 		fd = openSync(lexical, constants.O_RDONLY ?? 0);
 		const st = fstatSync(fd);
 		if (!st.isDirectory() || st.dev !== lst.dev || st.ino !== lst.ino) { closeSync(fd); fd = undefined; return undefined; }
-		const candidate: SessionsAnchor = { dev: st.dev, ino: st.ino, real };
+		// F-7: anchor also binds the parent (state) dir identity, so swapping/synthesizing
+		// only the sessions dir + anchor file does not self-consistently validate.
+		const plst = lstatSync(dirname(lexical));
+		if (plst.isSymbolicLink() || !plst.isDirectory()) { closeSync(fd); fd = undefined; return undefined; }
+		const candidate: SessionsAnchor = { dev: st.dev, ino: st.ino, real, pdev: plst.dev, pino: plst.ino };
 		const anchor = readAnchor(lexical);
 		if (anchor === undefined) { closeSync(fd); fd = undefined; return undefined; }
 		if (anchor) {
 			// A whole-call swap completed before this process started mismatches the
 			// persistent anchor and fails closed (F-7); only an anchor this process
 			// proved deleted via its fd (legit delete/recreate, F-4) may be replaced.
-			if (!(anchor.dev === candidate.dev && anchor.ino === candidate.ino && anchor.real === candidate.real)) {
+			if (!(anchor.dev === candidate.dev && anchor.ino === candidate.ino && anchor.real === candidate.real && anchor.pdev === candidate.pdev && anchor.pino === candidate.pino)) {
 				const proven = provenDeletedPins.get(lexical);
-				const mayReplace = proven !== undefined && proven.dev === anchor.dev && proven.ino === anchor.ino;
+				const last = lastSessionsPins.get(lexical);
+				const mayReplace =
+					(proven !== undefined && proven.dev === anchor.dev && proven.ino === anchor.ino) ||
+					(last !== undefined && last.dev === anchor.dev && last.ino === anchor.ino && anchor.pdev === candidate.pdev && anchor.pino === candidate.pino);
 				if (!mayReplace || !writeAnchor(lexical, candidate, true)) { closeSync(fd); fd = undefined; return undefined; }
 			}
 		} else if (!writeAnchor(lexical, candidate, false)) {
@@ -2173,23 +2220,16 @@ function hasSymlinkComponent(resolved: string): boolean {
 			return false;
 		}
 	};
-	// Legitimate symlink ancestors above the trusted root (F-9, e.g. /home -> /data/home)
-	// do not reject the trusted path itself: ancestors of the trusted sessions dir
-	// (lexical or real) are exempt — realpath + pinned-inode + anchor checks above bind
-	// the target — while the trusted dir itself and everything below it are still walked.
-	const trustedLexical = resolve(join(defaultStateDir(), "sessions"));
-	const trustedReal = sessionsPin()?.real;
-	const isProperAncestorOfTrusted = (prefix: string) => {
-		const covers = (root: string) =>
-			root.length > prefix.length && root.startsWith(prefix.endsWith(sep) ? prefix : prefix + sep);
-		return covers(trustedLexical) || (trustedReal !== undefined && covers(trustedReal));
-	};
+	// F-6: no ancestor exemption. Deriving trust from realpath(trusted) exempts an
+	// attacker-planted symlink at any proper ancestor (HOME/state-dir parent), since
+	// lexical, real and anchor paths all resolve through that same link. Only the
+	// exact known OS links above are exempt; every other symlink component fails closed.
 	const parts = resolved.split(sep).filter((part) => part !== "");
 	let current = resolved.startsWith(sep) ? sep : "";
 	for (const part of parts) {
 		current = current === sep || current === "" ? join(current, part) : join(current, part);
 		try {
-			if (lstatSync(current).isSymbolicLink() && !isExempt(current) && !isProperAncestorOfTrusted(current)) return true;
+			if (lstatSync(current).isSymbolicLink() && !isExempt(current)) return true;
 		} catch {
 			// Missing component (dir/file not created yet): no symlink at/below it
 			// can exist; callers fail closed via their realpath/containment checks.
@@ -2494,7 +2534,28 @@ function stepBound(ctx: Ctx): Output {
 	if (!record) return { ok: false, done: false, reason: "state file missing or unreadable" };
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
-	return { ok: true, done: true, pr: validatedPrRef(record.ship?.pr) };
+	// F-8: a snapshot PR alone proves nothing — verify it on GitHub (repo/head/author
+	// continuity + session origin) before reporting it, so a trusted-looking mirror
+	// record cannot launder a format-valid forged PR through `bound`.
+	const pr = validatedPrRef(record.ship?.pr);
+	if (!pr) return { ok: true, done: true, pr: null };
+	const repo = prRepo(pr);
+	const github = ctx.deps.github(ctx.cwd);
+	const authUser = authenticatedGhUser(github);
+	const status = repo !== undefined ? github.prStatus(pr.number, repo) : undefined;
+	if (
+		!status ||
+		repo === undefined ||
+		originMismatch(record, repo) ||
+		!headVerified(status, pr.head) ||
+		statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase() ||
+		!status.author ||
+		(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase()) ||
+		(pr.author === undefined &&
+			(authUser === undefined || status.author.toLowerCase() !== authUser.toLowerCase()))
+	)
+		return { ok: false, done: false, reason: "PR not verified on GitHub" };
+	return { ok: true, done: true, pr };
 }
 
 /**
@@ -2502,7 +2563,7 @@ function stepBound(ctx: Ctx): Output {
  * ship in its history, names this PR. The session id is the state file's name without `.json`. Files that do
  * not parse are skipped and counted, never fatal.
  */
-function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
+function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: Github): Output {
 	try {
 		lstatSync(resolve(sessionsDir));
 	} catch {
@@ -2585,6 +2646,20 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 					prRepo(validatedEntry)?.toLowerCase() === repo.toLowerCase()
 				);
 			});
+		// F-8: never report a match from snapshot bytes alone — the named PR must
+		// verify on GitHub (head + url repo) when a GitHub client is available.
+		if ((liveMatches || historyMatches) && github) {
+			const matchedPr = validatedLive;
+			const status = github.prStatus(prNumber, repo);
+			if (
+				!status ||
+				(matchedPr !== null && !headVerified(status, matchedPr.head)) ||
+				statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase()
+			) {
+				skipped++;
+				continue;
+			}
+		}
 		// A finished live PR (merged/blocked, not yet archived by a rebind) is history, not the active binding.
 		if (liveMatches && !isFinished(ship)) matches.push({ session, where: "current" });
 		else if (liveMatches || historyMatches) matches.push({ session, where: "history" });
@@ -2713,6 +2788,19 @@ export async function runShip(
 	argv: string[],
 	deps: ShipDeps,
 ): Promise<{ code: number; output: Output }> {
+	// F-10: close cached sessions-pin fds at the end of every top-level run so
+	// long-lived in-process importers/tests do not leak a pin fd for process life.
+	try {
+		return await runShipInner(argv, deps);
+	} finally {
+		closeSessionsPins();
+	}
+}
+
+async function runShipInner(
+	argv: string[],
+	deps: ShipDeps,
+): Promise<{ code: number; output: Output }> {
 	const [command, ...afterCommand] = argv;
 	// `phase` has the `repair-runtime` and `verify` subcommands, which come before their flags.
 	const subcommand = command === "phase" ? afterCommand[0] : undefined;
@@ -2821,7 +2909,7 @@ export async function runShip(
 		if (!isValidRepo(repo)) return usageError("find --repo must be <owner/repo>");
 		const wanted = parsePrNumber(prNumber);
 		if (wanted === undefined) return usageError("find needs --pr <number>");
-		return { code: 0, output: stepFind(resolve(sessionsDir), repo, wanted) };
+		return { code: 0, output: stepFind(resolve(sessionsDir), repo, wanted, deps.github(cwd)) };
 	}
 	if (!state) return { code: 2, output: { ok: false, error: "--state is required", usage: USAGE } };
 	if (repairPhase !== undefined || repairSession !== undefined || repairReason !== undefined)
