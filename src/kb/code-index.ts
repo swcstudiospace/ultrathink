@@ -2221,6 +2221,37 @@ export async function buildUnifiedIndex(
 					// a read-vs-read comparison.
 					const normalizedHash = contentHashOf(normalizeLineEndings(text));
 					fileHashByPath.set(file.path, { contentHash: normalizedHash });
+					// F-30: verify pinned hashes at read time, before any embed
+					// call, so a file swapped after the clean-tree assert refuses
+					// without sending mismatched content to the embed endpoint.
+					// The post-embed loop below remains as a re-check.
+					if (deps.pinnedHeadText !== undefined) {
+						if (remote !== undefined) {
+							const expectedRemote = deps.pinnedHeadText(file.path);
+							const collidesHeadPath =
+								deps.pinnedHeadPaths !== undefined
+									? deps.pinnedHeadPaths.has(file.path)
+									: allLocalWalked.some((f) => f.path === file.path);
+							if (
+								expectedRemote === null
+									? collidesHeadPath
+									: normalizedHash !==
+										contentHashOf(normalizeLineEndings(expectedRemote))
+							)
+								throw new Error(
+									`remote file ${file.path} content does not match its HEAD blob; refusing to stamp it under the build head`,
+								);
+						} else {
+							const expected = deps.pinnedHeadText(file.path);
+							if (
+								expected === null ||
+								normalizedHash !== contentHashOf(normalizeLineEndings(expected))
+							)
+								throw new Error(
+									`file ${file.path} content read for indexing does not match its HEAD blob; refusing to stamp it under the build head`,
+								);
+						}
+					}
 				}
 				for (const chunk of chunkFile(file.path, text)) chunks.push(chunk);
 			}

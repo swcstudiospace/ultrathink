@@ -1165,20 +1165,29 @@ function gitOut(repoRoot: string, args: string[]): string {
  * FIFO fails fstat fast instead of blocking readFileSync indefinitely,
  * then read exactly the fstat size from the opened fd.
  */
+const READ_REGULAR_FILE_MAX_BYTES = 256 * 1024 * 1024;
 function readRegularFileBytes(path: string): Buffer {
 	let fd: number | undefined;
 	try {
 		fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
 		const st = fstatSync(fd);
 		if (!st.isFile()) throw new Error(`not a regular file: ${path}`);
-		const buf = Buffer.alloc(st.size);
+		// F-29: refuse oversize (incl. crafted sparse multi-GB) files before
+		// allocating, and copy in bounded chunks instead of one st.size alloc.
+		if (st.size > READ_REGULAR_FILE_MAX_BYTES)
+			throw new Error(`file too large: ${path} (${st.size} bytes)`);
+		const chunks: Buffer[] = [];
+		const scratch = Buffer.alloc(1024 * 1024);
 		let total = 0;
 		while (total < st.size) {
-			const n = readSync(fd, buf, total, st.size - total, null);
+			const n = readSync(fd, scratch, 0, Math.min(scratch.length, st.size - total), null);
 			if (n <= 0) break;
+			chunks.push(Buffer.from(scratch.subarray(0, n)));
 			total += n;
+			if (total > READ_REGULAR_FILE_MAX_BYTES)
+				throw new Error(`file too large: ${path} (${total} bytes)`);
 		}
-		return Buffer.from(buf.subarray(0, total));
+		return Buffer.concat(chunks, total);
 	} finally {
 		if (fd !== undefined) {
 			try {
@@ -3290,6 +3299,9 @@ export async function applyGeneration(
 				.query<{ path: string }, []>("SELECT path FROM kb_files")
 				.all()
 				.map((row) => row.path);
+			// F-31: Set for membership tests in the gitlink reconciliation
+			// filters below (avoids quadratic includes scans on large corpora).
+			const indexedEarlySet = new Set(indexedEarly);
 			const gitlinkEarly = new Set<string>();
 			for (const sha of [opts.headSha, opts.baseSha]) {
 				try {
@@ -3321,6 +3333,7 @@ export async function applyGeneration(
 			const earlyWalked = (sharedWalkedFiles as NonNullable<typeof sharedWalkedFiles>).map(
 				(f) => f.path,
 			);
+			const earlyWalkedSet = new Set(earlyWalked);
 			for (const entry of changedSet) {
 				if (gitlinkEarly.has(entry.path)) {
 					if (entry.status !== "D")
@@ -3338,11 +3351,11 @@ export async function applyGeneration(
 			// the same recorded commit), so the oversize count sees it too.
 			for (const gp of gitlinkEarly) {
 				for (const w of earlyWalked.filter(
-					(p) => p.startsWith(`${gp}/`) && !indexedEarly.includes(p),
+					(p) => p.startsWith(`${gp}/`) && !indexedEarlySet.has(p),
 				))
 					effectiveEarlyPaths.add(w);
 				for (const p of indexedEarly.filter(
-					(x) => x.startsWith(`${gp}/`) && !earlyWalked.includes(x),
+					(x) => x.startsWith(`${gp}/`) && !earlyWalkedSet.has(x),
 				))
 					effectiveEarlyPaths.add(p);
 			}
@@ -3536,6 +3549,8 @@ export async function applyGeneration(
 				.query<{ path: string }, []>("SELECT path FROM kb_files")
 				.all()
 				.map((row) => row.path);
+			// F-31: Set for membership tests below (was includes inside filter).
+			const indexedPathsSet = new Set(indexedPaths);
 			// Only a gitlink (mode 160000) in the base/head tree expands to
 			// its prefix; an ordinary tracked directory named in an explicit
 			// changed set must not synthesize M/D entries under it.
@@ -3600,7 +3615,7 @@ export async function applyGeneration(
 			// is walked, so it is never D-ed here.
 			for (const gp of gitlinkPaths) {
 				for (const w of walkedList.filter(
-					(x) => x.startsWith(`${gp}/`) && !indexedPaths.includes(x),
+					(x) => x.startsWith(`${gp}/`) && !indexedPathsSet.has(x),
 				))
 					addEffective({ path: w, status: "M" });
 				for (const p of indexedPaths.filter((x) => x.startsWith(`${gp}/`) && !walkedPaths.has(x)))

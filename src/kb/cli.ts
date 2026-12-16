@@ -485,7 +485,11 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 		// (and its harvested secrets) went stale indefinitely.
 		fd = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
 		const st = fstatSync(fd);
-		if (!st.isFile()) return { id: `${p}:not-regular`, blocked: true };
+		if (!st.isFile())
+			return {
+				id: `${p}:not-regular:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`,
+				blocked: true,
+			};
 		// F-19/F-18: oversize identity must not be content-free fstat
 		// (stale size/mtime collide across different oversize contents);
 		// a per-call nonce makes it uncacheable so harvested secrets are
@@ -1148,7 +1152,12 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				if (identities[i]?.blocked)
 					harvestBlockedSource(
 						typeof src === "string" ? src : src.path,
-						[cwdKey, envDigest, identities[i]?.id].join("\0"),
+						// F-28: never cache non-regular harvests: the same FIFO/device
+						// inode can produce different content on the next read, so a
+						// cached harvest could replay a rotated credential.
+						identities[i]?.id.includes(":not-regular:")
+							? undefined
+							: [cwdKey, envDigest, identities[i]?.id].join("\0"),
 					);
 			});
 		} catch {
