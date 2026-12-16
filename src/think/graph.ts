@@ -1263,9 +1263,7 @@ export function sanitizeInstalledGraph<
 	const segOm = (s: string) => PAIR_OMIT.test(pairNorm(s));
 	const FIELDS = ["title", "question", "thinking", "conclusion"] as const;
 	const has = (node: T, pred: (s: string) => boolean) =>
-		FIELDS.some(
-			(f) => typeof node[f] === "string" && pairSegments(node[f] as string).some(pred),
-		);
+		FIELDS.some((f) => typeof node[f] === "string" && pairSegments(node[f] as string).some(pred));
 	const dropFrom = (node: T, pred: (s: string) => boolean) => {
 		for (const f of FIELDS) {
 			const v = node[f];

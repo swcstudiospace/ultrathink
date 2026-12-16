@@ -38,7 +38,7 @@ const p = paint(theme);
 /**
  * A 7-node Double Uplift record. Post-50fd8518 contract (F-28): the derived
  * accounting line uses the same trim-aware allocation as
- * recordedBranchSpendExceeded — SHAPE §4.2 trims the 7x generate default of 49
+ * recordedBranchSpendExceeded: SHAPE §4.2 trims the 7x generate default of 49
  * to 47 under the 48 ceiling, so the line reads 1 graph + 7 node trees
  * (47 branches + 7 selections) + 2 uplifts = 57.
  */

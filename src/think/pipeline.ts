@@ -1629,7 +1629,9 @@ async function attemptBranch(
 	// caller aborts (PlanOptions.signal -> HookDeps.signal); callAbort only ever
 	// aborts when opts.signal does, so AbortSignal.any keeps both live: the host
 	// sees the caller's signal identity, the call is still cancelled per-call.
-	const stageSignal = opts.signal ? AbortSignal.any([opts.signal, callAbort.signal]) : callAbort.signal;
+	const stageSignal = opts.signal
+		? AbortSignal.any([opts.signal, callAbort.signal])
+		: callAbort.signal;
 	const completion = runWithAttemptReporting(() =>
 		rawCompletion(
 			opts,
@@ -1709,7 +1711,9 @@ async function attemptSelection(
 	// D-12: as attemptBranch — the completer observes the planning lifetime the
 	// caller aborts (AbortSignal.any keeps opts.signal live alongside the
 	// per-call controller, which only aborts when opts.signal does).
-	const selectionSignal = opts.signal ? AbortSignal.any([opts.signal, callAbort.signal]) : callAbort.signal;
+	const selectionSignal = opts.signal
+		? AbortSignal.any([opts.signal, callAbort.signal])
+		: callAbort.signal;
 	const completion = runWithAttemptReporting(() =>
 		rawCompletion(
 			opts,
