@@ -205,8 +205,9 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 					input: event.input,
 				});
 				// A cannot-ask host blocks requiresApproval replies (dangerous originals; suppressed/missing rewrites return no reply from the core and fall through to omp's own flow). A host declared able to ask has its reply forwarded verbatim.
-				if (reply?.requiresApproval && !caps.askOnToolInputRewrite)
+				if (reply?.requiresApproval && reply.dangerous && !caps.askOnToolInputRewrite)
 					return { block: true, reason: "token-opt: command requires approval, unavailable on this host" };
+				if (reply?.requiresApproval && !caps.askOnToolInputRewrite) return undefined;
 				return reply;
 			});
 		},

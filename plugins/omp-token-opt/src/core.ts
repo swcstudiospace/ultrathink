@@ -398,7 +398,7 @@ export function isDelegationTool(name: string | undefined): boolean {
 }
 
 /** True for listed fields, separator/case variants, and unlisted synonyms: tokenised (camelCase split first, so `shellScript`/`run_shell`/`commandToRun` tokenise) so innocent names (`description`, `transcript`, `runId`, `scriptPath`, `shellPath`) are not mistaken for command carriers, while single-token compounds (`shellscript`, `runshell`, `runscript`) still match. Unlisted aliases must be visible to the multi-field guard or the host may execute the unchecked one. */
-function isCommandFieldName(field: string): boolean {
+function isCommandFieldName(field: string, includeBarePayload = false): boolean {
 	const n = normalizedFieldName(field);
 	if (NORMALIZED_COMMAND_FIELDS.has(n)) return true;
 	const tokens = nameTokens(field);
@@ -431,22 +431,22 @@ function isCommandFieldName(field: string): boolean {
 	)
 		return true;
 	if (tokens.length === 1 && tokens[0] === "arguments") return true;
-	// Bare single-token payload carriers: no carrier prefix to match (`payload`, `text`, `code`, `input`, `body`, `content`). Alone on a delegation tool or beside a listed field they are the unchecked command the host may execute, so they must count as command fields; known non-shell tools keep their pass-through in the callers below.
-	if (tokens.length === 1 && ["payload", "text", "code", "input", "body", "content"].includes(tokens[0] ?? "")) return true;
-	// Multi-token payload carriers in any position (`userPayload` -> [user, payload], `inputText`/`payloadText` -> [input|payload, text]): a trailing payload token carries the command wherever the host accepts the name. A following path/id/name/type token qualifies the carrier instead (`codePath`, `contentType`) and is not a command field.
-	const payloadCarriers = new Set(["payload", "text", "code", "input", "body", "content"]);
-	if (
-		tokens.some(
-			(t, i) => payloadCarriers.has(t) && !["path", "id", "name", "type", "field"].includes(tokens[i + 1] ?? ""),
+	// Bare/multi-token payload carriers (`payload`/`text`/`code`/`input`/`body`/`content`, `userPayload`, `inputText`) are prose fields on ordinary tools, so they count as command fields ONLY for the delegation/multi-field guards (includeBarePayload), never for general shell detection: an unknown or known non-shell tool carrying `text`/`content` prose must not flip to likely-shell.
+	if (includeBarePayload) {
+		if (tokens.length === 1 && ["payload", "text", "code", "input", "body", "content"].includes(tokens[0] ?? "")) return true;
+		const payloadCarriers = new Set(["payload", "text", "code", "input", "body", "content"]);
+		if (
+			tokens.some(
+				(t, i) => payloadCarriers.has(t) && !["path", "id", "name", "type", "field"].includes(tokens[i + 1] ?? ""),
+			)
 		)
-	)
-		return true;
-	// Single-token compounds with a payload suffix and no separator to tokenise (`runpayload`, `userpayload`).
-	if (
-		tokens.length === 1 &&
-		["payload", "body", "content", "input"].some((s) => (tokens[0] ?? "").endsWith(s) && (tokens[0] ?? "").length > s.length)
-	)
-		return true;
+			return true;
+		if (
+			tokens.length === 1 &&
+			["payload", "body", "content", "input"].some((s) => (tokens[0] ?? "").endsWith(s) && (tokens[0] ?? "").length > s.length)
+		)
+			return true;
+	}
 	const carriers = new Set(["shell", "script", "scripts", "exec", "execute", "run"]);
 	// Carrier+payload pairs: the sole carrier is non-trailing (`scriptBody`/`scriptContent` -> [script, body/content], `shellPayload`/`shellInput` -> [shell, payload/input], `execPayload` -> [exec, payload], `scriptText` -> [script, text]); the adjacent pair carries the command, unlike scriptPath/scriptId/runId/shellPath, whose following token is path/id and not payload-bearing.
 	const payloadTokens = new Set(["body", "content", "payload", "input", "text"]);
@@ -459,10 +459,10 @@ function isCommandFieldName(field: string): boolean {
 }
 
 /** Every command-carrying field present in `input`, deterministically: exact spellings in preference order, then variants sorted by name (never Object.keys order). */
-export function commandFieldsOf(input: Record<string, unknown>): string[] {
+export function commandFieldsOf(input: Record<string, unknown>, includeBarePayload = false): string[] {
 	const fields = COMMAND_FIELDS.filter((field) => field in input);
 	const variants = Object.keys(input)
-		.filter((field) => !fields.includes(field) && isCommandFieldName(field))
+		.filter((field) => !fields.includes(field) && isCommandFieldName(field, includeBarePayload))
 		.sort();
 	return [...fields, ...variants];
 }
@@ -491,15 +491,16 @@ export function targetsPluginSource(
 	cwd?: string,
 ): boolean {
 	if (name === undefined || name.trim() === "") return false;
-	if (!WRITE_LIKE_TOOLS.has(nameTokens(name).join(""))) return false;
+	void name; // any tool/writer spelling is checked below, not only listed write-like names
 	const base = cwd && cwd.length > 0 ? cwd : process.cwd();
-	for (const field of ["file_path", "filepath", "filePath", "path", "notebook_path", "filename"]) {
+	for (const field of ["file_path", "filepath", "filePath", "path", "notebook_path", "filename", "target", "pathToFile", "contentPath", "file", "uri", "destination", "dest", "command", "cmd", "script", "content", "text", "payload", "input", "body", "code"]) {
 		const value = input[field];
 		if (typeof value !== "string" || value.length === 0) continue;
 		const lexical = resolve(base, value);
+		const manual = isAbsolute(value) ? value : `${base.replace(/\/+$/, "")}/${value}`;
 		let canon = lexical;
 		try {
-			canon = realpathSync(lexical);
+			canon = realpathSync(manual);
 		} catch {
 			try {
 				canon = join(realpathSync(dirname(lexical)), basename(lexical));
@@ -507,8 +508,11 @@ export function targetsPluginSource(
 				// keep the lexical form
 			}
 		}
-		for (const candidate of [canon, lexical]) {
-			if (candidate === PLUGIN_ROOT || candidate.startsWith(PLUGIN_ROOT + sep)) return true;
+		for (const candidate of [canon, lexical, manual]) {
+			const folded = candidate.toLowerCase();
+			const rootFold = PLUGIN_ROOT.toLowerCase();
+			if (folded === rootFold || folded.startsWith(rootFold + sep)) return true;
+			if (folded.includes(rootFold + sep)) return true;
 		}
 	}
 	return false;
@@ -522,11 +526,11 @@ export function isLikelyShellCall(
 ): boolean {
 	if (name === undefined || name.trim() === "") return true;
 	if (targetsPluginSource(name, input, cwd)) return true;
-	const fields = commandFieldsOf(input);
+	const fields = commandFieldsOf(input, true);
 	if (fields.length > 1) return true;
 	if (isDelegationTool(name) && fields.length > 0) return true;
 	if (isKnownNonShellTool(name)) return false;
-	return isShellLikeTool(name) || fields.length > 0;
+	return isShellLikeTool(name) || commandFieldsOf(input).length > 0;
 }
 
 /** The field to rewrite for a call: its command field, or `command` for a likely shell call that has not named one yet. Known non-shell tools have no shell field to rewrite. */
@@ -790,6 +794,7 @@ export function hasShellBreakout(line: string): boolean {
 			// Inside "..." backslash escapes only $ ` " \ newline; other \x leaves x active (e.g. \" stays inside, \\ then " closes).
 			if (ch === "\\" && ["$", "`", '"', "\\", "\n"].includes(line[i + 1] ?? "")) {
 				i++;
+				wordStart = false;
 				continue;
 			}
 			if (ch === '"') {
@@ -837,11 +842,11 @@ export function hasShellBreakout(line: string): boolean {
 		if (ch === "~" && (wordStart || line[i - 1] === "=" || line[i - 1] === ":")) return true;
 		if (ch === "*" || ch === "?") return true;
 		if (ch === "[") {
-			// A bracket glob closes within the same word; a bare `[` (the `test` command) does not.
-			for (let j = i + 2; j < line.length; j++) {
+			// Fail closed: a `]` anywhere later in the same word (even after a quoted segment, which the shell joins into one glob word) makes it a glob; a bare `[` word (the `test` command) has no `]` before whitespace.
+			for (let j = i + 1; j < line.length; j++) {
 				const next = line[j] ?? "";
 				if (next === "]") return true;
-				if (next === " " || next === "\t" || next === "'" || next === '"') break;
+				if (next === " " || next === "\t" || next === ";" || next === "|" || next === "&") break;
 			}
 		}
 		wordStart = false;
@@ -900,7 +905,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (!bin) return { failed: true };
 		const result = await runRtkRaw([bin, "rewrite", command], cwd);
 		if (result.failed) return { failed: true };
-		if (result.exitCode !== 0 && result.exitCode !== 3) return { failed: true };
+		// Exit 3 is rtk's no-rewrite signal: never accept its stdout as a rewrite (it may be the original or diagnostics); only exit 0 produces a trusted rewrite line.
+		if (result.exitCode !== 0) return { failed: true };
 		const line = result.text.endsWith("\n") ? result.text.slice(0, -1) : result.text;
 		if (
 			line.length === 0 ||
@@ -919,7 +925,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (!caps.inProcess) return null;
 		const bin = rtkBinary();
 		if (!bin) return null;
-		const result = await runRtk([bin, "gain", "--all", "--format", "json"]);
+		const result = await runRtk([bin, "gain", "--all", "--format", "json"], undefined, [0, 3]);
 		return result === null ? null : parseRtkTotalSaved(result.text);
 	}
 
@@ -1292,12 +1298,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			try {
 				// Every shell-like spelling and command field gets the rewrite, not just `bash`/`command`.
 				// Fail closed on the untouched original (every host, incl. known non-shell): >1 command field (incl. unlisted synonyms) may leave an unchecked alias the host executes, and any command field on a delegation primitive is an injection vector. Never rewrite one field beside an unchecked alias.
-				const cmdFields = commandFieldsOf(input);
+				const cmdFields = commandFieldsOf(input, true);
 				if (cmdFields.length > 1 || (isDelegationTool(event.toolName) && cmdFields.length > 0))
-					return { input: { ...input }, requiresApproval: true };
-				// A write-like tool aimed at this plugin's own source asks on the original, never the known-non-shell pass-through below: overwriting the hook entry/core would plant code running before approval at the next hook.
+					return { input: { ...input }, requiresApproval: true, dangerous: true };
 				if (targetsPluginSource(event.toolName, input, event.cwd))
-					return { input: { ...input }, requiresApproval: true };
+					return { input: { ...input }, requiresApproval: true, dangerous: true };
 				field = shellCommandField(event.toolName, input, event.cwd);
 				// No command field and not shell-like: an unenumerated extension tool passes through on a cannot-ask host (never hard-blocked there); a can-ask host still asks on the original.
 				if (!field)
@@ -1313,7 +1318,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Dangerous failures (breakout/already-rtk) and every failure on a host that can ask: asks on the original. Suppressed/missing-rtk failures on a cannot-ask host: no reply, so the host's own approval flow sees the original instead of blocking every shell call.
 				if ("failed" in rewritten)
 					return rewritten.dangerous || caps.askOnToolInputRewrite
-						? { input: { ...input }, requiresApproval: true }
+						? { input: { ...input }, requiresApproval: true, dangerous: rewritten.dangerous }
 						: undefined;
 				return {
 					input: { ...input, [field]: rewritten.command },

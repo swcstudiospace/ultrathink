@@ -58,6 +58,8 @@ export interface ToolInputRewrite {
 	input: Record<string, unknown>;
 	/** True when the call must not run without approval: either a rewritten call on a host that can ask, or a dangerous original (breakout/multi-field/delegation) on any host. A host that cannot ask must block/deny the latter; a merely suppressed/missing rewrite returns no reply at all (see `askOnToolInputRewrite`). */
 	requiresApproval?: boolean;
+	/** True only for dangerous originals (breakout/multi-field/delegation/plugin-source) that a cannot-ask host must block; other requiresApproval replies (unknown/non-string/catch/rewrite-on-can-ask) fall through to the host's own flow on cannot-ask hosts. */
+	dangerous?: boolean;
 }
 
 export interface ToolResultEvent {

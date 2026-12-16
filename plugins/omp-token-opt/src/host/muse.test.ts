@@ -131,10 +131,11 @@ describe("muse binding", () => {
 			tool_name: "Bash",
 			tool_input: { command: "git status" },
 		};
+		// Exit 3 (no-rewrite) never accepts stdout as a rewrite: asks on the original.
 		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => script(3) })).toEqual({
 			hookSpecificOutput: {
 				hookEventName: "PreToolUse",
-				updatedInput: { command: "rtk fake git status" },
+				updatedInput: { command: "git status" },
 				permissionDecision: "ask",
 			},
 		});
@@ -244,8 +245,10 @@ describe("muse binding", () => {
 			fileURLToPath(new URL("../../.muse-plugin/plugin.json", import.meta.url)),
 		).json()) as { capabilities: { hooks: { command: string[] }[] } };
 		for (const hook of manifest.capabilities.hooks) {
-			expect(hook.command[0]).toBe("/bin/sh");
-			expect(hook.command).not.toContain("/usr/bin/env");
+			// Preload-resistant launcher: env -i scrubs inherited loader vars before /bin/sh starts (hooks still fail closed if any survive).
+			expect(hook.command[0]).toBe("/usr/bin/env");
+			expect(hook.command).toContain("-i");
+			expect(hook.command).toContain("/bin/sh");
 			expect(hook.command.at(-1)?.startsWith("hooks/muse-")).toBe(true);
 		}
 		// Both hooks walk ancestors to the trusted-bin/Cellar root, accept root-or-current-user ownership (standard user-owned Homebrew installs), scrub DYLD_FALLBACK_FRAMEWORK_PATH and TOKEN_OPT_RTK, and validate the plugin source they spawn.

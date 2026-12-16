@@ -19,17 +19,17 @@ root=$(CDPATH= cd -- "${0%/*}/.." && pwd) || { printf '%s' "$ask"; exit 0; }
 payload=$(/bin/cat)
 cd / 2>/dev/null || { printf '%s' "$ask"; exit 0; }
 realpath=""
-for c in /usr/bin/realpath /bin/realpath /usr/local/bin/realpath /opt/homebrew/bin/realpath; do
+for c in /usr/bin/realpath /bin/realpath; do
 	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then realpath="$c"; break; fi
 done
 # stat is resolved by absolute non-symlink path only (like realpath above): a bare PATH lookup would find a planted stat in a user-writable prefix earlier on PATH, which could always print root ownership / mode 755 and spoof trusted_meta for a planted bun.
 statbin=""
-for c in /usr/bin/stat /bin/stat /usr/local/bin/stat /opt/homebrew/bin/stat; do
+for c in /usr/bin/stat /bin/stat; do
 	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then statbin="$c"; break; fi
 done
 # Current uid (absolute id only, like stat above); empty when unavailable, in which case only root ownership is trusted.
 idbin=""
-for c in /usr/bin/id /bin/id /usr/local/bin/id /opt/homebrew/bin/id; do
+for c in /usr/bin/id /bin/id; do
 	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then idbin="$c"; break; fi
 done
 me_uid=""
@@ -41,7 +41,7 @@ trusted_one() {
 	_m=$("$statbin" -c %a "$1" 2>/dev/null)
 	case "$_m" in ''|*[!0-9]*) _m=$("$statbin" -f %Lp "$1" 2>/dev/null) ;; esac
 	[ -n "$_m" ] || return 1
-	while [ ${#_m} -gt 3 ]; do _m=${_m#?}; done
+	while [ ${#_m} -gt 3 ]; do case "$_m" in 0?*) _m=${_m#?} ;; *) return 1 ;; esac; done
 	while [ ${#_m} -lt 3 ]; do _m="0$_m"; done
 	_rest=${_m#?}; _g=${_rest%?}; _w=${_m#??}
 	case "$_g" in [2367]) return 1 ;; esac
@@ -118,9 +118,16 @@ if [ -z "$bun" ]; then printf '%s' "$ask"; exit 0; fi
 # with the same ownership/mode rule, or a planted overwrite in a
 # user-writable install would run before the core's approval logic and could
 # forge permissionDecision/updatedInput or suppress the ask fallback.
-for f in "$root/src/host/muse-cli.ts" "$root/src/host/muse.ts" "$root/src/core.ts" "$root/src/host" "$root/src"; do
+for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src"; do
+	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
 	trusted_one "$f" || { printf '%s' "$ask"; exit 0; }
 done
+# Content integrity (not just owner/mode, which a same-user overwrite preserves): verify every transitive runtime import against hooks/integrity.sha256 with a system hash tool; fail closed (ask, no spawn) on any mismatch/missing tool. Regenerate the manifest after any source change: cd <plugin> && find src -name '*.ts' ! -name '*.test.ts' ! -name 'index-test-helpers.ts' | sort | xargs sha256sum > hooks/integrity.sha256
+hashbin=""; hashargs=""
+for c in /usr/bin/sha256sum /bin/sha256sum; do if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then hashbin="$c"; break; fi; done
+if [ -z "$hashbin" ]; then for c in /usr/bin/shasum /bin/shasum; do if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then hashbin="$c"; hashargs="-a 256"; break; fi; done; fi
+[ -n "$hashbin" ] || { printf '%s' "$ask"; exit 0; }
+(cd "$root" && "$hashbin" $hashargs -c hooks/integrity.sha256 >/dev/null 2>&1) || { printf '%s' "$ask"; exit 0; }
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim: only an empty pass-through or a hookSpecificOutput object is protocol output; anything else asks on the original.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac

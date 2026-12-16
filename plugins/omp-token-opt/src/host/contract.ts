@@ -188,7 +188,7 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			// A host that can ask is handed the rewrite with approval required; one that cannot is never handed a rewritten command — it gets the original input with approval required, never a silent pass-through.
 			const onOriginal = { input: { command: "git status" }, requiresApproval: true };
 			const onRewrite = { input: { command: "rtk fake git status" }, requiresApproval: true };
-			for (const code of [0, 3]) {
+			for (const code of [0]) { // exit 3 is no-rewrite: never accepted as a rewrite line
 				const h = mount({}, { rtkBinary: () => script(code, true) });
 				expect(await h.emit("toolCall", event)).toEqual(
 					h.host.capabilities.askOnToolInputRewrite ? onRewrite : onOriginal,
