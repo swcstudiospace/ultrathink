@@ -197,6 +197,45 @@ function short(text: string): string {
 	return text.replace(/\s+/g, " ").trim().slice(0, 200) || "unknown error";
 }
 
+/**
+ * Parses a `gh api --jq` filename listing unambiguously (F-8): filenames
+ * are attacker-controlled and may contain leading/trailing spaces or
+ * embedded newlines, so raw newline-split + trim would forge entries
+ * equal to a victim path. The listing is requested JSON-encoded
+ * (`@json` per filename, or a whole JSON array); only JSON string
+ * values are accepted, byte-for-byte, never a trimmed raw line.
+ */
+export function parseGhFilenameListing(stdout: string): string[] {
+	try {
+		const whole: unknown = JSON.parse(stdout);
+		if (Array.isArray(whole))
+			return whole.filter((v): v is string => typeof v === "string");
+	} catch {
+		// Not a whole-array listing: fall through to per-line JSON.
+	}
+	const names: string[] = [];
+	for (const line of stdout.split("\n")) {
+		if (line.trim().length === 0) continue;
+		try {
+			const parsed: unknown = JSON.parse(line);
+			if (typeof parsed === "string") names.push(parsed);
+		} catch {
+			// Raw (non-JSON) line: fail closed, contributes no evidence.
+		}
+	}
+	return names;
+}
+
+/**
+ * Parses `git diff --name-only -z` output: NUL-separated names, no
+ * quoting and no trimming, so spaces/newlines in names stay exact.
+ * Falls back to untrimmed newline lines only when no NUL is present.
+ */
+function parseLocalDiffNames(stdout: string): string[] {
+	if (stdout.includes("\0")) return stdout.split("\0").filter((p) => p.length > 0);
+	return stdout.split("\n").filter((p) => p.length > 0);
+}
+
 /** Default auto-merge arming: `gh pr merge --auto`, then confirm the request is armed (or already merged). */
 function armAutoMergeWithGh(input: {
 	run: Run;
@@ -662,7 +701,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// oldHead-side changes after a force-push/rebase.
 				`repos/${input.repo}/compare/${oldHead}..${currentHead}`,
 				"--jq",
-				".files[].filename",
+				".files[].filename | @json",
 			];
 			let listing: ReturnType<Run> | undefined;
 			try {
@@ -720,30 +759,33 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 			// Fail closed when still failing: no evidence entry, no address.
 			if (listing?.exitCode === 0) {
-				const touched = new Set(
-					listing.stdout
-						.split("\n")
-						.map((line) => line.trim())
-						.filter((line) => line.length > 0),
-				);
-				// F-8: GitHub's compare truncates `files` at 300, so a
-				// saturated listing is supplemented: local two-dot diff
-				// (unbounded, when both objects are present) unioned in,
-				// plus a per-commit API sweep over the compare's commits.
-				try {
-					const local = run(["git", "diff", "--name-only", `${oldHead}..${currentHead}`], {
-						cwd: input.cwd,
-						timeoutMs,
-					});
-					if (local.exitCode === 0)
-						for (const line of local.stdout.split("\n")) {
-							const p = line.trim();
-							if (p) touched.add(p);
-						}
-				} catch {
-					// Local objects unavailable: the per-commit sweep below remains.
-				}
+				// F-8: filenames are JSON-encoded (@json), parsed exactly -
+				// never newline-split/trimmed raw names (leading/trailing
+				// spaces or embedded newlines would forge a victim path).
+				const touched = new Set(parseGhFilenameListing(listing.stdout));
+				// F-8/F-10: GitHub's compare truncates `files` at 300, so a
+				// saturated listing is supplemented by the unbounded local
+				// two-dot diff when both objects are present. The
+				// per-commit sweep runs ONLY when that local diff failed:
+				// a successful local diff already determines the net
+				// changed paths, and the sweep would only union in files
+				// touched then reverted by intermediate commits.
+				let localDiffSucceeded = false;
 				if (touched.size >= 300) {
+					try {
+						const local = run(
+							["git", "diff", "--name-only", "-z", `${oldHead}..${currentHead}`],
+							{ cwd: input.cwd, timeoutMs },
+						);
+						if (local.exitCode === 0) {
+							localDiffSucceeded = true;
+							for (const p of parseLocalDiffNames(local.stdout)) touched.add(p);
+						}
+					} catch {
+						// Local objects unavailable: the per-commit sweep below remains.
+					}
+				}
+				if (!localDiffSucceeded && touched.size >= 300) {
 					try {
 						const commits = run(
 							[
@@ -761,14 +803,17 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 								if (!/^[0-9a-f]{40,64}$/.test(sha)) continue;
 								try {
 									const per = run(
-										["gh", "api", `repos/${input.repo}/commits/${sha}`, "--jq", ".files[].filename"],
+										[
+											"gh",
+											"api",
+											`repos/${input.repo}/commits/${sha}`,
+											"--jq",
+											".files[].filename | @json",
+										],
 										{ cwd: input.cwd, timeoutMs },
 									);
 									if (per.exitCode === 0)
-										for (const fl of per.stdout.split("\n")) {
-											const p = fl.trim();
-											if (p) touched.add(p);
-										}
+										for (const p of parseGhFilenameListing(per.stdout)) touched.add(p);
 								} catch {
 									// Best-effort supplement; partial union stands.
 								}

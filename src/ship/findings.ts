@@ -317,11 +317,12 @@ export interface ReconcileResult {
  * unchanged code, must not clear it at any severity. A located finding
  * clears only on a moved head whose per-head diff touched its file
  * plus non-reproduction, and any fold over the same head clears
- * nothing. Severity gate: blocker, major and security-kind findings
- * additionally require a later round, so a same-round cross-run fold
- * never clears them on a cosmetic touch plus a reviewer miss; minor
- * and nit non-security findings keep the same-round cross-run clear
- * (the latch fix). Callers supplying touched-path evidence fail
+ * nothing. Every located finding at every severity additionally
+ * requires a later round: a same-round cross-run fold never clears
+ * on touched-path evidence alone, because a cosmetic touch plus a
+ * stochastic reviewer miss is not a semantic fix (a misclassified
+ * security defect must not launder to 5/5 either). Callers supplying
+ * touched-path evidence fail
  * closed for located findings when it does not show their file touched;
  * callers supplying NO evidence (neither field) keep the legacy
  * later-round rule (later round + moved head) for located findings.
@@ -438,19 +439,21 @@ export function reconcileRound(
 			: false;
 		const headMoved =
 			Boolean(finding.headSha) && Boolean(input.headSha) && finding.headSha !== input.headSha;
-		// Severity gate: blocker/major/security findings are high-stakes
-		// and clear only in a later round (located: moved head + touched
-		// file; unlocated: never). Minor/nit non-security findings keep
-		// the same-round cross-run latch fix on moved-head + touched
-		// evidence (located) or a later round on a moved head
-		// (unlocated). Any fold over the same head clears nothing.
+		// Severity gate (F-9): every located finding clears only in a
+		// later round - a same-round fold never clears on touched-path
+		// evidence alone at any severity, so a cosmetic touch plus a
+		// reviewer miss cannot launder a defect (even one misclassified
+		// minor/correctness) to 5/5 in the round it was raised. Unlocated
+		// blocker/major/security findings never auto-address; unlocated
+		// minor/nit non-security findings require a later round on a
+		// moved head. Any fold over the same head clears nothing.
 		const highStakes =
 			finding.severity === "blocker" ||
 			finding.severity === "major" ||
 			finding.kind === "security";
 		const eligible = located
 			? evidenceSupplied
-				? headMoved && touchedForFinding && (laterRound || !highStakes)
+				? headMoved && touchedForFinding && laterRound
 				: laterRound && headMoved
 			: !highStakes && laterRound && headMoved;
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {

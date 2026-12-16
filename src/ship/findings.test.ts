@@ -257,13 +257,22 @@ describe("reconcileRound", () => {
 		const noEvidence = reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40) });
 		expect(noEvidence.addressed).toEqual([]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBeLessThan(5);
-		// Cross-run fold with diff evidence touching both files: addressed.
+		// F-9: a same-round cross-run fold never clears even minor
+		// findings on touched evidence alone (cosmetic touch + miss).
 		const fold = reconcileRound(ledger, [], {
 			round: 1,
 			headSha: "b".repeat(40),
 			touchedPaths: ["src/a.ts", "src/b.ts"],
 		});
-		expect(fold.addressed.map((f) => f.id)).toEqual(["F-1", "F-2"]);
+		expect(fold.addressed).toEqual([]);
+		expect(computeDriverScore(ledger.findings, RAN).score).toBeLessThan(5);
+		// A later round at the moved head with touched evidence clears.
+		const later = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			touchedPaths: ["src/a.ts", "src/b.ts"],
+		});
+		expect(later.addressed.map((f) => f.id)).toEqual(["F-1", "F-2"]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});
 
@@ -292,12 +301,20 @@ describe("reconcileRound", () => {
 			touchedPathsByHead: { ["b".repeat(40)]: ["src/a.ts"] },
 		});
 		expect(wrongHead.addressed).toEqual([]);
+		// F-9: right-head evidence at the same round does not clear a
+		// minor either; a later round with that evidence does.
 		const rightHead = reconcileRound(ledger, [], {
 			round: 1,
 			headSha: "c".repeat(40),
 			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
 		});
-		expect(rightHead.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(rightHead.addressed).toEqual([]);
+		const laterRound = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "c".repeat(40),
+			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+		});
+		expect(laterRound.addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
 
 	test("a stale blocker clears only on head change, and an open blocker still caps", () => {
@@ -416,8 +433,13 @@ describe("reconcileRound", () => {
 		).toEqual(["F-1"]);
 	});
 
-	test("same-round located major/security findings do not clear on touch alone (F-9)", () => {
-		for (const over of [{ severity: "major" as const }, { severity: "minor" as const, kind: "security" as const }]) {
+	test("same-round located findings never clear on touch alone, any severity (F-9)", () => {
+		for (const over of [
+			{ severity: "major" as const },
+			{ severity: "minor" as const },
+			{ severity: "nit" as const },
+			{ severity: "minor" as const, kind: "security" as const },
+		]) {
 			const ledger = createLedger("acme/app", 7);
 			reconcileRound(ledger, [raw(over)], { round: 1, headSha: "a".repeat(40) });
 			const sameRound = reconcileRound(ledger, [], {

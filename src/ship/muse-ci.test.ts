@@ -54,7 +54,13 @@ function fixRun(): { run: Run; calls: string[][] } {
 	const run: Run = (argv) => {
 		calls.push(argv);
 		if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/"))
-			return { exitCode: 0, stdout: "f.ts\nsrc/c.ts\nsrc/d.ts\nsrc/ship/c.ts\n", stderr: "" };
+			return {
+				exitCode: 0,
+				stdout: ["f.ts", "src/c.ts", "src/d.ts", "src/ship/c.ts"]
+					.map((f) => JSON.stringify(f))
+					.join("\n") + "\n",
+				stderr: "",
+			};
 		if (argv[0] === "git" && argv[1] === "status")
 			return { exitCode: 0, stdout: " M f.ts\n", stderr: "" };
 		if (argv[0] === "git" && argv[1] === "rev-parse") {
@@ -757,7 +763,7 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		const fr = fixRun();
 		const compareRun: Run = (argv) =>
 			argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")
-				? { exitCode: 0, stdout: "src/c.ts\n", stderr: "" }
+				? { exitCode: 0, stdout: `${JSON.stringify("src/c.ts")}\n`, stderr: "" }
 				: fr.run(argv);
 		const out = await runMuseCiReview({
 			...base,
@@ -765,7 +771,10 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 			securityStages: ALL_SECURITY_RAN,
 			...h,
 		});
-		expect(out.rounds[0]?.driverScore?.score).toBe(5);
+		// F-9: round 1 (same round as raised) never clears on touch alone;
+		// the later fix-loop round at the moved head clears it.
+		expect(out.rounds[0]?.driverScore?.score).toBe(4.5);
+		expect(out.rounds.at(-1)?.driverScore?.score).toBe(5);
 		expect(out.status).toBe("armed");
 		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
 		expect(ledger?.findings.map((f) => [f.id, f.disposition.status])).toEqual([
@@ -1150,16 +1159,29 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 			statuses: [status({ headSha: fixedSha })],
 		});
 		const fr = fixRun();
-		const filler = Array.from({ length: 300 }, (_, i) => `filler/file-${i}.ts`).join("\n") + "\n";
+		const filler =
+			Array.from({ length: 300 }, (_, i) => JSON.stringify(`filler/file-${i}.ts`)).join("\n") +
+			"\n";
+		let sweepCalls = 0;
 		const run: Run = (argv) => {
 			if (argv[0] === "git" && argv[1] === "diff")
-				return { exitCode: 0, stdout: "src/c.ts\n", stderr: "" };
-			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/"))
+				return { exitCode: 0, stdout: "src/c.ts\0", stderr: "" };
+			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
+				// F-10: the per-commit sweep's commits listing must not run
+				// when the local diff already succeeded.
+				if (argv.some((a) => a.includes(".commits"))) sweepCalls++;
 				return { exitCode: 0, stdout: filler, stderr: "" };
+			}
+			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/commits/"))
+				sweepCalls++;
 			return fr.run(argv);
 		};
 		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
-		expect(out.rounds[0]?.driverScore?.score).toBe(5);
+		// F-9: same round does not clear; the later round does, via the
+		// local diff supplement, with no per-commit sweep (F-10).
+		expect(out.rounds[0]?.driverScore?.score).toBe(4.5);
+		expect(out.rounds.at(-1)?.driverScore?.score).toBe(5);
+		expect(sweepCalls).toBe(0);
 		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
 		expect(ledger?.findings.map((f) => f.disposition.status)).toEqual(["addressed"]);
 	});
