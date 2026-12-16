@@ -12,8 +12,8 @@ import {
 	skimSource,
 } from "./skim.ts";
 
-/** Stat-less entries serve only under an exact pin while unresolved; src/ span tests archive bodies backed by real files (created here, removed in afterAll) to also exercise the stat + content-pin path. */
-const createdSkimFiles = new Set<string>();
+/** Stat-less entries serve only under an exact pin while unresolved; src/ span tests archive bodies backed by real files under a temp directory (created here, removed in afterAll) to also exercise the stat + content-pin path without touching the working tree. */
+let skimBackingDir: string | null = null;
 function rememberSkim(
 	path: string,
 	original: string,
@@ -25,19 +25,19 @@ function rememberSkim(
 		typeof original === "string" &&
 		(path.startsWith("src/") || path.startsWith("./src/"))
 	) {
-		const file = path.replace(/^\.\//, "");
 		try {
+			skimBackingDir ??= mkdtempSync(join(tmpdir(), "token-opt-skim-backing-"));
+			const file = join(skimBackingDir, path.replace(/^\.\//, ""));
 			mkdirSync(dirname(file), { recursive: true });
 			writeFileSync(file, original);
-			createdSkimFiles.add(file);
 		} catch {}
 	}
 	rawRememberSkim(path, original, maxBody, precomputedHash, fullLength);
 }
 afterAll(() => {
-	for (const f of createdSkimFiles) {
+	if (skimBackingDir !== null) {
 		try {
-			rmSync(f, { force: true });
+			rmSync(skimBackingDir, { recursive: true, force: true });
 		} catch {}
 	}
 });

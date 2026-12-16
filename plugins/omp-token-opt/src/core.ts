@@ -980,21 +980,7 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 			const p = win.lastIndexOf(ch);
 			if (p >= 0) cand = Math.max(cand, windowStart + p);
 		}
-		if (cand === -1 && windowStart > 0) {
-			let segStart = 0;
-			for (let idx = 0; idx < texts.length; idx += 1) {
-				const t = texts[idx] ?? "";
-				const lim = Math.min(t.length, Math.max(0, windowStart - segStart));
-				if (lim > 0) {
-					for (const ch of intros) {
-						const p = t.lastIndexOf(ch, lim - 1);
-						if (p >= 0) cand = Math.max(cand, segStart + p);
-					}
-				}
-				segStart += t.length + 1;
-			}
-		}
-		if (cand === -1) return tailStart;
+		if (cand === -1) return windowStart > 0 ? length : tailStart;
 		scanStart = cand;
 		scanFrom = 0;
 	}
@@ -1743,11 +1729,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * expansion past the cap is then shrunk/hard-capped, never emitted or spent (F-1). The omitted marker
 	 * keeps the cut honest. Inputs at or under the raw limit are untouched.
 	 */
-	function preCapRaw(text: string, cap: number): { text: string; omitted: number; markerIndex: number } {
+	function preCapRaw(text: string, cap: number): { text: string; omitted: number; markerIndex: number; headAppendedPdi: number } {
 		// Bound raw by the tier cap itself (F-4): flooring at DEFAULT_CAP kept expansion
 		// work and TAB/isolate growth at the normal-tier size after the tier tightened.
 		const rawLimit = Number.isSafeInteger(cap) && cap > 0 ? cap : DEFAULT_CAP;
-		if (text.length <= rawLimit) return { text, omitted: 0, markerIndex: -1 };
+		if (text.length <= rawLimit) return { text, omitted: 0, markerIndex: -1, headAppendedPdi: 0 };
 		const headLen = Math.floor(rawLimit * 0.6);
 		const tailLen = rawLimit - headLen;
 		// F-1/F-5: escape-aware head cut judged on the FULL text, never by LF-snapping the
@@ -1814,22 +1800,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const p = win.lastIndexOf(ch);
 					if (p >= 0) cand = Math.max(cand, windowStart + p);
 				}
-				if (cand === -1 && windowStart > 0) {
-					for (const ch of intros) {
-						const p = text.lastIndexOf(ch, windowStart - 1);
-						if (p >= 0) cand = Math.max(cand, p);
-					}
-				}
-				if (cand === -1) {
-					// Plain text: no introducer can span the cut; keep the tail below.
-					scanStart = tailStart;
-					scanFrom = 0;
-				} else {
-					scanStart = cand;
-					scanFrom = 0;
-				}
+				if (cand === -1 && windowStart > 0) dropTail = true;
+				else if (cand === -1) { scanStart = tailStart; scanFrom = 0; }
+				else { scanStart = cand; scanFrom = 0; }
 			}
-			{
+			if (!dropTail) {
 				const extEnd = Math.min(text.length, tailStart + TAIL_ESCAPE_WINDOW);
 				const ext = text.slice(scanStart, extEnd);
 				const cutInExt = tailStart - scanStart;
@@ -1953,16 +1928,57 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 		}
 		const omitted = Math.max(0, text.length - headRetained - tail.length);
-		return { text: `${head}\n… omitted ${omitted} chars …\n${tail}`, omitted, markerIndex: head.length };
+		const headAppendedPdi = Math.max(0, head.length - Math.min(head.length, headInfo.retainedOutLength));
+		return { text: `${head}\n… omitted ${omitted} chars …\n${tail}`, omitted, markerIndex: head.length, headAppendedPdi };
 	}
 
-	/** Units normalizeCheckedOutput drops from retained segment `seg`, judged in seg coordinates (F-2/F-3): escapes via escapeSequenceEndAt(seg) exactly as the normalize scanner walks seg (never the balanceInfo retainedOut, whose stray-PDI drops can recombine ESC+PDI+CSI into a phantom escape); stray PDIs dropped by balance count once; balance-appended PDIs are not in seg and never counted. Mirrors sanitizeFlagOff's droppedIn counting decisions. */
-	function strippedByNormalize(seg: string, isTail: boolean): number {
+	/** Units normalizeCheckedOutput drops from retained segment `seg`, judged in seg coordinates (F-1/F-2/F-3/F-4): mirrors the normalize scanner's state (prevCp/prevSignificantCp update only for emitted points, selectors decided before the generic mark branch, skin-tone/keycap bases from the significant predecessor) so the count equals normalize's actual drops from the retained text. Balance-appended closing PDIs (the trailing `appendedPdi`) and leading tail re-openers are synthetic and never counted. */
+	function strippedByNormalize(seg: string, isTail: boolean, appendedPdi = 0): number {
 		let drops = 0;
 		let prevCp = -1;
-		let prev2Cp = -1;
+		let prevSigCp = -1;
+		let afterZwj = false;
 		let depth = 0;
 		let leading = true;
+		const hasMarkBase = (): boolean => {
+			const b = prevCp === 0x200d ? prevSigCp : prevCp;
+			return (
+				b > 0 &&
+				((b >= 0x30 && b <= 0x39) ||
+					(LETTER_LIKE_RE !== null && LETTER_LIKE_RE.test(String.fromCodePoint(b))) ||
+					isEmojiCodePoint(b) ||
+					isKeycapBase(b))
+			);
+		};
+		const hasSkinBase = (): boolean => {
+			const b =
+				prevCp === 0x200d ||
+				(prevCp >= 0xfe00 && prevCp <= 0xfe0f) ||
+				(prevCp >= 0xe0100 && prevCp <= 0xe01ef) ||
+				(prevCp > 0 && MARK_ONLY_RE !== null && MARK_ONLY_RE.test(String.fromCodePoint(prevCp)))
+					? prevSigCp
+					: prevCp;
+			return b > 0 && !(b >= 0x1f3fb && b <= 0x1f3ff) && isEmojiCodePoint(b);
+		};
+		const nextSigCp = (from: number): number => {
+			let idx = from;
+			while (idx < seg.length) {
+				const cu = seg.charCodeAt(idx);
+				if (cu === 0x1b || cu === 0x9b || cu === 0x9d || cu === 0x90 || cu === 0x98 || cu === 0x9e || cu === 0x9f) {
+					idx = Math.max(escapeSequenceEndAt(seg, idx), idx + 1);
+					continue;
+				}
+				const cp = seg.codePointAt(idx) ?? 0;
+				const l = cp > 0xffff ? 2 : 1;
+				if (cp === 0x09 || cp === 0x0a || cp === 0x0d || cp === 0x85 || cp === 0x0b || cp === 0x0c || cp === 0x2028 || cp === 0x2029 || cp === 0xfe0f) return cp;
+				if (cp === 0x200d || (cp >= 0xfe00 && cp <= 0xfe0e) || (cp >= 0xe0100 && cp <= 0xe01ef) || cp === 0x7f || cp < 0x20 || (cp >= 0x80 && cp <= 0x9f) || (cp >= 0xd800 && cp <= 0xdfff)) { idx += l; continue; }
+				const ch = seg.slice(idx, idx + l);
+				if (FLAG_OFF_CONTROL_RE.test(ch)) { idx += l; continue; }
+				if (FLAG_OFF_CF_RE !== null) { FLAG_OFF_CF_RE.lastIndex = 0; if (FLAG_OFF_CF_RE.test(ch)) { idx += l; continue; } }
+				return cp;
+			}
+			return -1;
+		};
 		for (let i = 0; i < seg.length; ) {
 			const cu = seg.charCodeAt(i);
 			if (cu === 0x1b || cu === 0x9b || cu === 0x9d || cu === 0x90 || cu === 0x98 || cu === 0x9e || cu === 0x9f) {
@@ -1975,52 +1991,46 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const cp = seg.codePointAt(i) ?? 0;
 			const l = cp > 0xffff ? 2 : 1;
 			const ch = seg.slice(i, i + l);
-			if (cp === 0x2069 && depth === 0) { drops += 1; i += l; continue; }
+			if (cp === 0x2069 && appendedPdi > 0 && i >= seg.length - appendedPdi) { i += l; continue; }
+			if (cp === 0x2069 && depth === 0) { drops += l; i += l; leading = false; continue; }
 			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) {
 				depth += 1;
 				if (isTail && leading) { i += l; continue; }
-			} else if (cp === 0x2069) depth -= 1;
-			const skinBases = (p: number, p2: number): number => (p === 0xfe0f ? p2 : p);
-			if (cp === 0x0d) { if (seg.charCodeAt(i + l) !== 0x0a) drops += 0; else drops += 1; }
-			else if (cp === 0x09 || cp === 0x0a || cp === 0x0b || cp === 0x0c || cp === 0x85 || cp === 0x2028 || cp === 0x2029) { /* folded/expanded, not dropped */ }
-			else if (cp === 0x20e3) {
-				const ok = isKeycapBase(prevCp) || (prevCp === 0xfe0f && isKeycapBase(prev2Cp));
-				if (!ok) drops += l;
-			}
-			else if (cp >= 0x20d0 && cp <= 0x20ff) drops += l;
-			else if (cp >= 0x1f3fb && cp <= 0x1f3ff) {
-				const b = skinBases(prevCp, prev2Cp);
-				if (!(b >= 0 && !(b >= 0x1f3fb && b <= 0x1f3ff) && isEmojiCodePoint(b))) drops += l;
-			}
-			else if (MARK_ONLY_RE !== null && MARK_ONLY_RE.test(String.fromCodePoint(cp))) {
-				const onLetter =
-					prevCp >= 0 &&
-					LETTER_LIKE_RE !== null &&
-					(LETTER_LIKE_RE.test(String.fromCodePoint(prevCp)) ||
-						isEmojiCodePoint(prevCp) ||
-						isKeycapBase(prevCp) ||
-						(prevCp === 0xfe0f &&
-							prev2Cp >= 0 &&
-							(LETTER_LIKE_RE.test(String.fromCodePoint(prev2Cp)) ||
-								isEmojiCodePoint(prev2Cp) ||
-								isKeycapBase(prev2Cp))));
-				const afterZwjLetter =
-					prevCp === 0x200d &&
-					prev2Cp >= 0 &&
-					LETTER_LIKE_RE !== null &&
-					LETTER_LIKE_RE.test(String.fromCodePoint(prev2Cp));
-				if (!onLetter && !afterZwjLetter) drops += l;
-			}
-			else if (FLAG_OFF_CONTROL_RE.test(ch) || (cp >= 0xfe00 && cp <= 0xfe0f && cp !== 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef) || (cp >= 0xd800 && cp <= 0xdfff)) drops += l;
-			else if (cp === 0x200d || cp === 0xfe0f) {
-				const next = i + l < seg.length ? (seg.codePointAt(i + l) ?? -1) : -1;
-				const keep = cp === 0x200d ? (prevCp >= 0 && next >= 0 && isEmojiCodePoint(prevCp) && isEmojiCodePoint(next)) : (prevCp >= 0 && isEmojiCodePoint(prevCp)) || (isKeycapBase(prevCp) && next === 0x20e3);
-				if (!keep) drops += l;
-			}
-			prev2Cp = prevCp;
-			prevCp = cp;
+				drops += l; i += l; leading = false; continue;
+			} else if (cp === 0x2069) { depth -= 1; drops += l; i += l; leading = false; continue; }
 			leading = false;
-			i += l;
+			if (cp === 0x0d) { if (seg.charCodeAt(i + l) === 0x0a) drops += 1; prevCp = cp; prevSigCp = cp; afterZwj = false; i += l; continue; }
+			if (cp === 0x09 || cp === 0x0a || cp === 0x0b || cp === 0x0c || cp === 0x85 || cp === 0x2028 || cp === 0x2029) { prevCp = cp; prevSigCp = cp; afterZwj = false; i += l; continue; }
+			if (cp >= 0xfe00 && cp <= 0xfe0e) { drops += l; i += l; continue; }
+			if (cp >= 0xe0100 && cp <= 0xe01ef) { drops += l; i += l; continue; }
+			if (cp === 0xfe0f) {
+				const keep = isEmojiCodePoint(prevSigCp) || (isKeycapBase(prevSigCp) && nextSigCp(i + l) === 0x20e3);
+				if (!keep) drops += l; else { prevCp = cp; afterZwj = false; }
+				i += l; continue;
+			}
+			if (cp === 0x200d) {
+				const next = nextSigCp(i + l);
+				const keep = !afterZwj && prevSigCp >= 0 && next >= 0 && isEmojiCodePoint(prevSigCp) && isEmojiCodePoint(next);
+				if (!keep) drops += l; else { prevCp = cp; afterZwj = true; }
+				i += l; continue;
+			}
+			if (cp === 0x20e3) {
+				if (!isKeycapBase(prevSigCp)) drops += l; else { prevCp = cp; afterZwj = false; }
+				i += l; continue;
+			}
+			if (cp >= 0x20d0 && cp <= 0x20ff) { drops += l; i += l; continue; }
+			if (cp >= 0x1f3fb && cp <= 0x1f3ff) {
+				if (!hasSkinBase()) drops += l; else { prevCp = cp; prevSigCp = cp; afterZwj = false; }
+				i += l; continue;
+			}
+			if (MARK_ONLY_RE !== null && MARK_ONLY_RE.test(String.fromCodePoint(cp))) {
+				if (!hasMarkBase()) drops += l; else { prevCp = cp; afterZwj = false; }
+				i += l; continue;
+			}
+			if (cp >= 0xd800 && cp <= 0xdfff) { drops += l; i += l; continue; }
+			if (FLAG_OFF_CONTROL_RE.test(ch) || (cp >= 0x80 && cp <= 0x9f) || cp === 0x7f || cp < 0x20) { drops += l; i += l; continue; }
+			if (FLAG_OFF_CF_RE !== null) { FLAG_OFF_CF_RE.lastIndex = 0; if (FLAG_OFF_CF_RE.test(ch)) { drops += l; i += l; continue; } }
+			prevCp = cp; prevSigCp = cp; afterZwj = false; i += l;
 		}
 		return drops;
 	}
@@ -2034,6 +2044,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		sanitized: boolean;
 		preCapped: boolean;
 		priorOmitted: number;
+		preCapOmitted: number;
 	} {
 		const boundedInfo = preCapRaw(text, cap);
 		const bounded = boundedInfo.text;
@@ -2041,27 +2052,35 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// Prior omission from the marker preCapRaw just generated (trusted, internal): callers that re-cut the normalized (possibly TAB-expanded) text add this back instead of recomputing from truncated text (F-1/F-2).
 		const preCapped = bounded !== text || knownPriorOmitted > 0;
 		let priorOmitted = (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted;
-		// F-2: units normalize strips from the retained head/tail are true omission too; add them whenever a trusted pre-cap/emission marker is present, or flag-on recut/finalize with this prior understates the emitted marker by the stripped count.
-		if (boundedInfo.omitted > 0 || knownPriorOmitted > 0) {
+		// F-2: units normalize strips from retained text are true omission too; always add them (split at the marker when present) so a later recut/finalize that creates a marker does not lose stripped raw chars.
+		{
 			let mIndex = -1;
 			let mLen = 0;
+			let fromPreCap = false;
 			if (boundedInfo.omitted > 0 && boundedInfo.markerIndex >= 0) {
 				mIndex = boundedInfo.markerIndex;
 				mLen = `\n… omitted ${boundedInfo.omitted} chars …\n`.length;
-			} else {
+				fromPreCap = true;
+			} else if (boundedInfo.omitted > 0 || knownPriorOmitted > 0) {
 				const gi = closestMarkerIndex(bounded);
 				if (gi >= 0) {
 					const mm = [...bounded.matchAll(/\n… omitted (\d+) chars …\n/g)][gi];
 					if (mm) { mIndex = mm.index; mLen = mm[0].length; }
 				}
 			}
-			if (mIndex >= 0)
+			const trailPdi = (s: string): number => { let n = 0; while (n < s.length && s.charCodeAt(s.length - 1 - n) === 0x2069) n += 1; return n; };
+			if (mIndex >= 0) {
+				const headSeg = bounded.slice(0, mIndex);
+				const tailSeg = bounded.slice(mIndex + mLen);
 				priorOmitted +=
-					strippedByNormalize(bounded.slice(0, mIndex), false) +
-					strippedByNormalize(bounded.slice(mIndex + mLen), true);
+					strippedByNormalize(headSeg, false, fromPreCap ? boundedInfo.headAppendedPdi : trailPdi(headSeg)) +
+					strippedByNormalize(tailSeg, true, fromPreCap ? 0 : trailPdi(tailSeg));
+			} else {
+				priorOmitted += strippedByNormalize(bounded, false, boundedInfo.headAppendedPdi);
+			}
 		}
 		// F-3: pre-cap truncation is not sanitization; callers book it as compress, never normalize.
-		return { text: result.text, sanitized: result.sanitized, preCapped, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0 };
+		return { text: result.text, sanitized: result.sanitized, preCapped, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0, preCapOmitted: (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted };
 	}
 
 	function normalizeBounded(text: string, cap: number): string {
@@ -2258,86 +2277,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					: priorOmitted !== undefined && priorOmitted >= 0 ? priorOmitted
 					: -1;
 				// F-1: count units normalize actually drops in retained segments, not net length diff (which counts balance-appended PDIs/synthetic re-openers in preNorm and lets TAB expansion/isolate wraps cancel real stripping). Balance-appended PDIs are excluded via retainedOut; tail synthetic leading openers are excluded; expansions in normalized never subtract.
-				const droppedIn = (seg: string, isTail: boolean): number => {
-					const copied = balanceInfo(seg).retainedOut;
-					const body = isTail ? copied.replace(/^[\u2066-\u2068]+/, "") : copied;
-					let drops = 0;
-					let prevCp = -1;
-					let prev2Cp = -1;
-					for (let i = 0; i < body.length; ) {
-						const cu = body.charCodeAt(i);
-						if (cu === 0x1b || cu === 0x9b || cu === 0x9d || cu === 0x90 || cu === 0x98 || cu === 0x9e || cu === 0x9f) {
-							const e = Math.max(escapeSequenceEndAt(body, i), i + 1);
-							drops += e - i;
-							i = e;
-							continue;
-						}
-						const cp = body.codePointAt(i) ?? 0;
-						const l = cp > 0xffff ? 2 : 1;
-						const ch = body.slice(i, i + l);
-						const skinBases = (p: number, p2: number): number => (p === 0xfe0f ? p2 : p);
-						// CRLF folds 2->1 (drop CR); bare CR/VT/FF/NEL/2028/2029 fold 1->1.
-						if (cp === 0x0d) { if (body.charCodeAt(i + l) !== 0x0a) drops += 0; else drops += 1; }
-						else if (cp === 0x09 || cp === 0x0a || cp === 0x0b || cp === 0x0c || cp === 0x85 || cp === 0x2028 || cp === 0x2029) { /* folded/expanded, not dropped */ }
-						else if (cp === 0x20e3) {
-							const ok = isKeycapBase(prevCp) || (prevCp === 0xfe0f && isKeycapBase(prev2Cp));
-							if (!ok) drops += l;
-						}
-						else if (cp >= 0x20d0 && cp <= 0x20ff) drops += l;
-						else if (cp >= 0x1f3fb && cp <= 0x1f3ff) {
-							const b = skinBases(prevCp, prev2Cp);
-							if (!(b >= 0 && !(b >= 0x1f3fb && b <= 0x1f3ff) && isEmojiCodePoint(b))) drops += l;
-						}
-						else if (MARK_ONLY_RE !== null && MARK_ONLY_RE.test(String.fromCodePoint(cp))) {
-							const onLetter =
-								prevCp >= 0 &&
-								LETTER_LIKE_RE !== null &&
-								(LETTER_LIKE_RE.test(String.fromCodePoint(prevCp)) ||
-									isEmojiCodePoint(prevCp) ||
-									isKeycapBase(prevCp) ||
-									(prevCp === 0xfe0f &&
-										prev2Cp >= 0 &&
-										(LETTER_LIKE_RE.test(String.fromCodePoint(prev2Cp)) ||
-											isEmojiCodePoint(prev2Cp) ||
-											isKeycapBase(prev2Cp))));
-							const afterZwjLetter =
-								prevCp === 0x200d &&
-								prev2Cp >= 0 &&
-								LETTER_LIKE_RE !== null &&
-								LETTER_LIKE_RE.test(String.fromCodePoint(prev2Cp));
-							if (!onLetter && !afterZwjLetter) drops += l;
-						}
-						else if (FLAG_OFF_CONTROL_RE.test(ch) || (cp >= 0xfe00 && cp <= 0xfe0f && cp !== 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef) || (cp >= 0xd800 && cp <= 0xdfff)) drops += l;
-						else if (cp === 0x200d || cp === 0xfe0f) {
-							const next = i + l < body.length ? (body.codePointAt(i + l) ?? -1) : -1;
-							const keep = cp === 0x200d ? (prevCp >= 0 && next >= 0 && isEmojiCodePoint(prevCp) && isEmojiCodePoint(next)) : (prevCp >= 0 && isEmojiCodePoint(prevCp)) || (isKeycapBase(prevCp) && next === 0x20e3);
-							if (!keep) drops += l;
-						}
-						prev2Cp = prevCp;
-						prevCp = cp;
-						i += l;
-					}
-					// Stray PDIs balance dropped from retainedOut were dropped by normalize too.
-					// Escape-aware (F-4): PDIs inside escape payloads are opaque, not drops.
-					let depth = 0;
-					let escEnd = -1;
-					for (let i = 0; i < seg.length; ) {
-						const cp = seg.codePointAt(i) ?? 0;
-						const l = cp > 0xffff ? 2 : 1;
-						if (i < escEnd) { i += l; continue; }
-						if (cp === 0x1b || cp === 0x9b || cp === 0x9d || cp === 0x90 || cp === 0x98 || cp === 0x9e || cp === 0x9f)
-							escEnd = Math.max(escapeSequenceEndAt(seg, i), i + l);
-						else if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
-						else if (cp === 0x2069) { if (depth === 0) drops += 1; else depth -= 1; }
-						i += l;
-					}
-					return drops;
-				};
 				// F-3: judge escapes in seg coordinates via strippedByNormalize, never balanceInfo retainedOut (stray-PDI drops recombine ESC+PDI+CSI into a phantom escape and overcount kept payload as dropped).
 				const stripped =
-					strippedByNormalize(preNorm.slice(0, preM.index), false) +
+					strippedByNormalize(preNorm.slice(0, preM.index), false, boundedInfo.headAppendedPdi) +
 					strippedByNormalize(preNorm.slice(preM.index + preM[0].length), true);
-				void droppedIn;
 				if (base >= 0 && Number.isSafeInteger(base)) {
 					adjustedOmitted = base + stripped;
 					normalized = normalized.slice(0, postM.index) + `\n… omitted ${adjustedOmitted} chars …\n` + normalized.slice(postM.index + postM[0].length);
@@ -2518,7 +2461,24 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					// F-2: flag-off sanitizeFlagOff may itself have pre-capped (inserting/adjusting a genuine marker) even though checkedSpan is null; only then is its marker genuine (preCapRaw on the raw span proves truncation). Otherwise any marker is content.
 					const flagOffPreCapped = flagOffPreOmitted > 0;
 					const markerIdx = checkedSpan?.preCapped
-						? lines.findLastIndex((l) => l === `… omitted ${checkedSpan.priorOmitted} chars …`)
+						? ((): number => {
+								const exact = lines.findLastIndex((l) => l === `… omitted ${checkedSpan.preCapOmitted} chars …`);
+								if (exact >= 0) return exact;
+								let bestDev = Infinity;
+								let best = -1;
+								let headChars = 0;
+								const totalChars = lines.reduce((n, l) => n + l.length + 1, 0);
+								for (let li = 0; li < lines.length; li += 1) {
+									const line = lines[li] ?? "";
+									if (/^… omitted (\d+) chars …$/.test(line.trim())) {
+										const tailChars = Math.max(0, totalChars - headChars - line.length - 1);
+										const dev = Math.abs(headChars - totalChars * 0.6) + Math.abs(tailChars - totalChars * 0.4);
+										if (dev < bestDev) { bestDev = dev; best = li; }
+									}
+									headChars += line.length + 1;
+								}
+								return best;
+							})()
 						: flagOffPreCapped
 							? ((): number => {
 									// Closest-to-60/40 selection (F-3), preferring markers whose
@@ -2558,7 +2518,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					let omitted: number;
 					if (markerLine !== null) {
 						const claimed = Number(/^… omitted (\d+) chars …$/.exec(markerLine)?.[1] ?? 0);
-						omitted = Math.max(Number.isSafeInteger(claimed) ? claimed : 0, flagOffPreCapped ? flagOffPreOmitted : 0) + droppedChars;
+						const baseClaim = checkedSpan ? checkedSpan.priorOmitted : Math.max(Number.isSafeInteger(claimed) ? claimed : 0, flagOffPreCapped ? flagOffPreOmitted : 0);
+						omitted = baseClaim + droppedChars;
 						lineCapDropped = droppedChars;
 						insertedOmitted = omitted;
 					} else {
@@ -2570,7 +2531,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						// than recomputing from the already-truncated length alone.
 						const baseDropped = Math.max(0, normalized.length - retained);
 						lineCapDropped = baseDropped;
-						insertedOmitted = baseDropped + (flagOffPreCapped ? flagOffPreOmitted : 0);
+						insertedOmitted = baseDropped + (checkedSpan ? checkedSpan.priorOmitted : flagOffPreCapped ? flagOffPreOmitted : 0);
 						return `${noMarkerHead.join("\n")}\n… omitted ${insertedOmitted} chars …\n${noMarkerTail.join("\n")}`;
 					}
 					const head = headLines.join("\n");
@@ -2578,7 +2539,6 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return `${head}${head.length > 0 ? "\n" : ""}… omitted ${omitted} chars …${tail.length > 0 ? "\n" : ""}${tail}`;
 				})();
 				// Re-cut preserving the true prior omission (F-1): when preCapRaw truncated the span or cappedLines inserted/adjusted the marker, its claim is ours (parsed here at generation); otherwise any marker in the normalized span is content and must be recomputed (-1), never trusted. shrinkToolText would recompute from the already-capped text and understate (and could discard marker/tail).
-				const cappedClaims: RegExpExecArray[] = []; void cappedClaims;
 				const cappedClaim = insertedOmitted;
 				const spanPrior = checkedSpan?.preCapped
 					? checkedSpan.priorOmitted + lineCapDropped
@@ -2588,7 +2548,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 							: lineCapDropped
 						: flagOffPreOmitted > 0
 							? Math.max(flagOffPreOmitted, markedOmittedFor(normalized, text.length))
-							: -1;
+							: checkedSpan && checkedSpan.priorOmitted > 0
+								? checkedSpan.priorOmitted
+								: -1;
 				const shrunkSpan =
 					cappedLines.length > spanCap ? recutMarkedOmitted(cappedLines, spanCap, spanPrior) : cappedLines;
 				const capped = finalizeAlreadyNormalized(
