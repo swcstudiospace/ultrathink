@@ -17,14 +17,12 @@ const OFF = {
 	normalizeOutput: false,
 	blobElision: false,
 	toolProfiles: false,
-	skimExtended: false,
 };
 type Config = typeof OFF;
 const CONFIGS: Record<string, Config> = {
 	off: OFF,
 	normalizeOutput: { ...OFF, normalizeOutput: true },
 	blobElision: { ...OFF, blobElision: true },
-	skimExtended: { ...OFF, skimExtended: true },
 };
 
 interface Fixture {
@@ -53,13 +51,13 @@ function load(): Fixture[] {
 /** Mirrors the tool_result path in core.ts: reads skim first, everything else goes through shapeAndShrink. */
 function run(fx: Fixture, cfg: Config): number {
 	if (fx.toolName === "read" && fx.path !== null) {
-		const skimmed = skimSource(fx.text, fx.path, cfg.skimExtended);
+		const skimmed = skimSource(fx.text, fx.path);
 		const current = estimateTokens(skimmed);
 		const baseline = estimateTokens(fx.text);
 		if (baseline > current) return current;
 	}
 	const r = shapeAndShrink(fx.text, cfg, DEFAULT_CAP, "result:bench");
-	return r.current < r.baseline ? r.current : r.baseline;
+	return Math.min(r.current, r.baseline);
 }
 
 function latency(fx: Fixture, cfg: Config): { p50: number; p95: number } {

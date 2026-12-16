@@ -7,8 +7,8 @@
       "offTokens": 1507,
       "onTokens": 1506,
       "cutPct": 0.1,
-      "offP50Ms": 0.1,
-      "onP50Ms": 0.253,
+      "offP50Ms": 0.108,
+      "onP50Ms": 0.235,
       "pass": false
     },
     {
@@ -17,8 +17,8 @@
       "offTokens": 1506,
       "onTokens": 1061,
       "cutPct": 29.5,
-      "offP50Ms": 0.026,
-      "onP50Ms": 0.044,
+      "offP50Ms": 0.013,
+      "onP50Ms": 0.04,
       "pass": true
     },
     {
@@ -27,32 +27,13 @@
       "offTokens": 1009,
       "onTokens": 32,
       "cutPct": 96.8,
-      "offP50Ms": 0.001,
+      "offP50Ms": 0.004,
       "onP50Ms": 0.004,
-      "pass": true
-    },
-    {
-      "flag": "skimExtended",
-      "fixture": "read-json-lock",
-      "offTokens": 1507,
-      "onTokens": 265,
-      "cutPct": 82.4,
-      "offP50Ms": 0.062,
-      "onP50Ms": 0.026,
-      "pass": true
-    },
-    {
-      "flag": "skimExtended",
-      "fixture": "read-md-guide",
-      "offTokens": 1506,
-      "onTokens": 120,
-      "cutPct": 92,
-      "offP50Ms": 0.013,
-      "onP50Ms": 0.01,
       "pass": true
     }
   ],
   "rejected": [
-    "toolProfiles (tail-weighted cap for command tools): the cap is unchanged, so it cuts 0 tokens; it only moves which text survives. Rejected by the >=10% token gate and removed."
+    "toolProfiles (tail-weighted cap): 0 token change.",
+    "skimExtended (md/yaml/json skim): 82-92% cuts, but review rounds kept finding lossy-skim edge cases (fences, YAML block scalars, JSON pins); removed pending a design with a real parser."
   ]
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { clearSkimArchive, readSkimSpan, rememberSkim, skimSource } from "./skim.ts";
+import { clearSkimArchive, readSkimSpan, rememberSkim } from "./skim.ts";
 import { elideBlobs, normalizeOutput, shapeToolText } from "./shape.ts";
 
 afterEach(() => clearSkimArchive());
@@ -48,23 +48,5 @@ describe("shapeToolText", () => {
 			text: "x",
 			elided: 0,
 		});
-	});
-});
-
-describe("skimSource extended", () => {
-	const md = `# Title\n\n${"prose line\n".repeat(1500)}\n## Section\nmore\n`;
-	test("markdown is untouched by default and skimmed to headings when enabled", () => {
-		expect(skimSource(md, "docs/a.md")).toBe(md);
-		const skimmed = skimSource(md, "docs/a.md", true);
-		expect(skimmed.startsWith("# Title\n## Section")).toBe(true);
-		expect(skimmed).toContain("token-opt: skimmed");
-	});
-	test("json keeps top-level keys; yaml keeps top-level keys", () => {
-		const json = `{\n${Array.from({ length: 400 }, (_, i) => `  "key${i}": {\n    "nested": "${"v".repeat(30)}"\n  }`).join(",\n")}\n}`;
-		expect(skimSource(json, "a.json", true).split("\n")[0]).toBe('  "key0": {');
-		const yaml = Array.from({ length: 600 }, (_, i) => `top${i}:\n  child: ${"v".repeat(25)}`).join(
-			"\n",
-		);
-		expect(skimSource(yaml, "a.yaml", true).split("\n")[0]).toBe("top0:");
 	});
 });

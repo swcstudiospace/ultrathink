@@ -772,7 +772,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				return undefined;
 			}
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
-				let skimmed = skimSource(joined, event.input.path, flags.skimExtended);
+				let skimmed = skimSource(joined, event.input.path);
 				if (skimmed.length < joined.length) rememberSkim(event.input.path, joined);
 				if (budget) {
 					skimmed = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP)).text;
