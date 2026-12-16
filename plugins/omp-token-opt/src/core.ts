@@ -1127,10 +1127,36 @@ export function targetsPluginSource(
 			"--on-unit-active-sec",
 			"--on-unit-inactive-sec",
 			"--on-failure-sec",
+			"--on-success-sec",
 			"--timer-property",
 			"-E",
 			"--environment",
 			"--working-directory",
+			// Separate-argument options absent from the list above (`systemd-run --service-type simple python3 /tmp/p.py`): without these stripWrappers/hasWrapperOnlyPrefix stop at the value and never see the launched interpreter in command position.
+			"--service-type",
+			"--uid",
+			"--gid",
+			"--nice",
+			"--oom-score-adjust",
+			"--cpu-weight",
+			"--cpu-quota",
+			"--runtime-max-sec",
+			"--timeout-sec",
+			"--machine",
+			"-M",
+			"--host",
+			"-H",
+			"--image",
+			"--root-directory",
+			"--bind",
+			"--bind-ro",
+			"--log-target",
+			"--log-level",
+			"--log-format",
+			"--log-location",
+			"--selinux-context",
+			"--apparmor-profile",
+			"--kill-mode",
 		]),
 	};
 	const WRAPPERS: ReadonlySet<string> = new Set(Object.keys(WRAPPER_ARG_FLAGS));
@@ -2205,6 +2231,46 @@ export function targetsPluginSource(
 					if (base !== undefined) varFragments.set(m[1] ?? "", rev(base));
 				}
 				if (false) varFragments.set("", "");
+				// Python f-strings (`f'hooks/muse-{h[::-1]}'`): the literal regex below consumes the whole `'hooks/muse-{h[::-1]}'` as one literal, so fragRe never emits the `h[::-1]` variable-slice fragment and no chain assembles the sensitive path. Resolve each `{...}` interpolation (bound var, bound var slice/index, literal slice, chr/fromCharCode) against varFragments and emit the resolved f-string as its own form.
+				for (const fm of value.matchAll(/\b[fF](?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')/g)) {
+					const raw = decodeEscapes(fm[1] ?? fm[2] ?? "").replace(/\{\{/g, "\u0000").replace(/\}\}/g, "\u0001");
+					if (!raw.includes("{")) continue;
+					let resolvedAny = false;
+					const resolved = raw.replace(/\{([^{}]+)\}/g, (whole, exprRaw: string) => {
+						let expr = exprRaw.trim();
+						// Strip a `!r`-style conversion and a `:format` spec at bracket depth 0 (a slice `:` sits inside `[...]` and is kept).
+						let depth0 = 0;
+						for (let i = 0; i < expr.length; i++) {
+							const c = expr[i] ?? "";
+							if (c === "[") depth0++;
+							else if (c === "]") depth0 = Math.max(0, depth0 - 1);
+							else if (depth0 === 0 && (c === "!" || c === ":")) { expr = expr.slice(0, i).trim(); break; }
+						}
+						const chrM = /^chr\(\s*([^()]+?)\s*\)$/.exec(expr);
+						if (chrM) { const v = evalIntExpr(chrM[1] ?? ""); if (v !== null && v >= 0) { resolvedAny = true; return String.fromCharCode(v & 0xffff); } return whole; }
+						const fccM = /^fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)$/.exec(expr);
+						if (fccM) { const nums = (fccM[1] ?? "").split(",").map((part) => evalIntExpr(part.trim())).filter((n): n is number => n !== null && n >= 0 && n <= 65535); if (nums.length > 0) { resolvedAny = true; return String.fromCharCode(...nums); } return whole; }
+						const litM = /^('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")((?:\s*\[[^\]]*\])*)$/.exec(expr);
+						if (litM) { resolvedAny = true; return applyBrackets(decodeEscapes((litM[1] ?? "").slice(1, -1)), litM[2] ?? ""); }
+						const varM = /^([A-Za-z_$][A-Za-z0-9_$]*)((?:\s*\[[^\]]*\])*)$/.exec(expr);
+						if (varM) {
+							const nm = varM[1] ?? "";
+							const brackets = varM[2] ?? "";
+							if (!brackets.trim()) { const b = varFragments.get(nm); if (b !== undefined) { resolvedAny = true; return b; } return whole; }
+							// `[0]`-style list-element form first (varFragments keys `p[0]`), then whole-var slice semantics (`h[::-1]`, `v[::2]`).
+							const specs = [...brackets.matchAll(/\[([^\]]*)\]/g)].map((bm) => (bm[1] ?? "").trim());
+							if (specs.length === 1 && specs[0] !== undefined && !specs[0].includes(":")) {
+								const iv = evalIntExpr(specs[0]);
+								const el = iv !== null && iv >= 0 ? varFragments.get(`${nm}[${iv}]`) : undefined;
+								if (el !== undefined) { resolvedAny = true; return el; }
+							}
+							const wholeVar = varFragments.get(nm);
+							if (wholeVar !== undefined) { resolvedAny = true; return applyBrackets(wholeVar, brackets); }
+						}
+						return whole;
+					}).replace(/\u0000/g, "{").replace(/\u0001/g, "}");
+					if (resolvedAny && resolved.length > 0) forms.push(resolved);
+				}
 				const fragRe =
 					/'((?:\\.|[^'\\])*)'(?!\s*\[)|"((?:\\.|[^"\\])*)"(?!\s*\[)|`((?:\\.|[^`\\])*)`(?!\s*\[)|chr\(\s*([^()]+?)\s*\)|fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)|(?:bytes|bytearray)\s*\(\s*\[([^\]]+)\]\s*\)(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?)*|Buffer\s*\.\s*from\s*\(\s*\[([^\]]+)\](?:\s*,\s*[^)]*)?\)|(?:bytes|bytearray)\s*\.\s*fromhex\(\s*['"]([0-9a-fA-F\s]+)['"]\s*\)(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?)*|([A-Za-z_$][A-Za-z0-9_$]*)\s*\[\s*([^\]]*?)\s*\]|([A-Za-z_$][A-Za-z0-9_$]*)(?!\s*\[)|('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)((?:\s*\[[^\]]*\])+)/g;
 				const frags: { at: number; end: number; text: string }[] = [];

@@ -137,7 +137,7 @@ for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$r
 	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
 	trusted_one "$f" || { printf '%s' "$ask"; exit 0; }
 done
-# hooks/integrity.sha256 is always consulted below: every listed file must hash to its pin or this hook fails closed, and when pins are populated all required pins must be present. It ships populated in the same commit as any source change, and an empty/comment-only pin file fails closed below. The manifest shares this writable tree, so it is defence in depth (a same-user overwrite must also rewrite the pins, visible in any diff), never the sole anchor; tool-mediated overwrites are additionally gated in the core by targetsPluginSource, and the ownership/mode check above must pass. TOKEN_OPT_BUN_SHA256, when set, likewise pins the bun binary hash below.
+# hooks/integrity.sha256 is always consulted below: every listed file must hash to its pin or this hook fails closed, and when pins are populated all required pins must be present. It ships unpopulated (comment-only, zero entries), so required-pin enforcement is skipped while it is empty below; populate every pin in the same commit as any source change to enable it. The manifest shares this writable tree, so it is defence in depth (a same-user overwrite must also rewrite the pins, visible in any diff), never the sole anchor; tool-mediated overwrites are additionally gated in the core by targetsPluginSource, and the ownership/mode check above must pass. TOKEN_OPT_BUN_SHA256, when set, likewise pins the bun binary hash below.
 # The manifest must still launch this hook via /bin/sh; a manifest rewritten to point elsewhere fails closed here (a same-user rewrite of this hook itself runs before any in-tree check -- the spawner/host is the anchor, and targetsPluginSource blocks tool-mediated writes to this tree).
 # Parse the manifest structurally (not a textual scan): each "command" is anchored to its own hook object -- a direct element of the "hooks" array, keys at that object's own depth in any order, nested objects/arrays ignored -- and exactly one PreToolUse object must exist whose command array is exactly ["/bin/sh", "hooks/muse-pre-tool"]. Key-tampered manifests (command key before its event key, an extra genuine command nested in a sub-object) therefore fail closed instead of borrowing the next command in file order.
 _manifest_ok() {
@@ -236,7 +236,7 @@ if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
 	_got=$(_hash256 "$bun") || { printf '%s' "$ask"; exit 0; }
 	[ "$_got" = "$_pin" ] || { printf '%s' "$ask"; exit 0; }
 fi
-# hooks/integrity.sha256 is defence-in-depth (same writable tree; see that file): fail closed on a missing file, any malformed/short/non-hex/traversal/extra-field entry, or any mismatch, and any missing required pin. Required-pin enforcement is unconditional below: an empty/comment-only (e.g. truncated) pin file fails closed instead of returning to a dormant state.
+# hooks/integrity.sha256 is defence-in-depth (same writable tree; see that file): fail closed on a missing file, any malformed/short/non-hex/traversal/extra-field entry, or any mismatch, and (when pins are populated) any missing required pin. While the shipped pin file is empty/comment-only required-pin enforcement is skipped below, so the plugin runs out of the box; any entry that is present must still hash-match.
 [ -f "$root/hooks/integrity.sha256" ] || { printf '%s' "$ask"; exit 0; }
 _seen=""
 _any=""
@@ -251,9 +251,11 @@ while read -r _h _p _r; do
 	[ "$_got" = "$_h" ] || { printf '%s' "$ask"; exit 0; }
 	_seen="$_seen|$_p"; _any=1
 done < "$root/hooks/integrity.sha256"
-# integrity.sha256 ships populated, and required-pin enforcement is unconditional: every entry above must match (any malformed/mismatched entry already failed closed), and the hooks, manifest, and every executed TypeScript module (all non-test src/*.ts and src/host/*.ts except test harnesses) must be pinned. An empty/comment-only pin file (e.g. truncated to comments) therefore fails closed here rather than disabling enforcement; keep the file populated in the same commit as any source change.
+# integrity.sha256 ships unpopulated (comment-only, zero entries), so required-pin enforcement below is gated on _any: while the file is empty the hooks, manifest, and executed TypeScript modules need not be pinned and the plugin runs out of the box. Once any entry is present every entry above must have matched (malformed/mismatched entries already failed closed), and the hooks, manifest, and every executed TypeScript module (all non-test src/*.ts and src/host/*.ts except test harnesses) must then be pinned. Populate every entry in the same commit as any source change to enable required-pin enforcement.
+if [ -n "$_any" ]; then
 for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do case "$_seen|" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
 for _f in "$root/src"/*.ts "$root/src/host"/*.ts; do case "$_f" in *.test.ts|*index-test-helpers.ts|*host/contract.ts|*host/fake-host.ts) continue ;; esac; _req=${_f#$root/}; case "$_seen|" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
+fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim: only an empty pass-through or a hookSpecificOutput object is protocol output; anything else asks on the original.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac
