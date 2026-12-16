@@ -208,8 +208,28 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                     repository, branch, driftedStates, stopwatch, cancellationToken);
             }
 
+            // F-8: a duplicate ping may have enriched a finished task's payload
+            // after completion; only short-circuit if that exact payload was applied.
+            var pingPathsForReplay = WikiImpactMapper.DeserializeChangedPaths(task?.ChangedPathsJson);
+            var payloadAlreadyApplied = true;
+            if (task?.MergeCommitSha is { Length: > 0 } replayMergeSha
+                && !string.IsNullOrEmpty(previousCommitId)
+                && string.Equals(previousCommitId, replayMergeSha, StringComparison.OrdinalIgnoreCase)
+                && pingPathsForReplay.Count > 0)
+            {
+                var ledgerJsons = await _context.WikiPageGenerationRecords
+                    .AsNoTracking()
+                    .Where(r => !r.IsDeleted && branchLanguageIds.Contains(r.BranchLanguageId)
+                                && (r.MergeCommitSha == replayMergeSha
+                                    || (task.PreviousCommitId != null && r.PreviousCommitSha == task.PreviousCommitId))
+                                && r.ChangedPathsJson != null)
+                    .Select(r => r.ChangedPathsJson!).Distinct().ToListAsync(cancellationToken);
+                payloadAlreadyApplied = ledgerJsons.Any(j => ChangedPathSetsEqual(WikiImpactMapper.DeserializeChangedPaths(j), pingPathsForReplay));
+            }
+            var enrichedReplay = !payloadAlreadyApplied;
+
             // Replay short-circuit: this merge is already applied (DESIGN §5.1/AC-IDEM).
-            if (task?.MergeCommitSha is { Length: > 0 } mergeSha
+            if (payloadAlreadyApplied && task?.MergeCommitSha is { Length: > 0 } mergeSha
                 && !string.IsNullOrEmpty(previousCommitId)
                 && string.Equals(previousCommitId, mergeSha, StringComparison.OrdinalIgnoreCase))
             {
@@ -247,7 +267,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
 
             if (previousCommitId == currentCommitId && pendingSkippedPaths.Count == 0
                 && (pingPathsEarly.Count == 0
-                    || (task?.MergeCommitSha is { Length: > 0 } replaySha
+                    || (payloadAlreadyApplied && task?.MergeCommitSha is { Length: > 0 } replaySha
                         && string.Equals(previousCommitId, replaySha, StringComparison.OrdinalIgnoreCase))))
             {
                 // F-5: successful no-change return also resets streaks.
@@ -290,7 +310,14 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             // F-5: SHA equality alone never trusts a fat ping — its path set must
             // match the actual git diff for that SHA, otherwise use the diff.
             List<ChangedPath> changedPaths;
-            if (pingShaMatches)
+            if (pingShaMatches && enrichedReplay && previousCommitId == currentCommitId)
+            {
+                // F-8: baseline already at tip, so git diff is empty; the enriched
+                // ping payload (not yet applied per ledger) is the change set.
+                changedPaths = pingPathsEarly.ToList();
+                workspace.PingDriven = true;
+            }
+            else if (pingShaMatches)
             {
                 var diffPaths = await _repositoryAnalyzer.GetChangedPathsAsync(
                     workspace, previousCommitId, currentCommitId, cancellationToken);
@@ -326,10 +353,12 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             {
                 var union = changedPaths.ToList();
                 // F-3: source paths are case-sensitive (Ordinal, like GitTool/DocTool).
-                var keys = new HashSet<string>(union.Select(p => $"{p.Path}|{p.Status}|{p.OldPath}"), StringComparer.Ordinal);
+                // F-5: key by path only — the current diff supersedes an older
+                // pending entry for the same path (e.g. Deleted beats Modified).
+                var keys = new HashSet<string>(union.Select(p => WikiCatalogLeaf.NormalizePath(p.Path)), StringComparer.Ordinal);
                 foreach (var pending in pendingSkippedPaths)
                 {
-                    if (keys.Add($"{pending.Path}|{pending.Status}|{pending.OldPath}"))
+                    if (keys.Add(WikiCatalogLeaf.NormalizePath(pending.Path)))
                     {
                         union.Add(pending);
                     }

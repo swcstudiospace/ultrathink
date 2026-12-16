@@ -56,7 +56,9 @@ public class DocTool
         if (_gitTool is null) return "ERROR: Scoped write requires an attributed source read; refusing to write.";
         var reads = _gitTool.GetReadFiles();
         if (reads.Count == 0) return "ERROR: No attributed source file was read; refusing to write.";
-        var bad = reads.FirstOrDefault(f => !_allowedReadFiles.Contains(f.Replace('\\', '/').TrimStart('/')));
+        var bad = reads.FirstOrDefault(f => !_allowedReadFiles.Contains(f.Replace('\\', '/').TrimStart('/'))
+            && !_allowedReadFiles.Any(a => string.Equals(WikiGenerator.SanitizeUntrustedPath(a, 4096), f.Replace('\\', '/').TrimStart('/'), StringComparison.Ordinal)
+                || string.Equals(GitTool.SanitizeScopedListEntry(a), f.Replace('\\', '/').TrimStart('/'), StringComparison.Ordinal)));
         return bad is null ? null : $"ERROR: Read of '{bad}' is outside this page's attributed source set; refusing to write.";
     }
 

@@ -170,6 +170,10 @@ public sealed class WikiImpactMapper
             .Where(p => p.Status == ChangedPathStatus.Deleted)
             .Select(p => WikiCatalogLeaf.NormalizePath(p.Path))
             .ToList();
+        // F-5: a path deleted at the tip supersedes an older Added/Modified
+        // entry for the same path (pending-skipped union); DeletedSourceMatch
+        // must win over rule 1.
+        foreach (var deleted in deletedPaths) modifiedOrAdded.Remove(deleted);
 
         var oldRenamedPaths = new HashSet<string>(
             changedPaths
@@ -216,7 +220,7 @@ public sealed class WikiImpactMapper
 
         // 规则 4：孤儿新增（被任何页面引用的新增路径除外）。
         orphanAdditions = changedPaths
-            .Where(p => p.Status == ChangedPathStatus.Added && !referencedPaths.Contains(WikiCatalogLeaf.NormalizePath(p.Path)))
+            .Where(p => p.Status == ChangedPathStatus.Added && !referencedPaths.Contains(WikiCatalogLeaf.NormalizePath(p.Path)) && !deletedPaths.Contains(WikiCatalogLeaf.NormalizePath(p.Path)))
             .Select(p => WikiCatalogLeaf.NormalizePath(p.Path))
             .Distinct(StringComparer.Ordinal)
             .OrderBy(p => p, StringComparer.Ordinal)

@@ -84,9 +84,22 @@ public class GitTool
         return cleaned;
     }
 
+    /// <summary>F-2: resolve a supplied (possibly sanitized-form) path to the exact allowed raw path, or null.</summary>
+    internal string? ResolveAllowedPath(string? supplied)
+    {
+        if (_allowedReadFiles is null || string.IsNullOrWhiteSpace(supplied)) return null;
+        var normalized = supplied.Replace('\\', '/').TrimStart('/');
+        if (_allowedReadFiles.Contains(normalized)) return normalized;
+        return _allowedReadFiles.FirstOrDefault(a =>
+            string.Equals(SanitizeScopedListEntry(a), normalized, StringComparison.Ordinal)
+            || string.Equals(Services.Wiki.WikiGenerator.SanitizeUntrustedPath(a, 4096), normalized, StringComparison.Ordinal));
+    }
+
     public bool IsReadAllowed(string? relativePath)
     {
         if (string.IsNullOrWhiteSpace(relativePath)) return _allowedReadFiles is null;
+        if (_allowedReadFiles is not null && ResolveAllowedPath(relativePath) is null && !_allowedReadFiles.Contains(relativePath.Replace('\\', '/').TrimStart('/'))) return false;
+        if (_allowedReadFiles is not null && ResolveAllowedPath(relativePath) is { } resolved) relativePath = resolved;
         var normalized = relativePath.Replace('\\', '/').TrimStart('/');
         // F-2: resolve symlinks before comparing. The lexical relative path
         // may name an attributed file that is (or traverses) a symlink to a
@@ -329,7 +342,9 @@ Usage:
 
         try
         {
-            var normalizedPath = NormalizePath(relativePath);
+            var suppliedRelative = relativePath.Replace('\\', '/').TrimStart('/');
+            var resolvedRelative = ResolveAllowedPath(suppliedRelative) ?? suppliedRelative;
+            var normalizedPath = NormalizePath(resolvedRelative);
             var fullPath = Path.GetFullPath(Path.Combine(_workingDirectory, normalizedPath));
 
             if (!fullPath.StartsWith(_workingDirectory, StringComparison.OrdinalIgnoreCase))
