@@ -230,48 +230,48 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 		clearSkimArchive();
 		const fixtureHome = mkdtempSync(join(home, "fixture-"));
 		try {
-		const previousHome = process.env.HOME;
-		process.env.HOME = fixtureHome;
-		const emitted: EmittedEvent[] = [];
-		let hooks: Hooks;
-		try {
-			hooks = instantiate(emitted, fixtureHome);
-		} finally {
-			process.env.HOME = previousHome;
-		}
-		emitted.length = 0;
-		const fixture = loadFixture(file);
-		const before = textOf(fixture.content);
-		const toolCall = await hooks.toolCall({
-			toolName: fixture.toolName,
-			input: structuredClone(fixture.input),
-			cwd: fixtureHome,
-		});
-		const toolResult = hooks.toolResult({
-			toolName: fixture.toolName,
-			input: structuredClone(fixture.input),
-			isError: fixture.isError === true,
-			content: structuredClone(fixture.content),
-		});
-		hooks.messageEnd({
-			message: {
-				role: "assistant",
-				id: `flags-off-${file}`,
-				usage: { input: estimateTokens(before), output: 0, cacheRead: 0, cacheWrite: 0 },
-			},
-		});
-		// Lets fire-and-forget work (rtk delta refresh) settle before this fixture's events are read.
-		await Bun.sleep(0);
-		replays.push({
-			fixture: file,
-			tokens: {
-				baseline: estimateTokens(before),
-				current: estimateTokens(outputText(toolResult, before)),
-			},
-			toolCall: toolCall ?? null,
-			toolResult: toolResult ?? null,
-			events: [...emitted],
-		});
+			const previousHome = process.env.HOME;
+			process.env.HOME = fixtureHome;
+			const emitted: EmittedEvent[] = [];
+			let hooks: Hooks;
+			try {
+				hooks = instantiate(emitted, fixtureHome);
+			} finally {
+				process.env.HOME = previousHome;
+			}
+			emitted.length = 0;
+			const fixture = loadFixture(file);
+			const before = textOf(fixture.content);
+			const toolCall = await hooks.toolCall({
+				toolName: fixture.toolName,
+				input: structuredClone(fixture.input),
+				cwd: fixtureHome,
+			});
+			const toolResult = hooks.toolResult({
+				toolName: fixture.toolName,
+				input: structuredClone(fixture.input),
+				isError: fixture.isError === true,
+				content: structuredClone(fixture.content),
+			});
+			hooks.messageEnd({
+				message: {
+					role: "assistant",
+					id: `flags-off-${file}`,
+					usage: { input: estimateTokens(before), output: 0, cacheRead: 0, cacheWrite: 0 },
+				},
+			});
+			// Lets fire-and-forget work (rtk delta refresh) settle before this fixture's events are read.
+			await Bun.sleep(0);
+			replays.push({
+				fixture: file,
+				tokens: {
+					baseline: estimateTokens(before),
+					current: estimateTokens(outputText(toolResult, before)),
+				},
+				toolCall: toolCall ?? null,
+				toolResult: toolResult ?? null,
+				events: [...emitted],
+			});
 		} finally {
 			rmSync(fixtureHome, { recursive: true, force: true });
 		}
