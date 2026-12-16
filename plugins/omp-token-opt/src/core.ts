@@ -537,9 +537,33 @@ function isWriteLikeTool(name: string): boolean {
 	);
 }
 
-/** Dequoted, escape-resolved form of one shell word or whole path value. */
+/** Dequoted, escape-resolved form of one shell word or whole path value. ANSI-C quoting (`$'\x2f...'`, `$'\n'`/`$'\u0041'`/`$'\141'`) is decoded first, so an encoded plugin path resolves like its literal form. */
 function dequotedValue(raw: string): string {
-	let value = raw.trim();
+	let value = raw
+		.trim()
+		.replace(/\$'((?:\\.|[^'\\])*)'/g, (_m, body: string) =>
+			body.replace(
+				/\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|c.|[0-7]{1,3}|.)/g,
+				(_e, esc: string) => {
+					if (esc.startsWith("x") || esc.startsWith("u") || esc.startsWith("U"))
+						return String.fromCharCode(Number.parseInt(esc.slice(1), 16));
+					if (esc.startsWith("c") && esc.length === 2)
+						return String.fromCharCode(esc.charCodeAt(1) & 31);
+					if (/^[0-7]{1,3}$/.test(esc)) return String.fromCharCode(Number.parseInt(esc, 8));
+					switch (esc) {
+						case "n": return "\n";
+						case "t": return "\t";
+						case "r": return "\r";
+						case "a": return "\x07";
+						case "b": return "\b";
+						case "f": return "\f";
+						case "v": return "\v";
+						case "e": return "\x1b";
+						default: return esc;
+					}
+				},
+			),
+		);
 	if (
 		value.length >= 2 &&
 		((value.startsWith('"') && value.endsWith('"')) ||
@@ -636,19 +660,88 @@ function expandedPathValues(raw: string, base: string): string[] {
 				: [`/home/${user}${rest}`, `/Users/${user}${rest}`];
 	}
 	return values.flatMap((candidate) => {
-		const expand = (input: string, replaceUnknown: boolean): string =>
-			input.replace(
-				/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g,
+		const expand = (input: string, replaceUnknown: boolean): string => {
+			const lookup = (name: string): { known: boolean; present: boolean; value: string } => {
+				if (name === "PLUGIN_ROOT") return { known: true, present: true, value: PLUGIN_ROOT };
+				if (name === "PWD") return { known: true, present: true, value: base };
+				if (name === "HOME") return { known: true, present: true, value: home };
+				if (/^[A-Za-z_]/.test(name) && typeof process.env[name] === "string")
+					return { known: true, present: true, value: process.env[name] as string };
+				return { known: false, present: false, value: "" };
+			};
+			return input.replace(
+				/\$\{([^}]+)\}|\$([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!_-])/g,
 				(_m, braced: string | undefined, plain: string | undefined) => {
-					const name = (braced ?? plain ?? "") as string;
-					if (name === "PLUGIN_ROOT") return PLUGIN_ROOT;
-					if (name === "PWD") return base;
-					const envValue = process.env[name];
-					if (typeof envValue === "string" && envValue.length > 0) return envValue;
-					if (name === "HOME") return home;
-					return replaceUnknown ? "" : `$${name}`;
+					if (braced === undefined) {
+						const name = plain ?? "";
+						const lk = lookup(name);
+						return lk.known ? lk.value : replaceUnknown ? "" : `$${name}`;
+					}
+					const parsed = /^([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!_-])([\s\S]*)$/.exec(braced);
+					if (!parsed) return replaceUnknown ? "" : _m;
+					const name = parsed[1] ?? "";
+					const oper = parsed[2] ?? "";
+					const lk = lookup(name);
+					const wordExpand = (w: string): string => expand(dequotedValue(w), replaceUnknown);
+					if (oper === "") return lk.known ? lk.value : replaceUnknown ? "" : `$${name}`;
+					const def = /^(:-|:=|:\+|:\?|-|=|\+|\?)([\s\S]*)$/.exec(oper);
+					if (def) {
+						const op = def[1] ?? "";
+						const word = def[2] ?? "";
+						const useValue = lk.known && (op.startsWith(":") ? lk.value !== "" : lk.present);
+						if (op === ":-" || op === ":=" || op === "-" || op === "=")
+							return useValue ? lk.value : wordExpand(word);
+						if (op === ":+" || op === "+")
+							return lk.known ? (useValue ? wordExpand(word) : "") : wordExpand(word);
+						return lk.known ? lk.value : replaceUnknown ? "" : _m;
+					}
+					const slice = /^:(-?\d+)(?::(-?\d+))?$/.exec(oper);
+					if (slice) {
+						if (!lk.known) return replaceUnknown ? "" : _m;
+						const rawStart = Number.parseInt(slice[1] ?? "0", 10);
+						const start = rawStart < 0 ? Math.max(lk.value.length + rawStart, 0) : rawStart;
+						if (slice[2] === undefined) return lk.value.slice(start);
+						const rawLen = Number.parseInt(slice[2], 10);
+						return lk.value.slice(start, rawLen >= 0 ? start + rawLen : lk.value.length + rawLen);
+					}
+					if (oper.startsWith("#") || oper.startsWith("%")) {
+						if (!lk.known) return replaceUnknown ? "" : _m;
+						const longest = oper.startsWith("##") || oper.startsWith("%%");
+						const pat = oper.slice(longest ? 2 : 1);
+						const v = lk.value;
+						const lens = Array.from({ length: v.length + 1 }, (_, i) => i);
+						if (longest) lens.reverse();
+						for (const len of lens) {
+							if (oper.includes("#")) {
+								if (globSegmentMatches(pat, v.slice(0, len))) return v.slice(len);
+							} else if (globSegmentMatches(pat, v.slice(v.length - len))) {
+								return v.slice(0, v.length - len);
+							}
+						}
+						return v;
+					}
+					if (oper.startsWith("/")) {
+						const global = oper.startsWith("//");
+						const body = oper.slice(global ? 2 : 1);
+						const slash = body.indexOf("/");
+						const pat = slash >= 0 ? body.slice(0, slash) : body;
+						const repl = slash >= 0 ? body.slice(slash + 1) : "";
+						if (!lk.known) return replaceUnknown ? wordExpand(repl) : _m;
+						if (pat === "" || /[*?[]/.test(pat)) return lk.value;
+						return global
+							? lk.value.split(pat).join(wordExpand(repl))
+							: lk.value.replace(pat, wordExpand(repl));
+					}
+					if (!lk.known) return replaceUnknown ? "" : _m;
+					if (oper === "^") return lk.value.charAt(0).toUpperCase() + lk.value.slice(1);
+					if (oper === "^^" || oper === "@U") return lk.value.toUpperCase();
+					if (oper === ",") return lk.value.charAt(0).toLowerCase() + lk.value.slice(1);
+					if (oper === ",," || oper === "@L") return lk.value.toLowerCase();
+					if (oper === "@u") return lk.value.charAt(0).toUpperCase() + lk.value.slice(1);
+					return lk.value;
 				},
 			);
+		};
 		const expanded = expand(candidate, false);
 		const stripped = expand(candidate, true);
 		const out = stripped === expanded ? [expanded] : [expanded, stripped];
@@ -709,10 +802,19 @@ function globPathResolvesUnderPluginRoot(value: string, base: string): boolean {
 			.split("/")
 			.filter((s) => s.length > 0 && s !== ".");
 		if (!segs.some((s) => /[*?[]/.test(s))) continue;
-		for (let tailLen = 1; tailLen <= rootSegs.length; tailLen++) {
+		// A tail match needs at least two root segments (never the basename alone, which a bare `*` in `ls */README.md` would match anywhere) and at least one literal-anchored glob segment (a pattern segment with a literal character matching that root segment, e.g. `omp-*`/`plugins`): a pure `*`/`?`/`[...]` segment matches any segment and is no evidence of this tree (`ls src/*/index.ts`, `ls */README.md` pass through).
+		const anchoredGlobMatchesRoot = (pattern: string): boolean =>
+			/[*?[]/.test(pattern) &&
+			/[^*?[\]]/.test(pattern.replace(/\[[^\]]*\]/g, "")) &&
+			rootSegs.some((rs) => globSegmentMatches(pattern, rs));
+		for (let tailLen = Math.min(2, rootSegs.length); tailLen <= rootSegs.length; tailLen++) {
 			const tail = rootSegs.slice(-tailLen);
 			for (let start = 0; start + tailLen <= segs.length; start++) {
-				if (tail.every((rs, k) => globSegmentMatches(segs[start + k] ?? "", rs))) return true;
+				const win = segs.slice(start, start + tailLen);
+				if (!tail.every((rs, k) => globSegmentMatches(win[k] ?? "", rs))) continue;
+				if (win.some((s, k) => anchoredGlobMatchesRoot(s) && globSegmentMatches(s, tail[k] ?? ""))) return true;
+				// Fully literal window equal to the tail (no glob at all in it) is an exact root suffix; a glob elsewhere in the path already gated this candidate.
+				if (!win.some((s) => /[*?[]/.test(s)) && segs.some((s) => /[*?[]/.test(s))) return true;
 			}
 		}
 		for (const sensitive of PLUGIN_SENSITIVE_PATHS) {
@@ -720,11 +822,12 @@ function globPathResolvesUnderPluginRoot(value: string, base: string): boolean {
 			if (segs.length < sensSegs.length) continue;
 			const tailSegs = segs.slice(-sensSegs.length);
 			if (!tailSegs.every((s, k) => globSegmentMatches(s, sensSegs[k] ?? ""))) continue;
-			if (segs.slice(0, segs.length - sensSegs.length).some((s) => /[*?[]/.test(s))) return true;
+			if (segs.slice(0, segs.length - sensSegs.length).some((s) => anchoredGlobMatchesRoot(s)))
+				return true;
 		}
 		const last = (segs[segs.length - 1] ?? "").toLowerCase();
 		if (
-			segs.slice(0, -1).some((s) => /[*?[]/.test(s)) &&
+			segs.slice(0, -1).some((s) => anchoredGlobMatchesRoot(s)) &&
 			([...PLUGIN_SENSITIVE_BASENAMES].some((b) => globSegmentMatches(last, b)) ||
 				PLUGIN_SENSITIVE_BASENAMES.has(last))
 		)
@@ -3037,10 +3140,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (!field) {
 					if (caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName))
 						return { input: { ...input }, requiresApproval: true };
-					// Unknown tool with no identifiable field on a cannot-ask host: dangerous, so the binding blocks instead of executing the unverifiable original.
-					return isKnownNonShellTool(event.toolName)
-						? undefined
-						: { input: { ...input }, requiresApproval: true, dangerous: true };
+					// No command field: legitimate unlisted/MCP tools pass through on a cannot-ask host (never hard-blocked); the host's own flow sees the original.
+					return undefined;
 				}
 				const command = input[field];
 				// Fail closed for every host: a shell-like call with no usable command string asks on the original input. Dangerous: a cannot-ask host must block it rather than execute the unchecked non-string command (e.g. an argv array) directly.
@@ -3090,9 +3191,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return { input: { ...input }, requiresApproval: true, dangerous: true };
 				if (caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName))
 					return { input: { ...input }, requiresApproval: true };
-				return isKnownNonShellTool(event.toolName)
-					? undefined
-					: { input: { ...input }, requiresApproval: true, dangerous: true };
+				// No identifiable command field on a cannot-ask host: pass through (never hard-block legitimate unlisted/MCP tools).
+				return undefined;
 			}
 		});
 	}

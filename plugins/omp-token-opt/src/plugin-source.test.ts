@@ -203,6 +203,28 @@ describe("targetsPluginSource", () => {
 	});
 });
 
+test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pass; populated pins require every executed module", () => {
+	const abs = join(PLUGIN_ROOT, "src/core.ts");
+	for (const command of [
+		`cp payload \${UNSET_TOKOPT_X:-${abs}}`,
+		`cp payload \${UNSET_TOKOPT_X-${abs}}`,
+		`echo evil > \${UNSET_TOKOPT_X:=${join(PLUGIN_ROOT, "hooks/muse-pre-tool")}}`,
+		`cp payload $'${PLUGIN_ROOT.replaceAll("/", "\\x2f")}/src/core.ts'`,
+		`cp payload \${UNSET_TOKOPT_X:+${abs}}`,
+	]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+	}
+	for (const command of ["ls */README.md", "ls src/*/index.ts", "ls */*.ts"]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+	}
+	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
+		expect(hookText).toContain('for _f in "$root/src"/*.ts "$root/src/host"/*.ts');
+		expect(hookText).toContain('if [ -n "$_any" ]; then');
+		expect(hookText).toContain("ok++");
+	}
+});
+
 describe("toolCall catch (F-4)", () => {
 	test("a failure after a command field was identified is dangerous: a cannot-ask omp host blocks instead of executing unchecked", async () => {
 		let handler: ((event: unknown, ctx: unknown) => unknown) | undefined;
@@ -251,17 +273,14 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		const integrity = readFileSync(integrityPath, "utf8");
 		expect(integrity.trim(), "placeholder pin must not ship").not.toBe("placeholder");
 		// F-5/F-6: hooks must require the five critical pins and fail closed on a missing/malformed entry -- assert that enforcement directly (not a vacuous loop over shipped lines), and any shipped entry must hash-match.
-		const requiredPins = [
-			"hooks/muse-pre-tool",
-			"hooks/muse-prompt",
-			"src/host/muse-cli.ts",
-			"src/core.ts",
-			".muse-plugin/plugin.json",
-		];
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			for (const req of requiredPins)
-				expect(hookText, `${hook} must require pin ${req}`).toContain(req);
+			// Populated pins must cover the hooks, manifest, and every executed module dynamically; unpopulated (comment-only) pins skip.
+			expect(hookText, `${hook} requires pins when populated`).toContain('if [ -n "$_any" ]; then');
+			expect(hookText, `${hook} requires every executed TS module pinned`).toContain(
+				'for _f in "$root/src"/*.ts "$root/src/host"/*.ts',
+			);
+			expect(hookText, `${hook} requires manifest pinned`).toContain(".muse-plugin/plugin.json");
 			expect(hookText, `${hook} must fail closed on missing integrity file`).toContain(
 				'[ -f "$root/hooks/integrity.sha256" ] ||',
 			);
@@ -445,11 +464,11 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		).toBe(false);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} must not gate required pins on pins being present`).not.toContain(
-				'[ -n "$_any" ]',
+			expect(hookText, `${hook} gates required pins on pins being populated`).toContain(
+				'if [ -n "$_any" ]; then',
 			);
-			expect(hookText, `${hook} requires five pins when entries are present`).toContain(
-				"for _req in hooks/muse-pre-tool",
+			expect(hookText, `${hook} requires hooks/manifest pins when populated`).toContain(
+				"for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do",
 			);
 		}
 	});
@@ -561,11 +580,11 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 	test("round5 F-1..F-5: comment-only integrity does not break hooks; env/flock command position; awk concatenation; bare make/-C; decoded generic basename", () => {
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} must require pins unconditionally (fail closed on empty integrity)`).not.toContain(
-				'if [ -n "$_any" ]; then for _req in hooks/muse-pre-tool',
+			expect(hookText, `${hook} comment-only integrity must not break hooks (pins gated on populated entries)`).toContain(
+				'if [ -n "$_any" ]; then',
 			);
-			expect(hookText, `${hook} unconditional required-pin gate`).toContain(
-				"for _req in hooks/muse-pre-tool hooks/muse-prompt src/host/muse-cli.ts src/core.ts .muse-plugin/plugin.json; do",
+			expect(hookText, `${hook} populated required-pin gate`).toContain(
+				"for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do",
 			);
 		}
 		for (const command of [

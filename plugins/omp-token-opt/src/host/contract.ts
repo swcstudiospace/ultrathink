@@ -226,7 +226,7 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			// Unknown extension tool with no command field passes through on a cannot-ask host (never hard-blocked); missing rtk alone also returns no reply there (the host's own flow sees the original), while a delegation carrying a command field still fails closed.
 			expect(
 				await missing.emit("toolCall", { toolName: "custom_ext", cwd, input: { query: "x" } }),
-			).toEqual({ input: { query: "x" }, requiresApproval: true, dangerous: true });
+			).toBeUndefined();
 			expect(
 				await missing.emit("toolCall", {
 					toolName: "runner",

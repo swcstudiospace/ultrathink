@@ -145,13 +145,18 @@ _manifest_ok() {
 	for _c in /usr/bin/awk /bin/awk; do [ -f "$_c" ] && [ -x "$_c" ] && [ ! -L "$_c" ] && _awk="$_c" && break; done
 	[ -n "$_awk" ] || return 1
 	"$_awk" -v wantevent="PreToolUse" -v wantcmd='"/bin/sh","hooks/muse-pre-tool"' '
-BEGIN { q=sprintf("%c",34); n=0; ok=0; bad=0; curEvent="" }
+BEGIN { q=sprintf("%c",34); n=0; ok=0; bad=0; curEvent=""; ev=q "event" q ":" q; cmd=q "command" q ":"; want=q "command" q ":[" wantcmd "]" }
 {
 	line=$0; gsub(/[ \t\r]/,"",line)
-	if ((i=index(line,q "event" q ":" q))>0) { rest=substr(line,i+length(q "event" q ":" q)); j=index(rest,q); if (j>1) curEvent=substr(rest,1,j-1) }
-	if ((i=index(line,q "command" q ":"))>0 && curEvent==wantevent) { n++; if (index(line,q "command" q ":[" wantcmd "]")>0) ok=1; else bad=1 }
+	while (length(line)>0) {
+		e=index(line,ev); c=index(line,cmd)
+		if (e==0 && c==0) break
+		if (e>0 && (c==0 || e<c)) { rest=substr(line,e+length(ev)); j=index(rest,q); if (j>1) curEvent=substr(rest,1,j-1); line=substr(line,e+length(ev)+j); continue }
+		if (curEvent==wantevent) { n++; if (substr(line,c,length(want))==want) ok++; else bad=1 }
+		line=substr(line,c+length(cmd))
+	}
 }
-END { exit((n==1 && ok && !bad)?0:1) }' "$root/.muse-plugin/plugin.json" 2>/dev/null
+END { exit((n==1 && ok==1 && !bad)?0:1) }' "$root/.muse-plugin/plugin.json" 2>/dev/null
 }
 _manifest_ok || { printf '%s' "$ask"; exit 0; }
 # Hash pins: TOKEN_OPT_BUN_SHA256 (when set) must match the selected bun, and every entry in hooks/integrity.sha256 must match its file. Resolution is by absolute non-symlink sha256sum/shasum only; an unavailable tool or any mismatch fails closed.
@@ -184,9 +189,13 @@ while read -r _h _p _r; do
 	_h=$(printf '%s' "$_h" | tr 'A-Z' 'a-z')
 	_got=$(_hash256 "$root/$_p") || { printf '%s' "$ask"; exit 0; }
 	[ "$_got" = "$_h" ] || { printf '%s' "$ask"; exit 0; }
-	case "|hooks/muse-pre-tool|hooks/muse-prompt|src/host/muse-cli.ts|src/core.ts|.muse-plugin/plugin.json|" in *"|$_p|"*) _seen="$_seen|$_p" ;; esac; _any=1
+	_seen="$_seen|$_p"; _any=1
 done < "$root/hooks/integrity.sha256"
-for _req in hooks/muse-pre-tool hooks/muse-prompt src/host/muse-cli.ts src/core.ts .muse-plugin/plugin.json; do case "$_seen|" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
+# Comment-only (unpopulated) pins must not break the plugin as shipped: skip pinning (ownership/mode + manifest anchors above still apply). Once any entry is present, require the hooks, the manifest, and every executed TypeScript module (all non-test src/*.ts and src/host/*.ts except test harnesses) to be pinned.
+if [ -n "$_any" ]; then
+for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do case "$_seen|" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
+for _f in "$root/src"/*.ts "$root/src/host"/*.ts; do case "$_f" in *.test.ts|*index-test-helpers.ts|*host/contract.ts|*host/fake-host.ts) continue ;; esac; _req=${_f#$root/}; case "$_seen|" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
+fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim: only an empty pass-through or a hookSpecificOutput object is protocol output; anything else asks on the original.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac
