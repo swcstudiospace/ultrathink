@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -23,6 +23,8 @@ interface SkimEntry {
 	hash: string;
 	/** Hash of the retained body (full body when not truncated): content pin for truncated entries, whose `hash` may declare the full length. */
 	prefixHash: string;
+	/** Content hash of the retained body (F-4): the on-disk pin, decoupled from the caller-supplied `hash` pin published in the skim marker. */
+	contentHash: string;
 	/** On-disk stat at archive time when the path resolves to a real file (F-2): an external edit changes mtime/size and stales the entry. Null for virtual/unresolvable paths, which stat cannot judge. */
 	stat: { mtimeMs: number; size: number; dev?: number; ino?: number } | null;
 }
@@ -118,6 +120,7 @@ export function rememberSkim(
 		truncated,
 		hash,
 		prefixHash,
+		contentHash: skimHash(body),
 		stat: skimStat(path),
 	});
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
@@ -132,6 +135,11 @@ export function forgetSkim(path: string): void {
 	const key = canonicalSkimPath(path);
 	skimArchive.delete(key);
 	skimMemo.delete(key);
+}
+
+/** Evict only the archived body, keeping the skim memo (F-9): a non-shortening re-read supersedes the archive entry but must not force a memo re-scan. */
+export function forgetSkimArchiveEntry(path: string): void {
+	skimArchive.delete(canonicalSkimPath(path));
 }
 
 /** Evict archived paths mentioned in `text` (F-2/F-7, e.g. a bash command that may have rewritten them): matches the canonical key as a substring and any whitespace/quote-delimited token that canonicalizes to it, so `./src/x.ts`, absolute and symlink spellings all hit. */
@@ -183,6 +191,8 @@ export function readSkimSpan(
 	const entry = skimArchive.get(key);
 	if (entry === undefined) return null;
 	if (expectedHash !== undefined && entry.hash !== expectedHash) return null;
+	// F-3: stat-less entries have no stat/content pin against disk, so they must never serve unpinned.
+	if (entry.stat === null && expectedHash === undefined) return null;
 	// Stat-less entries (virtual/resolver-blind paths that cannot be statted from
 	// this cwd) serve from the archive while still unresolved below; the archived
 	// body is the only copy of that version. They stale only if the path appears
@@ -229,7 +239,7 @@ export function readSkimSpan(
 					filled += n;
 				}
 				const content = buf.subarray(0, filled).toString("utf8");
-				const ok = filled === toRead && (entry.truncated ? skimHash(content.slice(0, entry.body.length)) === entry.prefixHash : skimHash(content) === entry.hash);
+				const ok = filled === toRead && (entry.truncated ? skimHash(content.slice(0, entry.body.length)) === entry.prefixHash : skimHash(content) === entry.contentHash);
 				if (!ok) {
 					return null;
 				}
@@ -338,7 +348,8 @@ export function skimSource(
 		const selected = kept.join("\n");
 		const omitted = totalLength - selected.length;
 		if (!Number.isSafeInteger(omitted) || omitted < 0) return body;
-		const skimmed = `${selected}\ntoken-opt: skimmed ${omitted} chars hash ${bodyHash}`;
+		// F-4: publish a random per-skim pin, not the content sha256 (computable by anyone who planted known content).
+		const skimmed = `${selected}\ntoken-opt: skimmed ${omitted} chars hash ${retained.length}:${randomBytes(16).toString("hex")}`;
 		if (skimmed.length >= retained.length) return body;
 		if (subjectTruncated) return skimmed;
 		if (skimMemo.has(memoKey)) skimMemo.delete(memoKey);

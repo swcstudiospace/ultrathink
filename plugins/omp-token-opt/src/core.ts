@@ -24,6 +24,7 @@ import { type Flags, readFlags } from "./flags.ts";
 import {
 	clearSkimArchive,
 	forgetSkim,
+	forgetSkimArchiveEntry,
 	forgetSkimMentioned,
 	readSkimSpan,
 	rememberSkim,
@@ -131,7 +132,15 @@ function hasFlagOffControl(text: string): boolean {
 			const onLetter =
 				prevCp >= 0 &&
 				LETTER_LIKE_RE !== null &&
-				(LETTER_LIKE_RE.test(String.fromCodePoint(prevCp)) || isEmojiCodePoint(prevCp) || isKeycapBase(prevCp));
+				(LETTER_LIKE_RE.test(String.fromCodePoint(prevCp)) ||
+					isEmojiCodePoint(prevCp) ||
+					isKeycapBase(prevCp) ||
+					// F-6: a mark on an emoji+FE0F sequence has FE0F (not the base) as prevCp.
+					(prevCp === 0xfe0f &&
+						prev2Cp >= 0 &&
+						(LETTER_LIKE_RE.test(String.fromCodePoint(prev2Cp)) ||
+							isEmojiCodePoint(prev2Cp) ||
+							isKeycapBase(prev2Cp))));
 			const afterZwjLetter =
 				prevCp === 0x200d &&
 				prev2Cp >= 0 &&
@@ -937,7 +946,7 @@ function markedHeadFallback(source: string, total: number, cap: number): string 
 		const marker = `\n… omitted ${omitted} chars …\n`;
 		if (head.length + marker.length <= limit) return head + marker;
 		headLen = Math.max(0, limit - marker.length);
-		if (headLen === 0) return marker.length <= limit ? marker : "";
+		if (headLen === 0) return marker.length <= limit ? marker : marker.slice(0, limit);
 	}
 	return graphemeSafeSlice(source, limit);
 }
@@ -1087,7 +1096,9 @@ function recutMarkedOmitted(text: string, cap: number): string {
 		return Math.abs(h.length - total * 0.6) <= slack && Math.abs(t.length - total * 0.4) <= slack;
 	};
 	const candidates = matches.filter(plausible);
-	if (candidates.length === 0) return headTailWithin(text, cap);
+	// F-5: multiple plausible markers cannot be authenticated (a forged tail claim
+	// would win a largest-claim vote), so none is trusted; recompute from the text.
+	if (candidates.length !== 1) return headTailWithin(text, cap);
 	// F-1: neither first- nor last-plausible wins (a forgery can sit in the head
 	// or just after the genuine marker in the tail). A forgery that hides
 	// omission claims a tiny count, so among plausible candidates the largest
@@ -1752,7 +1763,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// F-3: a balance trim to cap cuts the text end (not a marker-adjacent end,
 		// so repairGraphemeBoundaries never sees it): a dangling ZWJ or lone RI
 		// just before the appended PDIs must close through the checked loop.
-		if (done.length >= cap && balanceInfo(text, cap).trimmed) {
+		// F-7: check the text end unconditionally - a balance trim may leave
+		// done.length < cap, and `text` here is the pre-balance text.
+		{
 			const pdis = done.match(/\u2069*$/)?.[0] ?? "";
 			const coreEnd = done.slice(0, done.length - pdis.length);
 			const stripped = stripUnsafeTail(coreEnd);
@@ -2232,7 +2245,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						// normalize feature is off (F-4); clean oversize text is still
 						// capped, and already-normalized marked text re-cuts
 						// preserving true omission (F-2).
-						hasFlagOffControl(text) || FLAG_OFF_CONTROL_RE.test(text)
+						// F-8: already-shrunk marked text must not be re-sanitized/recut as raw
+						// (TAB/Cf in retained head/tail only); re-cut preserving its omission.
+						(hasFlagOffControl(text) || FLAG_OFF_CONTROL_RE.test(text)) &&
+						!(alreadyNormalized &&
+							/\n… omitted \d+ chars …\n/.test(text) &&
+							!/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text))
 							? sanitizeFlagOff(text, capNow())
 							: text.length > capNow()
 								? alreadyNormalized
@@ -2386,7 +2404,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					: joined.slice(0, SKIM_SCAN_MAX);
 				const skimmedRaw = skimSource(skimSubject, event.input.path, SKIM_SCAN_MAX, joinedLength);
 				// F-2: a read that skim no longer shortens is a superseding version; evict the stale archive (rememberSkim below re-adds when skimmed).
-				if (skimmedRaw.length >= skimSubject.length) forgetSkim(event.input.path);
+				if (skimmedRaw.length >= skimSubject.length) forgetSkimArchiveEntry(event.input.path);
 				if (skimmedRaw.length < skimSubject.length) {
 					// Reuse the skim marker hash (F-5) so archiving does not re-hash the same subject.
 					const skimHashMatch = skimmedRaw.match(/ hash (\d+:[0-9a-f]+)$/);

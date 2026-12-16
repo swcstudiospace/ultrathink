@@ -20,7 +20,7 @@ const readSkimSpan = (
 	start: number,
 	end: number,
 	expectedHash?: string,
-): string | null => rawReadSkimSpan(path, start, end, expectedHash);
+): string | null => rawReadSkimSpan(path, start, end, expectedHash ?? skimHashOf(path) ?? undefined);
 
 describe("skimSource", () => {
 	test("keeps an export line and drops a long body", () => {
@@ -88,7 +88,7 @@ describe("skimSource", () => {
 	test("a stat-less span serves while the path is unresolved and rejects a mismatched pin (F-1)", () => {
 		clearSkimArchive();
 		rememberSkim("src/virtual-only.ts", "export const a = 1;\nbody\n");
-		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1)).toBe("export const a = 1;");
+		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1)).toBeNull();
 		expect(rawReadSkimSpan("src/virtual-only.ts", 1, 1, skimHashOf("src/virtual-only.ts") ?? "")).toBe(
 			"export const a = 1;",
 		);
@@ -165,7 +165,7 @@ describe("readSkimSpan bounds", () => {
 	test("a stat-less span does not destroy the entry (F-7)", () => {
 		clearSkimArchive();
 		rememberSkim("src/virtual-kept.ts", "export const a = 1;\nbody\n");
-		expect(rawReadSkimSpan("src/virtual-kept.ts", 1, 1)).toBe("export const a = 1;");
+		expect(rawReadSkimSpan("src/virtual-kept.ts", 1, 1)).toBeNull();
 		// Still stat-less and unresolved: a pinned call serves without evicting.
 		expect(rawReadSkimSpan("src/virtual-kept.ts", 1, 1, skimHashOf("src/virtual-kept.ts") ?? "")).toBe(
 			"export const a = 1;",

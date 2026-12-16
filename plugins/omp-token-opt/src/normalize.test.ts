@@ -6,6 +6,7 @@ import { drainCleanups, useHome } from "./index-test-helpers.ts";
 import { normalizeCheckedOutput, normalizeOutput } from "./normalize.ts";
 import { estimateTokens } from "./estimate.ts";
 import { shrinkToolText } from "./compress.ts";
+import { skimHashOf } from "./skim.ts";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
@@ -518,13 +519,16 @@ describe("normalizeOutput through the core", () => {
 			input: { path: "src/span.ts" },
 			texts: [`${firstLine}\n${"x".repeat(13_000)}\n`],
 		});
-		const span = await host.callTool("read_span", { path: "src/span.ts", start: 1, end: 200 });
+		const span = await host.callTool("read_span", { path: "src/span.ts", start: 1, end: 200, expectedHash: skimHashOf("src/span.ts") ?? "" });
 		const text = span.content?.[0]?.type === "text" ? span.content[0].text : "";
 		expect(text.includes("\r")).toBe(false);
 		expect(text).toContain("export function kept() {");
 		expect(text).toContain("second");
 		expect(text).not.toContain("path not in skim archive");
 		expect(text.split("\n").length).toBeLessThanOrEqual(200);
+		// F-11: retained first line verbatim (CRs become LFs) and omission disclosed with a count.
+		expect(text.startsWith("export function kept() {\nsecond\nsecond")).toBe(true);
+		expect(Number(text.match(/… omitted (\d+) chars …/)?.[1] ?? -1)).toBeGreaterThan(13_000);
 	});
 
 	test("headTail flag cut drops one regional indicator for runs over one pair (F-4)", () => {
@@ -569,13 +573,16 @@ describe("normalizeOutput through the core", () => {
 			input: { path: "src/tabspan.ts" },
 			texts: [`export function kept() {${"\t".repeat(2000)}\n${"x".repeat(13_000)}\n`],
 		});
-		const span = await host.callTool("read_span", { path: "src/tabspan.ts", start: 1, end: 200 });
+		const span = await host.callTool("read_span", { path: "src/tabspan.ts", start: 1, end: 200, expectedHash: skimHashOf("src/tabspan.ts") ?? "" });
 		const text = span.content?.[0]?.type === "text" ? span.content[0].text : "";
 		expect(text.length).toBeLessThan(7000);
 		expect(text.split("\n").length).toBeLessThanOrEqual(200);
 		expect(text.includes("\t")).toBe(false);
 		expect(text).toContain("export function kept() {");
 		expect(text).not.toContain("path not in skim archive");
+		// F-11: the TAB-expanded first line is retained verbatim (prefix + spaces only) and omission is counted.
+		expect(/^export function kept\(\) \{ *$/.test(text.split("\n")[0] ?? "")).toBe(true);
+		expect(Number(text.match(/… omitted (\d+) chars …/)?.[1] ?? -1)).toBeGreaterThan(10_000);
 	});
 
 	test("on: error results are normalized even when they fit the cap (F-1)", async () => {
