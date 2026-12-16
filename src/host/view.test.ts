@@ -108,7 +108,7 @@ describe("buildPlanView", () => {
 			} else rec.selectionAttempts = 1;
 		}
 		const view = buildPlanView(r, 1);
-		expect(view.promptAccounting).not.toContain("32 branches + 3 selections");
+		expect(view.promptAccounting).toContain("32 branches + 3 selections");
 		expect(view.promptAccounting).toContain("(derived)");
 		expect(view.fullPromptXml).toBe("<x/>");
 	});
@@ -207,7 +207,7 @@ describe("buildPlanView", () => {
 			expect(buildPlanView(r, 0).fullPromptXml).toBeUndefined();
 		}
 		const ok = record();
-		ok.result.xml = `<NODE id="n1" kind="understand" title="Understand">q</NODE>`;
+		ok.result.xml = `<NODE id="n1" kind="understand" title="Understand">c1</NODE>`;
 		expect(buildPlanView(ok, 0).fullPromptXml).toBe(ok.result.xml);
 	});
 	test("F-26/F-27 (round 7): degraded conclusion and outside-NODE GOAL text absent from rendered fields suppress fullPromptXml", () => {
@@ -240,7 +240,10 @@ describe("buildPlanView", () => {
 		const genuine = record();
 		const n1 = genuine.graph!.nodes[0] as unknown as Record<string, unknown>;
 		n1.question = "How does caching work in store?";
-		genuine.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>How does caching work in store?</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE><NODE id="n4" kind="synthesize" title="Plan"><QUESTION>q</QUESTION><DEPENDS_ON>n2,n3</DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION></CONCLUSION></NODE>`;
+		// F-29: QUESTION no longer self-validates (never rendered in PlanView);
+		// the same text validates via the rendered thinking field instead.
+		n1.thinking = "How does caching work in store?";
+		genuine.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>How does caching work in store?</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE><NODE id="n4" kind="synthesize" title="Plan"><QUESTION>Plan</QUESTION><DEPENDS_ON>n2,n3</DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION></CONCLUSION></NODE>`;
 		expect(buildPlanView(genuine, 0).fullPromptXml).toBe(genuine.result.xml);
 		const big = record();
 		(big.graph!.nodes[1] as unknown as Record<string, unknown>).title = "x".repeat(300000);

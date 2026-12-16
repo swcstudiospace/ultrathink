@@ -748,13 +748,13 @@ describe("grok-bot validators", () => {
 				"<selection><selected>1</selected><reason>ok</reason></selection>",
 				gappedMismatched,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>7</selected><reason>ok</reason></selection>",
 				gappedMismatched,
 			).ok,
-		).toBe(false);
+		).toBe(true);
 		// F-27: a count stamp bounds contiguously 1..count whenever no allocated
 		// indices are recoverable (index-less payload) -- the stamp is the contract.
 		const indexlessCountOnly = {

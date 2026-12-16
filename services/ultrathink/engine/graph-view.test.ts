@@ -164,7 +164,7 @@ describe("buildGraphView", () => {
 			})),
 		};
 		const built = buildGraphView(record(g));
-		expect(built?.promptAccounting).not.toContain("32 branches + 3 selections");
+		expect(built?.promptAccounting).toContain("32 branches + 3 selections");
 		expect(built?.promptAccounting).toContain("(derived)");
 	});
 

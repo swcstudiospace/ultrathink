@@ -518,22 +518,116 @@ const decodeXmlEntities = (s: string): string =>
 		.replace(/&lt;/g, "<")
 		.replace(/&gt;/g, ">")
 		.replace(/&amp;/g, "&");
+// F-28: quote-aware tag-end scan in linear time: a '>' inside a quoted
+// attribute value does not end the tag, and a missing '>' scans to
+// end-of-input exactly once (callers stop) instead of once per '<' start.
+function xmlTagEnd(xml: string, start: number): number {
+	let quote = "";
+	for (let i = start + 1; i < xml.length; i++) {
+		const ch = xml[i]!;
+		if (quote) {
+			if (ch === quote) quote = "";
+		} else if (ch === '"' || ch === "'") quote = ch;
+		else if (ch === ">") return i;
+	}
+	return -1;
+}
+
+/** Opening tags `<tag ...>` in order, found by advancing indexOf scans (linear; stops at the first unclosed tag). */
+function xmlOpeningTags(xml: string, tag: string): string[] {
+	const openings: string[] = [];
+	const needle = `<${tag}`;
+	let pos = 0;
+	for (;;) {
+		const lt = xml.indexOf(needle, pos);
+		if (lt === -1) break;
+		const after = xml[lt + needle.length];
+		if (after !== undefined && /[A-Za-z0-9_]/.test(after)) {
+			pos = lt + needle.length;
+			continue;
+		}
+		const end = xmlTagEnd(xml, lt);
+		if (end === -1) break;
+		openings.push(xml.slice(lt, end + 1));
+		pos = end + 1;
+	}
+	return openings;
+}
+
+/** Closed `<tag>...</tag>` sections in order (linear indexOf scans; stops at the first unclosed section). */
+function xmlNamedSections(
+	xml: string,
+	tag: string,
+): Array<{ opening: string; body: string; full: string; start: number; end: number }> {
+	const sections: Array<{ opening: string; body: string; full: string; start: number; end: number }> =
+		[];
+	const needle = `<${tag}`;
+	const closeNeedle = `</${tag}`;
+	let pos = 0;
+	for (;;) {
+		const lt = xml.indexOf(needle, pos);
+		if (lt === -1) break;
+		const after = xml[lt + needle.length];
+		if (after !== undefined && /[A-Za-z0-9_]/.test(after)) {
+			pos = lt + needle.length;
+			continue;
+		}
+		const openEnd = xmlTagEnd(xml, lt);
+		if (openEnd === -1) break;
+		const closeStart = xml.indexOf(closeNeedle, openEnd + 1);
+		if (closeStart === -1) break;
+		let p = closeStart + closeNeedle.length;
+		while (p < xml.length && /\s/.test(xml[p]!)) p++;
+		if (xml[p] !== ">") {
+			pos = openEnd + 1;
+			continue;
+		}
+		sections.push({
+			opening: xml.slice(lt, openEnd + 1),
+			body: xml.slice(openEnd + 1, closeStart),
+			full: xml.slice(lt, p + 1),
+			start: lt,
+			end: p + 1,
+		});
+		pos = p + 1;
+	}
+	return sections;
+}
+
 function xmlDecodedText(xml: string): string {
 	const parts: string[] = [];
-	// F-35: a '>' inside a quoted attribute value does not end the tag.
-	const token = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--([\s\S]*?)-->|<(?:[^>"']|"[^"]*"|'[^']*')*>/g;
+	// F-28: hand scanner instead of the token regex (quadratic on repeated
+	// '<' / unclosed '<NODE' within the cap); each construct is located by
+	// one forward search and a missing terminator ends the scan, leaving
+	// the rest as plain text exactly as the regex left unmatched input.
 	let last = 0;
-	let m: RegExpExecArray | null;
-	while ((m = token.exec(xml)) !== null) {
-		parts.push(decodeXmlEntities(xml.slice(last, m.index)));
-		if (m[1] !== undefined) parts.push(m[1]);
-		else if (m[2] !== undefined) parts.push(m[2]);
-		else {
-			for (const a of m[0].matchAll(/\b[\w:-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g))
-				parts.push(decodeXmlEntities(a[1] ?? a[2] ?? a[3] ?? ""));
-			parts.push(" ");
+	let pos = 0;
+	for (;;) {
+		const lt = xml.indexOf("<", pos);
+		if (lt === -1) break;
+		if (xml.startsWith("<![CDATA[", lt)) {
+			const end = xml.indexOf("]]>", lt + 9);
+			if (end === -1) break;
+			parts.push(decodeXmlEntities(xml.slice(last, lt)), xml.slice(lt + 9, end));
+			pos = last = end + 3;
+			continue;
 		}
-		last = m.index + m[0].length;
+		if (xml.startsWith("<!--", lt)) {
+			const end = xml.indexOf("-->", lt + 4);
+			if (end === -1) break;
+			parts.push(decodeXmlEntities(xml.slice(last, lt)), xml.slice(lt + 4, end));
+			pos = last = end + 3;
+			continue;
+		}
+		const end = xmlTagEnd(xml, lt);
+		if (end === -1) break;
+		parts.push(decodeXmlEntities(xml.slice(last, lt)));
+		for (const a of xml
+			.slice(lt, end + 1)
+			.matchAll(/\b[\w:-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g))
+			parts.push(decodeXmlEntities(a[1] ?? a[2] ?? a[3] ?? ""));
+		parts.push(" ");
+		pos = last = end + 1;
 	}
 	parts.push(decodeXmlEntities(xml.slice(last)));
 	return parts.join(" ");
@@ -608,10 +702,10 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 						];
 					})
 			: []),
+		// F-27: judge every rendered step title -- no 4096 slice here, or a
+		// title beyond the slice escapes pair judging/sweeps yet renders.
 		...(Array.isArray(plan?.subIssues)
-			? plan.subIssues
-					.slice(0, 4096)
-					.flatMap((row) =>
+			? plan.subIssues.flatMap((row) =>
 						// F-30: judge the rendered title (NODE_PREFIX stripped), not raw item -- anchored pair patterns miss "[n1] Ship ... handling ...".
 						typeof row?.item === "string"
 							? [row.item.slice(0, 262144).replace(NODE_PREFIX, "")]
@@ -801,12 +895,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// F-28: oversize xml (safeXml="") is never scanned; its cap gate suppresses fullPromptXml instead.
 	const xmlNodeIds =
 		safeXml !== ""
-			? [...safeXml.matchAll(/<NODE\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map((m) => {
+			? xmlOpeningTags(safeXml, "NODE").map((opening) => {
 					// Tokenise attributes (quoted values consumed whole) so only a real
 					// `id` attribute counts -- never data-id nor id= inside a quoted value.
 					let id = "";
 					let idCount = 0;
-					for (const a of m[0].matchAll(/([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g)) {
+					for (const a of opening.matchAll(/([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g)) {
 						if (a[1] === "id") {
 							idCount++;
 							id = a[2] ?? a[3] ?? a[4] ?? "";
@@ -831,9 +925,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		if (xmlTooLarge) return true;
 		if (safeXml === "") return false;
 		const xml = safeXml;
-		const sections = [
-			...xml.matchAll(/<NODE\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/NODE\s*>/g),
-		];
+		const sections: string[][] = xmlNamedSections(xml, "NODE").map((s) => [s.full, s.body]);
 		if (sections.length !== xmlNodeIds.length) return true;
 		const decode = (s: string): string =>
 			s
@@ -869,9 +961,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				const a = tagSlice.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'/>]+))`));
 				return a ? decode(a[1] ?? a[2] ?? a[3] ?? "") : "";
 			};
-			const sanQuestion = renderedField(cleanNode.question);
-			// F-28: oracle is the node's full sanitised question -- PlanView steps come from thinking/conclusion/subIssues and never render the question, so filtering to step titles suppressed genuine graphToXml QUESTION text. Sanitised steering still cannot validate (renderedField drops it).
-			const questionOracle = sanQuestion;
+			// F-29: QUESTION text is never rendered in PlanView (steps derive
+			// from thinking/conclusion/subIssues), so it must not enter the
+			// oracle -- steering there would validate verbatim fullPromptXml
+			// while staying invisible in this view.
+			const questionOracle = "";
 			// F-27: corr must never self-validate from the XML under test. Oracle is the record's stamped correlation id when valid, else a valid-format corr token from the tag (single opaque token, carries no sentence); a sentence-valued corr is excluded so its fragment mismatches.
 			const corrFromXml = attrVal("corr");
 			const corrOracle = isCorrelationId(record.correlationId)
@@ -953,24 +1047,25 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				return true;
 			});
 		};
-		const outside = safeXml.replace(
-			/<NODE\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/NODE\s*>/g,
-			" ",
-		);
-		const goalMismatch = [
-			...outside.matchAll(/<GOAL\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/GOAL\s*>/g),
-		].some((m) =>
-			norm2(m[1] ?? "")
+		const outsideParts: string[] = [];
+		let outsideLast = 0;
+		for (const sec of xmlNamedSections(safeXml, "NODE")) {
+			outsideParts.push(safeXml.slice(outsideLast, sec.start), " ");
+			outsideLast = sec.end;
+		}
+		outsideParts.push(safeXml.slice(outsideLast));
+		const outside = outsideParts.join("");
+		const goalTexts = xmlNamedSections(outside, "GOAL").map((s) => s.body);
+		const goalMismatch = goalTexts.some((body) =>
+			norm2(body)
 				.split(/(?<=[.!?])\s+/)
 				.some((sent) => {
 					const t = sent.trim();
 					return t !== "" && /[\p{L}]/u.test(t) && !goalOracle.includes(t);
 				}),
 		);
-		const goalTokenMismatch = [
-			...outside.matchAll(/<GOAL\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/GOAL\s*>/g),
-		].some((m) =>
-			(norm2(m[1] ?? "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some(
+		const goalTokenMismatch = goalTexts.some((body) =>
+			(norm2(body).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some(
 				(tok) => !(goalOracle.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).includes(tok),
 			),
 		);
@@ -979,20 +1074,33 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// attribute value -- including attrs after a quoted '>' and unquoted attrs,
 		// which /<[^>]*>/ stripping lost -- reach the same oracle as plain text.
 		const oracle = `${globalOracle} ${levels.map((l) => l.map((n) => n.id).join(", ")).join(" ")}`;
-		const token = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--([\s\S]*?)-->|<(?:[^>"']|"[^"]*"|'[^']*')*>/g;
 		let last = 0;
-		let m: RegExpExecArray | null;
-		while ((m = token.exec(outside)) !== null) {
-			if (segmentMismatch(norm2(outside.slice(last, m.index)), oracle)) return true;
-			if (m[1] !== undefined) {
-				if (segmentMismatch(norm2(m[1]), oracle)) return true;
-			} else if (m[2] !== undefined) {
-				if (segmentMismatch(norm2(m[2]), oracle)) return true;
-			} else {
-				for (const a of m[0].matchAll(/\b[\w:-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g))
-					if (segmentMismatch(norm2(a[1] ?? a[2] ?? a[3] ?? ""), oracle)) return true;
+		let pos = 0;
+		for (;;) {
+			const lt = outside.indexOf("<", pos);
+			if (lt === -1) break;
+			if (segmentMismatch(norm2(outside.slice(last, lt)), oracle)) return true;
+			if (outside.startsWith("<![CDATA[", lt)) {
+				const end = outside.indexOf("]]>", lt + 9);
+				if (end === -1) { last = lt; break; }
+				if (segmentMismatch(norm2(outside.slice(lt + 9, end)), oracle)) return true;
+				pos = last = end + 3;
+				continue;
 			}
-			last = m.index + m[0].length;
+			if (outside.startsWith("<!--", lt)) {
+				const end = outside.indexOf("-->", lt + 4);
+				if (end === -1) { last = lt; break; }
+				if (segmentMismatch(norm2(outside.slice(lt + 4, end)), oracle)) return true;
+				pos = last = end + 3;
+				continue;
+			}
+			const end = xmlTagEnd(outside, lt);
+			if (end === -1) { last = lt; break; }
+			for (const a of outside
+				.slice(lt, end + 1)
+				.matchAll(/\b[\w:-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g))
+				if (segmentMismatch(norm2(a[1] ?? a[2] ?? a[3] ?? ""), oracle)) return true;
+			pos = last = end + 1;
 		}
 		return segmentMismatch(norm2(outside.slice(last)), oracle);
 	})();
@@ -1147,6 +1255,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					// recorded (corroborated verbatim or marked measured); otherwise the
 					// derived line -- a lone recorded line is never honoured verbatim.
 					promptAccounting:
+						measuredPromptAccounting(record) ??
 						`${derivedPromptAccounting(record)} (derived)`,
 				}
 			: {}),

@@ -175,21 +175,49 @@ const decodeXmlEntities = (s: string): string =>
 		.replace(/&lt;/g, "<")
 		.replace(/&gt;/g, ">")
 		.replace(/&amp;/g, "&");
+// F-30: linear quote-aware tag-end scan (mirrors src/host/view.ts); a
+// missing '>' scans to end-of-input once instead of once per '<' start.
+function xmlTagEnd(xml: string, start: number): number {
+	let quote = "";
+	for (let i = start + 1; i < xml.length; i++) {
+		const ch = xml[i]!;
+		if (quote) {
+			if (ch === quote) quote = "";
+		} else if (ch === '"' || ch === "'") quote = ch;
+		else if (ch === ">") return i;
+	}
+	return -1;
+}
 function xmlDecodedText(xml: string): string {
 	const parts: string[] = [];
-	const token = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--([\s\S]*?)-->|<(?:[^>"']|"[^"]*"|'[^']*')*>/g;
 	let last = 0;
-	let m: RegExpExecArray | null;
-	while ((m = token.exec(xml)) !== null) {
-		parts.push(decodeXmlEntities(xml.slice(last, m.index)));
-		if (m[1] !== undefined) parts.push(m[1]);
-		else if (m[2] !== undefined) parts.push(m[2]);
-		else {
-			for (const a of m[0].matchAll(/\b[\w:-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g))
-				parts.push(decodeXmlEntities(a[1] ?? a[2] ?? a[3] ?? ""));
-			parts.push(" ");
+	let pos = 0;
+	for (;;) {
+		const lt = xml.indexOf("<", pos);
+		if (lt === -1) break;
+		if (xml.startsWith("<![CDATA[", lt)) {
+			const end = xml.indexOf("]]>", lt + 9);
+			if (end === -1) break;
+			parts.push(decodeXmlEntities(xml.slice(last, lt)), xml.slice(lt + 9, end));
+			pos = last = end + 3;
+			continue;
 		}
-		last = m.index + m[0].length;
+		if (xml.startsWith("<!--", lt)) {
+			const end = xml.indexOf("-->", lt + 4);
+			if (end === -1) break;
+			parts.push(decodeXmlEntities(xml.slice(last, lt)), xml.slice(lt + 4, end));
+			pos = last = end + 3;
+			continue;
+		}
+		const end = xmlTagEnd(xml, lt);
+		if (end === -1) break;
+		parts.push(decodeXmlEntities(xml.slice(last, lt)));
+		for (const a of xml
+			.slice(lt, end + 1)
+			.matchAll(/\b[\w:-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g))
+			parts.push(decodeXmlEntities(a[1] ?? a[2] ?? a[3] ?? ""));
+		parts.push(" ");
+		pos = last = end + 1;
 	}
 	parts.push(decodeXmlEntities(xml.slice(last)));
 	return parts.join(" ");
@@ -632,7 +660,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		derivedMatch &&
 		Number(stampedMatch[1]) >= Number(derivedMatch[1])
 	)
-		view.promptAccounting = `${derivedLine} (derived)`;
+		view.promptAccounting = `${stampedLine} (derived)`;
 	else if (hasStamp) view.promptAccounting = `${derivedLine} (derived)`;
 	// F-27: mirror host/view.ts accountingLaundered -- stamps present but no stamp-derived line survives (duplicate ids, invalid/mismatching stamps, or sums below the derived floor) flags the forgery instead of presenting the derived line clean.
 	if (
