@@ -41,9 +41,9 @@ separates a fresh review from a repeat), a located finding's line lies in
 the `git diff -U0` between the two heads (no diff available means no
 clear), and enough distinct heads reviewed it clean - one, or two for a
 blocker or a security finding (`CLEAN_HEADS_REQUIRED` in
-`src/ship/findings.ts`). A finding that cites only a file clears on any
-change in that file, after two clean heads; one that cites no file is never
-auto-addressed (a human waives or disposes of it). Whitespace-only edits
+`src/ship/findings.ts`). A finding that cites only a file has no line to tie
+a change to and is never auto-addressed, as is one that cites no file (a
+human waives or disposes of it). Whitespace-only edits
 count as no change; comment-only edits are not distinguished. Re-raising a finding resets the count. Identity
 across rounds is
 path + kind + the finding's opening text (the line number is not part of

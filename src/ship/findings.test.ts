@@ -248,7 +248,7 @@ describe("reconcileRound", () => {
 		expect(ledger.findings[0]?.disposition.status).toBe("open");
 	});
 
-	test("a finding citing only a file clears on any change in it, after two clean heads; one citing no file never clears", () => {
+	test("a finding citing only a file never auto-clears on unrelated file changes; one citing no file never clears", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(
 			ledger,
@@ -266,7 +266,9 @@ describe("reconcileRound", () => {
 		const first = reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40), ...evidence });
 		expect(first.addressed).toEqual([]);
 		const second = reconcileRound(ledger, [], { round: 1, headSha: "c".repeat(40), ...evidence });
-		expect(second.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(second.addressed).toEqual([]);
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+		expect(ledger.findings[0]?.cleanHeads).toBeUndefined();
 		expect(ledger.findings[1]?.disposition.status).toBe("open");
 	});
 

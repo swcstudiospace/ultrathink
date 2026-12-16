@@ -8,7 +8,15 @@ const DIFF = [
 	"--- a/src/a.ts",
 	"+++ b/src/a.ts",
 	"@@ -10,3 +10,4 @@ fn",
+	"-a",
+	"-b",
+	"-c",
+	"+a2",
+	"+b2",
+	"+c2",
+	"+d",
 	"@@ -40 +41,0 @@",
+	"-old40",
 	"diff --git a/src/ins.ts b/src/ins.ts",
 	"--- a/src/ins.ts",
 	"+++ b/src/ins.ts",
@@ -23,6 +31,9 @@ const DIFF = [
 	"--- a/src/gone.ts",
 	"+++ /dev/null",
 	"@@ -1,3 +0,0 @@",
+	"-one",
+	"-two",
+	"-three",
 ].join("\n");
 
 describe("changedRangesFromDiff", () => {
@@ -149,6 +160,83 @@ describe("changedRangesFromDiff edge cases", () => {
 		const r = changedRangesFromDiff(diff);
 		expect(r.get("src/a.ts")).toEqual([[1, 1]]);
 		expect(r.has("src/evil.ts")).toBe(false);
+	});
+
+	test("a header-only hunk (no body at all) is discarded, never evidence from the header alone", () => {
+		const diff = [
+			"diff --git a/src/a.ts b/src/a.ts",
+			"--- a/src/a.ts",
+			"+++ b/src/a.ts",
+			"@@ -3,2 +3,2 @@",
+			"diff --git a/src/b.ts b/src/b.ts",
+			"--- a/src/b.ts",
+			"+++ b/src/b.ts",
+			"@@ -5 +5 @@",
+		].join("\n");
+		const r = changedRangesFromDiff(diff);
+		expect(r.has("src/a.ts")).toBe(false);
+		expect(r.has("src/b.ts")).toBe(false);
+	});
+
+	test("attached comment markers are comment-only: #, -- (SQL), ; (Lisp), HTML", () => {
+		const cases: Array<[string, string, string]> = [
+			["src/e.py", "eval(x)#old", "eval(x)#new"],
+			["src/q.sql", "SELECT 1--old", "SELECT 1--new"],
+			["src/e.clj", "(eval x);old", "(eval x);new"],
+			["src/p.html", "<p>x</p><!--old-->", "<p>x</p><!--new-->"],
+		];
+		for (const [path, removed, added] of cases) {
+			const diff = [
+				`diff --git a/${path} b/${path}`,
+				`--- a/${path}`,
+				`+++ b/${path}`,
+				"@@ -9 +9 @@",
+				`-${removed}`,
+				`+${added}`,
+			].join("\n");
+			expect(locationChanged(changedRangesFromDiff(diff), path, 9)).toBe(false);
+		}
+	});
+
+	test("whitespace inside a string literal is substantive; an apostrophe or regex cannot desync the scan", () => {
+		const mk = (removed: string, added: string) =>
+			[
+				"diff --git a/src/v.ts b/src/v.ts",
+				"--- a/src/v.ts",
+				"+++ b/src/v.ts",
+				"@@ -9 +9 @@",
+				`-${removed}`,
+				`+${added}`,
+			].join("\n");
+		// Only the spacing inside the literal changed: that can be the fix.
+		expect(
+			locationChanged(changedRangesFromDiff(mk('foo("a b")', 'foo("a  b")')), "src/v.ts", 9),
+		).toBe(true);
+		// Comment-only edits beside a regex containing // and a quote, and an
+		// apostrophe in a word, stay comment-only.
+		for (const [removed, added] of [
+			["const r = /\\/\\/;/ //old", "const r = /\\/\\/;/ //new"],
+			["const r = /'/; eval(x); //old", "const r = /'/; eval(x); //new"],
+			["let t = don't; //old", "let t = don't; //new"],
+		] as const) {
+			expect(locationChanged(changedRangesFromDiff(mk(removed, added)), "src/v.ts", 9)).toBe(
+				false,
+			);
+		}
+	});
+
+	test("a quoted path with a non-BMP character decodes by code point and matches", () => {
+		const diff = [
+			'diff --git "a/src/😀.ts" "b/src/😀.ts"',
+			'--- "a/src/😀.ts"',
+			'+++ "b/src/😀.ts"',
+			"@@ -2 +2 @@",
+			"-old",
+			"+new",
+		].join("\n");
+		const r = changedRangesFromDiff(diff);
+		expect(r.get("src/😀.ts")).toEqual([[2, 2]]);
+		expect(locationChanged(r, "src/😀.ts", 2)).toBe(true);
 	});
 
 	test("a truncated hunk body is discarded", () => {

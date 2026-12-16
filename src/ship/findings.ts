@@ -326,9 +326,9 @@ function cleanHeadsRequired(finding: Finding): number {
  * the reviewed head differs from the head that raised it, its location is in
  * the diff between the two heads (`changedSince`; absent evidence keeps a
  * located finding open), and enough distinct heads have reviewed it clean
- * (CLEAN_HEADS_REQUIRED). A finding citing only a file clears on any change in
- * that file, after two clean heads; a finding citing no file has nothing to
- * check and is never auto-addressed (a human waives or disposes of it). Rounds
+ * (CLEAN_HEADS_REQUIRED). A finding citing only a file has no line to tie a
+ * change to, so it is never auto-addressed either, as is one citing no file
+ * (a human waives or disposes of it). Rounds
  * restart at 1 on every CI run, so the head, not the round number, is what
  * separates a fresh review from a repeat. Disputed findings are exempt: a
  * dispute is a human stance.
@@ -435,20 +435,17 @@ export function reconcileRound(
 		// an earlier head cannot be re-spent on later trivial heads.
 		const windowStart = finding.cleanHeads?.at(-1) ?? finding.headSha;
 		const ranges = rangesFor(windowStart, input.headSha);
-		// A cited line must itself have changed. A finding that cites only a file
-		// is weaker evidence (any change in the file) and so needs a second clean head.
-		const lineCited = location.lineStart !== undefined;
-		const changed = lineCited
-			? locationChanged(ranges, location.path, location.lineStart)
-			: ranges?.has(location.path) === true;
-		if (!changed) continue;
+		// A cited line must itself have changed. A finding that cites only a
+		// file has no line to tie a change to: any change in the file would
+		// count, in every window, however unrelated - so two reviewer misses
+		// plus two trivial edits would launder it. It is never auto-addressed;
+		// a human waives or disposes of it.
+		if (location.lineStart === undefined) continue;
+		if (!locationChanged(ranges, location.path, location.lineStart)) continue;
 		const heads = finding.cleanHeads ?? [];
 		if (!heads.includes(input.headSha)) heads.push(input.headSha);
 		finding.cleanHeads = heads;
-		const required = Math.max(
-			cleanHeadsRequired(finding),
-			lineCited ? 1 : CLEAN_HEADS_REQUIRED.strict,
-		);
+		const required = cleanHeadsRequired(finding);
 		if (heads.length < required) continue;
 		finding.disposition = { status: "addressed", round: input.round };
 		finding.roundResolved = input.round;
