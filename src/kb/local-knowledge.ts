@@ -474,20 +474,14 @@ export function buildDigest(input: {
 	/** Provenance/staleness line appended to the header (built-for repo@sha, stale note), already one line. */
 	note?: string;
 	docs: Array<{ path: string; content: string }>;
-	maxChars?: number;
+	maxChars: number;
 }): string {
-	// Budget contract (F-16): only an omitted maxChars falls back to the
-	// shared default. An explicit finite value is floored/clamped at 0,
-	// explicit +Infinity is unbounded, and NaN/-Infinity clamp to 0
-	// (empty digest) instead of silently becoming the full default digest.
-	const maxChars =
-		input.maxChars === undefined || input.maxChars === Infinity
-			? input.maxChars === Infinity
-				? Infinity
-				: KNOWLEDGE_MAX_CHARS
-			: Number.isNaN(input.maxChars)
-				? 0
-				: Math.max(0, Math.floor(input.maxChars));
+	// Budget contract (F-16): maxChars is required. A missing/non-finite
+	// budget is a caller bug and must fail loudly instead of silently
+	// falling back to the default digest or clamping to empty.
+	if (!Number.isFinite(input.maxChars))
+		throw new RangeError(`buildDigest requires a finite maxChars budget, got ${input.maxChars}`);
+	const maxChars = Math.max(0, Math.floor(input.maxChars));
 	const version = input.version
 		? ` (version ${capLine(collapseWhitespace(input.version), MAX_ID)})`
 		: "";

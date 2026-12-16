@@ -369,15 +369,19 @@ describe("buildDigest", () => {
 		expect(digest.startsWith("Local knowledge base for acme/widgets (version v1).")).toBe(true);
 	});
 
-	test("F-16: explicit NaN clamps to empty, Infinity is unbounded, omitted uses the default", () => {
+	test("F-16: missing/non-finite maxChars is a caller bug and throws", () => {
 		const docs = [{ path: "docs/a.md", content: "hello evidence" }];
-		expect(buildDigest({ repoName: "acme/widgets", docs, maxChars: Number.NaN })).toBe("");
-		expect(buildDigest({ repoName: "acme/widgets", docs, maxChars: Infinity })).toContain(
-			"hello evidence",
+		expect(() => buildDigest({ repoName: "acme/widgets", docs, maxChars: Number.NaN })).toThrow(
+			RangeError,
 		);
-		const defaulted = buildDigest({ repoName: "acme/widgets", docs });
-		expect(defaulted.length).toBeLessThanOrEqual(24_000);
-		expect(defaulted).toContain("hello evidence");
+		expect(() => buildDigest({ repoName: "acme/widgets", docs, maxChars: Infinity })).toThrow(
+			RangeError,
+		);
+		expect(() => buildDigest({ repoName: "acme/widgets", docs, maxChars: -Infinity })).toThrow(
+			RangeError,
+		);
+		// @ts-expect-error maxChars is required: omitting it must not silently default
+		expect(() => buildDigest({ repoName: "acme/widgets", docs })).toThrow(RangeError);
 	});
 
 	test("F-16: a note truncated at the header boundary keeps its ellipsis within maxChars", () => {

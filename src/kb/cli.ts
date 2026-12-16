@@ -464,19 +464,41 @@ const CONFIG_CRED_CACHE_MAX = 16;
 function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 	let fd: number | undefined;
 	try {
-		fd = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+		// F-18: O_NOFOLLOW + a dynamically bounded read from the fd (not
+		// the stale fstat size snapshot): a file growing/shrinking after
+		// fstat cannot bypass the 1MiB cap or leave zero-filled tail
+		// bytes in the hash. A post-read fstat mismatch marks the
+		// identity blocked so loadConfig is skipped this call instead of
+		// caching a torn snapshot.
+		fd = openSync(
+			p,
+			constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0),
+		);
 		const st = fstatSync(fd);
 		if (!st.isFile()) return { id: `${p}:not-regular`, blocked: true };
-		if (st.size > 1024 * 1024)
-			return { id: `${p}:large:${st.size}:${st.mtimeMs}:${st.ino}`, blocked: false };
-		const buf = Buffer.alloc(st.size);
+		const chunks: Buffer[] = [];
+		const buf = Buffer.alloc(64 * 1024);
 		let total = 0;
-		while (total < st.size) {
-			const n = readSync(fd, buf, total, st.size - total, null);
+		for (;;) {
+			const n = readSync(fd, buf, 0, buf.length, null);
 			if (n <= 0) break;
 			total += n;
+			if (total > 1024 * 1024)
+				return { id: `${p}:large:${total}:${st.mtimeMs}:${st.ino}`, blocked: false };
+			chunks.push(Buffer.from(buf.subarray(0, n)));
 		}
-		return { id: `${p}:${createHash("sha256").update(buf.subarray(0, total)).digest("hex")}`, blocked: false };
+		const after = fstatSync(fd);
+		if (
+			after.dev !== st.dev ||
+			after.ino !== st.ino ||
+			after.size !== st.size ||
+			after.mtimeMs !== st.mtimeMs
+		)
+			return { id: `${p}:unstable:${after.size}:${after.mtimeMs}:${after.ino}`, blocked: true };
+		return {
+			id: `${p}:${createHash("sha256").update(Buffer.concat(chunks)).digest("hex")}`,
+			blocked: false,
+		};
 	} catch {
 		return { id: `${p}:missing`, blocked: false };
 	} finally {
@@ -498,7 +520,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// F-17: scrub the named KB token at >=4 chars like other strong env
 	// secrets (shorter values get the boundary-only scrub below via the
 	// strong-env path, never a substring split/join that corrupts words).
-	if (token && token.length >= 4 && !/^-?\d+$/.test(token.trim()))
+	if (token && !/^-?\d+$/.test(token.trim()))
 		text = text.split(token).join("***");
 	// Scrub URL userinfo (embed-config URLs can carry credentials).
 	text = text.replace(/(\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@\s]+@/g, "$1***@");
@@ -647,7 +669,11 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// replace every occurrence and corrupt diagnostics. Innocuous
 		// flag values were already filtered above.
 		if (strong && v.length < 4) {
-			shortSecretValues.push(v);
+			// F-19: exact-scrub even short strong secrets: boundary-only
+			// scrubbing leaks a short token embedded in a longer echoed
+			// word (e.g. `t=zzabczz`). Innocuous/numeric values were
+			// already filtered above.
+			secretValues.push(v);
 			continue;
 		}
 		// F-16: AUTH-only matches (AUTH segment/substring, but no strong
@@ -717,7 +743,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// secrets: a purely numeric value goes to the boundary-only list, never
 	// exact split/join, so its digits inside SHAs/counts survive.
 	const pushHarvested = (v: string): void => {
-		(v.length >= 4 && !/^-?\d+$/.test(v.trim()) ? secretValues : shortSecretValues).push(v);
+		(!/^-?\d+$/.test(v.trim()) ? secretValues : shortSecretValues).push(v);
 	};
 	// F-18/F-17: recurse propagating credential context. Descriptor data
 	// values only: never invoke getters on the injected client / loaded
@@ -872,7 +898,15 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			const identities = configSources.map((src) =>
 				configSourceIdentity(typeof src === "string" ? src : src.path),
 			);
-			const cacheKey = [cwdKey, ...identities.map((i) => i.id)].join("\0");
+			// F-17: include a digest of the injected env in the cache key:
+			// loadConfig/claudeConfigPaths consume env-derived values
+			// (token vars, HOME/XDG/CLAUDE_CONFIG_DIR, ...), so an env
+			// rotation with unchanged config files must not reuse the
+			// previously merged config (stale credential values).
+			const envDigest = createHash("sha256")
+				.update(JSON.stringify(Object.keys(envAll).sort().map((k) => [k, envAll[k] ?? null])))
+				.digest("hex");
+			const cacheKey = [cwdKey, envDigest, ...identities.map((i) => i.id)].join("\0");
 			let cfg = configCredCache.get(cacheKey);
 			if (cfg === undefined && !identities.some((i) => i.blocked)) {
 				cfg = loadConfig(configSources);
