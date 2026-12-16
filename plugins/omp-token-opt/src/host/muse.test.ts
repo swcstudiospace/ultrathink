@@ -116,9 +116,12 @@ describe("muse binding", () => {
 		expect(deferOut.hookSpecificOutput.permissionDecision).toBe("ask");
 		expect(deferOut.hookSpecificOutput.updatedInput).toEqual({ command: "rtk proxy echo hi" });
 
-		// Only the `proxy` form is a proven execution: a bare `rtk <cmd>` rewrite is rejected.
+		// The bare `rtk <cmd>` form is also proven when the suffix is the original verbatim:
+		// no inserted token, so what rtk executes is still exactly the proposed command.
 		const bareBin = fakeRtk(0, 'echo "rtk $2"');
-		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => bareBin })).toBeNull();
+		const bareOut = await runMuseHook(payload, { ...deps(), rtkBinary: () => bareBin });
+		if (!bareOut || !("hookSpecificOutput" in bareOut)) throw new Error("expected bare rewrite");
+		expect(bareOut.hookSpecificOutput.updatedInput).toEqual({ command: "rtk echo hi" });
 
 		const payloadBin = fakeRtk(0, 'echo "rtk proxy $2; evil"');
 		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => payloadBin })).toBeNull();
@@ -169,6 +172,28 @@ describe("muse binding", () => {
 		if (!preserved || !("hookSpecificOutput" in preserved))
 			throw new Error("expected preserved-whitespace rewrite");
 		expect(preserved.hookSpecificOutput.updatedInput).toEqual({ command: 'rtk proxy echo "a  b"' });
+		// F-43: expansion context is part of token identity — verbatim quoting passes, but
+		// re-quoting an expandable `$` as literal (or vice versa) fails closed.
+		const expanded = await run('echo "$(date)"', fakeRtk('echo "rtk proxy $2"'));
+		if (!expanded || !("hookSpecificOutput" in expanded))
+			throw new Error("expected verbatim-expansion rewrite");
+		expect(expanded.hookSpecificOutput.updatedInput).toEqual({ command: 'rtk proxy echo "$(date)"' });
+		expect(await run("echo '$HOME'", fakeRtk(`echo 'rtk proxy echo "$HOME"'`))).toBeNull();
+		expect(await run('echo "$HOME"', fakeRtk("echo 'rtk proxy echo '\"'\"'$HOME'\"'\"''"))).toBeNull();
+		const escaped = await run("echo \\$HOME", fakeRtk('echo "rtk proxy $2"'));
+		if (!escaped || !("hookSpecificOutput" in escaped))
+			throw new Error("expected verbatim-escaped rewrite");
+		expect(escaped.hookSpecificOutput.updatedInput).toEqual({ command: "rtk proxy echo \\$HOME" });
+		// F-45: a same-marker-count substitution (nested `$(`/`${`) still fails the text/token match.
+		expect(
+			await run("echo $(date ${x})", fakeRtk("echo 'rtk proxy echo $(evil ${y})'")),
+		).toBeNull();
+		const verbatimMarkers = await run("echo $(date ${x})", fakeRtk('echo "rtk proxy $2"'));
+		if (!verbatimMarkers || !("hookSpecificOutput" in verbatimMarkers))
+			throw new Error("expected verbatim-marker rewrite");
+		expect(verbatimMarkers.hookSpecificOutput.updatedInput).toEqual({
+			command: "rtk proxy echo $(date ${x})",
+		});
 	});
 
 	test("UserPromptSubmit with graphPointer on emits both additionalContext dialects", async () => {

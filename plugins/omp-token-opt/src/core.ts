@@ -300,7 +300,13 @@ async function runRtk(
 
 const SHELL_PAYLOAD_MARKERS = [";", "|", "&", "<", ">", "`", "$(", "${"] as const;
 
-/** Shell-tokenises into decoded argv (unquoted operators as their own tokens); null on an unterminated quote/escape. */
+/**
+ * Shell-tokenises into decoded argv (unquoted operators as their own tokens); null on an unterminated quote/escape.
+ * Every character is prefixed with its quoting class — `u` unquoted, `d` double-quoted, `s` single-quoted,
+ * `l` backslash-escaped literal — so token equality also implies identical expansion context: an expandable
+ * `$`/backtick (unquoted or double-quoted) never equals a literal one (single-quoted or escaped), and a
+ * quoted `;|&<>` never equals an unquoted operator token.
+ */
 function shellTokens(input: string): string[] | null {
 	const tokens: string[] = [];
 	let cur = "";
@@ -311,6 +317,10 @@ function shellTokens(input: string): string[] | null {
 			cur = "";
 			inTok = false;
 		}
+	};
+	const put = (ch: string, cls: string): void => {
+		inTok = true;
+		cur += cls + ch;
 	};
 	let i = 0;
 	while (i < input.length) {
@@ -326,7 +336,7 @@ function shellTokens(input: string): string[] | null {
 			inTok = true;
 			const end = input.indexOf("'", i + 1);
 			if (end === -1) return null;
-			cur += input.slice(i + 1, end);
+			for (let j = i + 1; j < end; j++) put(input[j] as string, "s");
 			i = end + 1;
 		} else if (c === '"') {
 			inTok = true;
@@ -340,22 +350,20 @@ function shellTokens(input: string): string[] | null {
 					break;
 				}
 				if (d === "\\" && i + 1 < input.length && '$`"\\'.includes(input[i + 1] as string)) {
-					cur += input[i + 1];
+					put(input[i + 1] as string, "l");
 					i += 2;
 				} else {
-					cur += d;
+					put(d, "d");
 					i++;
 				}
 			}
 			if (!closed) return null;
 		} else if (c === "\\") {
 			if (i + 1 >= input.length) return null;
-			inTok = true;
-			cur += input[i + 1];
+			put(input[i + 1] as string, "l");
 			i += 2;
 		} else {
-			inTok = true;
-			cur += c;
+			put(c, "u");
 			i++;
 		}
 	}
@@ -364,13 +372,19 @@ function shellTokens(input: string): string[] | null {
 }
 
 /**
- * True only when the text after `rtk ` is `proxy ` plus the original command itself.
- * The `proxy` token is required (a bare `rtk <cmd>` is not a proven proxy execution),
- * and the suffix must match the original both as whitespace-normalised text — so
- * re-quoting/regrouping (`echo "a b"` vs `echo a b`, `"*"` vs `*`) is rejected — and
- * as shell-tokenised argv — so whitespace runs inside quotes cannot hide a change.
- * Marker counts must match the original unconditionally: a compound original
- * (`a; b`, `echo $(date)`) gains no licence to substitute or append a payload segment.
+ * True only when the text after `rtk ` is the original command itself, optionally behind `proxy `.
+ * Both proven forms are accepted — `rtk proxy <cmd>` and the bare `rtk <cmd>` — because in each the
+ * suffix after the optional `proxy` is exactly the original; any other inserted token (`rtk rm <cmd>`)
+ * or added flag/substituted segment changes what rtk executes and is rejected. Rejection is fail-close:
+ * no rewrite is applied and the host runs the original command unchanged, so an unverifiable rtk form
+ * costs the optimisation, never correctness. (When the remainder starts with `proxy`, only the proxy
+ * reading is tried, so a command literally starting with `proxy` cannot be smuggled through the bare form.)
+ * The suffix must match the original both as whitespace-normalised text — so re-quoting/regrouping
+ * (`echo "a b"` vs `echo a b`, `"*"` vs `*`) is rejected — and as quoting-class-tagged shell tokens —
+ * so whitespace runs inside quotes and changed expansion context cannot hide a change.
+ * Marker counts must match the original unconditionally: a compound original (`a; b`, `echo $(date)`)
+ * gains no licence to substitute or append a payload segment. This is redundant given the text/token
+ * checks (a same-count substitution still differs as text) and is kept as cheap defence in depth.
  */
 function rtkRewriteCorresponds(remainder: string, command: string): boolean {
 	// Only space/tab are shell word separators here: JS \s also matches VT/FF/NBSP etc.,
@@ -378,8 +392,7 @@ function rtkRewriteCorresponds(remainder: string, command: string): boolean {
 	if (/[^\S \t]/.test(remainder) || /[^\S \t]/.test(command)) return false;
 	const original = command.trim();
 	if (remainder.length === 0 || original.length === 0) return false;
-	if (!/^proxy[ \t]+/.test(remainder)) return false;
-	const rest = remainder.replace(/^proxy[ \t]+/, "");
+	const rest = /^proxy[ \t]+/.test(remainder) ? remainder.replace(/^proxy[ \t]+/, "") : remainder;
 	for (const marker of SHELL_PAYLOAD_MARKERS) {
 		const count = (s: string): number => s.split(marker).length - 1;
 		if (count(rest) !== count(original)) return false;
