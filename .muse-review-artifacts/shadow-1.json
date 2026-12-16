@@ -1,19 +1,19 @@
 {
-  "briefHash": "6b6db60225cafbc6a70cc61619eb194095534ded8db6a6897296d3eeeab69edb",
+  "briefHash": "74955dd558419da852a2257566deabf67933b4a37e37d08e685ae79bd4aaa7a8",
   "verdict": {
-    "briefHash": "6b6db60225cafbc6a70cc61619eb194095534ded8db6a6897296d3eeeab69edb",
+    "briefHash": "74955dd558419da852a2257566deabf67933b4a37e37d08e685ae79bd4aaa7a8",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "1b96043910ca2b75ac337058c12bb0f9430cffe0",
+    "headSha": "6e3c85ef253acb518614643b815ca883d7eebdab",
     "round": 1,
     "score": {
       "score": 1.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
-      "openMinors": 1,
+      "openMajors": 2,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1b96043910ca2b75ac337058c12bb0f9430cffe0",
+        "headSha": "6e3c85ef253acb518614643b815ca883d7eebdab",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts rewrite() flag-off branch: the alreadyNormalized omitted-marker exemption (marker present and no ESC/C1 introducer) skips sanitizeFlagOff, but the main/rtk/skim calle",
-        "body": "plugins/omp-token-opt/src/core.ts rewrite() flag-off branch: the alreadyNormalized omitted-marker exemption (marker present and no ESC/C1 introducer) skips sanitizeFlagOff, but the main/rtk/skim callers pass alreadyNormalized=true for raw flag-off text (boundedSource, emissionFromBounded, or shrunk raw skim text). Oversize flag-off output therefore ships bare CR, TAB, bidi and Cf controls retained in the head/tail, and undersize raw text with a forged omitted-marker line ships verbatim, contradicting the sanitizeFlagOff enforcement on the error and read_span paths.",
+        "title": "plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart() and preCapRaw(): when the 16384-char tail window contains no LF, does not reach offset 0, and contains no introducer because the introducer ",
+        "body": "plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart() and preCapRaw(): when the 16384-char tail window contains no LF, does not reach offset 0, and contains no introducer because the introducer is before the window, the code returns tailStart (preCapRaw never sets dropTail and voids spanningResolved) despite the comment stating the tail must be dropped as inconclusive. The retained tail therefore begins inside a long OSC/string payload and its suffix is emitted as plain text after normalization, e.g. the normalize.test.ts case with a 28790-char prefix, a 30000-char OSC payload and LEGIT/tail-ok, which expects no Q payload but ships the suffix.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1b96043910ca2b75ac337058c12bb0f9430cffe0",
+        "headSha": "6e3c85ef253acb518614643b815ca883d7eebdab",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart() and the preCapRaw() tail window: when the 16384-char window before the tail cut has no LF and does not reach offset 0, the tail is dropped e",
-        "body": "plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart() and the preCapRaw() tail window: when the 16384-char window before the tail cut has no LF and does not reach offset 0, the tail is dropped entirely even when no introducer is in the window or a long OSC terminated after the cut. LF-free oversize results such as the included normalize.test.ts cases with a long x-run plus TAIL-MARKER and a long OSC payload plus LEGIT/tail-ok lose their true tail instead of keeping head+tail.",
+        "title": "plugins/omp-token-opt/src/core.ts read_span execute(): normalizeCheckedBounded/preCapRaw runs before normalized.split('\\n').slice(0,200), so CR-to-LF folding can expand the first retained line into mo",
+        "body": "plugins/omp-token-opt/src/core.ts read_span execute(): normalizeCheckedBounded/preCapRaw runs before normalized.split('\\n').slice(0,200), so CR-to-LF folding can expand the first retained line into more than 200 lines and the slice discards the preCap omitted marker and tail before shrink/finalizeAlreadyNormalized can preserve them. The included read_span test (first line with 250 bare CRs plus a 13000-char line) expects retained text with an omitted count greater than 13000, but the current order silently returns the first 200 folded lines with no marker or tail disclosure.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1b96043910ca2b75ac337058c12bb0f9430cffe0",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts read_span execute(): the 200-line slice is applied to normalized text, so CR-to-LF folding expands one retained line into many lines and can slice away the omission m",
-        "body": "plugins/omp-token-opt/src/core.ts read_span execute(): the 200-line slice is applied to normalized text, so CR-to-LF folding expands one retained line into many lines and can slice away the omission marker and tail produced by preCapRaw/normalizeCheckedBounded before finalizeAlreadyNormalized runs. A span whose first line contains 250 bare CRs therefore loses omission disclosure entirely, contradicting the included F-11 test expecting an omitted count greater than 13000.",
+        "headSha": "6e3c85ef253acb518614643b815ca883d7eebdab",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "read_span slices archived skim text to 200 lines after normalization folds bare CRs to LFs, so one retained physical line expands into hundreds of lines and the slice can delete the omission marker an",
+        "body": "read_span slices archived skim text to 200 lines after normalization folds bare CRs to LFs, so one retained physical line expands into hundreds of lines and the slice can delete the omission marker and tail before finalizeAlreadyNormalized balance-only closure runs.\n\nChain: 1) Attacker-controlled file is skim-archived raw by rememberSkim; its first line contains ~250 bare CRs and later lines contain >13000 chars of omitted content. 2) The model follows the skim marker and calls read_span. 3) normalizeCheckedBounded/preCapRaw folds CRs to LFs and inserts a true omitted marker plus tail. 4) read_span then does normalized.split('\\n').slice(0,200), retaining only CR-expanded fragments of line 1 and slicing away the marker and tail. 5) The slice is now under cap, so no new shrink marker is created, and finalizeAlreadyNormalized sees no ESC/C1 (flag-on) and ships it balance-only. 6) The model receives 200 short lines with no omission disclosure and treats the retained span as complete, missing the withheld tail/declarations that read_span was meant to retrieve.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: normalize.test.ts F-11 cases explicitly expect CR/TAB-expanded read_span output to retain an omitted count >10000-13000, while the read_span execute() order in core.ts is normalize -> split/slice 200 -> shrink/finalize, with no re-disclosure after slicing.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,16 +80,37 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1b96043910ca2b75ac337058c12bb0f9430cffe0",
+        "headSha": "6e3c85ef253acb518614643b815ca883d7eebdab",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/skim.ts"
+        },
+        "title": "Stale skim serving for resolver-blind (stat-less) entries chained with mention/path eviction evasion: the hash pin only proves the archived version, not currency, and eviction misses mutations that do",
+        "body": "Stale skim serving for resolver-blind (stat-less) entries chained with mention/path eviction evasion: the hash pin only proves the archived version, not currency, and eviction misses mutations that do not name the path in input.path or in the bash command text.\n\nChain: 1) Victim reads a source file through a host path the plugin cannot stat from its own cwd (virtual/resolver-blind spelling), so rememberSkim stores entry.stat=null and publishes the skim hash pin. 2) Attacker mutates the host-side file without triggering forgetSkim: a mutating tool whose path is not event.input.path (alternate/nested param names are ignored in both success and error eviction), or bash that runs a script which writes the target (forgetSkimMentioned only sees the command text / target basename, not the script's indirect write). 3) Because the plugin still cannot stat the canonical path, readSkimSpan's stat-less branch serves the archived body whenever skimStat(key) remains null. 4) The model legitimately supplies expectedHash from the original skim marker, so the pin check passes for the superseded body. 5) read_span returns the old safe-looking lines; the model reviews/edits/approves based on a version that no longer matches the file on the host, hiding attacker-added code in the mutated version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: core.ts eviction checks only typeof event.input?.path === 'string' plus forgetSkimMentioned(event.input.command), while skim.ts explicitly serves stat-less entries under hash pin while unresolved and only stales them if skimStat(key) later becomes non-null.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "6e3c85ef253acb518614643b815ca883d7eebdab",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Flag-off sanitize bypass chained through shrink-generated/forged omitted markers: main, rtk and skim callers pass raw flag-off head/tail text to rewrite(text, true), and rewrite() exempts it from sani",
-        "body": "Flag-off sanitize bypass chained through shrink-generated/forged omitted markers: main, rtk and skim callers pass raw flag-off head/tail text to rewrite(text, true), and rewrite() exempts it from sanitizeFlagOff whenever any '\\n… omitted N chars …\\n' marker is present and no ESC/C1 introducer is present, even when the retained text carries bare CR, TAB, bidi/Cf or other controls hasFlagOffControl() would catch. No finalizeAlreadyNormalized/finalizeChecked backstop runs on that flag-off branch, so the exempt payload ships verbatim to the transcript.\n\nChain: 1) Attacker-controlled tool/file output (normalizeOutput off by default) places a bare CR, TAB, U+202E-class bidi override or other Cf point in the retained head/tail region, plus filler making it oversize (or a forged omitted-marker line if undersize). 2) boundedJoined/emissionFromBounded, shrinkToolText/headTailWithin, or the skim shrink builds the emission from that raw text and inserts or preserves an omitted marker. 3) The main/rtk/skim caller invokes rewrite(emission, true); rewrite()'s flag-off branch sees alreadyNormalized=true, a marker match, and no ESC/C1 introducer (CR/TAB/bidi do not trip that check), so it skips sanitizeFlagOff entirely and, when the emission is at/under cap, returns it unchanged. 4) The host emits the head/tail verbatim: CR overwrites the current line, TAB displaces following PASS/FAIL text, and bidi/Cf controls visually reorder what the model/operator reads, spoofing results the same controls are sanitized for on other paths.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the toolResult error branch and read_span route the same bare-CR/TAB/bidi/Cf classes through sanitizeFlagOff/finalizeChecked with no marker exemption, while main/rtk/skim pass alreadyNormalized=true into rewrite()'s marker exemption for raw flag-off text.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "True omission count from the bounded join is lost when TAB expansion after emissionFromBounded forces a second shrink: headTailWithin/recut fallback recomputes omission from the already-truncated norm",
+        "body": "True omission count from the bounded join is lost when TAB expansion after emissionFromBounded forces a second shrink: headTailWithin/recut fallback recomputes omission from the already-truncated normalized text instead of adding back the bounded middle.\n\nChain: 1) Attacker tool output has a PASS head, a huge middle containing FAIL/error detail, a PASS tail, and enough TABs in the retained head/tail. 2) boundedJoined/emissionFromBounded correctly truncates the middle and emits a marker with the true large omitted count at/under cap. 3) normalizeCheckedBounded then expands TABs up to 8x, pushing the already-truncated emission back over cap; the pre-normalization marker no longer describes the expanded text. 4) Main-path shrink/finalizeAlreadyNormalized re-cuts this truncated text with shrinkToolText(headTailWithin) or the recutMarkedOmitted fallback, which derives omitted from the truncated emission length (and the 60/40 plausibility split can also fail after asymmetric TAB expansion, forcing that fallback). 5) The final marker collapses from the true huge omission to only the second cut's drop. 6) The model sees head PASS + small omitted count + tail PASS and reasonably treats the middle as minor, missing the FAIL detail the bounded join had honestly withheld.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: emissionFromBounded is explicitly built to preserve the TRUE omitted count and normalize.test.ts asserts rtk/main oversize omitted >= joinedLength-6000, but the TAB-expansion path in normalizeCheckedOutput plus shrinkToolText(headTailWithin) in the main handler/finalizeAlreadyNormalized re-cuts normalized text with no add-back of the bounded omission.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -103,7 +128,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.85"
+        "detail": "score 2 confidence 0.84"
       },
       {
         "stage": "claude",
@@ -113,7 +138,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -128,7 +153,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -232,17 +257,17 @@
         }
       ]
     },
-    "synthesisAt": 1797449982344,
-    "signature": "0c398e24b4ffccd7449ca5bd44e4fd6ffa75bb387804f0493888b96aa31061fb"
+    "synthesisAt": 1797450637689,
+    "signature": "85b0915b223fde9f426b4405c4bbe52f385d392f888b69378698b615d3665820"
   },
   "panelScore": {
     "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 1,
+    "openMajors": 2,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -252,11 +277,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 4,
+    "openBlockers": 1,
+    "openMajors": 6,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -285,20 +310,22 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitize bypass chained through shrink-generated/forged omitted markers: main, rtk and skim callers pass raw fl",
-      "|correctness|plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart() and the preCapRaw() tail window: when the 16384-char window ",
-      "|correctness|plugins/omp-token-opt/src/core.ts read_span execute(): the 200-line slice is applied to normalized text, so CR-to-LF fol",
-      "|correctness|plugins/omp-token-opt/src/core.ts rewrite() flag-off branch: the alreadyNormalized omitted-marker exemption (marker pres"
+      "plugins/omp-token-opt/src/core.ts|security|True omission count from the bounded join is lost when TAB expansion after emissionFromBounded forces a second shrink: h",
+      "plugins/omp-token-opt/src/core.ts|security|read_span slices archived skim text to 200 lines after normalization folds bare CRs to LFs, so one retained physical lin",
+      "plugins/omp-token-opt/src/skim.ts|security|Stale skim serving for resolver-blind (stat-less) entries chained with mention/path eviction evasion: the hash pin only ",
+      "|correctness|plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart() and preCapRaw(): when the 16384-char tail window contains no",
+      "|correctness|plugins/omp-token-opt/src/core.ts read_span execute(): normalizeCheckedBounded/preCapRaw runs before normalized.split('\\"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/compress.ts|correctness|shrinkToolText oversize fallback returns unchanged(text) when the forced headTailWithin cut does not save tokens (cutSav",
-      "plugins/omp-token-opt/src/core.ts|correctness|escapeAdjustedTailStart drops the entire tail (returns length) whenever the 16k window before the cut contains no LF and",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitize bypass in rewrite(): raw attacker-controlled tool text is marked alreadyNormalized by the main, rtk an",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitize bypass: rewrite() exempts alreadyNormalized text containing an omitted marker and no ESC/C1 introducer",
-      "plugins/omp-token-opt/src/core.ts|security|recutMarkedOmitted trusts the largest claimed omission among 'plausible' markers, validated only by a loose 60/40 split ",
-      "plugins/omp-token-opt/src/normalize.ts|correctness|Keycap width inconsistency after an emitted mark: '1'+U+0301+U+FE0F+U+20E3 drops FE0F (prevCp is the mark, not a keycap/",
-      "plugins/omp-token-opt/src/normalize.ts|correctness|Skin-tone width inconsistency: hasSkinBase() preserves a skin tone after an emitted combining mark via prevSignificantCp",
-      "plugins/omp-token-opt/src/skim.ts|security|Stale skim serving for stat-less entries chained with mention-eviction evasion: archived bodies for resolver-blind or cw"
+      "plugins/omp-token-opt/src/compress.ts|correctness|shrinkToolText oversize fallback: when saved<=0 it returns headTailWithin(text) with saved=cutSaved even when cutSaved<=",
+      "plugins/omp-token-opt/src/core.ts|correctness|read_span applies the 200-line slice to normalized text after CR-to-LF folding, then finalizeAlreadyNormalized. One reta",
+      "plugins/omp-token-opt/src/core.ts|security|escapeAdjustedTailStart returns tailStart unchanged when the 16384-char window has no LF and does not reach offset 0 and",
+      "plugins/omp-token-opt/src/core.ts|security|read_span applies its 200-line cap after normalization and pre-capping, so a span whose retained head expands past 200 l",
+      "plugins/omp-token-opt/src/core.ts|security|recutMarkedOmitted selects the largest claimed omission among plausible markers. An attacker can plant a forged marker w",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|Keycap/FE0F preservation uses prevCp (last emitted code point) rather than the significant predecessor: '1'+U+0301+U+FE0",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|hasSkinBase skips emitted combining/spacing marks via prevSignificantCp and preserves a skin-tone modifier after a mark ",
+      "plugins/omp-token-opt/src/skim.ts|security|Stat-less skim entries are served when expectedHash matches the archived hash and the path remains unresolved, but menti",
+      "plugins/omp-token-opt/src/skim.ts|security|Stat-less skim entries can serve archived bodies indefinitely while the path stays unresolvable from the core working di"
     ]
   },
   "perLens": [
@@ -311,7 +338,7 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -325,7 +352,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -339,7 +366,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-1b96043910ca",
+    "runId": "ci-swcstudiospace/ultrathink-530-6e3c85ef253a",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

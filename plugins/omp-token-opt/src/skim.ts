@@ -191,8 +191,10 @@ export function readSkimSpan(
 	const entry = skimArchive.get(key);
 	if (entry === undefined) return null;
 	if (expectedHash !== undefined && entry.hash !== expectedHash) return null;
-	// F-3: stat-less entries have no stat/content pin against disk, so they must never serve unpinned.
-	if (entry.stat === null && expectedHash === undefined) return null;
+	// F-3/F-7: stat-less entries have no stat/content pin against disk and the
+	// expectedHash is published in the skim marker, so it cannot authenticate
+	// freshness; bash/indirect writes evade mention eviction. Never serve them.
+	if (entry.stat === null) return null;
 	// Stat-less entries (virtual/resolver-blind paths that cannot be statted from
 	// this cwd) serve from the archive while still unresolved below; the archived
 	// body is the only copy of that version. They stale only if the path appears

@@ -843,11 +843,21 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			expectLowSurrogate = false;
 			// Preserved: fall through to the output branch, which counts it zero-width and joins the next point.
 		} else if (code >= 0xfe00 && code <= 0xfe0f) {
+			// F-5: significant predecessor (skipping emitted marks) matches width
+			// lookahead, so '1'+mark+FE0F+20E3 preserves FE0F as the keycap does.
+			const fe0fBase =
+				prevCp === 0xfe0f ||
+				(prevCp >= 0xfe00 && prevCp <= 0xfe0f) ||
+				isSupplementaryVariationSelector(prevCp) ||
+				hasProperty(MARK_RE, prevCp) ||
+				hasProperty(SPACE_MARK_RE, prevCp)
+					? prevSignificantCp
+					: prevCp;
 			const keycapFe0f =
 				code === 0xfe0f &&
-				isKeycapBase(prevCp) &&
-				nextSignificantCp(text, i + 1, false)?.cp === 0x20e3;
-			if (!(code === 0xfe0f && (isEmojiCodePoint(prevCp) || keycapFe0f))) {
+				isKeycapBase(fe0fBase) &&
+				nextSignificantCp(text, i + 1, true)?.cp === 0x20e3;
+			if (!(code === 0xfe0f && (isEmojiCodePoint(fe0fBase) || keycapFe0f))) {
 				sanitized = true;
 				i += 1;
 				continue;
@@ -859,7 +869,9 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			// the significant predecessor is the keycap base they extend.
 			const keycapOk =
 				isKeycapBase(prevCp) ||
-				(prevCp === 0xfe0f && isKeycapBase(prevSignificantCp));
+				(prevCp === 0xfe0f && isKeycapBase(prevSignificantCp)) ||
+				((hasProperty(MARK_RE, prevCp) || hasProperty(SPACE_MARK_RE, prevCp)) &&
+					isKeycapBase(prevSignificantCp));
 			if (!keycapOk) {
 				sanitized = true;
 				i += 1;
@@ -936,11 +948,14 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			// Emitted neighbours (F-5): lookahead skips only points the scanner drops, the
 			// same adjacency notion as the ZWJ/FE0F preservation above, so a dropped point
 			// between a base and its FE0F/U+20E3 cannot mis-width the base or a following TAB.
-			const nextSig = nextSignificantCp(text, i + len, false);
-			const nextNextSig = nextSig === null ? null : nextSignificantCp(text, nextSig.end, false);
+			// F-6: pass the real significant predecessor (not a duplicate prevCp
+			// shifting every later argument) so a skin tone after an intervening
+			// mark zero-widths exactly as hasSkinBase preserves it; F-5: lookahead
+			// skips emitted marks so keycap/emoji FE0F width matches preservation.
+			const nextSig = nextSignificantCp(text, i + len, true);
+			const nextNextSig = nextSig === null ? null : nextSignificantCp(text, nextSig.end, true);
 			col += charWidth(
 				cp,
-				prevCp,
 				prevCp,
 				prevSignificantCp,
 				afterZwj,

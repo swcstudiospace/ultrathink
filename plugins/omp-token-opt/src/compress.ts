@@ -469,13 +469,15 @@ export function shrinkToolText(
 		const current = estimateTokens(next);
 		const saved = baseline - current;
 		if (saved <= 0 || next === text) {
-			// Oversize fallback must not leak the full original (F-5): force a cap-inclusive cut.
+			// Oversize fallback: return the cap-inclusive cut only when it actually
+			// saves (F-4); a non-saving cut (incl. editable-source oversize) must
+			// return the original text with saved 0, per the saved contract.
 			if (text.length > limit) {
 				const cut = headTailWithin(text, limit);
-				const current = estimateTokens(cut);
-				const cutSaved = baseline - current;
-				// F-8: saved<=0 means unchanged; never return a non-saving cut (callers gate on saved>0 and fall back to a later re-cap pass).
-				return { text: cut, baseline, current, saved: cutSaved };
+				const cutCurrent = estimateTokens(cut);
+				const cutSaved = baseline - cutCurrent;
+				if (cutSaved > 0 && cut.length < text.length)
+					return { text: cut, baseline, current: cutCurrent, saved: cutSaved };
 			}
 			return unchanged(text);
 		}

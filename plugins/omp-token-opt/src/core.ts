@@ -860,6 +860,7 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 	ESCAPE_INTRO_RE.lastIndex = 0;
 	// No spanning introducer resolved in the window: with no LF and the window not
 	// at offset 0 a pre-window sequence cannot be ruled out, so drop the tail (F-1).
+	if (lastLf === -1 && windowStart > 0) return length;
 	return tailStart;
 }
 
@@ -1105,23 +1106,16 @@ function recutMarkedOmitted(text: string, cap: number): string {
 		return Math.abs(h.length - total * 0.6) <= slack && Math.abs(t.length - total * 0.4) <= slack;
 	};
 	const candidates = matches.filter(plausible);
-	if (candidates.length !== 1) return headTailWithin(text, cap);
-	// F-1: neither first- nor last-plausible wins (a forgery can sit in the head
-	// or just after the genuine marker in the tail). A forgery that hides
-	// omission claims a tiny count, so among plausible candidates the largest
-	// claimed omission wins (fail-closed: never understate), tie-broken by
-	// closest to the genuine 60/40 split.
-	const lastM = candidates.reduce((best, cand) => {
-		const candClaim = Number(cand[1]);
-		const bestClaim = Number(best[1]);
-		if (candClaim !== bestClaim) return candClaim > bestClaim ? cand : best;
-		const dev = (x: RegExpExecArray): number => {
-			const h = text.slice(0, x.index).length;
-			const t = text.slice(x.index + x[0].length).length;
-			return Math.abs(h - (h + t) * 0.6);
-		};
-		return dev(cand) < dev(best) ? cand : best;
-	}, candidates[0] as RegExpExecArray);
+	if (candidates.length === 0) return headTailWithin(text, cap);
+	// F-3: never select by claimed count - a forged huge plausible claim must
+	// not win beside the genuine marker. The genuine split is the one closest
+	// to the exact 60/40 head/tail budget; deviation breaks claim ties only.
+	const dev = (x: RegExpExecArray): number => {
+		const h = text.slice(0, x.index).length;
+		const t = text.slice(x.index + x[0].length).length;
+		return Math.abs(h - (h + t) * 0.6) + Math.abs(t - (h + t) * 0.4);
+	};
+	const lastM = candidates.reduce((best, cand) => (dev(cand) < dev(best) ? cand : best), candidates[0] as RegExpExecArray);
 	const head = text.slice(0, lastM.index);
 	const tail = text.slice(lastM.index + lastM[0].length);
 	const claimedOmitted = Number(lastM[1]);
@@ -1532,7 +1526,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				ESCAPE_INTRO_RE.lastIndex = 0;
 				// No spanning introducer resolved in the window: with no LF and the
 				// window not at offset 0 a pre-window sequence cannot be ruled out (F-1).
-				void spanningResolved;
+				if (!spanningResolved && lastLf === -1 && windowStart > 0) dropTail = true;
 			}
 		}
 		if (tailStart < text.length) {
@@ -1922,7 +1916,38 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Flag-off always routes through sanitizeFlagOff (it no-ops on clean
 				// text) so no control class bypasses it via a narrower pre-check (F-1).
 				const normalized = checkedSpan ? checkedSpan.text : sanitizeFlagOff(text, spanCap);
-				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
+				// F-2: CR-to-LF folding can expand one retained line past 200 lines;
+				// a blind slice(0,200) would cut away the preCapRaw marker and tail.
+				// Cap lines around the marker, adding dropped chars to its claim.
+				const cappedLines = ((): string => {
+					const lines = normalized.split("\n");
+					if (lines.length <= 200) return normalized;
+					const markerIdx = lines.findLastIndex((l) => /^… omitted \d+ chars …$/.test(l));
+					const markerLine = markerIdx >= 0 ? (lines[markerIdx] ?? "") : null;
+					const headAvail = markerIdx >= 0 ? lines.slice(0, markerIdx) : lines;
+					const tailAvail = markerIdx >= 0 ? lines.slice(markerIdx + 1) : [];
+					let headKeep = Math.min(headAvail.length, 120);
+					let tailKeep = Math.min(tailAvail.length, 199 - headKeep);
+					headKeep = Math.min(headAvail.length, 199 - tailKeep);
+					const headLines = headAvail.slice(0, headKeep);
+					const tailLines = tailKeep > 0 ? tailAvail.slice(tailAvail.length - tailKeep) : [];
+					const droppedHead = headAvail.slice(headKeep);
+					const droppedTail = tailAvail.slice(0, tailAvail.length - tailLines.length);
+					const droppedChars = [...droppedHead, ...droppedTail].reduce((n, l) => n + l.length + 1, 0);
+					let omitted: number;
+					if (markerLine !== null) {
+						const claimed = Number(/^… omitted (\d+) chars …$/.exec(markerLine)?.[1] ?? 0);
+						omitted = (Number.isSafeInteger(claimed) ? claimed : 0) + droppedChars;
+					} else {
+						const noMarkerTail = lines.slice(lines.length - 79);
+						const noMarkerHead = lines.slice(0, 120);
+						const retained = noMarkerHead.join("\n").length + (noMarkerTail.length > 0 ? 1 + noMarkerTail.join("\n").length : 0);
+						return `${noMarkerHead.join("\n")}\n… omitted ${Math.max(0, normalized.length - retained)} chars …\n${noMarkerTail.join("\n")}`;
+					}
+					const head = headLines.join("\n");
+					const tail = tailLines.join("\n");
+					return `${head}${head.length > 0 ? "\n" : ""}… omitted ${omitted} chars …${tail.length > 0 ? "\n" : ""}${tail}`;
+				})();
 				const shrunkSpan =
 					cappedLines.length > spanCap
 						? shrinkToolText(cappedLines, spanCap, true).text
