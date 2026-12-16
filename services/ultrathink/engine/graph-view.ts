@@ -438,7 +438,9 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		ctx.truncated = true;
 	}
 	const jointSplitPairEarly = hasSplitPairTexts(jointTexts) || jointTruncated;
-	const cleanRead = jointSplitPairEarly ? cappedRead : sanitizeInstalledGraph(cappedRead, jointTexts);
+	const cleanRead = jointSplitPairEarly
+		? cappedRead
+		: sanitizeInstalledGraph(cappedRead, jointTexts);
 	for (const [i, item] of cleanRead.entries()) sourceById.set(ids[i]!, item);
 	const dependsById = new Map(acyclic.map((node) => [node.id, node.dependsOn] as const));
 	const waveOf = new Map<string, number>();

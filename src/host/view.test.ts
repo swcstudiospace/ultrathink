@@ -6,7 +6,11 @@ import type { ModelResolution } from "./engine.ts";
 import type { ProgressEvent } from "./progress.ts";
 import { planPrompt } from "./plan.ts";
 import { buildPlanView, projectResolution } from "./view.ts";
-import { reportedAttemptsOf, reportSuccessAttempts, runWithAttemptReporting } from "../completion-report.ts";
+import {
+	reportedAttemptsOf,
+	reportSuccessAttempts,
+	runWithAttemptReporting,
+} from "../completion-report.ts";
 import { selectorCandidateText } from "../think/pipeline.ts";
 
 const ref = (identifier: string) => ({
@@ -350,12 +354,12 @@ describe("buildPlanView", () => {
 		attrScope.result.xml = `<spec><SCOPE note="Cache before migration" hint="Migration afterwards">body</SCOPE></spec>`;
 		expect(buildPlanView(attrScope, 0).fullPromptXml).toBeUndefined();
 		// F-26: selector stage drops article-less placement, keeps benign text.
-		expect(selectorCandidateText("Cache before migration. The cache write handles retries.")).not.toContain(
-			"Cache before migration",
-		);
-		expect(selectorCandidateText("Cache before migration. The cache write handles retries.")).toContain(
-			"handles retries",
-		);
+		expect(
+			selectorCandidateText("Cache before migration. The cache write handles retries."),
+		).not.toContain("Cache before migration");
+		expect(
+			selectorCandidateText("Cache before migration. The cache write handles retries."),
+		).toContain("handles retries");
 	});
 });
 
