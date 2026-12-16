@@ -415,7 +415,9 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				// is bypassable by padding, so for long secrets small fragments
 				// count from any part (exact tiling of a long credential from
 				// honest text remains implausible).
-				const smallFromAnyPart = false;
+				// F-58: long secrets split into <4-char fragments padded
+				// into arbitrarily long filler strings must still tile.
+				const smallFromAnyPart = s.length >= 8;
 				const labelled = smallFromAnyPart || part.trim().length <= 24 + 3;
 				for (let i = 0; i < s.length; i += 1) {
 					if (!Number.isFinite(dp[i])) continue;

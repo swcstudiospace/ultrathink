@@ -1460,31 +1460,47 @@ function persistTrexFixerWindowSeen(cwd: string): void {
 function trexPersistentFixerWindowSeenFor(cwd: string): boolean {
 	return readTrexPersistentJson(trexPersistentPath(cwd, "fixer-window"))?.seen === true;
 }
-function trexUnattributedEvidencePath(): string {
-	return join(trexQuarantineBaseDir(), ".loop-fixer-unattributed.json");
+/** F-59: evidence is cwd-keyed -- a global record let one window's pid
+ * re-quarantine unrelated later runs for the full TTL. */
+function trexUnattributedEvidencePath(cwd: string): string {
+	return trexPersistentPath(cwd, "unattributed");
 }
-function persistTrexUnattributedEvidence(): void {
-	writeTrexPersistentJson(trexUnattributedEvidencePath(), {
+function trexUnattributedCwd(cwd?: string): string | undefined {
+	return cwd ?? fixerWindowCwd ?? fixerWindowSeenCwd;
+}
+function persistTrexUnattributedEvidence(cwd?: string): void {
+	const target = trexUnattributedCwd(cwd);
+	if (!target) return;
+	writeTrexPersistentJson(trexUnattributedEvidencePath(target), {
 		seen: true,
 		at: new Date().toISOString(),
 	});
 }
-function clearTrexPersistentUnattributedEvidence(): void {
+function clearTrexPersistentUnattributedEvidence(cwd?: string): void {
 	try {
-		rmSync(trexUnattributedEvidencePath(), { force: true });
+		rmSync(join(trexQuarantineBaseDir(), ".loop-fixer-unattributed.json"), { force: true });
+	} catch {
+		/* best-effort */
+	}
+	const target = trexUnattributedCwd(cwd);
+	if (!target) return;
+	try {
+		rmSync(trexUnattributedEvidencePath(target), { force: true });
 	} catch {
 		/* best-effort */
 	}
 }
-function hasPersistentUnattributedEvidence(): boolean {
-	const rec = readTrexPersistentJson(trexUnattributedEvidencePath());
+function hasPersistentUnattributedEvidence(cwd?: string): boolean {
+	const target = trexUnattributedCwd(cwd);
+	if (!target) return false;
+	const rec = readTrexPersistentJson(trexUnattributedEvidencePath(target));
 	if (!rec || rec.seen !== true) return false;
 	// F-61: evidence expires (same TTL as quarantine) and is cleared on a
 	// clean settle, so one unattributed pid cannot block later runs forever.
 	const atRaw = (rec as { at?: unknown }).at;
 	const at = typeof atRaw === "string" ? Date.parse(atRaw) : Number.NaN;
 	if (!Number.isFinite(at) || Date.now() - at > TREX_QUARANTINE_TTL_MS) {
-		clearTrexPersistentUnattributedEvidence();
+		clearTrexPersistentUnattributedEvidence(target);
 		return false;
 	}
 	return true;
@@ -4206,6 +4222,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			} catch {
 				killSurvivors = true;
 			}
+			// F-59: fixer finish() clears this cwd's persistent evidence
+			// (in-memory seen + quarantine marker still gate this run).
+			clearTrexPersistentUnattributedEvidence(input.cwd);
 		} else {
 			// F-49: a no-fixer round clears stale snapshot/cwd/owned/digest
 			// state from an earlier round in this process.

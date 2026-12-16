@@ -83,7 +83,11 @@ function isZeroCountSummary(line: string): boolean {
 	if (/^not ok\b/i.test(line) || /[✗✕✘✖]/.test(line)) return false;
 	const stripped = line
 		.replace(/\b0\s+(?:fail\w*|error\w*)\b/gi, " ")
-		.replace(/\b(?:fail\w*|error\w*)\s*[:=]?\s*0\b/gi, " ");
+		.replace(/\b(?:fail\w*|error\w*)\s*[:=]?\s*0\b/gi, " ")
+		// F-60: benign passing phrases (error-free, no errors found,
+		// 0 errors handled) must not mint errors on exit-0 runs.
+		.replace(/\berror[-\s]?free\b/gi, " ")
+		.replace(/\bno\s+errors?\b/gi, " ");
 	if (stripped === line) return false;
 	return !ERROR_MARKER.test(stripped);
 }

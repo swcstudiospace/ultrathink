@@ -1066,7 +1066,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 			const h = createHash("sha256");
 			try {
-				h.update(readFileSync(join(gitDir, "config")));
+				// F-57: ignore the http extraheader line -- the bot branch
+				// deliberately unsets it between post checks so the Bot
+				// credential helper wins; it must not flip this digest.
+				const cfg = readFileSync(join(gitDir, "config"), "utf8")
+					.split(/\r?\n/)
+					.filter((l) => !/extraheader/i.test(l))
+					.join("\n");
+				h.update(cfg);
 			} catch {
 				h.update("no-config");
 			}
@@ -1207,6 +1214,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				...(promptPrefix ? { promptPrefix } : {}),
 			});
 			if (!fixed.ok || !fixed.committed) return fixed;
+			if (input.bot) {
+				// The checkout persisted the workflow token as an http
+				// extraheader; it would win over the Bot credential helper
+				// botRun installs, so remove it before pushing as the Bot.
+				// Best effort: a checkout without the header has nothing
+				// to remove.
+				// F-57: unset BEFORE the first post check pins the tree
+				// digest -- trexTreeDigest fingerprints .git/config, so
+				// unsetting between post calls mismatched every pin.
+				run(["git", "config", "--local", "--unset", "http.https://github.com/.extraheader"], {
+					cwd: input.cwd,
+					timeoutMs,
+				});
+			}
 			// F-49: re-check after the long fix await -- a helper spawned
 			// during the fix window may have written after the pre-fix
 			// digest/survivor check; refuse to collect/push its writes.
@@ -1217,17 +1238,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					error:
 						"trex quarantine: tree changed or fixer survivors present after fix window; refusing to collect/push",
 				};
-			}
-			if (input.bot) {
-				// The checkout persisted the workflow token as an http
-				// extraheader; it would win over the Bot credential helper
-				// botRun installs, so remove it before pushing as the Bot.
-				// Best effort: a checkout without the header has nothing
-				// to remove.
-				run(["git", "config", "--local", "--unset", "http.https://github.com/.extraheader"], {
-					cwd: input.cwd,
-					timeoutMs,
-				});
 			}
 			// F-48: re-validate immediately before push -- HEAD must still be the commit fixMuseFindings produced (a helper committing in the post-check gap moves HEAD and would be pushed).
 			{
