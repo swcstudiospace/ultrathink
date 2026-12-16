@@ -38,8 +38,12 @@ describe("changedRangesFromDiff", () => {
 		]);
 	});
 
-	test("a pure insertion marks the two lines it lands between", () => {
-		expect(ranges.get("src/ins.ts")).toEqual([[7, 8]]);
+	test("a pure insertion changes no raised-head line (no manufactured range)", () => {
+		expect(ranges.has("src/ins.ts")).toBe(false);
+		expect(locationChanged(ranges, "src/ins.ts", 7)).toBe(false);
+		expect(locationChanged(ranges, "src/ins.ts", 8)).toBe(false);
+		expect(lineMovedThroughHunks(ranges, "src/ins.ts", 7)).toBe(false);
+		expect(lineMovedThroughHunks(ranges, "src/ins.ts", 8)).toBe(true);
 	});
 
 	test("a deleted file changes every old line; an added file has no raised-head lines", () => {
@@ -83,6 +87,24 @@ describe("locationChanged", () => {
 		expect(sql.has("comment removed")).toBe(false);
 	});
 
+	test("an insertion after line 40 leaves line 40 unchanged and unmoved", () => {
+		const after40 = changedRangesFromDiff(
+			[
+				"diff --git a/src/a.ts b/src/a.ts",
+				"--- a/src/a.ts",
+				"+++ b/src/a.ts",
+				"@@ -40,0 +41 @@",
+				"+inserted",
+			].join("\n"),
+		);
+		expect(after40.has("src/a.ts")).toBe(false);
+		expect(locationChanged(after40, "src/a.ts", 40)).toBe(false);
+		expect(mapLineThroughHunks(after40, "src/a.ts", 40)).toBe(40);
+		expect(lineMovedThroughHunks(after40, "src/a.ts", 40)).toBe(false);
+		expect(mapLineThroughHunks(after40, "src/a.ts", 41)).toBe(42);
+		expect(lineMovedThroughHunks(after40, "src/a.ts", 41)).toBe(true);
+	});
+
 	test("a pure insertion at file start marks line 1, never line 0", () => {
 		const top = changedRangesFromDiff(
 			[
@@ -93,9 +115,10 @@ describe("locationChanged", () => {
 				"+first",
 			].join("\n"),
 		);
-		expect(top.get("src/top.ts")).toEqual([[1, 1]]);
+		expect(top.has("src/top.ts")).toBe(false);
 		expect(locationChanged(top, "src/top.ts", 0)).toBe(false);
-		expect(locationChanged(top, "src/top.ts", 1)).toBe(true);
+		expect(locationChanged(top, "src/top.ts", 1)).toBe(false);
+		expect(lineMovedThroughHunks(top, "src/top.ts", 1)).toBe(true);
 	});
 
 	test("no diff at all is no evidence", () => {

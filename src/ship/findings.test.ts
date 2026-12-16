@@ -268,12 +268,40 @@ describe("reconcileRound", () => {
 		// The same head again adds nothing.
 		reconcileRound(ledger, [], { round: 2, headSha: "b".repeat(40), ...evidence });
 		expect(ledger.findings[0]?.cleanHeads).toEqual(["b".repeat(40)]);
+		// Evidence + two clean heads alone never clear a blocker (F-17).
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
 		// A re-raise (the reviewer sees it again) restarts the count.
 		reconcileRound(ledger, [raw({ severity: "blocker" })], { round: 1, headSha: "c".repeat(40) });
 		expect(ledger.findings[0]?.cleanHeads).toBeUndefined();
 		reconcileRound(ledger, [], { round: 1, headSha: "d".repeat(40), ...evidence });
-		const done = reconcileRound(ledger, [], { round: 1, headSha: "e".repeat(40), ...evidence });
+		const unconfirmed = reconcileRound(ledger, [], { round: 1, headSha: "e".repeat(40), ...evidence });
+		expect(unconfirmed.addressed).toEqual([]);
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+		const done = reconcileRound(ledger, [], {
+			round: 1,
+			headSha: "f".repeat(40),
+			...evidence,
+			confirmedAddressed: new Set(["F-1"]),
+		});
 		expect(done.addressed.map((f) => f.id)).toEqual(["F-1"]);
+	});
+
+	test("iterated trivial heads never clear a security finding without confirmation", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({ severity: "major", kind: "security" })], {
+			round: 1,
+			headSha: "a".repeat(40),
+		});
+		const evidence = { changedSince: () => changed("src/a.ts", 12, 12) };
+		for (const head of ["b", "c", "d", "e"]) {
+			const { addressed } = reconcileRound(ledger, [], {
+				round: 1,
+				headSha: head.repeat(40),
+				...evidence,
+			});
+			expect(addressed).toEqual([]);
+		}
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
 	});
 
 	test("an unlocated finding never clears on disappearance, however many clean heads", () => {

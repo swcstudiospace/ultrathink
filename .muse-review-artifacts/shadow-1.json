@@ -1,19 +1,19 @@
 {
-  "briefHash": "d824baa0c740c673d967b1edb7b5a4dc837caa40c6c083cdc55daea67d0b2efb",
+  "briefHash": "2d22b4c2ec4be92f343cce2b365c42a5de5b84f7a8596c361acb62d8874e21dc",
   "verdict": {
-    "briefHash": "d824baa0c740c673d967b1edb7b5a4dc837caa40c6c083cdc55daea67d0b2efb",
+    "briefHash": "2d22b4c2ec4be92f343cce2b365c42a5de5b84f7a8596c361acb62d8874e21dc",
     "repo": "swcstudiospace/ultrathink",
     "pr": 521,
-    "headSha": "ace48e45b088db5829002358ca8e32167a586756",
+    "headSha": "17ff6839da08bb1ab8fed29b33499555c8100122",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 2,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,18 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "ace48e45b088db5829002358ca8e32167a586756",
+        "headSha": "17ff6839da08bb1ab8fed29b33499555c8100122",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/findings.ts",
-          "lineStart": 430,
-          "side": "RIGHT"
+          "path": "src/ship/finding-evidence.ts"
         },
-        "title": "Moved-line fallback clears a located security finding after any change anywhere in its file plus two non-raising heads, with no evidence the flagged line changed. reconcileRound treats ranges.has(path",
-        "body": "Moved-line fallback clears a located security finding after any change anywhere in its file plus two non-raising heads, with no evidence the flagged line changed. reconcileRound treats ranges.has(path) as sufficient to accumulate cleanHeads and, at CLEAN_HEADS_MOVED_LINE=2, marks the finding addressed even when locationChanged is false.\n\nChain: 1) Head A: reviewer raises security finding at src/e.ts:40; gate blocks. 2) Attacker pushes head B changing only an unrelated comment at src/e.ts:1, leaving line 40 byte-identical; git diff -U0 A..B ranges=[[1,1]] for src/e.ts, so evidence=false but ranges.has(path)=true, cleanHeads=[B]. 3) Attacker pushes trivial head C (e.g. README); cumulative diff A..C still contains the src/e.ts change because ranges are computed from the still-stored raisedHead A, so the has(path) condition remains true without touching e.ts again; reviewer misses the finding a second time, cleanHeads=[B,C], required=max(strict=2, moved-line=2) is met. 4) Finding is auto-addressed, openMajors drops, merge gate arms with src/e.ts:40 vulnerability intact. Attacker can iterate fresh trivial heads until two consecutive misses occur; a re-raise only resets the count, it does not penalize attempts.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: cumulative raisedHead..reviewedHead diff in changedSince (muse-ci.ts) combined with cleanHeads accumulation in reconcileRound (findings.ts) — file-level has(path) check is separate from line-level locationChanged evidence.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Moved-line fallback launders every located finding below a pure shift: inserting or deleting blank/unrelated lines above a flagged line displaces its mapped line, so lineMovedThroughHunks is true alth",
+        "body": "Moved-line fallback launders every located finding below a pure shift: inserting or deleting blank/unrelated lines above a flagged line displaces its mapped line, so lineMovedThroughHunks is true although the flagged bytes are identical, and two reviewer misses then auto-address it.\n\nChain: 1) Head A raises a security finding at src/e.ts:40 and the gate blocks. 2) Attacker pushes head B inserting only blank lines at src/e.ts:1; no range covers old line 40, but mapLineThroughHunks maps 40 to 42, so moved=true in reconcileRound. 3) Reviewer misses the finding on B, cleanHeads=[B]. 4) Attacker pushes trivial head C touching only README; changedSince still diffs stored raisedHead A..C, so the same displacement still yields moved=true without touching src/e.ts again, reviewer misses again, cleanHeads=[B,C] meets CLEAN_HEADS_MOVED_LINE=2. 5) Finding is marked addressed, openMajors/blockers drop and the merge gate arms with line 40 byte-identical in substance. One top-of-file insertion likewise displaces every flagged line below it in the file, laundering all of them together.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: lineMovedThroughHunks displacement in finding-evidence.ts combined with cumulative raisedHead..reviewedHead diff in muse-ci.ts changedSince and cleanHeads accumulation in findings.ts reconcileRound; no deterministic D-ref or kb-pack on record\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -48,18 +46,37 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "ace48e45b088db5829002358ca8e32167a586756",
+        "headSha": "17ff6839da08bb1ab8fed29b33499555c8100122",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/finding-evidence.ts",
-          "lineStart": 40,
-          "side": "RIGHT"
+          "path": "src/ship/finding-evidence.ts"
         },
-        "title": "Pure-insertion hunks mark both flanking old lines as changed ([start, start+1] for count=0), so inserting a line immediately after the flagged line manufactures locationChanged evidence without modify",
-        "body": "Pure-insertion hunks mark both flanking old lines as changed ([start, start+1] for count=0), so inserting a line immediately after the flagged line manufactures locationChanged evidence without modifying the flagged line at all. For non-security findings a single clean head then suffices (CLEAN_HEADS_REQUIRED.other=1); for security findings two.\n\nChain: 1) Head A: finding raised at src/e.ts:40 (vulnerability on that line). 2) Attacker pushes head B inserting one blank/comment line immediately after line 40 (between 40 and 41); git emits @@ -40,0 +41 @@ and the parser records range [40,41] for src/e.ts, so locationChanged(ranges, src/e.ts, 40)=true although old line 40 is unchanged and merely shifted-or-not at all (insertion after it does not even move it). 3) Reviewer omits the finding on B (stochastic miss); for a non-security finding required=1 so it clears immediately, for security required=2 and one further trivial head C with a reviewer miss (cumulative A..C diff still contains the insertion) clears it. 4) Finding marked addressed and gate lifts with the vulnerable line intact. The same applies to a whitespace/comment-only edit on the flagged line itself: the gate proves bytes changed, never semantics, and clean-head counting converts reviewer silence into the second signal.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: CLEAN_HEADS_REQUIRED in findings.ts counts reviewer non-raising heads as independent confirmation, so the over-approximated insertion range plus one/two clean heads jointly satisfy the gate; neither signal alone (insertion adjacent to line, or reviewer silence on an unchanged line) clears a finding.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Pure-insertion hunks forge strict location evidence for the flanking flagged line: count=0 records [start, start+1], so inserting a line immediately after the flagged line marks that unchanged line as",
+        "body": "Pure-insertion hunks forge strict location evidence for the flanking flagged line: count=0 records [start, start+1], so inserting a line immediately after the flagged line marks that unchanged line as changed, needing only CLEAN_HEADS_REQUIRED clean heads (1 for non-security, 2 for security).\n\nChain: 1) Head A raises a finding at src/e.ts:40. 2) Attacker pushes head B inserting one comment/blank line between lines 40 and 41; git emits @@ -40,0 +41 @@ and the parser records range [40,41], so locationChanged(A..B, src/e.ts, 40)=true although old line 40 was not modified or even moved. 3) Reviewer omits the finding on B; for a non-security finding required=1 clears it immediately, for security one miss is banked. 4) Attacker pushes trivial head C; cumulative A..C diff still contains the insertion, evidence stays true, a second reviewer miss satisfies required=2 for security. 5) Finding auto-addresses and the gate lifts with the vulnerable line intact; a re-raise only resets cleanHeads, so the attacker can repeat trivial heads until the required consecutive misses occur.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: [start, start+1] pure-insertion range in finding-evidence.ts combined with CLEAN_HEADS_REQUIRED reviewer-silence counting in findings.ts and cumulative A..C diff in muse-ci.ts; no deterministic D-ref or kb-pack on record\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "17ff6839da08bb1ab8fed29b33499555c8100122",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts"
+        },
+        "title": "Byte-change evidence plus reviewer silence is retryable without limit: a whitespace/comment-only edit on the flagged line itself satisfies locationChanged, semantics are never checked, a re-raise mere",
+        "body": "Byte-change evidence plus reviewer silence is retryable without limit: a whitespace/comment-only edit on the flagged line itself satisfies locationChanged, semantics are never checked, a re-raise merely resets cleanHeads with no attempt budget or penalty, and cumulative diff lets the same null edit be reused across heads.\n\nChain: 1) Head A raises a security finding at src/e.ts:40 (unchecked input). 2) Attacker pushes head B adding only trailing whitespace/a comment on line 40; git diff -U0 A..B range covers 40, evidence=true, vulnerable semantics unchanged. 3) Each later head C, D... is diffed cumulatively from stored raisedHead A, so evidence persists even if later heads never touch src/e.ts; reviewer misses accumulate as cleanHeads. 4) If the reviewer re-raises, only the count resets and headSha/location move; attacker re-applies a null edit relative to the new raised head and retries. 5) With any nonzero per-head miss rate, repeated cycles eventually produce the required 1 (other) or 2 (security/blocker) consecutive clean heads, the finding is addressed, driver score caps lift and the gate arms on unchanged vulnerable code.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: byte-only locationChanged in finding-evidence.ts combined with reset-without-penalty cleanHeads logic in findings.ts reconcileRound and cumulative raisedHead..reviewedHead changedSince in muse-ci.ts; no deterministic D-ref or kb-pack on record\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -87,7 +104,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -102,7 +119,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -206,17 +223,17 @@
         }
       ]
     },
-    "synthesisAt": 1797404466692,
-    "signature": "57366a6acde91afe558e0c0b1792adfc347e19d482235e9473bf723b00dd9ce0"
+    "synthesisAt": 1797405064604,
+    "signature": "7ed6ee2f3107fd782bd6a8b8373d57fd1120b2b26df284a74d30928e276f8e08"
   },
   "panelScore": {
-    "score": 4,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -224,13 +241,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1.5,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 3,
+    "openMajors": 1,
+    "openMinors": 5,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -253,21 +270,23 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/finding-evidence.ts|security|Pure-insertion hunks mark both flanking old lines as changed ([start, start+1] for count=0), so inserting a line immedia",
-      "src/ship/findings.ts|security|Moved-line fallback clears a located security finding after any change anywhere in its file plus two non-raising heads, "
+      "src/ship/finding-evidence.ts|security|Moved-line fallback launders every located finding below a pure shift: inserting or deleting blank/unrelated lines above",
+      "src/ship/finding-evidence.ts|security|Pure-insertion hunks forge strict location evidence for the flanking flagged line: count=0 records [start, start+1], so ",
+      "src/ship/findings.ts|security|Byte-change evidence plus reviewer silence is retryable without limit: a whitespace/comment-only edit on the flagged lin"
     ],
     "incumbentOnly": [
-      "src/ship/finding-evidence.ts|correctness|OLD_FILE captures git's C-quoted header path verbatim. core.quotePath=false only stops quoting non-ASCII bytes; filename",
-      "src/ship/finding-evidence.ts|security|Pure-insertion ranges forge location-change evidence without touching the flagged line: changedRangesFromDiff maps a -N,",
-      "src/ship/findings.ts|security|Moved-line fallback clears a located finding without its flagged line changing: when locationChanged is false but ranges",
-      "src/ship/findings.ts|security|The moved-line fallback in reconcileRound launders a located finding on any same-file touch plus reviewer silence: when ",
-      "src/ship/muse-ci.ts|correctness|failedHeads poisons a raised head for the whole run after one failed pair: if git diff for raisedHead..reviewedHead#1 ex"
+      "src/ship/finding-evidence.ts|security|Pure-insertion hunks manufacture locationChanged evidence for an unchanged flagged line: count==0 records [start,start+1",
+      "src/ship/finding-evidence.ts|security|Pure-insertion ranges over-approximate to [start,start+1], and whitespace/comment-only rewrites satisfy locationChanged,",
+      "src/ship/finding-evidence.ts|security|locationChanged uses old-side ranges only and mapLineThroughHunks returns undefined for changed lines, but ranges for pu",
+      "src/ship/findings.ts|security|Moved-line path requires only displacement, not semantic fix: any net insertion/deletion above the flagged line (e.g. ad",
+      "src/ship/findings.ts|security|movedLine fallback in the shadow artifact version is not present here, but evidence path still conflates any byte change",
+      "src/ship/muse-ci.ts|security|Evidence is computed solely from raisedHead..reviewedHead cumulative diff and cleanHeads accumulate across heads indefin"
     ]
   },
   "perLens": [
@@ -294,7 +313,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -308,7 +327,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-521-ace48e45b088",
+    "runId": "ci-swcstudiospace/ultrathink-521-17ff6839da08",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

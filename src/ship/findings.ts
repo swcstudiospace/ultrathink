@@ -309,8 +309,13 @@ export interface ReconcileResult {
  */
 export const CLEAN_HEADS_REQUIRED = { strict: 2, other: 1 } as const;
 
+/** Blocker/security findings: evidence plus reviewer silence never clears them alone. */
+function isStrictFinding(finding: Finding): boolean {
+	return finding.severity === "blocker" || finding.kind === "security";
+}
+
 function cleanHeadsRequired(finding: Finding): number {
-	return finding.severity === "blocker" || finding.kind === "security"
+	return isStrictFinding(finding)
 		? CLEAN_HEADS_REQUIRED.strict
 		: CLEAN_HEADS_REQUIRED.other;
 }
@@ -351,6 +356,12 @@ export function reconcileRound(
 		headSha: string;
 		/** Raised-head line ranges changed between `raisedHead` and this round's head, when a diff is available. */
 		changedSince?: (raisedHead: string) => ChangedRanges | undefined;
+		/**
+		 * Ids semantically/manually confirmed addressed this round. Required in
+		 * addition to evidence and clean heads before a blocker/security finding
+		 * clears; absent (the CI default) such findings stay open on silence.
+		 */
+		confirmedAddressed?: ReadonlySet<string> | readonly string[];
 	},
 ): ReconcileResult {
 	const openByKey = new Map<string, Finding>();
@@ -442,6 +453,16 @@ export function reconcileRound(
 			? cleanHeadsRequired(finding)
 			: Math.max(cleanHeadsRequired(finding), CLEAN_HEADS_MOVED_LINE);
 		if (heads.length < required) continue;
+		// Strict (blocker/security) findings never clear on evidence + silence
+		// alone: any byte change (even comment/whitespace) plus iterated trivial
+		// heads and stochastic reviewer misses must not launder them. They need
+		// explicit semantic/manual confirmation by id, or a human disposition.
+		if (isStrictFinding(finding)) {
+			const confirmed = input.confirmedAddressed;
+			const ok =
+				confirmed instanceof Set ? confirmed.has(finding.id) : confirmed?.includes(finding.id);
+			if (!ok) continue;
+		}
 		finding.disposition = { status: "addressed", round: input.round };
 		finding.roundResolved = input.round;
 		addressed.push(finding);

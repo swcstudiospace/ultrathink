@@ -41,7 +41,15 @@ separates a fresh review from a repeat), a located finding's line lies in
 the `git diff -U0` between the two heads (no diff available means no
 clear), and enough distinct heads reviewed it clean - one, or two for a
 blocker or a security finding (`CLEAN_HEADS_REQUIRED` in
-`src/ship/findings.ts`). A located finding whose line moved outside those
+`src/ship/findings.ts`). A pure insertion is not location evidence: it
+changes no raised-head line (the preceding line is byte-identical) and
+displaces only following lines, which take the moved-line path. A blocker
+or security finding never clears on evidence plus reviewer silence alone -
+any byte change, even comment/whitespace-only, plus iterated trivial heads
+must not launder it - it additionally requires explicit semantic/manual
+confirmation of its id (`confirmedAddressed` in `reconcileRound`), or a
+human disposition. Callers supplying no confirmation keep such findings
+open. A located finding whose line moved outside those
 ranges while its file changed clears only after two distinct clean heads;
 a finding with no location, or a path-only finding with no line, is never
 auto-addressed. Re-raising a finding resets the count. Identity

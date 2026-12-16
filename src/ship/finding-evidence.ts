@@ -69,12 +69,14 @@ function oldPathFromHeader(line: string): string | undefined {
 }
 
 /**
- * Parses `git diff -U0 --no-renames` output. A pure insertion (`-N,0`) marks
- * the two lines it lands between as changed, clamped to real (1-based) lines:
- * an insertion at the top (`-0,0`) marks line 1 only, never a nonexistent
- * line 0. Hunk bodies are tracked by their old/new line counts, so a removed
- * line whose content starts with `-- ` (rendered `--- ...`) is body text,
- * never a file header resetting the path mid-file.
+ * Parses `git diff -U0 --no-renames` output. A pure insertion (`-N,0`)
+ * changes no raised-head line: it contributes no range, only a hunk, so the
+ * preceding line (`@@ -40,0 +41 @@` leaves old line 40 byte-identical) never
+ * counts as `locationChanged`, and lines after it are handled as moved lines
+ * (`mapLineThroughHunks` shifts only `line > N`). Hunk bodies are tracked by
+ * their old/new line counts, so a removed line whose content starts with
+ * `-- ` (rendered `--- ...`) is body text, never a file header resetting the
+ * path mid-file.
  */
 export function changedRangesFromDiff(diff: string): ChangedRanges {
 	const ranges = new Map<string, Array<readonly [number, number]>>();
@@ -97,13 +99,12 @@ export function changedRangesFromDiff(diff: string): ChangedRanges {
 			const newCount = hunk[4] === undefined ? 1 : Number(hunk[4]);
 			newRemaining = newCount;
 			oldRemaining = count;
-			const range: readonly [number, number] =
-				count === 0
-					? [Math.max(1, start), start + 1]
-					: [start, start + count - 1];
-			const existing = ranges.get(path);
-			if (existing) existing.push(range);
-			else ranges.set(path, [range]);
+			if (count > 0) {
+				const range: readonly [number, number] = [start, start + count - 1];
+				const existing = ranges.get(path);
+				if (existing) existing.push(range);
+				else ranges.set(path, [range]);
+			}
 			const hunks = hunksByPath.get(path);
 			const parsed: ChangedHunk = { oldStart: start, oldCount: count, newStart, newCount };
 			if (hunks) hunks.push(parsed);
