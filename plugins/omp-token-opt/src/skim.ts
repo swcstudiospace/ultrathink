@@ -28,6 +28,8 @@ interface SkimEntry {
 	contentHash: string;
 	/** On-disk stat at archive time when the path resolves to a real file (F-2): an external edit changes mtime/size and stales the entry. Null for virtual/unresolvable paths, which stat cannot judge. */
 	stat: { mtimeMs: number; size: number; dev?: number; ino?: number } | null;
+	/** Available retained line count, computed once at archive time (F-3): span requests must not repay a full-body newline scan per call. */
+	availLines: number;
 }
 const skimArchive = new Map<string, SkimEntry>();
 /** Last skim result per path keyed by body hash (F-5): a re-read of the same oversize body reuses it after one hash pass instead of repaying the line scan. */
@@ -132,6 +134,13 @@ export function rememberSkim(
 	// body must not pin a non-truncated entry (it could never match the on-disk pin).
 	if (!truncated && declaredLen !== body.length && /^[0-9a-f]{64}$/.test(hash.slice(hash.indexOf(":") + 1))) hash = skimHash(body);
 	const prefixHash = truncated ? skimHash(body) : hash;
+	// F-3: count retained lines once at archive time; span requests reuse this instead of rescanning the full body per call.
+	let availLines = 0;
+	if (body.length > 0) {
+		let nlCount = 0;
+		for (let i = 0; i < body.length; i += 1) if (body.charCodeAt(i) === 10) nlCount += 1;
+		availLines = nlCount + (body.endsWith("\n") ? 0 : 1);
+	}
 	skimArchive.set(key, {
 		body,
 		fullLength: trueFullLength,
@@ -140,6 +149,7 @@ export function rememberSkim(
 		prefixHash,
 		contentHash: skimHash(body),
 		stat,
+		availLines,
 	});
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
 		const oldest = skimArchive.keys().next().value;
@@ -186,20 +196,56 @@ export function forgetSkimMentioned(text: string): void {
 		// spellings past the bounded token scan (or in an over-long token, or after
 		// the distinct-token cap); a false-positive eviction fails closed.
 		const base = p.slice(p.lastIndexOf("/") + 1);
+		// F-2: substring checks run only over the bounded scanText, never the unbounded caller text (joined bash input); overflow past the bound fails closed for stat-less entries below.
 		if (
-			text.includes(p) ||
 			scanText.includes(p) ||
 			canonical.has(p) ||
-			(base.length > 0 && text.includes(base))
+			(base.length > 0 && scanText.includes(base))
 		) {
 			skimArchive.delete(p);
 			skimMemo.delete(p);
 		}
 	}
 	for (const p of [...skimMemo.keys()]) {
-		if (text.includes(p) || scanText.includes(p) || canonical.has(p)) skimMemo.delete(p);
+		if (scanText.includes(p) || canonical.has(p)) skimMemo.delete(p);
 	}
 	if (scanOverflow) forgetStatLessSkim();
+}
+
+/** Archive-independent mention sets (F-2): canonical path tokens + basenames of a text, computed once so a cached script scan can be re-applied to later archive entries by set lookup instead of rescanning the script text on every bash call. Bounds mirror forgetSkimMentioned. */
+export function skimMentionSets(text: string): { canonical: Set<string>; basenames: Set<string>; overflow: boolean } {
+	const canonical = new Set<string>();
+	const basenames = new Set<string>();
+	let overflow = false;
+	if (typeof text !== "string") return { canonical, basenames, overflow: true };
+	const scanText = text.slice(0, 262_144);
+	if (text.length > 262_144) overflow = true;
+	const seen = new Set<string>();
+	for (const t of scanText.split(/[\s"'`;<>()[\]{}|&]+/)) {
+		if (t.length > 1024) overflow = true;
+		if (t.length === 0 || t.length > 1024 || seen.size >= 1024) { if (seen.size >= 1024) overflow = true; continue; }
+		if (!t.includes("/") && !t.includes("\\") && !t.includes(".")) continue;
+		if (seen.has(t)) continue;
+		seen.add(t);
+		const c = canonicalSkimPath(t);
+		canonical.add(c);
+		basenames.add(c.slice(c.lastIndexOf("/") + 1));
+		basenames.add(t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1));
+	}
+	return { canonical, basenames, overflow };
+}
+
+/** Evict archive/memo entries named by a cached mention-set scan (F-2): set lookups only, no text rescan. Stat-less entries survive only when the scan did not overflow (callers that ran a script still evict them separately). */
+export function forgetSkimByMentionSets(canonical: Set<string>, basenames: Set<string>, overflow: boolean): void {
+	for (const p of [...skimArchive.keys()]) {
+		const base = p.slice(p.lastIndexOf("/") + 1);
+		if (canonical.has(p) || (base.length > 0 && basenames.has(base))) {
+			skimArchive.delete(p);
+			skimMemo.delete(p);
+		}
+	}
+	for (const p of [...skimMemo.keys()]) if (canonical.has(p)) skimMemo.delete(p);
+	if (overflow) forgetStatLessSkim();
 }
 
 /** Inclusive 1-based lines from the archive, or null if this session never skimmed the path (or the archived version no longer matches `expectedHash`). */
@@ -219,9 +265,8 @@ export function readSkimSpan(
 	if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start)
 		return "";
 	{
-		let nlCount = 0;
-		for (let i = 0; i < entry.body.length; i += 1) if (entry.body.charCodeAt(i) === 10) nlCount += 1;
-		const avail = entry.body.length === 0 ? 0 : nlCount + (entry.body.endsWith("\n") ? 0 : 1);
+		// F-3: cached at archive time; no per-call full-body newline scan.
+		const avail = entry.availLines;
 		if (entry.truncated && end > avail) return null;
 		if (!entry.truncated && (start > avail || (start === avail + 1 && entry.body.endsWith("\n")))) return "";
 		if (!entry.truncated && start > avail + (entry.body.endsWith("\n") ? 1 : 0)) return "";
@@ -302,15 +347,7 @@ export function readSkimSpan(
 	const body = entry.body;
 	// Truncated archive (F-7): spans reaching past the retained prefix fail closed
 	// (null) instead of an empty success indistinguishable from empty lines.
-	if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start) {
-		let nlCount = 0;
-		for (let i = 0; i < body.length; i += 1) if (body.charCodeAt(i) === 10) nlCount += 1;
-		const avail = body.length === 0 ? 0 : nlCount + (body.endsWith("\n") ? 0 : 1);
-		if (entry.truncated && end > avail) return null;
-		// Past-EOF on a complete body is empty, never the last line (F-1).
-		if (!entry.truncated && (start > avail || (start === avail + 1 && body.endsWith("\n")))) return "";
-		if (!entry.truncated && start > avail + (body.endsWith("\n") ? 1 : 0)) return "";
-	}
+	// F-3: range/truncated precheck above (cached availLines) already judged this; do not recount the full body here.
 	const from = start - 1;
 	const to = Math.min(end, start + SPAN_MAX_LINES - 1);
 	// Only validated integer ranges are served. A negative, fractional or non-finite bound returns nothing,
@@ -335,7 +372,8 @@ export function readSkimSpan(
 	// an escape whose introducer precedes the span may own the span head as payload,
 	// and one crossing the span end must not ship its partial payload at the tail.
 	{
-		let i = 0;
+		// F-3: LF aborts every sequence type, so no sequence starting at/before the last LF before pos can own pos; scan only from that line start instead of offset 0 on every call.
+		let i = pos > 0 ? body.lastIndexOf("\n", pos - 1) + 1 : 0;
 		while (i < endPos) {
 			const c = body.charCodeAt(i);
 			if (c === 0x1b || c === 0x9b || c === 0x9d || c === 0x90 || c === 0x98 || c === 0x9e || c === 0x9f) {

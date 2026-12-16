@@ -831,7 +831,7 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			const next = nextSignificantCp(text, i + 1, false);
 			const preserved =
 				!afterZwj &&
-				isEmojiCodePoint(prevSignificantCp) &&
+				isEmojiCodePoint(prevCp) &&
 				next !== null &&
 				isEmojiCodePoint(next.cp);
 			if (!preserved) {
@@ -846,7 +846,7 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			// F-5: significant predecessor (skipping emitted marks) matches width
 			// lookahead, so '1'+mark+FE0F+20E3 preserves FE0F as the keycap does.
 			// Emitted adjacency (F-6): FE0F is preserved only directly after its emoji/keycap base (prevCp, the last emitted point). A mark between base and FE0F breaks the sequence, exactly as a terminal renders it; lookahead likewise skips only dropped points (false), not emitted marks.
-			const fe0fBase = prevSignificantCp;
+			const fe0fBase = prevCp;
 			const keycapFe0f =
 				code === 0xfe0f &&
 				isKeycapBase(fe0fBase) &&
@@ -862,7 +862,7 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			// Skip a preserved FE0F and any emitted combining/spacing mark (F-3):
 			// the significant predecessor is the keycap base they extend.
 			// Emitted adjacency (F-6): only a directly preceding keycap base, or a preserved FE0F that directly followed it (prevSignificantCp then is that base, since FE0F itself does not update it), keeps U+20E3. A mark before FE0F/U+20E3 breaks the keycap sequence.
-			const keycapOk = isKeycapBase(prevSignificantCp);
+			const keycapOk = isKeycapBase(prevCp) || (prevCp === 0xfe0f && isKeycapBase(prevSignificantCp));
 			if (!keycapOk) {
 				sanitized = true;
 				i += 1;
@@ -1078,7 +1078,7 @@ export function countStrippedUnits(text: string): number {
 			const next = nextSignificantCp(text, i + 1, false);
 			const preserved =
 				!afterZwj &&
-				isEmojiCodePoint(prevSignificantCp) &&
+				isEmojiCodePoint(prevCp) &&
 				next !== null &&
 				isEmojiCodePoint(next.cp);
 			if (!preserved) {
@@ -1090,7 +1090,7 @@ export function countStrippedUnits(text: string): number {
 			i += 1;
 			continue;
 		} else if (code >= 0xfe00 && code <= 0xfe0f) {
-			const fe0fBase = prevSignificantCp;
+			const fe0fBase = prevCp;
 			const keycapFe0f =
 				code === 0xfe0f &&
 				isKeycapBase(fe0fBase) &&
@@ -1104,7 +1104,7 @@ export function countStrippedUnits(text: string): number {
 			i += 1;
 			continue;
 		} else if (code === 0x20e3) {
-			if (!isKeycapBase(prevSignificantCp)) {
+			if (!(isKeycapBase(prevCp) || (prevCp === 0xfe0f && isKeycapBase(prevSignificantCp)))) {
 				drops += 1;
 				i += 1;
 				continue;

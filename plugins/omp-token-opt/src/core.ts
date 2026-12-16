@@ -27,6 +27,8 @@ import {
 	forgetSkim,
 	forgetSkimArchiveEntry,
 	forgetSkimMentioned,
+	forgetSkimByMentionSets,
+	skimMentionSets,
 	forgetStatLessSkim,
 	readSkimSpan,
 	rememberSkim,
@@ -36,7 +38,7 @@ import {
 	canonicalSkimPath,
 } from "./skim.ts";
 /** Cross-call script-inspection cache (F-3): canonical script path -> stat fingerprint + inspected text, so alias spellings and repeated bash calls do not re-open/re-read/re-scan an unchanged script. Bounded to 8 scripts. */
-const scriptTextCache = new Map<string, { fp: string; text: string }>();
+const scriptTextCache = new Map<string, { fp: string; text: string; canonical: Set<string>; basenames: Set<string>; overflow: boolean }>();
 import { runGraphify } from "./graph.ts";
 import type {
 	Host,
@@ -455,8 +457,8 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 						const scriptFp = `${st.mtimeMs}:${st.size}:${st.dev}:${st.ino}`;
 						const cachedScript = scriptTextCache.get(canonTok);
 						if (cachedScript && cachedScript.fp === scriptFp) {
-							// Unchanged script (F-3): re-apply its cached mentions without re-reading; a script that ran still evicts stat-less entries (F-4).
-							forgetSkimMentioned(cachedScript.text);
+							// Unchanged script (F-2/F-3): re-apply the cached mention sets by set lookup only, never re-tokenize/re-canonicalize/rescan the cached text; a script that ran still evicts stat-less entries (F-4).
+							forgetSkimByMentionSets(cachedScript.canonical, cachedScript.basenames, cachedScript.overflow);
 							forgetStatLessSkim();
 						} else if (st.size > scriptReadBudget) {
 							clearSkimArchive();
@@ -471,9 +473,10 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 							}
 							scriptReadBudget -= filled;
 							const scriptText = buf.subarray(0, filled).toString("utf8");
-							scriptTextCache.set(canonTok, { fp: scriptFp, text: scriptText });
+							const mentions = skimMentionSets(scriptText);
+							scriptTextCache.set(canonTok, { fp: scriptFp, text: scriptText, canonical: mentions.canonical, basenames: mentions.basenames, overflow: mentions.overflow });
 							while (scriptTextCache.size > 8) scriptTextCache.delete(scriptTextCache.keys().next().value as string);
-							forgetSkimMentioned(scriptText);
+							forgetSkimByMentionSets(mentions.canonical, mentions.basenames, mentions.overflow);
 							// F-4: a script that ran may construct its target dynamically, evading mention scans; stat-less entries have no on-disk pin to stale them at span time, so evict them whenever a script actually ran.
 							forgetStatLessSkim();
 						}
@@ -2426,6 +2429,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	const flagOffPreInfo =
 		!checkedSpan && !flags.normalizeOutput && normalized !== text ? preCapRaw(text, spanCap) : null;
 				const flagOffPreOmitted = flagOffPreInfo?.omitted ?? 0;
+				// F-1: provenance claim sanitizeFlagOff writes for its genuine pre-cap marker: the deterministic preCapRaw omission (genuine marker at markerIndex in flagOffPreInfo.text) plus units normalize strips from its retained segments. A content marker governs this span only when its claim equals this exactly (flag-on: checkedSpan.preCapOmitted exactly) — never by closest-to-60/40 deviation or by a merely-large claim, so a forged marker near the split cannot re-cut the span or supply spanPrior.
+				const flagOffAdjustedOmitted = flagOffPreInfo && flagOffPreInfo.omitted > 0 ? flagOffPreInfo.omitted + strippedByNormalize(flagOffPreInfo.text.slice(0, flagOffPreInfo.markerIndex), false, flagOffPreInfo.headAppendedPdi) + strippedByNormalize(flagOffPreInfo.text.slice(flagOffPreInfo.markerIndex + `\n… omitted ${flagOffPreInfo.omitted} chars …\n`.length), true, 0) : 0;
 				const cappedLines = ((): string => {
 					const lines = normalized.split("\n");
 					if (lines.length <= 200) return normalized;
@@ -2434,7 +2439,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const markerIdx = checkedSpan?.preCapped
 						? ((): number => {
 								const exact = lines.findLastIndex((l) => l === `… omitted ${checkedSpan.preCapOmitted} chars …`);
-								if (exact >= 0) return exact;
+								return exact;
 								let bestDev = Infinity;
 								let best = -1;
 								let headChars = 0;
@@ -2468,7 +2473,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 											const tailChars = Math.max(0, totalChars - headChars - line.length - 1);
 											const dev = Math.abs(headChars - totalChars * 0.6) + Math.abs(tailChars - totalChars * 0.4);
 											if (dev < bestDev) { bestDev = dev; }
-											if (Number(mm[1]) >= flagOffPreOmitted && dev < bestQDev) { bestQDev = dev; bestQ = li; }
+											if (Number(mm[1]) === flagOffAdjustedOmitted && dev < bestQDev) { bestQDev = dev; bestQ = li; }
 										}
 										headChars += line.length + 1;
 									}
@@ -2489,7 +2494,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					let omitted: number;
 					if (markerLine !== null) {
 						const claimed = Number(/^… omitted (\d+) chars …$/.exec(markerLine)?.[1] ?? 0);
-						const baseClaim = checkedSpan ? checkedSpan.priorOmitted : Math.max(Number.isSafeInteger(claimed) ? claimed : 0, flagOffPreCapped ? flagOffPreOmitted : 0);
+						const baseClaim = checkedSpan ? checkedSpan.priorOmitted : flagOffPreCapped ? flagOffAdjustedOmitted : 0;
 						omitted = baseClaim + droppedChars;
 						lineCapDropped = droppedChars;
 						insertedOmitted = omitted;
@@ -2502,7 +2507,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						// than recomputing from the already-truncated length alone.
 						const baseDropped = Math.max(0, normalized.length - retained);
 						lineCapDropped = baseDropped;
-						insertedOmitted = baseDropped + (checkedSpan ? checkedSpan.priorOmitted : flagOffPreCapped ? flagOffPreOmitted : 0);
+						insertedOmitted = baseDropped + (checkedSpan ? checkedSpan.priorOmitted : flagOffPreCapped ? flagOffAdjustedOmitted : 0);
 						return `${noMarkerHead.join("\n")}\n… omitted ${insertedOmitted} chars …\n${noMarkerTail.join("\n")}`;
 					}
 					const head = headLines.join("\n");
@@ -2518,7 +2523,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 							? cappedClaim
 							: lineCapDropped
 						: flagOffPreOmitted > 0
-							? Math.max(flagOffPreOmitted, markedOmittedFor(normalized, text.length))
+							? flagOffAdjustedOmitted
 							: checkedSpan && checkedSpan.priorOmitted > 0
 								? checkedSpan.priorOmitted
 								: -1;
@@ -2926,6 +2931,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// view: distinct omitted middles must not collide into a repeated-result pointer.
 				const hash = createHash("sha256");
 				hash.update(sessionId).update("\0").update(toolName).update("\0");
+				// F-5: the tool-input subject is part of the dedupe key: identical output produced for a different path/command/url/query is not a repeat for the new subject (and must not be elided under the first subject's framing).
+				const dedupeSubject = str(event.input?.path) || str(event.input?.command) || str(event.input?.url) || str(event.input?.query) || "";
+				hash.update(dedupeSubject).update("\0");
 				if (bounded) {
 					for (const t of texts as string[]) hash.update(String(t.length)).update("\0").update(t).update("\0");
 				} else {
