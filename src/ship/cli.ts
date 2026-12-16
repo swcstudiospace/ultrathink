@@ -2508,8 +2508,12 @@ function sessionsPin(): SessionsPin | undefined {
 						last.dev === anchor.dev &&
 						last.ino === anchor.ino &&
 						pinWasDeleted(last));
+				// F-6: never rotate a genuine key on recovery - ensureAnchorKey(false)
+				// trusts the existing key (or creates one when absent) instead of
+				// unlinking it, so an armed reset meeting a swapped mirror before
+				// this process's first pin cannot destroy the genuine HMAC key.
 				const mayReplace =
-					deletionProven && sessionsAnchorReset() && ensureAnchorKey(lexical, true) !== undefined;
+					deletionProven && sessionsAnchorReset() && ensureAnchorKey(lexical, false) !== undefined;
 				if (!mayReplace || !writeAnchor(lexical, candidate, true)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
@@ -2526,7 +2530,9 @@ function sessionsPin(): SessionsPin | undefined {
 			// deleting the anchor + installing an empty mirror cannot self-anchor.
 		} else if (
 			!sessionsAnchorReset() ||
-			!(ensureAnchorKey(lexical, true) && writeAnchor(lexical, candidate, false))
+			// F-6: missing-anchor recovery must not rotate a genuine key either;
+			// ensureAnchorKey(false) reuses it (creating one only when absent).
+			!(ensureAnchorKey(lexical, false) && writeAnchor(lexical, candidate, false))
 		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
 			sessionsPinFailure = ANCHOR_RECOVERY;
@@ -3124,6 +3130,21 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				// F-5: a merged claim needs GitHub-corroborated merge provenance (exact
 				// mergedAt + a passed merge attempt for this head, token matching the
 				// merge SHA when GitHub reports one); ref fields alone never verify it.
+				// F-5: compare every entry claim to the GitHub state, not only merged:
+				// a blocked claim cannot verify on a MERGED PR, an in-flight claim
+				// only on an OPEN one, and an unknown phase never verifies.
+				if (e.phase === "blocked") {
+					if (status?.state === "MERGED") return false;
+				} else if (e.phase !== "merged") {
+					if (
+						e.phase !== "not-done" &&
+						e.phase !== "pr-open" &&
+						e.phase !== "needs-fixes" &&
+						e.phase !== "ready"
+					)
+						return false;
+					if (status?.state !== "OPEN") return false;
+				}
 				if (e.phase === "merged") {
 					if (status?.state !== "MERGED") return false;
 					const ghMsM = status?.mergedAt ? Date.parse(status.mergedAt) : NaN;
@@ -3252,9 +3273,10 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			originMismatch(boundRecord, boundRepo) ||
 			forkUnproven(status, boundRepo) ||
 			!status.author ||
-			(pr.author !== undefined
-				? status.author.toLowerCase() !== pr.author.toLowerCase()
-				: authUser === undefined || status.author.toLowerCase() !== authUser.toLowerCase()) ||
+			authUser === undefined ||
+			status.author.toLowerCase() !== authUser.toLowerCase() ||
+			(pr.author !== undefined &&
+				status.author.toLowerCase() !== pr.author.toLowerCase()) ||
 			urlRepo === undefined ||
 			urlRepo.toLowerCase() !== boundRepo.toLowerCase() ||
 			!headMatches

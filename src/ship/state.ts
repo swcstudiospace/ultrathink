@@ -657,14 +657,20 @@ function cleanPriorEntry(entry: ShipHistoryEntry): ShipHistoryEntry {
 	// F-6: a carried-over entry makes no finished claim: phase resets to neutral
 	// (never apparent merged/blocked history), and block/wait stamps drop with
 	// the provenance cleanPriorShip already strips.
+	// F-5: preserve the entry's own phase and merged provenance instead of
+	// rewriting every entry to phase "not-done" stripped of mergedAt/attempts:
+	// stepFind verifies a merged claim against GitHub (state + mergedAt +
+	// merge attempt), so stripping exactly those fields let a planted finished
+	// entry survive a bind and verify on ref fields alone for an OPEN or
+	// CLOSED-unmerged PR. Keeping the claim makes find fail closed on it.
 	const cleaned: ShipHistoryEntry = {
 		...kept,
-		phase: "not-done",
+		phase: entry.phase ?? kept.phase ?? "not-done",
 		updatedAt: kept.updatedAt ?? entry.updatedAt,
 		rounds: [],
 	};
-	delete cleaned.blockedReason;
-	delete cleaned.nudgedAt;
+	if (entry.mergedAt !== undefined) cleaned.mergedAt = entry.mergedAt;
+	if (entry.attempts !== undefined) cleaned.attempts = entry.attempts;
 	return cleaned;
 }
 
@@ -830,9 +836,9 @@ export function bindShip(
 			if (priorPr) {
 				const finished = { ...priorForHead(prior, priorPr.head, priorPr), rounds: [] } as ShipState;
 				delete finished.history;
-				// F-6: the stripped archived entry claims no finished state.
-				finished.phase = "not-done";
-				delete finished.blockedReason;
+				// F-5: keep the archived ship's own phase/provenance (priorForHead
+				// already preserved them) so stepFind checks its claim against
+				// GitHub instead of verifying a stripped "not-done" entry on refs alone.
 				history = [...priorHistory, finished].slice(-MAX_SHIP_HISTORY);
 				if (!isFinished(prior)) displaced = priorPr;
 			}
