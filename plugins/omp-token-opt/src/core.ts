@@ -651,7 +651,7 @@ function graphemeSafeSliceInfo(text: string, limit: number): {
 	}
 	break;
 	}
-	const fragment = text.slice(0, escEnd);
+	const fragment = text.slice(0, end);
 	const balanced = balanceInfo(fragment, limit);
 	return {
 		text: balanced.text,
@@ -1038,7 +1038,13 @@ function recutMarkedOmitted(text: string, cap: number): string {
 		const rawT = tail.slice(advanceTailPastOrphans(tail, tOff));
 		const t0 = spliceLeadingOddRI(rawT).text;
 		// F-5: balance (with its cap trim) the tail and count only copied input.
-		const tInfo = balanceInfo(t0, tl);
+		let tInfo = balanceInfo(t0, tl);
+		if (tInfo.trimmed) {
+			const retained = stripUnsafeTail(trimUnterminatedEscape(tInfo.retainedOut));
+			if (retained !== tInfo.retainedOut) {
+				tInfo = { ...balanceInfo(retained, tl), retainedInput: copiedPrefixCoverage(t0, retained.length) };
+			}
+		}
 		const t = tInfo.text;
 		const tailCopiedNew = Math.max(
 			0,
@@ -1615,7 +1621,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// shrink-inserted balanced PDIs/re-openers, re-wraps runs fresh, and can expand past
 		// cap or lose isolate pairing. Shrink/balance cuts of already-checked text cannot
 		// recombine an escape, so balancing plus a cap-inclusive shrink is the only closure.
-		let cur = balanceDirectionalIsolates(text, cap);
+		let cur = balanceDirectionalIsolates(text);
 		for (let i = 0; i < 3 && cur.length > cap; i += 1) {
 			const shrunk = shrinkToolText(cur, cap, true).text;
 			cur = balanceDirectionalIsolates(
@@ -2178,13 +2184,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// output. A CRLF/TAB-only difference is left verbatim, as on the main path below.
 				if (flags.normalizeOutput) {
 					const rtkCap = capNow();
+				const rtkSource = bounded?.truncated ? emissionFromBounded(bounded, rtkCap) : joined;
 					const {
 						text: normalized,
 						sanitized,
 						preCapped,
 					// Normalize the emissionFromBounded view like the main path (F-3), never the spliced prefix+tail `joined` whose length understates omission.
 					} = normalizeCheckedBounded(
-						bounded?.truncated ? emissionFromBounded(bounded, rtkCap) : joined,
+						rtkSource,
 						rtkCap,
 					);
 					if (sanitized || preCapped || joinedLength > rtkCap) {
@@ -2196,7 +2203,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 								: null;
 						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
 						const emitted = rewrite(out, true);
-						bookTelescoped(baseline, preCapped ? baseline : normalizedTokens, emitted.text);
+						bookTelescoped(baseline, sanitized && !preCapped ? baseline - Math.max(0, estimateTokens(rtkSource) - normalizedTokens) : baseline, emitted.text);
 						return emitted;
 					}
 				}
@@ -2248,7 +2255,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const emitted = rewrite(shrunkSkim.text, true);
 					bookTelescoped(
 						baseline,
-						skimChecked?.sanitized && !skimChecked.preCapped ? estimateTokens(skimBase) : baseline,
+						skimChecked?.sanitized && !skimChecked.preCapped ? baseline - Math.max(0, estimateTokens(skimmedRaw) - estimateTokens(skimBase)) : baseline,
 						emitted.text,
 					);
 					return emitted;

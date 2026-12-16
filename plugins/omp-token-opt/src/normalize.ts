@@ -550,7 +550,8 @@ function charWidth(
 	nextNextCp: number | null,
 	unpairedRegionalIndicator: boolean,
 ): number {
-	if (afterZwj || afterVirama || isVirama(prevCp)) return 0;
+	if (afterZwj) return 0;
+	if ((afterVirama || isVirama(prevCp)) && (LETTER_RE === null || hasProperty(LETTER_RE, cp))) return 0;
 	// A skin-tone modifier extends the preceding emoji's single grapheme instead of adding a cell.
 	if (cp >= 0x1f3fb && cp <= 0x1f3ff && isEmojiCodePoint(prevSignificantCp)) return 0;
 	if (hasProperty(SPACE_MARK_RE, cp)) {
