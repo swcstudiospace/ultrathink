@@ -51,16 +51,18 @@ waived/false-positive disposition. Minor and nit non-security
 findings likewise require a later round: a same-round fold never
 clears any located finding on touched-file evidence alone. The
 cross-run latch (SPE-47514) resolves through the driver's bounded
-in-run verification fold: when a fresh run's first round reproduces
-nothing the fix loop could apply, the driver re-folds that round's
-captured inputs once at the next round number: same head, same raws,
-same touched-path and hunk-range evidence, no extra review call. The
-moved head plus the touched evidence plus the reviewer's
-non-reproduction then satisfy
-the later-round requirement and the seeded finding addresses. A
-finding the fold re-raises stays open; a finding covered by a waived
-or false-positive disposition is not resurrected by the fold. The
-fold runs at most once per driver run, never as a loop, and the
+in-run verification fold ONLY for minor/nit non-security line-located
+findings: when a fresh run's first round reproduces nothing the fix
+loop could apply, the driver re-folds that round's captured inputs
+once per candidate at that candidate's own roundRaised+1: same head,
+same raws, same touched-path and hunk-range evidence, no extra
+review call. The synthetic refold never addresses blocker/major/
+security or path-only findings - reusing the same reviewer
+non-reproduction as a fictive later round would count one stochastic
+miss twice and could arm auto-merge on an unpatched head; those
+require a real later review or a human disposition. A finding the
+fold re-raises stays open; a finding covered by a waived or
+false-positive disposition is not resurrected by the fold. The
 verdict comment records how many findings it addressed. A caller
 that supplies ANY evidence channel gets fail-closed behaviour: a
 later round with no touched-file evidence for the finding's own
@@ -73,15 +75,17 @@ driver records on patch-fetch failure) with no overlapping hunk
 fails closed, and only old-side ('-') ranges in raised-head
 coordinates can overlap a stale flagged line ('+' new-side ranges
 are in shifted current-head coordinates); ranges evidence never
-substitutes for a missing per-head touched-path entry. A path-only
-finding (path with no line) satisfies ranges evidence on any
-comparable hunk in its file, since there is no flagged line to
-overlap. '+' insertion anchors prove only proximity, not that the
-flagged code changed: for high-stakes (blocker/major/security)
-findings they never suffice in ANY round - a real later round still
-requires overlap with an actual '-' range, exactly as the synthetic
-verification fold requires for every finding; anchors may count only
-for minor/nit non-security findings in a real later round. A
+substitutes for a missing per-head touched-path entry, and union
+ranges never supply evidence alongside any supplied path channel.
+A path-only finding (path with no line) has no flagged line to
+overlap: for blocker/major/security it never auto-addresses on any
+comparable hunk in its file (an unrelated edit plus a reviewer miss
+is not evidence); minor/nit non-security path-only findings may
+clear on any comparable hunk in a real later round, never through
+the synthetic refold. '+' insertion anchors prove only proximity,
+not that the flagged code changed, and a dead/no-op insertion is
+indistinguishable from a real guard by ranges alone: anchors never
+suffice in ANY round at ANY severity. A
 LEFT-side (base-anchored) finding carrying a line likewise never
 auto-addresses: its line is in base coordinates, unmapped through
 the PR diff and therefore incomparable to raised-head '-' ranges,

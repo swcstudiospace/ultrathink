@@ -85,17 +85,16 @@ export function isCheckAuthFailure(text: string): boolean {
 	// later (echoed/PR-controlled bodies quote one on line 2+) never counts.
 	const nonEmpty = text.split("\n").filter((l) => l.trim().length > 0);
 	if (nonEmpty.length === 0) return false;
-	// F-12: a gh:/GraphQL:-anchored line counts only as the FIRST non-empty
-	// line. On line 2+ it may be echoed PR-/hook-controlled content and must
-	// never force a credential remint/replay.
+	// F-18: only gh's ENTIRE output counts - a single-line gh:/GraphQL:
+	// shape as the whole text, or a whole-text JSON object. A forged
+	// anchored line/prefix among other lines never forces a remint.
 	if (
+		nonEmpty.length === 1 &&
 		/^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i.test(
 			(nonEmpty[0] as string).trim(),
 		)
 	)
 		return true;
-	const first = (nonEmpty[0] as string).trim();
-	if (/^"message"\s*:\s*"Bad credentials"\s*,?$/.test(first)) return true;
 	const trimmed = text.trim();
 	if (trimmed.startsWith("{")) {
 		// Extract the first balanced top-level object (string-aware) and
@@ -115,6 +114,9 @@ export function isCheckAuthFailure(text: string): boolean {
 			if (ch === '"') inString = true;
 			else if (ch === "{") depth++;
 			else if (ch === "}" && --depth === 0) {
+				// F-18: the object must be the WHOLE text (no trailing forged
+				// or echoed lines after it).
+				if (trimmed.slice(i + 1).trim().length > 0) return false;
 				try {
 					const parsed: unknown = JSON.parse(trimmed.slice(0, i + 1));
 					if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
@@ -248,11 +250,11 @@ export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCh
 		// F-11: classify for auth ONLY on stderr (gh's own error stream).
 		// Stdout may echo PR-controlled/API-body content; its first line
 		// must never drive a token remint/replay when stderr is empty.
-		// F-11: display collapses the whole error stream (stderr preferred),
-		// never just its first line - a pretty-printed JSON body's first line
-		// is "{" and would lose the actual message. A JSON "message" field,
-		// when the body is JSON, is the diagnostic downstream checks read.
-		const displaySource = result.stderr.trim().length > 0 ? result.stderr : result.stdout;
+		// F-17: display ONLY from stderr (gh's own error stream). Stdout may
+		// echo PR-controlled/API-body text; when stderr is empty the error is
+		// the generic label, never attacker-controlled stdout (and never its
+		// JSON "message"), so classification and display stay consistent.
+		const displaySource = result.stderr;
 		const collapsed = displaySource.replace(/\s+/g, " ").trim();
 		const jsonMessage =
 			collapsed.startsWith("{") || collapsed.startsWith("[")

@@ -261,11 +261,13 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 			// whitespace) can begin a top-level `gh --jq` object; a
 			// mid-line brace inside echoed/forged text never opens one.
 			if (depth === 0) {
-				const lineStartIdx = stdout.lastIndexOf("\n", i - 1) + 1;
-				const prefix = stdout.slice(lineStartIdx, i).trim();
-				// F-17: a pretty-printed array's first object follows '[' on
-				// the same line ('[{'); that bracket prefix also opens.
-				if (prefix.length === 0 || prefix === "[") {
+				// F-16: a '{' at a token boundary (start, whitespace, '[',
+				// ',' or '}' from a previous object) opens a top-level
+				// object - covers '[{', '{"a":1}{"b":2}', 'log {"a":1}' and
+				// pretty arrays - while a mid-token brace (evil{...}) in
+				// forged text never opens one.
+				const prev = i === 0 ? "" : (stdout[i - 1] as string);
+				if (i === 0 || /\s/.test(prev) || prev === "[" || prev === "," || prev === "}") {
 					start = i;
 					depth++;
 				}
@@ -326,7 +328,12 @@ export function touchedRangesFromPatch(patch: string): {
 	let oldLine = 0;
 	let newLine = 0;
 	let inHunk = false;
-	let lastAnchor = -1;
+	// F-11: insertion-block tracking by contiguous '+' runs, reset on ANY
+	// non-'+' line (context, deletion, marker, hunk header) so anchors are
+	// never suppressed or carried across hunk/block boundaries.
+	let inInsertBlock = false;
+	let oldAnchorMax = 0;
+	let hasOldSide = false;
 	for (const line of patch.split("\n")) {
 		const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
 		if (m) {
@@ -336,7 +343,10 @@ export function touchedRangesFromPatch(patch: string): {
 			oldLine = m[2] === "0" ? Number(m[1]) + 1 : Number(m[1]);
 			newLine = Number(m[3]);
 			inHunk = true;
-			lastAnchor = -1;
+			inInsertBlock = false;
+			const oldCount = m[2] === undefined ? 1 : Number(m[2]);
+			hasOldSide = !(Number(m[1]) === 0 && oldCount === 0);
+			oldAnchorMax = Number(m[1]) + oldCount + (oldCount === 0 ? 1 : 0);
 			continue;
 		}
 		if (!inHunk || line.length === 0) continue;
@@ -352,25 +362,35 @@ export function touchedRangesFromPatch(patch: string): {
 			// (`#define`, `#include`) are code; only block-comment
 			// continuations (`* `, `*/`) and '#' comments (`# `, bare `#`)
 			// are non-code.
+			// F-10: obvious no-op insertions never anchor.
+			const isNoOp =
+				/^void\s+[\w$.]+\s*;?$/.test(inserted) ||
+				/^if\s*\(\s*false\s*\)\s*(\{\s*\}|;)?$/.test(inserted) ||
+				/^(0|true|false|null|undefined)\s*;$/.test(inserted) ||
+				inserted === ";";
 			const isCode =
+				!isNoOp &&
 				inserted.length > 0 &&
 				!inserted.startsWith("//") &&
 				!inserted.startsWith("/*") &&
 				!(inserted === "*" || inserted.startsWith("* ") || inserted.startsWith("*/")) &&
 				!(inserted === "#" || inserted.startsWith("# ") || inserted.startsWith("#\t"));
-			if (isCode && oldLine >= 1 && oldLine !== lastAnchor) {
+			if (isCode && !inInsertBlock && hasOldSide && oldLine >= 1 && oldLine <= oldAnchorMax) {
 				out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT", anchor: true });
-				lastAnchor = oldLine;
+				inInsertBlock = true;
 			}
 			newLine++;
 		} else if (line.startsWith("-")) {
 			if (oldLine >= 1) out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT" });
 			oldLine++;
-			lastAnchor = -1;
+			inInsertBlock = false;
 		} else if (line.startsWith(" ")) {
 			oldLine++;
 			newLine++;
-			lastAnchor = -1;
+			inInsertBlock = false;
+		} else {
+			// F-11: "\\ No newline..." and any other non-'+' line ends the block.
+			inInsertBlock = false;
 		}
 		// "\\ No newline at end of file" markers touch no line.
 	}
@@ -458,17 +478,18 @@ function armAutoMergeWithGh(input: {
 			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
 		);
 	} catch (error) {
-		disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
 		return {
 			ok: false,
 			error: `gh pr view threw after auto-merge arm: ${short(error instanceof Error ? error.message : String(error))}`,
+			mayHaveArmed: true,
 		};
 	}
 	if (view.exitCode !== 0) {
-		// F-10: the merge call succeeded, so auto-merge may be armed even
-		// though the arm is unverifiable: disable before reporting failure.
-		disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
-		return { ok: false, error: short(`gh pr view failed: ${view.stderr || view.stdout}`) };
+		return {
+			ok: false,
+			error: short(`gh pr view failed: ${view.stderr || view.stdout}`),
+			mayHaveArmed: true,
+		};
 	}
 	try {
 		const parsed = JSON.parse(view.stdout) as {
@@ -479,7 +500,6 @@ function armAutoMergeWithGh(input: {
 		if (parsed.state === "MERGED") return { ok: true, merged: true };
 		const req = parsed.autoMergeRequest;
 		if (!req) {
-			disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
 			return { ok: false, error: "auto-merge was not armed on the PR", mayHaveArmed: true };
 		}
 		// F-11 (round 2): verify the ARMED commit itself. Older gh may omit
@@ -494,7 +514,6 @@ function armAutoMergeWithGh(input: {
 		if (armedOid) {
 			if (armedOid.toLowerCase() === input.headSha.toLowerCase())
 				return { ok: true, merged: false };
-			disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
 			return {
 				ok: false,
 				error: "auto-merge armed on a different commit than reviewed",
@@ -503,22 +522,21 @@ function armAutoMergeWithGh(input: {
 		}
 		if (headOid) {
 			if (headOid.toLowerCase() === input.headSha.toLowerCase()) return { ok: true, merged: false };
-			disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
 			return {
 				ok: false,
 				error: "auto-merge armed on a different commit than reviewed",
 				mayHaveArmed: true,
 			};
 		}
-		disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
 		return {
 			ok: false,
 			error: "auto-merge arm could not be verified against the reviewed head",
 			mayHaveArmed: true,
 		};
 	} catch {
-		disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
-		return { ok: false, error: "gh pr view returned unparseable output" };
+		// F-19: post-arm failure - flag mayHaveArmed so armAndReport performs
+		// the single gated disable; pre-arm failures never disable.
+		return { ok: false, error: "gh pr view returned unparseable output", mayHaveArmed: true };
 	}
 }
 
@@ -1003,9 +1021,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// failed compare, where stdout is gh's error body, never a
 				// successful @json filename listing, so PR-controlled
 				// filenames cannot drive a remint here.
-				const authFailure =
-					listing !== undefined &&
-					(isCheckAuthFailure(listing.stderr) || isCheckAuthFailure(listing.stdout));
+				// F-17: classify auth ONLY on stderr; stdout here is the
+				// (failed) compare body and may echo PR-controlled text.
+				const authFailure = listing !== undefined && isCheckAuthFailure(listing.stderr);
 				// F-13/F-9: refresh only on auth failure, near-expiry, or
 				// unknown expiry; replay the compare ONLY when a refresh
 				// actually landed. A known-fresh non-auth failure is not
@@ -1044,8 +1062,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// F-8: filenames are JSON-encoded (@json), parsed exactly -
 				// never newline-split/trimmed raw names (leading/trailing
 				// spaces or embedded newlines would forge a victim path).
-				const touched = new Set(parseGhFilenameListing(listing.stdout));
-				const listingSaturated = touched.size >= 300;
+				const listedNames = parseGhFilenameListing(listing.stdout);
+				const touched = new Set(listedNames);
+				// F-15: saturation is judged on the RAW entry count (before
+				// dedupe drops): >300 true files whose listing carries
+				// duplicates must still supplement; exactly 300 is
+				// indistinguishable from truncation, so it supplements too.
+				const listingSaturated = listedNames.length >= 300;
 				// F-8/F-10: GitHub's compare truncates `files` at 300, so a
 				// saturated listing is supplemented by the unbounded local
 				// two-dot diff when both objects are present. The
@@ -1324,18 +1347,26 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// per-head touched path and a moved head), then the refold round is
 		// strictly later than the CANDIDATES' rounds only - an unrelated
 		// open finding raised at round 5 must not inflate it.
-		const candidates = ledger.findings.filter((f) => {
-			if (f.disposition.status !== "open") return false;
-			if (f.headSha === fold.headSha) return false;
-			return findingEvidenceEligible(
-				f,
-				fold.touchedPathsByHead,
-				fold.touchedRangesByHead,
-				fold.headSha,
-			);
-		});
+		// F-14: each candidate refolds at ITS OWN roundRaised+1 (no floor, no
+		// max over all candidates inflating unrelated findings); F-13: the
+		// candidate predicate mirrors reconcileRound at that exact round.
+		// F-8: findingEvidenceEligible excludes high-stakes and path-only
+		// findings, so the refold never double-counts a reviewer miss to
+		// clear a blocker/major/security finding.
+		const candidates = ledger.findings.filter(
+			(f) =>
+				f.disposition.status === "open" &&
+				f.headSha !== fold.headSha &&
+				findingEvidenceEligible(
+					f,
+					fold.touchedPathsByHead,
+					fold.touchedRangesByHead,
+					fold.headSha,
+					f.roundRaised + 1,
+				),
+		);
 		if (candidates.length === 0) return false;
-		const refoldRound = candidates.reduce((m, f) => Math.max(m, f.roundRaised + 1), 2);
+		const refoldRound = Math.max(...candidates.map((f) => f.roundRaised + 1));
 		const candidateIds = new Set(candidates.map((f) => f.id));
 		// F-13: reconcileRound re-evaluates the whole ledger; snapshot every
 		// disposition so any non-candidate it addresses can be restored -
@@ -1556,17 +1587,21 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// Re-validate after every credential-refresh await: a push during
 			// the await must not arm auto-merge on an unreviewed head when the
 			// verdict/gate describe finalHead.
-			const headUnchanged = async (): Promise<boolean> => {
-				// F-14: prStatus may transiently return undefined during
-				// propagation; await a backoff between retries before treating
-				// it as moved (still fail-closed if it never resolves).
-				for (let attempt = 0; attempt < 3; attempt++) {
+			// F-20: ONE prStatus read per check (no sleep loop hammering a
+			// lapsed-clock API). Tri-state: "unknown" (undefined/throw) is
+			// distinct from an OBSERVED different head - pre-arm unknown
+			// fails closed, but post-arm unknown never disables a
+			// server-side --match-head-commit pinned arm.
+			const headState = (): "same" | "different" | "unknown" => {
+				try {
 					const cur = github.prStatus(input.prNumber);
-					if (cur !== undefined) return cur.headSha === finalHead;
-					if (attempt < 2) await sleepMs(500 * (attempt + 1));
+					if (cur === undefined) return "unknown";
+					return cur.headSha === finalHead ? "same" : "different";
+				} catch {
+					return "unknown";
 				}
-				return false;
 			};
+			const headUnchanged = async (): Promise<boolean> => headState() === "same";
 			if (!(await headUnchanged()))
 				return {
 					status: "blocked",
@@ -1673,10 +1708,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// impl; injected seams must do the equivalent). Re-check after
 			// the arm: if the head moved under a seam that ignored the pin,
 			// best-effort disable the just-armed auto-merge and hold.
-			if (!(await headUnchanged())) {
-				const disabled = armed.merged
-					? true
-					: disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
+			// F-20: only an OBSERVED different head disables the pinned arm;
+			// "unknown" relies on the server-side --match-head-commit pin.
+			if (!armed.merged && headState() === "different") {
+				const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 				return {
 					// F-11: failed disable => "failed", never the safe-hold status.
 					status: disabled ? "blocked" : "failed",

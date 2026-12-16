@@ -396,7 +396,18 @@ export function findingEvidenceEligible(
 	touchedPathsByHead: Readonly<Record<string, readonly string[]>>,
 	touchedRangesByHead: Readonly<Record<string, Readonly<Record<string, readonly TouchedRange[]>>>>,
 	currentHeadSha?: string,
+	round?: number,
 ): boolean {
+	// F-13: mirror reconcileRound's predicate for the refold round: only an
+	// OPEN finding, strictly earlier than the fold round, on a moved head.
+	if (finding.disposition.status !== "open") return false;
+	if (round !== undefined && !(finding.roundRaised < round)) return false;
+	// F-8: the synthetic refold reuses the round-1 reviewer miss, so it must
+	// never address high-stakes findings (blocker/major/security) - that
+	// would count one stochastic miss twice and arm on an unpatched head.
+	const highStakes =
+		finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security";
+	if (highStakes) return false;
 	const rawPath = finding.location?.path;
 	if (typeof rawPath !== "string" || !finding.headSha) return false;
 	const path = rawPath.trim();
@@ -427,9 +438,11 @@ export function findingEvidenceEligible(
 		);
 		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
 		const fEnd = finding.location?.lineEnd ?? finding.location?.lineStart;
-		// F-10: a path-only finding has no flagged line; any comparable
-		// hunk in its file is the best evidence a ranges channel can give.
-		if (fStart === undefined || fEnd === undefined) return comparable.length > 0;
+		// F-9: a path-only finding has no flagged line to overlap, so any
+		// comparable hunk anywhere in its file is unrelated-edit evidence;
+		// the refold filter fails closed for path-only findings entirely
+		// (a real later round still governs minor/nit path-only clears).
+		if (fStart === undefined || fEnd === undefined) return false;
 		if (finding.location?.side === "LEFT") return false;
 		return comparable.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
 	}
@@ -560,11 +573,15 @@ export function reconcileRound(
 		// F-9: union ranges must never supply per-head evidence when a
 		// per-head touched-path channel was supplied - another head's union
 		// hunk overlapping the flagged line would bypass per-head isolation.
+		// F-12: union ranges are used ONLY by a ranges-only caller (no path
+		// channel at all). Any supplied path channel (per-head or union)
+		// bypasses the union ranges, so another head's ranges can never
+		// supply evidence alongside per-head touched paths.
 		const perHead =
 			input.touchedRangesByHead !== undefined
 				? (input.touchedRangesByHead[finding.headSha]?.[path] ??
 					input.touchedRangesByHead[finding.headSha]?.[path.trim()])
-				: input.touchedPathsByHead !== undefined
+				: input.touchedPathsByHead !== undefined || input.touchedPaths !== undefined
 					? undefined
 					: (input.touchedRanges?.[path] ?? input.touchedRanges?.[path.trim()]);
 		const valid = (perHead ?? []).filter(
@@ -600,19 +617,22 @@ export function reconcileRound(
 		// a real later round.
 		const highStakes =
 			finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security";
+		// F-10: insertion anchors prove only proximity; a dead/no-op
+		// insertion (void 0;, if(false){}, unused const) is structurally
+		// indistinguishable from a real guard by ranges alone, so anchors
+		// never count as overlap evidence at any severity or round.
 		const comparable = valid.filter(
-			(r) =>
-				(r.side === undefined || r.side === "LEFT") &&
-				!((input.excludeInsertionAnchors || highStakes) && r.anchor),
+			(r) => (r.side === undefined || r.side === "LEFT") && !r.anchor,
 		);
 		if (comparable.length === 0) return false;
 		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
 		const fEnd = finding.location?.lineEnd ?? finding.location?.lineStart;
-		// F-10: a path-only finding has no flagged line for a hunk to
-		// overlap; any comparable hunk in its file satisfies the ranges
-		// channel (the driver always supplies one, so requiring a line
-		// overlap would latch path-only findings forever).
-		if (fStart === undefined || fEnd === undefined) return comparable.length > 0;
+		// F-9: a path-only high-stakes finding has no flagged line, so any
+		// comparable hunk in its file (an unrelated edit plus one reviewer
+		// miss) must not clear it; minor/nit non-security path-only
+		// findings may still clear on any comparable hunk in a real
+		// later round.
+		if (fStart === undefined || fEnd === undefined) return !highStakes;
 		if (finding.location?.side === "LEFT") return false;
 		return comparable.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
 	};

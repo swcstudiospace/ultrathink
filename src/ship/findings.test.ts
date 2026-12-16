@@ -463,7 +463,7 @@ describe("reconcileRound", () => {
 				{
 					body: "path only defect",
 					path: "src/a.ts",
-					severity: "major",
+					severity: "minor",
 					kind: "correctness",
 					provenance: "incumbent",
 				},
@@ -522,7 +522,8 @@ describe("reconcileRound", () => {
 		}
 		for (const over of [{ severity: "minor" as const }, { severity: "nit" as const }]) {
 			const l = mk(over);
-			expect(fold(l, anchorOnly).addressed.map((f) => f.id)).toEqual(["F-1"]);
+			// F-10: anchors never count, even for minor/nit in a real later round.
+			expect(fold(l, anchorOnly).addressed).toEqual([]);
 			const l2 = mk(over);
 			expect(fold(l2, anchorOnly, { excludeInsertionAnchors: true }).addressed).toEqual([]);
 		}
@@ -554,13 +555,16 @@ describe("reconcileRound", () => {
 		});
 		expect(out.addressed).toEqual([]);
 		expect(leftLined.disposition.status).toBe("open");
-		// Path-only LEFT: no base line to map, clears on any comparable hunk.
+		// Path-only LEFT (minor): no base line to map, clears on any
+		// comparable hunk in a real later round; the refold filter (F-9)
+		// fails closed for path-only findings.
 		const leftPathOnly = finding({
+			severity: "minor",
 			location: { path: "src/a.ts", side: "LEFT" },
 		});
 		expect(
 			findingEvidenceEligible(leftPathOnly, { ["a".repeat(40)]: ["src/a.ts"] }, rangesByHead),
-		).toBe(true);
+		).toBe(false);
 		const ledger2 = createLedger("acme/app", 7);
 		ledger2.findings.push(leftPathOnly);
 		ledger2.nextId = 2;
@@ -579,7 +583,10 @@ describe("reconcileRound", () => {
 	// do not make a candidate. F-9: union ranges never supply per-head
 	// evidence alongside a per-head touched-path channel.
 	test("evidence eligibility requires own-head touched path; union ranges cannot leak (F-8/F-9)", () => {
-		const f = finding({ location: { path: "src/a.ts", lineStart: 12, side: "RIGHT" } });
+		const f = finding({
+		severity: "minor",
+		location: { path: "src/a.ts", lineStart: 12, side: "RIGHT" },
+	});
 		const ranges = {
 			["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" as const }] },
 		};

@@ -238,7 +238,10 @@ describe("isCheckAuthFailure", () => {
 		// F-11: a pretty multi-line object whose `{` is alone on line 1
 		// DOES count when it is gh's first output unit (whole object parses).
 		['{\n  "message": "Bad credentials",\n  "status": "401"\n}', true],
-		['{\n"message":"Bad credentials"\n} extra-log-line', true],
+		// F-18: trailing text after the object forged/echoed lines could
+		// append the object itself - whole-text objects only count.
+		['{\n"message":"Bad credentials"\n} extra-log-line', false],
+		["gh: Bad credentials (HTTP 401)\nextra", false],
 		// F-12: a gh:-anchored line counts only as the FIRST non-empty
 		// line; on line 2+ it may be echoed/hook-controlled content.
 		["generic prefix\ngh: Bad credentials (HTTP 401)", false],
