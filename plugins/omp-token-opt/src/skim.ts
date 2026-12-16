@@ -73,6 +73,7 @@ export function rememberSkim(
 	original: string,
 	maxBody: number = SKIM_ARCHIVE_MAX_BODY,
 	precomputedHash?: string,
+	fullLength?: number,
 ): void {
 	if (typeof path !== "string" || path.length === 0 || typeof original !== "string") return;
 	// Retention collapses with the caller's cap-scaled bound (F-7), never above SKIM_ARCHIVE_MAX_BODY.
@@ -84,7 +85,7 @@ export function rememberSkim(
 	const key = canonicalSkimPath(path);
 	if (skimArchive.has(key)) skimArchive.delete(key);
 	// Reuse the caller's already-computed skim hash (F-5) instead of re-hashing the same subject.
-	const hash =
+	let hash =
 		typeof precomputedHash === "string" && precomputedHash.length > 0
 			? precomputedHash
 			: skimHash(original);
@@ -95,11 +96,20 @@ export function rememberSkim(
 	const declared = /^(\d+):/.exec(hash)?.[1];
 	const declaredLen =
 		declared !== undefined && Number.isSafeInteger(Number(declared)) ? Number(declared) : 0;
-	const fullLength = Math.max(original.length, declaredLen);
+	const explicitFull =
+		Number.isSafeInteger(fullLength) && (fullLength as number) >= 0 ? (fullLength as number) : 0;
+	const trueFullLength = Math.max(original.length, explicitFull || declaredLen);
+	const truncated = original.length > bound || trueFullLength > body.length;
+	// F-5: a truncated subject must never be archived under a full-length hash (a
+	// real-file content pin over the whole on-disk body could never match the
+	// prefix hash, and vice versa). When the true length is known explicitly,
+	// store the hash of the retained body; a precomputed hash already over the
+	// retained body (declared length === retained length) is reused as-is.
+	if (explicitFull > 0 && truncated && declaredLen !== body.length) hash = skimHash(body);
 	skimArchive.set(key, {
 		body,
-		fullLength,
-		truncated: original.length > bound || fullLength > original.length,
+		fullLength: trueFullLength,
+		truncated,
 		hash,
 		stat: skimStat(path),
 	});
@@ -120,15 +130,27 @@ export function forgetSkim(path: string): void {
 /** Evict archived paths mentioned in `text` (F-2/F-7, e.g. a bash command that may have rewritten them): matches the canonical key as a substring and any whitespace/quote-delimited token that canonicalizes to it, so `./src/x.ts`, absolute and symlink spellings all hit. */
 export function forgetSkimMentioned(text: string): void {
 	if (typeof text !== "string" || skimArchive.size === 0) return;
-	const tokens = text.split(/[\s"'`;<>()[\]{}|&]+/).filter((t) => t.length > 0);
+	// F-6: bound the scan and canonicalize each plausible path token at most
+	// once (a set lookup per archive key), instead of a resolve+realpath per
+	// token per key over an unbounded attacker-controlled command.
+	const scanText = text.slice(0, 65_536);
+	const seenTokens = new Set<string>();
+	const canonical = new Set<string>();
+	for (const t of scanText.split(/[\s"'`;<>()[\]{}|&]+/)) {
+		if (t.length === 0 || t.length > 1024 || seenTokens.size >= 256) continue;
+		if (!t.includes("/") && !t.includes("\\") && !t.includes(".")) continue;
+		if (seenTokens.has(t)) continue;
+		seenTokens.add(t);
+		canonical.add(canonicalSkimPath(t));
+	}
 	for (const p of [...skimArchive.keys()]) {
-		if (text.includes(p) || tokens.some((t) => canonicalSkimPath(t) === p)) {
+		if (scanText.includes(p) || canonical.has(p)) {
 			skimArchive.delete(p);
 			skimMemo.delete(p);
 		}
 	}
 	for (const p of [...skimMemo.keys()]) {
-		if (text.includes(p) || tokens.some((t) => canonicalSkimPath(t) === p)) skimMemo.delete(p);
+		if (scanText.includes(p) || canonical.has(p)) skimMemo.delete(p);
 	}
 }
 
@@ -153,7 +175,11 @@ export function readSkimSpan(
 		}
 		// Content pin (F-8): stat alone is forgeable (same size, preserved mtime), so the
 		// on-disk body must hash to the archived full-body hash before any span is served.
-		try {
+		// F-3/F-5: skip the pin when the file exceeds the archive bound (a full
+		// read+hash to serve at most 200 retained lines is unbounded per-call
+		// work) and for truncated entries, whose hash is over the retained
+		// prefix, never the whole on-disk body; the stat check above applies.
+		if (!entry.truncated && entry.stat.size <= SKIM_ARCHIVE_MAX_BODY) try {
 			const content = readFileSync(canonicalSkimPath(path), "utf8");
 			if (skimHash(content) !== entry.hash) {
 				skimArchive.delete(key);
@@ -239,24 +265,24 @@ export function skimSource(
 			Number.isSafeInteger(fullLength) && (fullLength as number) >= body.length
 				? (fullLength as number)
 				: body.length;
-		const subjectTruncated = totalLength > body.length;
+		// F-2/F-5: scan and hash only the bounded retained prefix. The hash is
+		// always over that retained body (never a full length paired with a
+		// truncated-body digest), and an oversize body is a truncated subject.
+		const retained = body.length > scanCap ? body.slice(0, scanCap) : body;
+		const subjectTruncated = totalLength > retained.length;
 		// One hash pass serves the memo check and the marker (F-5); a re-read of the same body reuses the memoized skim instead of rescanning.
-		const bodyHash = subjectTruncated
-			? `${totalLength}:${createHash("sha256").update(body).digest("hex")}`
-			: skimHash(body);
+		const bodyHash = skimHash(retained);
 		const memoKey = canonicalSkimPath(path);
 		const memoHit = subjectTruncated ? undefined : skimMemo.get(memoKey);
 		if (memoHit && memoHit.hash === bodyHash) return memoHit.result;
 		const kept: string[] = [];
-		// Scan the whole subject (F-7): declarations past the old 1MiB/scan prefix are seen.
-		void scanCap;
-		const scanLimit = body.length;
+		const scanLimit = retained.length;
 		for (let pos = 0; pos <= scanLimit && kept.length < SKIM_MAX_LINES; ) {
-			const nl = body.indexOf("\n", pos);
+			const nl = retained.indexOf("\n", pos);
 			// Bound the slice to the scan prefix (F-3): a line running past scanLimit
 			// must not copy/scan the remainder of an unbounded body.
 			const lineEnd = nl === -1 || nl > scanLimit ? scanLimit : nl;
-			const line = body.slice(pos, lineEnd);
+			const line = retained.slice(pos, lineEnd);
 			if (SKIM_LINE.test(line)) kept.push(line);
 			if (nl === -1 || nl >= scanLimit) break;
 			pos = nl + 1;
@@ -266,7 +292,7 @@ export function skimSource(
 		const omitted = totalLength - selected.length;
 		if (!Number.isSafeInteger(omitted) || omitted < 0) return body;
 		const skimmed = `${selected}\ntoken-opt: skimmed ${omitted} chars hash ${bodyHash}`;
-		if (skimmed.length >= body.length) return body;
+		if (skimmed.length >= retained.length) return body;
 		if (subjectTruncated) return skimmed;
 		if (skimMemo.has(memoKey)) skimMemo.delete(memoKey);
 		skimMemo.set(memoKey, { hash: bodyHash, result: skimmed });

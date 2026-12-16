@@ -236,10 +236,13 @@ function mount(on: boolean): FakeHost {
 const coloured = `${Array.from({ length: 200 }, (_, i) => `\x1b[1m\x1b[32mPASS\x1b[0m case ${i}`).join("\n")}\nprogress\rFAIL hidden-frame\rdone`;
 
 describe("normalizeOutput through the core", () => {
-	test("off: a coloured result below the cap is left alone", async () => {
+	test("off: a coloured result below the cap is sanitized, never shipped raw (F-4)", async () => {
 		const host = mount(false);
 		await host.emit("sessionStart", { sessionId: "norm-off" });
-		expect(await host.emit("toolResult", { toolName: "bash", texts: [coloured] })).toBeUndefined();
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [coloured] });
+		expect(reply?.text.includes("\x1b")).toBe(false);
+		expect(reply?.text).toContain("FAIL hidden-frame");
+		expect(reply?.text).not.toContain("\rPASS");
 	});
 
 	test("off: a CRLF result below the cap is left alone (F-1)", async () => {

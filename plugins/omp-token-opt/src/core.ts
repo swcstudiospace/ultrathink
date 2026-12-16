@@ -65,6 +65,75 @@ const MARK_CF_RE = (() => {
 	}
 })();
 const ESCAPE_INTRO_RE = /[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/g;
+/** Payloads that must never ship raw even with normalizeOutput off (F-4): ESC, C1 controls, Unicode line separators, and a bare CR (CRLF is benign line folding). */
+const FLAG_OFF_CONTROL_RE = /[\x1b\u0080-\u009f\u2028\u2029]|\r(?!\n)/;
+
+/** Advance `pos` in `text` past leading extend orphans, ZWJ-joined RIs, and a lone second RI of a split flag pair, loop-until-stable with a full RI-parity recount in original coordinates on every iteration (F-7). */
+function advanceTailPastOrphans(text: string, pos: number): number {
+	const isRIcp = (cp: number): boolean => cp >= 0x1f1e6 && cp <= 0x1f1ff;
+	const decodePrevIn = (e: number): { cp: number; start: number } | null => {
+		if (e <= 0) return null;
+		const lastU = text.charCodeAt(e - 1);
+		if (lastU >= 0xdc00 && lastU <= 0xdfff && e > 1) {
+			const hi = text.charCodeAt(e - 2);
+			if (hi >= 0xd800 && hi <= 0xdbff)
+				return { cp: 0x10000 + ((hi - 0xd800) << 10) + (lastU - 0xdc00), start: e - 2 };
+		}
+		return { cp: lastU, start: e - 1 };
+	};
+	for (;;) {
+		const before = pos;
+		if (pos < text.length) {
+			const u = text.charCodeAt(pos);
+			if (u >= 0xdc00 && u <= 0xdfff) pos += 1;
+		}
+		while (pos < text.length) {
+			const cp = text.codePointAt(pos) ?? 0;
+			if (isRIcp(cp)) break;
+			const extend =
+				cp === 0x200d ||
+				cp === 0x20e3 ||
+				(cp >= 0xfe00 && cp <= 0xfe0f) ||
+				(cp >= 0xe0100 && cp <= 0xe01ef) ||
+				(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+				(MARK_CF_RE !== null && MARK_CF_RE.test(String.fromCodePoint(cp)));
+			if (!extend) break;
+			pos += cp > 0xffff ? 2 : 1;
+		}
+		if (pos < text.length && isRIcp(text.codePointAt(pos) ?? 0)) {
+			if (decodePrevIn(pos)?.cp === 0x200d) {
+				pos += 2;
+			} else {
+				let offset = 0;
+				for (let e = pos; e > 0; ) {
+					const d = decodePrevIn(e);
+					if (!d || !isRIcp(d.cp)) break;
+					if (decodePrevIn(d.start)?.cp === 0x200d) break;
+					offset += 1;
+					e = d.start;
+				}
+				if (offset % 2 === 1) pos += 2;
+			}
+		}
+		if (pos === before) break;
+	}
+	return pos;
+}
+
+/** Splice out only the trailing lone RI of an odd leading RI run, keeping complete pairs (F-7). */
+function spliceLeadingOddRI(text: string): { text: string; spliced: number } {
+	let lead = 0;
+	while (lead * 2 < text.length) {
+		const cp = text.codePointAt(lead * 2) ?? 0;
+		if (cp < 0x1f1e6 || cp > 0x1f1ff) break;
+		lead += 1;
+	}
+	if (lead % 2 === 0) return { text, spliced: 0 };
+	return {
+		text: text.slice(0, (lead - 1) * 2) + text.slice(lead * 2),
+		spliced: 2,
+	};
+}
 /** Read-only tools whose results cannot supersede an archived skim body (F-2): only mutating tools (or bash mentioning the path) evict. */
 const READONLY_SKIM_TOOLS = new Set(["read", "read_span", "grep", "glob", "ls", "list", "search", "find", "stat"]);
 const GRAPH_BUDGET_DEFAULT = 2_000;
@@ -677,63 +746,16 @@ function emissionFromBounded(
 			}
 			ESCAPE_INTRO_RE.lastIndex = 0;
 		}
-		let rawTail = bounded.tail.slice(tailOff);
-		let drop = 0;
-		// Extend-orphan + RI-parity drops (F-3): judged in bounded.tail coordinates so a
-		// tailLen re-cut landing on the second regional indicator drops that orphan half-flag.
-		{
-			const isRIcp = (cp: number): boolean => cp >= 0x1f1e6 && cp <= 0x1f1ff;
-			const decodePrevIn = (e: number): { cp: number; start: number } | null => {
-				if (e <= 0) return null;
-				const s = bounded.tail;
-				const lastU = s.charCodeAt(e - 1);
-				if (lastU >= 0xdc00 && lastU <= 0xdfff && e > 1) {
-					const hi = s.charCodeAt(e - 2);
-					if (hi >= 0xd800 && hi <= 0xdbff)
-						return { cp: 0x10000 + ((hi - 0xd800) << 10) + (lastU - 0xdc00), start: e - 2 };
-				}
-				return { cp: lastU, start: e - 1 };
-			};
-			for (;;) {
-				const beforeDrop = drop;
-				const pos0 = tailOff + drop;
-				if (pos0 < bounded.tail.length) {
-					const u = bounded.tail.charCodeAt(pos0);
-					if (u >= 0xdc00 && u <= 0xdfff) drop += 1;
-				}
-				while (tailOff + drop < bounded.tail.length) {
-					const cp = bounded.tail.codePointAt(tailOff + drop) ?? 0;
-					if (isRIcp(cp)) break;
-					const extend =
-						cp === 0x200d ||
-						cp === 0x20e3 ||
-						(cp >= 0xfe00 && cp <= 0xfe0f) ||
-						(cp >= 0xe0100 && cp <= 0xe01ef) ||
-						(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
-						(MARK_CF_RE !== null && MARK_CF_RE.test(String.fromCodePoint(cp)));
-					if (!extend) break;
-					drop += cp > 0xffff ? 2 : 1;
-				}
-				const pos = tailOff + drop;
-				if (pos < bounded.tail.length && isRIcp(bounded.tail.codePointAt(pos) ?? 0)) {
-					if (decodePrevIn(pos)?.cp === 0x200d) {
-						drop += 2;
-					} else {
-						let offset = 0;
-						for (let e = pos; e > 0; ) {
-							const d = decodePrevIn(e);
-							if (!d || !isRIcp(d.cp)) break;
-							if (decodePrevIn(d.start)?.cp === 0x200d) break;
-							offset += 1;
-							e = d.start;
-						}
-						if (offset % 2 === 1) drop += 2;
-					}
-				}
-				if (drop === beforeDrop) break;
-			}
-		}
-		rawTail = rawTail.slice(drop);
+		// Extend-orphan + RI-parity drops (F-3/F-7): loop-until-stable in
+		// bounded.tail coordinates so a re-cut landing on the second RI of a
+		// pair (or after a ZWJ-joined RI) drops that orphan half-flag, and an
+		// odd leading RI run keeps only its complete pairs.
+		const tailPos = advanceTailPastOrphans(bounded.tail, tailOff);
+		const drop = tailPos - tailOff;
+		let rawTail = bounded.tail.slice(tailPos);
+		const leadSplice = spliceLeadingOddRI(rawTail);
+		rawTail = leadSplice.text;
+		const spliced = leadSplice.spliced;
 		let tailInfo = balanceInfo(rawTail, tailLen);
 		if (tailInfo.trimmed) {
 			// Balance trim can end after one RI of a pair or inside an escape (F-3/F-5):
@@ -794,6 +816,7 @@ function emissionFromBounded(
 				headRetained +
 				tailOff +
 				drop +
+				spliced +
 				(rawTail.length - tailInfo.retainedInput),
 		);
 		const out = `${head}\n… omitted ${omitted} chars …\n${tail}`;
@@ -839,43 +862,11 @@ function recutMarkedOmitted(text: string, cap: number): string {
 			}
 			ESCAPE_INTRO_RE.lastIndex = 0;
 		}
-		let t = tail.slice(tOff);
-		let d = 0;
-		while (d < t.length) {
-			const cp = t.codePointAt(d) ?? 0;
-			if (cp >= 0xdc00 && cp <= 0xdfff) {
-				d += 1;
-				continue;
-			}
-			const ext =
-				cp === 0x200d ||
-				(cp >= 0xfe00 && cp <= 0xfe0f) ||
-				(cp >= 0xe0100 && cp <= 0xe01ef) ||
-				(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
-				(MARK_CF_RE !== null && MARK_CF_RE.test(String.fromCodePoint(cp)));
-			if (!ext) break;
-			d += cp > 0xffff ? 2 : 1;
-		}
-		t = t.slice(d);
-		if (t.length > 0) {
-			const cp0 = t.codePointAt(0) ?? 0;
-			if (cp0 >= 0x1f1e6 && cp0 <= 0x1f1ff) {
-				const before = tail.slice(0, tail.length - t.length);
-				let cnt = 0;
-				for (let e = before.length; e > 0; ) {
-					const lastU = before.charCodeAt(e - 1);
-					const start =
-						lastU >= 0xdc00 && lastU <= 0xdfff && e > 1 && before.charCodeAt(e - 2) >= 0xd800 && before.charCodeAt(e - 2) <= 0xdbff
-							? e - 2
-							: e - 1;
-					const cp = before.codePointAt(start) ?? 0;
-					if (cp < 0x1f1e6 || cp > 0x1f1ff) break;
-					cnt += 1;
-					e = start;
-				}
-				if (cnt % 2 === 1) t = t.slice(2);
-			}
-		}
+		// F-7: loop-until-stable extend/ZWJ/RI-parity cleanup in full-tail
+		// coordinates (parity recounts exclude ZWJ-joined RIs), then splice
+		// only the trailing lone RI of an odd leading run.
+		let t = tail.slice(advanceTailPastOrphans(tail, tOff));
+		t = spliceLeadingOddRI(t).text;
 		omitted = Math.max(0, trueLen - h.length - t.length);
 		const out = `${h}\n… omitted ${omitted} chars …\n${t}`;
 		if (out.length <= cap) return out;
@@ -1437,6 +1428,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		return cur.length <= cap ? cur : balanceDirectionalIsolates(recutMarkedOmitted(cur, cap), cap);
 	}
 
+	/** F-4: with normalizeOutput off, ESC/C1/bare-CR payloads still never ship raw - a controlled emission is closed through the checked normalize loop instead of the host emitting the original. Clean text is returned unchanged. */
+	function sanitizeFlagOff(text: string, cap: number): string {
+		if (flags.normalizeOutput || !FLAG_OFF_CONTROL_RE.test(text)) return text;
+		return finalizeChecked(normalizeCheckedOutput(text).text, cap);
+	}
+
 	function activeSession(): string {
 		return ledger.snapshot()?.sessionId ?? "default";
 	}
@@ -1791,9 +1788,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					if (b.length > cap) {
 						// Flag-off oversize errors book like every other emission (F-6): repeated
 						// oversize errors spend emitted tokens instead of bypassing the budget.
-						const emitted = b.truncated
-							? emissionFromBounded(b, cap)
-							: headTailWithin(b.text, cap);
+						// F-4: an intact ESC/C1/CR payload in the head/tail is sanitized, not shipped.
+						const emitted = sanitizeFlagOff(
+							b.truncated ? emissionFromBounded(b, cap) : headTailWithin(b.text, cap),
+							cap,
+						);
 						const errBaseline = Math.ceil(b.length / 4);
 						bookTelescoped(errBaseline, errBaseline, emitted);
 						return { text: emitted };
@@ -1815,9 +1814,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const ets = event.texts;
 						if (ets.length > 0 && ets.every((t) => typeof t === "string")) {
 							const be = boundedJoined(ets as string[], capE, capE);
-							const emittedE = be.truncated
-								? emissionFromBounded(be, capE)
-								: headTailWithin(be.text, capE);
+							const emittedE = sanitizeFlagOff(
+								be.truncated ? emissionFromBounded(be, capE) : headTailWithin(be.text, capE),
+								capE,
+							);
 							const beBaseline = Math.ceil(be.length / 4);
 							bookTelescoped(beBaseline, beBaseline, emittedE);
 							return { text: emittedE };
@@ -1836,9 +1836,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// when it carries ESC/C1/CR payloads, return a booked rewrite of the
 				// bounded text instead of leaving it raw and unspent indefinitely.
 				if (/[\x1b\u0090-\u009f\r]/.test(b.text)) {
+					// F-4: never return the raw controlled text; emit the sanitized rewrite.
+					const emitted = sanitizeFlagOff(b.text, capNow());
 					const errBaseline = Math.ceil(b.length / 4);
-					bookTelescoped(errBaseline, errBaseline, b.text);
-					return { text: b.text };
+					bookTelescoped(errBaseline, errBaseline, emitted);
+					return { text: emitted };
 				}
 				try {
 					spendBudget(b.text);
@@ -1865,13 +1867,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					? alreadyNormalized
 						? finalizeAlreadyNormalized(text, capNow())
 						: finalizeNormalized(normalizeBounded(text, capNow()), capNow())
-					: // Flag-off oversize (incl. editable-source) text is still capped (F-1);
-						// already-normalized marked text re-cuts preserving true omission (F-2).
-						(text.length > capNow()
-							? alreadyNormalized
-								? recutMarkedOmitted(text, capNow())
-								: headTailWithin(text, capNow())
-							: text),
+					: // Flag-off: ESC/C1/bare-CR payloads are sanitized even though the
+						// normalize feature is off (F-4); clean oversize text is still
+						// capped, and already-normalized marked text re-cuts
+						// preserving true omission (F-2).
+						FLAG_OFF_CONTROL_RE.test(text)
+							? sanitizeFlagOff(text, capNow())
+							: text.length > capNow()
+								? alreadyNormalized
+									? recutMarkedOmitted(text, capNow())
+									: headTailWithin(text, capNow())
+								: text,
 			});
 			// Bounded join first (F-3): cap-independent full joins/scans (empty check,
 			// dedupe hash, skim, baseline) must not run over unbounded attacker text
@@ -1984,7 +1990,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						return emitted;
 					}
 				}
-				if (joinedLength > capNow() || bounded?.truncated) {
+				if (joinedLength > capNow() || bounded?.truncated || FLAG_OFF_CONTROL_RE.test(joined)) {
 					const src = bounded?.truncated ? emissionFromBounded(bounded, capNow()) : joined;
 					const emitted = rewrite(src, true);
 					bookTelescoped(baselineTokens, baselineTokens, emitted.text);
@@ -2011,14 +2017,18 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// splice, so declarations past a collapsed tier cap are still seen;
 				// retention still truncates to SKIM_ARCHIVE_MAX_BODY inside
 				// rememberSkim, flagged truncated via the full-length marker hash.
-				const skimSubject = bounded ? (texts as string[]).join("\n") : joined;
+				// F-1: slice at most SKIM_SCAN_MAX chars out of the virtual join
+				// (joinedSlice walks segments, never materializing the whole join).
+				const skimSubject = bounded
+					? joinedSlice(texts as string[], 0, Math.min(joinedLength, SKIM_SCAN_MAX))
+					: joined.slice(0, SKIM_SCAN_MAX);
 				const skimmedRaw = skimSource(skimSubject, event.input.path, SKIM_SCAN_MAX, joinedLength);
 				// F-2: a read that skim no longer shortens is a superseding version; evict the stale archive (rememberSkim below re-adds when skimmed).
 				forgetSkim(event.input.path);
 				if (skimmedRaw.length < skimSubject.length) {
 					// Reuse the skim marker hash (F-5) so archiving does not re-hash the same subject.
 					const skimHashMatch = skimmedRaw.match(/ hash (\d+:[0-9a-f]+)$/);
-					rememberSkim(event.input.path, skimSubject, undefined, skimHashMatch?.[1]);
+					rememberSkim(event.input.path, skimSubject, undefined, skimHashMatch?.[1], joinedLength);
 					const skimChecked = flags.normalizeOutput
 						? normalizeCheckedBounded(skimmedRaw, capNow())
 						: null;
@@ -2063,6 +2073,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (
 				!sanitized &&
 				!preCapped &&
+				!FLAG_OFF_CONTROL_RE.test(text) &&
 				shrunk.saved === 0 &&
 				!bounded?.truncated &&
 				text.length <= capNow() &&
@@ -2103,9 +2114,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					// normalize/hard-cap loop, which re-scans after every recombining cut/join.
 					const emitted = finalizeChecked(out, cap);
 					try {
+						// F-8: never book a normalize saving against the spliced
+						// emission view; a truncated retry books the true-length
+						// baseline as compress only, so mid-booking faults in the
+						// first attempt cannot double-book or mismatch omission.
 						bookTelescoped(
 							rawBaseline,
-							checkedNorm.preCapped ? rawBaseline : estimateTokens(normalized),
+							checkedNorm.preCapped || rawBounded?.truncated ? rawBaseline : estimateTokens(normalized),
 							emitted,
 						);
 					} catch {
@@ -2134,9 +2149,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						: null;
 				if (rb) {
 					// Flag-off fail-closed retry books its emission too (F-6), like the error branch.
-					const emitted = rb.truncated
-						? emissionFromBounded(rb, cap)
-						: headTailWithin(rb.text, cap);
+					const emitted = sanitizeFlagOff(
+						rb.truncated ? emissionFromBounded(rb, cap) : headTailWithin(rb.text, cap),
+						cap,
+					);
 					const rbBaseline = Math.ceil(rb.length / 4);
 					bookTelescoped(rbBaseline, rbBaseline, emitted);
 					return { text: emitted };

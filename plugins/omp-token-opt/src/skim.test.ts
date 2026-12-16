@@ -217,4 +217,19 @@ describe("readSkimSpan bounds", () => {
 			expect(readSkimSpan("src/big.ts", start, end)).toBe("");
 		}
 	});
+
+	test("scan and hash are bounded to the retained prefix; a truncated subject hashes the retained body (F-2/F-5)", () => {
+		clearSkimArchive();
+		const filler = `${"x".repeat(100)}\n`.repeat(11_000);
+		const beyond = `${filler}export function late() {}\n`;
+		expect(beyond.length).toBeGreaterThan(1_048_576);
+		// The export past the 1MiB scan bound is not seen: the body is returned unchanged.
+		expect(skimSource(beyond, "src/beyond.ts")).toBe(beyond);
+		const retained = `${"const h = 1;\n".repeat(1000)}export function kept() {}\n`;
+		const out = skimSource(retained, "src/truncated-subject.ts", 1_048_576, retained.length + 5000);
+		const hash = out.match(/ hash (\d+):[0-9a-f]+$/)?.[1];
+		expect(hash).toBe(String(retained.length));
+		expect(out).toContain(`skimmed ${retained.length + 5000 - "export function kept() {}".length} chars`);
+		clearSkimArchive();
+	});
 });
