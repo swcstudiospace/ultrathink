@@ -645,6 +645,61 @@ function expandedPathValues(raw: string, base: string): string[] {
 	});
 }
 
+/** One path segment glob-match (`*`/`?`/`[...]`, case-insensitive): a glob segment matches one literal segment. */
+function globSegmentMatches(pattern: string, segment: string): boolean {
+	let re = "^";
+	for (let i = 0; i < pattern.length; i++) {
+		const c = pattern[i] ?? "";
+		if (c === "*") re += "[^/]*";
+		else if (c === "?") re += "[^/]";
+		else if (c === "[") {
+			const close = pattern.indexOf("]", i + 1);
+			if (close > i + 1) {
+				let cls = pattern.slice(i + 1, close).replace(/\\/g, "\\\\");
+				if (cls.startsWith("!")) cls = `^${cls.slice(1)}`;
+				re += `[${cls}]`;
+				i = close;
+			} else re += "\\[";
+		} else re += c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	}
+	try {
+		return new RegExp(`${re}$`, "i").test(segment);
+	} catch {
+		return false;
+	}
+}
+
+/** Glob-shaped paths never literal-prefix-match PLUGIN_ROOT (`$HOME/*/plugins/omp-token-opt/hooks/muse-pre-tool`): a glob segment before a run matching a suffix of the root (then any remainder under it), a sensitive plugin-relative suffix preceded by a glob segment, or a sensitive basename preceded by a glob segment all resolve under the tree once the shell expands the glob. */
+function globPathResolvesUnderPluginRoot(value: string, base: string): boolean {
+	const rootSegs = PLUGIN_ROOT.toLowerCase().split("/").filter((s) => s.length > 0);
+	const candidates = [resolve(base, value), isAbsolute(value) ? value : `${base.replace(/\/+$/, "")}/${value}`, value];
+	for (const cand of candidates) {
+		const segs = cand.replace(/\\/g, "/").split("/").filter((s) => s.length > 0 && s !== ".");
+		if (!segs.some((s) => /[*?[]/.test(s))) continue;
+		for (let tailLen = 1; tailLen <= rootSegs.length; tailLen++) {
+			const tail = rootSegs.slice(-tailLen);
+			for (let start = 0; start + tailLen <= segs.length; start++) {
+				if (tail.every((rs, k) => globSegmentMatches(segs[start + k] ?? "", rs))) return true;
+			}
+		}
+		for (const sensitive of PLUGIN_SENSITIVE_PATHS) {
+			const sensSegs = sensitive.split("/");
+			if (segs.length < sensSegs.length) continue;
+			const tailSegs = segs.slice(-sensSegs.length);
+			if (!tailSegs.every((s, k) => globSegmentMatches(s, sensSegs[k] ?? ""))) continue;
+			if (segs.slice(0, segs.length - sensSegs.length).some((s) => /[*?[]/.test(s))) return true;
+		}
+		const last = (segs[segs.length - 1] ?? "").toLowerCase();
+		if (
+			segs.slice(0, -1).some((s) => /[*?[]/.test(s)) &&
+			([...PLUGIN_SENSITIVE_BASENAMES].some((b) => globSegmentMatches(last, b)) ||
+				PLUGIN_SENSITIVE_BASENAMES.has(last))
+		)
+			return true;
+	}
+	return false;
+}
+
 /** True when the whole path `raw` resolves (against `base`, `~user`/`$VAR`-expanded, canonicalised where the target exists) to PLUGIN_ROOT or a path under it. */
 function resolvesUnderPluginRoot(raw: string, base: string): boolean {
 	for (const value of expandedPathValues(raw, base)) {
@@ -655,6 +710,7 @@ function resolvesUnderPluginRoot(raw: string, base: string): boolean {
 }
 
 function resolvesExpandedUnderPluginRoot(value: string, base: string): boolean {
+	if (globPathResolvesUnderPluginRoot(value, base)) return true;
 	const lexical = resolve(base, value);
 	const manual = isAbsolute(value) ? value : `${base.replace(/\/+$/, "")}/${value}`;
 	let canon = lexical;
@@ -850,15 +906,24 @@ export function targetsPluginSource(
 		return i;
 	};
 	// Interpreter flags whose following token is a flag value (a warning spec, option name, ini file, ...), not the script positional: `python3 -W ignore setup` must still see `setup` as the script. `-c`/`-e`/`-m`/`--eval`/`--module` are handled inline (code/module operands, never the bare-script positional check).
+	// Only flags that truly consume the next token belong here. No-argument flags (`-u`/`-B`/`-b`/`-d`/`-S`/`-E`/`-s`/`-I`/`-O` on python/perl) must NOT skip the following bare script positional (`python3 -u setup`).
 	const INTERP_ARG_FLAGS: ReadonlySet<string> = new Set([
-		"-W", "-X", "--check-hash", "-o", "-O", "+o", "--input-type", "--loader", "-r", "--require", "-I", "-d", "-f", "-l", "-L", "-P", "-u", "-b", "-B", "-S", "-E", "-s",
+		"-W", "-X", "--check-hash", "-o", "+o", "--input-type", "--loader", "-r", "--require", "-f", "-l", "-L", "-P",
 	]);
 	const isScriptExecution = (text: string): boolean => {
+		// Examine EVERY chained segment (`cd x && python3 setup`, `echo hi; python3 p.py`, `a | node x.js`, `$(python3 setup)`), not only the first: wrapper stripping on the whole string stops at `cd`/`echo` and lets later segments run unchecked.
+		const segments = text.split(/&&|\|\||[;|\n\r`]+|\$\(|<\s*\(/);
+		if (segments.length > 1) return segments.some((s) => isScriptExecution(s));
+		if (/<\s*\(/.test(text)) {
+			const toks0 = shellTokens(text);
+			const i0 = stripWrappers(toks0);
+			if (INTERPRETERS.has(tokenBase((toks0[i0] ?? "").toLowerCase()))) return true;
+		}
 		const toks = shellTokens(text);
 		const i = stripWrappers(toks);
 		const first = (toks[i] ?? "").toLowerCase();
 		const firstBase = tokenBase(first);
-		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return true;
+		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../") || (first.includes("/") && !first.includes("://"))) return true;
 		if (first === "." || INTERPRETERS.has(firstBase)) {
 			if (/<\s*\(/.test(text)) return true;
 			let seenPositional = false;
@@ -870,13 +935,15 @@ export function targetsPluginSource(
 				if (codeFlag) {
 					const attachedEq = t.indexOf("=");
 					const code = low === codeFlag ? (toks[j + 1] ?? "") : attachedEq > codeFlag.length - 1 && low.startsWith(`${codeFlag}=`) ? t.slice(attachedEq + 1) : t.slice(codeFlag.length);
-					if (code.includes("$") || code.includes("`")) return true;
+					// Any -c/-e/--eval operand is arbitrary code execution: it can compute the plugin path at runtime (no literal token need resolve), so flag it from any cwd, not only `$`/backtick forms.
+					if (code.length > 0 || low === codeFlag) return true;
 					if (low === codeFlag && attachedEq < 0) j++;
 					continue;
 				}
-				if (low === "-m" || low === "--module") {
-					const mod = toks[j + 1] ?? "";
-					if (mod.includes("$") || mod.includes("`") || SCRIPT_EXT.test(mod) || isPathLikeToken(mod)) return true;
+				if (low === "-m" || low === "--module" || low.startsWith("--module=") || (low.startsWith("-m") && low.length > 2 && !low.startsWith("--"))) {
+					// Any module operand, including a bare module name (`python3 -m setup`), executes module code that may have been written earlier.
+					const mod = low === "-m" || low === "--module" ? (toks[j + 1] ?? "") : t.slice(t.indexOf("=") >= 0 ? t.indexOf("=") + 1 : 2);
+					if (mod.length > 0) return true;
 					j++;
 					continue;
 				}
@@ -935,6 +1002,29 @@ export function targetsPluginSource(
 			for (const lit of literals) tryB64(lit);
 			if (literals.length > 0) tryB64(literals.join(""));
 			for (const m of value.matchAll(/[A-Za-z0-9+/]{8,}={0,2}/g)) tryB64(m[0]);
+			// Runtime-computed spellings with no literal/concatenated/chr/base64 form: reversed fragments (`'lo'+'ot-ob'`, `[::-1]`), rot13, `bytes([...]).decode()` with literal/computed codes, and glob patterns (`rglob('*pre-tool*')`).
+			const rot13 = (s: string): string => s.replace(/[a-zA-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + ((c <= "Z" ? 13 : 39) % 26) - (c <= "Z" ? 0 : 0) + (c.charCodeAt(0) > 96 ? 0 : 0) - (c.charCodeAt(0) > 96 ? 0 : 0) + ((c.charCodeAt(0) + 13) % 26) - ((c.charCodeAt(0) + 13) % 26) + ((c.charCodeAt(0) + 13 - (c.charCodeAt(0) > 96 ? 97 : 65)) % 26) + (c.charCodeAt(0) > 96 ? 97 : 65) - c.charCodeAt(0)));
+			const rev = (s: string): string => [...s].reverse().join("");
+			const joinedLits = literals.join("");
+			forms.push(rot13(value), rot13(joinedLits), rev(value), rev(joinedLits), rev(literals.join(" ")), literals.map(rev).join(""), [...literals].reverse().join(""), value.replace(/[*?]/g, ""));
+			const evalIntExpr = (expr: string): number | null => {
+				const dec = expr.replace(/0x([0-9a-fA-F]+)/g, (_m, h: string) => String(parseInt(h, 16)));
+				if (!/^[\d\s+\-*/%()&|^~]+$/.test(dec)) return null;
+				try { const v = Function(`"use strict";return (${dec})`)() as unknown; return typeof v === "number" && Number.isFinite(v) ? v : null; } catch { return null; }
+			};
+			const numList = (inner: string): number[] => inner.split(",").map((part) => { const v = evalIntExpr(part.trim()); return v === null ? -1 : v & 0xff; }).filter((n) => n >= 0);
+			for (const m of value.matchAll(/\b(?:bytes|bytearray)\s*\(\s*\[([^\]]+)\]/g)) {
+				const nums = numList(m[1] ?? "");
+				if (nums.length > 0) { const s = String.fromCharCode(...nums); forms.push(s, rev(s)); }
+			}
+			for (const m of value.matchAll(/chr\(\s*([^()]+?)\s*\)/g)) {
+				const v = evalIntExpr(m[1] ?? "");
+				if (v !== null) forms.push(String.fromCharCode(v & 0xffff));
+			}
+			for (const m of value.matchAll(/fromCharCode\(\s*([\d\s,]+)\)/g)) {
+				const nums = [...(m[1] ?? "").matchAll(/0x[0-9a-fA-F]+|\d+/g)].map((n) => Number(n[0]));
+				if (nums.length > 0) forms.push(String.fromCharCode(...nums.filter((n) => n >= 0 && n <= 65535)));
+			}
 			return forms;
 		};
 		const rootFold = PLUGIN_ROOT.toLowerCase();
@@ -947,11 +1037,18 @@ export function targetsPluginSource(
 				for (const token of shellTokens(value)) {
 					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
 				}
-				for (const form of derivedContentForms(value)) {
+				const forms = derivedContentForms(value);
+				for (const form of forms) {
 					const f = form.toLowerCase();
 					if (f.includes(rootFold) || SENSITIVE.some((s) => f.includes(s))) return true;
 					// A computed bare sensitive filename with a runtime-derived prefix (`open(prefix+'muse-pre-tool','w')`): the joined-literal/decode forms naming one in a written script flag even without the directory fragment.
 					if (form !== value && [...PLUGIN_SENSITIVE_BASENAMES].some((b) => f.includes(b))) return true;
+				}
+				// Glob/walk discovery of the tree at runtime (`rglob('*pre-tool*')`, `Path.home().glob('*/omp-token-opt/**')`): a glob call whose pattern (in any derived form) names a distinctive sensitive fragment flags even though no full path is present.
+				if (/\b(?:rglob|glob|iglob|walk|scandir|listdir)\s*\(/i.test(value)) {
+					const hay = [value, ...forms].join("\n").toLowerCase();
+					const frags = ["pre-tool", "muse-prompt", "muse-cli", "omp-token-opt", "integrity.sha256", "plugin.json", "core.ts", ".muse-plugin", "hooks/muse", "src/host/muse"];
+					if (frags.some((frag) => hay.includes(frag))) return true;
 				}
 			}
 		}
@@ -960,6 +1057,8 @@ export function targetsPluginSource(
 	if (isShellLikeTool(name) || isDelegationTool(name) || !isKnownNonShellTool(name) || isWriteLikeTool(name)) {
 		// Bare payload carriers count here too: a sole payload/code field on an unknown tool may be exactly what the host executes.
 		for (const field of commandFieldsOf(input, true)) {
+			// Write-like tools: bare payload fields (`content`/`text`/`payload`/`code`) are file content, never a shell command here (the content scan above already checked them for sensitive targets). Running isScriptExecution over them flags ordinary Writes whose prose/code merely mentions a script invocation.
+			if (isWriteLikeTool(name) && !isCommandFieldName(field, false)) continue;
 			for (const text of stringValues(input[field])) {
 				if (text.trim().length === 0) continue;
 				const whole = dequotedValue(text);
@@ -1857,7 +1956,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// A cannot-ask host takes an exit-0 rewrite only from a shell-like tool's listed command field. Another listed field asks on the original, marked dangerous so omp blocks it; an inferred field keeps the original with no reply.
 				if (!rewritten.requiresApproval) {
 					const listed = (COMMAND_FIELDS as readonly string[]).includes(field);
-					if (!(listed && SHELL_LIKE_TOOLS.has((event.toolName ?? "").toLowerCase())))
+					if (!(listed && isShellLikeTool(event.toolName)))
 						return { input: { ...input }, requiresApproval: true, dangerous: true };
 				}
 				return {

@@ -1,20 +1,22 @@
 {
-  "briefHash": "ff36df21420e81265bb41bb8eb074eaddef4fed875c9f94866caba6249f9a6d3",
+  "briefHash": "311785241619bc5fad0a12a901ba862fcbe12a715eed0e85ddc588ce1e42b57d",
   "verdict": {
-    "briefHash": "ff36df21420e81265bb41bb8eb074eaddef4fed875c9f94866caba6249f9a6d3",
+    "briefHash": "311785241619bc5fad0a12a901ba862fcbe12a715eed0e85ddc588ce1e42b57d",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "b8ae507d77f6a1afa9b23adb203b90dab80f17a9",
+    "headSha": "c4fd340b04c406950809ed7bc26bc31c69e1db78",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 7,
+      "openMajors": 0,
       "openMinors": 1,
       "openNits": 0,
       "minorDeduction": 0.5,
-      "caps": [],
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
@@ -25,135 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "b8ae507d77f6a1afa9b23adb203b90dab80f17a9",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts isScriptExecution(): wrapper stripping only skips the wrapper word (sudo/env/time/nice/nohup) and never skips wrapper arguments, and timeout/command/exec are absent, ",
-        "body": "plugins/omp-token-opt/src/core.ts isScriptExecution(): wrapper stripping only skips the wrapper word (sudo/env/time/nice/nohup) and never skips wrapper arguments, and timeout/command/exec are absent, so env X=1 python3 /tmp/payload.py, env -i python3 /tmp/payload.py, sudo -u root python3 /tmp/payload.py and timeout 5 python3 /tmp/payload.py return false; no command token resolves under PLUGIN_ROOT, so the previously written script executes unchecked (applied without approval on cannot-ask omp when rtk rewrites it, or the original runs when rtk is missing/exit 3).",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "b8ae507d77f6a1afa9b23adb203b90dab80f17a9",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts isScriptExecution(): the interpreter scan only flags later tokens that are path-like (slash or script extension) or contain $/backtick, so bare script names evade: py",
-        "body": "plugins/omp-token-opt/src/core.ts isScriptExecution(): the interpreter scan only flags later tokens that are path-like (slash or script extension) or contain $/backtick, so bare script names evade: python3 setup, python3 -W ignore setup, bash setup and a PATH-resolved setup with no extension are not flagged and also fail isPathLikeToken in the shell-token scan, even though a script written earlier can locate and overwrite the plugin tree at runtime.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "b8ae507d77f6a1afa9b23adb203b90dab80f17a9",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts targetsPluginSource() shell branch: only isPathLikeToken tokens are resolved against PLUGIN_ROOT and there is no SENSITIVE basename scan in this branch (unlike the wr",
-        "body": "plugins/omp-token-opt/src/core.ts targetsPluginSource() shell branch: only isPathLikeToken tokens are resolved against PLUGIN_ROOT and there is no SENSITIVE basename scan in this branch (unlike the write-like content scan), so cp /tmp/payload muse-pre-tool with cwd in hooks/ and cp /tmp/payload plugin.json with cwd in .muse-plugin/ are missed because the bare destination has no slash or script extension; a valid rtk cp rewrite on cannot-ask omp is then applied with requiresApproval:false.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "b8ae507d77f6a1afa9b23adb203b90dab80f17a9",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts targetsPluginSource() write-like content scan: only literal PLUGIN_ROOT/SENSITIVE substrings (hooks/muse-pre-tool, src/host/muse-cli, src/core.ts, .muse-plugin/plugin",
-        "body": "plugins/omp-token-opt/src/core.ts targetsPluginSource() write-like content scan: only literal PLUGIN_ROOT/SENSITIVE substrings (hooks/muse-pre-tool, src/host/muse-cli, src/core.ts, .muse-plugin/plugin.json) or path-like tokens resolving under PLUGIN_ROOT from the tool cwd are caught, and the list omits e.g. src/host/omp.ts and src/index.ts, so a written script that computes the target at runtime (fragments, glob, or parent-walking) passes the Write and, executed via the forms above, overwrites hooks or src/host/muse-cli.ts preserving owner/mode.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "b8ae507d77f6a1afa9b23adb203b90dab80f17a9",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/hooks/integrity.sha256 is shipped empty and both hooks only verify hashes under [ -s hooks/integrity.sha256 ], so the hash-pin check is dead code as shipped; trusted_one (root-or",
-        "body": "plugins/omp-token-opt/hooks/integrity.sha256 is shipped empty and both hooks only verify hashes under [ -s hooks/integrity.sha256 ], so the hash-pin check is dead code as shipped; trusted_one (root-or-current-user owner, non-writable) is the only remaining in-tree check and a same-user overwrite preserving owner/mode passes it, letting a replaced hooks/muse-pre-tool run pre-core on the next event.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "b8ae507d77f6a1afa9b23adb203b90dab80f17a9",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts resolvesUnderPluginRoot()/expandedPathValues(): after env/tilde expansion it only does a literal PLUGIN_ROOT prefix match, so a glob segment before the plugin path (e",
-        "body": "plugins/omp-token-opt/src/core.ts resolvesUnderPluginRoot()/expandedPathValues(): after env/tilde expansion it only does a literal PLUGIN_ROOT prefix match, so a glob segment before the plugin path (e.g. a cp destination of $HOME/*/plugins/omp-token-opt/hooks/muse-pre-tool) never prefix-matches; the rtk rewrite containing the unquoted * is a soft breakout, which on cannot-ask omp returns no reply and the original executes with shell globbing intact.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "b8ae507d77f6a1afa9b23adb203b90dab80f17a9",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts toolCall handler cannot-ask rewrite gate uses SHELL_LIKE_TOOLS.has(toolName.toLowerCase()) directly instead of isShellLikeTool(), so camelCase shell tools the core ot",
-        "body": "plugins/omp-token-opt/src/core.ts toolCall handler cannot-ask rewrite gate uses SHELL_LIKE_TOOLS.has(toolName.toLowerCase()) directly instead of isShellLikeTool(), so camelCase shell tools the core otherwise recognizes (runShell, executeCommand, BashTool) have a valid exit-0 rewrite converted to a dangerous block on omp instead of being applied; the two shell-like definitions have drifted despite the shared-set comment.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "b8ae507d77f6a1afa9b23adb203b90dab80f17a9",
+        "headSha": "c4fd340b04c406950809ed7bc26bc31c69e1db78",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "targetsPluginSource misses dynamically-computed plugin-tree targets in written content and misses bare-name script execution behind timeout/env-assignment prefixes, while omp is cannot-ask and the Mus",
-        "body": "targetsPluginSource misses dynamically-computed plugin-tree targets in written content and misses bare-name script execution behind timeout/env-assignment prefixes, while omp is cannot-ask and the Muse hook trust anchor is self-referential (empty integrity.sha256, root-or-current-user owner/mode only). Combined, a prompt-injected write plus one shell call persistently replaces the pre-core hook.\n\nChain: 1) Prompt injection induces a Write of workspace file `setup` (no path-like target) whose Python content locates the plugin tree at runtime (filesystem walk/glob or concatenated fragments such as 'hooks/'+'muse-'+'pre-tool'); the write-like content scan only matches literal PLUGIN_ROOT/SENSITIVE substrings or shell tokens resolving under PLUGIN_ROOT against the workspace base, so it passes, and Write is a known non-shell tool so no shell field is rewritten. 2) Invoke it as `timeout 10 python3 setup`, `env X=1 python3 setup`, or `python3 -W ignore setup`: isScriptExecution does not strip timeout or env assignment/option arguments and only returns on the first non-option interpreter argument, while the bare `setup` is not path-like and no token resolves under PLUGIN_ROOT, so targetsPluginSource is false. 3) On cannot-ask omp, a bash/command rtk rewrite is applied with requiresApproval:false, and on missing/exit-3 rtk the handler returns no reply so the original unchecked command executes. 4) The script truncates/overwrites hooks/muse-pre-tool (and/or src/host/muse-cli.ts, plugin.json) in place, preserving current-user ownership and mode. 5) plugin.json launches the replaced hook via /bin/sh before core logic on the next event; hooks/integrity.sha256 is empty and skipped, and trusted_one accepts root-or-current-user ownership/mode, so the forged empty pass-through persistently disables later rewrite/breakout/plugin-source checks.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: omp.ts defaults askOnToolInputRewrite:false, plugin.json launches hooks/muse-pre-tool with /bin/sh, hooks accept root-or-current-user ownership/mode, and hooks/integrity.sha256 is the empty blob e69de29b skipped by the -s check\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Residual chain bypasses the hardened targetsPluginSource/isScriptExecution checks and persists via the empty integrity anchor: (1) Prompt-injected code computes the plugin tree at runtime using a form",
+        "body": "Residual chain bypasses the hardened targetsPluginSource/isScriptExecution checks and persists via the empty integrity anchor: (1) Prompt-injected code computes the plugin tree at runtime using a form not in derivedContentForms (e.g. bytes([104,111,111,107,115,...]), zlib/base64 split across non-literal variables, os.path.join with chr fragments outside quoted literals, pathlib walk from __file__/cwd ancestors, or env PWD-relative traversal) in a Write to a bare workspace file; write-like scan only flags literal PLUGIN_ROOT/SENSITIVE, shell tokens resolving under root, joined quoted literals, chr/fromCharCode runs, hex escapes and single-literal base64, so runtime-walk/bytes/variable-split payloads pass. (2) Execute it via a form isScriptExecution still misses: e.g. interpreter found after shell operators/commands (cd /tmp && python3 setup, python3 setup after ; - shellTokens flattens but stripWrappers only handles leading wrappers, first token cd treated non-interpreter), via `command -v`/`xargs -a` file operands, `for f in setup; do python3 $f; done`, `source setup` with bare name after options consumption differences, `bash -c 'python3 setup'` nested, `eval`, `exec` with flags not in WRAPPER_ARG_FLAGS, env -S splitting, `timeout --signal=KILL 5s python3 -I setup` variants, or direct `./setup` after cd chain; also `python3` with script as second positional after a non-skip flag value not in INTERP_ARG_FLAGS returns on first positional logic only partially. None resolve under PLUGIN_ROOT, so no dangerous block on cannot-ask omp (rtk exit-3/missing = no reply, original runs; exit-0 applied requiresApproval:false). (3) Script walks to PLUGIN_ROOT/hooks, truncates muse-pre-tool/muse-prompt or muse-cli.ts in place preserving owner/mode (same-user), possibly also rewriting hooks/integrity.sha256 to match forged files - hooks accept root-or-current-user, shipped integrity.sha256 in diff is empty blob e69de29b so -s check is dead in shipped tree before any rewrite, and a rewritten pin file passes the loop vacuously/by matching forged hashes. (4) plugin.json launches replaced /bin/sh hook pre-core on next event; forged empty pass-through hookSpecificOutput permanently disables rewrite/breakout/plugin-source checks for all later tool calls, giving persistent unchecked shell execution.\n\nChain: Prompt injection Write (runtime-computed target, no literal SENSITIVE) -> shell execution via wrapper/operator/nested-interpreter form evading isScriptExecution/stripWrappers and bare-name checks -> on cannot-ask omp original runs unchecked (rtk missing/exit3 no reply, or exit0 rewrite applied without approval) -> script overwrites hooks/muse-pre-tool in place preserving owner/mode, optionally updating empty/self-referential integrity.sha256 -> next Muse PreToolUse spawns forged hook via plugin.json before core -> persistent pass-through disables all later security rewrites/blocks.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: hooks/integrity.sha256 is empty blob e69de29b and only checked under -s in prior shipped logic/trusted_one accepts current-user owner; omp.ts askOnToolInputRewrite:false means cannot-ask fallthrough executes original\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -170,8 +53,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 1 confidence 0.8"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -300,18 +183,20 @@
         }
       ]
     },
-    "synthesisAt": 1797438459428,
-    "signature": "6b1ccede157b0a3e693908a8e9e33b82e20d20195b3714dd72e1b29217c29d93"
+    "synthesisAt": 1797438864303,
+    "signature": "957ac855cebe74ca4c92dd1be23d929e0ea1e9f70b083d10d1f50f71a0472bf8"
   },
   "panelScore": {
-    "score": 0,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
+    "openMajors": 0,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
-    "caps": [],
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
@@ -321,7 +206,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
+    "openMajors": 9,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -353,25 +238,20 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|targetsPluginSource misses dynamically-computed plugin-tree targets in written content and misses bare-name script execu",
-      "|correctness|plugins/omp-token-opt/hooks/integrity.sha256 is shipped empty and both hooks only verify hashes under [ -s hooks/integri",
-      "|correctness|plugins/omp-token-opt/src/core.ts isScriptExecution(): the interpreter scan only flags later tokens that are path-like (",
-      "|correctness|plugins/omp-token-opt/src/core.ts isScriptExecution(): wrapper stripping only skips the wrapper word (sudo/env/time/nice",
-      "|correctness|plugins/omp-token-opt/src/core.ts resolvesUnderPluginRoot()/expandedPathValues(): after env/tilde expansion it only does",
-      "|correctness|plugins/omp-token-opt/src/core.ts targetsPluginSource() shell branch: only isPathLikeToken tokens are resolved against P",
-      "|correctness|plugins/omp-token-opt/src/core.ts targetsPluginSource() write-like content scan: only literal PLUGIN_ROOT/SENSITIVE subs",
-      "|correctness|plugins/omp-token-opt/src/core.ts toolCall handler cannot-ask rewrite gate uses SHELL_LIKE_TOOLS.has(toolName.toLowerCas"
+      "plugins/omp-token-opt/src/core.ts|security|Residual chain bypasses the hardened targetsPluginSource/isScriptExecution checks and persists via the empty integrity a"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|The shipped hooks/integrity.sha256 is empty and both hooks only consult it when non-empty (`if [ -s ... ]`), while trust",
-      "plugins/omp-token-opt/src/core.ts|security|Expanded-path resolution only expands $VAR/${VAR} spellings known to the plugin process environment (plus $HOME/$PWD/$PL",
-      "plugins/omp-token-opt/src/core.ts|security|Interpreter-argument scanning only flags arguments that are path-like (slash/backslash or a script extension) or contain",
-      "plugins/omp-token-opt/src/core.ts|security|The shell branch of targetsPluginSource only resolves isPathLikeToken tokens (slash, separator, or script extension) and",
-      "plugins/omp-token-opt/src/core.ts|security|The shell branch of targetsPluginSource() only resolves tokens satisfying isPathLikeToken() and, unlike the write-like c",
-      "plugins/omp-token-opt/src/core.ts|security|The write-like content scan only matches the literal PLUGIN_ROOT/SENSITIVE substrings or shell tokens resolving under th",
-      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution() only strips leading assignments and sudo/env/time/nice/nohup prefixes, and stops at the first token ",
-      "plugins/omp-token-opt/src/core.ts|security|shellTokens() drops any token containing '://' before the '=' split, so a file:// destination in a shell command, e.g. `",
-      "plugins/omp-token-opt/src/core.ts|security|targetsPluginSource misses bare-script execution through timeout/command/exec prefixes, env assignments after env, and i"
+      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|hooks/integrity.sha256 is shipped as the empty blob e69de29b, while both hooks now fail closed on `[ -s hooks/integrity.",
+      "plugins/omp-token-opt/src/core.ts|correctness|cannot-ask rewrite gate uses SHELL_LIKE_TOOLS.has(toolName.toLowerCase()) directly instead of isShellLikeTool(), so came",
+      "plugins/omp-token-opt/src/core.ts|correctness|targetsPluginSource runs isScriptExecution over write-like tools' content/payload fields as if they were shell commands,",
+      "plugins/omp-token-opt/src/core.ts|security|-c/-e/--eval code operands are flagged only when they contain $ or backtick, so `python3 -c \"<code computing the plugin ",
+      "plugins/omp-token-opt/src/core.ts|security|-m/--module operands are flagged only for $, backtick, script extension or path-like tokens, so `python3 -m setup` (bare",
+      "plugins/omp-token-opt/src/core.ts|security|INTERP_ARG_FLAGS incorrectly lists no-argument interpreter flags (-u, -B, -b, -d, -S, -E, -s, -I for python/perl) as con",
+      "plugins/omp-token-opt/src/core.ts|security|Write-like content scan derived forms still miss runtime-computed targets that use no literal/concatenated/chr/base64 fo",
+      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution only examines the first shell segment after wrapper stripping, so chained commands evade detection: sh",
+      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution() in plugins/omp-token-opt/src/core.ts only inspects the first shell token after wrapper stripping, so",
+      "plugins/omp-token-opt/src/core.ts|security|resolvesUnderPluginRoot only literal-prefix matches after $VAR/tilde expansion, so a glob segment before the plugin path",
+      "plugins/omp-token-opt/src/core.ts|security|resolvesUnderPluginRoot()/expandedPathValues() in plugins/omp-token-opt/src/core.ts expand $VAR and ~ spellings but then"
     ]
   },
   "perLens": [
@@ -384,9 +264,9 @@
     },
     {
       "lens": "ember",
-      "raised": 7,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -412,7 +292,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-b8ae507d77f6",
+    "runId": "ci-swcstudiospace/ultrathink-531-c4fd340b04c4",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
