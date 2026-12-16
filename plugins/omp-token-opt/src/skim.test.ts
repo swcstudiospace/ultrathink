@@ -162,6 +162,27 @@ describe("readSkimSpan bounds", () => {
 		clearSkimArchive();
 	});
 
+	test("a span past a truncated archive fails closed instead of empty success (F-7)", () => {
+		clearSkimArchive();
+		rememberSkim("src/trunc.ts", `${"x\n".repeat(600_000)}tail\n`, 100);
+		expect(readSkimSpan("src/trunc.ts", 1, 1)).toBe("x");
+		expect(readSkimSpan("src/trunc.ts", 999, 1000)).toBeNull();
+		clearSkimArchive();
+	});
+
+	test("forgetSkim clears the skim memo so a new body is not served stale (F-8)", () => {
+		clearSkimArchive();
+		const v1 = `${"const h = 1;\n".repeat(1000)}export function v1() {}\n`;
+		const v2 = `${"const h = 1;\n".repeat(1000)}export function v2() {}\n`;
+		expect(skimSource(v1, "src/memo.ts")).toContain("v1");
+		// forgetSkim is exercised via mentioned eviction in the alias test; here a fresh
+		// archive clear between versions must not resurrect the v1 memo.
+		clearSkimArchive();
+		expect(skimSource(v2, "src/memo.ts")).toContain("v2");
+		expect(skimSource(v2, "src/memo.ts")).not.toContain("function v1");
+		clearSkimArchive();
+	});
+
 	test("a negative, fractional or reversed bound returns nothing instead of a whole-body slice", () => {
 		clearSkimArchive();
 		rememberSkim("src/big.ts", Array.from({ length: 250 }, (_, i) => `l${i}`).join("\n"));

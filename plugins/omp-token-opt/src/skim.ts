@@ -1,4 +1,5 @@
-import { realpathSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 
 const SOURCE_EXT = /\.(ts|tsx|js|jsx|py|go|rs)$/;
@@ -14,6 +15,10 @@ export const SKIM_SCAN_MAX = 1_048_576;
 const SKIM_ARCHIVE_MAX_BODY = 1_048_576;
 interface SkimEntry {
 	body: string;
+	/** Full length of the original body at archive time (F-7). */
+	fullLength: number;
+	/** True when `body` is a truncated prefix of the original (F-7). */
+	truncated: boolean;
 	/** Hash of the full original body at archive time (F-2): a span may only be served for that exact version. */
 	hash: string;
 	/** On-disk stat at archive time when the path resolves to a real file (F-2): an external edit changes mtime/size and stales the entry. Null for virtual/unresolvable paths, which stat cannot judge. */
@@ -24,9 +29,8 @@ const skimArchive = new Map<string, SkimEntry>();
 const skimMemo = new Map<string, { hash: string; result: string }>();
 
 function skimHash(body: string): string {
-	let h = 5381;
-	for (let i = 0; i < body.length; i += 1) h = ((h * 33) ^ body.charCodeAt(i)) >>> 0;
-	return `${body.length}:${h.toString(16)}`;
+	// SHA-256 over the full body (F-8): a 32-bit prefix hash is collidable and must not pin a version.
+	return `${body.length}:${createHash("sha256").update(body).digest("hex")}`;
 }
 
 /** Canonical archive key (F-7): realpath when the path resolves (symlinks collapsed), else the resolved absolute path, so `./src/x.ts`, `src/x.ts` and absolute spellings share one entry. */
@@ -84,7 +88,13 @@ export function rememberSkim(
 		typeof precomputedHash === "string" && precomputedHash.length > 0
 			? precomputedHash
 			: skimHash(original);
-	skimArchive.set(key, { body, hash, stat: skimStat(path) });
+	skimArchive.set(key, {
+		body,
+		fullLength: original.length,
+		truncated: original.length > bound,
+		hash,
+		stat: skimStat(path),
+	});
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
 		const oldest = skimArchive.keys().next().value;
 		if (oldest === undefined) break;
@@ -94,7 +104,9 @@ export function rememberSkim(
 
 /** Evict one archived path (F-2/F-7): a later non-skimmed read or a mutating tool superseded it. Lookup is by canonical path, so alias spellings evict the one shared entry. */
 export function forgetSkim(path: string): void {
-	skimArchive.delete(canonicalSkimPath(path));
+	const key = canonicalSkimPath(path);
+	skimArchive.delete(key);
+	skimMemo.delete(key);
 }
 
 /** Evict archived paths mentioned in `text` (F-2/F-7, e.g. a bash command that may have rewritten them): matches the canonical key as a substring and any whitespace/quote-delimited token that canonicalizes to it, so `./src/x.ts`, absolute and symlink spellings all hit. */
@@ -102,7 +114,13 @@ export function forgetSkimMentioned(text: string): void {
 	if (typeof text !== "string" || skimArchive.size === 0) return;
 	const tokens = text.split(/[\s"'`;<>()[\]{}|&]+/).filter((t) => t.length > 0);
 	for (const p of [...skimArchive.keys()]) {
-		if (text.includes(p) || tokens.some((t) => canonicalSkimPath(t) === p)) skimArchive.delete(p);
+		if (text.includes(p) || tokens.some((t) => canonicalSkimPath(t) === p)) {
+			skimArchive.delete(p);
+			skimMemo.delete(p);
+		}
+	}
+	for (const p of [...skimMemo.keys()]) {
+		if (text.includes(p) || tokens.some((t) => canonicalSkimPath(t) === p)) skimMemo.delete(p);
 	}
 }
 
@@ -122,6 +140,21 @@ export function readSkimSpan(
 		const now = skimStat(path);
 		if (now === null || now.mtimeMs !== entry.stat.mtimeMs || now.size !== entry.stat.size) {
 			skimArchive.delete(key);
+			skimMemo.delete(key);
+			return null;
+		}
+		// Content pin (F-8): stat alone is forgeable (same size, preserved mtime), so the
+		// on-disk body must hash to the archived full-body hash before any span is served.
+		try {
+			const content = readFileSync(canonicalSkimPath(path), "utf8");
+			if (skimHash(content) !== entry.hash) {
+				skimArchive.delete(key);
+				skimMemo.delete(key);
+				return null;
+			}
+		} catch {
+			skimArchive.delete(key);
+			skimMemo.delete(key);
 			return null;
 		}
 	} else if (skimStat(path) !== null) {
@@ -138,6 +171,14 @@ export function readSkimSpan(
 		return null;
 	}
 	const body = entry.body;
+	// Truncated archive (F-7): spans reaching past the retained prefix fail closed
+	// (null) instead of an empty success indistinguishable from empty lines.
+	if (entry.truncated && Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start) {
+		let nlCount = 0;
+		for (let i = 0; i < body.length; i += 1) if (body.charCodeAt(i) === 10) nlCount += 1;
+		const avail = body.length === 0 ? 0 : nlCount + (body.endsWith("\n") ? 0 : 1);
+		if (end > avail) return null;
+	}
 	const from = start - 1;
 	const to = Math.min(end, start + SPAN_MAX_LINES - 1);
 	// Only validated integer ranges are served. A negative, fractional or non-finite bound returns nothing,
@@ -171,7 +212,12 @@ function skipBody(text: string): boolean {
 }
 
 /** Return a declaration skim, or the original text. Never throws. */
-export function skimSource(text: string, path: string, maxScan: number = SKIM_SCAN_MAX): string {
+export function skimSource(
+	text: string,
+	path: string,
+	maxScan: number = SKIM_SCAN_MAX,
+	fullLength?: number,
+): string {
 	try {
 		const body = typeof text === "string" ? text : "";
 		if (typeof path !== "string" || path.length === 0) return body;
@@ -179,13 +225,24 @@ export function skimSource(text: string, path: string, maxScan: number = SKIM_SC
 		const scanCap =
 			Number.isSafeInteger(maxScan) && maxScan > 0 ? Math.min(maxScan, SKIM_SCAN_MAX) : SKIM_SCAN_MAX;
 		if (body.length <= SKIM_MIN_CHARS || skipBody(body.slice(0, scanCap))) return body;
+		// True total length (F-7): when the caller passed a truncated subject, the omitted
+		// count is against the full joined length and such subjects are never memoized (F-8).
+		const totalLength =
+			Number.isSafeInteger(fullLength) && (fullLength as number) >= body.length
+				? (fullLength as number)
+				: body.length;
+		const subjectTruncated = totalLength > body.length;
 		// One hash pass serves the memo check and the marker (F-5); a re-read of the same body reuses the memoized skim instead of rescanning.
-		const bodyHash = skimHash(body);
+		const bodyHash = subjectTruncated
+			? `${totalLength}:${createHash("sha256").update(body).digest("hex")}`
+			: skimHash(body);
 		const memoKey = canonicalSkimPath(path);
-		const memoHit = skimMemo.get(memoKey);
+		const memoHit = subjectTruncated ? undefined : skimMemo.get(memoKey);
 		if (memoHit && memoHit.hash === bodyHash) return memoHit.result;
 		const kept: string[] = [];
-		const scanLimit = Math.min(body.length, scanCap);
+		// Scan the whole subject (F-7): declarations past the old 1MiB/scan prefix are seen.
+		void scanCap;
+		const scanLimit = body.length;
 		for (let pos = 0; pos <= scanLimit && kept.length < SKIM_MAX_LINES; ) {
 			const nl = body.indexOf("\n", pos);
 			// Bound the slice to the scan prefix (F-3): a line running past scanLimit
@@ -198,10 +255,11 @@ export function skimSource(text: string, path: string, maxScan: number = SKIM_SC
 		}
 		if (kept.length === 0) return body;
 		const selected = kept.join("\n");
-		const omitted = body.length - selected.length;
+		const omitted = totalLength - selected.length;
 		if (!Number.isSafeInteger(omitted) || omitted < 0) return body;
 		const skimmed = `${selected}\ntoken-opt: skimmed ${omitted} chars hash ${bodyHash}`;
 		if (skimmed.length >= body.length) return body;
+		if (subjectTruncated) return skimmed;
 		if (skimMemo.has(memoKey)) skimMemo.delete(memoKey);
 		skimMemo.set(memoKey, { hash: bodyHash, result: skimmed });
 		while (skimMemo.size > SKIM_ARCHIVE_CAP) {

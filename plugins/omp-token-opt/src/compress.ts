@@ -1,4 +1,5 @@
 import { estimateTokens } from "./estimate.ts";
+import { escapeSequenceEndAt } from "./normalize.ts";
 
 const NOOP_UNDER = 4000;
 export const DEFAULT_CAP = 6000;
@@ -222,6 +223,29 @@ function collapseDuplicateLines(text: string): string {
 	return out.join("\n");
 }
 
+const ESCAPE_INTRO_RE_C = /[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/g;
+
+/** Advance/truncate cuts spanning an escape sequence (F-1): a head cut inside a sequence truncates at its introducer; a tail cut inside one advances past its end, so payload suffixes never ship as plain text on flag-off paths. */
+function escapeAdjustedCuts(text: string, headEnd: number, tailStart: number): [number, number] {
+	let head = headEnd;
+	let tail = tailStart;
+	try {
+		ESCAPE_INTRO_RE_C.lastIndex = 0;
+		let m: RegExpExecArray | null;
+		while ((m = ESCAPE_INTRO_RE_C.exec(text)) !== null && m.index < tail) {
+			const seqEnd = escapeSequenceEndAt(text, m.index);
+			if (m.index < head && seqEnd > head) head = m.index;
+			if (m.index < tail && seqEnd > tail) tail = seqEnd;
+			ESCAPE_INTRO_RE_C.lastIndex = Math.max(seqEnd, m.index + 1);
+		}
+	} catch {
+		// fall through with unadjusted cuts
+	} finally {
+		ESCAPE_INTRO_RE_C.lastIndex = 0;
+	}
+	return [head, tail];
+}
+
 export function headTail(text: string, cap: number): string {
 	const headLen = Math.floor(cap * 0.6);
 	const tailLen = cap - headLen;
@@ -237,6 +261,7 @@ export function headTail(text: string, cap: number): string {
 		const first = text.charCodeAt(tailStart);
 		if (first >= 0xdc00 && first <= 0xdfff) tailStart += 1;
 	}
+	[headEnd, tailStart] = escapeAdjustedCuts(text, headEnd, tailStart);
 	const isRI = (cp: number): boolean => cp >= 0x1f1e6 && cp <= 0x1f1ff;
 	const cpLen = (cp: number): number => (cp > 0xffff ? 2 : 1);
 	// Decodes the last code point before `end` (a lone surrogate decodes as itself).
@@ -446,6 +471,7 @@ export function headTailWithin(text: string, cap: number): string {
 		let end = Math.max(0, cap);
 		const last = end > 0 ? text.charCodeAt(end - 1) : 0;
 		if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+		[end] = escapeAdjustedCuts(text, end, end);
 		return text.slice(0, end);
 	}
 	const headLen = Math.floor(budget * 0.6);
@@ -461,6 +487,7 @@ export function headTailWithin(text: string, cap: number): string {
 		const first = text.charCodeAt(tailStart);
 		if (first >= 0xdc00 && first <= 0xdfff) tailStart += 1;
 	}
+	[headEnd, tailStart] = escapeAdjustedCuts(text, headEnd, tailStart);
 	const isRI = (cp: number): boolean => cp >= 0x1f1e6 && cp <= 0x1f1ff;
 	const cpLen = (cp: number): number => (cp > 0xffff ? 2 : 1);
 	// Decodes the last code point before `end` (a lone surrogate decodes as itself).

@@ -579,7 +579,68 @@ function boundedJoined(
 	const rawTailStart = Math.max(0, length - tailLen);
 	// Never splice a tail fragment that began inside an escape sequence whose introducer was
 	// omitted (F-2): advance past the spanning sequence so its payload cannot reappear as text.
-	const tailStart = tailLen > 0 ? escapeAdjustedTailStart(texts, rawTailStart) : length;
+	let tailStart = tailLen > 0 ? escapeAdjustedTailStart(texts, rawTailStart) : length;
+	// Grapheme/RI-adjust the virtual tail start (F-3): drop extend orphans and a lone
+	// second-regional-indicator, judged in original joined coordinates, so bounded.tail
+	// never begins mid-flag.
+	if (tailStart > 0 && tailStart < length) {
+		const isRIcp = (cp: number): boolean => cp >= 0x1f1e6 && cp <= 0x1f1ff;
+		const cpAtV = (pos: number): number => {
+			const s = joinedSlice(texts, pos, Math.min(length, pos + 2));
+			return s.length > 0 ? (s.codePointAt(0) ?? 0) : 0;
+		};
+		const prevCpV = (end: number): { cp: number; start: number } | null => {
+			if (end <= 0) return null;
+			const s = joinedSlice(texts, Math.max(0, end - 2), end);
+			if (s.length === 0) return null;
+			const lastU = s.charCodeAt(s.length - 1);
+			if (lastU >= 0xdc00 && lastU <= 0xdfff && s.length > 1) {
+				const hi = s.charCodeAt(s.length - 2);
+				if (hi >= 0xd800 && hi <= 0xdbff)
+					return { cp: 0x10000 + ((hi - 0xd800) << 10) + (lastU - 0xdc00), start: end - 2 };
+			}
+			return { cp: lastU, start: end - 1 };
+		};
+		const firstU = joinedSlice(texts, tailStart, Math.min(length, tailStart + 1)).charCodeAt(0);
+		if (firstU >= 0xdc00 && firstU <= 0xdfff) tailStart += 1;
+		let riRunStartV = -1;
+		for (;;) {
+			const beforeV = tailStart;
+			while (tailStart < length) {
+				const cp = cpAtV(tailStart);
+				const ext =
+					cp === 0x200d ||
+					cp === 0x20e3 ||
+					(cp >= 0xfe00 && cp <= 0xfe0f) ||
+					(cp >= 0xe0100 && cp <= 0xe01ef) ||
+					(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+					(MARK_CF_RE !== null && MARK_CF_RE.test(String.fromCodePoint(cp)));
+				if (isRIcp(cp) || !ext) break;
+				tailStart += cp > 0xffff ? 2 : 1;
+			}
+			if (tailStart < length && isRIcp(cpAtV(tailStart))) {
+				if (prevCpV(tailStart)?.cp === 0x200d) {
+					tailStart += 2;
+				} else {
+					let runStart = tailStart;
+					let count = 0;
+					for (let e = tailStart; e > 0; ) {
+						const p = prevCpV(e);
+						if (!p || !isRIcp(p.cp)) break;
+						if (prevCpV(p.start)?.cp === 0x200d) break;
+						runStart = p.start;
+						count += 1;
+						e = p.start;
+					}
+					if (runStart !== riRunStartV) {
+						riRunStartV = runStart;
+						if (count % 2 === 1) tailStart += 2;
+					}
+				}
+			}
+			if (tailStart === beforeV) break;
+		}
+	}
 	const tail = tailStart < length ? joinedTailSlice(texts, length - tailStart) : "";
 	return { text: `${prefix}\n${tail}`, length, truncated: true, prefix, tail };
 }
@@ -616,18 +677,59 @@ function emissionFromBounded(
 		}
 		let rawTail = bounded.tail.slice(tailOff);
 		let drop = 0;
-		if (rawTail.charCodeAt(0) >= 0xdc00 && rawTail.charCodeAt(0) <= 0xdfff) drop = 1;
-		while (drop < rawTail.length) {
-			const cp = rawTail.codePointAt(drop) ?? 0;
-			const extend =
-				cp === 0x200d ||
-				cp === 0x20e3 ||
-				(cp >= 0xfe00 && cp <= 0xfe0f) ||
-				(cp >= 0xe0100 && cp <= 0xe01ef) ||
-				(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
-				(MARK_CF_RE !== null && MARK_CF_RE.test(String.fromCodePoint(cp)));
-			if (!extend || (cp >= 0x1f1e6 && cp <= 0x1f1ff)) break;
-			drop += cp > 0xffff ? 2 : 1;
+		// Extend-orphan + RI-parity drops (F-3): judged in bounded.tail coordinates so a
+		// tailLen re-cut landing on the second regional indicator drops that orphan half-flag.
+		{
+			const isRIcp = (cp: number): boolean => cp >= 0x1f1e6 && cp <= 0x1f1ff;
+			const decodePrevIn = (e: number): { cp: number; start: number } | null => {
+				if (e <= 0) return null;
+				const s = bounded.tail;
+				const lastU = s.charCodeAt(e - 1);
+				if (lastU >= 0xdc00 && lastU <= 0xdfff && e > 1) {
+					const hi = s.charCodeAt(e - 2);
+					if (hi >= 0xd800 && hi <= 0xdbff)
+						return { cp: 0x10000 + ((hi - 0xd800) << 10) + (lastU - 0xdc00), start: e - 2 };
+				}
+				return { cp: lastU, start: e - 1 };
+			};
+			for (;;) {
+				const beforeDrop = drop;
+				const pos0 = tailOff + drop;
+				if (pos0 < bounded.tail.length) {
+					const u = bounded.tail.charCodeAt(pos0);
+					if (u >= 0xdc00 && u <= 0xdfff) drop += 1;
+				}
+				while (tailOff + drop < bounded.tail.length) {
+					const cp = bounded.tail.codePointAt(tailOff + drop) ?? 0;
+					if (isRIcp(cp)) break;
+					const extend =
+						cp === 0x200d ||
+						cp === 0x20e3 ||
+						(cp >= 0xfe00 && cp <= 0xfe0f) ||
+						(cp >= 0xe0100 && cp <= 0xe01ef) ||
+						(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+						(MARK_CF_RE !== null && MARK_CF_RE.test(String.fromCodePoint(cp)));
+					if (!extend) break;
+					drop += cp > 0xffff ? 2 : 1;
+				}
+				const pos = tailOff + drop;
+				if (pos < bounded.tail.length && isRIcp(bounded.tail.codePointAt(pos) ?? 0)) {
+					if (decodePrevIn(pos)?.cp === 0x200d) {
+						drop += 2;
+					} else {
+						let offset = 0;
+						for (let e = pos; e > 0; ) {
+							const d = decodePrevIn(e);
+							if (!d || !isRIcp(d.cp)) break;
+							if (decodePrevIn(d.start)?.cp === 0x200d) break;
+							offset += 1;
+							e = d.start;
+						}
+						if (offset % 2 === 1) drop += 2;
+					}
+				}
+				if (drop === beforeDrop) break;
+			}
 		}
 		rawTail = rawTail.slice(drop);
 		const tailInfo = balanceInfo(rawTail, tailLen);
@@ -654,6 +756,66 @@ function emissionFromBounded(
 		trimUnterminatedEscape(graphemeSafeSlice(bounded.prefix, limit)),
 		limit,
 	);
+}
+
+/** Re-cut an already-marked emission to a smaller cap preserving the true omitted count (F-2): the old marker's omission is added back instead of being recomputed from truncated text. */
+function recutMarkedOmitted(text: string, cap: number): string {
+	const m = text.match(/^([\s\S]*?)\n… omitted (\d+) chars …\n([\s\S]*)$/);
+	if (!m) return headTailWithin(text, cap);
+	const head = m[1] ?? "";
+	const tail = m[3] ?? "";
+	const oldOmitted = Number(m[2]);
+	if (!Number.isSafeInteger(oldOmitted) || oldOmitted < 0) return headTailWithin(text, cap);
+	const trueLen = head.length + tail.length + oldOmitted;
+	let omitted = trueLen;
+	for (let i = 0; i < 4; i += 1) {
+		const markerLen = `\n… omitted ${omitted} chars …\n`.length;
+		const budget = Math.max(0, cap - markerLen);
+		const hl = Math.floor(budget * 0.6);
+		const tl = budget - hl;
+		const h = graphemeSafeSlice(head, hl);
+		let t = tail.slice(Math.max(0, tail.length - tl));
+		let d = 0;
+		while (d < t.length) {
+			const cp = t.codePointAt(d) ?? 0;
+			if (cp >= 0xdc00 && cp <= 0xdfff) {
+				d += 1;
+				continue;
+			}
+			const ext =
+				cp === 0x200d ||
+				(cp >= 0xfe00 && cp <= 0xfe0f) ||
+				(cp >= 0xe0100 && cp <= 0xe01ef) ||
+				(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+				(MARK_CF_RE !== null && MARK_CF_RE.test(String.fromCodePoint(cp)));
+			if (!ext) break;
+			d += cp > 0xffff ? 2 : 1;
+		}
+		t = t.slice(d);
+		if (t.length > 0) {
+			const cp0 = t.codePointAt(0) ?? 0;
+			if (cp0 >= 0x1f1e6 && cp0 <= 0x1f1ff) {
+				const before = tail.slice(0, tail.length - t.length);
+				let cnt = 0;
+				for (let e = before.length; e > 0; ) {
+					const lastU = before.charCodeAt(e - 1);
+					const start =
+						lastU >= 0xdc00 && lastU <= 0xdfff && e > 1 && before.charCodeAt(e - 2) >= 0xd800 && before.charCodeAt(e - 2) <= 0xdbff
+							? e - 2
+							: e - 1;
+					const cp = before.codePointAt(start) ?? 0;
+					if (cp < 0x1f1e6 || cp > 0x1f1ff) break;
+					cnt += 1;
+					e = start;
+				}
+				if (cnt % 2 === 1) t = t.slice(2);
+			}
+		}
+		omitted = Math.max(0, trueLen - h.length - t.length);
+		const out = `${h}\n… omitted ${omitted} chars …\n${t}`;
+		if (out.length <= cap) return out;
+	}
+	return graphemeSafeSlice(text, cap);
 }
 
 function l2Key(tenant: string, key: string): string {
@@ -1203,9 +1365,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		let cur = balanceDirectionalIsolates(text, cap);
 		for (let i = 0; i < 3 && cur.length > cap; i += 1) {
 			const shrunk = shrinkToolText(cur, cap, true).text;
-			cur = balanceDirectionalIsolates(shrunk.length < cur.length ? shrunk : headTailWithin(cur, cap), cap);
+			cur = balanceDirectionalIsolates(
+				shrunk.length < cur.length ? shrunk : recutMarkedOmitted(cur, cap),
+				cap,
+			);
 		}
-		return cur.length <= cap ? cur : balanceDirectionalIsolates(headTailWithin(cur, cap), cap);
+		return cur.length <= cap ? cur : balanceDirectionalIsolates(recutMarkedOmitted(cur, cap), cap);
 	}
 
 	function activeSession(): string {
@@ -1508,7 +1673,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (typeof event.input?.path === "string") forgetSkim(event.input.path);
 				if (event.toolName === "bash" && typeof event.input?.command === "string")
 					forgetSkimMentioned(event.input.command);
-				clearSkimArchive();
+				// No blanket eviction (F-6): read-only intervening results (grep/glob/bash
+				// listings) must not destroy the archive a later read_span depends on; only
+				// path-specific or bash-mentioned evictions above apply.
 			}
 			if (event.isError) {
 				// No replacement may be returned (or booked) when the host cannot apply one (F-6).
@@ -1571,7 +1738,35 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						}
 						return { text: FAIL_CLOSED_TEXT };
 					}
-					return undefined;
+					// Flag-off fail-closed retry (F-4/F-9): emit a booked capped emission, never
+					// undefined (host would emit the raw oversize error and bypass the budget).
+					try {
+						const capE = capNow();
+						const ets = event.texts;
+						if (ets.length > 0 && ets.every((t) => typeof t === "string")) {
+							const be = boundedJoined(ets as string[], capE, capE);
+							const emittedE = be.truncated
+								? emissionFromBounded(be, capE)
+								: headTailWithin(be.text, capE);
+							const beBaseline = Math.ceil(be.length / 4);
+							bookTelescoped(beBaseline, beBaseline, emittedE);
+							return { text: emittedE };
+						}
+					} catch {
+						// fall through to spent fail-closed text below
+					}
+					try {
+						spendBudget(FAIL_CLOSED_TEXT);
+					} catch {
+						// fail open on bookkeeping
+					}
+					return { text: FAIL_CLOSED_TEXT };
+				}
+				// Under-cap flag-off error: host emits the original, so charge it (F-9).
+				try {
+					spendBudget(b.text);
+				} catch {
+					// fail open on bookkeeping
 				}
 				return undefined;
 			}
@@ -1593,8 +1788,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					? alreadyNormalized
 						? finalizeAlreadyNormalized(text, capNow())
 						: finalizeNormalized(normalizeBounded(text, capNow()), capNow())
-					: // Flag-off oversize (incl. editable-source) text is still capped (F-1).
-						(text.length > capNow() ? headTailWithin(text, capNow()) : text),
+					: // Flag-off oversize (incl. editable-source) text is still capped (F-1);
+						// already-normalized marked text re-cuts preserving true omission (F-2).
+						(text.length > capNow()
+							? alreadyNormalized
+								? recutMarkedOmitted(text, capNow())
+								: headTailWithin(text, capNow())
+							: text),
 			});
 			// Bounded join first (F-3): cap-independent full joins/scans (empty check,
 			// dedupe hash, skim, baseline) must not run over unbounded attacker text
@@ -1723,11 +1923,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// skimmed result, then shrink to cap so estimates match the emitted text.
 				// Cap-scaled skim scan (F-5): per-call hash/scan work shrinks with the tier
 				// instead of staying at SKIM_SCAN_MAX however tight capNow() gets.
-				const skimScanBound = Math.min(SKIM_SCAN_MAX, Math.max(capNow(), capNow() * 8));
+				// Full subject up to SKIM_SCAN_MAX (F-7): declarations and the skimmed count
+				// are against the true joined length, not a cap-scaled prefix.
 				const skimSubject = bounded
-					? joinedSlice(texts as string[], 0, skimScanBound)
-					: joined.slice(0, skimScanBound);
-				const skimmedRaw = skimSource(skimSubject, event.input.path, skimScanBound);
+					? joinedLength <= SKIM_SCAN_MAX
+						? (texts as string[]).join("\n")
+						: joinedSlice(texts as string[], 0, SKIM_SCAN_MAX)
+					: joined.slice(0, SKIM_SCAN_MAX);
+				const skimmedRaw = skimSource(skimSubject, event.input.path, SKIM_SCAN_MAX, joinedLength);
 				// F-2: a read that skim no longer shortens is a superseding version; evict the stale archive (rememberSkim below re-adds when skimmed).
 				forgetSkim(event.input.path);
 				if (skimmedRaw.length < skimSubject.length) {
@@ -1804,7 +2007,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const rawBounded = rawTexts.every((t) => typeof t === "string")
 						? boundedJoined(rawTexts as string[], Math.max(cap, Math.min(DEDUPE_HASH_MAX_CHARS, cap * 8)), cap)
 						: null;
-					const raw = rawBounded ? rawBounded.text : rawTexts.join("\n");
+					const raw = rawBounded
+						? rawBounded.truncated
+							? emissionFromBounded(rawBounded, cap)
+							: rawBounded.text
+						: rawTexts.join("\n");
 					const rawBaseline = Math.ceil((rawBounded ? rawBounded.length : raw.length) / 4);
 					const checkedNorm = normalizeCheckedBounded(raw, cap);
 					const normalized = checkedNorm.text;
@@ -1854,6 +2061,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				}
 			} catch {
 				// fall through to fail-closed text
+			}
+			try {
+				spendBudget(FAIL_CLOSED_TEXT);
+			} catch {
+				// fail open on bookkeeping
 			}
 			return { text: FAIL_CLOSED_TEXT };
 		}
