@@ -1547,22 +1547,12 @@ export async function createCiSuitesSession(
 					// and a post-loop digest must differ from baseline, not
 					// become it. Fallback: kill survivors first, then digest.
 					try { treeDigestBeforeRedact = trexFinishTreeDigestFor(cwd); } catch { treeDigestBeforeRedact = undefined; }
-					// F-48: an unavailable baseline fails closed (blocks) -- it
-					// never skips the comparisons below. The post-finish
-					// fallback requires TWO identical consecutive digests
-					// after the kill sweep, so a write during the walk is
-					// detected as instability instead of absorbed.
-					let treeDigestUnavailable = !treeDigestBeforeRedact;
-					if (!treeDigestBeforeRedact) {
-						let fallbackSurvivors = false;
-						try { fallbackSurvivors = killSurvivingTrexFixerProcesses(); } catch { fallbackSurvivors = true; }
-						try {
-							const d1 = await trexTreeDigest(cwd);
-							const d2 = await trexTreeDigest(cwd);
-							if (d1 && d1 === d2) { treeDigestBeforeRedact = d1; treeDigestUnavailable = false; }
-						} catch { /* unavailable stays fail-closed */ }
-						if (fallbackSurvivors) treeDigestUnavailable = true;
-					}
+					// F-46/F-48: an unavailable baseline fails closed (blocks) --
+					// never re-baseline from a post-finish digest: two equal
+					// digests taken only after finish() would absorb a
+					// helper plant written between finish() and the digest
+					// as the baseline, and later comparisons would pass.
+					const treeDigestUnavailable = !treeDigestBeforeRedact;
 					const redactedArtefact = await redactArtefact(loopArtefact, secrets);
 					// F-51: post-redact stability audit -- during the redact
 					// await a surviving fixer helper could re-apply a restored

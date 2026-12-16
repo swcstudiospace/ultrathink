@@ -110,54 +110,52 @@ export function isCredentialEnvValue(value: string, name?: string): boolean {
 	// from labelled fragments in published output. Only recognisably benign
 	// config shapes survive (paths, versions, numbers, booleans/levels).
 	const benignShort = new Set(["true", "false", "yes", "no", "on", "off", "debug", "info", "warn", "warning", "error", "trace", "test", "testing", "dev", "development", "prod", "production", "staging", "local", "linux", "darwin", "windows", "x64", "arm64"]);
-	const shortOrAlphaOrSpaced =
-		trimmed.length > 0 &&
-		!benignShort.has(trimmed.toLowerCase()) &&
-		!trimmed.startsWith("/") &&
-		!/^\d+(?:\.\d+)*$/.test(trimmed) &&
-		(trimmed.length < 8 ||
-			/^[A-Za-z]+$/.test(trimmed) ||
-			(/\s/.test(trimmed) && trimmed.length >= 4));
-	const shortCredential =
-		trimmed.length >= 8 &&
-		trimmed.length < 24 &&
-		!/\s/.test(trimmed) &&
-		!trimmed.startsWith("/") &&
-		!/^[A-Za-z0-9_.-]+$/.test(trimmed.replace(/[0-9]/g, "")) === false &&
-		/[A-Za-z]/.test(trimmed) &&
-		/(\d|[^A-Za-z0-9\s])/.test(trimmed) &&
-		/^[^\s]+$/.test(trimmed) &&
-		!/(?:^|\/)[A-Za-z0-9_.-]+\.[A-Za-z0-9]+$/.test(trimmed);
-	const blob =
-		trimmed.length >= 12 &&
-		!/\s/.test(trimmed) &&
-		/^[A-Za-z0-9+/=_-]+$/.test(trimmed) &&
-		/[A-Za-z]/.test(trimmed) &&
-		/[0-9]/.test(trimmed);
-	// F-45: symbol-bearing bare credentials (S3cure!pw, or a >=24-char
-	// symbol password) under an innocuous name are credentials at ANY
-	// length -- the digit-stripped alnum check and the charset-bounded
-	// blob check both miss them. Only recognisably benign shapes survive
-	// (absolute/relative paths, versions, numbers, booleans/levels above).
-	const symbolCredential =
-		trimmed.length >= 8 &&
-		!/\s/.test(trimmed) &&
-		!trimmed.startsWith("/") &&
-		!trimmed.startsWith("./") &&
-		!trimmed.startsWith("../") &&
-		!/^\d+(?:\.\d+)*$/.test(trimmed) &&
-		/[A-Za-z]/.test(trimmed) &&
-		/[^A-Za-z0-9_.\-]/.test(trimmed);
-	return (
-		symbolCredential ||
-		blob ||
-		shortOrAlphaOrSpaced ||
-		shortCredential ||
+	if (!trimmed) return false;
+	if (benignShort.has(trimmed.toLowerCase())) return false;
+	if (/^\d+(?:\.\d+)*$/.test(trimmed)) return false;
+	// F-45: fail closed -- only recognisably benign shapes survive, and a
+	// path shape survives only under a path-shaped name. Previously the
+	// symbol/blob checks exempted any URL/path-like value (so
+	// `/S3cure!pw12` or `./a!b` passed), symbolCredential required
+	// length>=8 (short symbol passwords passed), and a long bare word
+	// with separators (no digit/symbol, >=24 chars, or dashed alpha)
+	// passed. Now: symbol-bearing at ANY length, whitespace-bearing,
+	// bare blobs, and any remaining bare token (>=12 alphabetic incl.
+	// dashed/underscored/dotted forms) are credentials. Strict path
+	// lists survive only for path-shaped names (PATH/HOME/..._DIR);
+	// locale/TERM shapes survive only under their own names.
+	if (
 		/[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s/@:]+:[^\s/@]+@/.test(value) ||
 		/(^|[\s,;])[^\s/:@,;]+:[^\s/@,;]+@/.test(value) ||
 		/(api[_-]?key|apikey|password|passwd|secret|token|authorization|cookie)\s*[:=]/i.test(value) ||
 		redactSecrets(value) !== value
-	);
+	)
+		return true;
+	if (/\s/.test(trimmed)) return true;
+	const pathishName =
+		name !== undefined &&
+		(name === "PATH" || name === "HOME" || name === "TMPDIR" || name === "SHELL" ||
+			/(?:^|_)(PATH|HOME|DIR|ROOT|BIN|PREFIX)$/i.test(name));
+	const strictPathList =
+		/^(\/|\.\.?\/)[A-Za-z0-9_.\-]+(\/[A-Za-z0-9_.\-]+)*(:(\/|\.\.?\/)[A-Za-z0-9_.\-]+(\/[A-Za-z0-9_.\-]+)*)*$/.test(trimmed);
+	if (strictPathList && pathishName) return false;
+	if (
+		name !== undefined &&
+		(name === "LANG" || name === "LC_ALL" || name === "LANGUAGE") &&
+		/^[A-Za-z]{2,3}(_[A-Za-z]{2,4})?(\.[A-Za-z0-9]+(-[A-Za-z0-9]+)?)?$/.test(trimmed)
+	)
+		return false;
+	if (
+		name === "TERM" &&
+		/^(xterm|screen|tmux|vt[0-9]+|linux|dumb|ansi|rxvt|st|alacritty|kitty|wezterm|foot|gnome|konsole|putty|cygwin|sun|hurd|cns|dtterm|aixterm|Eterm|mlterm|nsterm|iTerm|Apple_Terminal)(-[A-Za-z0-9_.]+)*$/i.test(trimmed)
+	)
+		return false;
+	// Any remaining non-benign shape is treated as a credential: bare
+	// alphabetic/dashed/dotted words of any length >=4 (benign short
+	// words and numbers already returned above), symbol-bearing tokens
+	// of any length, and base64/hex-like blobs.
+	if (/[^A-Za-z0-9_.\-]/.test(trimmed)) return true;
+	return trimmed.length >= 4 || /^[A-Za-z0-9+/=_-]+$/.test(trimmed);
 }
 
 export function buildSandboxEnv(

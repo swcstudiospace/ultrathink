@@ -54,6 +54,7 @@ import {
 	realpathSync,
 	statSync,
 	chmodSync,
+	fchmodSync,
 	mkdirSync,
 	mkdtempSync,
 	rmSync,
@@ -616,7 +617,28 @@ function trexQuarantineSecret(create: boolean): Buffer | null {
 		return mirrorSecret;
 	}
 	if (existing && mirrorSecret) return existing;
-	if (!create) return existing;
+	// F-52: validation path (create=false) must not return an
+	// uncorroborated primary -- trexQuarantineMarkerExists'
+	// anySecretPresent and marker validation would then trust a
+	// same-uid helper-planted primary alone. Require mirror equality
+	// AND a per-cwd corroborating copy (all written together only at
+	// real issuance); otherwise no secret authenticates from primary.
+	if (!create) {
+		if (!existing || !mirrorSecret || !existing.equals(mirrorSecret)) return null;
+		let corroborated = false;
+		try {
+			for (const n of readdirSync(dir)) {
+				if (!n.startsWith(".host-secret-")) continue;
+				try {
+					const st = lstatSync(join(dir, n));
+					if (st.isSymbolicLink() || !st.isFile() || (st.mode & 0o777) !== 0o600) continue;
+					const b = Buffer.from(readFileSync(join(dir, n), "utf8").trim(), "hex");
+					if (b.length >= 32 && b.equals(existing)) { corroborated = true; break; }
+				} catch { /* skip unreadable */ }
+			}
+		} catch { /* no corroboration */ }
+		return corroborated ? existing : null;
+	}
 	if (existing && !mirrorSecret) {
 		try { rmSync(path, { force: true }); } catch { /* recreate below may fail closed */ }
 	}
@@ -980,8 +1002,22 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 	// marker anchor survives, fail closed -- deleting the secret(s) must not
 	// clear cross-process quarantine. (When a secret survives, MAC decides
 	// above, so a merely planted marker still does not forge quarantine.)
+	// F-48/F-52: per-cwd presence counts only as a strictly valid secret
+	// (real file, 0600, >=32-byte hex) -- a 0644/rejected copy written
+	// pre-fix must not count as present and clear quarantine after the
+	// primary is deleted while anchors survive.
+	const perCwdSecretPresent = ((): boolean => {
+		try {
+			const p = join(trexQuarantineBaseDir(), `.host-secret-${trexQuarantineCwdHash(cwd)}`);
+			const st = lstatSync(p);
+			if (st.isSymbolicLink() || !st.isFile() || (st.mode & 0o777) !== 0o600) return false;
+			const euid3 = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+			if (euid3 !== undefined && st.uid !== euid3) return false;
+			return Buffer.from(readFileSync(p, "utf8").trim(), "hex").length >= 32;
+		} catch { return false; }
+	})();
 	const anySecretPresent = [trexQuarantineSecret(false), readTrexQuarantineMirrorSecret()].some((s) => s !== null)
-		|| (() => { try { return lstatSync(join(trexQuarantineBaseDir(), `.host-secret-${trexQuarantineCwdHash(cwd)}`)).isFile(); } catch { return false; } })();
+		|| perCwdSecretPresent;
 	if (!anySecretPresent) {
 		const anchors = [
 			trexQuarantineMarkerPath(cwd), trexQuarantineMirrorPath(cwd), trexQuarantineGitPointerPath(cwd),
@@ -1035,6 +1071,15 @@ let lastFixerPidsBefore: Map<number, string> | undefined;
  * finish() returns -- a surviving helper writing in that gap then differs
  * from the baseline instead of becoming it. */
 let lastFinishTreeDigest: { cwd: string; digest: string } | undefined;
+/** F-47: a finish() that ran but could not capture a digest records
+ * unavailability per cwd, so patch collection fails closed instead of
+ * treating a missing baseline as safe. Cleared by a no-fixer finish. */
+let lastFinishDigestUnavailable: { cwd: string } | undefined;
+export function trexFinishDigestUnavailableFor(cwd: string): boolean {
+	if (!lastFinishDigestUnavailable) return false;
+	try { return lastFinishDigestUnavailable.cwd === cwd || lastFinishDigestUnavailable.cwd === realpathSync(cwd); }
+	catch { return lastFinishDigestUnavailable.cwd === cwd; }
+}
 export function trexFinishTreeDigestFor(cwd: string): string | undefined {
 	if (!lastFinishTreeDigest) return undefined;
 	try { return lastFinishTreeDigest.cwd === cwd || lastFinishTreeDigest.cwd === realpathSync(cwd) ? lastFinishTreeDigest.digest : undefined; }
@@ -1211,17 +1256,42 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 	// F-46: any victim killed in this sweep counts (not only survivors) --
 	// the outer post-redact sweep must block when a helper alive during the
 	// redact/write gap was killed, since it may have written files in the gap.
+	// F-50/F-51: unattributed check extracted so it also runs on the
+	// early no-victims exit (previously skipped, sparing supervisor-
+	// spawned helpers). Criteria widened: ANY new-in-window same-uid
+	// pid with a live non-init supervisor (pre-existing fixer supervisor
+	// OR a supervisor created in-window, e.g. double-fork to a new
+	// supervisor) that we cannot attribute fails closed; it is never
+	// killed on this evidence alone.
+	const hasUnattributedNewProcess = (live: Map<number, string>): boolean => {
+		try {
+			for (const [pid, start] of live) {
+				if (pid === process.pid || ancestors.has(pid) || before.get(pid) === start) continue;
+				const supervisor = pidPpid(pid);
+				if (supervisor === null || supervisor === 1 || supervisor === process.pid) continue;
+				try {
+					const m = /^Uid:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
+					if (euid !== undefined && m && Number(m[1]) !== euid) continue;
+				} catch { continue; }
+				return true;
+			}
+		} catch { /* no /proc: unattributed check unavailable */ }
+		return false;
+	};
 	let killedAnyVictim = false;
-	for (let pass = 0; pass < 25; pass += 1) {
-		// F-52: prefilter to recorded-owned or new-in-window pids before the
-		// per-pid synchronous stat/status/fd/cmdline reads -- pre-existing
-		// unrelated processes are never inspected, let alone killed.
+	// F-51: cap passes at 6 (was 25 full-/proc synchronous snapshots with
+	// Atomics.wait each) and reuse each pass's snapshot for the
+	// unattributed/final checks instead of re-scanning /proc -- bounds
+	// event-loop blocking on large hosts at collection points.
+	let lastLiveNow: Map<number, string> | undefined;
+	for (let pass = 0; pass < 6; pass += 1) {
 		const liveNow = snapshotLivePids();
+		lastLiveNow = liveNow;
 		const victims = [...liveNow.entries()]
 			.filter(([pid, start]) => fixerOwnedPids.get(pid) === start || before.get(pid) !== start)
 			.map(([pid]) => pid)
 			.filter(isVictim);
-		if (victims.length === 0) return killedAnyVictim;
+		if (victims.length === 0) return killedAnyVictim || hasUnattributedNewProcess(liveNow);
 		killedAnyVictim = true;
 		for (const pid of victims) { try { process.kill(pid, "SIGSTOP"); } catch { /* gone */ } }
 		for (const pid of victims) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
@@ -1233,23 +1303,10 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 	// finding one still fails closed (caller blocks/quarantines), so a
 	// surviving helper's writes can never be collected as a legit change.
 	// Orphans reparented to init (ppid 1) are spared entirely.
-	let unattributedNewProcess = false;
-	try {
-		for (const [pid, start] of snapshotLivePids()) {
-			if (pid === process.pid || ancestors.has(pid) || before.get(pid) === start) continue;
-			const supervisor = pidPpid(pid);
-			if (supervisor === null || supervisor === 1 || supervisor === process.pid) continue;
-			if (before.get(supervisor) === undefined || before.get(supervisor) !== pidStartTime(supervisor)) continue;
-			try {
-				const m = /^Uid:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
-				if (euid !== undefined && m && Number(m[1]) !== euid) continue;
-			} catch { continue; }
-			unattributedNewProcess = true;
-			break;
-		}
-	} catch { /* no /proc: unattributed check unavailable */ }
+	const unattributedNewProcess = hasUnattributedNewProcess(lastLiveNow ?? snapshotLivePids());
 	// F-48: survivors remain -- caller must fail closed (quarantine).
-	return killedAnyVictim || unattributedNewProcess || [...snapshotLivePids().keys()].some(isVictim);
+	// F-51: reuse the last pass snapshot instead of a fresh full scan.
+	return killedAnyVictim || unattributedNewProcess || [...(lastLiveNow ?? snapshotLivePids()).keys()].some(isVictim);
 }
 function pinSpoolDir(dir: string): void {
 	spoolDirPins.set(dir, (spoolDirPins.get(dir) ?? 0) + 1);
@@ -1751,14 +1808,21 @@ async function hashFileNoFollowYielding(src: string): Promise<string> {
 	}
 }
 
-function writeFileNoFollow(dest: string, content: Buffer): void {
+function writeFileNoFollow(dest: string, content: Buffer, mode = 0o600): void {
+	// F-48: open with the target mode so a 022-umask host cannot create
+	// secret copies 0644 (which validators requiring exactly 0600 then
+	// reject, letting trexQuarantineSecret rotate the primary / marker
+	// checks count a rejected per-cwd copy as present). fchmod tightens
+	// a pre-existing file whose mode O_TRUNC would otherwise preserve.
 	const fd = openSync(
 		dest,
 		fsConstants.O_WRONLY |
 			fsConstants.O_CREAT |
 			fsConstants.O_TRUNC |
 			(fsConstants.O_NOFOLLOW ?? 0),
+		mode,
 	);
+	try { fchmodSync(fd, mode); } catch { /* mode already as opened */ }
 	try {
 		let off = 0;
 		while (off < content.byteLength)
@@ -3460,6 +3524,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			fixerWindowCwd = undefined;
 			fixerOwnedPids.clear();
 			lastFinishTreeDigest = undefined;
+			lastFinishDigestUnavailable = undefined;
 		}
 		if (killSurvivors) unrestoredRestoreRoots.add(input.cwd);
 		const runHasUnrestored =
@@ -3484,8 +3549,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				h.update("F\n");
 				for (const p of [...latest.fingerprints.keys()].sort()) h.update(`${p}\0${latest.fingerprints.get(p)}\n`);
 				lastFinishTreeDigest = { cwd: input.cwd, digest: h.digest("hex") };
-			} else lastFinishTreeDigest = undefined;
-		} catch { lastFinishTreeDigest = undefined; }
+				lastFinishDigestUnavailable = undefined;
+			} else { lastFinishTreeDigest = undefined; lastFinishDigestUnavailable = { cwd: input.cwd }; }
+		} catch { lastFinishTreeDigest = undefined; lastFinishDigestUnavailable = { cwd: input.cwd }; }
 		for (const s of runSnapshots) releaseSnapshot(s);
 		runSnapshots.length = 0;
 		// F-49: ENV_GAP is never scored -- on every path (initial or recheck),
@@ -4130,23 +4196,26 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// alnum-normalised texts so separator-interleaved forms also tile.
 		// The before-text guard (caller) suppresses pre-existing coincidences.
 		const tilesAcrossFiles = (form: string, texts: readonly (string | null)[]): boolean => {
-			if (form.length < 8) return false;
+			// F-49: 1-char fragments count (labelled 1-char splits of a
+			// long credential must tile), and each candidate text is
+			// used AT MOST ONCE in traversal order (snapshot DP -- the
+			// previous multi-pass reachable set let one text be reused
+			// repeatedly to tile a form it alone could not). Raw and
+			// alnum candidates are distinct texts, each used once.
+			if (!form) return false;
 			const present = texts.filter((t): t is string => !!t);
 			const candidates = [...present, ...present.map(alnum)];
-			const reachable = new Set<number>([0]);
-			for (let pass = 0; pass < candidates.length + 2 && !reachable.has(form.length); pass += 1) {
-				let changed = false;
-				for (const t of candidates) {
-					for (const pos of [...reachable]) {
-						for (let len = 2; len <= form.length - pos; len += 1) {
-							if (t.includes(form.slice(pos, pos + len)) && !reachable.has(pos + len)) {
-								reachable.add(pos + len);
-								changed = true;
-							}
-						}
+			let reachable = new Set<number>([0]);
+			for (const t of candidates) {
+				const prev = reachable;
+				const next = new Set(prev);
+				for (const pos of prev) {
+					for (let len = 1; len <= form.length - pos; len += 1) {
+						if (t.includes(form.slice(pos, pos + len))) next.add(pos + len);
 					}
 				}
-				if (!changed) break;
+				reachable = next;
+				if (reachable.has(form.length)) return true;
 			}
 			return reachable.has(form.length);
 		};
@@ -4189,7 +4258,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				bytes.map((b) => `\\u00${b.toString(16).padStart(2, "0")}`).join(""),
 				...xorForms,
 			];
-			return forms.some((f) => f.length >= 8 && tilesAcrossFiles(f, auditAfterTexts) && !tilesAcrossFiles(f, auditBeforeTexts));
+			// F-49: forms shorter than 8 (e.g. rot13/char-code of a short
+			// secret) tile too -- the before-text guard above suppresses
+			// pre-existing coincidences, and distinct-text 1-char tiling
+			// catches labelled single-char splits whole-form checks miss.
+			return forms.some((f) => f.length >= 4 && tilesAcrossFiles(f, auditAfterTexts) && !tilesAcrossFiles(f, auditBeforeTexts));
 		});
 		const allCaptured = afterTexts.every((t) => t !== null);
 		const joinedAfter = allCaptured ? auditAfterTexts.map((t) => t ?? "").join("") : "";

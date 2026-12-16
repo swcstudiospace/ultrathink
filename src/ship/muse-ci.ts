@@ -66,7 +66,7 @@ import {
 	type CiSuitesSession,
 	type CiSuitesVerdictInfo,
 } from "./ci-suites.ts";
-import { killSurvivingTrexFixerProcesses, trexFinishTreeDigestFor, trexTreeDigest } from "./trex/loop/loop.ts";
+import { killSurvivingTrexFixerProcesses, trexFinishDigestUnavailableFor, trexFinishTreeDigestFor, trexTreeDigest } from "./trex/loop/loop.ts";
 import {
 	anyHierarchyLegCredentialed,
 	createHierarchySession,
@@ -866,6 +866,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		if (baseline !== undefined) {
 			try { return (await trexTreeDigest(input.cwd)) === baseline; } catch { return false; }
 		}
+		// F-47: a TREX finish that recorded its digest as unavailable
+		// fails closed -- never collect on a missing baseline (a
+		// surviving helper could write in the gap). No recorded TREX
+		// finish at all (no fixer window) is the only safe absence.
+		try { if (trexFinishDigestUnavailableFor(input.cwd)) return false; } catch { return false; }
 		return true;
 	};
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({

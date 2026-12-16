@@ -222,6 +222,24 @@ describe("trex sandbox env scrub", () => {
 		expect(stripped).toBe(3);
 	});
 
+	test("F-45 (round 7): short/path-like symbol and long bare alphabetic credentials under innocuous names are stripped; strict PATH/LANG/TERM survive", () => {
+		const { env } = buildSandboxEnv(
+			{
+				PATH: "/usr/bin:/bin",
+				LANG: "en_US.UTF-8",
+				TERM: "xterm-256color",
+				APP_A: "S3cur!", // <8 symbol-bearing
+				APP_B: "/S3cure!pw12", // path-like symbol-bearing
+				APP_C: "./a!b", // relative-path-like symbol-bearing
+				APP_D: "abcdefghijkl", // 12-char pure alphabetic
+				APP_E: "abcd-efgh-ijkl-mnop-qrstuvwx", // long dashed alphabetic, no digit/symbol
+				APP_F: "https://user:pass99@host.example",
+			},
+			["PATH", "LANG", "TERM", "APP_A", "APP_B", "APP_C", "APP_D", "APP_E", "APP_F"],
+		);
+		expect(Object.keys(env).sort()).toEqual(["LANG", "PATH", "TERM"]);
+	});
+
 	test("F-45: symbol-bearing bare credentials under innocuous names are stripped at any length", () => {
 		const { env, stripped } = buildSandboxEnv(
 			{
