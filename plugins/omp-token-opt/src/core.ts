@@ -586,6 +586,15 @@ const PLUGIN_SENSITIVE_BASENAMES: ReadonlySet<string> = new Set([
 	"bounded-set.ts",
 ]);
 
+/** Basenames that exist (as shipped) essentially only in this plugin, so a decoded form naming one is a sensitive target. All other sensitive basenames are generic (`index.ts`, `types.ts`, `muse.ts`, `core.ts`, ...) and occur in any project. */
+const UNIQUE_PLUGIN_BASENAMES: ReadonlySet<string> = new Set([
+	"muse-pre-tool",
+	"muse-prompt",
+	"muse-cli.ts",
+	"integrity.sha256",
+	"plugin.json",
+]);
+
 /** True when a relative path (the part after an unknown `$VAR`, case/`\` folded) names this tree's own layout: a sensitive path, a first segment under the plugin's `hooks/`/`src/`/`.muse-plugin/` dirs, or a sensitive basename. */
 function isPluginSensitiveRelativePath(rawRest: string): boolean {
 	const rest = rawRest.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
@@ -1012,6 +1021,7 @@ export function targetsPluginSource(
 			const argFlags = WRAPPER_ARG_FLAGS[base] ?? new Set<string>();
 			const durationPending = base === "timeout";
 			let flockLockPending = base === "flock";
+			let afterSplit = false;
 			while (i < toks.length) {
 				const t = toks[i] ?? "";
 				if (t === "--") {
@@ -1028,7 +1038,11 @@ export function targetsPluginSource(
 					const eq = t.indexOf("=");
 					const flag = eq >= 0 ? t.slice(0, eq) : t;
 					if (flag === "-c" || flag === "--command") flockLockPending = false;
-					if (eq < 0 && argFlags.has(flag) && t.length === flag.length) i += 2;
+					if (base === "env" && (flag === "-s" || flag === "--split-string")) afterSplit = true;
+					// Short-flag clusters ending in an arg-taking char (`flock -xw 5 lk cmd`): the cluster consumes the next token as that flag's value.
+					const clusterArg =
+						base === "flock" && eq < 0 && /^-[a-z]*[wEc][a-z]*$/i.test(t) && /[wEc]$/i.test(t);
+					if (!afterSplit && eq < 0 && ((argFlags.has(flag) && t.length === flag.length) || clusterArg)) i += 2;
 					else i++;
 					continue;
 				}
@@ -1421,6 +1435,7 @@ export function targetsPluginSource(
 				const argFlags = WRAPPER_ARG_FLAGS[wbase] ?? new Set<string>();
 				let afterSplit = false;
 				let lockfilePending = wbase === "flock";
+				let durationDone = false;
 				while (idx < p) {
 					const t = toks[idx] ?? "";
 					const low = t.toLowerCase();
@@ -1449,6 +1464,15 @@ export function targetsPluginSource(
 						lockfilePending = false;
 						break;
 					}
+					if (wbase === "timeout" && !durationDone) {
+						durationDone = true;
+						idx++;
+						continue;
+					}
+					if (afterSplit) {
+						// Inside an `env -S` split string the next non-flag word is the command word itself; reaching it while idx<p means an earlier split word was command position, so only p at that word qualifies (handled by idx>=p below).
+						return false;
+					}
 					return false;
 				}
 				if (lockfilePending) break;
@@ -1458,7 +1482,8 @@ export function targetsPluginSource(
 		for (let p = 0; p < toks.length; p++) {
 			const pb = tokenBase((toks[p] ?? "").toLowerCase());
 			if (!isInterpreterBase(pb)) continue;
-			const ctx = p === 0 || p === strippedIdx || hasWrapperOnlyPrefix(p);
+			// Do not trust strippedIdx alone: when stripWrappers stops early (env -S split string, flock flag value) it can point at a non-command token. Require a verified wrapper-only prefix (which covers assignments, env/flock/timeout wrappers and -S split words).
+			const ctx = p === 0 || hasWrapperOnlyPrefix(p);
 			if (!ctx) continue;
 			const tail = toks.slice(p + 1);
 			if (
@@ -1613,11 +1638,6 @@ export function targetsPluginSource(
 			);
 			if (chrNums.length > 0)
 				forms.push(String.fromCharCode(...chrNums.filter((n) => n >= 0 && n <= 255)));
-			for (const m of value.matchAll(/fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)/g)) {
-				const nums = (m[1] ?? "").split(",").map((part) => Number(part.trim())).filter((n) => Number.isFinite(n));
-				if (nums.length > 0)
-					forms.push(String.fromCharCode(...nums.filter((n) => n >= 0 && n <= 65535)));
-			}
 			for (const m of value.matchAll(/(?:\\x[0-9a-fA-F]{2})+/g)) forms.push(decodeEscapes(m[0]));
 			const tryB64 = (s: string): void => {
 				if (!/^[A-Za-z0-9+/=_-]+$/.test(s) || s.length < 8) return;
@@ -1823,8 +1843,34 @@ export function targetsPluginSource(
 					else text = decodeEscapes(m[6] ?? m[7] ?? "");
 					if (name.length > 0 && text.length > 0) varFragments.set(name, text);
 				}
+				// Indirect bindings: bytes([...]) bound then decoded at use (`b=bytes([111]); b.decode()`/`str(b)`), ''.join(map(chr,[...])) assigned, list-indexed chr/literal fragments (`p=[chr(111),chr(116)]; p[0]`), and += appends/reassignments.
+				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*(?:bytes|bytearray)\s*\(\s*\[([^\]]+)\]/g)) {
+					const nums = numList(m[2] ?? "");
+					if (nums.length > 0) varFragments.set(m[1] ?? "", String.fromCharCode(...nums));
+				}
+				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*['"]{2}\s*\.\s*join\s*\(\s*map\s*\(\s*chr\s*,\s*\[([^\]]+)\]/g)) {
+					const nums = numList(m[2] ?? "");
+					if (nums.length > 0) varFragments.set(m[1] ?? "", String.fromCharCode(...nums));
+				}
+				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*\[((?:chr\([^()]*\)|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[\s,])+)\]/g)) {
+					let idx = 0;
+					for (const em of (m[2] ?? "").matchAll(/chr\(\s*([^()]+?)\s*\)|'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"/g)) {
+						let t = "";
+						if (em[1] !== undefined) { const v = evalIntExpr(em[1]); if (v !== null && v >= 0) t = String.fromCharCode(v & 0xffff); }
+						else t = decodeEscapes(em[2] ?? em[3] ?? "");
+						if (t.length > 0) varFragments.set(`${m[1] ?? ""}[${idx}]`, t);
+						idx++;
+					}
+				}
+				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\+=\s*(chr\(\s*([^()]+?)\s*\)|'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)")/g)) {
+					let t = "";
+					if (m[3] !== undefined) { const v = evalIntExpr(m[3]); if (v !== null && v >= 0) t = String.fromCharCode(v & 0xffff); }
+					else t = decodeEscapes(m[4] ?? m[5] ?? "");
+					if (t.length > 0) varFragments.set(m[1] ?? "", (varFragments.get(m[1] ?? "") ?? "") + t);
+				}
+				if (false) varFragments.set("", "");
 				const fragRe =
-					/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`|chr\(\s*([^()]+?)\s*\)|fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)|(?:bytes|bytearray)\s*\(\s*\[([^\]]+)\]\s*\)(?:\s*\.\s*decode\s*\([^)]*\))?|Buffer\s*\.\s*from\s*\(\s*\[([^\]]+)\](?:\s*,\s*[^)]*)?\)|(?:bytes|bytearray)\s*\.\s*fromhex\(\s*['"]([0-9a-fA-F\s]+)['"]\s*\)(?:\s*\.\s*decode\s*\([^)]*\))?|([A-Za-z_$][A-Za-z0-9_$]*)/g;
+					/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`|chr\(\s*([^()]+?)\s*\)|fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)|(?:bytes|bytearray)\s*\(\s*\[([^\]]+)\]\s*\)(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?)*|Buffer\s*\.\s*from\s*\(\s*\[([^\]]+)\](?:\s*,\s*[^)]*)?\)|(?:bytes|bytearray)\s*\.\s*fromhex\(\s*['"]([0-9a-fA-F\s]+)['"]\s*\)(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?)*|([A-Za-z_$][A-Za-z0-9_$]*)\s*\[\s*(\d+)\s*\]|([A-Za-z_$][A-Za-z0-9_$]*)/g;
 				const frags: { at: number; end: number; text: string }[] = [];
 				for (const m of value.matchAll(fragRe)) {
 					const at = m.index ?? 0;
@@ -1848,8 +1894,11 @@ export function targetsPluginSource(
 							const s = Buffer.from((m[8] ?? "").replace(/\s/g, ""), "hex").toString("utf8");
 							if (s.length > 0) frags.push({ at, end: at + m[0].length, text: s });
 						} catch { /* not hex */ }
-					} else if (m[9] !== undefined) {
-						const bound = varFragments.get(m[9] ?? "");
+					} else if (m[10] !== undefined) {
+						const bound = varFragments.get(`${m[10] ?? ""}[${m[11] ?? ""}]`);
+						if (bound !== undefined) frags.push({ at, end: at + m[0].length, text: bound });
+					} else if (m[12] !== undefined) {
+						const bound = varFragments.get(m[12] ?? "");
 						if (bound !== undefined) frags.push({ at, end: at + m[0].length, text: bound });
 					} else
 						frags.push({
@@ -1871,7 +1920,7 @@ export function targetsPluginSource(
 					if (
 						chain.length > 0 &&
 						prevEnd >= 0 &&
-						/^(?:[\s+,()\[\]]|\.\s*(?:decode|toString)\s*\([^)]*\))*$/.test(
+						/^(?:[\s+,()\[\]]|\[\d+\]|(?:str|bytes|bytearray|chr)\s*\(|\.\s*(?:decode|toString)\s*\((?:[^()]|\([^()]*\))*\)|\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\([^()]*\))*$/.test(
 							value.slice(prevEnd, f.at),
 						)
 					)
@@ -1945,9 +1994,12 @@ export function targetsPluginSource(
 				}
 			}
 			for (const m of value.matchAll(/fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)/g)) {
-				const nums = (m[1] ?? "").split(",").map((part) => Number(part.trim())).filter((n) => Number.isFinite(n));
-				if (nums.length > 0)
-					forms.push(String.fromCharCode(...nums.filter((n) => n >= 0 && n <= 65535)));
+				// evalIntExpr (not Number()) so expression parts (`0x68+0`, `(0x68)`) decode instead of yielding NaN and being dropped.
+				const nums = (m[1] ?? "")
+					.split(",")
+					.map((part) => evalIntExpr(part.trim()))
+					.filter((n): n is number => n !== null && n >= 0 && n <= 65535);
+				if (nums.length > 0) forms.push(String.fromCharCode(...nums));
 			}
 			// Integer-list char codes (`''.join(map(chr,[109,117,...]))`, `map(chr,[(100+9),...])`, `bytes([...])` via a variable): decode every bracketed list whose elements are pure int expressions (parens/shifts/hex allowed, F-4).
 			for (const m of value.matchAll(/\[([^\]]+)\]/g)) {
@@ -2008,14 +2060,34 @@ export function targetsPluginSource(
 						return true;
 					// A computed bare sensitive filename with a runtime-derived prefix (`open(prefix+'muse-pre-tool','w')`): decoded forms naming a uniquely-plugin filename flag without the directory fragment. Generic basenames (`index.ts`, `types.ts`, `muse.ts`, ...) occur in any project, so a decoded form naming only one flags only with a write context in the same value or when a path-like token in it resolves under this tree -- a benign decoded `index.ts` for a /tmp destination (whose literal form passes) must not flag on decode alone.
 					if (formIdx >= decodedFrom) {
-						if (
-							[...PLUGIN_SENSITIVE_BASENAMES].some((b) => f.includes(b)) &&
-							(writesHay ||
-								shellTokens(form).some(
-									(tok) => isPathLikeToken(tok) && resolvesUnderPluginRoot(tok, base),
-								))
-						)
-							return true;
+						for (const b of PLUGIN_SENSITIVE_BASENAMES) {
+							if (!f.includes(b)) continue;
+							// Unique plugin basenames flag on a write context alone. Generic basenames (`index.ts`, `types.ts`, `muse.ts`, `core.ts`, ... — any project has them) flag only when the decoded form AS WRITTEN names this tree's layout (`src/…`, `hooks/…`, `.muse-plugin/…` before the basename): a bare decoded fragment has no destination prefix, so cwd-resolving it (or any write context anywhere in the value) would flag a benign `open('/tmp/'+decoded,'w')`. An absolute decoded form outside this root is an explicit external destination.
+							if (UNIQUE_PLUGIN_BASENAMES.has(b)) {
+								if (
+									writesHay ||
+									shellTokens(form).some(
+										(tok) => isPathLikeToken(tok) && resolvesUnderPluginRoot(tok, base),
+									)
+								)
+									return true;
+								continue;
+							}
+							if (!writesHay) continue;
+							const before = f.slice(0, f.indexOf(b)).replace(/[\\/]+$/, "");
+							const segs = before.split(/[\\/]/).filter((s) => s.length > 0);
+							const layoutDir = segs[segs.length - 1] ?? "";
+							const isAbsExternal =
+								(form.startsWith("/") || form.startsWith("\\")) && !f.includes(rootFold);
+							if (
+								!isAbsExternal &&
+								(layoutDir === "src" ||
+									layoutDir === "hooks" ||
+									layoutDir === ".muse-plugin" ||
+									layoutDir === "host")
+							)
+								return true;
+						}
 					}
 				}
 				// to_bytes with a large integer payload feeding a write/open whose exact decoded target could not be proven above (expression arithmetic on the integer, variable rebinding): fail closed rather than trust the fragile single-literal decode.
@@ -2223,17 +2295,9 @@ function canonicalInTrustedDir(path: string): string | null {
 	}
 	if (!isExecutableFile(real)) return null;
 	if (!hasTrustedOwnershipAndMode(real)) return null;
-	// Hash pin is REQUIRED for user-owned trusted binaries (see below): only a binary hashing to TOKEN_OPT_RTK_SHA256/TOKEN_OPT_BUN_SHA256 may spawn pre-approval.
+	// Hash pin is OPTIONAL, exactly as in the shell hooks: a user-owned (standard Homebrew) bun/rtk is trusted on the ownership/mode+ancestor anchor above alone, so the binding works as shipped with no TOKEN_OPT_*_SHA256 configured (requiring a pin here made every Muse PreToolUse ask and every rtk rewrite fail on Homebrew). When a pin IS configured it narrows trust further: a malformed pin or a hash mismatch fails closed.
 	const pin =
 		process.env[basename(path) === "bun" ? "TOKEN_OPT_BUN_SHA256" : "TOKEN_OPT_RTK_SHA256"];
-	// A non-root-owned binary (e.g. current-user-owned Homebrew bun/rtk) may spawn pre-approval only under its hash pin: ownership/mode alone cannot distinguish the shipped binary from a same-user payload that replaced it outside this tree (mode 755, same owner). Root-owned binaries keep the ownership/mode anchor above.
-	let ownerUid = -1;
-	try {
-		ownerUid = statSync(real).uid;
-	} catch {
-		return null;
-	}
-	if (ownerUid !== 0 && !pin) return null;
 	if (pin && !/^[0-9a-fA-F]{64}$/.test(pin)) return null;
 	if (pin) {
 		try {

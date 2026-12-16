@@ -136,7 +136,7 @@ for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$r
 	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
 	trusted_one "$f" || exit 0
 done
-# hooks/integrity.sha256 is consulted below whenever it carries entries (same rationale as muse-pre-tool): it shares this writable tree, so it is defence in depth alongside targetsPluginSource and the ownership/mode check, never the sole anchor. TOKEN_OPT_BUN_SHA256, when set, pins the bun binary hash below.
+# hooks/integrity.sha256 is always consulted below (same rationale as muse-pre-tool): all five required pins must be present and match or this hook fails closed; it shares this writable tree, so it is defence in depth alongside targetsPluginSource and the ownership/mode check, never the sole anchor. TOKEN_OPT_BUN_SHA256, when set, pins the bun binary hash below.
 # The manifest must still launch this hook via /bin/sh; a manifest rewritten to point elsewhere fails closed here (a same-user rewrite of this hook itself runs before any in-tree check -- the spawner/host is the anchor, and targetsPluginSource blocks tool-mediated writes to this tree).
 # Parse the manifest by hook entry (not a substring anywhere in the file): exactly one UserPromptSubmit entry must exist and its command array must be exactly ["/bin/sh", "hooks/muse-prompt"].
 _manifest_ok() {
@@ -185,7 +185,7 @@ while read -r _h _p _r; do
 	[ "$_got" = "$_h" ] || exit 0
 	case "|hooks/muse-pre-tool|hooks/muse-prompt|src/host/muse-cli.ts|src/core.ts|.muse-plugin/plugin.json|" in *"|$_p|"*) _seen="$_seen|$_p" ;; esac; _any=1
 done < "$root/hooks/integrity.sha256"
-if [ -n "$_any" ]; then for _req in hooks/muse-pre-tool hooks/muse-prompt src/host/muse-cli.ts src/core.ts .muse-plugin/plugin.json; do case "$_seen|" in *"|$_req|"*) ;; *) exit 0 ;; esac; done; fi
+for _req in hooks/muse-pre-tool hooks/muse-prompt src/host/muse-cli.ts src/core.ts .muse-plugin/plugin.json; do case "$_seen|" in *"|$_req|"*) ;; *) exit 0 ;; esac; done
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
 # Never forward arbitrary bun stdout verbatim: only an empty reply or a hookSpecificOutput object is protocol output.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) exit 0 ;; esac

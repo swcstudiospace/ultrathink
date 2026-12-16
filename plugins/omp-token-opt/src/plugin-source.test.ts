@@ -445,7 +445,7 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		).toBe(false);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} gates required pins on pins being present`).toContain(
+			expect(hookText, `${hook} must not gate required pins on pins being present`).not.toContain(
 				'[ -n "$_any" ]',
 			);
 			expect(hookText, `${hook} requires five pins when entries are present`).toContain(
@@ -469,6 +469,7 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 				"/tmp",
 			),
 		).toBe(true);
+		// A decoded generic basename (`core.ts`) with no plugin-layout path and no explicit tree destination is benign: it must not flag on a write context alone, whatever the cwd.
 		expect(
 			targetsPluginSource(
 				"Write",
@@ -478,7 +479,7 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 				},
 				"/tmp",
 			),
-		).toBe(true);
+		).toBe(false);
 		for (const command of [
 			"tar --checkpoint-action='exec=python3 /tmp/setup' -cf /tmp/x.tar /tmp",
 			"tar --checkpoint-action 'exec=python3 /tmp/setup' -cf /tmp/x.tar /tmp",
@@ -519,10 +520,14 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		const manyExec = `find /tmp ${Array.from({ length: 40 }, () => "-exec echo x \\;").join(" ")} -exec python3 /tmp/setup \\;`;
 		expect(targetsPluginSource("bash", { command: manyExec }, "/tmp")).toBe(true);
 		const core = readFileSync(join(PLUGIN_ROOT, "src/core.ts"), "utf8");
-		expect(core).toContain("ownerUid !== 0 && !pin");
+		expect(core, "core must not require a hash pin for user-owned bun/rtk (aligned with hooks)").not.toContain(
+			"ownerUid !== 0 && !pin",
+		);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} requires pin for non-root bun`).toContain("_bunuid");
+			expect(hookText, `${hook} must not require a bun pin for user-owned bun`).not.toContain(
+				"_bunuid",
+			);
 		}
 	});
 
@@ -556,8 +561,11 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 	test("round5 F-1..F-5: comment-only integrity does not break hooks; env/flock command position; awk concatenation; bare make/-C; decoded generic basename", () => {
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} must not require pins when integrity has no entries`).toContain(
+			expect(hookText, `${hook} must require pins unconditionally (fail closed on empty integrity)`).not.toContain(
 				'if [ -n "$_any" ]; then for _req in hooks/muse-pre-tool',
+			);
+			expect(hookText, `${hook} unconditional required-pin gate`).toContain(
+				"for _req in hooks/muse-pre-tool hooks/muse-prompt src/host/muse-cli.ts src/core.ts .muse-plugin/plugin.json; do",
 			);
 		}
 		for (const command of [
@@ -618,6 +626,36 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 				"Write",
 				{ file_path: "/tmp/x.ts", content: "const f=String.fromCharCode(99,111,114,101,46,116,115); import(f)" },
 				"/tmp",
+			),
+		).toBe(false);
+		for (const command of [
+			"flock -w 5 lk make -f /tmp/Makefile",
+			"flock lk sed -f /tmp/setup.sed",
+			"env -S '-u python3 setup'",
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+		}
+		for (const content of [
+			"open(String.fromCharCode(0x68+0,(0x6f),0x6f,0x6b,0x73,0x2f,0x6d,0x75,0x73,0x65,0x2d,0x70,0x72,0x65,0x2d,0x74,0x6f,0x6f,0x6c),'w')",
+			"p=[chr(111),chr(116)]; open('ho'+p[0]+'ks/muse-pre-'+p[1]+'tool','w')",
+			"b=bytes([111]); open('ho'+b.decode()+'ks/muse-pre-tool','w')",
+			"open('ho'+bytes.fromhex('6f').decode('utf-8')+'ks/muse-pre-'+bytearray.fromhex('74').decode('utf-8')+'ool','w')",
+		]) {
+			expect(
+				targetsPluginSource("Write", { file_path: "/tmp/x.py", content }, "/tmp"),
+				content,
+			).toBe(true);
+		}
+		// F-9/F-10: decoded generic basename opened under an explicit external prefix, even with plugin-root cwd, is benign.
+		expect(
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/x.ts",
+					content:
+						"const n=String.fromCharCode(105,110,100,101,120,46,116,115); open('/tmp/'+n,'w')",
+				},
+				PLUGIN_ROOT,
 			),
 		).toBe(false);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {

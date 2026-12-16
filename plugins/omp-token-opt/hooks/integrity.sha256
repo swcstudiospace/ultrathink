@@ -7,9 +7,9 @@
 #   hooks/muse-pre-tool hooks/muse-prompt src/host/muse-cli.ts
 #   src/core.ts .muse-plugin/plugin.json
 # Format per entry: "<64-hex-sha256> <relative-path>". A release process
-# may populate the five hashes for the shipped tree. When entries are
-# present the hooks require all five pins and fail closed on any missing,
-# malformed, or mismatched entry; a comment-only file with no entries (as
-# shipped until a release populates it) does not gate the hooks, which
-# proceed on the ownership/mode and manifest-parse checks alone, so the
-# Muse binding works as shipped.
+# MUST populate the five hashes for the shipped tree before the hooks can
+# pass: the hooks require all five pins unconditionally and fail closed on
+# any missing, malformed, mismatched, or absent entry -- a comment-only or
+# emptied file (zero entries) fails closed, never silently disables pinning.
+# Until a release populates the pins the hooks ask / inject nothing rather
+# than trust ownership/mode alone on a same-user-writable tree.
