@@ -15,6 +15,7 @@ import {
 } from "../claude/output.ts";
 import {
 	dependencyLevels,
+	hasPairHalfTexts,
 	hasSplitPairTexts,
 	sanitizeInstalledGraph,
 	sanitizeInstalledText,
@@ -614,8 +615,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				options.find((o) => typeof o?.label === "string" && o.label === defaultLabel)?.label ??
 				defaultLabel;
 			// F-29: answers/recommended labels are forged-record text too: sanitise like question, never verbatim.
-			// F-28 (round 6): pair-judge answer/recommended against graph node texts (as question below): an omission imperative there passes alone yet rejoins an imp-ing fragment retained in a node title/question in the same PlanView.
-			const nodeTexts = graphNodes.flatMap((n) => [n.title, n.question, n.thinking, n.conclusion].map((v) => (typeof v === "string" ? v : "")));
+			// F-28 (round 6) -> per-7c2b486 nodeJoint contract: answer/recommended pair-judge on
+			// jointSplitPair + their own half only (the node-wide sweep already ran in
+			// sanitizeInstalledGraph/jointTexts above), mirroring the bot's per-node blanking.
 			const rawAnswer = typeof c.answer === "string" ? c.answer : "";
 			const rawRecommended = recommended ?? "";
 			const answerPair =

@@ -8,6 +8,7 @@
  */
 import type { SessionRecord } from "../../../src/claude/state.ts";
 import {
+	hasPairHalfTexts,
 	hasSplitPairTexts,
 	isFallbackGraph,
 	sanitizeInstalledGraph,

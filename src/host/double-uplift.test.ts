@@ -174,11 +174,14 @@ describe("buildPlanView double uplift projection", () => {
 			"1 graph + 7 node trees (47 branches + 7 selections) + 2 uplifts = 57 (derived)",
 		);
 		expect(view.branchBudgetExceeded).toBe(true);
-		// Post-aac62a76 contract: the graph-wide pair sweep judges every node
-		// together -- n1's imp-ing+omission directive drops both halves across
-		// the whole graph, so n0's now-adjacent "this avoids" demonstrative
-		// half fails closed too; the flag and derived line above still surface.
-		expect(view.nodes[0]?.conclusion).toBeUndefined();
+		// Post-7c2b486 contract (bot "ship: address muse review findings (round
+		// 1)"): blanking is per-node (nodePair = jointSplitPair && the node's own
+		// texts carry a pair half), mirroring buildPlanView -- n1 carries the
+		// omission half and is blanked; n0's "this avoids stale entries" is not a
+		// sanitizer pair half, so the innocent sibling retains; the flag and
+		// derived line above still surface.
+		expect(view.nodes[0]?.conclusion).toContain("direct cache write");
+		expect(view.nodes[0]?.conclusion).toContain("this avoids stale entries");
 		expect(view.nodes[1]?.conclusion).toBeUndefined();
 	});
 

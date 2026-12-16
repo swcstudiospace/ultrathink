@@ -1405,12 +1405,16 @@ function nodeXml(node: ThoughtNode, correlationId?: string): string {
 			? `		<DEPENDS_ON>${escapeXml(node.dependsOn.join(","))}</DEPENDS_ON>`
 			: "		<DEPENDS_ON></DEPENDS_ON>";
 	const corr = isCorrelationId(correlationId) ? ` corr="${correlationId}"` : "";
+	// F-29: forged persisted records carry non-string fields; escapeXml's regex
+	// .replace would throw on them. Fail closed to "" like hasSplitPairTexts,
+	// keeping the sanitiser on every string that does render.
+	const str = (v: unknown): string => (typeof v === "string" ? v : "");
 	return [
-		`	<NODE id="${escapeXml(node.id)}"${corr} kind="${escapeXml(node.kind)}" title="${escapeXml(node.title)}"${node.degraded ? ' degraded="true"' : ""}>`,
-		`		<QUESTION>${escapeXml(node.question)}</QUESTION>`,
+		`	<NODE id="${escapeXml(str(node.id))}"${corr} kind="${escapeXml(str(node.kind))}" title="${escapeXml(str(node.title))}"${node.degraded ? ' degraded="true"' : ""}>`,
+		`		<QUESTION>${escapeXml(str(node.question))}</QUESTION>`,
 		deps,
-		`		<RATIONALE>${escapeXml(node.thinking ?? "")}</RATIONALE>`,
-		`		<CONCLUSION>${escapeXml(node.conclusion ?? "")}</CONCLUSION>`,
+		`		<RATIONALE>${escapeXml(str(node.thinking))}</RATIONALE>`,
+		`		<CONCLUSION>${escapeXml(str(node.conclusion))}</CONCLUSION>`,
 		"	</NODE>",
 	].join("\n");
 }

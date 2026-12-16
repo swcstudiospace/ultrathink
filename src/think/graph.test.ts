@@ -6,6 +6,7 @@ import { splitRationaleSteps } from "../track/plan.ts";
 import {
 	dependencyLevels,
 	extractJsonObject,
+	hasSplitPairTexts,
 	extractTag,
 	graphSketch,
 	graphToXml,
