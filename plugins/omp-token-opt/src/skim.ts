@@ -62,8 +62,10 @@ export function readSkimSpan(path: string, start: number, end: number): string |
 }
 
 function skipBody(text: string): boolean {
-	const start = text.trimStart();
-	if (/^diff(?:\s|--git)/.test(start) || (start.startsWith("--- ") && text.includes("\n+++ ")))
+	// Bounded prefix only (F-3): trimStart/includes over unbounded text are full passes.
+	const bounded = text.slice(0, SKIM_SCAN_MAX);
+	const start = bounded.trimStart();
+	if (/^diff(?:\s|--git)/.test(start) || (start.startsWith("--- ") && bounded.includes("\n+++ ")))
 		return true;
 	if (start.startsWith("[") && /^\[[^\n]*#[^\n]*\]/.test(start)) return true;
 	return false;
@@ -80,9 +82,12 @@ export function skimSource(text: string, path: string): string {
 		const scanLimit = Math.min(body.length, SKIM_SCAN_MAX);
 		for (let pos = 0; pos <= scanLimit && kept.length < SKIM_MAX_LINES; ) {
 			const nl = body.indexOf("\n", pos);
-			const line = nl === -1 ? body.slice(pos) : body.slice(pos, nl);
+			// Bound the slice to the scan prefix (F-3): a line running past scanLimit
+			// must not copy/scan the remainder of an unbounded body.
+			const lineEnd = nl === -1 || nl > scanLimit ? scanLimit : nl;
+			const line = body.slice(pos, lineEnd);
 			if (SKIM_LINE.test(line)) kept.push(line);
-			if (nl === -1) break;
+			if (nl === -1 || nl >= scanLimit) break;
 			pos = nl + 1;
 		}
 		if (kept.length === 0) return body;

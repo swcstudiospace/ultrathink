@@ -446,6 +446,53 @@ function graphemeSafeSlice(text: string, limit: number): string {
 	return balanceDirectionalIsolates(text.slice(0, escEnd), limit);
 }
 
+/** Length of `texts.join("\n")` without building it (F-3). */
+function joinedTextLength(texts: string[]): number {
+	let n = texts.length > 0 ? texts.length - 1 : 0;
+	for (const t of texts) n += t.length;
+	return n;
+}
+
+/** Slice [from, to) of the virtual `texts.join("\n")` in O(texts + slice), never O(total) (F-3). */
+function joinedSlice(texts: string[], from: number, to: number): string {
+	let out = "";
+	let pos = 0;
+	for (let idx = 0; idx < texts.length; idx += 1) {
+		if (idx > 0) {
+			if (pos >= from && pos < to) out += "\n";
+			pos += 1;
+		}
+		const t = texts[idx] ?? "";
+		const start = Math.max(0, from - pos);
+		const end = Math.min(t.length, to - pos);
+		if (end > start) out += t.slice(start, end);
+		pos += t.length;
+		if (pos >= to && idx > 0) break;
+	}
+	return out;
+}
+
+/**
+ * Head+tail bounded view of the joined texts (F-3): when the full joined text fits
+ * head+tail bounds it is built whole; otherwise only a head prefix (skim/dedupe
+ * bound) and a true-tail slice are materialized, so per-call work stays bounded
+ * even as capNow() collapses. `length` is always the true joined length.
+ */
+function boundedJoined(
+	texts: string[],
+	headLen: number,
+	tailLen: number,
+): { text: string; length: number; truncated: boolean; prefix: string } {
+	const length = joinedTextLength(texts);
+	if (length <= headLen + tailLen) {
+		const text = texts.join("\n");
+		return { text, length, truncated: false, prefix: text };
+	}
+	const prefix = joinedSlice(texts, 0, headLen);
+	const tail = tailLen > 0 ? joinedSlice(texts, length - tailLen, length) : "";
+	return { text: `${prefix}\n${tail}`, length, truncated: true, prefix };
+}
+
 function l2Key(tenant: string, key: string): string {
 	const digest = createHash("sha256").update(tenant).update("\0").update(key).digest("hex");
 	return `tokopt:v1:${digest}`;
@@ -517,8 +564,6 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	/** One `rtk gain` at a time; hook-driven calls are rate limited and a skipped one schedules a trailing read, /token-status forces a fresh read. */
 	const refreshRtkDelta = createTrailingRefresh(readRtkDelta, RTK_REFRESH_MIN_MS);
 	const seenResults = new Map<string, BoundedSet>();
-	/** Telescoping bookings already committed this session, keyed by baseline/normalized/emitted (F-8). */
-	let bookedTelescopedKeys = new BoundedSet(SEEN_MAX_ENTRIES);
 	let turnStartedAt: number | null = null;
 	let lastMessageEndAt: number | null = null;
 	let budget: BudgetState | null = null;
@@ -536,7 +581,6 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		prefixHash = null;
 		toolsHash = null;
 		seenResults.clear();
-		bookedTelescopedKeys = new BoundedSet(SEEN_MAX_ENTRIES);
 		clearSkimArchive();
 		budget = openBudget();
 		try {
@@ -622,27 +666,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * sanitized-but-unshrunk result can never skip spendBudget and exceed the session budget.
 	 */
 	function bookTelescoped(baseline: number, normalizedTokens: number, emittedText: string): void {
-		// F-8: dedupe across separate invocations (handler retry / fail-closed re-entry with the
-		// same baseline+emitted text re-books nothing and spends nothing a second time).
-		try {
-			const key = createHash("sha256")
-				.update(activeSession())
-				.update("\0")
-				.update(String(baseline))
-				.update("\0")
-				.update(String(normalizedTokens))
-				.update("\0")
-				.update(emittedText)
-				.digest("hex");
-			if (bookedTelescopedKeys.has(key)) {
-				// F-2: a repeat emission is a new emission: spend its tokens so capNow() tightens.
-				trySpendBudget(emittedText);
-				return;
-			}
-			bookedTelescopedKeys.add(key);
-		} catch {
-			// Hash/set fault: fall through and book once for this invocation.
-		}
+		// F-2: no session-persistent dedupe here. A repeat emission is a genuinely new
+		// emission (a repeated identical result or read_span), so it must book its
+		// normalize/compress split and spend like any other; the callers above book
+		// only on the path that actually returns that emission, exactly once.
 		// F-1: never throw, and book the normalize+compress pair in ONE ledger commit
 		// (recordMany) instead of two sequential records. A fault between two records
 		// previously left the normalize point persisted, so a caller-level retry
@@ -851,12 +878,25 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isRI(text.codePointAt(tailStart + lead * 2) ?? 0)
 					)
 						lead += 1;
-					if (lead % 2 === 1) tailStart += lead * 2;
+					// Odd run (F-1): keep the even flag pairs here; only the trailing
+					// lone RI is dropped when the tail is sliced below.
 				}
 				if (tailStart === before) break;
 			}
 		}
-		const tail = dropTail ? "" : text.slice(tailStart);
+		let tail = dropTail ? "" : text.slice(tailStart);
+		if (!dropTail) {
+			let lead = 0;
+			while (tailStart + lead * 2 < text.length) {
+				const cp = text.codePointAt(tailStart + lead * 2) ?? 0;
+				if (cp < 0x1f1e6 || cp > 0x1f1ff) break;
+				lead += 1;
+			}
+			if (lead % 2 === 1)
+				tail =
+					text.slice(tailStart, tailStart + (lead - 1) * 2) +
+					text.slice(tailStart + lead * 2);
+		}
 		const omitted = text.length - head.length - tail.length;
 		return `${head}\n… omitted ${omitted} chars …\n${tail}`;
 	}
@@ -904,6 +944,29 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		return balanced.length <= limit ? balanced : graphemeSafeSlice(balanced, limit);
 	}
 
+	/**
+	 * Checked final closure (F-4): iterate normalize -> hard-cap with a strictly
+	 * decreasing budget until a normalize pass fits cap, so the returned text has
+	 * just passed normalizeCheckedOutput and fits. Balance-only hardCapFinal output
+	 * is never returned directly: shrink cuts may have joined fragments into a
+	 * recombined escape/Cf sequence that only a fresh scan can strip. The budget
+	 * reaches 0 (empty, checked) in the pathological oscillation case.
+	 */
+	function finalizeChecked(text: string, cap: number): string {
+		let cur = text;
+		let budget = cap;
+		for (let i = 0; i < 8; i += 1) {
+			const normalized = normalizeCheckedOutput(cur).text;
+			if (normalized.length <= cap) return normalized;
+			const excess = normalized.length - budget;
+			budget = Math.max(0, budget - excess - 8);
+			cur = hardCapFinal(normalized, budget);
+			if (budget === 0) return normalizeCheckedOutput(cur).text;
+		}
+		const finished = normalizeCheckedOutput(cur).text;
+		return finished.length <= cap ? finished : "";
+	}
+
 	function finalizeNormalized(text: string, cap: number): string {
 		if (!flags.normalizeOutput) return text;
 		let cur = text;
@@ -917,15 +980,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					? shrinkToolText(normalized, cap, flags.normalizeOutput).text
 					: normalized;
 			if (sized.length > cap) sized = hardCapFinal(sized, cap);
-			if (sized === cur) return hardCapFinal(sized, cap);
+			if (sized === cur) return finalizeChecked(sized, cap);
 			cur = sized;
 		}
-		// Iteration cap exhausted (F-2/F-4): never return a fresh normalize unchecked -
-		// neutralizeMixedDirection re-expands and can exceed cap, and shrink cuts since the
-		// last scan can leave isolates unbalanced. Close bounded and balanced instead.
-		const normalized = normalizeCheckedOutput(cur).text;
-		if (normalized.length <= cap) return normalized;
-		return hardCapFinal(normalized, cap);
+		// Iteration cap exhausted (F-2/F-4): never return a fresh normalize unchecked or
+		// a balance-only hard cap; close through the checked normalize/hard-cap loop.
+		return finalizeChecked(cur, cap);
 	}
 
 	/**
@@ -1257,18 +1317,40 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						: finalizeNormalized(normalizeBounded(text, capNow()), capNow())
 					: text,
 			});
-			const joined = texts.join("\n");
+			// Bounded join first (F-3): cap-independent full joins/scans (empty check,
+			// dedupe hash, skim, baseline) must not run over unbounded attacker text
+			// before preCapRaw. Head bound shrinks with capNow(); the read/skim path
+			// keeps skim's own 262k scan bound via skimSubject (the true prefix).
+			const capForJoin = capNow();
+			const isReadSkimPath =
+				event.toolName === "read" && typeof event.input?.path === "string";
+			const headBound = isReadSkimPath
+				? Math.max(262_144, capForJoin)
+				: Math.max(capForJoin, Math.min(DEDUPE_HASH_MAX_CHARS, capForJoin * 8));
+			const allStrings = texts.every((t) => typeof t === "string");
+			const bounded = allStrings
+				? boundedJoined(texts as string[], headBound, capForJoin)
+				: null;
+			// Non-string texts fall through to join(), whose throw the fail-closed catch owns.
+			const joined = bounded ? bounded.text : texts.join("\n");
+			const joinedLength = bounded ? bounded.length : joined.length;
+			const baselineTokens = Math.ceil(joinedLength / 4);
+			const skimSubject = bounded ? bounded.prefix : joined;
 			const toolName = event.toolName ?? "tool";
-			if (isEmptyToolResult(joined)) {
+			if (joinedLength <= 8192 && isEmptyToolResult(joined)) {
 				const pointer = `token-opt: ${toolName} empty`;
 				const gated = rewrite(pointer);
-				const baseline = estimateTokens(joined);
+				const baseline = baselineTokens;
 				const current = estimateTokens(gated.text);
 				if (baseline > current) compressRecord(baseline, current, gated.text);
 				else spendBudget(gated.text);
 				return gated;
 			}
-			if (joined.length > DEDUPE_MIN_CHARS && joined.length <= DEDUPE_HASH_MAX_CHARS) {
+			if (
+				joinedLength > DEDUPE_MIN_CHARS &&
+				joinedLength <= DEDUPE_HASH_MAX_CHARS &&
+				!bounded?.truncated
+			) {
 				const sessionId = activeSession();
 				let seen = seenResults.get(sessionId);
 				if (!seen) {
@@ -1289,9 +1371,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						? normalizeBounded(rawSubject, capNow())
 						: rawSubject;
 					const subjectSlice = graphemeSafeSlice(subject, 80);
-					const pointer = `token-opt: repeated ${toolName} result omitted (${joined.length} chars)${subject.length > 0 ? ` for ${subjectSlice}` : ""}`;
+					const pointer = `token-opt: repeated ${toolName} result omitted (${joinedLength} chars)${subject.length > 0 ? ` for ${subjectSlice}` : ""}`;
 					const gated = rewrite(pointer);
-					const baseline = estimateTokens(joined);
+					const baseline = baselineTokens;
 					const current = estimateTokens(gated.text);
 					compressRecord(baseline, current, gated.text);
 					return gated;
@@ -1313,8 +1395,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						sanitized,
 						preCapped,
 					} = normalizeCheckedBounded(joined, rtkCap);
-					if (sanitized || preCapped || joined.length > rtkCap) {
-						const baseline = estimateTokens(joined);
+					if (sanitized || preCapped || joinedLength > rtkCap) {
+						const baseline = baselineTokens;
 						const normalizedTokens = estimateTokens(normalized);
 						const shrunk =
 							normalized.length > rtkCap
@@ -1338,15 +1420,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// per-code-point work, so it stays bounded, whereas normalizing first would
 				// preCapRaw-truncate the middle and lose kept lines there. Normalize only the
 				// skimmed result, then shrink to cap so estimates match the emitted text.
-				const skimmedRaw = skimSource(joined, event.input.path);
-				if (skimmedRaw.length < joined.length) {
-					rememberSkim(event.input.path, joined);
+				const skimmedRaw = skimSource(skimSubject, event.input.path);
+				if (skimmedRaw.length < skimSubject.length) {
+					rememberSkim(event.input.path, skimSubject);
 					const skimChecked = flags.normalizeOutput
 						? normalizeCheckedBounded(skimmedRaw, capNow())
 						: null;
 					const skimBase = skimChecked ? skimChecked.text : skimmedRaw;
 					const shrunkSkim = shrinkToolText(skimBase, capNow(), flags.normalizeOutput);
-					const baseline = estimateTokens(joined);
+					const baseline = baselineTokens;
 					const emitted = rewrite(shrunkSkim.text, true);
 					bookTelescoped(
 						baseline,
@@ -1370,7 +1452,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP), flags.normalizeOutput)
 				: shrinkToolText(text, DEFAULT_CAP, flags.normalizeOutput);
 			const out = shrunk.saved > 0 ? shrunk.text : text;
-			const baseline = estimateTokens(joined);
+			const baseline = baselineTokens;
 			const emitted = rewrite(out, true);
 			if (
 				!sanitized &&
@@ -1392,8 +1474,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// if even that throws, emit nothing rather than the unsanitized original.
 			if (flags.normalizeOutput) {
 				try {
-					const raw = (event.texts ?? []).join("\n");
 					const cap = capNow();
+					const rawTexts = event.texts ?? [];
+					// Same bounded join as the main handler (F-3): the fail-closed retry
+					// must not re-join unbounded text either. Non-strings throw in join.
+					const rawBounded = rawTexts.every((t) => typeof t === "string")
+						? boundedJoined(rawTexts as string[], Math.max(cap, Math.min(DEDUPE_HASH_MAX_CHARS, cap * 8)), cap)
+						: null;
+					const raw = rawBounded ? rawBounded.text : rawTexts.join("\n");
+					const rawBaseline = Math.ceil((rawBounded ? rawBounded.length : raw.length) / 4);
 					const checkedNorm = normalizeCheckedBounded(raw, cap);
 					const normalized = checkedNorm.text;
 					const shrunk = shrinkToolText(normalized, cap, flags.normalizeOutput);
@@ -1404,8 +1493,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const emitted = finalizeAlreadyNormalized(out, cap);
 					try {
 						bookTelescoped(
-							estimateTokens(raw),
-							checkedNorm.preCapped ? estimateTokens(raw) : estimateTokens(normalized),
+							rawBaseline,
+							checkedNorm.preCapped ? rawBaseline : estimateTokens(normalized),
 							emitted,
 						);
 					} catch {

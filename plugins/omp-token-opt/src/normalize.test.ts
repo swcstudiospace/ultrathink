@@ -78,22 +78,24 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("\u2605\ufe0f\tb")).toBe("★       b");
 		expect(normalizeOutput("1\ufe0f\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
 	});
-	test("width lookahead uses raw neighbours: a dropped point breaks the FE0F/keycap adjacency (F-5)", () => {
-		// Base separated from FE0F by a dropped point counts one cell, so TAB gets 7 spaces.
-		expect(normalizeOutput("\u00a9\u200b\ufe0f\tb")).toBe("\u00a9\ufe0f       b");
+	test("width lookahead uses emitted neighbours: a dropped point does not break FE0F/keycap adjacency (F-5)", () => {
+		// Base separated from FE0F by a dropped point is adjacent in the output, so it
+		// counts two cells, preservation and width agree, and TAB gets 6 spaces.
+		expect(normalizeOutput("\u00a9\u200b\ufe0f\tb")).toBe("\u00a9\ufe0f      b");
 		expect(normalizeOutput("\u00a9\ufe0f\tb")).toBe("\u00a9\ufe0f      b");
-		expect(normalizeOutput("1\ufe0f\u200b\u20e3\tb")).toBe("1\ufe0f\u20e3       b");
+		expect(normalizeOutput("1\ufe0f\u200b\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
 	});
 	test("width lookahead and virama join skip intervening marks and dropped points generally (F-4)", () => {
-		// General emoji base (not only U+00A9/keycap): an emitted combining mark between
-		// base and FE0F breaks the rendered emoji adjacency, so the base is one cell
-		// (F-5) even though the scanner still preserves the (zero-width) FE0F.
-		expect(normalizeOutput("\u00a9\u0301\u200b\ufe0f\tb")).toBe("\u00a9\u0301\ufe0f       b");
+		// An emitted combining mark between base and FE0F breaks the rendered emoji
+		// adjacency (F-5 emitted neighbours): FE0F is dropped and the base is one cell.
+		expect(normalizeOutput("\u00a9\u0301\u200b\ufe0f\tb")).toBe("\u00a9\u0301       b");
 		// Keycap with an emitted mark between base and FE0F likewise breaks the keycap.
-		expect(normalizeOutput("1\u0301\ufe0f\u20e3\tb")).toBe("1\u0301\ufe0f\u20e3       b");
-		expect(normalizeOutput("\u2764\u200b\ufe0f\tb")).toBe("\u2764\ufe0f       b");
-		// Keycap with a dropped point between base and FE0F likewise counts one cell (F-5).
-		expect(normalizeOutput("1\u200b\ufe0f\u20e3\tb")).toBe("1\ufe0f\u20e3       b");
+		expect(normalizeOutput("1\u0301\ufe0f\u20e3\tb")).toBe("1\u0301\u20e3       b");
+		expect(normalizeOutput("\u2764\u200b\ufe0f\tb")).toBe("\u2764\ufe0f      b");
+		// Keycap with a dropped point between base and FE0F is adjacent in the output.
+		expect(normalizeOutput("1\u200b\ufe0f\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
+		// ZWJ flanked by an emitted mark is not emoji-adjacent in the output either.
+		expect(normalizeOutput("\u{1f600}\u0301\u200d\u{1f600}")).toBe("\u{1f600}\u0301\u{1f600}");
 		// Virama conjunct across an intervening mark and a dropped ZWSP counts zero cells.
 		expect(normalizeOutput("\u0915\u094d\u0301\u0915\tb")).toBe("\u0915\u094d\u0301\u0915       b");
 		expect(normalizeOutput("\u0915\u094d\u200b\u0915\tb")).toBe("\u0915\u094d\u0915       b");
@@ -289,6 +291,30 @@ describe("normalizeOutput through the core", () => {
 		const points = host.savings().at(-1)?.points ?? [];
 		expect(points.some((p) => p.source === "normalize" && p.saved > 0)).toBe(true);
 		expect(points.some((p) => p.source === "compress")).toBe(false);
+	});
+
+	test("on: a repeated identical emission is booked again, split intact (F-2)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-repeat-book" });
+		// Under the 200-char dedupe-pointer threshold, so each emit is a real emission.
+		const small = "\x1b[32mok\x1b[0m ".repeat(5);
+		await host.emit("toolResult", { toolName: "bash", texts: [small] });
+		await host.emit("toolResult", { toolName: "bash", texts: [small] });
+		const points = host.savings().at(-1)?.points ?? [];
+		expect(points.filter((p) => p.source === "normalize")).toHaveLength(2);
+	});
+
+	test("on: oversize varying output keeps true tail and full baseline under bounded join (F-3)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-huge-bound" });
+		const joined = `${"x".repeat(300_000)}TAIL-MARKER`;
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [joined] });
+		expect(reply?.text).toContain("TAIL-MARKER");
+		expect((reply?.text ?? "").length).toBeLessThanOrEqual(6000);
+		const points = host.savings().at(-1)?.points ?? [];
+		expect(points.reduce((sum, p) => sum + p.saved, 0)).toBe(
+			estimateTokens(joined) - estimateTokens(reply?.text ?? ""),
+		);
 	});
 
 	test("on: sanitization rewrites even when it saves no tokens", async () => {
@@ -596,10 +622,14 @@ describe("normalizeOutput through the core", () => {
 		const he = "\u05e9\u05dc\u05d5\u05dd";
 		expect(normalizeOutput(`PASS ${he}123 file`)).toContain(`\u2067${he}123\u2069`);
 	});
-	test("headTail drops an odd tail RI run entirely, no lone RI kept (F-9)", () => {
-		const text = `${"a".repeat(400)}${"\u{1f1e6}".repeat(3)}${"x".repeat(194)}`;
+	test("headTail keeps even pairs of an odd tail RI run and drops only the lone RI (F-1)", () => {
+		// Tail cut lands exactly at the run start: pairs (first 2 RIs) stay, lone RI goes.
+		const pair = "\u{1f1e6}\u{1f1e6}";
+		const text = `${"a".repeat(409)}${"\u{1f1e6}".repeat(3)}${"x".repeat(185)}`;
 		const tail = shrinkToolText(text, 500, true).text.split("\n").at(-1) ?? "";
-		expect(tail.startsWith("x")).toBe(true);
+		expect(tail.startsWith(pair)).toBe(true);
+		expect(tail.startsWith(`${pair}x`)).toBe(true);
+		expect(tail.includes("\u{1f1e6}\u{1f1e6}\u{1f1e6}")).toBe(false);
 	});
 	test("shrink balances directional isolates at head and tail cuts (F-5)", () => {
 		const he = "\u05e9\u05dc\u05d5\u05dd";

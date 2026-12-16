@@ -233,8 +233,7 @@ export function headTail(text: string, cap: number): string {
 				isRI(text.codePointAt(tailStart + lead * 2) ?? 0)
 			)
 				lead += 1;
-			// Odd run: drop the whole run incl. its trailing lone RI (F-9); landing on the last RI kept a half-flag.
-			if (lead % 2 === 1) tailStart += lead * 2;
+			// Odd run (F-1): keep even pairs; drop only the trailing lone RI when slicing the tail below.
 		}
 		if (tailStart === beforeTail) break;
 	}
@@ -284,7 +283,15 @@ export function headTail(text: string, cap: number): string {
 	// past cap and making the omitted count negative. Omitted counts original chars between cuts.
 	const headInfo = balanceInfo(text.slice(0, headEnd), headLen);
 	const tailOpeners = isolateOpenersBefore(text, tailStart);
-	let tailInfo = balanceInfo(tailOpeners + text.slice(tailStart), tailLen);
+	// Odd leading RI run (F-1): splice out only the trailing lone RI, keeping complete pairs.
+	let tailLead = 0;
+	while (tailStart + tailLead * 2 < text.length && isRI(text.codePointAt(tailStart + tailLead * 2) ?? 0))
+		tailLead += 1;
+	const tailText =
+		tailLead % 2 === 1
+			? text.slice(tailStart, tailStart + (tailLead - 1) * 2) + text.slice(tailStart + tailLead * 2)
+			: text.slice(tailStart);
+	let tailInfo = balanceInfo(tailOpeners + tailText, tailLen);
 	if (tailInfo.trimmed) {
 		// The trim cut the tail end after grapheme cleanup ran: re-clean the retained end
 		// (dangling ZWJ / odd RI run) and re-balance, so no half-flag or dangling joiner ships (F-3/F-4).
@@ -429,8 +436,8 @@ export function headTailWithin(text: string, cap: number): string {
 				isRI(text.codePointAt(tailStart + lead * 2) ?? 0)
 			)
 				lead += 1;
-			// Odd run: drop the whole run incl. its trailing lone RI (F-9); landing on the last RI kept a half-flag.
-			if (lead % 2 === 1) tailStart += lead * 2;
+			// Odd run (F-1): keep the even flag pairs here; only the trailing lone RI
+			// is dropped when the tail is sliced below, not the complete pairs before it.
 		}
 		if (tailStart === beforeTail) break;
 	}
@@ -480,7 +487,15 @@ export function headTailWithin(text: string, cap: number): string {
 	// past cap and making the omitted count negative. Omitted counts original chars between cuts.
 	const headInfo = balanceInfo(text.slice(0, headEnd), headLen);
 	const tailOpeners = isolateOpenersBefore(text, tailStart);
-	let tailInfo = balanceInfo(tailOpeners + text.slice(tailStart), tailLen);
+	// Odd leading RI run (F-1): splice out only the trailing lone RI, keeping complete pairs.
+	let tailLead = 0;
+	while (tailStart + tailLead * 2 < text.length && isRI(text.codePointAt(tailStart + tailLead * 2) ?? 0))
+		tailLead += 1;
+	const tailText =
+		tailLead % 2 === 1
+			? text.slice(tailStart, tailStart + (tailLead - 1) * 2) + text.slice(tailStart + tailLead * 2)
+			: text.slice(tailStart);
+	let tailInfo = balanceInfo(tailOpeners + tailText, tailLen);
 	if (tailInfo.trimmed) {
 		// The trim cut the tail end after grapheme cleanup ran: re-clean the retained end
 		// (dangling ZWJ / odd RI run) and re-balance, so no half-flag or dangling joiner ships (F-3/F-4).

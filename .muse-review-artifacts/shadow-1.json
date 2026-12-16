@@ -1,19 +1,19 @@
 {
-  "briefHash": "b7d98f7beec1ae736935019a96a38603973af98b9326e2a5394cbc476cdaae63",
+  "briefHash": "354a90adc9466a0f34d3cac81a49886ef2a2c27e24cb69e67b48f7f87b9b5426",
   "verdict": {
-    "briefHash": "b7d98f7beec1ae736935019a96a38603973af98b9326e2a5394cbc476cdaae63",
+    "briefHash": "354a90adc9466a0f34d3cac81a49886ef2a2c27e24cb69e67b48f7f87b9b5426",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "6ad9f09371d49145bdd125c88596eb7ac7b91874",
+    "headSha": "caec66e20a2cd1d0c31079f659ef774b7945256f",
     "round": 1,
     "score": {
-      "score": 1,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
-      "openMinors": 2,
+      "openMajors": 0,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "6ad9f09371d49145bdd125c88596eb7ac7b91874",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "core.ts bookTelescoped: the session-persistent BoundedSet key (session+baseline+normalizedTokens+emittedText) returns before any spend on every later identical emission, conflating handler-retry dedup",
-        "body": "core.ts bookTelescoped: the session-persistent BoundedSet key (session+baseline+normalizedTokens+emittedText) returns before any spend on every later identical emission, conflating handler-retry dedupe with legitimate repeats. read_span calls it per emission with no seenResults guard, and results at/below the dedupe threshold (or equal-token escape variants that miss the raw-hash seenResults) also reach it, so repeated capped text floods context at full cap while spending 0 and capNow() never tightens.",
+        "headSha": "caec66e20a2cd1d0c31079f659ef774b7945256f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Skim archive retention, read_span reprocessing from offset zero, and budget-tier shrinkage that does not bound the reprocessing combine into a session-long CPU and context loop.",
+        "body": "Skim archive retention, read_span reprocessing from offset zero, and budget-tier shrinkage that does not bound the reprocessing combine into a session-long CPU and context loop.\n\nChain: 1) Attacker plants a large single-line or few-line source file whose retained head instructs the agent to repeatedly call read_span on the same span. 2) On read, skimSource scans and rememberSkim retains up to SKIM_ARCHIVE_MAX_BODY (262144 chars) of the joined text in the skim archive before any cap applies to the retained copy. 3) Each read_span call re-enters normalizeCheckedBounded/preCapRaw on the archived span; preCapRaw's tail escape scan walks introducers from offset 0 to tailStart, i.e. O(archive length) per call regardless of the current cap. 4) Each repetition still emits the full capped span into context; bookTelescoped now spends on a key hit, so the tier tightens and capNow() shrinks, but the archive retention and the offset-zero tail scan are not proportional to capNow(). 5) The loop therefore repeats at undiminished O(archive) CPU cost plus at least floor-cap context emission per call for the rest of the session, on top of the retained archive memory.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: skim.ts bounds retention only to 262144 chars while core.ts preCapRaw scans escape introducers from offset 0 to tailStart on every read_span re-entry, independent of capNow() shrinkage\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "6ad9f09371d49145bdd125c88596eb7ac7b91874",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "normalize.ts isStrongRtl/RTL_SCRIPT_RE: Kharoshthi U+10A00-U+10A5F, Old Sogdian U+10F30-U+10F6F and Old Uyghur U+10F70-U+10F8F are absent from both the range list and the script regex, so their letter",
-        "body": "normalize.ts isStrongRtl/RTL_SCRIPT_RE: Kharoshthi U+10A00-U+10A5F, Old Sogdian U+10F30-U+10F6F and Old Uyghur U+10F70-U+10F8F are absent from both the range list and the script regex, so their letters classify as LTR, neutralizeMixedDirection inserts no isolate, sanitized stays false, and the core main/rtk verbatim gates emit mixed-direction lines unchanged for terminal bidi reordering.",
+        "headSha": "caec66e20a2cd1d0c31079f659ef774b7945256f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Cap-independent passes over the full joined tool output run before the bounded normalize/shrink pipeline on every path, and the new dedupe hash cap lets oversize attacker output skip dedupe entirely, ",
+        "body": "Cap-independent passes over the full joined tool output run before the bounded normalize/shrink pipeline on every path, and the new dedupe hash cap lets oversize attacker output skip dedupe entirely, sustaining full-size work after the budget tier collapses.\n\nChain: 1) Attacker controls tool output size and content, e.g. rtk-prefixed directory listing with varying filenames, or any oversize bash/read output varied in the pre-cap middle. 2) The handler joins all texts, runs the empty check, and only hashes for dedupe when joined.length <= DEDUPE_HASH_MAX_CHARS (65536), so oversize output always misses dedupe; within the limit, per-call variation makes the sha256 miss. 3) The skim branch, rtk branch, and main branch each estimate baseline tokens over the full joined text, and with normalizeOutput off shrinkToolText also runs collapseDuplicateLines over the full text, all before or outside the cap-bounded preCapRaw pipeline. 4) Oversize output is capped and booked per distinct emission (varying the middle changes baseline and the omitted-count marker, defeating bookedTelescopedKeys), draining budget and collapsing capNow() for legitimate results. 5) The collapse only shrinks preCapRaw and emitted size; join, estimateTokens, dedupe-skip, and full-text collapse passes remain proportional to attacker-sized output, so the attacker sustains maximum per-call CPU work and floor-cap emissions indefinitely.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: DEDUPE_HASH_MAX_CHARS gate skips raw-hash dedupe for oversize joined while baseline estimateTokens(joined) and collapseDuplicateLines in shrinkToolText still consume the full joined text before any cap\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,54 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "6ad9f09371d49145bdd125c88596eb7ac7b91874",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "compress.ts headTail (mirrored in core.ts preCapRaw tail cleanup): an odd retained regional-indicator run at tailStart drops the whole run (tailStart += lead*2), discarding complete flag pairs before ",
-        "body": "compress.ts headTail (mirrored in core.ts preCapRaw tail cleanup): an odd retained regional-indicator run at tailStart drops the whole run (tailStart += lead*2), discarding complete flag pairs before a lone RI instead of only the lone/orphaned indicator as the head-side cleanup does.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "6ad9f09371d49145bdd125c88596eb7ac7b91874",
+        "headSha": "caec66e20a2cd1d0c31079f659ef774b7945256f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
+          "path": "plugins/omp-token-opt/src/compress.ts"
         },
-        "title": "Skim retention plus read_span reprocessing plus bookTelescoped dedupe form a sustained loop neither flaw shows alone: one hostile read is retained uncapped, its archived span is re-scanned from offset",
-        "body": "Skim retention plus read_span reprocessing plus bookTelescoped dedupe form a sustained loop neither flaw shows alone: one hostile read is retained uncapped, its archived span is re-scanned from offset zero on every read_span call, and repeated emissions book no spend so the budget tier never tightens to stop the loop.\n\nChain: 1) Attacker plants a multi-megabyte single-line (or few-line) source file whose head instructs the agent to repeatedly call read_span on it. 2) Victim reads the file: the skim branch runs skimSource and sha256 dedupe over the full joined text and rememberSkim retains the entire joined text in the skim archive, all before normalizeCheckedBounded/preCapRaw applies any cap. 3) Following the retained head instruction, the agent repeatedly calls read_span for the same span; each call re-enters normalizeCheckedBounded on the archived span text, whose preCapRaw tail handling forward-scans escape sequences from offset 0 up to tailStart, i.e. O(span length) work per repetition regardless of cap. 4) Each repetition still emits the full capped span text, but bookTelescoped computes its key from session+baseline+normalizedTokens+emittedText and returns early on a bookedTelescopedKeys hit with no spend, and read_span has no seenResults dedupe of its own. 5) Because nothing is spent, budget.handle.tier() never drops and capNow() never tightens, so the loop repeats at undiminished O(span) CPU cost plus capped context emission per call for the rest of the session, on top of the unbounded archive memory retained from step 2.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: skim branch calls rememberSkim(path, joined) with the full text and read_span re-enters normalizeCheckedBounded on archived text, while bookTelescoped early-returns on bookedTelescopedKeys.has(key) before any spend and preCapRaw's tail scan walks from offset 0 to tailStart\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "6ad9f09371d49145bdd125c88596eb7ac7b91874",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Cap-independent pre-branch passes (join, empty check, sha256 dedupe over the full text, baseline estimateTokens) run before normalizeCheckedBounded on every tool path including rtk, so varying one att",
-        "body": "Cap-independent pre-branch passes (join, empty check, sha256 dedupe over the full text, baseline estimateTokens) run before normalizeCheckedBounded on every tool path including rtk, so varying one attacker-controlled filename per rtk call defeats dedupe and keeps forcing O(full-output) work per call even after the tier collapses and capNow() shrinks legitimate results.\n\nChain: 1) Attacker controls rtk output size via crafted filenames in a directory the agent lists with an rtk-prefixed command, varying one filename per call. 2) Before the rtk branch and before any preCapRaw bound, the handler joins texts, checks emptiness, and sha256-hashes the full joined text for dedupe whenever it exceeds DEDUPE_MIN_CHARS; the rtk branch then estimates baseline tokens over the full joined text. 3) The per-call filename variation makes every dedupe hash miss, so each call pays the full O(output-size) join/hash/estimate passes. 4) Oversize plain rtk output is capped and booked per distinct emission, draining the session budget and collapsing capNow() for all later results. 5) The collapse only shrinks the preCapRaw/normalize bound; the pre-branch join/hash/estimate passes remain proportional to the full attacker-sized output, so the attacker sustains maximum per-call CPU work and capped-size emissions while legitimate results are permanently truncated at the collapsed cap.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: dedupe sha256 over joined runs before the rtk branch and before normalizeCheckedBounded, combined with per-call estimateTokens(joined) baseline in the rtk branch and capNow()=capFor(tier) shrinkage applying only inside preCapRaw\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Isolate-opener amplification in compress.ts headTail/headTailWithin, reachable on the flag-off full-text shrink path, lets a modest capped emission force O(full input) opener-stack construction and ba",
+        "body": "Isolate-opener amplification in compress.ts headTail/headTailWithin, reachable on the flag-off full-text shrink path, lets a modest capped emission force O(full input) opener-stack construction and balance scans per call.\n\nChain: 1) Attacker supplies oversize tool output containing a long run of unclosed directional isolate openers (U+2066/U+2067/U+2068) before the tail cut, varied per call to defeat dedupe. 2) With normalizeOutput off (the default), the main path calls shrinkToolText on the full joined text; headTail calls isolateOpenersBefore(text, tailStart), which scans from offset 0 to near the end of the full text and materializes every still-open opener as a string. 3) balanceInfo is then run over tailOpeners plus the tail slice, copying and re-scanning the entire opener string only to trim it back to tailLen, and likewise over the head slice. 4) The emitted result is at most cap-sized and spendBudget/bookTelescoped charges only the small emitted text, so the budget tier collapses without reducing this per-call O(input) stack construction and scanning. 5) Repeated varied oversize results therefore sustain CPU and allocation churn proportional to total attacker input while legitimate results stay permanently truncated at the collapsed cap.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: isolateOpenersBefore builds the full opener stack string from offset 0 and balanceInfo re-scans it to trim to tailLen, while spend is charged only on the capped emitted text in core.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -119,12 +89,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 12 files"
+        "detail": "2 parts across 14 files"
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 3 confidence 0.72"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -134,7 +104,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -144,12 +114,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (12 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -253,17 +223,17 @@
         }
       ]
     },
-    "synthesisAt": 1797437762637,
-    "signature": "3a4a3819a070eebafae302bf48d94f6e527c75cb34b8e97ca0b6c245c0ccd765"
+    "synthesisAt": 1797438759640,
+    "signature": "a969f9ad6560eb9c421cf07a265152dd526777335a305548e9b4a2779c6be166"
   },
   "panelScore": {
-    "score": 1,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 2,
+    "openMajors": 0,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -274,10 +244,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 8,
-    "openMinors": 1,
+    "openMajors": 5,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -295,33 +265,29 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (12 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Cap-independent pre-branch passes (join, empty check, sha256 dedupe over the full text, baseline estimateTokens) run bef",
-      "plugins/omp-token-opt/src/core.ts|security|Skim retention plus read_span reprocessing plus bookTelescoped dedupe form a sustained loop neither flaw shows alone: on",
-      "|correctness|compress.ts headTail (mirrored in core.ts preCapRaw tail cleanup): an odd retained regional-indicator run at tailStart d",
-      "|correctness|core.ts bookTelescoped: the session-persistent BoundedSet key (session+baseline+normalizedTokens+emittedText) returns be",
-      "|correctness|normalize.ts isStrongRtl/RTL_SCRIPT_RE: Kharoshthi U+10A00-U+10A5F, Old Sogdian U+10F30-U+10F6F and Old Uyghur U+10F70-U"
+      "plugins/omp-token-opt/src/compress.ts|security|Isolate-opener amplification in compress.ts headTail/headTailWithin, reachable on the flag-off full-text shrink path, le",
+      "plugins/omp-token-opt/src/core.ts|security|Cap-independent passes over the full joined tool output run before the bounded normalize/shrink pipeline on every path, ",
+      "plugins/omp-token-opt/src/core.ts|security|Skim archive retention, read_span reprocessing from offset zero, and budget-tier shrinkage that does not bound the repro"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|hardCapFinal/headTail can emit cap plus the omitted marker: headTail returns head+marker+tail sized to cap, then hardCap",
-      "plugins/omp-token-opt/src/core.ts|runtime|graphemeSafeSlice and preCapRaw tail scan are O(n) from the start on attacker-sized input and isExtend/leadingOrphan run",
-      "plugins/omp-token-opt/src/core.ts|security|RTK verbatim bypass chained with preCap floor and bookTelescoped spend accounting permanently inverts caps: plain rtk ov",
-      "plugins/omp-token-opt/src/core.ts|security|Skim and dedupe fast paths run on unbounded text before any cap: skimSource(joined), createHash over joined, and remembe",
-      "plugins/omp-token-opt/src/core.ts|security|Skim archive + bookTelescoped dedupe + read_span form a repeatable uncapped-context and memory chain: skimSource/remembe",
-      "plugins/omp-token-opt/src/core.ts|security|Unbounded pre-normalize passes (dedupe sha256, skimSource, rememberSkim, graphemeSafeSlice/escape scans) chained with fa",
-      "plugins/omp-token-opt/src/core.ts|security|bookTelescoped early-returns on a BoundedSet hit keyed only by session+baseline+normalizedTokens+emittedText with no spe",
-      "plugins/omp-token-opt/src/normalize.ts|security|Omitted strong-RTL scripts chained with sanitized=false verbatim gates and isolate-only balancing let bidi spoofing surv",
-      "plugins/omp-token-opt/src/normalize.ts|security|isStrongRtl still omits strong RTL blocks such as Kharoshthi U+10A00-U+10A5F, Old Sogdian U+10F30-U+10F6F and Old Uyghur"
+      "plugins/omp-token-opt/src/compress.ts|correctness|preCapRaw and both headTail copies drop an entire odd leading regional-indicator run at the tail cut (tailStart += lead*",
+      "plugins/omp-token-opt/src/core.ts|correctness|bookTelescoped still dedupes by session+baseline+normalizedTokens+emittedText in a session-persistent BoundedSet and ret",
+      "plugins/omp-token-opt/src/core.ts|security|Cap-independent O(full-output) work still runs before any cap on unbounded attacker text: the handler joins all texts, s",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off (default) oversize diff-like results bypass the cap on every repetition: the new DEDUPE_HASH_MAX_CHARS skip rem",
+      "plugins/omp-token-opt/src/core.ts|security|finalizeNormalized's iteration fallback and hardCapFinal can return balance-only output (hardCapFinal uses balanceDirect",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|In normalizeCheckedOutput, a preserved ZWJ between two emoji code points falls through to the generic emit path, but pre",
+      "plugins/omp-token-opt/src/normalize.ts|security|Old Persian strong-RTL letters (U+10380-U+1039F) are absent from both isStrongRtl ranges and RTL_SCRIPT_RE in normalize."
     ]
   },
   "perLens": [
@@ -334,9 +300,9 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -348,7 +314,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -362,7 +328,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-6ad9f09371d4",
+    "runId": "ci-swcstudiospace/ultrathink-530-caec66e20a2c",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

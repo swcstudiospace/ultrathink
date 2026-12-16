@@ -773,12 +773,13 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			}
 		}
 		if (code === 0x200d) {
-			const next = codePointAt(text, i + 1);
+			// Emitted adjacency (F-5): prevCp is the last emitted code point and
+			// nextSignificantCp(false) skips only dropped points, so a ZWJ flanked
+			// by an emitted mark (or a dropped escape's neighbours in the output)
+			// is judged by the neighbours the terminal actually renders.
+			const next = nextSignificantCp(text, i + 1, false);
 			const preserved =
-				!afterZwj &&
-				isEmojiCodePoint(prevSignificantCp) &&
-				next !== null &&
-				isEmojiCodePoint(next.cp);
+				!afterZwj && isEmojiCodePoint(prevCp) && next !== null && isEmojiCodePoint(next.cp);
 			if (!preserved) {
 				sanitized = true;
 				i += 1;
@@ -788,9 +789,9 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 		} else if (code >= 0xfe00 && code <= 0xfe0f) {
 			const keycapFe0f =
 				code === 0xfe0f &&
-				isKeycapBase(prevSignificantCp) &&
-				nextSignificantCp(text, i + 1)?.cp === 0x20e3;
-			if (!(code === 0xfe0f && (isEmojiCodePoint(prevSignificantCp) || keycapFe0f))) {
+				isKeycapBase(prevCp) &&
+				nextSignificantCp(text, i + 1, false)?.cp === 0x20e3;
+			if (!(code === 0xfe0f && (isEmojiCodePoint(prevCp) || keycapFe0f))) {
 				sanitized = true;
 				i += 1;
 				continue;
@@ -851,20 +852,19 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 					len = 2;
 				}
 			}
-			// Raw immediate neighbours (F-5): a base separated from FE0F/U+20E3 by a dropped
-			// point, mark or escape is not rendered as the two-cell emoji/keycap sequence, so
-			// significant-skipping lookahead over-counted it and displaced a following TAB.
-			// O(1) per code point also removes the repeated escape-scan lookahead (F-7).
-			const nextRaw = codePointAt(text, i + len);
-			const nextNextRaw = nextRaw === null ? null : codePointAt(text, i + len + nextRaw.len);
+			// Emitted neighbours (F-5): lookahead skips only points the scanner drops, the
+			// same adjacency notion as the ZWJ/FE0F preservation above, so a dropped point
+			// between a base and its FE0F/U+20E3 cannot mis-width the base or a following TAB.
+			const nextSig = nextSignificantCp(text, i + len, false);
+			const nextNextSig = nextSig === null ? null : nextSignificantCp(text, nextSig.end, false);
 			col += charWidth(
 				cp,
 				prevCp,
 				prevSignificantCp,
 				afterZwj,
 				afterVirama,
-				nextRaw?.cp ?? null,
-				nextNextRaw?.cp ?? null,
+				nextSig?.cp ?? null,
+				nextNextSig?.cp ?? null,
 				unpairedRegionalIndicator,
 			);
 			if (isRegionalIndicator(cp)) {
