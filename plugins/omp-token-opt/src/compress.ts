@@ -258,10 +258,11 @@ export function copiedPrefixCoverage(text: string, outLen: number): number {
 				escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + 1);
 				break;
 			}
+			// Lone surrogates are dropped by balanceInfo (excluded from retainedInput), so they must not advance coverage here either (F-6).
 			if (cp >= 0xd800 && cp <= 0xdfff) { i += 1; continue; } if (cp !== 0x2069) break;
 			i += 1;
+			coverage = i;
 		}
-		coverage = i;
 	}
 	return coverage;
 }

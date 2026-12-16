@@ -325,40 +325,53 @@ function closestMarkerIndex(s: string): number {
 	}
 	return best;
 }
-/** True omission of a marker our own headTail/emission/sanitize just inserted, verified against the original length: the claim must exactly satisfy omitted = originalLength - retainedCopied (marker length excluded), however the marker split or any forged content marker looks, or -1. */
+/** Copied-input coverage of one retained segment of shrink output (F-5): balanceInfo retainedInput accounting (stray-PDI coverage included, lone drops excluded) minus synthetic balance parts balance appended at generation — trailing PDIs for a head, leading re-openers plus trailing PDIs for a tail. */
+function segmentCopiedRetained(seg: string, isTail: boolean): number {
+	let s = seg;
+	if (isTail) {
+		let n = 0;
+		while (n < s.length && (s.charCodeAt(n) === 0x2066 || s.charCodeAt(n) === 0x2067 || s.charCodeAt(n) === 0x2068)) n += 1;
+		s = s.slice(n);
+	}
+	let run = 0;
+	while (run < s.length && s.charCodeAt(s.length - 1 - run) === 0x2069) run += 1;
+	return Math.max(0, balanceInfo(s).retainedInput - run);
+}
+/** Retained copied chars of marked text `s` split at marker `idx`/`len`, and the omission that split implies against `originalLength` (F-5). */
+function markedSplitOmitted(s: string, originalLength: number, idx: number, len: number): number {
+	const retained = segmentCopiedRetained(s.slice(0, idx), false) + segmentCopiedRetained(s.slice(idx + len), true);
+	return Math.max(0, originalLength - retained);
+}
+/** True omission of a marker our own headTail/emission/sanitize just inserted, verified against the original length: the claim must exactly satisfy omitted = originalLength - retainedCopied (balanceInfo accounting, synthetic PDIs/re-openers excluded), however the marker split or any forged content marker looks, or -1. */
 function markedOmittedFor(s: string, originalLength: number): number {
 	if (!Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
-	let o = Math.max(0, originalLength - s.length);
-	for (let i = 0; i < 4; i += 1) {
-		const ml = `\n… omitted ${o} chars …\n`.length;
-		const next = originalLength - (s.length - ml);
-		if (next === o) break;
-		o = next;
+	for (const m of s.matchAll(/\n… omitted (\d+) chars …\n/g)) {
+		if (markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1])) return Number(m[1]);
 	}
-	if (o < 0 || !s.includes(`\n… omitted ${o} chars …\n`)) return -1;
-	return o;
+	return -1;
 }
-/** Trusted omitted for caller-generated marked text of known original length (F-1), derived only from lengths/provenance: never read any in-text marker claim (neither the closest-to-60/40 marker's nor a length-matching one), so a forged marker with a huge or small claim cannot move the prior. Solves omitted = originalLength - (s.length - markerLength(omitted)) by fixed point from originalLength - s.length; -1 when lengths are invalid or no non-negative fixed point exists. */
+/** Trusted omitted for caller-generated marked text of known original length (F-1/F-5), derived only from provenance lengths with balanceInfo retained accounting: never trust any in-text marker claim, so a forged marker cannot move the prior. Falls back to originalLength - retainedCopied (synthetic parts and the marker itself excluded) when no claim matches. */
 function genuineMarkedOmittedFor(s: string, originalLength: number): number {
 	if (typeof s !== "string" || !Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
-	let o = originalLength - s.length;
-	if (o < 0) return -1;
-	for (let i = 0; i < 4; i += 1) {
-		const ml = `\n… omitted ${o} chars …\n`.length;
-		const next = originalLength - (s.length - ml);
-		if (next === o) break;
-		o = next;
-		if (o < 0 || !Number.isSafeInteger(o)) break;
+	const markers = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)];
+	for (const m of markers) {
+		const o = markedSplitOmitted(s, originalLength, m.index, m[0].length);
+		if (o === Number(m[1])) return o;
 	}
-	if (o >= 0 && Number.isSafeInteger(o) && s.includes(`\n… omitted ${o} chars …\n`)) return o;
-	return Math.max(0, originalLength - s.length);
+	if (markers.length > 0) {
+		const ci = closestMarkerIndex(s);
+		const m = ci >= 0 ? markers[ci] : markers[markers.length - 1];
+		if (m) return markedSplitOmitted(s, originalLength, m.index, m[0].length);
+	}
+	return Math.max(0, originalLength - segmentCopiedRetained(s, false));
 }
-/** Char index of the marker in `s` whose claim exactly satisfies the length derivation against `originalLength`, or -1 (F-3). */
+/** Char index of the marker in `s` whose claim exactly satisfies the retained derivation against `originalLength`, or -1 (F-3/F-5). */
 function genuineMarkerIndexFor(s: string, originalLength: number): number {
-	const o = markedOmittedFor(s, originalLength);
-	if (o < 0) return -1;
-	const idx = s.indexOf(`\n… omitted ${o} chars …\n`);
-	return idx;
+	if (!Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
+	for (const m of s.matchAll(/\n… omitted (\d+) chars …\n/g)) {
+		if (markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1])) return m.index;
+	}
+	return -1;
 }
 /** Adds a known prior omission to the genuine marker in already-generated text (F-3): provenance index when threaded, else the closest-to-60/40 marker; appends a marker-only disclosure when none exists so a fits-cap return never drops the prior. The prior is trusted caller-supplied provenance, never read from the in-text claim. */
 function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): string {
@@ -371,7 +384,10 @@ function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): s
 	const ci = closestMarkerIndex(s);
 	const target = gm ?? (ci >= 0 ? ms[ci] : undefined) ?? ms[ms.length - 1];
 	if (!target) return `${s}\n… omitted ${prior} chars …\n`;
-	return s.slice(0, target.index) + `\n… omitted ${Number(target[1]) + prior} chars …\n` + s.slice(target.index + target[0].length);
+	// F-3: `prior` is a total that already includes the omission represented in the target marker's claim (preCap/bounded emission); add only the portion not yet in the claim so the overlap is not double-counted.
+	const delta = Math.max(0, prior - Number(target[1]));
+	if (delta === 0) return s;
+	return s.slice(0, target.index) + `\n… omitted ${Number(target[1]) + delta} chars …\n` + s.slice(target.index + target[0].length);
 }
 /** Repairs grapheme-split boundaries (F-2): unsafe head/tail ends at the last omitted marker and at the text end, adjusting the omitted count by dropped chars. Returns `text` unchanged when no boundary is unsafe. `drops[i]` is the chars dropped adjacent to marker i, so callers can advance a known prior by exactly the genuine marker's drop. */
 function repairGraphemeBoundaries(text: string): { text: string; drops: number[] } {
@@ -1034,8 +1050,17 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 	let scanStart = windowStart;
 	let scanFrom = lastLf + 1;
 	if (lastLf === -1) {
-		// F-1: no LF in the window and the window does not reach offset 0 is inconclusive within the bound (a pre-window introducer may own the cut as payload). Extending the scan to the last LF before the cut (or 0) materializes/scans O(total) on a huge single-line result, so drop the tail instead; work stays O(window).
-		if (windowStart > 0) return length;
+		// F-1: no LF in the window (and it does not reach offset 0) must not drop a plain tail: extend the scan backwards in bounded chunks to the last LF before the window (or offset 0) and judge any spanning introducer there; a plain run resolves to no spanning introducer and keeps its tail.
+		if (windowStart > 0) {
+			let prevLf = -1;
+			for (let e = windowStart; e > 0; ) {
+				const cs = Math.max(0, e - TAIL_ESCAPE_WINDOW);
+				const idx = joinedSlice(texts, cs, e).lastIndexOf("\n");
+				if (idx >= 0) { prevLf = cs + idx; break; }
+				e = cs;
+			}
+			scanStart = prevLf + 1;
+		}
 		scanFrom = 0;
 	}
 	const extEnd = Math.min(length, tailStart + TAIL_ESCAPE_WINDOW);
@@ -1862,8 +1887,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			let scanStart = windowStart;
 			let scanFrom = lastLf + 1;
 			if (lastLf === -1) {
-				// F-1: no LF in the window (and it does not reach offset 0) is inconclusive within the bound; extending to the last LF/offset 0 would slice+scan O(total) on a huge single-line result. Drop the tail instead (same rule as escapeAdjustedTailStart).
-				if (windowStart > 0) dropTail = true;
+				// F-1: no LF in the window (and it does not reach offset 0) must not drop a plain tail: extend the scan to the last LF before the window (or offset 0) and judge any spanning introducer there (same rule as escapeAdjustedTailStart).
+				if (windowStart > 0) scanStart = text.lastIndexOf("\n", windowStart - 1) + 1;
 				scanFrom = 0;
 			}
 			if (!dropTail) {
@@ -2198,12 +2223,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// F-5: marked text is evidence of a prior fragment-local cut whose introducer may live in a discarded fragment (payload suffix now looks plain); without a known prior proving full-context escape adjustment, close through a fresh checked scan instead of balance-only trust.
 		// F-3: flag-off clean text must not escalate to finalizeChecked (which folds CRLF to LF; the flag-off main path leaves CRLF verbatim). Dirty flag-off text is sanitized just below; flag-on keeps the escalation.
 	if ((priorOmitted === undefined || priorOmitted < 0) && flags.normalizeOutput)
-		return finalizeChecked(text, cap, priorOmitted);
+		return finalizeChecked(text, cap, priorOmitted, genuineMarkerIndex);
 		// Flag-off: the full control set (bare CR, VT/FF, NEL, U+2028/U+2029, bidi/format)
 		// must also escalate - balance-only closure would ship it raw (F-1/F-6). Flag-on
 		// already-normalized text legitimately carries balanced isolates, so it keeps
 		// the introducer-only gate above.
-		if (!flags.normalizeOutput && hasFlagOffControl(text)) return sanitizeFlagOff(text, cap, priorOmitted);
+		if (!flags.normalizeOutput && hasFlagOffControl(text)) return sanitizeFlagOff(text, cap, priorOmitted, genuineMarkerIndex);
 		// F-2: balance does not repair RI parity/ZWJ/lone surrogates from shrink cuts.
 		const repaired0 = repairGraphemeBoundaries(text);
 		if (repaired0.text !== text || hasLoneSurrogateIn(text)) {
@@ -3047,11 +3072,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const dedupeSubject = (event.input?.path ? cachedCanonicalSkimPath(str(event.input?.path)) : "") || str(event.input?.command) || str(event.input?.url) || str(event.input?.query) || "";
 				hash.update(dedupeSubject).update("\0");
 				if (bounded && bounded.truncated) {
-					// F-5: oversize dedupe without unbounded hashing: length + bounded head/tail + 16 sampled windows across the whole join (middle differences at any 1/16th land in a window).
-					hash.update(String(joinedLength)).update("\0").update(bounded.prefix).update("\0").update(bounded.tail).update("\0");
-					for (let si = 0; si < 16; si += 1) {
-						const p = Math.floor((joinedLength * si) / 16);
-						hash.update(joinedSlice(texts as string[], p, Math.min(joinedLength, p + 4096))).update("\0");
+					// F-2: oversize dedupe must hash the whole join (in bounded 64K chunks via joinedSlice, never materializing it): length + bounded head/tail + sampled windows left gaps where a changed middle (e.g. PASS->FAIL) collided with the earlier digest and was hidden behind a repeated-result pointer.
+					hash.update(String(joinedLength)).update("\0");
+					for (let p = 0; p < joinedLength; p += 65_536) {
+						hash.update(joinedSlice(texts as string[], p, Math.min(joinedLength, p + 65_536))).update("\0");
 					}
 				} else if (bounded) {
 					for (const t of texts as string[]) hash.update(String(t.length)).update("\0").update(t).update("\0");

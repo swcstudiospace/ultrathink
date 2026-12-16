@@ -1,16 +1,16 @@
 {
-  "briefHash": "b842b2159ffaa2b3536d9e279ff8106aff0638ffcb4fc064eef3c8349e693928",
+  "briefHash": "3faa7532fd7a2bdb1573ca30afa20f0b5657f51477c92a94ae5a21032b27f6fb",
   "verdict": {
-    "briefHash": "b842b2159ffaa2b3536d9e279ff8106aff0638ffcb4fc064eef3c8349e693928",
+    "briefHash": "3faa7532fd7a2bdb1573ca30afa20f0b5657f51477c92a94ae5a21032b27f6fb",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "6e0163d4b872d324c53971de3f66e5e1a083b971",
+    "headSha": "46fa08bf44e970d169821e9a5650793d13f5df90",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 6,
+      "openMajors": 5,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "6e0163d4b872d324c53971de3f66e5e1a083b971",
+        "headSha": "46fa08bf44e970d169821e9a5650793d13f5df90",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts finalizeAlreadyNormalized/bumpMarkerByPrior double-counts prior omission: normalizeCheckedBounded priorOmitted already includes the preCapRaw/bounded-emission omissio",
-        "body": "plugins/omp-token-opt/src/core.ts finalizeAlreadyNormalized/bumpMarkerByPrior double-counts prior omission: normalizeCheckedBounded priorOmitted already includes the preCapRaw/bounded-emission omission that is present in the in-text marker claim (and main/skim/rtk/read_span recuts already applied it), then the fits-cap bump adds the full prior again, inflating omitted counts roughly twofold and potentially above the original length.",
+        "title": "plugins/omp-token-opt/src/core.ts toolResult oversize dedupe (bounded.truncated branch) hashes only joinedLength, bounded.prefix/tail and 16 sampled 4096-char windows; for large joins the gaps between",
+        "body": "plugins/omp-token-opt/src/core.ts toolResult oversize dedupe (bounded.truncated branch) hashes only joinedLength, bounded.prefix/tail and 16 sampled 4096-char windows; for large joins the gaps between windows are unhashed, so a changed result differing only in a gap (e.g. PASS->FAIL) collides with the earlier digest and is replaced by the repeated-result pointer, hiding the change.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "6e0163d4b872d324c53971de3f66e5e1a083b971",
+        "headSha": "46fa08bf44e970d169821e9a5650793d13f5df90",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts boundedJoined/escapeAdjustedTailStart drops the tail entirely when the 16K window before the tail cut has no LF and does not reach offset 0, so huge single-line/long-",
-        "body": "plugins/omp-token-opt/src/core.ts boundedJoined/escapeAdjustedTailStart drops the tail entirely when the 16K window before the tail cut has no LF and does not reach offset 0, so huge single-line/long-line results lose their true tail and emissionInfoFromBounded emits head+marker only, contrary to the added tests expecting the tail (TAIL-MARKER/LEGIT-TAIL) to survive.",
+        "title": "plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart (and preCapRaw) return/drop the tail when the 16K window before tailStart contains no LF and does not reach offset 0 (`return length` / `dropT",
+        "body": "plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart (and preCapRaw) return/drop the tail when the 16K window before tailStart contains no LF and does not reach offset 0 (`return length` / `dropTail=true`); huge single-line results therefore emit head+marker only and lose the true tail (e.g. the TAIL-MARKER tail case), instead of advancing past a spanning escape or keeping plain tail text.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "6e0163d4b872d324c53971de3f66e5e1a083b971",
+        "headSha": "46fa08bf44e970d169821e9a5650793d13f5df90",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts oversize dedupe hashes only the length, bounded head/tail and 16 sampled 4096-char windows; results differing only in the large gaps between sampled windows produce t",
-        "body": "plugins/omp-token-opt/src/core.ts oversize dedupe hashes only the length, bounded head/tail and 16 sampled 4096-char windows; results differing only in the large gaps between sampled windows produce the same digest and are wrongly replaced with a repeated-result pointer, hiding the differing middle.",
+        "title": "plugins/omp-token-opt/src/core.ts finalizeAlreadyNormalized fits-cap path calls bumpMarkerByPrior(done, priorOmitted) when no recut ran in that function, but priorOmitted is already included in the ex",
+        "body": "plugins/omp-token-opt/src/core.ts finalizeAlreadyNormalized fits-cap path calls bumpMarkerByPrior(done, priorOmitted) when no recut ran in that function, but priorOmitted is already included in the existing marker claim on preCapRaw/recut paths (recutMarkedOmitted add-back); the full prior is added again (and the threaded genuineMarkerIndex can be stale after a recut, falling back to the closest marker), double-counting the already-claimed part and potentially inflating omitted above the original length.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "6e0163d4b872d324c53971de3f66e5e1a083b971",
+        "headSha": "46fa08bf44e970d169821e9a5650793d13f5df90",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts genuineMarkedOmittedFor assumes a marker is present: for shrink results saved only by collapseDuplicateLines (no marker) it returns roughly diff+markerLength instead ",
-        "body": "plugins/omp-token-opt/src/core.ts genuineMarkedOmittedFor assumes a marker is present: for shrink results saved only by collapseDuplicateLines (no marker) it returns roughly diff+markerLength instead of diff, overstating the prior used on the flag-off main/skim paths by about a marker length.",
+        "title": "plugins/omp-token-opt/src/skim.ts cachedCanonicalSkimPath returns skimTokenCanonCache hits with no revalidation (only 1024-entry FIFO eviction), so after a symlink is retargeted evictSkimForInput/forg",
+        "body": "plugins/omp-token-opt/src/skim.ts cachedCanonicalSkimPath returns skimTokenCanonCache hits with no revalidation (only 1024-entry FIFO eviction), so after a symlink is retargeted evictSkimForInput/forgetSkimMentioned can canonicalize a token to the old target, open or evict the wrong path, and miss the current archive entry.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "6e0163d4b872d324c53971de3f66e5e1a083b971",
+        "headSha": "46fa08bf44e970d169821e9a5650793d13f5df90",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts read_span spanDedupe key uses the raw caller path while skimContentHashOf/readSkimSpan canonicalize the path, so alias spellings miss the dedupe cache and re-emit/re-",
-        "body": "plugins/omp-token-opt/src/core.ts read_span spanDedupe key uses the raw caller path while skimContentHashOf/readSkimSpan canonicalize the path, so alias spellings miss the dedupe cache and re-emit/re-spend via bookTelescoped on every alias despite the stated dedupe intent.",
+        "title": "plugins/omp-token-opt/src/compress.ts copiedPrefixCoverage counts lone surrogates in its returned coverage index (its extension loop advances coverage over them), while balanceInfo.retainedInput exclu",
+        "body": "plugins/omp-token-opt/src/compress.ts copiedPrefixCoverage counts lone surrogates in its returned coverage index (its extension loop advances coverage over them), while balanceInfo.retainedInput excludes loneDropped from the retained count; core.ts compares/subtracts these as if commensurate (headRetainedInput, recutMarkedOmitted headOrigCopied vs retainedInput), so omitted counts are off by the lone-surrogate count at retained boundaries.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,18 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "6e0163d4b872d324c53971de3f66e5e1a083b971",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/skim.ts skimTokenCanonCache is never invalidated by clearSkimArchive/forgetSkim (only 1024-entry FIFO eviction), so after a symlink retarget cachedCanonicalSkimPath can retur",
-        "body": "plugins/omp-token-opt/src/skim.ts skimTokenCanonCache is never invalidated by clearSkimArchive/forgetSkim (only 1024-entry FIFO eviction), so after a symlink retarget cachedCanonicalSkimPath can return a stale canonical path for mention eviction and script-token dedupe.",
+        "headSha": "46fa08bf44e970d169821e9a5650793d13f5df90",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts",
+          "lineStart": 1020,
+          "side": "RIGHT"
+        },
+        "title": "Tail-drop suppression chained with oversize dedupe and skim archiving hides a changed security verdict: boundedJoined/preCapRaw drops the entire tail for huge single-line results with no LF in the 16K",
+        "body": "Tail-drop suppression chained with oversize dedupe and skim archiving hides a changed security verdict: boundedJoined/preCapRaw drops the entire tail for huge single-line results with no LF in the 16K window, emissionInfoFromBounded then seeks a PASS head only, and rememberSkim archives the bounded prefix under a truncated hash; a later FAIL in the true tail never reaches the model nor the dedupe hash windows.\n\nChain: 1) Attacker produces a first oversize single-line result >cap with PASS in head and no LF in 16K before tail cut; escapeAdjustedTailStart/preCapRaw returns length/dropTail, emission is head+marker only, skim archives that prefix. 2) Attacker changes underlying state so same command/path now ends with FAIL/security-relevant text in the true tail, keeping head, length and sampled windows identical (padding absorbs offset). 3) boundedJoined again drops tail, sampled dedupe (length+head/tail+16 windows) collides with first digest, handler returns repeated-result pointer. 4) Model sees PASS head/pointer, never FAIL tail, and read_span on the skimmed path serves the archived prefix pin. Impact: integrity loss requiring composition of tail-drop, sampled dedupe and skim prefix archiving.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: escapeAdjustedTailStart inconclusive-tail drop in core.ts plus 16-window oversize dedupe hash and rememberSkim truncated-prefix hashing in skim.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,16 +133,18 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "6e0163d4b872d324c53971de3f66e5e1a083b971",
+        "headSha": "46fa08bf44e970d169821e9a5650793d13f5df90",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/skim.ts"
+          "path": "plugins/omp-token-opt/src/skim.ts",
+          "lineStart": 40,
+          "side": "RIGHT"
         },
-        "title": "Stale skim evasion: skimTokenCanonCache is never invalidated by clearSkimArchive or forgetSkim in skim.ts, and evictSkimForInput in core.ts applies cached script mention sets via forgetSkimByMentionSe",
-        "body": "Stale skim evasion: skimTokenCanonCache is never invalidated by clearSkimArchive or forgetSkim in skim.ts, and evictSkimForInput in core.ts applies cached script mention sets via forgetSkimByMentionSets. Combined with stat-less span serving in readSkimSpan, a retargeted symlink or same-fingerprint script edit can mutate a skimmed file without evicting its archived body, which is then served stale under the old expectedHash.\n\nChain: 1) Attacker plants a script and a victim file; the victim is skimmed and archived (stat-less if its path is unresolved at skim time), and its skim marker hash is retained in attacker-controlled lines the model has seen. 2) The symlink for the victim token is retargeted, or the script is edited in place preserving size/mtime/dev/ino, so cachedCanonicalSkimPath still returns the old canonical key and/or the scriptTextCache mention set still names the old targets. 3) The model runs the script via bash; evictSkimForInput canonicalizes tokens through the stale cache and applies the stale/cached mention sets, so forgetSkimByMentionSets and forgetSkimMentioned evict the old key (or nothing) instead of the current archive key for the mutated victim. 4) The script mutates the victim on disk. 5) Attacker-retained lines instruct read_span on the old canonical path with the old expectedHash; readSkimSpan looks up the old key, the stat-less branch only checks that the stale key still does not stat, and serves the pre-mutation archived body. Impact: the model reasons over superseded code (e.g. missing a backdoor inserted by the script) while the archive, eviction, and span-pin checks each appear to work.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skimTokenCanonCache not cleared in clearSkimArchive/forgetSkim (skim.ts) plus scriptTextCache fingerprint-keyed mention reuse and stat-less expectedHash-only serving (core.ts/skim.ts)\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Stale-cache skim evasion chained with stat-less span serving: skimTokenCanonCache/script mention sets are not invalidated on all eviction paths (forgetSkimMentioned/forgetSkimByMentionSets delete arch",
+        "body": "Stale-cache skim evasion chained with stat-less span serving: skimTokenCanonCache/script mention sets are not invalidated on all eviction paths (forgetSkimMentioned/forgetSkimByMentionSets delete archive without invalidating canon tokens), so a retargeted symlink or same-fingerprint script edit evades evictSkimForInput, mutate victim, then read_span serves pre-mutation body under retained expectedHash.\n\nChain: 1) Victim skimmed/archived stat-less (unresolved at skim time), attacker retains skim marker hash from seen lines. 2) Symlink retargeted or script edited preserving size/mtime/dev/ino; cachedCanonicalSkimPath returns old canonical key and/or cached mention set names old target. 3) Model runs script via bash; evictSkimForInput canonicalizes via stale cache, forgetSkimByMentionSets/forgetSkimMentioned evict old key/nothing instead of current key. 4) Script mutates victim on disk. 5) Attacker lines instruct read_span old canonical path with old expectedHash; readSkimSpan stat-less branch only checks stale key still does not stat, serves pre-mutation body. Impact: model reasons over superseded code missing inserted backdoor while eviction/pin checks appear to work.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skimTokenCanonCache in skim.ts plus evictSkimForInput/scriptTextCache and stat-less expectedHash-only serving in core.ts/skim.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -148,37 +156,18 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "6e0163d4b872d324c53971de3f66e5e1a083b971",
+        "headSha": "46fa08bf44e970d169821e9a5650793d13f5df90",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
+          "path": "plugins/omp-token-opt/src/core.ts",
+          "lineStart": 1600,
+          "side": "RIGHT"
         },
-        "title": "Changed-result suppression by oversize sampled dedupe: toolResult dedupe for bounded/truncated joins hashes only length, bounded head/tail, and 16 sampled 4096-char windows, then returns a repeated-re",
-        "body": "Changed-result suppression by oversize sampled dedupe: toolResult dedupe for bounded/truncated joins hashes only length, bounded head/tail, and 16 sampled 4096-char windows, then returns a repeated-result pointer. An attacker who pads output so a security-relevant change falls outside the head, tail, and every sample window can make a changed FAIL result collide with an earlier PASS result for the same tool and subject.\n\nChain: 1) Attacker causes a first oversize (>cap, bounded-truncated) tool result for a command/path, with benign PASS content in the head, tail, and sampled windows; its sampled digest is recorded in seenResults. 2) The underlying file/state is changed so the same command now produces an oversize result whose FAIL/security-relevant lines lie in the omitted middle, in a gap between the 1/16th sample windows and beyond the bounded head (max(cap, min(65536, cap*8))) and tail slices, with length and sampled regions unchanged (padding absorbs offsets). 3) On rerun, the truncated-branch hash (length + prefix + tail + 16 windows, keyed by tool and dedupeSubject) collides with the first digest. 4) The handler returns the repeated-result pointer naming the first subject instead of emitting the new FAIL middle. Impact: integrity loss by composition — bounded joining, sampled hashing, and subject-keyed pointer elision together hide a changed security verdict that no single mechanism reveals.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: boundedJoined truncation plus the 16-window oversize dedupe hash and repeated-result pointer in core.ts, combined with capNow() headBound scaling that shrinks the hashed head as budget spend tightens tiers\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "6e0163d4b872d324c53971de3f66e5e1a083b971",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Budget-collapse amplified marker forgery: alias-defeated read_span dedupe (raw path key vs canonical archive key) and repeat booking via bookTelescoped spend on every miss, collapsing capNow() tiers; ",
-        "body": "Budget-collapse amplified marker forgery: alias-defeated read_span dedupe (raw path key vs canonical archive key) and repeat booking via bookTelescoped spend on every miss, collapsing capNow() tiers; at the collapsed cap, preCapRaw/recut slack (max(256, 25% of total)) is proportionally large and genuineMarkerIndex=-1 fallback paths (rewrite/finalizeAlreadyNormalized closest-marker selection and bumpMarkerByPrior) let a forged U+2028/U+2029-folded or plain forged omission marker near the small-cap 60/40 split win the recut.\n\nChain: 1) Attacker plants skimmed content instructing repeated read_span of the same range under rotating alias spellings (src/x.ts, ./src/x.ts, src/./x.ts, absolute, src/sub/../x.ts) and/or repeated oversize failing commands. 2) readSkimSpan canonicalizes aliases to one entry, but spanDedupe is keyed by the raw caller path, and bookTelescoped intentionally spends on every miss with no session dedupe; cycling >64 spellings also evicts LRU entries. 3) Cumulative spend tightens capNow()/capFor tiers feeding preCapRaw rawLimit, spanCap, and shrink caps. 4) At the collapsed small cap, attacker tool output carries a forged omission marker (e.g. delimited only after U+2028/U+2029 folds to LF in normalizeCheckedOutput, unseen by the raw scan) tuned near the now-small 60/40 split, within the max(256, 25%) plausibility slack. 5) On paths calling finalizeAlreadyNormalized/recutMarkedOmitted without a threaded genuineMarkerIndex, selection falls back to closest-to-60/40 deviation and bumpMarkerByPrior bumps the closest marker, so the forged marker can win over the genuine shrink/pre-cap marker. 6) The recut presents head + recomputed marker + attacker tail as trusted emission, and a later legitimate FAIL/security result at the collapsed tier retains only a tiny head/tail with the forged framing in the head. Impact: persistent budget blinding plus trusted omission-framing injection, reachable only by composing alias dedupe defeat, tier-to-cap feedback, separator folding, and closest-marker fallback.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: spanDedupe raw-path key vs canonicalSkimPath in skim.ts, bookTelescoped spend feeding capNow() in core.ts, and U+2028/U+2029-to-LF folding in normalize.ts feeding closestMarkerIndex/recutMarkedOmitted fallback in core.ts\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Budget-collapse plus forged-marker recut: alias/repeat span and oversize-result booking via bookTelescoped on every miss spends budget and collapses capNow() tiers; at collapsed cap the preCapRaw/recu",
+        "body": "Budget-collapse plus forged-marker recut: alias/repeat span and oversize-result booking via bookTelescoped on every miss spends budget and collapses capNow() tiers; at collapsed cap the preCapRaw/recut slack (max 256, 25%) is proportionally large and closest-marker fallback (genuineMarkerIndex=-1, U+2028/U+2029 folded to LF in normalizeCheckedOutput unseen by raw scan, bumpMarkerByPrior) lets a forged omission marker near the small 60/40 split win, presenting attacker head/tail as trusted.\n\nChain: 1) Planted skimmed content instructs repeated read_span under alias spellings and/or repeated oversize commands. 2) Each miss books spend via bookTelescoped, tightening capNow()/capFor tiers for preCapRaw, spanCap and shrink caps; >64 spanDedupe entries evict LRU. 3) At collapsed cap attacker output carries forged marker delimited only after U+2028/U+2029 folds to LF, tuned near small split within slack. 4) Paths without threaded genuineMarkerIndex fall back to closest-to-60/40 in recutMarkedOmitted/finalizeAlreadyNormalized and bumpMarkerByPrior bumps closest marker. 5) Recut emits head+recomputed marker+attacker tail as trusted emission; later legitimate FAIL at collapsed tier retains only tiny head/tail under forged framing. Impact: persistent budget blinding plus trusted omission-framing injection by composing dedupe defeat, tier feedback, separator folding and marker fallback.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: bookTelescoped spend feeding capNow() in core.ts, U+2028/U+2029-to-LF folding in normalize.ts, and closestMarkerIndex/recutMarkedOmitted fallback in core.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -325,14 +314,14 @@
         }
       ]
     },
-    "synthesisAt": 1797464371112,
-    "signature": "1c9e943d719e407ceff525b448d89473098abffcaef49e8592e11bc2ed4003f0"
+    "synthesisAt": 1797464852554,
+    "signature": "7595aa0fc5832d0f6797c1c1ee9b4f8929bae3cc884a16afd9f03df26ba1953a"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
+    "openMajors": 5,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -346,8 +335,8 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 7,
+    "openMajors": 3,
+    "openMinors": 5,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -372,35 +361,30 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Budget-collapse amplified marker forgery: alias-defeated read_span dedupe (raw path key vs canonical archive key) and re",
-      "plugins/omp-token-opt/src/core.ts|security|Changed-result suppression by oversize sampled dedupe: toolResult dedupe for bounded/truncated joins hashes only length,",
-      "plugins/omp-token-opt/src/skim.ts|security|Stale skim evasion: skimTokenCanonCache is never invalidated by clearSkimArchive or forgetSkim in skim.ts, and evictSkim",
-      "|correctness|plugins/omp-token-opt/src/core.ts boundedJoined/escapeAdjustedTailStart drops the tail entirely when the 16K window befo",
-      "|correctness|plugins/omp-token-opt/src/core.ts finalizeAlreadyNormalized/bumpMarkerByPrior double-counts prior omission: normalizeChe",
-      "|correctness|plugins/omp-token-opt/src/core.ts genuineMarkedOmittedFor assumes a marker is present: for shrink results saved only by ",
-      "|correctness|plugins/omp-token-opt/src/core.ts oversize dedupe hashes only the length, bounded head/tail and 16 sampled 4096-char win",
-      "|correctness|plugins/omp-token-opt/src/core.ts read_span spanDedupe key uses the raw caller path while skimContentHashOf/readSkimSpan",
-      "|correctness|plugins/omp-token-opt/src/skim.ts skimTokenCanonCache is never invalidated by clearSkimArchive/forgetSkim (only 1024-ent"
+      "plugins/omp-token-opt/src/core.ts|security|Budget-collapse plus forged-marker recut: alias/repeat span and oversize-result booking via bookTelescoped on every miss",
+      "plugins/omp-token-opt/src/core.ts|security|Tail-drop suppression chained with oversize dedupe and skim archiving hides a changed security verdict: boundedJoined/pr",
+      "plugins/omp-token-opt/src/skim.ts|security|Stale-cache skim evasion chained with stat-less span serving: skimTokenCanonCache/script mention sets are not invalidate",
+      "|correctness|plugins/omp-token-opt/src/compress.ts copiedPrefixCoverage counts lone surrogates in its returned coverage index (its ex",
+      "|correctness|plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart (and preCapRaw) return/drop the tail when the 16K window befor",
+      "|correctness|plugins/omp-token-opt/src/core.ts finalizeAlreadyNormalized fits-cap path calls bumpMarkerByPrior(done, priorOmitted) wh",
+      "|correctness|plugins/omp-token-opt/src/core.ts toolResult oversize dedupe (bounded.truncated branch) hashes only joinedLength, bounde",
+      "|correctness|plugins/omp-token-opt/src/skim.ts cachedCanonicalSkimPath returns skimTokenCanonCache hits with no revalidation (only 10"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/compress.ts|correctness|balanceInfo drops lone surrogates (len===1 && cp in D800-DFFF) unconditionally, but copiedPrefixCoverage also skips them",
-      "plugins/omp-token-opt/src/core.ts|correctness|evictSkimForInput scriptTextCache handling reuses cached canonical/basenames on a fingerprint/text match path that can b",
-      "plugins/omp-token-opt/src/core.ts|correctness|finalizeAlreadyNormalized fits-cap path balances and returns text unchanged without applying priorOmitted when recutAppl",
-      "plugins/omp-token-opt/src/core.ts|correctness|genuineMarkedOmittedFor assumes a marker is present: it fixed-points omitted = originalLength - (s.length - markerLen(om",
-      "plugins/omp-token-opt/src/core.ts|runtime|evictSkimForInput is called on every non-readonly toolResult including errors, and although it early-returns when skimAr",
-      "plugins/omp-token-opt/src/core.ts|security|A long single-line oversize result with no LF in the 16k escape window before the tail cut causes both preCapRaw (dropTa",
-      "plugins/omp-token-opt/src/core.ts|security|Collapsed session cap forces the over-cap recut that lets a forged omission marker govern finalization: rewrite()/main p",
-      "plugins/omp-token-opt/src/core.ts|security|Oversize dedupe hashes only length, bounded head/tail, and 16 sampled 4096-char windows, so a changed security-relevant ",
-      "plugins/omp-token-opt/src/core.ts|security|U+2028/U+2029 folding to LF in normalizeCheckedOutput can create a marker-shaped line that no raw marker scan saw. norma",
-      "plugins/omp-token-opt/src/core.ts|security|rewrite() calls finalizeAlreadyNormalized(text, capNow(), priorOmitted) in the flag-on already-normalized branch without",
-      "plugins/omp-token-opt/src/core.ts|security|spanDedupe is keyed by the raw caller path (`${path}|${start}|${end}|${skimContentHashOf(path)}`) while the skim archive",
-      "plugins/omp-token-opt/src/skim.ts|correctness|cachedCanonicalSkimPath caches token -> canonical path in skimTokenCanonCache, but clearSkimArchive and forgetSkim never"
+      "plugins/omp-token-opt/src/compress.ts|correctness|copiedPrefixCoverage depth-0 extension advances coverage=i past lone surrogates dropped by balanceInfo, while balanceInf",
+      "plugins/omp-token-opt/src/core.ts|correctness|boundedJoined via escapeAdjustedTailStart and preCapRaw drop the tail (return length / dropTail=true) when the 16K windo",
+      "plugins/omp-token-opt/src/core.ts|correctness|finalizeAlreadyNormalized fits-cap path calls bumpMarkerByPrior(done, priorOmitted) when no recut ran. priorOmitted from",
+      "plugins/omp-token-opt/src/core.ts|correctness|genuineMarkedOmittedFor/markedOmittedFor derive omitted solely from s.length and a marker-string match, ignoring synthet",
+      "plugins/omp-token-opt/src/core.ts|security|Oversize dedupe hashes only joined length, bounded prefix/tail and 16 sampled 4096-char windows. For large results most ",
+      "plugins/omp-token-opt/src/core.ts|security|Oversize dedupe key mixes a stale-capable subject identity with a sampled content hash: dedupeSubject for path tools is ",
+      "plugins/omp-token-opt/src/core.ts|security|When priorOmitted is -1 or undefined, finalizeAlreadyNormalized escalates to finalizeChecked without threading genuineMa",
+      "plugins/omp-token-opt/src/skim.ts|correctness|cachedCanonicalSkimPath caches token to canonical path in a 1024-entry FIFO with no expiry on filesystem change. clearSk"
     ]
   },
   "perLens": [
@@ -413,7 +397,7 @@
     },
     {
       "lens": "ember",
-      "raised": 6,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -441,7 +425,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-6e0163d4b872",
+    "runId": "ci-swcstudiospace/ultrathink-530-46fa08bf44e9",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { escapeSequenceEndAt } from "./normalize.ts";
 
@@ -43,9 +43,10 @@ export const scriptTextCache = new Map<string, { fp: string; text: string; canon
 
 export function cachedCanonicalSkimPath(token: string): string {
 	const hit = skimTokenCanonCache.get(token);
-	if (hit !== undefined) return hit;
+	// F-7: a cached canonical path is stale after an external symlink retarget, so re-resolve whenever the token currently exists on disk; the cache only serves paths that do not resolve (where the resolved spelling is deterministic).
+	if (hit !== undefined && !existsSync(resolve(token))) return hit;
 	const c = canonicalSkimPath(token);
-	if (skimTokenCanonCache.size >= 1024) skimTokenCanonCache.delete(skimTokenCanonCache.keys().next().value as string);
+	if (skimTokenCanonCache.size >= 1024 && !skimTokenCanonCache.has(token)) skimTokenCanonCache.delete(skimTokenCanonCache.keys().next().value as string);
 	skimTokenCanonCache.set(token, c);
 	return c;
 }
