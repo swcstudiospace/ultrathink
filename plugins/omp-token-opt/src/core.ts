@@ -352,20 +352,24 @@ function repairGraphemeBoundaries(text: string): string {
 /** Evict skim entries for every string value nested anywhere in a mutating tool's input (F-4: alternate/nested path fields), plus mentioned paths, plus targets named inside a script a bash command runs. Fails closed: a mention or unreadable script evicts by basename/content mention. */
 function evictSkimForInput(input: unknown, toolName?: string): void {
 	const strs: string[] = [];
+	let overflow = false;
 	const walk = (v: unknown, d: number): void => {
-		if (d > 4 || strs.length > 64) return;
+		if (d > 4 || strs.length > 64) { overflow = true; return; }
 		if (typeof v === "string") strs.push(v);
 		else if (Array.isArray(v)) for (const x of v) walk(x, d + 1);
 		else if (v !== null && typeof v === "object")
 			for (const x of Object.values(v as Record<string, unknown>)) walk(x, d + 1);
 	};
 	walk(input, 0);
+	if (overflow || strs.some((s) => s.length > 1024)) clearSkimArchive();
 	for (const s of strs) if (s.includes("/") || s.includes("\\") || s.includes(".")) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"));
 	if (toolName === "bash") {
+		clearSkimArchive();
 		for (const s of strs) {
 			for (const tok of s.split(/[\s"'`;<>()[\]{}|&]+/)) {
-				if (!/\.(sh|py|js|jsx|ts|tsx|mjs|cjs)$/.test(tok) || tok.length > 1024) continue;
+				if (!/\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(tok)) continue;
+				if (tok.length > 1024) { clearSkimArchive(); continue; }
 				try {
 					forgetSkimMentioned(readFileSync(tok, "utf8").slice(0, 65_536));
 				} catch {
@@ -1052,10 +1056,10 @@ function markedHeadFallback(source: string, total: number, cap: number): string 
 }
 
 /** Cap-sized emission from a truncated bounded view (F-1): head/tail slices of the true prefix/tail with the TRUE omitted count, never a re-cut of the spliced view (whose marker would understate omission and whose spend would not match a returning caller). */
-function emissionFromBounded(
+function emissionInfoFromBounded(
 	bounded: { length: number; prefix: string; tail: string },
 	cap: number,
-): string {
+): { text: string; omitted: number } {
 	const limit = Number.isSafeInteger(cap) && cap > 0 ? cap : DEFAULT_CAP;
 	let effective = limit;
 	for (let i = 0; i < 4; i += 1) {
@@ -1156,12 +1160,14 @@ function emissionFromBounded(
 				(rawTail.length - tailInfo.retainedInput),
 		);
 		const out = `${head}\n… omitted ${omitted} chars …\n${tail}`;
-		if (out.length <= limit) return out;
+		if (out.length <= limit) return { text: out, omitted };
 		effective -= out.length - limit;
 		if (effective <= 0) break;
 	}
-	return balanceDirectionalIsolates(markedHeadFallback(bounded.prefix, bounded.length, limit), limit);
+	return { text: balanceDirectionalIsolates(markedHeadFallback(bounded.prefix, bounded.length, limit), limit), omitted: bounded.length };
 }
+
+function emissionFromBounded(bounded: { length: number; prefix: string; tail: string }, cap: number): string { return emissionInfoFromBounded(bounded, cap).text; }
 
 /** Re-cut an already-marked emission to a smaller cap preserving the true omitted count (F-2): the old marker's omission is added back instead of being recomputed from truncated text. */
 function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number): string {
@@ -1545,11 +1551,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * expansion past the cap is then shrunk/hard-capped, never emitted or spent (F-1). The omitted marker
 	 * keeps the cut honest. Inputs at or under the raw limit are untouched.
 	 */
-	function preCapRaw(text: string, cap: number): string {
+	function preCapRaw(text: string, cap: number): { text: string; omitted: number; markerIndex: number } {
 		// Bound raw by the tier cap itself (F-4): flooring at DEFAULT_CAP kept expansion
 		// work and TAB/isolate growth at the normal-tier size after the tier tightened.
 		const rawLimit = Number.isSafeInteger(cap) && cap > 0 ? cap : DEFAULT_CAP;
-		if (text.length <= rawLimit) return text;
+		if (text.length <= rawLimit) return { text, omitted: 0, markerIndex: -1 };
 		const headLen = Math.floor(rawLimit * 0.6);
 		const tailLen = rawLimit - headLen;
 		// F-1/F-5: escape-aware head cut judged on the FULL text, never by LF-snapping the
@@ -1755,25 +1761,25 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 		}
 		const omitted = Math.max(0, text.length - headRetained - tail.length);
-		return `${head}\n… omitted ${omitted} chars …\n${tail}`;
+		return { text: `${head}\n… omitted ${omitted} chars …\n${tail}`, omitted, markerIndex: head.length };
 	}
 
 	function normalizeCheckedBounded(
 		text: string,
 		cap: number,
+		knownPriorOmitted = 0,
 	): {
 		text: string;
 		sanitized: boolean;
 		preCapped: boolean;
 		priorOmitted: number;
 	} {
-		const bounded = preCapRaw(text, cap);
+		const boundedInfo = preCapRaw(text, cap);
+		const bounded = boundedInfo.text;
 		const result = normalizeCheckedOutput(bounded);
 		// Prior omission from the marker preCapRaw just generated (trusted, internal): callers that re-cut the normalized (possibly TAB-expanded) text add this back instead of recomputing from truncated text (F-1/F-2).
-		const preCapped = bounded !== text;
-		const priorOmitted = preCapped
-			? Number(bounded.match(/\n… omitted (\d+) chars …\n/)?.[1] ?? 0)
-			: 0;
+		const preCapped = bounded !== text || knownPriorOmitted > 0;
+		const priorOmitted = (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted;
 		// F-3: pre-cap truncation is not sanitization; callers book it as compress, never normalize.
 		return { text: result.text, sanitized: result.sanitized, preCapped, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0 };
 	}
@@ -1924,12 +1930,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	}
 
 	/** F-4: with normalizeOutput off, ESC/C1/bare-CR payloads still never ship raw - a controlled emission is closed through the checked normalize loop instead of the host emitting the original. Clean text is returned unchanged. */
-	function sanitizeFlagOff(text: string, cap: number): string {
+	function sanitizeFlagOff(text: string, cap: number, priorOmitted?: number): string {
 		if (flags.normalizeOutput || !hasFlagOffControl(text)) return text;
 		const normalized = normalizeCheckedOutput(text).text;
 		if (normalized.length > cap && /\n… omitted \d+ chars …\n/.test(normalized)) {
 			// Raw-derived text (F-5): any marker here is attacker content, never a trusted add-back; recompute from the true normalized length.
-			const recut = recutMarkedOmitted(normalized, cap, -1);
+			const recut = recutMarkedOmitted(normalized, cap, priorOmitted);
 			if (!/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(recut)) return recut;
 		}
 		return finalizeChecked(normalized, cap);
@@ -2046,17 +2052,18 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const checkedSpan = flags.normalizeOutput ? normalizeCheckedBounded(text, spanCap) : null;
 				// Flag-off always routes through sanitizeFlagOff (it no-ops on clean
 				// text) so no control class bypasses it via a narrower pre-check (F-1).
-				const normalized = checkedSpan ? checkedSpan.text : sanitizeFlagOff(text, spanCap);
+				const normalized = checkedSpan ? checkedSpan.text : sanitizeFlagOff(text, spanCap, -1);
 				// F-2: CR-to-LF folding can expand one retained line past 200 lines;
 				// a blind slice(0,200) would cut away the preCapRaw marker and tail.
 				// Cap lines around the marker, adding dropped chars to its claim.
 				let lineCapDropped = 0;
+				let insertedOmitted = -1;
 				const cappedLines = ((): string => {
 					const lines = normalized.split("\n");
 					if (lines.length <= 200) return normalized;
 					const markerIdx = checkedSpan?.preCapped
 						? lines.findLastIndex((l) => l === `… omitted ${checkedSpan.priorOmitted} chars …`)
-						: lines.findLastIndex((l) => /^… omitted \d+ chars …$/.test(l));
+						: -1;
 					const markerLine = markerIdx >= 0 ? (lines[markerIdx] ?? "") : null;
 					const headAvail = markerIdx >= 0 ? lines.slice(0, markerIdx) : lines;
 					const tailAvail = markerIdx >= 0 ? lines.slice(markerIdx + 1) : [];
@@ -2073,11 +2080,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const claimed = Number(/^… omitted (\d+) chars …$/.exec(markerLine)?.[1] ?? 0);
 						omitted = (Number.isSafeInteger(claimed) ? claimed : 0) + droppedChars;
 						lineCapDropped = droppedChars;
+						insertedOmitted = omitted;
 					} else {
 						const noMarkerTail = lines.slice(lines.length - 79);
 						const noMarkerHead = lines.slice(0, 120);
 						const retained = noMarkerHead.join("\n").length + (noMarkerTail.length > 0 ? 1 + noMarkerTail.join("\n").length : 0);
 						lineCapDropped = Math.max(0, normalized.length - retained);
+						insertedOmitted = lineCapDropped;
 						return `${noMarkerHead.join("\n")}\n… omitted ${Math.max(0, normalized.length - retained)} chars …\n${noMarkerTail.join("\n")}`;
 					}
 					const head = headLines.join("\n");
@@ -2085,8 +2094,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return `${head}${head.length > 0 ? "\n" : ""}… omitted ${omitted} chars …${tail.length > 0 ? "\n" : ""}${tail}`;
 				})();
 				// Re-cut preserving the true prior omission (F-1): when preCapRaw truncated the span or cappedLines inserted/adjusted the marker, its claim is ours (parsed here at generation); otherwise any marker in the normalized span is content and must be recomputed (-1), never trusted. shrinkToolText would recompute from the already-capped text and understate (and could discard marker/tail).
-				const cappedClaims = [...cappedLines.matchAll(/\n… omitted (\d+) chars …\n/g)];
-				const cappedClaim = Number(cappedClaims.length > 0 ? cappedClaims[cappedClaims.length - 1]?.[1] : cappedLines.match(/^… omitted (\d+) chars …$/)?.[1] ?? -1);
+				const cappedClaims: RegExpExecArray[] = []; void cappedClaims;
+				const cappedClaim = insertedOmitted;
 				const spanPrior = checkedSpan?.preCapped
 					? checkedSpan.priorOmitted + lineCapDropped
 					: cappedLines !== normalized
@@ -2321,8 +2330,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const cap = capNow();
 					b = boundedJoined(errTexts as string[], cap, cap);
 					if (flags.normalizeOutput) {
-						const source = b.truncated ? emissionFromBounded(b, cap) : b.text;
-						const checked = normalizeCheckedBounded(source, cap);
+						const errEmission = b.truncated ? emissionInfoFromBounded(b, cap) : null;
+						const source = errEmission ? errEmission.text : b.text;
+						const checked = normalizeCheckedBounded(source, cap, errEmission?.omitted ?? 0);
 						const shrunkErr =
 							checked.text.length > cap
 								? /\n… omitted \d+ chars …\n/.test(checked.text)
@@ -2348,8 +2358,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						// oversize errors spend emitted tokens instead of bypassing the budget.
 						// F-4: an intact ESC/C1/CR payload in the head/tail is sanitized, not shipped.
 						const emitted = sanitizeFlagOff(
-							b.truncated ? emissionFromBounded(b, cap) : headTailWithin(b.text, cap),
+							b.truncated ? emissionInfoFromBounded(b, cap).text : headTailWithin(b.text, cap),
 							cap,
+							b.truncated ? emissionInfoFromBounded(b, cap).omitted : undefined,
 						);
 						const errBaseline = Math.ceil(b.length / 4);
 						bookTelescoped(errBaseline, errBaseline, emitted);
@@ -2373,8 +2384,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						if (ets.length > 0 && ets.every((t) => typeof t === "string")) {
 							const be = boundedJoined(ets as string[], capE, capE);
 							const emittedE = sanitizeFlagOff(
-								be.truncated ? emissionFromBounded(be, capE) : headTailWithin(be.text, capE),
+								be.truncated ? emissionInfoFromBounded(be, capE).text : headTailWithin(be.text, capE),
 								capE,
+								be.truncated ? emissionInfoFromBounded(be, capE).omitted : undefined,
 							);
 							const beBaseline = Math.ceil(be.length / 4);
 							bookTelescoped(beBaseline, beBaseline, emittedE);
@@ -2396,7 +2408,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (b === null) return undefined;
 			if (hasFlagOffControl(b.text)) {
 					// F-4: never return the raw controlled text; emit the sanitized rewrite.
-					const emitted = sanitizeFlagOff(b.text, capNow());
+					const emitted = sanitizeFlagOff(b.text, capNow(), -1);
 					const errBaseline = Math.ceil(b.length / 4);
 					bookTelescoped(errBaseline, errBaseline, emitted);
 					return { text: emitted };
@@ -2418,13 +2430,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// file content and reaches the same terminal transcript as bash output.
 			// F-2: already-normalized text (main/rtk/skim outputs) must not be re-normalized: a second
 			// preCap/normalize pass can re-cut shrinkToolText output and unbalance/drop inserted isolates.
-			const rewrite = (text: string, alreadyNormalized = false) => ({
+			const rewrite = (text: string, alreadyNormalized = false, priorOmitted?: number) => ({
 				// F-1/F-2: raw text closes with the final normalize pass; already-normalized
 				// main/rtk/skim output closes balance-only, never re-normalized (its balanced
 				// isolates would be stripped and re-wrapped, expanding past cap).
 				text: flags.normalizeOutput
 					? alreadyNormalized
-						? finalizeAlreadyNormalized(text, capNow())
+						? finalizeAlreadyNormalized(text, capNow(), priorOmitted)
 						: finalizeNormalized(normalizeBounded(text, capNow()), capNow())
 					: // Flag-off: ESC/C1/bare-CR payloads are sanitized even though the
 						// normalize feature is off (F-4); clean oversize text is still
@@ -2433,10 +2445,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						// F-8: already-shrunk marked text must not be re-sanitized/recut as raw
 						// (TAB/Cf in retained head/tail only); re-cut preserving its omission.
 						(hasFlagOffControl(text) || FLAG_OFF_CONTROL_RE.test(text))
-							? sanitizeFlagOff(text, capNow())
+							? sanitizeFlagOff(text, capNow(), alreadyNormalized ? priorOmitted : -1)
 							: text.length > capNow()
 								? alreadyNormalized
-									? recutMarkedOmitted(text, capNow())
+									? recutMarkedOmitted(text, capNow(), priorOmitted)
 									: headTailWithin(text, capNow())
 								: text,
 			});
@@ -2522,7 +2534,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// output. A CRLF/TAB-only difference is left verbatim, as on the main path below.
 				if (flags.normalizeOutput) {
 					const rtkCap = capNow();
-				const rtkSource = bounded?.truncated ? emissionFromBounded(bounded, rtkCap) : joined;
+				const rtkEmission = bounded?.truncated ? emissionInfoFromBounded(bounded, rtkCap) : null;
+					const rtkSource = rtkEmission ? rtkEmission.text : joined;
 					const {
 						text: normalized,
 						sanitized,
@@ -2532,6 +2545,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					} = normalizeCheckedBounded(
 						rtkSource,
 						rtkCap,
+						rtkEmission?.omitted ?? 0,
 					);
 					if (sanitized || preCapped || joinedLength > rtkCap) {
 						const baseline = baselineTokens;
@@ -2549,8 +2563,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					}
 				}
 				if (joinedLength > capNow() || bounded?.truncated || hasFlagOffControl(joined)) {
-					const src = bounded?.truncated ? emissionFromBounded(bounded, capNow()) : joined;
-					const emitted = rewrite(src, true);
+					const rtkEmissionOff = bounded?.truncated ? emissionInfoFromBounded(bounded, capNow()) : null;
+					const src = rtkEmissionOff ? rtkEmissionOff.text : joined;
+					const emitted = rewrite(src, true, rtkEmissionOff?.omitted);
 					bookTelescoped(baselineTokens, baselineTokens, emitted.text);
 					return emitted;
 				}
@@ -2606,8 +2621,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// attacker-controlled ESC/C1/bare-CR as bash output and reaches the same transcript.
 			// Truncated bounded view (F-1): emit the true-omitted-count capped view, never
 			// re-cut the spliced prefix+tail text (understated omission, mismatched spend).
-			const boundedSource = bounded?.truncated ? emissionFromBounded(collapseBoundedSplice(bounded, headBound, capForJoin), capNow()) : joined;
-			const checked = flags.normalizeOutput ? normalizeCheckedBounded(boundedSource, capNow()) : null;
+			const boundedEmission = bounded?.truncated ? emissionInfoFromBounded(collapseBoundedSplice(bounded, headBound, capForJoin), capNow()) : null;
+			const boundedSource = boundedEmission ? boundedEmission.text : joined;
+			const checked = flags.normalizeOutput ? normalizeCheckedBounded(boundedSource, capNow(), boundedEmission?.omitted ?? 0) : null;
 			const normalizedText = checked ? checked.text : boundedSource;
 			// Normalize FIRST (TAB expansion/CRLF folding/Cf stripping all count as changed), then
 			// shrink the normalized text and book only against the final emitted text. A sanitized
@@ -2624,7 +2640,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const alreadyMarked =
 				(bounded?.truncated || checked?.preCapped) && text.length > shrinkCap && /\n… omitted \d+ chars …\n/.test(text);
 			const shrunk = alreadyMarked
-				? { text: recutMarkedOmitted(text, shrinkCap, checked?.preCapped ? checked.priorOmitted : flags.normalizeOutput ? undefined : -1), baseline: estimateTokens(text), current: 0, saved: 1 }
+				? { text: recutMarkedOmitted(text, shrinkCap, checked?.preCapped ? checked.priorOmitted : boundedEmission ? boundedEmission.omitted : flags.normalizeOutput ? undefined : -1), baseline: estimateTokens(text), current: 0, saved: 1 }
 				: shrinkToolText(text, shrinkCap, true);
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = baselineTokens;
@@ -2668,7 +2684,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 							: rawBounded.text
 						: rawTexts.join("\n");
 					const rawBaseline = Math.ceil((rawBounded ? rawBounded.length : raw.length) / 4);
-					const checkedNorm = normalizeCheckedBounded(raw, cap);
+					const checkedNorm = normalizeCheckedBounded(raw, cap, rawBounded?.truncated ? emissionInfoFromBounded(rawBounded, cap).omitted : 0);
 					const normalized = checkedNorm.text;
 					const shrunk = /\n… omitted \d+ chars …\n/.test(normalized) && normalized.length > cap
 						? { text: recutMarkedOmitted(normalized, cap, checkedNorm.preCapped ? checkedNorm.priorOmitted : undefined), saved: 1 }
@@ -2714,8 +2730,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (rb) {
 					// Flag-off fail-closed retry books its emission too (F-6), like the error branch.
 					const emitted = sanitizeFlagOff(
-						rb.truncated ? emissionFromBounded(rb, cap) : headTailWithin(rb.text, cap),
+						rb.truncated ? emissionInfoFromBounded(rb, cap).text : headTailWithin(rb.text, cap),
 						cap,
+						rb.truncated ? emissionInfoFromBounded(rb, cap).omitted : undefined,
 					);
 					const rbBaseline = Math.ceil(rb.length / 4);
 					bookTelescoped(rbBaseline, rbBaseline, emitted);
