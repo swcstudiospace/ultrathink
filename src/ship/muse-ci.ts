@@ -374,6 +374,74 @@ function deadGuardRest(inserted: string): string | null {
 	return null;
 }
 
+/**
+ * F-17 (round 2): collapse whitespace runs OUTSIDE string literals to a
+ * single space (trimmed), preserving string contents - quotes included -
+ * verbatim, so `'a  b'` vs `'a b'` stay distinct while `x  =  1` vs
+ * `x = 1` normalize together. Template literals are preserved whole.
+ */
+function collapseWhitespaceOutsideStrings(text: string): string {
+	let out = "";
+	let quote: string | null = null;
+	let escaped = false;
+	let pendingSpace = false;
+	for (const ch of text) {
+		if (quote !== null) {
+			out += ch;
+			if (escaped) escaped = false;
+			else if (ch === "\\") escaped = true;
+			else if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === '"' || ch === "'" || ch === "`") {
+			if (pendingSpace && out.length > 0) out += " ";
+			pendingSpace = false;
+			quote = ch;
+			out += ch;
+			continue;
+		}
+		if (/\s/.test(ch)) {
+			pendingSpace = true;
+			continue;
+		}
+		if (pendingSpace && out.length > 0) out += " ";
+		pendingSpace = false;
+		out += ch;
+	}
+	return out;
+}
+
+/**
+ * F-17 (round 2): token-stream key for the neutral-edit check - remove
+ * whitespace and trailing `//` comments OUTSIDE string literals only,
+ * preserving string contents (so a URL's `//` or `'a b'` -> `'ab'`
+ * changes the key and is never suppressed as cosmetic).
+ */
+function neutralBlockKeyText(text: string): string {
+	let out = "";
+	let quote: string | null = null;
+	let escaped = false;
+	for (let i = 0; i < text.length; i++) {
+		const ch = text[i] as string;
+		if (quote !== null) {
+			out += ch;
+			if (escaped) escaped = false;
+			else if (ch === "\\") escaped = true;
+			else if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === "/" && text[i + 1] === "/") break;
+		if (ch === '"' || ch === "'" || ch === "`") {
+			quote = ch;
+			out += ch;
+			continue;
+		}
+		if (/\s/.test(ch)) continue;
+		out += ch;
+	}
+	return out;
+}
+
 export function touchedRangesFromPatch(patch: string): {
 	lineStart: number;
 	lineEnd: number;
@@ -413,7 +481,7 @@ export function touchedRangesFromPatch(patch: string): {
 		// trailing-comment change, or lines split/joined) whose TOKEN
 		// stream is unchanged emits no LEFT evidence at all.
 		const blockKey = (texts: readonly string[]): string =>
-			texts.map((t) => t.replace(/\/\/.*$/, "").replace(/\s+/g, "")).join("\n");
+			texts.map((t) => neutralBlockKeyText(t)).join("\n");
 		const delKey = blockKey(pendingDeletes.map((d) => d.text));
 		if (delKey.length > 0 && delKey === blockKey(pendingAdds)) {
 			for (const d of pendingDeletes) d.ref.lineStart = 0;
@@ -471,7 +539,7 @@ export function touchedRangesFromPatch(patch: string): {
 		if (!inHunk || line.length === 0) continue;
 		if (line.startsWith("+")) {
 			if (newLine >= 1) out.push({ lineStart: newLine, lineEnd: newLine, side: "RIGHT" });
-			pendingAdds.push(line.slice(1).replace(/\s+/g, " ").trim());
+			pendingAdds.push(collapseWhitespaceOutsideStrings(line.slice(1)));
 			// F-9: raised-head anchor for this insertion (see doc above),
 			// emitted once per insertion block at the next old line.
 			// F-12: only a code insertion anchors; a blank/comment-only
@@ -548,11 +616,15 @@ export function touchedRangesFromPatch(patch: string): {
 			newLine++;
 		} else if (line.startsWith("-")) {
 			flushBlockAnchor();
-			flushChangeBlock();
+			// F-16: do not flush between contiguous '-' lines - only a '-'
+			// after '+' lines starts a new change block. Flushing here
+			// would compare earlier deletions against no adds yet and
+			// keep their LEFT range for a cosmetic multi-line reformat.
+			if (pendingAdds.length > 0) flushChangeBlock();
 			if (oldLine >= 1) {
 				const ref = { lineStart: oldLine, lineEnd: oldLine, side: "LEFT" as const };
 				out.push(ref);
-				pendingDeletes.push({ ref, text: line.slice(1).replace(/\s+/g, " ").trim() });
+				pendingDeletes.push({ ref, text: collapseWhitespaceOutsideStrings(line.slice(1)) });
 			}
 			oldLine++;
 		} else if (line.startsWith(" ")) {
@@ -901,9 +973,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// margin the credential is still valid, so a failed
 				// (transient) remint stays best-effort and the callers'
 				// auth-failure retry paths handle a genuine rejection.
-				if (now() >= botExpiresAt) return false;
+				// F-18: only an authoritative (GitHub-stated) lapse fails
+				// closed. An estimated 55-minute expiry crossed while a
+				// remint transiently fails stays best-effort - the real
+				// ~60-minute token may still be valid, and the callers'
+				// auth-failure retry paths surface a genuine rejection.
+				if (!botExpiryEstimated && now() >= botExpiresAt) return false;
 				console.error(
-					"muse-ci: credential refresh near expiry failed; attempting publication with the current credential",
+					botExpiryEstimated
+						? "muse-ci: credential refresh past estimated expiry failed; attempting publication with the current credential (estimated expiry is not an authoritative lapse)"
+						: "muse-ci: credential refresh near expiry failed; attempting publication with the current credential",
 				);
 			}
 		}
@@ -1887,8 +1966,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// (post-arm failures flagged mayHaveArmed). A pre-arm failure
 				// (validation, missing pin) armed nothing here, and disabling
 				// could tear down a human/other workflow's pre-existing arm.
-				if (armed.mayHaveArmed) disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
-				return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
+				let reason = armed.error;
+				if (armed.mayHaveArmed) {
+					const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
+					if (!disabled)
+						reason = `${armed.error}; UNSAFE: auto-merge disable FAILED after retries - auto-merge may still be armed on the unreviewed head, manual intervention required`;
+				}
+				return { status: "failed", headSha: finalHead, rounds, reason };
 			}
 			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };
 			// F-11: verify the ARMED commit itself, not only the PR head

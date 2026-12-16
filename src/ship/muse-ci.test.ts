@@ -156,6 +156,29 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		expect(touchedRangesFromPatch(blank).filter((r) => r.side === "LEFT")).toEqual([]);
 	});
 
+	// F-16: a cosmetic reformat of a contiguous multi-line deletion block
+	// emits no LEFT evidence for ANY of its lines, not only the last.
+	test("multi-line cosmetic reformat emits no LEFT ranges (F-16)", () => {
+		const patch = "@@ -12,2 +12,2 @@\n-x  =  arr[i];\n-y  =  arr[j];\n+x = arr[i];\n+y = arr[j];\n";
+		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
+	});
+	// F-17: string-literal changes are real fixes, never cosmetic -
+	// a URL's '//' or spacing inside a string must keep LEFT evidence.
+	test("string literal changes keep LEFT ranges (F-17)", () => {
+		const url = '@@ -12,1 +12,1 @@\n-const u = "https://a.example/x";\n+const u = "https://b.example/x";\n';
+		expect(touchedRangesFromPatch(url).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
+		]);
+		const spacing = "@@ -12,1 +12,1 @@\n-const s = 'a b';\n+const s = 'ab';\n";
+		expect(touchedRangesFromPatch(spacing).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
+		]);
+		const commentOnly = '@@ -12,1 +12,1 @@\n-const u = "https://a.example/x"; // old\n+const u = "https://a.example/x"; // new\n';
+		expect(
+			touchedRangesFromPatch(commentOnly).filter((r) => r.side === "LEFT" && !r.anchor),
+		).toEqual([]);
+	});
+
 	test("zero-count insertion anchors at the next line, once per block", () => {
 		const ranges = touchedRangesFromPatch("@@ -12,0 +13,2 @@\n+inserted\n+also inserted\n");
 		expect(ranges.filter((r) => r.side === "LEFT")).toEqual([
@@ -1730,6 +1753,63 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 			postRetryDelaysMs: [0],
 		});
 		expect(out.status).toBe("armed");
+	});
+
+	// F-18: an estimated (55-minute) expiry crossed while a remint
+	// transiently fails is not an authoritative lapse - publication is
+	// still attempted instead of failing closed as verdict-post-auth-lost.
+	test("F-18: an estimated expiry crossed with a failing remint still attempts publication", async () => {
+		let fakeNow = 1_000_000;
+		const h = harness({ reviews: [pass], nowFn: () => fakeNow });
+		const origPost = h.postCheck;
+		h.postCheck = ((input: MuseCheckPostInput) => {
+			fakeNow = 1_000_000 + 3_600_000;
+			return origPost(input);
+		}) as unknown as typeof postMuseCheck;
+		let remints = 0;
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+			bot: {
+				token: "stale",
+				expiresAt: 1_000_000,
+				author: museBotAuthor("6102545"),
+				remint: async () => (++remints === 1 ? "fresh-legacy" : undefined),
+			},
+			postRetryDelaysMs: [0],
+		});
+		expect(remints).toBeGreaterThan(1);
+		expect(out.status).toBe("armed");
+		if (out.status === "failed") expect(out.reason).not.toContain("verdict-post-auth-lost");
+	});
+
+	// F-19: a failed auto-merge disable on the !armed.ok mayHaveArmed path
+	// surfaces the UNSAFE still-armed state in the outcome reason.
+	test("F-19: a failed disable after a mayHaveArmed arm failure is surfaced in the reason", async () => {
+		const h = harness({ reviews: [pass] });
+		const fr = fixRun();
+		const run: Run = (argv) =>
+			argv.includes("--disable-auto")
+				? { exitCode: 1, stdout: "", stderr: "gh: cannot disable" }
+				: fr.run(argv);
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			...h,
+			armAutoMerge: () => ({
+				ok: false as const,
+				error: "gh pr view failed after arm",
+				mayHaveArmed: true,
+			}),
+		});
+		expect(out.status).toBe("failed");
+		if (out.status === "failed") {
+			expect(out.reason).toContain("gh pr view failed after arm");
+			expect(out.reason).toContain("UNSAFE");
+			expect(out.reason).toContain("disable FAILED");
+		}
 	});
 
 	test("F-11: an arm on a different commit than reviewed is disabled and held, even if the head re-read still matches", async () => {
