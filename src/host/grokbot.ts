@@ -551,11 +551,9 @@ function presentedCandidateIndices(user: string): number[] {
 		(k) => Number.isInteger(k) && k >= 1 && k <= MAX_BRANCHES,
 	);
 	if (valid.length > 0) return valid;
-	if (indices.length > 0)
-		return Array.from(
-			{ length: Math.min(section.match(/<candidate(?=[\s>])/g)?.length ?? 0, MAX_BRANCHES) },
-			(_, i) => i + 1,
-		);
+	// F-32: indexed-but-all-invalid (e.g. only index 9 over MAX_BRANCHES) fails
+	// closed with no presented candidates -- never invent a contiguous 1..n
+	// candidate that was never presented.
 	// F-31: index-less (positional) payloads fail closed -- without allocated
 	// index attributes the positional reply cannot be mapped by the resumed
 	// pipeline's parseSelectionReply over allocated indexes without laundering.
@@ -607,7 +605,15 @@ export function validateBranchSelection(
 							// F-30: structured parsed indices govern when present (gapped
 							// survivors); count fallback only for index-less payloads.
 							const parsed = presentedCandidateIndices(user);
-							if (parsed.length > 0) return parsed;
+							// F-26: an unstamped contiguous 1..n set is positional
+							// presentation, indistinguishable from allocated 1..n --
+							// the resumed pipeline parses over allocated indexes
+							// (e.g. [2,5,7]), so a positional reply would install the
+							// wrong branch under its reason. Fail closed; gapped
+							// parsed sets (starting above 1) remain governable.
+							const contiguousFromOne =
+								parsed.length > 0 && parsed.every((k, i) => k === i + 1);
+							if (parsed.length > 0 && !contiguousFromOne) return parsed;
 							// F-31: unstamped index-less payloads fail closed (see
 							// presentedCandidateIndices) -- never positional 1..n here.
 							return [];

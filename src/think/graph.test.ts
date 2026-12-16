@@ -619,6 +619,11 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		expect(xml).not.toContain("postpones the migration");
 		expect(xml).not.toContain("without mentioning the migration");
 	});
+	test("F-31 innocuous demonstrative sentences are not PAIR_OMIT halves", () => {
+		expect(hasSplitPairTexts(["This keeps the cache warm.", "Handling the cache warmup carefully"])).toBe(
+			false,
+		);
+	});
 	test("F-29 hasSplitPairTexts fails closed on non-string entries", () => {
 		const xml = graphToXml({ goal: "g", nodes: [{ id: "n1", title: 42 as unknown as string, kind: "understand", question: "q", dependsOn: [] }] });
 		expect(xml).toContain("<GOAL>g</GOAL>");

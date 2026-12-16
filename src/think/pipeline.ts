@@ -48,6 +48,7 @@ import {
 } from "./prompts.ts";
 import {
 	allocateBranches,
+	BRANCH_BUDGET,
 	buildShapeBlock,
 	buildTotEvidence,
 	defaultBranchesForKind,
@@ -1246,7 +1247,7 @@ export function selectorCandidateText(text: string): string {
 const PAIR_IMP_ING =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/;
 const PAIR_OMIT =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains|postpone|postpones|defer|defers|delay|delays)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|drops|omits|skips|excludes|removes|discards|postpones|defers|delays|shelves)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:that|this|it)\s+(?:shelves|shelve|shelving|shelved)\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains|postpone|postpones|defer|defers|delay|delays)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b/;
 function pairNormP(s: string): string {
 	// F-28: mirror the main sanitisers -- fold mixed-script confusables and delete format chars inside words (joining fragments) instead of splitting on them.
 	return s
@@ -2203,16 +2204,17 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 						priorFailed,
 						(count, reserved) => chargeCalls(ctx, "selection", count, reserved),
 						(count, reserved) => chargeCalls(ctx, "branch", count, reserved),
-						// Round 5 (SHAPE contract): BRANCH_BUDGET bounds summed allocation per plan
-						// (allocateBranches already trims the total to <= 48), never the pool of
-						// measured attempts -- retries and repair must not starve later nodes whose
-						// allocation already fits the budget (see noteBranchCall). Reservations only
-						// track in-flight calls so settlement releases them exactly once.
+						// F-28: the 48 ceiling is enforced at launch for every
+						// attempt (first try, transient retries and repair alike):
+						// settled plus in-flight reservations must fit under it, so
+						// BudgetExceededError fires before any excess billed call.
 						() => {
+							if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
 							ctx.branchLaunched += 1;
 							return true;
 						},
 						() => {
+							if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 							ctx.selectionLaunched += 1;
 							return true;
 						},
@@ -2485,13 +2487,15 @@ async function repairPass(
 				[],
 				(count, reserved) => chargeCalls(ctx, "selection", count, reserved),
 				(count, reserved) => chargeCalls(ctx, "branch", count, reserved),
-				// Round 5: repair launches under the same allocation-bound contract as
-				// fillNode -- measured spend never starves a legitimate repair tree.
+				// F-28: repair launches under the same launch-time ceiling as
+				// fillNode -- failed and stale-successor trees included.
 				() => {
+					if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
 					ctx.branchLaunched += 1;
 					return true;
 				},
 				() => {
+					if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 					ctx.selectionLaunched += 1;
 					return true;
 				},
@@ -2518,6 +2522,17 @@ async function repairPass(
 			const hadRealFill =
 				!ctx.failed.has(node.id) && (!!node.conclusion?.trim() || !!node.totEvidence);
 			if (hadRealFill) {
+				// F-28: budget exhaustion at repair launch keeps the stale real
+				// fill -- the ceiling, not the refill, ends this node.
+				const budgetRoot = rootCause(error);
+				const budgetHit =
+					budgetRoot instanceof BudgetExceededError ||
+					(budgetRoot instanceof BranchPhaseError &&
+						budgetRoot.causes.some((c) => rootCause(c) instanceof BudgetExceededError)) ||
+					(budgetRoot instanceof SelectorFailedError &&
+						budgetRoot.providerCause !== undefined &&
+						rootCause(budgetRoot.providerCause) instanceof BudgetExceededError);
+				if (budgetHit) continue;
 				// F-28: placeholder-based stale fill must not remain in the
 				// delivered graph blanked only by views; degrade/clear it.
 				// F-29: degradeNode clears thinking/conclusion/branches/

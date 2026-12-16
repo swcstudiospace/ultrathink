@@ -102,9 +102,9 @@ const BRANCH_ALLOCATION: Readonly<Record<NodeKind, BranchAllocation>> = {
 	refine: { defaultBranches: 5, ceiling: 6, floor: 5 },
 };
 
-/** The default branch allocation for one node kind (§4.1), before budget trimming. F-30: an unknown/bogus kind from a forged or legacy record falls back to the floor instead of throwing on an undefined allocation row. */
+/** The default branch allocation for one node kind (§4.1), before budget trimming. F-29: an unknown/bogus kind from a forged or legacy record floors to critique (the maximum default), matching every persisted view's bogus-kind floor instead of MIN_BRANCHES. */
 export function defaultBranchesForKind(kind: NodeKind): number {
-	return BRANCH_ALLOCATION[kind]?.defaultBranches ?? MIN_BRANCHES;
+	return BRANCH_ALLOCATION[kind]?.defaultBranches ?? BRANCH_ALLOCATION.critique.defaultBranches;
 }
 
 /**
@@ -431,7 +431,18 @@ export function buildShapeBlock(
  * unless every node in it is single-survivor or degraded. Derived, never measured.
  */
 export function derivedTopLevelCalls(graph: ThoughtGraph): number {
-	const safeNodes = (Array.isArray(graph?.nodes) ? graph.nodes : []).filter(isUsableNode);
+	// F-30: count the same node set promptAccounting counts (usable object,
+	// non-empty string id, first occurrence wins) so selection totals agree
+	// for the same record, duplicate/empty-id forged entries included.
+	const seenDerivedIds = new Set<string>();
+	const safeNodes = (Array.isArray(graph?.nodes) ? graph.nodes : []).filter(
+		(n): n is ThoughtNode => {
+			if (!isUsableNode(n) || typeof n.id !== "string" || n.id === "" || seenDerivedIds.has(n.id))
+				return false;
+			seenDerivedIds.add(n.id);
+			return true;
+		},
+	);
 	const levels = dependencyLevels(safeNodes);
 	// F-23: only a non-negative integer selectionAttempts is measured spend;
 	// a forged negative/fractional value falls back to verdict derivation.
@@ -471,7 +482,7 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 				selectCalls += measured;
 				continue;
 			}
-			if (node.degraded && !(Array.isArray(node.branches) && node.branches.length > 0) && !(typeof node.totEvidence === "object" && node.totEvidence !== null)) continue;
+			if (node.degraded && !hasPresentFill(node)) continue;
 			const mode = node.totEvidence?.selectedBranch?.selectorMode;
 			if (mode === "per-node" || mode === "selector-fallback") selectCalls += 1;
 			else if (mode === undefined) {

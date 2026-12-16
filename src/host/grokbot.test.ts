@@ -630,7 +630,20 @@ describe("grok-bot validators", () => {
 		// With a request, the bound is its presented candidate count (F-28), not the global ceiling.
 		const req5 = {
 			user: `<candidates>${[1, 2, 3, 4, 5].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
+			candidateIndices: [1, 2, 3, 4, 5],
 		};
+		// F-26: an unstamped contiguous 1..n payload is positional presentation
+		// (legacy) and fails closed -- a reply of 2 there means second-presented,
+		// which the resumed pipeline would read over allocated indexes [2,5,7].
+		const unstampedPositional = {
+			user: `<candidates>${[1, 2, 3].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
+		};
+		expect(
+			validateBranchSelection(
+				"<selection><selected>2</selected><reason>ok</reason></selection>",
+				unstampedPositional,
+			).ok,
+		).toBe(false);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>5</selected><reason>ok</reason></selection>",
@@ -754,7 +767,9 @@ describe("grok-bot validators", () => {
 				indexlessCountOnly,
 			).ok,
 		).toBe(false);
-		// F-27: only presented index 9 (over MAX_BRANCHES) fails closed at journal time.
+		// F-27/F-32: only presented index 9 (over MAX_BRANCHES) fails closed at
+		// journal time -- no presented candidate exists, so selected=1 (never
+		// presented) is rejected too.
 		const onlyNine = { user: `<candidates><candidate index="9">x</candidate></candidates>` };
 		expect(
 			validateBranchSelection(
@@ -767,7 +782,7 @@ describe("grok-bot validators", () => {
 				"<selection><selected>1</selected><reason>ok</reason></selection>",
 				onlyNine,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		const dup = {
 			user: `<candidates><candidate index="1">x</candidate><candidate index="1">y</candidate></candidates>`,
 		};
@@ -785,7 +800,7 @@ describe("grok-bot validators", () => {
 				"<selection><selected>1</selected><reason>ok</reason></selection>",
 				indexLess,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>4</selected><reason>ok</reason></selection>",

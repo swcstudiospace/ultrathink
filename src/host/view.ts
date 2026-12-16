@@ -661,6 +661,16 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// suppress verbatim xml rather than relay the phantom half downstream.
 	const hasDroppedRawNodes =
 		(Array.isArray(graph?.nodes) ? graph.nodes : []).length !== graphNodes.length;
+	// F-27: phantom NODE sections in result.xml (a duplicate id, or an id no
+	// kept node carries) fail closed -- declarative halves there match no
+	// pair pattern yet rejoin the kept node's half downstream.
+	const xmlNodeIds =
+		typeof record.result?.xml === "string"
+			? [...record.result.xml.matchAll(/<NODE\b[^>]*\bid="([^"]+)"/g)].map((m) => m[1]!)
+			: [];
+	const keptNodeIds = new Set(graphNodes.map((n) => n.id));
+	const hasPhantomXmlNodes =
+		new Set(xmlNodeIds).size !== xmlNodeIds.length || xmlNodeIds.some((id) => !keptNodeIds.has(id));
 	const xmlSanitizedDrops =
 		xmlText.trim() !== "" &&
 		sanitizeInstalledText(selectorCandidateText(xmlText)).replace(/\s+/g, " ").trim() !==
@@ -692,6 +702,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		!branchExceeded &&
 		!accountingLaundered &&
 		!hasDroppedRawNodes &&
+		!hasPhantomXmlNodes &&
 		!xmlSanitizedDrops &&
 		!jointSplitPair &&
 		!hasSplitPairTexts([

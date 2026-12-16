@@ -216,7 +216,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			const id = byRaw.get(str(dep).trim());
 			if (id !== undefined && id !== own && !deps.includes(id)) deps.push(id);
 		}
-		return { id: own, title: "", kind: "understand", question: "", dependsOn: deps };
+		return { id: own, title: "", kind: isNodeKind(item.kind) ? item.kind : "critique", question: "", dependsOn: deps };
 	});
 
 	// Dependencies first; nodes caught in a cycle come last, in input order, so a back edge is detectable by position.
