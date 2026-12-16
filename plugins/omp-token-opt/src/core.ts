@@ -351,7 +351,7 @@ export function isDelegationTool(name: string | undefined): boolean {
 	return name !== undefined && DELEGATION_TOOLS.has(name.toLowerCase());
 }
 
-/** True for listed fields, separator/case variants, and unlisted synonyms (`cmdline`, `shell_cmd`, `commandString`): any name carrying command/shell/cmd/script meaning. Unlisted aliases must be visible to the multi-field guard or the host may execute the unchecked one. */
+/** True for listed fields, separator/case variants, and unlisted synonyms (`cmdline`, `shell_cmd`, `shell_script`, `exec_cmd`/`execCmd`, `commandString`): any name carrying command/shell/cmd/script meaning. Unlisted aliases must be visible to the multi-field guard or the host may execute the unchecked one. */
 function isCommandFieldName(field: string): boolean {
 	const n = normalizedFieldName(field);
 	return (
@@ -359,6 +359,9 @@ function isCommandFieldName(field: string): boolean {
 		n.includes("command") ||
 		n.includes("cmdline") ||
 		n.includes("shellcmd") ||
+		// `shell_script` (shellscript) and `exec_cmd`/`execCmd` (execcmd) carry neither `command`/`cmdline`/`shellcmd` nor a `cmd` prefix.
+		(n.includes("shell") && n.includes("script")) ||
+		(n.includes("exec") && n.includes("cmd")) ||
 		n.startsWith("cmd")
 	);
 }
@@ -459,9 +462,10 @@ function canonicalInTrustedDir(path: string): string | null {
 /** Absolute rtk from a trusted dir or TOKEN_OPT_RTK inside a trusted dir (canonical dirname membership, symlinks resolved); never a relative PATH entry, user-writable home bin, or the process cwd. */
 export function defaultRtkBinary(): string | null {
 	const override = process.env.TOKEN_OPT_RTK || "";
-	const candidates: string[] = [];
+	// Return the already-canonicalized override directly: re-running canonicalInTrustedDir on its real (Cellar) path would fail the trusted-dir dirname check and discard a valid override.
 	const canonicalOverride = canonicalInTrustedDir(override);
-	if (canonicalOverride) candidates.push(canonicalOverride);
+	if (canonicalOverride) return canonicalOverride;
+	const candidates: string[] = [];
 	for (const dir of TRUSTED_BIN_DIRS) candidates.push(`${dir}/rtk`);
 	// No PATH or $HOME/.local|bun|cargo fallback: those are user-writable and must not be spawned pre-approval.
 	for (const candidate of candidates) {
@@ -517,7 +521,7 @@ function isExpansionStart(next: string | undefined): boolean {
 	return next !== undefined && /[_A-Za-z0-9{(*@#?$!'"-]/.test(next);
 }
 
-/** True when a rewrite tries to break out of its single `rtk ...` command (quote-aware for `;|&<>`; any expansion anywhere outside single quotes). Also rejects the other unquoted expansions that silently change a command's meaning: word-initial `#` comments, word-initial (or post-`=`/`:`) `~`, unquoted globs (`*`, `?`, `[...]`), and an assignment-like first token after `rtk `. */
+/** True when a rewrite tries to break out of its single `rtk ...` command (quote-aware for `;|&<>`; any expansion anywhere outside single quotes). Also rejects the other unquoted expansions that silently change a command's meaning: word-initial `#` comments, word-initial (or post-`=`/`:`) `~`, unquoted globs (`*`, `?`, `[...]`), unquoted brace expansion (`{a,b}`, `{1..3}`, expanded before rtk runs, unlike inside quotes), and an assignment-like first token after `rtk `. */
 export function hasShellBreakout(line: string): boolean {
 	// `rtk FOO=bar ...`: an env assignment smuggled as rtk's first argument can alter the proxied command's environment.
 	if (/^[ \t]*rtk[ \t]+[A-Za-z_][A-Za-z0-9_]*\+?=/.test(line)) return true;
@@ -577,6 +581,8 @@ export function hasShellBreakout(line: string): boolean {
 		}
 		if (ch === "`") return true;
 		if (ch === "$" && (line[i + 1] === "(" || line[i + 1] === "{")) return true;
+		// Unquoted `{` starts brace expansion ({a,b}, {1..3}) before rtk runs, changing argv; quoted/escaped braces never reach here.
+		if (ch === "{") return true;
 		if (ch === "(" || ch === ")") return true;
 		if (ch === ";" || ch === "|" || ch === "&" || ch === "<" || ch === ">") return true;
 		if (ch === " ") {

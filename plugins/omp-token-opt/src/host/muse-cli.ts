@@ -7,10 +7,11 @@ function shouldAsk(p: Record<string, unknown>, input: Record<string, unknown>): 
 	return isLikelyShellCall(name, input) || !isKnownNonShellTool(name);
 }
 
-/** The one legitimate empty pass-through: a PreToolUse for a tool known not to run a shell. Every other null reply is a protocol failure the caller must surface as exit 1 (below), because empty exit-0 output is that pass-through, not an ask. */
+/** Legitimate empty pass-throughs: a PreToolUse for a tool known not to run a shell, and a UserPromptSubmit with no context to add (graph pointer off). Every other null reply is a protocol failure the caller must surface as exit 1 (below), because empty exit-0 output is a pass-through, not an ask. */
 function isNonShellPassThrough(payload: unknown): boolean {
 	if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return false;
 	const p = payload as Record<string, unknown>;
+	if (p.hook_event_name === "UserPromptSubmit") return true;
 	if (p.hook_event_name !== "PreToolUse") return false;
 	const input = p.tool_input;
 	const rec =
