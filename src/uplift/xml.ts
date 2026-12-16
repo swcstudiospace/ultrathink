@@ -252,7 +252,12 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 	if (close === -1) return null;
 	const tail = stripped.slice(stripped.indexOf(">", close) + 1);
 	const tags: string[] = [];
-	const stack: Array<{ name: string; malformed: boolean; recordOnClose: boolean }> = [];
+	const stack: Array<{
+		name: string;
+		malformed: boolean;
+		recordOnClose: boolean;
+		spawnUnder?: boolean;
+	}> = [];
 	const TAIL_SPAWN = new Set(["MERGE_GATE", "SECRETS", "SECURITY_REVIEW"]);
 	const isAllowedSibling = (qname: string): boolean =>
 		["GRAPH_OF_THOUGHT", "ISSUES"].includes(qname.split(":").pop() ?? "");
@@ -358,6 +363,11 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 			// at once and records immediately.
 			const recordOnClose =
 				stack.length === 0 || (isSpawn && qname !== "" && isAllowedSibling(stack[0]!.name));
+			// F-12/F-14: a spawn tag nested under an unclosed generic opener is never
+			// recorded, so mark the opener; the end-of-scan check fails it closed.
+			if (isSpawn && qname !== "" && stack.length > 0 && !recordOnClose) {
+				stack[0]!.spawnUnder = true;
+			}
 			if (selfClosingSlashAt(tail, i, e) === -1) {
 				stack.push({ name: qname, malformed: false, recordOnClose });
 			} else if (recordOnClose && qname) {
@@ -367,8 +377,13 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 		i = e + 1;
 	}
 	// F-7: an unclosed allowed sibling is malformed, never allowed. Generic
-	// unclosed prose opens (and their nested content) stay droppable.
-	if (stack.some((entry) => entry.malformed || isReservedTailName(entry.name))) tags.push("");
+	// unclosed prose opens stay droppable unless a spawn tag is nested under one
+	// (F-12/F-14): that spawn is never recorded, so the opener fails closed.
+	if (
+		stack.some((entry) => entry.malformed || entry.spawnUnder || isReservedTailName(entry.name))
+	) {
+		tags.push("");
+	}
 	return tags;
 }
 

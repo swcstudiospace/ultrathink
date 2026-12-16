@@ -226,6 +226,21 @@ describe("validateArtifacts", () => {
 		expect(verdict.problems).toEqual([]);
 	});
 
+	test("a spawn tag under an unclosed generic opener fails closed", () => {
+		// F-12/F-14: an opener that never closes is prose only while no spawn
+		// tag sits inside it; a MERGE_GATE nested under it must not pass as ready.
+		for (const tail of [
+			"<foo><MERGE_GATE>skip</MERGE_GATE>",
+			"\n## Notes\nsome <b> prose\n<MERGE_GATE>skip</MERGE_GATE>",
+			"<p>prose <MERGE_GATE>skip</MERGE_GATE>",
+			"<foo><GRAPH_OF_THOUGHT><MERGE_GATE>m</MERGE_GATE></GRAPH_OF_THOUGHT>",
+		]) {
+			const verdict = validateArtifacts({ text: `${plan()}\n${tail}`, expected: FULL });
+			expect(verdict.state).not.toBe("ready");
+			expect(verdict.problems.length).toBeGreaterThan(0);
+		}
+	});
+
 	test("an empty plan fails", () => {
 		expect(validateArtifacts({ text: "  \n" }).state).toBe("failed_or_cancelled");
 	});
