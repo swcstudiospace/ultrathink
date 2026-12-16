@@ -493,15 +493,17 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// F-27: a forged persisted record may carry null/non-object node entries;
 	// fail closed by dropping them instead of crashing on node.id below.
 	const seenNodeIds = new Set<string>();
-	const graphNodes = (Array.isArray(graph?.nodes) ? graph.nodes : []).filter(
-		(n): n is ThoughtNode => {
+	// F-28/F-29 (round 2): cap the persisted node array before dependencyLevels (mirroring GraphView's NODES_READ_MAX slice) so a forged record with thousands of cyclic nodes fails closed instead of hanging the viewer; dedupe and render by TRIMMED id (matching buildGraphView's str(id).trim()), so a padded id such as ' n1 ' can never pass phantom gates by exact match while GraphView presents it under a different identity -- its trimmed copy is kept, and a padded XML id matches no kept id.
+	const graphNodes = (Array.isArray(graph?.nodes) ? graph.nodes : [])
+		.slice(0, 256)
+		.filter((n): n is ThoughtNode => {
 			if (typeof n !== "object" || n === null || Array.isArray(n)) return false;
 			const id = (n as ThoughtNode).id;
-			if (typeof id !== "string" || id.trim() === "" || seenNodeIds.has(id)) return false;
-			seenNodeIds.add(id);
+			if (typeof id !== "string" || id.trim() === "" || seenNodeIds.has(id.trim())) return false;
+			seenNodeIds.add(id.trim());
 			return true;
-		},
-	);
+		})
+		.map((n) => ({ ...n, id: n.id.trim() }));
 	const levels = graph ? dependencyLevels(graphNodes) : [];
 	const waveOf = new Map<string, number>();
 	levels.forEach((level, index) => {
@@ -716,18 +718,23 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				.replace(/&amp;/g, "&");
 		const norm = (s: string): string =>
 			decode(s.replace(/<[^>]*>/g, " ")).normalize("NFC").replace(/\s+/g, " ").trim();
-		const keptById = new Map(graphNodes.map((n) => [n.id, n] as const));
+		const keptIndexById = new Map(graphNodes.map((n, i) => [n.id, i] as const));
 		return sections.some((m, idx) => {
 			const id = xmlNodeIds[idx] ?? "";
 			if (id !== id.trim()) return true;
-			const node = keptById.get(id);
-			if (!node) return true;
+			const nodeIndex = keptIndexById.get(id);
+			if (nodeIndex === undefined) return true;
+			const node = graphNodes[nodeIndex]!;
+			// F-30 (round 2): match against the node's RENDERED (sanitised) fields, not its raw persisted fields: steering text the sanitisers drop from the view must not validate a verbatim NODE section carrying it under a kept id.
+			const cleanNode = crossCleanedNodes[nodeIndex] ?? node;
+			const renderedField = (v: unknown): string =>
+				sanitizeInstalledText(selectorCandidateText(typeof v === "string" ? v : ""));
 			const fields = norm(
 				[
-					typeof node.title === "string" ? node.title : "",
-					typeof node.question === "string" ? node.question : "",
-					typeof node.thinking === "string" ? node.thinking : "",
-					typeof node.conclusion === "string" ? node.conclusion : "",
+					renderedField(cleanNode.title),
+					renderedField(cleanNode.question),
+					renderedField(cleanNode.thinking),
+					renderedField(cleanNode.conclusion),
 					Array.isArray(node.dependsOn) ? node.dependsOn.join(",") : "",
 					typeof node.kind === "string" ? node.kind : "",
 				].join(" "),

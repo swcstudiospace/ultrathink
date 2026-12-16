@@ -188,9 +188,10 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// F-26: drop duplicate/empty raw-id nodes first-wins, exactly as buildPlanView, so both views render the same node set (accounting below still reads readAll, whose stamp gate rejects duplicates).
 	const seenRawIdsRender = new Set<string>();
 	const read = readAll.filter((item) => {
-		if (typeof item.id !== "string" || item.id.trim() === "" || seenRawIdsRender.has(item.id))
+		// F-28 (round 2): dedupe by trimmed id (the rendered identity below), matching buildPlanView, so ' n1 ' and 'n1' are the same node in both views.
+		if (typeof item.id !== "string" || item.id.trim() === "" || seenRawIdsRender.has(item.id.trim()))
 			return false;
-		seenRawIdsRender.add(item.id);
+		seenRawIdsRender.add(item.id.trim());
 		return true;
 	});
 	if (read.length < readAll.length) ctx.truncated = true;
