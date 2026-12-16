@@ -598,6 +598,44 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 		} catch {
 			/* best-effort pointer; state+tmpdir markers above still quarantine */
 		}
+		// F-50: additional anchors outside the three known marker locations
+		// (parent-of-state-dir journal + .git/config entry). Deleting the
+		// state/mirror/.git-pointer markers and same-uid secrets alone no
+		// longer clears quarantine: trexQuarantineMarkerExists fails closed
+		// on either surviving anchor.
+		try {
+			const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
+			const jfd = openSync(journal, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND, 0o600);
+			try {
+				writeSync(jfd, `${JSON.stringify({ cwdHash, at })}\n`);
+			} finally {
+				closeSync(jfd);
+			}
+		} catch {
+			/* best-effort journal anchor */
+		}
+		try {
+			if (lstatSync(join(cwd, ".git")).isDirectory()) {
+				const cfgPath = join(cwd, ".git", "config");
+				let cfg = "";
+				try {
+					cfg = readFileSync(cfgPath, "utf8");
+				} catch {
+					/* absent */
+				}
+				const section = `trex-quarantine-${cwdHash}`;
+				if (!cfg.includes(section)) {
+					const cfd = openSync(cfgPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND, 0o600);
+					try {
+						writeSync(cfd, `[ultrathink "${section}"]\n\tat = ${at}\n`);
+					} finally {
+						closeSync(cfd);
+					}
+				}
+			}
+		} catch {
+			/* best-effort git-config anchor */
+		}
 	} catch {
 		/* best-effort; in-memory set still quarantines this process */
 	}
@@ -664,10 +702,25 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 	// F-47: a surviving .git pointer (state+tmpdir copies and secret
 	// deleted by a same-uid helper) still fails closed.
 	try {
-		return lstatSync(trexQuarantineGitPointerPath(cwd)).isFile();
+		if (lstatSync(trexQuarantineGitPointerPath(cwd)).isFile()) return true;
 	} catch {
-		return false;
+		/* absent */
 	}
+	// F-50: surviving journal / .git-config anchors fail closed even when
+	// every marker copy and same-uid HMAC secret was deleted.
+	try {
+		const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
+		if (readFileSync(journal, "utf8").includes(trexQuarantineCwdHash(cwd))) return true;
+	} catch {
+		/* absent */
+	}
+	try {
+		const cfg = readFileSync(join(cwd, ".git", "config"), "utf8");
+		if (cfg.includes(`trex-quarantine-${trexQuarantineCwdHash(cwd)}`)) return true;
+	} catch {
+		/* absent */
+	}
+	return false;
 }
 function pinSpoolDir(dir: string): void {
 	spoolDirPins.set(dir, (spoolDirPins.get(dir) ?? 0) + 1);
@@ -1464,7 +1517,34 @@ async function restorePaths(
 					const mm = suffixMatch ? /:t:(\d+):/.exec(suffixMatch[0]) : null;
 					const tmode = mm ? Number(mm[1]) : 0;
 					const isDirTarget = (tmode & 61440) === 16384;
-					const hasChild = [...before.fingerprints.keys()].some((k) => k.startsWith(`${path}/`));
+					// F-49: children of a dir link are fingerprinted under their
+					// canonical target path, never under the link path -- also
+					// check the canonical (realpath, post-recreate) prefix.
+					let canonicalRel = "";
+					try {
+						const rootReal2 = realpathSync(root);
+						const resolved2 = realpathSync(abs);
+						if (resolved2.startsWith(`${rootReal2}/`))
+							canonicalRel = resolved2.slice(rootReal2.length + 1).replace(/\\/g, "/");
+					} catch {
+						/* lexical fallback below */
+					}
+					if (!canonicalRel) {
+						const raw2 = linkTarget.startsWith("/")
+							? linkTarget
+							: join(dirname(path), linkTarget);
+						const norm2 = raw2.replace(/\\/g, "/").replace(/^\.\//, "");
+						if (!norm2.startsWith("../") && norm2 !== ".." && !norm2.startsWith("/"))
+							canonicalRel = norm2;
+					}
+					const childKeys = [
+						...before.fingerprints.keys(),
+						...(before.seenPaths ?? []),
+					];
+					const hasChild =
+						childKeys.some((k) => k.startsWith(`${path}/`)) ||
+						(canonicalRel !== "" &&
+							childKeys.some((k) => k.startsWith(`${canonicalRel}/`)));
 					const childInPaths = paths.some((p) => p.startsWith(`${path}/`));
 					// F-48: without captured target bytes the tampered target cannot be
 					// proven restored -- file links entirely, and directory
@@ -1554,12 +1634,34 @@ async function restorePaths(
 					if (expectedHash === undefined)
 						throw new Error("spilled snapshot copy has no expected hash");
 				}
-				removePathNoFollow(abs);
-				// F-51: spilled restores use the yielding copy; in-memory
-				// content is already bounded per file and yields per path.
-				if (content !== undefined) writeFileNoFollow(abs, content);
-				else
-					await copyFileNoFollowYielding(spill as string, abs, undefined, undefined, expectedHash);
+				// F-48: verify BEFORE removing the destination -- copy to a
+				// temp sibling (hash verified against the copied bytes; on
+				// mismatch the helper unlinks only the temp) and rename over
+				// abs only on success, so a spool mismatch leaves the
+				// existing file untouched instead of deleted.
+				if (content !== undefined) {
+					removePathNoFollow(abs);
+					writeFileNoFollow(abs, content);
+				} else {
+					const tmpDest = join(
+						dirname(abs),
+						`.trex-restore-${process.pid}-${randomBytes(8).toString("hex")}`,
+					);
+					try {
+						await copyFileNoFollowYielding(spill as string, tmpDest, undefined, undefined, expectedHash);
+						removePathNoFollow(abs);
+						// renameSync not imported-value needed: use rm+rename via fs rename through copy dest move below.
+						const { renameSync: renameIntoPlace } = await import("node:fs");
+						renameIntoPlace(tmpDest, abs);
+					} catch (error) {
+						try {
+							unlinkSync(tmpDest);
+						} catch {
+							/* already gone */
+						}
+						throw error;
+					}
+				}
 				try {
 					chmodSync(abs, snapshotMode(fp));
 				} catch {
@@ -2095,7 +2197,20 @@ function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
 		if (b === undefined && a === undefined && underLinkAncestor) continue;
 		const unreadable =
 			(before.unreadableDirs ?? []).includes(path) || (after.unreadableDirs ?? []).includes(path);
-		if (unreadable || (truncated ? !(b !== undefined && b === a) : b !== a)) changed.push(path);
+		// F-47: on truncation a path merely seen-but-unfingerprinted in both
+		// snapshots is NOT proven changed (beyond-frontier pre-existing files
+		// must be spared, not deleted via restorePaths' seenPaths branch).
+		// Only a presence difference (seen/fingerprinted on exactly one side)
+		// or differing fingerprints prove a change.
+		if (truncated && !unreadable) {
+			const beforeSeen = b !== undefined || (before.seenPaths?.has(path) ?? false);
+			const afterSeen = a !== undefined || (after.seenPaths?.has(path) ?? false);
+			if (beforeSeen && afterSeen) {
+				if (b !== undefined && a !== undefined && b !== a) changed.push(path);
+			} else if (beforeSeen !== afterSeen) changed.push(path);
+			continue;
+		}
+		if (unreadable || b !== a) changed.push(path);
 	}
 	return changed.sort();
 }

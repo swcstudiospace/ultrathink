@@ -377,42 +377,52 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			scanBudgetExceeded || parts.reduce((n, p) => n + p.length, 0) > 1_048_576;
 		const fragmentSentinelCache = new Map<readonly string[], Map<string, string>>();
 		const fragmentCoverLeak = async (parts: readonly string[], s: string): Promise<boolean> => {
-			// F-45: minFrag is 4 always -- a credential split into 4-char
-			// labelled fragments must tile the DP; gating probes on the
-			// first/last minFrag chars missed sub-minFrag head/tail chunks.
-			const minFrag = 4;
-			if (s.length < 4 || s.length < 2 * minFrag) return false;
-			const sentinel = ["\0", "\uFFFE", "\uFFFF", "\uFFFD"].find((c) => !s.includes(c)) ?? "\0";
-			let bySentinel = fragmentSentinelCache.get(parts);
-			if (!bySentinel) fragmentSentinelCache.set(parts, (bySentinel = new Map()));
-			let text = bySentinel.get(sentinel);
-			if (text === undefined) bySentinel.set(sentinel, (text = parts.join(sentinel)));
-			// F-45: no first/last probe gate -- run the DP (it explores
-			// only reachable positions, so absent heads cost ~one search).
-			// Oversized/deadline-burned scans fail closed unconditionally:
-			// padding past the bound must never publish unchecked (F-46).
+			// F-45: fragments may be as small as 1 char (a credential split
+			// into labelled 1-3 char chunks across strings must tile), and
+			// secrets shorter than 8 chars are no longer exempt. To keep
+			// incidental 1-3 char substrings of long honest strings from
+			// tiling, a <4-char fragment counts only from a short labelled
+			// part (trimmed length <= fragment + 24 chars of label), while
+			// >=4-char fragments may come from any part. Fragments must
+			// come from distinct parts in traversal order (each part used
+			// at most once), matching the split-across-strings semantics.
+			if (s.length < 2) return false;
 			if (scanTooLarge(parts)) return true;
 			const dp = new Array<number>(s.length + 1).fill(Number.POSITIVE_INFINITY);
 			dp[0] = 0;
-			for (let i = 0; i < s.length; i += 1) {
-				if (Date.now() > redactDeadline) {
-					scanBudgetExceeded = true;
-					return true; // F-47: probes passed -- fail closed, never publish.
+			let partIdx = 0;
+			for (const part of parts) {
+				partIdx += 1;
+				if (partIdx % 16 === 0) {
+					if (Date.now() > redactDeadline) {
+						scanBudgetExceeded = true;
+						return true;
+					}
+					await yieldToLoop();
 				}
-				if (i % 16 === 0) await yieldToLoop(); // F-50: heartbeat-friendly yield.
-				if (!Number.isFinite(dp[i]) || i + minFrag > s.length) continue;
-				let lo = minFrag;
-				let hi = s.length - i;
-				let best = 0;
-				while (lo <= hi) {
-					const mid = (lo + hi) >> 1;
-					if (text.includes(s.slice(i, i + mid))) {
-						best = mid;
-						lo = mid + 1;
-					} else hi = mid - 1;
+				if (part.length === 0) continue;
+				const prev = [...dp];
+				const labelled =
+					part.trim().length <= 24 + 3;
+				for (let i = 0; i < s.length; i += 1) {
+					if (!Number.isFinite(prev[i])) continue;
+					// Longest prefix of s[i..] contained in this one part.
+					let lo = 1;
+					let hi = s.length - i;
+					let best = 0;
+					while (lo <= hi) {
+						const mid = (lo + hi) >> 1;
+						if (part.includes(s.slice(i, i + mid))) {
+							best = mid;
+							lo = mid + 1;
+						} else hi = mid - 1;
+					}
+					for (let len = 1; len <= best; len += 1) {
+						if (len < 4 && !labelled) continue;
+						if (len < 4 && part.trim().length > len + 24) continue;
+						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (prev[i] as number) + 1);
+					}
 				}
-				for (let len = minFrag; len <= best; len += 1)
-					dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dp[i] as number) + 1);
 			}
 			return Number.isFinite(dp[s.length]) && (dp[s.length] as number) >= 2;
 		};
@@ -504,13 +514,12 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 		// nor char-reversed DPs: test every rotation directly, with the
 		// split DP only when the rotation head is present (labelled case).
 		const rotatedFragmentLeak = async (parts: readonly string[], s: string): Promise<boolean> => {
-			if (s.length < 4 || s.length > 512) return false;
-			const joinedParts = parts.join("");
-			// F-47: over the size bound / past deadline fail closed when any
-			// rotation head is present, instead of publishing unchecked.
-			// F-46: oversized/deadline-burned -- fail closed unconditionally
-			// (like fragmentCoverLeak), never publish a padded artefact unchecked.
+			// F-46: scanTooLarge fail-closed BEFORE any length gate, and no
+			// upper length bound: a long credential (PEM/long token) rotated
+			// contiguously or in labelled fragments must still be detected.
 			if (scanTooLarge(parts)) return true;
+			if (s.length < 2) return false;
+			const joinedParts = parts.join("");
 			for (let k = 1; k < s.length; k += 1) {
 				if (k % 16 === 0 && Date.now() > redactDeadline) {
 					scanBudgetExceeded = true;
