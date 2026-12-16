@@ -99,9 +99,7 @@ function errorLines(output: string): string[] {
 				// even on exit-0 runs; without them classify() mints a false
 				// NO_ERRORS clean (gate contribution 0) for glyph-only failures.
 				!isZeroCountSummary(line) &&
-				(ERROR_MARKER.test(line) ||
-					/^not ok\b/i.test(line) ||
-					/[✗✕✘✖×]/.test(line)),
+				(ERROR_MARKER.test(line) || /^not ok\b/i.test(line) || /[✗✕✘✖×]/.test(line)),
 		);
 }
 

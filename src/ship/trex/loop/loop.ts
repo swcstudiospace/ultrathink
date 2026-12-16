@@ -507,7 +507,10 @@ function trexQuarantineSecret(create: boolean): Buffer | null {
 		const buf = randomBytes(32);
 		const fd = openSync(
 			path,
-			fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0),
+			fsConstants.O_WRONLY |
+				fsConstants.O_CREAT |
+				fsConstants.O_EXCL |
+				(fsConstants.O_NOFOLLOW ?? 0),
 			0o600,
 		);
 		try {
@@ -521,7 +524,9 @@ function trexQuarantineSecret(create: boolean): Buffer | null {
 	}
 }
 function trexQuarantineMac(secret: Buffer, cwdHash: string, at: string): string {
-	return createHmac("sha256", secret).update(`${cwdHash}\n${at}\n${TREX_QUARANTINE_REASON}`).digest("hex");
+	return createHmac("sha256", secret)
+		.update(`${cwdHash}\n${at}\n${TREX_QUARANTINE_REASON}`)
+		.digest("hex");
 }
 export function writeTrexQuarantineMarker(cwd: string): void {
 	try {
@@ -563,7 +568,11 @@ export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 				if (!st.isFile() || st.size > 4096) return false;
 				const parsed = JSON.parse(readFileSync(abs, "utf8")) as Record<string, unknown>;
 				if (parsed.v !== 1 || parsed.reason !== TREX_QUARANTINE_REASON) return false;
-				if (parsed.cwdHash !== cwdHash || typeof parsed.at !== "string" || typeof parsed.mac !== "string")
+				if (
+					parsed.cwdHash !== cwdHash ||
+					typeof parsed.at !== "string" ||
+					typeof parsed.mac !== "string"
+				)
 					return false;
 				const age = Date.now() - Date.parse(parsed.at);
 				if (!Number.isFinite(age) || age < -300_000 || age > TREX_QUARANTINE_TTL_MS) return false;
@@ -618,7 +627,7 @@ class SnapshotAborted extends Error {
 /** F-52/F-45: name-only enumeration for truncated audits; symlinked dirs
  * (incl. outside-root) are descended with an ancestor-real cycle guard,
  * since Dirent.isDirectory() is false for links and would miss them. */
-function enumeratePaths(
+async function enumeratePaths(
 	root: string,
 	maxEntries = SNAPSHOT_MAX_ENTRIES,
 	maxDepth = SNAPSHOT_MAX_DEPTH,
@@ -637,7 +646,11 @@ function enumeratePaths(
 	} catch {
 		/* lexical root */
 	}
-	const walkRel = async (rel: string, depth = 0, ancestors: readonly string[] = []): Promise<void> => {
+	const walkRel = async (
+		rel: string,
+		depth = 0,
+		ancestors: readonly string[] = [],
+	): Promise<void> => {
 		if (depth > maxDepth || out.length > maxEntries) return;
 		if (signal?.aborted || Date.now() > deadline) return;
 		let entries: Dirent[];
@@ -672,7 +685,11 @@ function enumeratePaths(
 					if (statSync(abs).isDirectory()) {
 						const real = realpathSync(abs);
 						let rootRealEnum = root;
-						try { rootRealEnum = realpathSync(root); } catch { /* lexical */ }
+						try {
+							rootRealEnum = realpathSync(root);
+						} catch {
+							/* lexical */
+						}
 						const insideEnum = real === rootRealEnum || real.startsWith(`${rootRealEnum}/`);
 						if (insideEnum && !ancestors.includes(real) && !seenRealDirs.has(real)) {
 							seenRealDirs.add(real);
@@ -993,57 +1010,6 @@ function snapshotMode(fp: string): number {
 	return Number(fp.split(":")[1] ?? "") & 0o7777;
 }
 
-/** F-32: copy with O_NOFOLLOW on both ends (and inode/size pinning when expected) so a symlink swapped in after lstat is never followed into the spool or over a restore target. */
-function copyFileNoFollow(
-	src: string,
-	dest: string,
-	expected?: Stats,
-	shouldAbort?: () => void,
-): void {
-	let sfd: number;
-	try {
-		// F-48: O_NOATIME so spool copies never bump atime/ctime (which
-		// would change the meta fingerprint and defeat spool reuse).
-		sfd = openSync(
-			src,
-			fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NOATIME ?? 0),
-		);
-	} catch {
-		sfd = openSync(src, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
-	}
-	try {
-		const st = fstatSync(sfd);
-		if (!st.isFile()) throw new Error("not a regular file");
-		if (expected !== undefined && (st.ino !== expected.ino || st.size !== expected.size))
-			throw new Error("file changed during spool copy");
-		const dfd = openSync(
-			dest,
-			fsConstants.O_WRONLY |
-				fsConstants.O_CREAT |
-				fsConstants.O_TRUNC |
-				(fsConstants.O_NOFOLLOW ?? 0),
-		);
-		try {
-			const buf = Buffer.alloc(65_536);
-			let total = 0;
-			let read = readSync(sfd, buf, 0, buf.length, null);
-			while (read > 0) {
-				shouldAbort?.();
-				let off = 0;
-				while (off < read) off += writeSync(dfd, buf, off, read - off, total + off);
-				total += read;
-				read = readSync(sfd, buf, 0, buf.length, null);
-			}
-			if (expected !== undefined && total !== expected.size)
-				throw new Error("file changed during spool copy");
-		} finally {
-			closeSync(dfd);
-		}
-	} finally {
-		closeSync(sfd);
-	}
-}
-
 /** F-48: spool copy that yields to the event loop periodically so a
  * multi-hundred-MiB copy cannot starve timer-based heartbeats. */
 async function copyFileNoFollowYielding(
@@ -1069,7 +1035,10 @@ async function copyFileNoFollowYielding(
 			throw new Error("file changed during spool copy");
 		const dfd = openSync(
 			dest,
-			fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | (fsConstants.O_NOFOLLOW ?? 0),
+			fsConstants.O_WRONLY |
+				fsConstants.O_CREAT |
+				fsConstants.O_TRUNC |
+				(fsConstants.O_NOFOLLOW ?? 0),
 		);
 		try {
 			const buf = Buffer.alloc(65_536);
@@ -1114,7 +1083,10 @@ async function copyFileNoFollowYielding(
 async function hashFileNoFollowYielding(src: string): Promise<string> {
 	let sfd: number;
 	try {
-		sfd = openSync(src, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NOATIME ?? 0));
+		sfd = openSync(
+			src,
+			fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NOATIME ?? 0),
+		);
 	} catch {
 		sfd = openSync(src, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
 	}
@@ -1301,7 +1273,9 @@ async function restorePaths(
 			try {
 				if (
 					!aliasOfBaseline(seenAbs) &&
-					(!hasSymlinkAncestor(seenAbs) || resolveContained(seenAbs) || baselineLinksUnchanged(seenAbs))
+					(!hasSymlinkAncestor(seenAbs) ||
+						resolveContained(seenAbs) ||
+						baselineLinksUnchanged(seenAbs))
 				)
 					removePathNoFollow(seenAbs);
 			} catch {
@@ -1536,7 +1510,8 @@ async function restorePaths(
 				// F-51: spilled restores use the yielding copy; in-memory
 				// content is already bounded per file and yields per path.
 				if (content !== undefined) writeFileNoFollow(abs, content);
-				else await copyFileNoFollowYielding(spill as string, abs, undefined, undefined, expectedHash);
+				else
+					await copyFileNoFollowYielding(spill as string, abs, undefined, undefined, expectedHash);
 				try {
 					chmodSync(abs, snapshotMode(fp));
 				} catch {
@@ -1609,7 +1584,8 @@ async function restorePaths(
 				continue;
 			}
 			try {
-				if (!hasSymlinkAncestor(abs) || resolveContained(abs) || baselineLinksUnchanged(abs)) removePathNoFollow(abs);
+				if (!hasSymlinkAncestor(abs) || resolveContained(abs) || baselineLinksUnchanged(abs))
+					removePathNoFollow(abs);
 				else if (!unrestored.includes(p)) unrestored.push(p);
 			} catch {
 				/* verified below */
@@ -1661,9 +1637,18 @@ async function snapshotTree(
 	const deadline = Date.now() + SNAPSHOT_DEADLINE_MS;
 	const seenPaths = new Set<string>();
 	let rootRealSnap = root;
-	try { rootRealSnap = realpathSync(root); } catch { /* lexical */ }
+	try {
+		rootRealSnap = realpathSync(root);
+	} catch {
+		/* lexical */
+	}
 	const snapTargetInside = (p: string): boolean => {
-		try { const r = realpathSync(p); return r === rootRealSnap || r.startsWith(`${rootRealSnap}/`); } catch { return false; }
+		try {
+			const r = realpathSync(p);
+			return r === rootRealSnap || r.startsWith(`${rootRealSnap}/`);
+		} catch {
+			return false;
+		}
 	};
 	// F-50: abort/deadline inside synchronous reads/hashes/copies, not only per entry.
 	const shouldAbortCheck = (): void => {
@@ -1679,7 +1664,11 @@ async function snapshotTree(
 			await new Promise<void>((resolve) => setImmediate(resolve));
 		}
 	};
-	const walk = async (rel: string, depth = 0, symlinkAncestors: readonly string[] = []): Promise<void> => {
+	const walk = async (
+		rel: string,
+		depth = 0,
+		symlinkAncestors: readonly string[] = [],
+	): Promise<void> => {
 		if (truncated) return;
 		if (
 			depth > SNAPSHOT_MAX_DEPTH ||
@@ -1731,7 +1720,11 @@ async function snapshotTree(
 						/* lexical only */
 					}
 					if (realDir !== "" && symlinkAncestors.includes(realDir)) continue;
-					await walk(path, depth + 1, realDir !== "" ? [...symlinkAncestors, realDir] : symlinkAncestors);
+					await walk(
+						path,
+						depth + 1,
+						realDir !== "" ? [...symlinkAncestors, realDir] : symlinkAncestors,
+					);
 				} else if (stat.isSymbolicLink()) {
 					let target = "unreadable";
 					try {
@@ -1900,9 +1893,7 @@ async function snapshotTree(
 							spilled.set(path, reused);
 							spilledHashes.set(
 								path,
-								fp.startsWith("h:")
-									? (fp.split(":").at(-1) as string)
-									: (reusedHash as string),
+								fp.startsWith("h:") ? (fp.split(":").at(-1) as string) : (reusedHash as string),
 							);
 						} else if (
 							[...spoolDirBytes.values()].reduce((a, b) => a + b, 0) + stat.size >
@@ -1916,7 +1907,12 @@ async function snapshotTree(
 								spoolDir ??= mkdtempSync(join(tmpdir(), "trex-spool-"));
 								referencedSpoolDirs.add(spoolDir);
 								const dest = join(spoolDir, `${spilled.size}`);
-								const copiedHash = await copyFileNoFollowYielding(abs, dest, stat, shouldAbortCheck);
+								const copiedHash = await copyFileNoFollowYielding(
+									abs,
+									dest,
+									stat,
+									shouldAbortCheck,
+								);
 								spoolDirBytes.set(
 									spoolDir as string,
 									(spoolDirBytes.get(spoolDir as string) ?? 0) + stat.size,
@@ -1924,9 +1920,7 @@ async function snapshotTree(
 								spilled.set(path, dest);
 								spilledHashes.set(
 									path,
-									fp.startsWith("h:")
-										? (fp.split(":").at(-1) as string)
-										: copiedHash,
+									fp.startsWith("h:") ? (fp.split(":").at(-1) as string) : copiedHash,
 								);
 								spoolReuse.set(reuseKey, dest);
 								// F-46: bound the cross-run reuse map (oldest
@@ -1987,7 +1981,13 @@ async function snapshotTree(
 			// honoured above): reusing the snapshot's already-expired
 			// deadline returned immediately, leaving seenPaths
 			// frontier-only so restore deleted pre-existing files.
-			const enumerated = await enumeratePaths(root, 1_000_000, 256, opts.signal, Date.now() + SNAPSHOT_DEADLINE_MS);
+			const enumerated = await enumeratePaths(
+				root,
+				1_000_000,
+				256,
+				opts.signal,
+				Date.now() + SNAPSHOT_DEADLINE_MS,
+			);
 			for (const p of enumerated.paths) seenPaths.add(p);
 			for (const d of enumerated.unreadableDirs) {
 				if (!unreadableDirs.includes(d)) unreadableDirs.push(d);
@@ -2171,7 +2171,9 @@ function isForbiddenFixerFile(path: string): boolean {
 	if (/\.(?:sh|bash|zsh|ps1)$/i.test(base)) return true;
 	if (
 		!/\.[^/]+$/.test(base) &&
-		/^(?:release|entrypoint|bootstrap|install|start|run|deploy|launch|setup)(?:[._-].*)?$/i.test(base)
+		/^(?:release|entrypoint|bootstrap|install|start|run|deploy|launch|setup)(?:[._-].*)?$/i.test(
+			base,
+		)
 	)
 		return true;
 	if (/^(?:start|run)(?:[._-].*)?\.(?:sh|bash|zsh)$/i.test(base)) return true;
@@ -2603,7 +2605,13 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	const finish = (outcome: TrexLoopOutcome, unresolved: readonly TrexError[]): TrexLoopArtefact => {
 		const runHasUnrestored =
 			unrestoredRestoreRoots.delete(input.cwd) ||
-			(() => { try { return unrestoredRestoreRoots.delete(realpathSync(input.cwd)); } catch { return false; } })();
+			(() => {
+				try {
+					return unrestoredRestoreRoots.delete(realpathSync(input.cwd));
+				} catch {
+					return false;
+				}
+			})();
 		if (runHasUnrestored) {
 			unrestoredTrexCwds.add(input.cwd);
 			writeTrexQuarantineMarker(input.cwd);
@@ -3034,7 +3042,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				const allowedInit = changedSince(beforeInitial, nowSnap).filter((p) =>
 					isAllowedRunWrite(p, check.requiredArtifacts, beforeInitial),
 				);
-				if (allowedInit.length > 0) extra = await restorePaths(input.cwd, beforeInitial, allowedInit);
+				if (allowedInit.length > 0)
+					extra = await restorePaths(input.cwd, beforeInitial, allowedInit);
 				releaseAndForget(nowSnap);
 			} catch {
 				/* best-effort */

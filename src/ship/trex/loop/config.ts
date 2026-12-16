@@ -184,8 +184,7 @@ export function dangerousInterpreterFlag(
 		}
 		return undefined;
 	}
-	const isShell =
-		["bash", "sh", "zsh", "fish", "dash", "ksh", "ash", "csh", "tcsh"].includes(name);
+	const isShell = ["bash", "sh", "zsh", "fish", "dash", "ksh", "ash", "csh", "tcsh"].includes(name);
 	const isPowerShell = name === "pwsh" || name === "powershell";
 	// F-46: shells/PowerShell inline-code flags refused like other
 	// interpreters (bash -c, pwsh -Command/-EncodedCommand, ...).
@@ -258,7 +257,12 @@ export function dangerousInterpreterFlag(
 		}
 		unknownFlagMayTakeValue = false;
 		if (flags.includes(arg)) return arg;
-		if (arg.startsWith("--eval=") || arg.startsWith("--print=") || flags.some((flag) => arg.startsWith(`${flag}=`))) return arg.split("=")[0];
+		if (
+			arg.startsWith("--eval=") ||
+			arg.startsWith("--print=") ||
+			flags.some((flag) => arg.startsWith(`${flag}=`))
+		)
+			return arg.split("=")[0];
 		if (name !== "python" && arg.startsWith("-eval")) return "-e";
 		if (flags.some((flag) => flag.length === 2 && arg.startsWith(flag) && arg.length > 2))
 			return flags.find((flag) => arg.startsWith(flag));
@@ -267,12 +271,11 @@ export function dangerousInterpreterFlag(
 		// a value-taking short consumes the rest (ruby/perl -Icode) and
 		// an unknown short stops the cluster (node/bun -level: `l` is
 		// not a boolean short, so the later `e` is not -e).
-		const booleanShorts: ReadonlySet<string> =
-			isShell
-				? new Set("abefhilmrstuvx".split(""))
-				: name === "python"
-					? new Set("bBEsIqSuvxiOd".split(""))
-					: name === "perl"
+		const booleanShorts: ReadonlySet<string> = isShell
+			? new Set("abefhilmrstuvx".split(""))
+			: name === "python"
+				? new Set("bBEsIqSuvxiOd".split(""))
+				: name === "perl"
 					? new Set("wWaAcCdDEfiklmnPpPSstTxXU".split(""))
 					: name === "ruby"
 						? new Set("acdnpsuvwxyl".split(""))

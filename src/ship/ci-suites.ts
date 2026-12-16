@@ -39,7 +39,7 @@
  * `shadow-<round>.json`, `trex-<round>.json`, `certificate.json`.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { createMuseCompleter, type MuseCompleter } from "../muse/complete.ts";
 import { redactSecrets } from "../redact.ts";
 import {
@@ -403,78 +403,12 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					} else hi = mid - 1;
 				}
 				for (let len = minFrag; len <= best; len += 1)
-					dp[i + len] = Math.min(dp[i + len], dp[i] + 1);
+					dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dp[i] as number) + 1);
 			}
-			return Number.isFinite(dp[s.length]) && dp[s.length] >= 2;
+			return Number.isFinite(dp[s.length]) && (dp[s.length] as number) >= 2;
 		};
-		const splitAcrossStrings = async (parts: readonly string[], s: string): Promise<boolean> => {
-			return fragmentCoverLeak(parts, s);
-			// F-48: char-level DP over the string stream: a secret is leaked
-			// if it partitions into >=2 fragments (each >=2 chars, >=1 for
-			// <4-char secrets), in traversal order, with filler skipped
-			// between fragments -- incl. multiple fragments from one string
-			// and non-adjacent strings. State: matched|run(0..2 capped)|doneFrag(<=2).
-			const minFrag = 1;
-			const endFrag = (key: string): string | null => {
-				const [m, r, f] = key.split("|").map(Number);
-				if (r === 0) return key;
-				if ((r as number) < minFrag) return null;
-				return `${m}|0|${Math.min(2, (f as number) + 1)}`;
-			};
-			let states = new Set<string>(["0|0|0"]);
-			for (const p of parts) {
-				states = new Set([...states].map(endFrag).filter((x): x is string => x !== null));
-				for (const ch of p) {
-					const next = new Set<string>();
-					for (const key of states) {
-						const skipped = endFrag(key);
-						if (skipped) next.add(skipped);
-						const [m, r, f] = key.split("|").map(Number);
-						if ((m as number) < s.length && ch === s[m as number])
-							next.add(`${(m as number) + 1}|${Math.min(2, (r as number) + 1)}|${f}`);
-					}
-					states = next;
-					if (states.size === 0) return false;
-				}
-			}
-			for (const key of states) {
-				const [m, r, f] = key.split("|").map(Number);
-				if ((m as number) !== s.length) continue;
-				const total = (f as number) + ((r as number) >= minFrag ? 1 : 0);
-				if (total >= 2) return true;
-			}
-			return false;
-		};
-		// F-48 (round 3): a secret partitioned with filler inside ONE
-		// string (multiple fragments from that single string, fragments
-		// possibly 1 char) must fail closed -- the multi-string DP can
-		// strand such states at string boundaries. Per-string DP with
-		// 1-char fragments, gated to >=8-char secrets to bound false
-		// positives on honest artefacts.
-		const singleStringSplitLeak = async (parts: readonly string[], s: string): Promise<boolean> => {
-			return fragmentCoverLeak(parts, s);
-			if (s.length < 2) return false;
-			for (const p of parts) {
-				let states = new Set<string>(["0|0|0"]);
-				for (const ch of p) {
-					const next = new Set<string>();
-					for (const key of states) {
-						const [m, r, f] = key.split("|").map(Number);
-						if ((r as number) > 0) next.add(`${m}|0|${Math.min(3, (f as number) + 1)}`);
-						if ((m as number) < s.length && ch === s[m as number])
-							next.add(`${(m as number) + 1}|${Math.min(2, (r as number) + 1)}|${f}`);
-					}
-					states = next;
-					if (states.size === 0) break;
-				}
-				for (const key of states) {
-					const [m, r, f] = key.split("|").map(Number);
-					if ((m as number) === s.length && (f as number) + ((r as number) > 0 ? 1 : 0) >= 2)
-						return true;
-				}
-			}
-			return false;
-		};
+		const splitAcrossStrings = async (parts: readonly string[], s: string): Promise<boolean> =>
+			fragmentCoverLeak(parts, s);
 		const mergedAll = await overlapMerged(allStrings);
 		const mergedValue = await overlapMerged(valueStrings);
 		const isSplitLeak = async (s: string): Promise<boolean> =>
@@ -527,7 +461,9 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				.join("");
 			const pctOf = (upper: boolean): string =>
 				[...Buffer.from(s, "utf8")]
-					.map((b) => `%${b.toString(16).padStart(2, "0")[upper ? "toUpperCase" : "toLowerCase"]()}`)
+					.map(
+						(b) => `%${b.toString(16).padStart(2, "0")[upper ? "toUpperCase" : "toLowerCase"]()}`,
+					)
 					.join("");
 			return [
 				...new Set([
@@ -552,68 +488,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			].filter((f) => f.length >= 4 && f !== s);
 		};
 		// F-47: fragments of the secret published in reversed order (suffix fragment first) across strings.
-		const reversedFragmentLeak = async (parts: readonly string[], s: string): Promise<boolean> => {
-			return fragmentCoverLeak(parts, [...s].reverse().join(""));
-			if (s.length < 4) return false;
-			const minFrag = 1;
-			const endFrag = (key: string): string | null => {
-				const [p, r, f] = key.split("|").map(Number);
-				if (r === 0) return key;
-				if ((r as number) < minFrag) return null;
-				return `${p}|0|${Math.min(2, (f as number) + 1)}`;
-			};
-			let states = new Set<string>([`${s.length}|0|0`]);
-			for (const part of parts) {
-				states = new Set([...states].map(endFrag).filter((x): x is string => x !== null));
-				for (const ch of part) {
-					const next = new Set<string>();
-					for (const key of states) {
-						const skipped = endFrag(key);
-						if (skipped) next.add(skipped);
-						const [p, r, f] = key.split("|").map(Number);
-						if ((p as number) > 0 && ch === s[(p as number) - 1])
-							next.add(`${(p as number) - 1}|${Math.min(2, (r as number) + 1)}|${f}`);
-					}
-					states = next;
-					if (states.size === 0) return false;
-				}
-			}
-			for (const key of states) {
-				const [p, r, f] = key.split("|").map(Number);
-				if ((p as number) !== 0) continue;
-				if ((f as number) + ((r as number) >= minFrag ? 1 : 0) >= 2) return true;
-			}
-			return false;
-		};
-		// F-46: labelled fragments published in an arbitrary permutation
-		// (part 3, then part 1, then part 2) reassemble by label yet match
-		// neither the in-order nor the reverse DP. Tile the secret with
-		// >=2 fragments (>=3 chars, scaled with secret length) sourced
-		// from any strings in any order; a whole-secret single fragment
-		// (dp==1) is already covered by the exact-match walk above.
-		const permutedFragmentLeak = async (parts: readonly string[], s: string): Promise<boolean> => {
-			return fragmentCoverLeak(parts, s);
-			if (s.length < 4) return false;
-			const minFrag = s.length < 8 ? 1 : 2;
-			const fragEnds: Set<number>[] = Array.from({ length: s.length }, () => new Set<number>());
-			for (const p of parts) {
-				for (let a = 0; a < p.length; a++) {
-					for (let i = 0; i < s.length; i++) {
-						if (p[a] !== s[i]) continue;
-						let k = 1;
-						while (a + k < p.length && i + k < s.length && p[a + k] === s[i + k]) k += 1;
-						for (let len = minFrag; len <= k; len += 1) fragEnds[i].add(i + len);
-					}
-				}
-			}
-			const dp = new Array<number>(s.length + 1).fill(Number.POSITIVE_INFINITY);
-			dp[0] = 0;
-			for (let i = 0; i < s.length; i++) {
-				if (!Number.isFinite(dp[i])) continue;
-				for (const j of fragEnds[i]) dp[j] = Math.min(dp[j], dp[i] + 1);
-			}
-			return Number.isFinite(dp[s.length]) && dp[s.length] >= 2;
-		};
+		const reversedFragmentLeak = async (parts: readonly string[], s: string): Promise<boolean> =>
+			fragmentCoverLeak(parts, [...s].reverse().join(""));
 		// F-46: rotated publications (secret.slice(k)+secret.slice(0,k),
 		// incl. labelled part-2-before-part-1) match neither the in-order
 		// nor char-reversed DPs: test every rotation directly, with the
@@ -636,10 +512,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				if (k % 16 === 0) await yieldToLoop(); // F-50: heartbeat-friendly yield.
 				const rot = s.slice(k) + s.slice(0, k);
 				if (joinedParts.includes(rot) || parts.some((p) => p.includes(rot))) return true;
-				if (
-					joinedParts.includes(rot.slice(0, 4)) &&
-					(await fragmentCoverLeak(parts, rot))
-				)
+				if (joinedParts.includes(rot.slice(0, 4)) && (await fragmentCoverLeak(parts, rot)))
 					return true;
 			}
 			return false;
@@ -655,8 +528,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					return true;
 			}
 			return (
-				(await reversedFragmentLeak(allStrings, s)) ||
-				(await rotatedFragmentLeak(allStrings, s))
+				(await reversedFragmentLeak(allStrings, s)) || (await rotatedFragmentLeak(allStrings, s))
 			);
 		};
 		// F-48: decode HTML entities / percent-encoding (incl. partial
@@ -670,9 +542,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
 			return t
 				.replace(/&#(\d+);/g, (m, n) => fromCp(m, Number(n)))
-				.replace(/&#x([0-9a-fA-F]+);/gi, (m, n) =>
-					fromCp(m, Number.parseInt(n, 16)),
-				);
+				.replace(/&#x([0-9a-fA-F]+);/gi, (m, n) => fromCp(m, Number.parseInt(n, 16)));
 		};
 		const decodePct = (t: string): string => {
 			if (!t.includes("%")) return t;
@@ -1174,8 +1044,7 @@ export async function createCiSuitesSession(
 				// UNRESTORED artefact (or the on-disk marker it wrote)
 				// keeps later rounds out of the shared cwd.
 				if (artefactHasUnrestored(settledArtefact)) quarantineCwdForUnrestored(cwd);
-				trexLoopQuarantined =
-					unrestoredTrexCwds.has(cwd) || trexQuarantineMarkerIsValid(cwd);
+				trexLoopQuarantined = unrestoredTrexCwds.has(cwd) || trexQuarantineMarkerIsValid(cwd);
 				if (abandonedTrexLoopsByCwd.get(cwd) === pending) abandonedTrexLoopsByCwd.delete(cwd);
 			}
 		}
