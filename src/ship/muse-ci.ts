@@ -165,7 +165,7 @@ export type MuseCiOutcome =
 	| { status: "failed"; headSha: string; rounds: ReviewResult[]; reason: string };
 
 /** PR label that suspends the automated fix loop for that PR; review and merge gate are unchanged. */
-export const FIX_LOOP_SUSPEND_LABEL = "muse:no-fix";
+const FIX_LOOP_SUSPEND_LABEL = "muse:no-fix";
 
 function fixLoopSuspended(
 	run: Run,
