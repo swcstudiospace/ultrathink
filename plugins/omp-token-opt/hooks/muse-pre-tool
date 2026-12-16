@@ -40,6 +40,7 @@ trusted_meta() {
 	case "$_m" in ''|*[!0-9]*) _m=$("$statbin" -f %Lp "$1" 2>/dev/null) ;; esac
 	[ -n "$_m" ] || return 1
 	while [ ${#_m} -gt 3 ]; do _m=${_m#?}; done
+	while [ ${#_m} -lt 3 ]; do _m="0$_m"; done
 	_rest=${_m#?}; _g=${_rest%?}; _w=${_m#??}
 	case "$_g" in [2367]) return 1 ;; esac
 	case "$_w" in [2367]) return 1 ;; esac

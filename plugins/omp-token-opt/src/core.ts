@@ -380,10 +380,10 @@ const NORMALIZED_COMMAND_FIELDS: ReadonlySet<string> = new Set(
 );
 
 /** Delegation primitives: a command-carrying field on one is a prompt-injection-to-shell vector, never a pass-through. */
-const DELEGATION_TOOLS: ReadonlySet<string> = new Set(["skill", "task", "agent"]);
+const DELEGATION_TOOLS: ReadonlySet<string> = new Set(["skill", "task", "agent", "subagent"]);
 
 export function isDelegationTool(name: string | undefined): boolean {
-	return name !== undefined && DELEGATION_TOOLS.has(name.toLowerCase());
+	return name !== undefined && DELEGATION_TOOLS.has(name.toLowerCase().replace(/[_-]/g, ""));
 }
 
 /** True for listed fields, separator/case variants, and unlisted synonyms: tokenised (camelCase split first, so `shellScript`/`run_shell`/`commandToRun` tokenise) so innocent names (`description`, `transcript`, `runId`, `scriptPath`, `shellPath`) are not mistaken for command carriers, while single-token compounds (`shellscript`, `runshell`, `runscript`) still match. Unlisted aliases must be visible to the multi-field guard or the host may execute the unchecked one. */
@@ -651,6 +651,13 @@ function dequotedWord(line: string, start: number): { word: string; next: number
 	return { word, next: line.length };
 }
 
+/** True when the first shell word, after quote removal, is `rtk` (tab separator and quoted/escaped argv0 spellings included). */
+function isRtkCommand(command: string): boolean {
+	let i = 0;
+	while (command[i] === " " || command[i] === "\t" || command[i] === "\n" || command[i] === "\r") i++;
+	return dequotedWord(command, i).word === "rtk";
+}
+
 /** True when the first argument word after `rtk` (skipping a literal `--`) is, after quote removal, an env assignment (`FOO=bar`, `'FOO=bar'`, `FOO\+?=bar`, digit-prefixed names). */
 function hasSmuggledAssignment(line: string): boolean {
 	const m = /^[ \t]*rtk[ \t]+/.exec(line);
@@ -799,7 +806,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		| null
 	> {
 		// Already-rtk-prefixed calls fail closed (ask/block on the original), never pass through under an `rtk *` allow rule.
-		if (command.trimStart().startsWith("rtk ")) return { failed: true, dangerous: true };
+		if (isRtkCommand(command)) return { failed: true, dangerous: true };
 		// Suppressed/missing rewrites are not dangerous: a host that cannot ask gets no reply and its own approval flow sees the original (never blocked merely because rtk is absent/broken).
 		if (rtkExtensionPresent(cwd)) return { failed: true };
 		const bin = rtkBinary();
@@ -1274,12 +1281,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				}
 				seen.add(hash);
 			}
-			if (
-				event.toolName === "bash" &&
-				String(event.input?.command ?? "")
-					.trimStart()
-					.startsWith("rtk ")
-			) {
+			if (event.toolName === "bash" && isRtkCommand(String(event.input?.command ?? ""))) {
 				spendBudget(joined);
 				return undefined;
 			}
