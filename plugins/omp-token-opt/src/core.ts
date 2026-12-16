@@ -67,6 +67,20 @@ const MARK_CF_RE = (() => {
 		return null;
 	}
 })();
+const MARK_ONLY_RE = (() => {
+	try {
+		return /\p{M}/u;
+	} catch {
+		return null;
+	}
+})();
+const LETTER_LIKE_RE = (() => {
+	try {
+		return /[\p{L}\p{M}]/u;
+	} catch {
+		return null;
+	}
+})();
 const ESCAPE_INTRO_RE = /[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/g;
 /** Payloads that must never ship raw even with normalizeOutput off (F-4): ESC, C1 controls, Unicode line separators, a bare CR (CRLF is benign line folding), and TAB (F-3: normalize expands TABs because they displace/hide following text, so TAB-bearing flag-off text must sanitize instead of shipping/archiving raw). */
 const FLAG_OFF_CONTROL_RE =
@@ -83,11 +97,48 @@ function hasFlagOffControl(text: string): boolean {
 	if (FLAG_OFF_CONTROL_RE.test(text)) return true;
 	if (hasMixedStrongDirection(text)) return true;
 	let prevCp = -1;
+	let prev2Cp = -1;
 	for (let i = 0; i < text.length; ) {
 		const cp = text.codePointAt(i) ?? 0;
 		const len = cp > 0xffff ? 2 : 1;
 		const nextCp = i + len < text.length ? (text.codePointAt(i + len) ?? -1) : -1;
 		if (cp >= 0xe0100 && cp <= 0xe01ef) return true;
+		// Interior grapheme spoofs normalize would drop or re-render (F-6): a stray
+		// keycap mark, a skin-tone modifier not on an emoji base, an enclosing mark,
+		// or a combining/spacing mark with no letter base before it. A mark directly
+		// on a letter (decomposed accents, Indic/Khmer signs) is legitimate content.
+		if (cp === 0x20e3) {
+			const keycapOk =
+				isKeycapBase(prevCp) || (prevCp === 0xfe0f && isKeycapBase(prev2Cp));
+			if (!keycapOk) return true;
+		} else if (cp >= 0x1f3fb && cp <= 0x1f3ff) {
+			const skinBase = prevCp === 0xfe0f ? prev2Cp : prevCp;
+			if (
+				skinBase < 0 ||
+				(skinBase >= 0x1f3fb && skinBase <= 0x1f3ff) ||
+				!isEmojiCodePoint(skinBase)
+			)
+				return true;
+		} else if (
+			cp >= 0x20d0 &&
+			cp <= 0x20ff &&
+			// Enclosing marks visually alter the preceding glyph; only the keycap
+			// mark above (handled by the first branch) is legitimate after a base.
+			!(cp === 0x20e3)
+		) {
+			return true;
+		} else if (MARK_ONLY_RE !== null && MARK_ONLY_RE.test(String.fromCodePoint(cp))) {
+			const onLetter =
+				prevCp >= 0 &&
+				LETTER_LIKE_RE !== null &&
+				LETTER_LIKE_RE.test(String.fromCodePoint(prevCp));
+			const afterZwjLetter =
+				prevCp === 0x200d &&
+				prev2Cp >= 0 &&
+				LETTER_LIKE_RE !== null &&
+				LETTER_LIKE_RE.test(String.fromCodePoint(prev2Cp));
+			if (!onLetter && !afterZwjLetter) return true;
+		}
 		if (cp >= 0xfe00 && cp <= 0xfe0f) {
 			const preserved =
 				cp === 0xfe0f &&
@@ -100,6 +151,7 @@ function hasFlagOffControl(text: string): boolean {
 			FLAG_OFF_CF_RE.lastIndex = 0;
 			if (FLAG_OFF_CF_RE.test(String.fromCodePoint(cp))) return true;
 		}
+		prev2Cp = prevCp;
 		prevCp = cp;
 		i += len;
 	}
@@ -158,7 +210,7 @@ function advanceTailPastOrphans(text: string, pos: number): number {
 	return pos;
 }
 
-/** Splice out only the trailing lone RI of an odd leading RI run, keeping complete pairs (F-7). */
+/** Splice out only the trailing lone RI of an odd leading RI run, keeping complete pairs (F-7). A ZWJ immediately after the spliced RI would leave a dangling joiner plus its ZWJ-joined RI at the junction (F-4), so that pair is spliced out too. */
 function spliceLeadingOddRI(text: string): { text: string; spliced: number } {
 	let lead = 0;
 	while (lead * 2 < text.length) {
@@ -167,9 +219,15 @@ function spliceLeadingOddRI(text: string): { text: string; spliced: number } {
 		lead += 1;
 	}
 	if (lead % 2 === 0) return { text, spliced: 0 };
+	let rest = lead * 2;
+	if (text.codePointAt(rest) === 0x200d) {
+		const joined = text.codePointAt(rest + 1) ?? 0;
+		if (joined >= 0x1f1e6 && joined <= 0x1f1ff) rest += 3;
+		else rest += 1;
+	}
 	return {
-		text: text.slice(0, (lead - 1) * 2) + text.slice(lead * 2),
-		spliced: 2,
+		text: text.slice(0, (lead - 1) * 2) + text.slice(rest),
+		spliced: rest - (lead - 1) * 2,
 	};
 }
 /** Decodes the last code point before `e` in `s` (lone surrogate decodes as itself). */
@@ -581,7 +639,9 @@ function graphemeSafeSliceInfo(text: string, limit: number): {
 			if (i < depthAt.length) depthAt[i] = depth;
 		}
 	}
+	let escEnd = end;
 	for (;;) {
+	escEnd = end;
 	while (end > 0) {
 		if (decodeLast(end)?.cp === 0x200d) {
 			// Continue, not break (F-4): dropping the ZWJ can expose a lone RI.
@@ -627,14 +687,14 @@ function graphemeSafeSliceInfo(text: string, limit: number): {
 	// Escape-aware cut (F-3): if the grapheme back-off landed inside a sequence that the
 	// full-text scan terminates past `end`, truncate at its introducer (full-text coords)
 	// instead of slicing a fragment whose partial sequence normalizes differently.
-	let escEnd = end;
-	// Search only the bounded fragment (F-3): a regex over full text scans to the next introducer however far past the cut, while seqEnd is judged on full text clamped to just past the cut.
+	escEnd = end;
+	// Search only the bounded fragment (F-3): a regex over full text scans to the next introducer however far past the cut, while seqEnd is judged on the full text (F-7: no +1 clamp, which could judge a sequence terminating past the cut as ending at it and slice inside a multi-unit sequence whose final byte sits past the cut).
 	const escFrag = text.slice(0, escEnd);
 	ESCAPE_INTRO_RE.lastIndex = 0;
 	{
 		let m: RegExpExecArray | null;
 		while ((m = ESCAPE_INTRO_RE.exec(escFrag)) !== null && m.index < escEnd) {
-			const seqEnd = escapeSequenceEndAt(text, m.index, escEnd + 1);
+			const seqEnd = escapeSequenceEndAt(text, m.index);
 			if (seqEnd > escEnd) {
 				escEnd = m.index;
 				break;
@@ -848,6 +908,23 @@ function boundedJoined(
 	return { text: `${prefix}\n${tail}`, length, truncated: true, prefix, tail };
 }
 
+/** Head-only fallback that still discloses omission (F-5): a bare grapheme slice would show a PASS head with no marker while the omitted middle/tail silently vanished. Omitted is measured against the true total, never the retained prefix. */
+function markedHeadFallback(source: string, total: number, cap: number): string {
+	const limit = Number.isSafeInteger(cap) && cap > 0 ? cap : DEFAULT_CAP;
+	let headLen = limit;
+	for (let i = 0; i < 4; i += 1) {
+		const info = graphemeSafeSliceInfo(source, headLen);
+		const head = trimUnterminatedEscape(info.text);
+		const retained = headRetainedInput(info, head);
+		const omitted = Math.max(0, total - retained);
+		const marker = `\n… omitted ${omitted} chars …\n`;
+		if (head.length + marker.length <= limit) return head + marker;
+		headLen = Math.max(0, limit - marker.length);
+		if (headLen === 0) return marker.slice(0, limit);
+	}
+	return graphemeSafeSlice(source, limit);
+}
+
 /** Cap-sized emission from a truncated bounded view (F-1): head/tail slices of the true prefix/tail with the TRUE omitted count, never a re-cut of the spliced view (whose marker would understate omission and whose spend would not match a returning caller). */
 function emissionFromBounded(
 	bounded: { length: number; prefix: string; tail: string },
@@ -956,10 +1033,7 @@ function emissionFromBounded(
 		effective -= out.length - limit;
 		if (effective <= 0) break;
 	}
-	return balanceDirectionalIsolates(
-		trimUnterminatedEscape(graphemeSafeSlice(bounded.prefix, limit)),
-		limit,
-	);
+	return balanceDirectionalIsolates(markedHeadFallback(bounded.prefix, bounded.length, limit), limit);
 }
 
 /** Re-cut an already-marked emission to a smaller cap preserving the true omitted count (F-2): the old marker's omission is added back instead of being recomputed from truncated text. */
@@ -982,6 +1056,13 @@ function recutMarkedOmitted(text: string, cap: number): string {
 		const t = text.slice(m.index + m[0].length);
 		const claimed = Number(m[1]);
 		if (!Number.isSafeInteger(claimed) || claimed < m[0].length) return false;
+		// F-2: bound the claim and the marked emission. A genuine marked emission
+		// was produced at a cap no larger than the largest cap this session issues
+		// (DEFAULT_CAP, or the requested cap when larger), so an oversize marked
+		// text carrying a lone forged marker is raw content, not a prior emission,
+		// and its claim must not be trusted as an add-back count.
+		if (claimed > 100_000_000) return false;
+		if (h.length + t.length + m[0].length > Math.max(cap, DEFAULT_CAP) + 128) return false;
 		if (h.length === 0 || t.length === 0) return false;
 		const total = h.length + t.length;
 		const slack = Math.max(256, total * 0.15);
@@ -989,13 +1070,10 @@ function recutMarkedOmitted(text: string, cap: number): string {
 	};
 	const candidates = matches.filter(plausible);
 	if (candidates.length === 0) return headTailWithin(text, cap);
-	const lastM = candidates.reduce((best, m) => {
-		const score = (x: RegExpExecArray): number => {
-			const total = text.length - x[0].length;
-			return Math.abs(x.index - total * 0.6);
-		};
-		return score(m) < score(best) ? m : best;
-	});
+	// F-2: the genuine marker follows the head, so a forged marker inside the head
+	// content always precedes it; the LAST plausible marker wins instead of the
+	// one closest to 60%, which a head-sized forgery could beat.
+	const lastM = candidates[candidates.length - 1] as RegExpExecArray;
 	const head = text.slice(0, lastM.index);
 	const tail = text.slice(lastM.index + lastM[0].length);
 	const claimedOmitted = Number(lastM[1]);
@@ -1059,7 +1137,8 @@ function recutMarkedOmitted(text: string, cap: number): string {
 		const out = `${h}\n… omitted ${omitted} chars …\n${t}`;
 		if (out.length <= cap) return out;
 	}
-	return graphemeSafeSlice(text, cap);
+	// F-5: never fall back to a bare slice with no omission disclosure.
+	return markedHeadFallback(head, oldOmitted + headOrigCopied + tailOrigCopied, cap);
 }
 
 function l2Key(tenant: string, key: string): string {
@@ -1631,7 +1710,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 		const done = cur.length <= cap ? cur : balanceDirectionalIsolates(recutMarkedOmitted(cur, cap), cap);
 		const repairedDone = repairGraphemeBoundaries(done);
-		return repairedDone !== done || hasLoneSurrogateIn(done) ? finalizeChecked(repairedDone, cap) : done;
+		if (repairedDone !== done || hasLoneSurrogateIn(done)) return finalizeChecked(repairedDone, cap);
+		// F-3: a balance trim to cap cuts the text end (not a marker-adjacent end,
+		// so repairGraphemeBoundaries never sees it): a dangling ZWJ or lone RI
+		// just before the appended PDIs must close through the checked loop.
+		if (done.length >= cap) {
+			const pdis = done.match(/\u2069*$/)?.[0] ?? "";
+			const coreEnd = done.slice(0, done.length - pdis.length);
+			const stripped = stripUnsafeTail(coreEnd);
+			if (stripped !== coreEnd) return finalizeChecked(stripped + pdis, cap);
+		}
+		return done;
 	}
 
 	/** F-4: with normalizeOutput off, ESC/C1/bare-CR payloads still never ship raw - a controlled emission is closed through the checked normalize loop instead of the host emitting the original. Clean text is returned unchanged. */
@@ -2207,7 +2296,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						return emitted;
 					}
 				}
-				if (joinedLength > capNow() || bounded?.truncated || FLAG_OFF_CONTROL_RE.test(joined)) {
+				if (joinedLength > capNow() || bounded?.truncated || hasFlagOffControl(joined)) {
 					const src = bounded?.truncated ? emissionFromBounded(bounded, capNow()) : joined;
 					const emitted = rewrite(src, true);
 					bookTelescoped(baselineTokens, baselineTokens, emitted.text);

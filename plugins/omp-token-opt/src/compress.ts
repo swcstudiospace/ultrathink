@@ -77,18 +77,35 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 		let bestBoundary = 0;
 		let depth = 0;
 		let boundary = 0;
+		let riRun = 0;
+		let prevCp = -1;
 		for (let i = 0; i < out.length; ) {
 			const cp = out.codePointAt(i) ?? 0;
 			const len = cp > 0xffff ? 2 : 1;
 			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
 			else if (cp === 0x2069 && depth > 0) depth -= 1;
+			if (cp >= 0x1f1e6 && cp <= 0x1f1ff) riRun = prevCp === 0x200d ? 0 : riRun + 1;
+			else riRun = 0;
 			i += len;
 			boundary += 1;
-			if (i + depth <= maxLen) {
+			// Grapheme-safe trim end (F-3): never end at a dangling ZWJ, after an odd
+			// RI run (half a flag pair), or on a base whose extend continuation in
+			// `out` (mark, selector, skin tone, keycap mark) the trim would cut off.
+			const nextCp = i < out.length ? (out.codePointAt(i) ?? -1) : -1;
+			const nextExtend =
+				nextCp >= 0 &&
+				nextCp !== 0x200d &&
+				(nextCp === 0x20e3 ||
+					(nextCp >= 0xfe00 && nextCp <= 0xfe0f) ||
+					(nextCp >= 0xe0100 && nextCp <= 0xe01ef) ||
+					(nextCp >= 0x1f3fb && nextCp <= 0x1f3ff) ||
+					/\p{M}|\p{Cf}/u.test(String.fromCodePoint(nextCp)));
+			if (i + depth <= maxLen && cp !== 0x200d && riRun % 2 === 0 && !nextExtend) {
 				bestPos = i;
 				bestDepth = depth;
 				bestBoundary = boundary;
 			}
+			prevCp = cp;
 		}
 		let kept = out.slice(0, bestPos);
 		let bestInput = boundInput[bestBoundary] ?? bestPos;
@@ -367,12 +384,19 @@ export function headTail(text: string, cap: number): string {
 	const headInfo = balanceInfo(text.slice(0, headEnd), headLen);
 	const tailOpeners = isolateOpenersBefore(text, tailStart);
 	// Odd leading RI run (F-1): splice out only the trailing lone RI, keeping complete pairs.
+	// F-4: a ZWJ after the spliced RI must go with its ZWJ-joined RI, else the splice
+	// leaves a leading ZWJ + lone RI at the junction.
 	let tailLead = 0;
 	while (tailStart + tailLead * 2 < text.length && isRI(text.codePointAt(tailStart + tailLead * 2) ?? 0))
 		tailLead += 1;
+	let tailRest = tailStart + tailLead * 2;
+	if (tailLead % 2 === 1 && text.codePointAt(tailRest) === 0x200d) {
+		const joined = text.codePointAt(tailRest + 1) ?? 0;
+		tailRest += isRI(joined) ? 3 : 1;
+	}
 	const tailText =
 		tailLead % 2 === 1
-			? text.slice(tailStart, tailStart + (tailLead - 1) * 2) + text.slice(tailStart + tailLead * 2)
+			? text.slice(tailStart, tailStart + (tailLead - 1) * 2) + text.slice(tailRest)
 			: text.slice(tailStart);
 	let tailInfo = balanceInfo(tailOpeners + tailText, tailLen);
 	if (tailInfo.trimmed) {
@@ -470,11 +494,10 @@ export function headTailWithin(text: string, cap: number): string {
 	const markerLen = `\n… omitted ${text.length} chars …\n`.length;
 	const budget = Math.max(0, cap - markerLen);
 	if (budget === 0) {
-		let end = Math.max(0, cap);
-		const last = end > 0 ? text.charCodeAt(end - 1) : 0;
-		if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-		[end] = escapeAdjustedCuts(text, end, end);
-		return text.slice(0, end);
+		// F-5: a bare head slice discloses no omission; emit the marker itself
+		// (truncated only when cap cannot hold it whole) instead of silent text.
+		const marker = `\n… omitted ${text.length} chars …\n`;
+		return marker.slice(0, Math.max(0, cap));
 	}
 	const headLen = Math.floor(budget * 0.6);
 	const tailLen = budget - headLen;
@@ -596,12 +619,19 @@ export function headTailWithin(text: string, cap: number): string {
 	const headInfo = balanceInfo(text.slice(0, headEnd), headLen);
 	const tailOpeners = isolateOpenersBefore(text, tailStart);
 	// Odd leading RI run (F-1): splice out only the trailing lone RI, keeping complete pairs.
+	// F-4: a ZWJ after the spliced RI must go with its ZWJ-joined RI, else the splice
+	// leaves a leading ZWJ + lone RI at the junction.
 	let tailLead = 0;
 	while (tailStart + tailLead * 2 < text.length && isRI(text.codePointAt(tailStart + tailLead * 2) ?? 0))
 		tailLead += 1;
+	let tailRest = tailStart + tailLead * 2;
+	if (tailLead % 2 === 1 && text.codePointAt(tailRest) === 0x200d) {
+		const joined = text.codePointAt(tailRest + 1) ?? 0;
+		tailRest += isRI(joined) ? 3 : 1;
+	}
 	const tailText =
 		tailLead % 2 === 1
-			? text.slice(tailStart, tailStart + (tailLead - 1) * 2) + text.slice(tailStart + tailLead * 2)
+			? text.slice(tailStart, tailStart + (tailLead - 1) * 2) + text.slice(tailRest)
 			: text.slice(tailStart);
 	let tailInfo = balanceInfo(tailOpeners + tailText, tailLen);
 	if (tailInfo.trimmed) {
