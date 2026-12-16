@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
-import { shapeAndShrink } from "./shape.ts";
+import { hasElisionMarker, shapeAndShrink } from "./shape.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
 import {
@@ -462,6 +462,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		return ledger.snapshot()?.sessionId ?? "default";
 	}
 
+	/** Owner token scoping every skim-archive entry this instance writes or reads. */
+	function archiveOwner(): string {
+		return `${instanceNamespace}:${activeSession()}`;
+	}
+
 	async function runGraph(args: string[], call: ToolCall): Promise<ToolOutput> {
 		if (args[0] === "extract") {
 			return {
@@ -552,7 +557,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				const text = readSkimSpan(path, start, end);
+				const text = readSkimSpan(path, start, end, archiveOwner());
 				if (text === null) {
 					return {
 						content: [{ type: "text", text: "token-opt: path not in skim archive" }],
@@ -776,7 +781,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
 				let skimmed = skimSource(joined, event.input.path);
-				if (skimmed.length < joined.length) rememberSkim(event.input.path, joined);
+				if (skimmed.length < joined.length)
+					rememberSkim(event.input.path, joined, archiveOwner());
 				if (budget) {
 					skimmed = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP)).text;
 				}
@@ -801,7 +807,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				return undefined;
 			}
 			// Archive only when the recovery key verifiably survived shaping and the cap.
-			if (shaped.elided > 0 && shaped.text.includes(recoveryKey)) rememberSkim(recoveryKey, joined);
+			if (shaped.elided > 0 && hasElisionMarker(shaped.text, recoveryKey))
+				rememberSkim(recoveryKey, joined, archiveOwner());
 			compressRecord(shaped.baseline, shaped.current, shaped.text);
 			return rewrite(shaped.text);
 		} catch {

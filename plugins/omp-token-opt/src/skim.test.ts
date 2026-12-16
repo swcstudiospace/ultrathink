@@ -48,6 +48,17 @@ describe("skimSource", () => {
 	});
 });
 
+describe("skim archive ownership", () => {
+	test("an entry is only served to its owning instance+session", () => {
+		clearSkimArchive();
+		rememberSkim("result:x:1", "secret-body", "instance-a:session-1");
+		expect(readSkimSpan("result:x:1", 1, 1, "instance-a:session-1")).toBe("secret-body");
+		expect(readSkimSpan("result:x:1", 1, 1, "instance-b:session-1")).toBeNull();
+		expect(readSkimSpan("result:x:1", 1, 1, "instance-a:session-2")).toBeNull();
+		clearSkimArchive();
+	});
+});
+
 describe("readSkimSpan matches the split-based reference", () => {
 	const reference = (body: string, start: number, end: number) =>
 		body

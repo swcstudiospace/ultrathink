@@ -6,7 +6,14 @@ const SKIM_MAX_LINES = 80;
 const SKIM_ARCHIVE_CAP = 8;
 /** Cap applied via the end bound for in-contract spans; the fallback preserves slice semantics. */
 const SPAN_MAX_LINES = 200;
-const skimArchive = new Map<string, string>();
+
+interface ArchiveEntry {
+	body: string;
+	/** Owning instance+session token. Entries are only served to the same owner. */
+	owner?: string;
+}
+
+const skimArchive = new Map<string, ArchiveEntry>();
 
 /** Drop in-memory skim bodies. Does not touch the ledger or disk. */
 export function clearSkimArchive(): void {
@@ -17,11 +24,15 @@ export function skimArchiveSize(): number {
 	return skimArchive.size;
 }
 
-/** Keep the original body for a path that was actually shortened. Oldest path drops at 8. */
-export function rememberSkim(path: string, original: string): void {
+/**
+ * Keep the original body for a path that was actually shortened. Oldest path drops at 8.
+ * `owner` scopes the entry: `readSkimSpan` with a different owner misses, so one
+ * session/instance cannot recover another's archived bodies through the shared map.
+ */
+export function rememberSkim(path: string, original: string, owner?: string): void {
 	if (typeof path !== "string" || path.length === 0 || typeof original !== "string") return;
 	if (skimArchive.has(path)) skimArchive.delete(path);
-	skimArchive.set(path, original);
+	skimArchive.set(path, { body: original, owner });
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
 		const oldest = skimArchive.keys().next().value;
 		if (oldest === undefined) break;
@@ -30,9 +41,16 @@ export function rememberSkim(path: string, original: string): void {
 }
 
 /** Inclusive 1-based lines from the archive, or null if this session never skimmed the path. */
-export function readSkimSpan(path: string, start: number, end: number): string | null {
-	const body = skimArchive.get(path);
-	if (body === undefined) return null;
+export function readSkimSpan(
+	path: string,
+	start: number,
+	end: number,
+	owner?: string,
+): string | null {
+	const entry = skimArchive.get(path);
+	if (entry === undefined) return null;
+	if (owner !== undefined && entry.owner !== owner) return null;
+	const body = entry.body;
 	const from = start - 1;
 	const to = Math.min(end, start + SPAN_MAX_LINES - 1);
 	// Only validated integer ranges are served. A negative, fractional or non-finite bound returns nothing,

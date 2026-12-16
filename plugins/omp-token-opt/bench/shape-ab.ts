@@ -50,13 +50,21 @@ function load(): Fixture[] {
 
 /** Mirrors the tool_result path in core.ts: reads skim first, everything else goes through shapeAndShrink. */
 function run(fx: Fixture, cfg: Config): number {
+	// Isolate every run: no skim-archive (or other module-global) state may
+	// leak between fixtures, configs, or latency repetitions.
+	clearSkimArchive();
 	if (fx.toolName === "read" && fx.path !== null) {
 		const skimmed = skimSource(fx.text, fx.path);
 		const current = estimateTokens(skimmed);
 		const baseline = estimateTokens(fx.text);
 		if (baseline > current) return current;
 	}
-	const r = shapeAndShrink(fx.text, cfg, DEFAULT_CAP, "result:bench");
+	const r = shapeAndShrink(
+		fx.text,
+		cfg,
+		DEFAULT_CAP,
+		`result:bench:${fx.name}:${cfg.normalizeOutput ? "n" : "-"}${cfg.blobElision ? "b" : "-"}`,
+	);
 	return Math.min(r.current, r.baseline);
 }
 

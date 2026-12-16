@@ -31,6 +31,7 @@ import { fileURLToPath } from "node:url";
 // Static import is safe: src/index.ts reads flag env only inside its default export, never at module load.
 import tokenOpt from "../src/index.ts";
 import { estimateTokens } from "../src/estimate.ts";
+import { clearSkimArchive } from "../src/skim.ts";
 import { FLAG_ENV, FLAG_NAMES } from "../src/flags.ts";
 
 type PiLike = Parameters<typeof tokenOpt>[0];
@@ -225,6 +226,8 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 	emitted.length = 0;
 	const replays: FixtureReplay[] = [];
 	for (const file of listFixtureFiles()) {
+		// No skim-archive state carries between fixtures.
+		clearSkimArchive();
 		const fixture = loadFixture(file);
 		emitted.length = 0;
 		const before = textOf(fixture.content);

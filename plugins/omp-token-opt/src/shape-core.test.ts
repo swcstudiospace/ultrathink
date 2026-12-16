@@ -56,6 +56,20 @@ describe("blobElision through the core", () => {
 		expect(secondKey).not.toBe(firstKey);
 		const span = await first.callTool("read_span", { path: firstKey, start: 1, end: 3 });
 		expect(span.content[0]?.text).toBe(DUMP);
+		const cross = await second.callTool("read_span", { path: firstKey, start: 1, end: 3 });
+		expect(cross.isError).toBe(true);
+		expect(cross.content[0]?.text).not.toBe(DUMP);
+	});
+
+	test("a new session cannot recover the previous session's archived original", async () => {
+		const host = mount({ blobElision: true });
+		await host.emit("sessionStart", { sessionId: "shape-session-a" });
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [DUMP] });
+		const key = /read_span path=(\S+)/.exec(reply?.text ?? "")?.[1];
+		expect(key).toBeDefined();
+		await host.emit("sessionStart", { sessionId: "shape-session-b" });
+		const span = await host.callTool("read_span", { path: key, start: 1, end: 3 });
+		expect(span.isError).toBe(true);
 	});
 });
 
@@ -71,5 +85,14 @@ describe("normalizeOutput through the core", () => {
 		expect(reply?.text.includes("\x1b[")).toBe(false);
 		expect(reply?.text.split("\n")).toHaveLength(200);
 		expect(host.savings().at(-1)?.savedTokens).toBeGreaterThan(0);
+	});
+
+	test("on: overwritten CR frames stay in the rewritten text", async () => {
+		const host = mount({ normalizeOutput: true });
+		await host.emit("sessionStart", { sessionId: "shape-cr" });
+		const text = `${"FAIL secret-command\n".repeat(30)}progress\rFAIL hidden-frame\rdone`;
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [text] });
+		expect(reply?.text).toContain("FAIL hidden-frame");
+		expect(reply?.text).toContain("done");
 	});
 });

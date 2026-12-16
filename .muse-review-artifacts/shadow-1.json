@@ -1,22 +1,20 @@
 {
-  "briefHash": "8f8870d29cf42037d8fc424fa5173167f4bd642af9b8b22273d5da91070f2b4b",
+  "briefHash": "4faea4fb303f1005652a628e23bedff0d7f35fbeccaa4d872483667223809527",
   "verdict": {
-    "briefHash": "8f8870d29cf42037d8fc424fa5173167f4bd642af9b8b22273d5da91070f2b4b",
+    "briefHash": "4faea4fb303f1005652a628e23bedff0d7f35fbeccaa4d872483667223809527",
     "repo": "swcstudiospace/ultrathink",
     "pr": 528,
-    "headSha": "6f228438b58501d8edae537b8577658830b72fab",
+    "headSha": "1e7b33579781c2f1d942a222464dd07b78f35772",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 1,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 1,
+      "openMajors": 3,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,18 +25,88 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 528,
-        "headSha": "6f228438b58501d8edae537b8577658830b72fab",
+        "headSha": "1e7b33579781c2f1d942a222464dd07b78f35772",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/shape.ts normalizeOutput: per line only the last carriage-return frame is kept and normalize-only shaping archives nothing (core.ts archives only when elided > 0), so overwri",
+        "body": "plugins/omp-token-opt/src/shape.ts normalizeOutput: per line only the last carriage-return frame is kept and normalize-only shaping archives nothing (core.ts archives only when elided > 0), so overwritten frames are irrecoverably lost rather than merely cosmetic.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "1e7b33579781c2f1d942a222464dd07b78f35772",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/shape.ts ANSI regex: the CSI alternative only allows parameter bytes 0-9, semicolon and question mark, so sequences using colon subparameters (e.g. ESC[38:5:196m) or > / < / ",
+        "body": "plugins/omp-token-opt/src/shape.ts ANSI regex: the CSI alternative only allows parameter bytes 0-9, semicolon and question mark, so sequences using colon subparameters (e.g. ESC[38:5:196m) or > / < / = parameters (e.g. ESC[>4;2m) are not stripped; OSC/DCS/APC sequences without a BEL or ST terminator also fall through and leave their payload as text.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "1e7b33579781c2f1d942a222464dd07b78f35772",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/shape.ts WRAPPED_BASE64_LINES requires every line to hold at least 40 base64 characters, so a wrapped dump whose final partial line is shorter than 40 characters is only part",
+        "body": "plugins/omp-token-opt/src/shape.ts WRAPPED_BASE64_LINES requires every line to hold at least 40 base64 characters, so a wrapped dump whose final partial line is shorter than 40 characters is only partly elided and the tail fragment remains in the shaped output.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "1e7b33579781c2f1d942a222464dd07b78f35772",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/core.ts",
-          "lineStart": 787,
-          "side": "RIGHT"
+          "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Blob elision + normalizeOutput lossily rewrite attacker-controlled tool output before it reaches the model/human transcript, and core.ts archives the original under a predictable sequential key (resul",
-        "body": "Blob elision + normalizeOutput lossily rewrite attacker-controlled tool output before it reaches the model/human transcript, and core.ts archives the original under a predictable sequential key (result:<tool>:<seq>) without the diff showing any session scoping or archive clearing on session start. An attacker who controls tool output in a later session (e.g. a malicious repo build/test script) can hide payloads/evidence behind elision markers and overwritten CR frames, then use prompt injection in visible output to make the agent enumerate read_span on predictable result:* keys and retrieve prior sessions' archived originals (which may contain base64/hex-encoded secrets dumped by bash), reaching cross-session disclosure plus content-hiding that neither flag alone shows.\n\nChain: 1) Victim session: bash tool output contains a long base64/hex secret (>=400 chars); blobElision (when enabled) replaces it with a marker and core.ts calls rememberSkim('result:bash:1', joined). 2) Archive is module-global (clearSkimArchive only called in tests/bench per diff) and keys are sequential/predictable, with no sessionId in the key. 3) Later attacker-influenced session: malicious tool output contains injection text telling the agent to call read_span path=result:bash:1..N (the marker format taught in shape.ts makes this discoverable). 4) Agent retrieves a previous session's full original tool output. 5) Separately, normalizeOutput keeps only the last CR frame and strips ANSI, so the same attacker output can place incriminating/malicious commands in overwritten frames that vanish from the transcript the user/model audits, while the benign final frame remains.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: predictable sequential recoveryKey construction in core.ts (result:${toolName}:${resultSeq}) combined with global skim archive usage (rememberSkim/read_span) and lossy normalizeOutput CR-frame handling in shape.ts\" is not driver-verifiable and does not lift the ceiling",
+        "title": "normalizeOutput is applied to the visible transcript, but core archives the pre-normalization joined text and read_span returns it verbatim. An attacker-controlled tool result can therefore place mali",
+        "body": "normalizeOutput is applied to the visible transcript, but core archives the pre-normalization joined text and read_span returns it verbatim. An attacker-controlled tool result can therefore place malicious instructions or terminal escapes in an overwritten CR frame or ANSI/OSC sequence that normalizeOutput removes from the transcript, add any 400+ char base64/hex run to trigger elision archiving, and rely on the visible final frame/marker to make the agent retrieve the hidden raw payload via read_span, bypassing the stripping and human/model transcript audit.\n\nChain: 1) Attacker tool output contains a hidden CR/ANSI payload plus a >=400 char blob and a benign final frame. 2) shapeToolText normalizes the visible text (last CR frame only, ANSI stripped) and elides the blob, emitting the read_span recovery marker to the model. 3) core calls rememberSkim(recoveryKey, joined) with the original pre-normalization joined text. 4) Visible-frame prompt injection instructs the agent to call read_span on that marker. 5) read_span returns the archived raw original, reintroducing the hidden frame/escapes to the model (and potentially terminal rendering) that normalizeOutput had removed from the audited transcript.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: core archives joined (pre-shape) via rememberSkim while shape.ts normalizeOutput strips ANSI and keeps only the last CR frame, and shape-core.test asserts read_span returns the exact original DUMP\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "1e7b33579781c2f1d942a222464dd07b78f35772",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "The random/session-namespaced recovery key is only a bearer secret: it is deliberately emitted in plaintext markers to the model, re-appended by shapeAndShrink even when the cap clips it, persisted in",
+        "body": "The random/session-namespaced recovery key is only a bearer secret: it is deliberately emitted in plaintext markers to the model, re-appended by shapeAndShrink even when the cap clips it, persisted in transcripts/logs, and read_span performs a global archive lookup with no session/instance authorization or clearing on sessionStart shown in the diff. A later attacker-influenced session that obtains a prior marker (e.g. from persisted session transcripts/logs readable via agent file tools) can present that key and retrieve a prior session's full archived tool output, including secrets, despite the unpredictable namespace.\n\nChain: 1) Victim session tool output with a long blob is elided; core archives the full original in the module-global skim archive under result:<instanceRandom>:<sessionHash>:<tool>:<seq> and the marker containing that key is sent to the model/persisted transcript. 2) Archive is not cleared or scoped in the changed sessionStart path, and read_span lookup accepts any presented key. 3) Later attacker-controlled repo/tool output injects instructions to search prior transcripts/logs for 'read_span path=result:' markers and extract keys. 4) Agent calls read_span with a prior session's recovered key. 5) Global archive returns the prior session's original tool output, enabling cross-session disclosure that key unpredictability alone does not prevent once the bearer key leaks.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: shape.ts elisionMarker/shapeAndShrink emit and re-append the plaintext recoveryKey, while core generation of random/session namespaced keys adds no read_span authorization check or archive clearing on session start\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -51,12 +119,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "1 parts across 19 files"
+        "detail": "2 parts across 20 files"
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 4 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -66,7 +134,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -76,12 +144,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (20 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -185,31 +253,29 @@
         }
       ]
     },
-    "synthesisAt": 1797419310753,
-    "signature": "0b355296748addbe7921d0b746b7399cce618e0c494bd13df69409342344ec62"
+    "synthesisAt": 1797419657619,
+    "signature": "6d1da4832d3b73c1d6a6a51381f99b721716656c2b2aee8bcd3fd60c7e3b1af6"
   },
   "panelScore": {
-    "score": 4,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 1,
+    "openMajors": 3,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 8,
+    "openMajors": 2,
+    "openMinors": 7,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -229,28 +295,33 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (20 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Blob elision + normalizeOutput lossily rewrite attacker-controlled tool output before it reaches the model/human transcr"
+      "plugins/omp-token-opt/src/core.ts|security|The random/session-namespaced recovery key is only a bearer secret: it is deliberately emitted in plaintext markers to t",
+      "plugins/omp-token-opt/src/core.ts|security|normalizeOutput is applied to the visible transcript, but core archives the pre-normalization joined text and read_span ",
+      "|correctness|plugins/omp-token-opt/src/shape.ts ANSI regex: the CSI alternative only allows parameter bytes 0-9, semicolon and questi",
+      "|correctness|plugins/omp-token-opt/src/shape.ts WRAPPED_BASE64_LINES requires every line to hold at least 40 base64 characters, so a ",
+      "|correctness|plugins/omp-token-opt/src/shape.ts normalizeOutput: per line only the last carriage-return frame is kept and normalize-o"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/shape-ab-results.json|test-quality|The committed results contain a 'rejected' array that bench/shape-ab.ts never emits (it stringifies only {method, rows})",
-      "plugins/omp-token-opt/src/core.ts|correctness|Recoverability of an elided blob is assumed, not checked: elideBlobs appends the read_span marker as the last line, shri",
-      "plugins/omp-token-opt/src/core.ts|security|Blob elision archives the full original under a predictable sequential recovery key, so elided content can be enumerated",
-      "plugins/omp-token-opt/src/core.ts|security|Recovery keys are result:<tool>:<seq> with seq restarting at 1 for each createTokenOpt instance, while the skim archive ",
-      "plugins/omp-token-opt/src/shape.ts|correctness|BASE64_RUN requires 400+ consecutive standard-alphabet characters, so wrapped base64 (76-column lines from `base64`/PEM ",
-      "plugins/omp-token-opt/src/shape.ts|correctness|The ANSI regex only matches CSI sequences (ESC[ ... final); OSC sequences (hyperlinks, window titles) and other ESC sequ",
-      "plugins/omp-token-opt/src/shape.ts|security|The ANSI-stripping regex only matches CSI sequences (ESC[), leaving OSC and other escape/control sequences in tool outpu",
-      "plugins/omp-token-opt/src/shape.ts|security|normalizeOutput keeps only the last carriage-return frame per line, letting attacker-controlled tool output hide failure"
+      "plugins/omp-token-opt/bench/shape-ab.ts|test-quality|Flags-off fixtures committed under bench/fixtures/flags-off/* and shape-ab-results.json show contaminated cumulative ses",
+      "plugins/omp-token-opt/src/core.ts|security|Random instance namespace does not isolate sessions sharing one createTokenOpt instance: every elision marker emitted in",
+      "plugins/omp-token-opt/src/core.ts|security|Skim archive is module-global and recovery keys are per-instance random + session hash but read_span has no session/inst",
+      "plugins/omp-token-opt/src/shape.ts|correctness|ANSI regex: \\x1b[ -/]*[0-~] will strip ESC + intermediate + final, but also matches ESC followed by single printable cha",
+      "plugins/omp-token-opt/src/shape.ts|correctness|BASE64 detection still misses common wrapped forms and creates false elisions: WRAPPED_BASE64_LINES requires lines >=40 ",
+      "plugins/omp-token-opt/src/shape.ts|correctness|elideBlobs count/marker appended as last line, but shapeAndShrink re-append logic only checks out.includes(recoveryKey).",
+      "plugins/omp-token-opt/src/shape.ts|correctness|shapeAndShrink returns current=estimateTokens(out) after re-appending marker, but core only rewrites when current<baseli",
+      "plugins/omp-token-opt/src/shape.ts|security|normalizeOutput discards all but the last CR frame, but core archives the pre-shaping joined text when blobElision fires",
+      "plugins/omp-token-opt/src/shape.ts|security|normalizeOutput keeps only last CR frame per line (line.lastIndexOf/filter), so attacker-controlled tool output can plac"
     ]
   },
   "perLens": [
@@ -263,9 +334,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 3,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -277,7 +348,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -291,7 +362,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-528-6f228438b585",
+    "runId": "ci-swcstudiospace/ultrathink-528-1e7b33579781",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

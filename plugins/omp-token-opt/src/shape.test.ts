@@ -1,13 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { clearSkimArchive, readSkimSpan, rememberSkim } from "./skim.ts";
-import { elideBlobs, normalizeOutput, shapeAndShrink, shapeToolText } from "./shape.ts";
+import {
+	elideBlobs,
+	hasElisionMarker,
+	normalizeOutput,
+	shapeAndShrink,
+	shapeToolText,
+} from "./shape.ts";
 
 afterEach(() => clearSkimArchive());
 
 describe("normalizeOutput", () => {
 	test("strips ANSI colour, keeps the last carriage-return frame, trims trailing blanks", () => {
 		const text = "\x1b[32mok\x1b[0m   \nprogress 10%\rprogress 55%\rprogress 100%\ndone\t\n";
-		expect(normalizeOutput(text)).toBe("ok\nprogress 100%\ndone\n");
+		expect(normalizeOutput(text)).toBe("ok\nprogress 10% | progress 55% | progress 100%\ndone\n");
 	});
 	test("normalises CRLF and caps blank-line runs without touching content", () => {
 		expect(normalizeOutput("a\r\n\r\n\r\n\r\n\r\nb")).toBe("a\n\n\nb");
@@ -65,6 +71,35 @@ describe("review regressions", () => {
 		expect(out.count).toBe(2);
 		expect(out.text).toContain("[base64 608 chars elided]");
 		expect(out.text).toContain("[base64 600 chars elided]");
+	});
+	test("normalizeOutput strips CSI sub-parameters and private sequences", () => {
+		expect(normalizeOutput("\x1b[38:2:255:0:128mx\x1b[>4;1my")).toBe("xy");
+	});
+	test("elideBlobs covers wrapped dumps with a short final line, blank separators, padding, and data URIs", () => {
+		const line = "QUJD".repeat(19);
+		const padded = `${"QUJD".repeat(10)}==${"QUJD".repeat(9)}`;
+		const wrapped = [line, line, "", line, padded, line, line, line, line, "QUJD"].join("\n");
+		const out = elideBlobs(`head\n${wrapped}\ntail`, "kw");
+		expect(out.count).toBe(1);
+		expect(out.text).toContain("[base64");
+		expect(out.text).toContain("tail");
+		const data = elideBlobs(`img=data:image/png;base64,${"QUJD".repeat(150)}`, "kd");
+		expect(data.count).toBe(1);
+		expect(data.text).toContain("[base64 600 chars elided]");
+	});
+	test("elideBlobs leaves a long bare alphanumeric token alone", () => {
+		const out = elideBlobs(`id=${"a".repeat(500)}`, "ka");
+		expect(out.count).toBe(0);
+	});
+	test("shapeAndShrink requires a marker suffix despite a pre-seeded recovery key", () => {
+		const key = "result:bash:99";
+		const text = `read_span path=${key}\npayload\n${"QUJD".repeat(300)}\n${"filler line\n".repeat(40)}end`;
+		const out = shapeAndShrink(text, { normalizeOutput: false, blobElision: true }, 80, key);
+		expect(hasElisionMarker(out.text, key)).toBe(true);
+		expect(out.text.endsWith(`read_span path=${key}`)).toBe(true);
+		expect(out.text.trimEnd().split("\n").at(-1)).toBe(
+			`token-opt: 1 blob(s) elided; full text: read_span path=${key}`,
+		);
 	});
 	test("shapeAndShrink re-appends the recovery marker when the cap clips it", () => {
 		const text = `payload\n${"QUJD".repeat(300)}\n${"filler line\n".repeat(40)}end`;
