@@ -2070,6 +2070,8 @@ function anchorMac(key: Buffer, core: { dev: number; ino: number; real: string; 
 	return createHmac("sha256", key).update(`${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`).digest("hex");
 }
 const sessionsPins = new Map<string, SessionsPin>();
+/** One-shot operator reset (F-5/F-6): consumed by the first successful re-anchor in an invocation, cleared at the invocation boundary in closeSessionsPins, so an inherited env var cannot re-anchor on every later swap. */
+let anchorResetConsumed = false;
 /** Pins from earlier calls with their fds retained (F-4): replacement needs fd deletion proof, which a renamed-aside (still linked) dir never gives — unlike the old unconditional dev/ino memory. */
 const lastSessionsPins = new Map<string, SessionsPin>();
 function retainLastPin(lexical: string, pin: SessionsPin, boundary = false): void {
@@ -2085,10 +2087,11 @@ function closeSessionsPins(): void {
 	}
 	sessionsPins.clear();
 	poisonedPins.clear();
+	anchorResetConsumed = false;
 }
 /** Operator-explicit anchor recovery (F-6): a legit delete/recreate or migration in a fresh process re-anchors only when the operator opts in for one run. */
 function sessionsAnchorReset(): boolean {
-	return process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET === "1";
+	return process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET === "1" && !anchorResetConsumed;
 }
 /** Lexicals whose retained last pin was retained at an invocation boundary (closeSessionsPins), not mid-invocation. */
 const lastPinAtBoundary = new Set<string>();
@@ -2096,7 +2099,7 @@ const lastPinAtBoundary = new Set<string>();
 let sessionsPinFailure: string | undefined;
 const ANCHOR_RECOVERY =
 	"sessions anchor (.sessions-anchor.json) is missing, corrupt, or mismatched; recover by re-running with ULTRA" +
-	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one";
+	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one and removing .sessions-anchor.json if it is corrupt or mismatched";
 function sessionsFailureOutput(reason: string): Output {
 	return sessionsPinFailure
 		? { ok: false, done: false, reason: `${reason}: ${sessionsPinFailure}`, next: sessionsPinFailure }
@@ -2257,11 +2260,9 @@ function sessionsPin(): SessionsPin | undefined {
 		const candidate: SessionsAnchor = { dev: st.dev, ino: st.ino, real, pdev: plst.dev, pino: plst.ino };
 		const anchor = readAnchor(lexical);
 		if (anchor === undefined) {
-			// F-6: a corrupt/truncated anchor is recoverable only via the operator reset, never a brick.
-			if (!sessionsAnchorReset() || !(ensureAnchorKey(lexical, true) && writeAnchor(lexical, candidate, true))) {
-				sessionsPinFailure = ANCHOR_RECOVERY;
-				closeSync(fd); fd = undefined; return undefined;
-			}
+			// F-5/F-6: a present corrupt anchor is never re-anchored by env alone (it carries no identity to prove deletion against, so a swapped mirror would stick); the operator removes the anchor file after verifying the dir, then the one-shot reset re-anchors the missing-anchor case below.
+			sessionsPinFailure = ANCHOR_RECOVERY;
+			closeSync(fd); fd = undefined; return undefined;
 		} else if (anchor) {
 			// A whole-call swap completed before this process started mismatches the
 			// persistent anchor and fails closed (F-7); only an anchor this process
@@ -2275,22 +2276,25 @@ function sessionsPin(): SessionsPin | undefined {
 				// F-4: both proven paths require the parent check and a boundary-proven deletion;
 				// a pin deleted mid-invocation (active-pin proof) never repoints the anchor.
 				// F-6: proven deletion never licenses re-anchoring whatever now sits at the pathname (an attacker deleting the pinned dir during a GitHub call must not poison the persistent anchor); only the operator reset replaces a mismatched anchor.
-				const mayReplace = sessionsAnchorReset() && ensureAnchorKey(lexical, true) !== undefined;
-				void proven; void last;
+				const deletionProven =
+					(proven !== undefined && proven.boundary && proven.dev === anchor.dev && proven.ino === anchor.ino) ||
+					(last !== undefined && lastPinAtBoundary.has(lexical) && last.dev === anchor.dev && last.ino === anchor.ino && pinWasDeleted(last));
+				const mayReplace = deletionProven && sessionsAnchorReset() && ensureAnchorKey(lexical, true) !== undefined;
 				if (!mayReplace || !writeAnchor(lexical, candidate, true)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd); fd = undefined; return undefined;
 				}
+				anchorResetConsumed = true;
 			}
 			// F-5: a missing anchor is never bootstrapped from whatever dir sits at the
 			// pathname (empty or not) — only the operator reset re-anchors (F-6);
 			// deleting the anchor + installing an empty mirror cannot self-anchor.
-		} else if (readAnchorKeyFile(lexical) === null && ensureAnchorKey(lexical, false) && writeAnchor(lexical, candidate, false)) {
-			// F-7: fresh-install bootstrap — no anchor and no key ever existed, so first use (bind/bound/find on a non-empty dir) creates both instead of bricking until an undocumented env var. A present key with a missing anchor is a deletion, never bootstrapped below.
 		} else if (!sessionsAnchorReset() || !(ensureAnchorKey(lexical, true) && writeAnchor(lexical, candidate, false))) {
+			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
 			sessionsPinFailure = ANCHOR_RECOVERY;
 			closeSync(fd); fd = undefined; return undefined;
 		}
+		anchorResetConsumed = true;
 		const pin: SessionsPin = { real, dev: st.dev, ino: st.ino, fd };
 		fd = undefined;
 		sessionsPins.set(lexical, pin);
@@ -2674,9 +2678,9 @@ function stepBound(ctx: Ctx): Output {
 		!headVerified(status, pr.head) ||
 		statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase() ||
 		!status.author ||
-		(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase()) ||
-		(pr.author === undefined &&
-			(authUser === undefined || status.author.toLowerCase() !== authUser.toLowerCase()))
+		authUser === undefined ||
+		status.author.toLowerCase() !== authUser.toLowerCase() ||
+		(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase())
 	)
 		return { ok: false, done: false, reason: "PR not verified on GitHub" };
 	return { ok: true, done: true, pr };
@@ -2800,6 +2804,9 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			// F-4: GitHub only reports the current head, so with several archived binds of this PR ([A,B]) at least one matching entry must verify (some, not every); the live slot is verified on its own so a verified history entry never launders an unverified live claim (and vice versa below).
 			const verifyEntry = (entry: PrRef) =>
 				headVerified(status, entry.head) &&
+				status?.author !== undefined &&
+				authUser !== undefined &&
+				status.author?.toLowerCase() === authUser?.toLowerCase() &&
 				(entry.author === undefined || status?.author?.toLowerCase() === entry.author.toLowerCase());
 			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive) : false;
 			historyOk = historyEntries.some(verifyEntry);
@@ -2820,7 +2827,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 		}
 		// A finished live PR (merged/blocked, not yet archived by a rebind) is history, not the active binding.
 		if (liveOk && !isFinished(ship)) matches.push({ session, where: "current" });
-		else if (liveOk || historyMatches) matches.push({ session, where: "history" });
+		else if (liveOk || (github ? historyOk : historyMatches)) matches.push({ session, where: "history" });
 	}
 	return { ok: true, done: true, matches, ...(skipped > 0 ? { skipped } : {}) };
 }

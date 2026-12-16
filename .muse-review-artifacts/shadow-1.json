@@ -1,19 +1,19 @@
 {
-  "briefHash": "5926ff26d935f00b3fe19f307c13a621005574c591512e1d486996c04e7ce2d7",
+  "briefHash": "a4fe764e397c95739764547d15265146a559c7de9a730f554771199f6a3fda3b",
   "verdict": {
-    "briefHash": "5926ff26d935f00b3fe19f307c13a621005574c591512e1d486996c04e7ce2d7",
+    "briefHash": "a4fe764e397c95739764547d15265146a559c7de9a730f554771199f6a3fda3b",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "81f1202e0c060c80257a26c89b5eac4351376f4d",
+    "headSha": "ff01504219be79050bfcf27792aa63c6a80e387c",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 5,
-      "openMinors": 3,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 0.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "81f1202e0c060c80257a26c89b5eac4351376f4d",
+        "headSha": "ff01504219be79050bfcf27792aa63c6a80e387c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts stepFind: history verification uses reported.every(headVerified) over all matching history entries, so a PR archived twice at different heads (bind at A, replace-archive via another PR",
-        "body": "src/ship/cli.ts stepFind: history verification uses reported.every(headVerified) over all matching history entries, so a PR archived twice at different heads (bind at A, replace-archive via another PR, rebind at B, merge, archive again) is rejected because GitHub reports only B and entry A fails; a legitimate history match is skipped instead of matching on any verified entry.",
+        "title": "src/ship/cli.ts sessionsPin bootstrap: when both .sessions-anchor.json and .sessions-anchor.key are absent, the readAnchorKeyFile()===null branch creates a fresh key and anchors whatever directory cur",
+        "body": "src/ship/cli.ts sessionsPin bootstrap: when both .sessions-anchor.json and .sessions-anchor.key are absent, the readAnchorKeyFile()===null branch creates a fresh key and anchors whatever directory currently sits at the sessions pathname, with no first-install/emptiness distinction and even for a non-empty dir. An attacker with write/unlink access to the state dir (the code's stated model: can write the state dir but not read 0600 files) can delete both trust files, swap in a mirror sessions dir, and the next process self-anchors the mirror under a new HMAC key, defeating the anchor MAC; the missing-anchor test only covers deleting the anchor while retaining the key.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "81f1202e0c060c80257a26c89b5eac4351376f4d",
+        "headSha": "ff01504219be79050bfcf27792aa63c6a80e387c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts stepBound: when pr.author is recorded it checks only status.author == pr.author and never status.author == authenticatedGhUser, unlike stepBind/stepMarkMerged/stepFind; a forged or mir",
-        "body": "src/ship/cli.ts stepBound: when pr.author is recorded it checks only status.author == pr.author and never status.author == authenticatedGhUser, unlike stepBind/stepMarkMerged/stepFind; a forged or mirror record naming a same-repo third-party PR authored by mallory therefore passes bound.",
+        "title": "src/ship/cli.ts stepBound: when pr.author is recorded it requires only status.author == pr.author and never status.author == authenticatedGhUser (not even that authUser is defined), unlike stepBind/st",
+        "body": "src/ship/cli.ts stepBound: when pr.author is recorded it requires only status.author == pr.author and never status.author == authenticatedGhUser (not even that authUser is defined), unlike stepBind/stepMarkMerged/stepFind which always require authenticated-user equality. A forged or mirrored record naming a same-repo third-party PR authored by mallory therefore passes bound while the other commands refuse it, and chained with the bootstrap swap above bound launders the mirror's PR as the session's bound PR.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "81f1202e0c060c80257a26c89b5eac4351376f4d",
+        "headSha": "ff01504219be79050bfcf27792aa63c6a80e387c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts readAnchor/sessionsPin: the persistent anchor is unauthenticated JSON in the same writable state dir and is accepted when its dev/ino/real/pdev/pino match values an attacker can obtain",
-        "body": "src/ship/cli.ts readAnchor/sessionsPin: the persistent anchor is unauthenticated JSON in the same writable state dir and is accepted when its dev/ino/real/pdev/pino match values an attacker can obtain by stat/realpath of the mirror dir and its parent; an attacker able to swap the sessions dir (which requires state-dir write) can write a self-consistent .sessions-anchor.json and a fresh process pins and trusts the mirror.",
+        "title": "src/ship/state.ts bindShip same-head/archive paths ({...prior} spreads) and markShipMerged prior spread: cli.ts GitHub verification checks only the PR ref, and the expectedHash snapshot binds whatever",
+        "body": "src/ship/state.ts bindShip same-head/archive paths ({...prior} spreads) and markShipMerged prior spread: cli.ts GitHub verification checks only the PR ref, and the expectedHash snapshot binds whatever bytes were present before the GitHub call. A record rewritten inside the pinned sessions dir before the snapshot (preserving pr/workRepos, forging rounds/reviewWaiver) is preserved verbatim under the GitHub-verified pr and genuine merge stamp and archived verbatim on rebind, so forged review provenance is laundered; the hash binding only protects the post-snapshot window.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "81f1202e0c060c80257a26c89b5eac4351376f4d",
+        "headSha": "ff01504219be79050bfcf27792aa63c6a80e387c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts sessionsPin/closeSessionsPins: a boundary-proven deletion (retained last pin with fd nlink==0, lastPinAtBoundary) licenses replacing the persistent anchor with whatever now sits at the",
-        "body": "src/ship/cli.ts sessionsPin/closeSessionsPins: a boundary-proven deletion (retained last pin with fd nlink==0, lastPinAtBoundary) licenses replacing the persistent anchor with whatever now sits at the sessions pathname, so delete-plus-mirror between calls in a long-lived process repoints trust to the mirror before any snapshot/hash recheck can bind to the pre-swap record.",
+        "title": "src/ship/cli.ts stepBind/stepMarkMerged: inSessionsDir failures return the plain 'state path is not in a sessions directory' reason instead of sessionsFailureOutput(), so anchor missing/corrupt/mismat",
+        "body": "src/ship/cli.ts stepBind/stepMarkMerged: inSessionsDir failures return the plain 'state path is not in a sessions directory' reason instead of sessionsFailureOutput(), so anchor missing/corrupt/mismatch failures from the primary writer commands surface no ULTRATHINK_SESSIONS_ANCHOR_RESET=1 recovery hint (only bound/find do, and USAGE is only shown on usage errors).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "81f1202e0c060c80257a26c89b5eac4351376f4d",
+        "headSha": "ff01504219be79050bfcf27792aa63c6a80e387c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts sessionsPin/stepBind/stepMarkMerged: a missing anchor never bootstraps (operator-reset only) and USAGE never mentions ULTRATHINK_SESSIONS_ANCHOR_RESET=1, while bind/mark-merged return ",
-        "body": "src/ship/cli.ts sessionsPin/stepBind/stepMarkMerged: a missing anchor never bootstraps (operator-reset only) and USAGE never mentions ULTRATHINK_SESSIONS_ANCHOR_RESET=1, while bind/mark-merged return the generic sessions-directory reason without sessionsFailureOutput/ANCHOR_RECOVERY (only bound/find surface the hint); the documented first bind on a fresh install fails opaquely, masked in tests by seedSession hand-writing the anchor.",
+        "title": "src/ship/cli.ts closeSessionsPins/retainLastPin: pins are retained in lastSessionsPins without closing their fds, but sessionsPin now voids proven/last instead of consulting them, so the retained fd i",
+        "body": "src/ship/cli.ts closeSessionsPins/retainLastPin: pins are retained in lastSessionsPins without closing their fds, but sessionsPin now voids proven/last instead of consulting them, so the retained fd is never used for any decision and one fd per distinct sessions lexical stays open for the life of a long-lived importer process, contradicting the F-10 no-leak intent in runShip.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,58 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "81f1202e0c060c80257a26c89b5eac4351376f4d",
+        "headSha": "ff01504219be79050bfcf27792aa63c6a80e387c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/cli.ts"
         },
-        "title": "Residual sessions-anchor trust hijack laundered through bound's weaker author check: the anchor is unauthenticated JSON in the same writable state dir, and between-runs deletion of the pinned dir (ret",
-        "body": "Residual sessions-anchor trust hijack laundered through bound's weaker author check: the anchor is unauthenticated JSON in the same writable state dir, and between-runs deletion of the pinned dir (retained fd nlink==0 at a call boundary) or a self-consistent forged anchor is accepted in place of the real dir; stepBound then verifies only the recorded PR ref, and when pr.author is present it requires only author continuity, not author==authenticatedUser as bind/mark-merged/find do.\n\nChain: 1) Victim process pins the real sessions dir. 2) Attacker with state-dir write deletes the real dir between runShip calls in a long-lived importer (or, in a fresh process, installs a mirror and writes a .sessions-anchor.json whose dev/ino/real/pdev/pino are stat-derived from the mirror and its parent, which are equally stat-able) and places s.json at the trusted pathname with workRepos=[o/r] and pr naming a same-repo third-party PR (headRepo=o/r, isCrossRepository=false, author=mallory, public head/url). 3) Next sessionsPin accepts the mirror (boundary retained-pin deletion proof, or anchor==candidate) and pins/anchors it persistently. 4) bound passes: forkUnproven=false, headVerified against public head, originMismatch=false from forged workRepos, and recorded-author continuity mallory==GitHub mallory, with no authenticated-user equality required when pr.author is present. 5) bound reports mallory's PR as the session's bound PR that bind/mark-merged/find would refuse, the poisoned anchor survives, and restoring the real dir now fails closed against the mirror anchor; the same mirror carrying a copied genuine dev PR ref plus forged rounds passes even find, laundering ancillary ship state.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of sessionsPin boundary/retained-pin and anchor-equality acceptance contrasted with stepBound's author-present branch omitting the authenticated-user equality enforced in stepBind/stepMarkMerged/stepFind in src/ship/cli.ts; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "81f1202e0c060c80257a26c89b5eac4351376f4d",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "Corrupt-anchor recovery converts a denial of service into persistent anchor hijack: a corrupted anchor fails closed but the surfaced recovery instruction directs the operator to re-run with ULTRATHINK",
-        "body": "Corrupt-anchor recovery converts a denial of service into persistent anchor hijack: a corrupted anchor fails closed but the surfaced recovery instruction directs the operator to re-run with ULTRATHINK_SESSIONS_ANCHOR_RESET=1, and that reset unconditionally re-anchors whatever is currently at the sessions pathname with no deletion proof.\n\nChain: 1) Attacker with write access to the state dir truncates/garbles .sessions-anchor.json; readAnchor returns undefined and bind/bound/find/mark-merged fail closed with a recovery hint naming ULTRAHING_SESSIONS_ANCHOR_RESET=1. 2) Before the recovery run, attacker deletes/recreates the sessions pathname as a mirror containing a genuine public PR ref, forged workRepos, and forged ancillary rounds/history. 3) Operator follows the hint and reruns with the reset env (or a long-lived process inherited that env from an earlier recovery shell, in which case no new operator action is needed). 4) sessionsPin's corrupt-anchor branch sees sessionsAnchorReset() and writeAnchor(candidate, replace=true) overwrites the anchor with the mirror's stat-derived identity and pins the mirror. 5) bound/find verify only PR-ref fields (public head/author/non-fork/url-repo and forged origin), so the mirror's ancillary ship state is now trusted; restoring the real dir mismatches the new anchor and is rejected, making the hijack sticky. Corruption alone is only DoS and a fresh-process swap alone fails the anchor mismatch; combined with the reset path it becomes persistent trust.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of readAnchor undefined handling, ANCHOR_RECOVERY hint, and sessionsAnchorReset() short-circuiting both the corrupt-anchor branch and mayReplace in sessionsPin in src/ship/cli.ts; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "81f1202e0c060c80257a26c89b5eac4351376f4d",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/state.ts"
-        },
-        "title": "Content-hash binding only protects the post-snapshot window, and the same-head/archival spreads plus stepFind's live-only verification launder pre-snapshot forged review provenance under GitHub-verifi",
-        "body": "Content-hash binding only protects the post-snapshot window, and the same-head/archival spreads plus stepFind's live-only verification launder pre-snapshot forged review provenance under GitHub-verified and merge-stamped state.\n\nChain: 1) Before the victim's snapshot, attacker with write access inside the pinned sessions dir rewrites s.json in place, preserving pr (genuine dev PR, head H) and workRepos byte-for-byte, but forging passed rounds/reviewWaiver/attempts for H. 2) Victim readBoundSnapshot hashes the forged bytes, so expectedHash matches the forged content under the lock; GitHub verification checks only the PR ref and passes. 3) bindShip's same-head path spreads {...prior}, preserving forged rounds/waiver under the GitHub-stamped pr, or markShipMerged spreads prior while stamping genuine mergedAt/mergeSha after a genuine merge. 4) A rebind archives the stamped ship verbatim into history, or if the finished live PR remains, stepFind reports where=history from the live match alone (reported=[validatedLive], history entries unverified). 5) Downstream merge-gate/orchestrator decisions reading rounds/waiver from the live or archived ship trust review provenance that was never produced, laundered through a genuinely verified PR and genuine merge stamp.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of bindShip same-head {...prior} spread and archive copy and markShipMerged prior spread in src/ship/state.ts contrasted with stepFind reported=live-only branch in src/ship/cli.ts; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Fresh-install anchor bootstrap defeats the HMAC anchor: deleting both .sessions-anchor.json and .sessions-anchor.key (state-dir write, no read of the 0600 key needed) makes the next process silently c",
+        "body": "Fresh-install anchor bootstrap defeats the HMAC anchor: deleting both .sessions-anchor.json and .sessions-anchor.key (state-dir write, no read of the 0600 key needed) makes the next process silently create a new key and anchor whatever now sits at the sessions pathname, with no operator reset or deletion proof. Combined with stepBound's author-continuity-only check (pr.author present: status.author==pr.author, no status.author==authenticatedGhUser as in bind/mark-merged/find) and markShipMerged's {...prior} spread, a planted mirror is laundered into a GitHub-verified bound/merged ship carrying forged review provenance, and the new anchor makes the hijack sticky.\n\nChain: 1) Attacker with write access to ULTRATHINK_STATE_DIR deletes .sessions-anchor.json and .sessions-anchor.key and replaces sessions/ with a mirror (stat/realpath-obtainable dev/ino/real/pdev/pino) containing s.json with workRepos=[o/r] and a genuine public PR ref plus forged passed rounds/reviewWaiver/history in the ship section. 2) Victim's next bound/find/bind in a fresh process: sessionsPin reads anchor=null and key=null, so the fresh-install bootstrap branch (readAnchorKeyFile===null && ensureAnchorKey && writeAnchor(candidate,false)) creates a fresh key and anchors the mirror without ULTRATHINK_SESSIONS_ANCHOR_RESET or any deletion proof; the HMAC never binds because the victim generates the key for the mirror itself. 3a) With dev's genuine PR (author=dev): bound passes, find passes (headVerified, non-fork, url-repo, author==authenticatedUser=dev, forged origin o/r), and if the PR is merged, mark-merged's GitHub checks pass and markShipMerged spreads {...prior}, stamping genuine mergedAt/mergeSha while preserving the forged rounds/waiver. 3b) With a same-repo third-party PR (author=mallory): bound alone still passes via recorded-author continuity with no authenticated-user equality, reporting mallory's PR as the session's bound PR that bind/find/mark-merged would refuse. 4) Downstream consumers trust the mirror's review/merge provenance under the GitHub-verified ref; restoring the real sessions dir now mismatches the mirror anchor and fails closed, so the hijack persists until an operator reset re-anchors whatever is presented.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of sessionsPin's anchor-null/key-null bootstrap branch and ensureAnchorKey creation contrasted with readAnchor's HMAC requirement, and stepBound's author-present branch omitting the authenticated-user equality enforced in stepBind/stepMarkMerged/stepFind, in src/ship/cli.ts; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -179,7 +137,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.82"
+        "detail": "score 2 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -189,7 +147,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -204,7 +162,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -308,17 +266,17 @@
         }
       ]
     },
-    "synthesisAt": 1797442162242,
-    "signature": "6bec34b89308e281aaf8e1f6d89c95995bbd9ab3df965f1d3ccc511a4c788820"
+    "synthesisAt": 1797442680996,
+    "signature": "f8297d0aef1e26ab6341f15cda4a0a40596c7e8b20644ba3d0cc1049b6950503"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 5,
-    "openMinors": 3,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -326,13 +284,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 3,
-    "openNits": 0,
-    "minorDeduction": 1.5,
+    "openMajors": 2,
+    "openMinors": 6,
+    "openNits": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -355,31 +313,29 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|Corrupt-anchor recovery converts a denial of service into persistent anchor hijack: a corrupted anchor fails closed but ",
-      "src/ship/cli.ts|security|Residual sessions-anchor trust hijack laundered through bound's weaker author check: the anchor is unauthenticated JSON ",
-      "src/ship/state.ts|security|Content-hash binding only protects the post-snapshot window, and the same-head/archival spreads plus stepFind's live-onl",
-      "|correctness|src/ship/cli.ts readAnchor/sessionsPin: the persistent anchor is unauthenticated JSON in the same writable state dir and",
-      "|correctness|src/ship/cli.ts sessionsPin/closeSessionsPins: a boundary-proven deletion (retained last pin with fd nlink==0, lastPinAt",
-      "|correctness|src/ship/cli.ts sessionsPin/stepBind/stepMarkMerged: a missing anchor never bootstraps (operator-reset only) and USAGE n",
-      "|correctness|src/ship/cli.ts stepBound: when pr.author is recorded it checks only status.author == pr.author and never status.author ",
-      "|correctness|src/ship/cli.ts stepFind: history verification uses reported.every(headVerified) over all matching history entries, so a"
+      "src/ship/cli.ts|security|Fresh-install anchor bootstrap defeats the HMAC anchor: deleting both .sessions-anchor.json and .sessions-anchor.key (st",
+      "|correctness|src/ship/cli.ts closeSessionsPins/retainLastPin: pins are retained in lastSessionsPins without closing their fds, but se",
+      "|correctness|src/ship/cli.ts sessionsPin bootstrap: when both .sessions-anchor.json and .sessions-anchor.key are absent, the readAnch",
+      "|correctness|src/ship/cli.ts stepBind/stepMarkMerged: inSessionsDir failures return the plain 'state path is not in a sessions direct",
+      "|correctness|src/ship/cli.ts stepBound: when pr.author is recorded it requires only status.author == pr.author and never status.autho",
+      "|correctness|src/ship/state.ts bindShip same-head/archive paths ({...prior} spreads) and markShipMerged prior spread: cli.ts GitHub v"
     ],
     "incumbentOnly": [
-      "src/ship/cli.ts|correctness|Bootstrap is broken for fresh install: sessionsPin only creates anchor when ULTRATHINK_SESSIONS_ANCHOR_RESET=1 (or empty",
-      "src/ship/cli.ts|correctness|readAnchor returns undefined on corrupt/oversize; sessionsPin now handles reset, but writeAnchor(replace) via rename is ",
-      "src/ship/cli.ts|correctness|stepFind history verification requires reported.every(headVerified) when historyEntries contains multiple archived entri",
-      "src/ship/cli.ts|correctness|stepMarkMerged stores caller --merge-sha verbatim when GitHub mergeSha missing/invalid format check passes via headsComp",
-      "src/ship/cli.ts|security|Between top-level runShip calls in a long-lived importer, sessionsPin's retained-pin path re-anchors a swapped sessions ",
-      "src/ship/cli.ts|security|Sessions-anchor forgery: .sessions-anchor.json is unauthenticated JSON in same writable state dir; attacker who can writ",
-      "src/ship/cli.ts|security|sessionsPin proven-deleted re-anchoring: boundary-proven deletion licenses anchoring whatever is now at sessions pathnam",
-      "src/ship/state.ts|security|Expected-hash binding only binds the post-planting snapshot: a same-head forged record written inside the legitimate pin",
-      "src/ship/state.ts|security|writeRecordConfined fd-bound path: early returns inside try (dir mismatch, lst0 mismatch) return false directly, but cal"
+      "src/ship/cli.ts|correctness|stepBound author-present branch: when pr.author is recorded it checks only status.author == pr.author and never status.a",
+      "src/ship/cli.ts|correctness|stepFind history verification: verifyEntry = headVerified && author-continuity, historyOk = historyEntries.some(verifyEn",
+      "src/ship/cli.ts|security|A leaked ULTRATHINK_SESSIONS_ANCHOR_RESET=1 in a long-lived importer bypasses the mid-invocation deletion poison and lic",
+      "src/ship/cli.ts|security|Corrupt-anchor recovery, the reset env, and mark-merged's GitHub-omission paths preserve forged merge provenance: when G",
+      "src/ship/cli.ts|security|Deleting both the anchor and its key re-enters the fresh-install bootstrap in src/ship/cli.ts sessionsPin: readAnchor()=",
+      "src/ship/cli.ts|security|Sessions-anchor trust is forgeable by anyone able to write the state dir but not read the 0600 key only if key secrecy h",
+      "src/ship/cli.ts|security|readAnchorKeyFile/ensureAnchorKey store the HMAC key as plaintext hex in .sessions-anchor.key in the same state dir as t",
+      "src/ship/cli.ts|security|stepFind can report history matches from snapshot bytes alone when no GitHub client is supplied, and even with a client ",
+      "src/ship/state.ts|correctness|writeRecordConfined bound path: early returns inside try (dir mismatch, lst0 mismatch) return false directly while dirFd"
     ]
   },
   "perLens": [
@@ -406,7 +362,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -420,7 +376,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-81f1202e0c06",
+    "runId": "ci-swcstudiospace/ultrathink-515-ff01504219be",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

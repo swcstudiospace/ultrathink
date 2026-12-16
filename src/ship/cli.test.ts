@@ -4118,8 +4118,8 @@ describe("session↔PR binding commands", () => {
 			mkdirSync(fdir, { recursive: true });
 			const fpath = join(fdir, "s.json");
 			writeFileSync(fpath, JSON.stringify({ sessionId: "s", at: 1, workRepos: ["o/r"], ship: { phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" }, updatedAt: 1 } }));
-			// F-7: fresh install (no anchor, no key) bootstraps on first use instead of bricking until the reset env var.
-			expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({ ok: true, pr: { number: 7 } });
+			// F-5/F-6: fresh install (no anchor, no key) never auto-bootstraps from whatever dir sits at the pathname; only the one-shot operator reset anchors it.
+			expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({ ok: false });
 			process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
 			try {
 				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({ ok: true, pr: { number: 7 } });
@@ -4174,6 +4174,9 @@ describe("session↔PR binding commands", () => {
 		expect(text).toContain("ULTRATHINK_SESSIONS_ANCHOR_RESET=1");
 		process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
 		try {
+			// F-5/F-6: env alone never re-anchors over a present corrupt anchor; the operator removes it first, then the reset re-anchors the missing-anchor case.
+			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
+			rmSync(join(bindStateDir, ".sessions-anchor.json"));
 			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true, pr: { number: 7 } });
 		} finally { delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET; }
 		const recovered = JSON.parse(readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8"));
@@ -4183,6 +4186,11 @@ describe("session↔PR binding commands", () => {
 	test("F-8: bound rejects a cross-repository PR and find rejects a forged history author", async () => {
 		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 });
 		expect((await runShip(["bound", "--state", bindPath()], deps({ status: { isCrossRepository: true, headRepo: "evil/r" } }))).output).toMatchObject({ ok: false });
+		// F-4: a recorded-author PR whose GitHub author matches the record but not the authenticated user (dev) is refused by bound, as bind/mark-merged/find refuse it.
+		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "mallory" }, updatedAt: 1 });
+		expect((await runShip(["bound", "--state", bindPath()], deps({ status: { author: "mallory" } }))).output).toMatchObject({ ok: false });
+		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 });
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true, pr: { number: 7, author: "dev" } });
 		seedSession({
 			phase: "pr-open",
 			rounds: [],
