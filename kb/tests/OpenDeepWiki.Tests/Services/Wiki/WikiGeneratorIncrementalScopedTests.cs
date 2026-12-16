@@ -94,8 +94,8 @@ public class WikiGeneratorIncrementalScopedTests
         var merged = WikiGenerator.MergeSourceFilesJson(existing, ["src/c.cs", "src/A.cs", "src/b.cs"]);
 
         var parsed = System.Text.Json.JsonSerializer.Deserialize<List<string>>(merged!)!;
-        // Case-insensitive dedupe keeps the first spelling; output sorted ordinal.
-        Assert.Equal(["src/a.cs", "src/b.cs", "src/c.cs"], parsed);
+        // Case-sensitive (Ordinal) dedupe: a/A are distinct paths on Linux.
+        Assert.Equal(["src/A.cs", "src/a.cs", "src/b.cs", "src/c.cs"], parsed);
     }
 
     [Fact]
@@ -304,9 +304,8 @@ public class WikiGeneratorIncrementalScopedTests
     [Fact]
     public void IsFollowUpStall_AnyCappedRunCounts()
     {
-        // F-10: only a capped run with zero pages written is a stall; capped
-        // runs that wrote pages are draining and reset the counter.
-        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 24));
+        // Any capped run counts: capped runs always wrote >=1 page (failures throw).
+        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 24));
         Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 5));

@@ -52,8 +52,11 @@ public class DocTool
 
     private string? DisallowedReadError()
     {
-        if (_allowedReadFiles is null || _gitTool is null) return null;
-        var bad = _gitTool.GetReadFiles().FirstOrDefault(f => !_allowedReadFiles.Contains(f.Replace('\\', '/').TrimStart('/')));
+        if (_allowedReadFiles is null) return null;
+        if (_gitTool is null) return "ERROR: Scoped write requires an attributed source read; refusing to write.";
+        var reads = _gitTool.GetReadFiles();
+        if (reads.Count == 0) return "ERROR: No attributed source file was read; refusing to write.";
+        var bad = reads.FirstOrDefault(f => !_allowedReadFiles.Contains(f.Replace('\\', '/').TrimStart('/')));
         return bad is null ? null : $"ERROR: Read of '{bad}' is outside this page's attributed source set; refusing to write.";
     }
 

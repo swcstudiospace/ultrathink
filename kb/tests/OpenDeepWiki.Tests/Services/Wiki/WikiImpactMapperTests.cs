@@ -154,14 +154,15 @@ public class WikiImpactMapperTests
     }
 
     [Fact]
-    public void Compute_MatchingIsCaseInsensitiveAcrossNormalizedForms()
+    public void Compute_MatchingIsCaseSensitiveAcrossNormalizedForms()
     {
         var leaves = new[] { Leaf("1-auth", 1, "doc-1", "src/Auth/Login.cs") };
         var changes = new[] { new ChangedPath("SRC/auth/login.cs", ChangedPathStatus.Modified) };
 
-        var impacts = Mapper.Compute(leaves, changes, out _);
+        var impacts = Mapper.Compute(leaves, changes, out var orphans);
 
-        Assert.Single(impacts);
+        Assert.Empty(impacts);
+        Assert.Empty(orphans);
     }
 
     [Fact]

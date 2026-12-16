@@ -1145,6 +1145,17 @@ Execute the workflow now. The runtime context already contains the directory tre
                     // is cleared below (saved with the Written row).
                     await RepairSourceFilesAsync(docFileId!, provenanceFiles, cancellationToken, pagePaths);
                     var mergedSourceFiles = await _context.DocFiles.AsNoTracking().Where(d => d.Id == docFileId).Select(d => d.SourceFiles).FirstOrDefaultAsync(cancellationToken);
+                    // Gate acceptance on provenance for scout/metadata-less pages:
+                    // a vacuous read set must not append Written (exact-tip
+                    // exclusion would then block retry while SourceFiles stays empty).
+                    var requiresProvenance = beforeDocFileId is null
+                        || (leaf?.ParseSourceFiles().Count ?? 0) == 0
+                        || scoutPendingPathSet.Contains(impact.CatalogPath)
+                        || impact.Reason == ImpactReason.OrphanAddition;
+                    if (requiresProvenance && (provenanceFiles.Count == 0 || !HasSourceProvenance(mergedSourceFiles)))
+                    {
+                        throw new InvalidOperationException($"Scoped page generation for '{impact.CatalogPath}' produced no attributed source provenance; refusing to accept the write.");
+                    }
                     if (HasSourceProvenance(mergedSourceFiles)
                         && (scoutPendingPathSet.Contains(impact.CatalogPath)
                         || (impact.Reason == ImpactReason.OrphanAddition && beforeDocFileId is null)))
@@ -1161,6 +1172,11 @@ Execute the workflow now. The runtime context already contains the directory tre
                             marker.UpdateTimestamp();
                         }
                     }
+                }
+
+                if (string.IsNullOrEmpty(docFileId) && (beforeDocFileId is null || impact.Reason == ImpactReason.OrphanAddition || scoutPendingPathSet.Contains(impact.CatalogPath)))
+                {
+                    throw new InvalidOperationException($"Scoped page generation for '{impact.CatalogPath}' wrote no document; refusing to accept the write.");
                 }
 
                 recordService.Append(
@@ -1413,12 +1429,12 @@ Execute the workflow now. The runtime context already contains the directory tre
 
     /// <summary>
     /// Union of a page's recorded SourceFiles with the paths its latest run read,
-    /// deduped case-insensitively and sorted (same normalization as
+    /// deduped case-sensitively (Ordinal) and sorted (same normalization as
     /// <see cref="GitTool.GetReadFiles"/>). Returns null when nothing is known.
     /// </summary>
     internal static string? MergeSourceFilesJson(string? existingJson, IEnumerable<string> newFiles)
     {
-        var merged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var merged = new HashSet<string>(StringComparer.Ordinal);
 
         if (!string.IsNullOrWhiteSpace(existingJson))
         {
@@ -1470,8 +1486,8 @@ Execute the workflow now. The runtime context already contains the directory tre
             .Select(p => p.Replace('\\', '/').TrimStart('/').TrimEnd('/'))
             .ToList();
         var filtered = merged
-            .Where(f => !removals.Any(r => string.Equals(f, r, StringComparison.OrdinalIgnoreCase)
-                                           || f.StartsWith(r + "/", StringComparison.OrdinalIgnoreCase)))
+            .Where(f => !removals.Any(r => string.Equals(f, r, StringComparison.Ordinal)
+                                           || f.StartsWith(r + "/", StringComparison.Ordinal)))
             .ToList();
         return filtered.Count == 0
             ? null

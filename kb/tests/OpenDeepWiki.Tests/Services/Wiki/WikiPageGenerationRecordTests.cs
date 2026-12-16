@@ -135,6 +135,7 @@ public class WikiPageGenerationRecordTests : IDisposable
     public async Task ClearDrift_WithoutStateRow_StillDropsLedger()
     {
         _service.Append(_branchId, _branchId, _languageId, "sha", "prev", null, "1-auth", ImpactReason.SourceMatch, WikiPageGenerationRecordStatus.Written, afterContentSha256: "abc");
+        _service.Append(_branchId, _branchId, _languageId, "sha", "prev", null, "2-scout", ImpactReason.OrphanAddition, WikiPageGenerationRecordStatus.Pending, error: "scout-review-pending");
         await _context.SaveChangesAsync();
         Assert.Empty(await _context.WikiRegenerationStates.ToListAsync());
 

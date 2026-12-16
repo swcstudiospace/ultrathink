@@ -173,6 +173,23 @@ public sealed class RepositoryBranchProcessor(
             var anyNeedsFollowUp = false;
             var followUpLanguageIds = new List<string>();
             var outcomeByLanguage = new Dictionary<string, (bool NeedsFollowUp, int PagesWritten)>();
+            if (forceFullGeneration || driftRequiresFullGeneration)
+            {
+                // Drop scout-review-pending markers before the full pass so
+                // GenerateDocumentsAsync does not exclude those leaves; the
+                // baseline advances to the tip afterwards, outside the
+                // deferred re-add window.
+                var languageIdsForMarkers = languages.Select(l => l.Id).ToList();
+                var pendingMarkers = await context.WikiPageGenerationRecords
+                    .Where(r => !r.IsDeleted && languageIdsForMarkers.Contains(r.BranchLanguageId)
+                                && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending")
+                    .ToListAsync(cancellationToken);
+                if (pendingMarkers.Count > 0)
+                {
+                    context.WikiPageGenerationRecords.RemoveRange(pendingMarkers);
+                    await context.SaveChangesAsync(cancellationToken);
+                }
+            }
             foreach (var language in languages)
             {
                 cancellationToken.ThrowIfCancellationRequested();

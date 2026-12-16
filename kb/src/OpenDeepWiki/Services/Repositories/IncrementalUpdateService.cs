@@ -874,10 +874,12 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     // starve beyond-cap pages indefinitely if capped runs kept resetting.
     internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten)
     {
-        // F-10: progress resets the counter — only a capped run that wrote
-        // nothing is a stall; two draining runs that each wrote pages must
-        // not escalate to drift/full regen.
-        return needsFollowUp && pagesWritten == 0;
+        // Any capped run counts: the generator only returns NeedsFollowUp
+        // after writing >=1 page (failures throw), so gating on
+        // pagesWritten == 0 was unreachable and capped chains never
+        // escalated to drift.
+        _ = pagesWritten;
+        return needsFollowUp;
     }
 
     /// <summary>F-5: drift escalation once consecutive failures reach the configured threshold.</summary>

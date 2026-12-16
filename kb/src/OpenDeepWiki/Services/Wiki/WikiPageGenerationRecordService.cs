@@ -202,8 +202,7 @@ public sealed class WikiPageGenerationRecordService
             // Written rows with no state. Still drop this language's ledger
             // so stale AfterContentSha256 rows are not flagged as drift.
             var orphanLedger = await _context.WikiPageGenerationRecords
-                .Where(r => r.BranchLanguageId == branchLanguageId
-                            && !(r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending"))
+                .Where(r => r.BranchLanguageId == branchLanguageId)
                 .ToListAsync(cancellationToken);
             _context.WikiPageGenerationRecords.RemoveRange(orphanLedger);
             await _context.SaveChangesAsync(cancellationToken);
@@ -229,11 +228,11 @@ public sealed class WikiPageGenerationRecordService
         // F-2: drift full regeneration is the clearing path for any remaining
         // scout-review-pending markers — drop them with the stale ledger so
         // full generation covers those leaves instead of skipping them forever.
-        // F-6: preserve scout-review-pending markers (deferred-work evidence
-        // gating unrestricted full generation); drop the rest of the ledger.
+        // Drop scout-review-pending markers too: preserving them strands the
+        // leaf (full generation excludes it, and the deferred re-add window
+        // no longer matches after the baseline advances to the tip).
         var staleLedger = await _context.WikiPageGenerationRecords
-            .Where(r => r.BranchLanguageId == branchLanguageId
-                        && !(r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending"))
+            .Where(r => r.BranchLanguageId == branchLanguageId)
             .ToListAsync(cancellationToken);
         _context.WikiPageGenerationRecords.RemoveRange(staleLedger);
         state.UpdateTimestamp();
