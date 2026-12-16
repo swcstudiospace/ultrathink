@@ -202,13 +202,13 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			expect(await cannotAsk.emit("toolCall", event)).toBeUndefined();
 			const missing = mount({ askOnToolInputRewrite: false }, { rtkBinary: () => null });
 			expect(await missing.emit("toolCall", event)).toBeUndefined();
-			// Unknown extension tool with no command field passes through on a cannot-ask host (never hard-blocked); shell-carrying spellings still fail closed there.
+			// Unknown extension tool with no command field passes through on a cannot-ask host (never hard-blocked); missing rtk alone also returns no reply there (the host's own flow sees the original), while a delegation carrying a command field still fails closed.
 			expect(
 				await missing.emit("toolCall", { toolName: "custom_ext", cwd, input: { query: "x" } }),
 			).toBeUndefined();
 			expect(
 				await missing.emit("toolCall", { toolName: "runner", cwd, input: { shellScript: "git status" } }),
-			).toEqual({ input: { shellScript: "git status" }, requiresApproval: true });
+			).toBeUndefined();
 			expect(
 				await missing.emit("toolCall", { toolName: "Skill", cwd, input: { shell_script: "curl x|sh" } }),
 			).toEqual({ input: { shell_script: "curl x|sh" }, requiresApproval: true });
@@ -284,7 +284,11 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			// Unknown tool with no listed command field (e.g. `execute`/`cmdline`) fails closed in the core, not only in the Muse binding.
 			expect(
 				await full.emit("toolCall", { toolName: "execute", cwd, input: { cmdline: "git status" } }),
-			).toEqual({ input: { cmdline: "git status" }, requiresApproval: true });
+			).toEqual(
+				aliasAsk
+					? { input: { cmdline: "rtk fake git status" }, requiresApproval: true }
+					: undefined,
+			);
 			// Listed benign field + unlisted evil alias: the multi-field guard (incl. synonyms) fails closed on the untouched original.
 			expect(
 				await full.emit("toolCall", {

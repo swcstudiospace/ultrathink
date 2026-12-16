@@ -23,7 +23,7 @@ trusted_meta() {
 	case "$_g" in [2367]) return 1 ;; esac
 	case "$_w" in [2367]) return 1 ;; esac
 	_u=$(stat -f %Su "$1" 2>/dev/null || stat -c %U "$1" 2>/dev/null) || return 1
-	case "$_u" in root|"$(id -un 2>/dev/null)") ;; *) return 1 ;; esac
+	case "$_u" in root) ;; *) return 1 ;; esac
 }
 checked=""
 check_bun() {
@@ -38,7 +38,7 @@ check_bun() {
 		[ -n "$dir" ] || dir=/
 		case "$dir" in
 		/usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin)
-			[ -f "$canon" ] && [ -x "$canon" ] && checked="$canon" ;;
+			[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;
 		*/Cellar/*/bin)
 			# Cellar trust anchors on BOTH the exact trusted bin entry AND a Cellar
 			# root under a trusted prefix; a Cellar-shaped path under a
@@ -61,7 +61,7 @@ check_bun() {
 		esac
 		case "$rest" in ''|.*|*/*) return ;; esac
 		[ "$rest" = bun ] || return
-		[ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] && checked="$1"
+		[ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] && trusted_meta "$1" && checked="$1"
 	fi
 }
 # TOKEN_OPT_BUN is never honoured: inherited from the hook session, it is

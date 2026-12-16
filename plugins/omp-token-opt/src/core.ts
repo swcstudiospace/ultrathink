@@ -417,6 +417,9 @@ function isCommandFieldName(field: string): boolean {
 		)
 	)
 		return true;
+	if (tokens.length === 1 && tokens[0] === "arguments") return true;
+	// `scriptText`/`script_text`: the script payload tokenises to [script, text], so the sole carrier is not trailing; the adjacent script+text pair still carries the command (unlike scriptPath/scriptId, whose following token is path/id).
+	if (tokens.some((t, i) => t === "script" && tokens[i + 1] === "text")) return true;
 	const carriers = new Set(["shell", "script", "scripts", "exec", "execute", "run"]);
 	if (tokens.some((t) => carriers.has(t)) && tokens.length === 1) return true;
 	const found = tokens.filter((t) => carriers.has(t));
@@ -498,17 +501,16 @@ function sanitizedEnv(): Record<string, string> {
 }
 
 /** Canonical (realpath) form of `path` when it resolves into a trusted location; a lexical dirname check accepts traversal/symlink escapes to workspace binaries. Homebrew `bin` entries are symlinks into `<prefix>/Cellar/<pkg>/<version>/bin/`, so a Cellar bin reached from a trusted-dir entry is trusted too — never on the Cellar-shaped canonical path alone, whose prefixes (`/Cellar`, a user-writable Homebrew prefix) are attacker-creatable. */
-/** The canonical target must not be group/world-writable, must be owned by root or the current user, and no ancestor up to the trusted/Cellar root may be world-writable — a user-writable Cellar package behind a trusted symlink is not trusted on the symlink alone. */
+/** The canonical target must not be group/world-writable, must be owned by root, and no ancestor up to the trusted/Cellar root may be group/world-writable or non-root-owned — a same-uid planted/edited executable (e.g. under a current-uid-owned Homebrew Cellar reached via a trusted symlink) is not trusted on ownership alone, since the same-uid prompt-injection attacker behind pass-through Write/Edit can create or edit it. */
 function hasTrustedOwnershipAndMode(real: string): boolean {
 	try {
-		const uid = typeof process.getuid === "function" ? process.getuid() : null;
-		const owns = (owner: number): boolean => uid === null || owner === 0 || owner === uid;
+		const owns = (owner: number): boolean => owner === 0;
 		const file = statSync(real);
 		if ((file.mode & 0o022) !== 0 || !owns(file.uid)) return false;
 		let dir = dirname(real);
 		for (;;) {
 			const st = statSync(dir);
-			if ((st.mode & 0o002) !== 0 || !owns(st.uid)) return false;
+			if ((st.mode & 0o022) !== 0 || !owns(st.uid)) return false;
 			if (basename(dir) === "Cellar" || TRUSTED_BIN_DIRS.includes(dir as (typeof TRUSTED_BIN_DIRS)[number])) break;
 			const parent = dirname(dir);
 			if (parent === dir) break;
