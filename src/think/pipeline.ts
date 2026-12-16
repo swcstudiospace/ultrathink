@@ -1708,7 +1708,7 @@ async function attemptSelection(
 		released = true;
 		noteSelection?.(0, 1);
 	};
-	// D-12: as attemptBranch — the completer observes the planning lifetime the
+	// D-12: as attemptBranch: the completer observes the planning lifetime the
 	// caller aborts (AbortSignal.any keeps opts.signal live alongside the
 	// per-call controller, which only aborts when opts.signal does).
 	const selectionSignal = opts.signal
