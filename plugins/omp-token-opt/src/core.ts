@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
@@ -374,7 +374,23 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 				if (!/\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(tok)) continue;
 				if (tok.length > 1024) { clearSkimArchive(); continue; }
 				try {
-					forgetSkimMentioned(readFileSync(tok, "utf8").slice(0, 65_536));
+					// Bounded fd read (F-1), mirroring readSkimSpan: O_NONBLOCK+fstat reject FIFO/device/oversize script names instead of blocking/OOMing on a whole-file read; only the first 64KiB of a regular file is inspected.
+					if (constants.O_NONBLOCK === undefined) throw new Error("O_NONBLOCK unavailable");
+					const fd = openSync(tok, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | constants.O_NONBLOCK);
+					try {
+						const st = fstatSync(fd);
+						if (!st.isFile()) throw new Error("not a regular file");
+						const buf = Buffer.alloc(Math.min(st.size, 65_536));
+						let filled = 0;
+						while (filled < buf.length) {
+							const n = readSync(fd, buf, filled, buf.length - filled, null);
+							if (n <= 0) break;
+							filled += n;
+						}
+						forgetSkimMentioned(buf.subarray(0, filled).toString("utf8"));
+					} finally {
+						closeSync(fd);
+					}
 				} catch {
 					// Unreadable script: its targets cannot be inspected, so evict everything it might have written (F-4).
 					clearSkimArchive();
@@ -2017,10 +2033,46 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	/** F-4: with normalizeOutput off, ESC/C1/bare-CR payloads still never ship raw - a controlled emission is closed through the checked normalize loop instead of the host emitting the original. Clean text is returned unchanged. */
 	function sanitizeFlagOff(text: string, cap: number, priorOmitted?: number): string {
 		if (flags.normalizeOutput || !hasFlagOffControl(text)) return text;
-		const normalized = normalizeCheckedOutput(text).text;
+		// F-3: pre-cap before normalizing (the bounded path flag-on uses) so a whole skim span/ZWJ run cannot make normalizeCheckedOutput's per-point lookahead quadratic/unbounded.
+		const boundedInfo = preCapRaw(text, cap);
+		const preNorm = boundedInfo.text;
+		let normalized = normalizeCheckedOutput(preNorm).text;
+		// F-2: chars normalize strips from retained head/tail (balanced isolates included) were counted retained by shrink/emission; add them to the genuine marker (closest to the 60/40 split, as recutMarkedOmitted selects) even when the stripped text then fits cap.
+		let adjustedOmitted: number | undefined;
+		{
+			const markerRe = /\n… omitted (\d+) chars …\n/g;
+			const genuine = (s: string): RegExpExecArray | null => {
+				let best: RegExpExecArray | null = null;
+				let bestDev = Infinity;
+				let m: RegExpExecArray | null;
+				markerRe.lastIndex = 0;
+				while ((m = markerRe.exec(s)) !== null) {
+					const h = m.index;
+					const t = s.length - m.index - m[0].length;
+					const dev = Math.abs(h - (h + t) * 0.6) + Math.abs(t - (h + t) * 0.4);
+					if (dev < bestDev) { bestDev = dev; best = m; }
+				}
+				return best;
+			};
+			const preM = genuine(preNorm);
+			const postM = genuine(normalized);
+			if (preM !== null && postM !== null) {
+				const known = priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted : 0;
+				const base =
+					boundedInfo.omitted > 0 ? known + boundedInfo.omitted
+					: priorOmitted === undefined ? Number(preM[1])
+					: priorOmitted > 0 ? priorOmitted
+					: -1;
+				if (base >= 0 && Number.isSafeInteger(base)) {
+					const stripped = Math.max(0, (preNorm.length - preM[0].length) - (normalized.length - postM[0].length));
+					adjustedOmitted = base + stripped;
+					normalized = normalized.slice(0, postM.index) + `\n… omitted ${adjustedOmitted} chars …\n` + normalized.slice(postM.index + postM[0].length);
+				}
+			}
+		}
 		if (normalized.length > cap && /\n… omitted \d+ chars …\n/.test(normalized)) {
-			// Raw-derived text (F-5): any marker here is attacker content, never a trusted add-back; recompute from the true normalized length.
-			const recut = recutMarkedOmitted(normalized, cap, priorOmitted);
+			// Raw-derived text (F-5): any marker here is attacker content, never a trusted add-back; recompute from the true normalized length. An adjusted genuine marker instead supplies its true omission.
+			const recut = recutMarkedOmitted(normalized, cap, adjustedOmitted ?? priorOmitted);
 			if (!/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(recut)) return recut;
 		}
 		return finalizeChecked(normalized, cap);
@@ -2555,9 +2607,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const baselineTokens = Math.ceil(joinedLength / 4);
 			// Skim subject (skim's own cap-independent bound, F-4) is built lazily in the read branch only (F-5): non-read results never pay the SKIM_SCAN_MAX slice copy.
 			const toolName = event.toolName ?? "tool";
-			// F-2: mutating/non-read tools supersede any archived skim for their path; bash may rewrite mentioned paths.
-			if (toolName !== "read" && toolName !== "read_span" && !READONLY_SKIM_TOOLS.has(toolName))
-				evictSkimForInput(event.input, toolName);
+			// F-2/F-1: mutating/non-read skim eviction already ran at handler top for this same input on the success path; do not re-run it (doubled the bounded script read).
 			if (
 				toolName === "read" &&
 				typeof event.input?.path === "string" &&
