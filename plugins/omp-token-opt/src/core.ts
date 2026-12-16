@@ -316,6 +316,19 @@ function closestMarkerIndex(s: string): number {
 	}
 	return best;
 }
+/** True omission of a marker our own headTail/emission/sanitize just inserted, verified against the original length: the claim must exactly satisfy omitted = originalLength - retainedCopied (marker length excluded), however the marker split or any forged content marker looks, or -1. */
+function markedOmittedFor(s: string, originalLength: number): number {
+	if (!Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
+	let o = Math.max(0, originalLength - s.length);
+	for (let i = 0; i < 4; i += 1) {
+		const ml = `\n… omitted ${o} chars …\n`.length;
+		const next = originalLength - (s.length - ml);
+		if (next === o) break;
+		o = next;
+	}
+	if (o < 0 || !s.includes(`\n… omitted ${o} chars …\n`)) return -1;
+	return o;
+}
 /** Omitted claim of the marker closest to the 60/40 split in text a caller just generated (shrink/headTail), or -1 (F-5). */
 function genuineMarkedOmitted(s: string): number {
 	const idx = closestMarkerIndex(s);
@@ -2150,7 +2163,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// F-1: never trust the in-text claim when prior is undefined (raw/non-truncated text): a forged marker must not supply the omission base. Only a preCapRaw-generated marker (boundedInfo.omitted>0) or an explicit prior>0 is trusted.
 				const base =
 					boundedInfo.omitted > 0 ? known + boundedInfo.omitted
-					: priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted
+					: priorOmitted !== undefined && priorOmitted >= 0 ? priorOmitted
 					: -1;
 				// F-1: count units normalize actually drops in retained segments, not net length diff (which counts balance-appended PDIs/synthetic re-openers in preNorm and lets TAB expansion/isolate wraps cancel real stripping). Balance-appended PDIs are excluded via retainedOut; tail synthetic leading openers are excluded; expansions in normalized never subtract.
 				const droppedIn = (seg: string, isTail: boolean): number => {
@@ -2204,8 +2217,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						}
 						else if (FLAG_OFF_CONTROL_RE.test(ch) || (cp >= 0xfe00 && cp <= 0xfe0f && cp !== 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef) || (cp >= 0xd800 && cp <= 0xdfff)) drops += l;
 						else if (cp === 0x200d || cp === 0xfe0f) {
-							const next = i + l < body.length ? (body.codePointAt(i + l) ?? 0) : 0;
-							const keep = cp === 0x200d ? (isEmojiCodePoint(prevCp) && isEmojiCodePoint(next)) : isEmojiCodePoint(prevCp) || (isKeycapBase(prevCp) && next === 0x20e3);
+							const next = i + l < body.length ? (body.codePointAt(i + l) ?? -1) : -1;
+							const keep = cp === 0x200d ? (prevCp >= 0 && next >= 0 && isEmojiCodePoint(prevCp) && isEmojiCodePoint(next)) : (prevCp >= 0 && isEmojiCodePoint(prevCp)) || (isKeycapBase(prevCp) && next === 0x20e3);
 							if (!keep) drops += l;
 						}
 						prev2Cp = prevCp;
@@ -2418,7 +2431,6 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 									// claim can cover the true pre-cap omission: a small forged
 									// claim at a coincidentally exact split must not win over
 									// the genuine pre-cap marker.
-									let best = -1;
 									let bestDev = Infinity;
 									let bestQ = -1;
 									let bestQDev = Infinity;
@@ -2430,12 +2442,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 										if (mm) {
 											const tailChars = Math.max(0, totalChars - headChars - line.length - 1);
 											const dev = Math.abs(headChars - totalChars * 0.6) + Math.abs(tailChars - totalChars * 0.4);
-											if (dev < bestDev) { bestDev = dev; best = li; }
+											if (dev < bestDev) { bestDev = dev; }
 											if (Number(mm[1]) >= flagOffPreOmitted && dev < bestQDev) { bestQDev = dev; bestQ = li; }
 										}
 										headChars += line.length + 1;
 									}
-									return bestQ >= 0 ? bestQ : best;
+									return bestQ;
 								})()
 							: -1;
 					const markerLine = markerIdx >= 0 ? (lines[markerIdx] ?? "") : null;
@@ -2481,14 +2493,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 							? cappedClaim
 							: lineCapDropped
 						: flagOffPreOmitted > 0
-							? flagOffPreOmitted
+							? Math.max(flagOffPreOmitted, markedOmittedFor(normalized, text.length))
 							: -1;
 				const shrunkSpan =
 					cappedLines.length > spanCap ? recutMarkedOmitted(cappedLines, spanCap, spanPrior) : cappedLines;
 				const capped = finalizeAlreadyNormalized(
 					shrunkSpan,
 					spanCap,
-					shrunkSpan === cappedLines ? spanPrior : undefined,
+					spanPrior,
 				);
 				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
 				// telescoping contract as tool results, so capNow() tiers actually tighten.
@@ -2742,7 +2754,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const emitted = sanitizeFlagOff(
 							errTextOff,
 							cap,
-							errEmissionOff ? errEmissionOff.omitted : genuineMarkedOmitted(errTextOff),
+							errEmissionOff ? errEmissionOff.omitted : Math.max(genuineMarkedOmitted(errTextOff), b.length - errTextOff.length, markedOmittedFor(errTextOff, b.length)),
 						);
 						const errBaseline = Math.ceil(b.length / 4);
 						bookTelescoped(errBaseline, errBaseline, emitted);
@@ -2770,7 +2782,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 							const emittedE = sanitizeFlagOff(
 								errTextE,
 								capE,
-								errEmissionE ? errEmissionE.omitted : genuineMarkedOmitted(errTextE),
+								errEmissionE ? errEmissionE.omitted : Math.max(genuineMarkedOmitted(errTextE), be.length - errTextE.length, markedOmittedFor(errTextE, be.length)),
 							);
 							const beBaseline = Math.ceil(be.length / 4);
 							bookTelescoped(beBaseline, beBaseline, emittedE);
@@ -2832,10 +2844,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						// F-8: already-shrunk marked text must not be re-sanitized/recut as raw
 						// (TAB/Cf in retained head/tail only); re-cut preserving its omission.
 						(hasFlagOffControl(text) || FLAG_OFF_CONTROL_RE.test(text))
-							? sanitizeFlagOff(text, capNow(), alreadyNormalized ? (priorOmitted ?? -1) : -1)
+							? sanitizeFlagOff(text, capNow(), alreadyNormalized ? (priorOmitted ?? genuineMarkedOmitted(text)) : -1)
 							: text.length > capNow()
 								? alreadyNormalized
-									? recutMarkedOmitted(text, capNow(), priorOmitted ?? -1)
+									? recutMarkedOmitted(text, capNow(), priorOmitted ?? genuineMarkedOmitted(text))
 									: headTailWithin(text, capNow())
 								: text,
 			});
@@ -3137,7 +3149,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const emitted = sanitizeFlagOff(
 						rbText,
 						cap,
-						rbEmission ? rbEmission.omitted : genuineMarkedOmitted(rbText),
+						rbEmission ? rbEmission.omitted : Math.max(genuineMarkedOmitted(rbText), rb.length - rbText.length, markedOmittedFor(rbText, rb.length)),
 					);
 					const rbBaseline = Math.ceil(rb.length / 4);
 					bookTelescoped(rbBaseline, rbBaseline, emitted);

@@ -89,6 +89,7 @@ function isSupplementaryVariationSelector(cp: number): boolean {
  * a ZWJ component, and a stray FE0F after one is not part of an emoji sequence. Their FE0F-before-U+20E3 case and
  * two-cell width are handled explicitly by the caller (see the FE0F branch and charWidth). */
 export function isEmojiCodePoint(cp: number): boolean {
+	if (cp < 0 || cp > 0x10ffff) return false;
 	if (isKeycapBase(cp)) return false;
 	if (cp < 0x2000) return cp === 0x00a9 || cp === 0x00ae || hasProperty(EMOJI_RE, cp);
 	if (cp >= 0x1f000 && cp <= 0x1faff)

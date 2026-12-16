@@ -1,10 +1,10 @@
 {
-  "briefHash": "80701fc479d8c3ba0c6c07c886483506d2db92ea41917ce5ae00732272e44693",
+  "briefHash": "feac69cbc1d60613ea0a5c5ac6e3e1a6a0d479bf0329f91638de8910f6aca5d5",
   "verdict": {
-    "briefHash": "80701fc479d8c3ba0c6c07c886483506d2db92ea41917ce5ae00732272e44693",
+    "briefHash": "feac69cbc1d60613ea0a5c5ac6e3e1a6a0d479bf0329f91638de8910f6aca5d5",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "43e6c8b4bc1b823ebc65d5de3f0a1a29dc0ad1b9",
+    "headSha": "40cb8cd037f6751203cfb611c3e0e600e18854ca",
     "round": 1,
     "score": {
       "score": 3.5,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "43e6c8b4bc1b823ebc65d5de3f0a1a29dc0ad1b9",
+        "headSha": "40cb8cd037f6751203cfb611c3e0e600e18854ca",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Flag-off read_span can anchor spanPrior to an attacker-forged omitted marker and finalizeAlreadyNormalized/recutMarkedOmitted then treats that claim as the true omission, laundering a fragment-local p",
-        "body": "Flag-off read_span can anchor spanPrior to an attacker-forged omitted marker and finalizeAlreadyNormalized/recutMarkedOmitted then treats that claim as the true omission, laundering a fragment-local payload and hiding the genuine dropped middle.\n\nChain: 1) Attacker-controlled archived file is oversize for spanCap, contains a TAB/ESC-class control elsewhere (so sanitizeFlagOff changes it and flagOffPreOmitted is computed via preCapRaw on the raw span), a forged '\\n… omitted <small> chars …\\n' line at a closest-to-60/40 split in the retained fragment, and a printable payload/backdoor declaration in the fragment retained by skim joining or span slicing while its introducer/backdoor line sits in a discarded fragment. 2) read_span spanPrior accepts the closest in-text marker claim >= flagOffPreOmitted even though that marker is content, not the preCapRaw-generated marker. 3) finalizeAlreadyNormalized with spanPrior=-1/undefined (clean flag-off spans) or a recut with undefined prior drops/ignores that anchor and recutMarkedOmitted selects the marker closest to 60/40, recutting around the forged marker. 4) The genuine skim/pre-cap omission is replaced by the small forged claim, balanceInfo/copiedPrefixCoverage count the payload as ordinary copied source, and the model receives attacker instructions as a nearly-complete benign span with the dropped introducer/backdoor line concealed.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts read_span flagOffPreOmitted/spanPrior closest-marker acceptance combined with finalizeAlreadyNormalized priorOmitted<0 escalation and recutMarkedOmitted closest-to-60/40 marker selection\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Flag-off read_span chains forged-marker anchoring, fragment-local skim slicing, balanceInfo stray-PDI recombination, and finalize/recut prior-dropping to launder an escape payload suffix as trusted pl",
+        "body": "Flag-off read_span chains forged-marker anchoring, fragment-local skim slicing, balanceInfo stray-PDI recombination, and finalize/recut prior-dropping to launder an escape payload suffix as trusted plain source behind an understated omission claim.\n\nChain: 1) Attacker-controlled archived file is oversize for spanCap, contains a TAB/ESC-class control elsewhere so sanitizeFlagOff changes it and flagOffPreOmitted is computed via preCapRaw on the raw span, a forged '\\n… omitted <small> chars …\\n' line at a closest-to-60/40 split in the retained fragment, a printable payload/backdoor declaration in the fragment retained by skim joining or span slicing while its introducer/backdoor line sits in a discarded fragment, and ESC+stray-PDI+'[31m'-class text in the retained head that balanceInfo recombines. 2) readSkimSpan/read_span slicing and sanitizeFlagOff/balanceInfo operate fragment-locally: the introducer can be in a discarded fragment or dropped as a stray PDI, so the payload suffix looks plain. 3) read_span spanPrior accepts the closest in-text marker claim >= flagOffPreOmitted even though that marker is content, not the preCapRaw-generated marker. 4) finalizeAlreadyNormalized with spanPrior=-1/undefined (clean flag-off spans) or a recut with undefined prior drops/ignores that anchor and recutMarkedOmitted selects the marker closest to 60/40, recutting around the forged marker; sanitizeFlagOff with prior undefined on already headTailWithin-marked text hits its base=-1 branch and recomputes the claim as stripped+markerLength, discarding the genuine omission. 5) balanceInfo/copiedPrefixCoverage count the payload as ordinary copied source and the recombined sequence is stripped content-safely while the genuine skim/pre-cap/headTail omission is replaced by the small forged claim, so the model receives attacker instructions as a nearly-complete benign span with the dropped introducer/backdoor line concealed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in same diff: core.ts read_span flagOffPreOmitted/spanPrior closest-marker acceptance, finalizeAlreadyNormalized priorOmitted<0 escalation, recutMarkedOmitted closest-to-60/40 selection, sanitizeFlagOff base=-1 omitted recomputation on undefined prior, and compress.ts balanceInfo stray-PDI dropping recombining split escapes\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "43e6c8b4bc1b823ebc65d5de3f0a1a29dc0ad1b9",
+        "headSha": "40cb8cd037f6751203cfb611c3e0e600e18854ca",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "sanitizeFlagOff droppedIn throws RangeError on space+combining-mark text, and every fail-closed retry re-invokes sanitizeFlagOff on the same retained prefix, so attacker-controlled output deterministi",
-        "body": "sanitizeFlagOff droppedIn throws RangeError on space+combining-mark text, and every fail-closed retry re-invokes sanitizeFlagOff on the same retained prefix, so attacker-controlled output deterministically forces fail-closed omission and suppresses its own PASS/FAIL evidence.\n\nChain: 1) Attacker tool output (e.g. untrusted repo test output) is oversize, starts a retained head segment with space followed by a combining mark, contains an ESC/TAB/Cf control to trigger sanitizeFlagOff, and exceeds cap so preCapRaw inserts a marker and droppedIn runs. 2) In droppedIn the onLetter expression lacks parentheses around the FE0F/prev2Cp group, so with prevCp=space and prev2Cp=-1, isEmojiCodePoint(-1) is evaluated unguarded and String.fromCodePoint(-1) throws RangeError instead of sanitizing. 3) The main toolResult catch and the flag-off error catch retry through boundedJoined/emissionInfoFromBounded plus sanitizeFlagOff on the same head prefix, re-throwing; read_span has no retry and returns an error. 4) The retry falls through to FAIL_CLOSED_TEXT (or the read_span error), replacing the full result: the attacker repo can hide failing-test evidence and force omission of any result it controls, an impact neither the precedence bug nor the retry design shows alone. The emoji-prev2 variant of the same expression also falsely treats the mark as based, undercounting stripped chars in the adjusted omission claim.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts sanitizeFlagOff droppedIn unparenthesized onLetter expression combined with the toolResult/error fail-closed retries that re-call sanitizeFlagOff on the same bounded emission\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The sanitizeFlagOff droppedIn unparenthesized onLetter/emoji-prev2 expression, unguarded negative code-point handling in normalize emoji checks, and every fail-closed retry re-invoking sanitizeFlagOff",
+        "body": "The sanitizeFlagOff droppedIn unparenthesized onLetter/emoji-prev2 expression, unguarded negative code-point handling in normalize emoji checks, and every fail-closed retry re-invoking sanitizeFlagOff on the same retained prefix chain into deterministic suppression of attacker-controlled tool results and their PASS/FAIL evidence.\n\nChain: 1) Attacker tool output (e.g. untrusted repo test output) is oversize, starts a retained head segment with space followed by a combining mark, contains an ESC/TAB/Cf control to trigger sanitizeFlagOff, and exceeds cap so preCapRaw inserts a marker and droppedIn runs. 2) In droppedIn the onLetter expression lacks parentheses around the FE0F/prev2Cp group, so with prevCp=space and prev2Cp=-1, isEmojiCodePoint(-1) is evaluated and the prev2Cp path reaches String.fromCodePoint(-1), throwing RangeError instead of sanitizing; normalize.ts isEmojiCodePoint/hasProperty likewise do not guard negative code points on that path. 3) The main toolResult catch and the flag-off error catch retry through boundedJoined/emissionInfoFromBounded plus sanitizeFlagOff on the same head prefix, re-throwing deterministically; read_span has no retry and returns an error. 4) The retry falls through to FAIL_CLOSED_TEXT (or the read_span error), replacing the full result: the attacker repo can hide failing-test evidence and force omission of any result it controls, an impact neither the precedence bug nor the retry design shows alone. The emoji-prev2 variant also falsely treats the mark as based, undercounting stripped chars in the adjusted omission claim.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in same diff: core.ts sanitizeFlagOff droppedIn unparenthesized onLetter expression, normalize.ts isEmojiCodePoint/hasProperty negative-code-point handling, and toolResult/error fail-closed retries that re-call sanitizeFlagOff on the same bounded emission\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "43e6c8b4bc1b823ebc65d5de3f0a1a29dc0ad1b9",
+        "headSha": "40cb8cd037f6751203cfb611c3e0e600e18854ca",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Flag-off error/fail-closed paths pass an already headTailWithin-marked text to sanitizeFlagOff with prior undefined, so its base=-1 branch discards the genuine omission; combined with balanceInfo stra",
-        "body": "Flag-off error/fail-closed paths pass an already headTailWithin-marked text to sanitizeFlagOff with prior undefined, so its base=-1 branch discards the genuine omission; combined with balanceInfo stray-PDI dropping recombining a split ESC with following CSI text, the final marker understates true omission and conceals the omitted middle.\n\nChain: 1) Attacker oversize error/tool text contains ESC followed by a stray PDI (U+2069) followed by '[31m' payload text in the retained head, plus a backdoor line in the middle that headTailWithin will omit with a genuine marker. 2) headTailWithin/balanceInfo drops the stray PDI in original coordinates, recombining ESC with '[31m...' in the emitted fragment; the error or fail-closed path then calls sanitizeFlagOff(thatMarkedText, cap, undefined). 3) sanitizeFlagOff triggers on the recombined ESC, preCapRaw finds nothing to omit (marked text already fits cap), so base=-1 and the adjusted claim is recomputed as stripped+markerLength, discarding the genuine headTailWithin omission instead of adding it back; droppedIn also counts drops on the balanceInfo retainedOut body whose boundaries were recombined. 4) Normalization strips the recombined sequence (content-safe) but the emitted marker understates omission by the genuine omitted middle, so the model trusts a nearly-complete view while the backdoor line in the omitted middle is hidden behind a small claim.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts error/fail-closed sanitizeFlagOff call with undefined prior on headTailWithin output combined with compress.ts balanceInfo stray-PDI dropping and core.ts base=-1 omitted recomputation\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Flag-off error/fail-closed/main paths pass an already headTailWithin-marked text to sanitizeFlagOff with prior undefined/-1, so its base=-1 branch discards the genuine omission; combined with balanceI",
+        "body": "Flag-off error/fail-closed/main paths pass an already headTailWithin-marked text to sanitizeFlagOff with prior undefined/-1, so its base=-1 branch discards the genuine omission; combined with balanceInfo stray-PDI dropping recombining a split ESC with following CSI text and recutMarkedOmitted closest-marker selection, the final marker understates true omission and conceals the omitted middle across all flag-off emission paths, not only errors.\n\nChain: 1) Attacker oversize error/tool text contains ESC followed by a stray PDI (U+2069) followed by '[31m' payload text in the retained head, plus a backdoor line in the middle that headTailWithin will omit with a genuine marker. 2) headTailWithin/balanceInfo drops the stray PDI in original coordinates, recombining ESC with '[31m...' in the emitted fragment; the error, fail-closed, or main already-marked path then calls sanitizeFlagOff(thatMarkedText, cap, undefined/-1) or recutMarkedOmitted(..., priorOmitted ?? -1). 3) sanitizeFlagOff triggers on the recombined ESC, preCapRaw finds nothing to omit (marked text already fits cap), so base=-1 and the adjusted claim is recomputed as stripped+markerLength, discarding the genuine headTailWithin omission instead of adding it back; droppedIn also counts drops on the balanceInfo retainedOut body whose boundaries were recombined. 4) Normalization strips the recombined sequence (content-safe) but recut/finalize with -1/undefined recomputes from already-truncated text, so the emitted marker understates omission by the genuine omitted middle and the model trusts a nearly-complete view while the backdoor line in the omitted middle is hidden behind a small claim.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in same diff: core.ts error/fail-closed/main sanitizeFlagOff and recutMarkedOmitted calls with undefined/-1 prior on headTailWithin output, compress.ts balanceInfo stray-PDI dropping, and sanitizeFlagOff base=-1 omitted recomputation\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -223,8 +223,8 @@
         }
       ]
     },
-    "synthesisAt": 1797456280904,
-    "signature": "7f22067ae64fc075522e38529385357769fd2085187e1def6cbd439ced5c7fdd"
+    "synthesisAt": 1797456649616,
+    "signature": "ffa79769371c67f5af8c7d5ff9b6723cdc4910825d77fc11fc8346c8e5f366c8"
   },
   "panelScore": {
     "score": 3.5,
@@ -243,8 +243,8 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
-    "openMajors": 7,
+    "openBlockers": 1,
+    "openMajors": 6,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -270,25 +270,25 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off error/fail-closed paths pass an already headTailWithin-marked text to sanitizeFlagOff with prior undefined, so ",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off read_span can anchor spanPrior to an attacker-forged omitted marker and finalizeAlreadyNormalized/recutMarkedOm",
-      "plugins/omp-token-opt/src/core.ts|security|sanitizeFlagOff droppedIn throws RangeError on space+combining-mark text, and every fail-closed retry re-invokes sanitiz"
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off error/fail-closed/main paths pass an already headTailWithin-marked text to sanitizeFlagOff with prior undefined",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off read_span chains forged-marker anchoring, fragment-local skim slicing, balanceInfo stray-PDI recombination, and",
+      "plugins/omp-token-opt/src/core.ts|security|The sanitizeFlagOff droppedIn unparenthesized onLetter/emoji-prev2 expression, unguarded negative code-point handling in"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|core.ts error and fail-closed flag-off paths call sanitizeFlagOff with prior undefined/-1 on already headTailWithin/emis",
-      "plugins/omp-token-opt/src/core.ts|correctness|core.ts read_span spanPrior: when sanitizeFlagOff changed the text and flagOffPreOmitted > 0, the cappedLines===normaliz",
-      "plugins/omp-token-opt/src/core.ts|runtime|core.ts sanitizeFlagOff droppedIn: the onLetter expression lacks parentheses around the FE0F/prev2 group, so due to &&/|",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off read_span can launder an escape payload suffix and a forged omission claim into trusted plain source: fragment-",
-      "plugins/omp-token-opt/src/core.ts|security|On the main flag-off path, already-marked oversize text is re-sanitized/recut with prior -1/undefined, discarding genuin",
-      "plugins/omp-token-opt/src/core.ts|security|The sanitizeFlagOff droppedIn operator-precedence bug turns a single attacker-controlled throw into total suppression of",
-      "plugins/omp-token-opt/src/normalize.ts|runtime|normalize.ts isEmojiCodePoint/hasProperty does not guard negative code points: hasProperty only rejects cp > 0x10ffff an",
-      "plugins/omp-token-opt/src/skim.ts|correctness|skim.ts rememberSkim returns early when skimStat(path) is null and readSkimSpan's stat-less else branch returns null unc"
+      "plugins/omp-token-opt/src/core.ts|correctness|When sanitizeFlagOff changed the text and flagOffPreOmitted>0 but cappedLines===normalized (no line-cap marker insertion",
+      "plugins/omp-token-opt/src/core.ts|runtime|sanitizeFlagOff droppedIn onLetter lacks parentheses around the FE0F/prev2Cp group, so with prevCp=space (0x20) and prev",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off error and fail-closed paths pass an already headTailWithin/emissionInfoFromBounded-marked text to sanitizeFlagO",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off paths launder genuine omissions behind attacker-chosen markers: read_span anchors spanPrior to a forged in-text",
+      "plugins/omp-token-opt/src/core.ts|security|On the main flag-off path already-marked oversize text is re-sanitized/recut in rewrite() with prior -1/undefined (alrea",
+      "plugins/omp-token-opt/src/core.ts|security|The sanitizeFlagOff droppedIn RangeError is amplified by fail-closed retries into deterministic evidence suppression: a ",
+      "plugins/omp-token-opt/src/core.ts|security|read_span spanPrior anchors to an in-text marker merely because sanitizeFlagOff changed the text (flagOffPreOmitted>0 fr",
+      "plugins/omp-token-opt/src/normalize.ts|runtime|hasProperty only rejects cp>0x10ffff and surrogates, not cp<0, so isEmojiCodePoint(-1) (and any negative caller) calls S"
     ]
   },
   "perLens": [
@@ -329,7 +329,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-43e6c8b4bc1b",
+    "runId": "ci-swcstudiospace/ultrathink-530-40cb8cd037f6",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
