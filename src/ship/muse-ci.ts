@@ -456,6 +456,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// The most recent round's five-suite record, for the verdict's
 	// shadow section. Empty until a round reconciles.
 	let lastCiSuitesInfo: CiSuitesVerdictInfo | undefined;
+	// F-51: quarantine block consumed here -- a blocked round must never arm/merge or collect a patch.
+	let ciSuitesBlocked = false;
 	// Folds one completed round into the ledger: assigns finding ids, stamps
 	// them back onto the round's comments (the fix loop binds to the ids),
 	// and computes the round's driver score from the ledger's open findings.
@@ -553,6 +555,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				confidence: result.confidence,
 			});
 			lastCiSuitesInfo = suites.verdictInfo;
+			if (suites.blocked === true || suites.verdictInfo.blocked === true) ciSuitesBlocked = true;
 		} catch {
 			// Recorded inside the session where possible; never fatal here.
 		}
@@ -632,6 +635,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				rounds,
 				reason: `could not re-read PR #${input.prNumber} status before merge`,
 			};
+		}
+		if (ciSuitesBlocked || lastCiSuitesInfo?.blocked === true) {
+			return { status: "blocked", headSha: finalHead, rounds, reason: "trex quarantine: abandoned-live loop or unrestored paths in shared cwd; refusing patch collection/merge" };
 		}
 		const gate = mergeGate({ config, status: fresh, latest });
 		const pushedThisRun = finalHead !== startHead;

@@ -1081,11 +1081,16 @@ export async function createCiSuitesSession(
 				abandonedStillLive = true;
 				trexLoopQuarantined = true;
 			} else {
-				// F-45: never clear quarantine on settlement alone -- an
-				// UNRESTORED artefact (or the on-disk marker it wrote)
-				// keeps later rounds out of the shared cwd.
-				if (artefactHasUnrestored(settledArtefact)) quarantineCwdForUnrestored(cwd);
-				trexLoopQuarantined = unrestoredTrexCwds.has(cwd) || trexQuarantineMarkerExists(cwd);
+				// F-52: an explicit clean artefact (hasUnrestoredPaths=false)
+				// clears the early timeout quarantine, like the grace path.
+				const explicitlyClean = typeof settledArtefact === "object" && settledArtefact !== null && (settledArtefact as { hasUnrestoredPaths?: unknown }).hasUnrestoredPaths === false;
+				if (explicitlyClean && !artefactHasUnrestored(settledArtefact)) {
+					clearQuarantineCwd(cwd);
+					trexLoopQuarantined = false;
+				} else {
+					if (artefactHasUnrestored(settledArtefact)) quarantineCwdForUnrestored(cwd);
+					trexLoopQuarantined = unrestoredTrexCwds.has(cwd) || trexQuarantineMarkerExists(cwd);
+				}
 				if (abandonedTrexLoopsByCwd.get(cwd) === pending) abandonedTrexLoopsByCwd.delete(cwd);
 			}
 		}

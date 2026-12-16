@@ -64,6 +64,7 @@ import {
 	type Stats,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { isCredentialEnvName, isForbiddenRequiredArtifact, resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
 import {
@@ -610,6 +611,14 @@ function trexQuarantineMac(secret: Buffer, cwdHash: string, at: string): string 
 		.update(`${cwdHash}\n${at}\n${TREX_QUARANTINE_REASON}`)
 		.digest("hex");
 }
+/** F-48: kernel user-keyring anchor -- not a file, so a same-uid helper sweeping predictable marker paths cannot enumerate/delete it by path. Best-effort (keyctl absent => other anchors still quarantine). */
+function trexQuarantineKeyringDesc(cwd: string): string { return `ultrathink-trextend-quarantine-${trexQuarantineCwdHash(cwd)}`; }
+function keyctlRun(args: readonly string[]): string | null {
+	try { const r = spawnSync("keyctl", [...args], { encoding: "utf8", timeout: 2000 }); return r.status === 0 && typeof r.stdout === "string" ? r.stdout : null; } catch { return null; }
+}
+function writeTrexKeyringAnchor(cwd: string, at: string, mac: string): void { keyctlRun(["add", "user", trexQuarantineKeyringDesc(cwd), `${at}:${mac}`, "@u"]); }
+function readTrexKeyringAnchor(cwd: string): string | null { const out = keyctlRun(["print", "user", trexQuarantineKeyringDesc(cwd)]); return out ? out.trim() : null; }
+function deleteTrexKeyringAnchor(cwd: string): void { const id = keyctlRun(["search", "@u", "user", trexQuarantineKeyringDesc(cwd)]); if (id) keyctlRun(["del", id.trim()]); }
 export function writeTrexQuarantineMarker(cwd: string): void {
 	try {
 		// F-48: no secret (unsafe state dir) must still write bare anchors.
@@ -632,6 +641,7 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 		// F-48: primary failure (e.g. planted dir at marker path) must not
 		// abort the remaining independent anchors below.
 		try { writeFileNoFollow(abs, content); } catch { /* anchors below still run */ }
+		try { writeTrexKeyringAnchor(cwd, at, trexQuarantineMac(secret, cwdHash, at)); } catch { /* best-effort keyring anchor */ }
 		try {
 			// F-48: per-cwd secret anchor -- its fresh presence alone proves
 			// a quarantine was issued for this cwd (MarkerExists fail-closed).
@@ -745,6 +755,7 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 /** F-48: clear quarantine for a cwd whose loop settled cleanly within
  * grace after a timeout quarantine was written early for crash safety. */
 export function clearTrexQuarantineMarker(cwd: string): void {
+	try { deleteTrexKeyringAnchor(cwd); } catch { /* absent */ }
 	unrestoredTrexCwds.delete(cwd);
 	try { unrestoredTrexCwds.delete(realpathSync(cwd)); } catch { /* lexical */ }
 	const hash = trexQuarantineCwdHash(cwd);
@@ -835,6 +846,18 @@ export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 			trexQuarantineGitInfoPath(cwd),
 			trexQuarantineParentPath(cwd),
 		];
+		// F-48: keyring anchor authenticates like a marker copy.
+		try {
+			const payload = readTrexKeyringAnchor(cwd);
+			if (payload) {
+				const sep = payload.lastIndexOf(":");
+				if (sep > 0) {
+					const at = payload.slice(0, sep); const mac = payload.slice(sep + 1);
+					const age = Date.now() - Date.parse(at);
+					if (Number.isFinite(age) && age >= -300_000 && age <= TREX_QUARANTINE_TTL_MS && secretsList.some((s) => trexQuarantineMac(s, cwdHash, at) === mac)) return true;
+				}
+			}
+		} catch { /* absent */ }
 		return markerPaths.some((p) => secretsList.some((s) => validAt(p, s)));
 	} catch {
 		return false;
@@ -965,6 +988,15 @@ function isOwnDescendant(pid: number): boolean {
  * matches a stale record, and stale records are pruned on every sweep --
  * the map is never trusted across process reuse. */
 const fixerOwnedPids = new Map<number, string>();
+/** F-47: cwd of the fixer window; a new same-uid pid whose /proc cwd is inside it is fixer-owned even after double-fork reparenting to init (ppid chain gone within one poll). */
+let fixerWindowCwd: string | undefined;
+function pidCwdInside(pid: number, root: string): boolean {
+	try {
+		const cwd = realpathSync(`/proc/${pid}/cwd`);
+		const rootReal = realpathSync(root);
+		return cwd === rootReal || cwd.startsWith(`${rootReal}/`);
+	} catch { return false; }
+}
 function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 	if (before.size === 0) return false;
 	for (const [pid, start] of fixerOwnedPids)
@@ -1016,14 +1048,16 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 		// reparented helpers recorded by the during-session poll) are
 		// victims. Pre-existing processes and unrelated concurrent
 		// same-uid processes are spared.
-		if (before.get(pid) === start && !owned) return false;
-		if (before.get(pid) !== start && !owned && !isOwnDescendant(pid)) return false;
+		// F-47: reparenting race -- a helper that double-forks to init within one poll has no ppid chain to us, but a pid first seen in the fixer window with its cwd inside the checkout is fixer-owned (unrelated concurrent sessions work in other cwds).
+		const cwdOwned = fixerWindowCwd !== undefined && before.get(pid) !== start && pidCwdInside(pid, fixerWindowCwd);
+		if (before.get(pid) === start && !owned && !cwdOwned) return false;
+		if (before.get(pid) !== start && !owned && !cwdOwned && !isOwnDescendant(pid)) return false;
 		try {
 			const status = readFileSync(`/proc/${pid}/status`, "utf8");
 			const m = /^Uid:\s+(\d+)/m.exec(status);
 			if (euid !== undefined && m && Number(m[1]) !== euid) return false;
 		} catch { return false; }
-		if (recorded !== start && isOwnDescendant(pid)) fixerOwnedPids.set(pid, start);
+		if (recorded !== start && (isOwnDescendant(pid) || cwdOwned)) fixerOwnedPids.set(pid, start);
 		return true;
 	};
 	// F-48: freeze (SIGSTOP) before SIGKILL so a forking helper cannot
@@ -3698,6 +3732,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// F-47: a new run's window starts with no owned records -- stale
 			// pid records from an earlier run in this process never carry over.
 			fixerOwnedPids.clear();
+			fixerWindowCwd = input.cwd;
 		}
 		const fixerPidsBefore = firstFixerPidsBefore;
 		// F-47: poll during the session so a helper is recorded (pid + start
@@ -3707,7 +3742,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// time validated) keeps reparented helpers killable in later sweeps.
 		const fixerPoll = setInterval(() => {
 			try { killFixerSpawnedProcesses(fixerPidsBefore); } catch { /* next poll */ }
-		}, 20);
+		}, 5);
 		(fixerPoll as { unref?: () => void }).unref?.();
 		try {
 			fixerResult = await input.fixer(fixerInput, { signal: input.signal });
@@ -3797,6 +3832,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		const hostSecretValues = Object.entries(process.env)
 			.filter(([k, v]) => typeof v === "string" && !innocentEnv.has(k) && (v.length >= 8 || (v.length >= 4 && isCredentialEnvName(k))))
 			.map(([, v]) => v as string);
+		// F-49: credentials in same-uid host files (~/.aws/credentials etc.) are never in process.env -- harvest their values for the audit (boolean only, never published).
+		for (const hf of [join(homedir(), ".aws", "credentials"), join(homedir(), ".netrc"), join(homedir(), ".npmrc"), join(homedir(), ".pypirc"), join(homedir(), ".config", "gh", "hosts.yml"), join(homedir(), ".docker", "config.json"), join(homedir(), ".kube", "config")]) {
+			try {
+				for (const line of readFileSync(hf, "utf8").split("\n")) {
+					const m = /[:=]\s*"?([^"\s]{8,})"?\s*$/.exec(line.trim());
+					if (m && !hostSecretValues.includes(m[1] as string)) hostSecretValues.push(m[1] as string);
+				}
+			} catch { /* absent */ }
+		}
 		// F-50: encoded/fragmented exfiltration must not pass: raw, reversed,
 		// base64/base64url, hex, and separator-stripped (fragmented across
 		// lines/pieces, case-folded) forms of each host secret, in the FULL
@@ -3815,6 +3859,24 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				if (norm.length >= 8) {
 					const rev = [...norm].reverse().join("");
 					if ((afterNorm.includes(norm) && !beforeNorm.includes(norm)) || (afterNorm.includes(rev) && !beforeNorm.includes(rev))) return true;
+				}
+				// F-49: decimal char codes, rot13, base32, \xNN escapes, and single-byte-xor decimal/hex byte sequences.
+				{
+					const bytes = [...Buffer.from(s, "utf8")];
+					const rot13 = s.replace(/[a-zA-Z]/g, (c) => String.fromCharCode((c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26)));
+					const forms = [rot13, bytes.join(" "), bytes.join(","), bytes.join(";"), bytes.map((b) => `\\x${b.toString(16).padStart(2, "0")}`).join(""), bytes.map((b) => `\\u00${b.toString(16).padStart(2, "0")}`).join("")];
+					try { forms.push(Buffer.from(s, "utf8").toString("base32" as BufferEncoding)); } catch { /* unsupported */ }
+					for (const f of forms) if (f.length >= 8 && after.includes(f) && !before.includes(f)) return true;
+					if (s.length >= 8) {
+						const secretBytes = Buffer.from(s, "utf8");
+						const seqs = after.match(/\d{1,3}(?:[ ,;]\d{1,3}){7,}/g) ?? [];
+						for (const seq of seqs) {
+							const nums = seq.split(/[ ,;]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255);
+							if (nums.length < secretBytes.length) continue;
+							const key = (nums[0] as number) ^ (secretBytes[0] as number);
+							if (nums.every((n, i) => i >= secretBytes.length || (n ^ key) === secretBytes[i]) && nums.slice(0, secretBytes.length).every((n, i) => (n ^ key) === secretBytes[i])) return true;
+						}
+					}
 				}
 			}
 			return false;

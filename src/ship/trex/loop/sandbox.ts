@@ -48,6 +48,7 @@ import {
 	type Dirent,
 } from "node:fs";
 import { constants, homedir } from "node:os";
+import { readdir as readdirAsync, readlink as readlinkAsync, realpath as realpathAsync, stat as statAsync } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import { dangerousInterpreterFlag, isCredentialEnvName, isForbiddenRequiredArtifact, type TrexSandboxConfig } from "./config.ts";
 import { redactSecrets } from "../../../redact.ts";
@@ -811,6 +812,50 @@ export function discoverShadowPaths(cwd: string): string[] {
 	return out;
 }
 
+/** F-50: async shadow discovery -- yields every 256 entries so timers (worktree-lock heartbeat) fire during large walks. Mirrors discoverShadowPaths budgets/refusals. */
+export async function discoverShadowPathsAsync(cwd: string): Promise<string[]> {
+	const out: string[] = []; let seen = 0; const deadline = Date.now() + 10_000;
+	const bareSensitiveDir = (name: string): boolean => ["secrets", "secret", "credentials", "credential"].includes(name.toLowerCase());
+	const yieldNow = async (): Promise<void> => { await new Promise<void>((r) => setImmediate(r)); };
+	const walk = async (rel: string, inheritedSensitive = false, ancestorReals: readonly string[] = []): Promise<void> => {
+		if (seen > SHADOW_MAX_ENTRIES) throw new SandboxRefusal("shadow discovery truncated (entry budget); refusing run");
+		let entries: Awaited<ReturnType<typeof readdirAsync>>;
+		try { entries = await readdirAsync(rel ? join(cwd, rel) : cwd, { withFileTypes: true }) as unknown as Dirent[]; } catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+			throw new SandboxRefusal(`shadow discovery unreadable directory "${rel || "."}"; refusing run`);
+		}
+		for (const entry of entries as Dirent[]) {
+			seen += 1;
+			if (seen > SHADOW_MAX_ENTRIES) throw new SandboxRefusal("shadow discovery truncated (entry budget); refusing run");
+			if (seen % 256 === 0) { if (Date.now() > deadline) throw new SandboxRefusal("shadow discovery deadline exceeded; refusing run"); await yieldNow(); }
+			const path = rel ? `${rel}/${entry.name}` : entry.name;
+			if (entry.isSymbolicLink()) {
+				let targetBase = ""; let targetText = ""; let targetReal = ""; let targetIsDir = false;
+				try { targetText = await readlinkAsync(join(cwd, path)); targetBase = targetText.split(/[\\/]/).pop() ?? ""; } catch { /* ignore */ }
+				try { targetReal = await realpathAsync(join(cwd, path)); targetIsDir = (await statAsync(join(cwd, path))).isDirectory(); } catch { /* broken */ }
+				const targetSegs = [...targetText.split(/[\\/]/), ...targetReal.split(/[\\/]/)].filter(Boolean);
+				const targetSensitive = isSensitiveName(targetBase) || targetSegs.some((s) => bareSensitiveDir(s)) || targetSegs.some((s) => isSensitiveName(s, true)) || targetSegs.some((s) => /(secret|credential|passwd|password|vault|token|api[-_]?key|private[-_]?key)/i.test(s));
+				if (inheritedSensitive || isSensitiveName(entry.name, targetIsDir) || isSensitiveName(entry.name) || targetSensitive) {
+					if (out.length >= SHADOW_MAX_EMITTED) throw new SandboxRefusal("shadow discovery truncated (emitted budget); refusing run");
+					out.push(path); continue;
+				}
+				if (targetIsDir && !ancestorReals.includes(targetReal)) await walk(path, inheritedSensitive || bareSensitiveDir(entry.name) || /(secret|credential|passwd|password|vault|token)/i.test(entry.name) || targetSegs.some((s) => bareSensitiveDir(s) || /(secret|credential|passwd|password|vault|token)/i.test(s)), [...ancestorReals, targetReal]);
+				continue;
+			}
+			if (inheritedSensitive || isSensitiveName(entry.name, entry.isDirectory())) {
+				if (out.length >= SHADOW_MAX_EMITTED) throw new SandboxRefusal("shadow discovery truncated (emitted budget); refusing run");
+				out.push(path); continue;
+			}
+			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git") {
+				let dirReal = path; try { dirReal = await realpathAsync(join(cwd, path)); } catch { /* lexical */ }
+				if (!ancestorReals.includes(dirReal)) await walk(path, inheritedSensitive || bareSensitiveDir(entry.name) || /(secret|credential|passwd|password|vault|token)/i.test(entry.name), [...ancestorReals, dirReal]);
+			}
+		}
+	};
+	await walk("");
+	return out;
+}
+
 export function createSandboxRunner(
 	config: TrexSandboxConfig,
 	sourceEnv: NodeJS.ProcessEnv = process.env,
@@ -1051,7 +1096,7 @@ export function createSandboxRunner(
 				// heartbeat during a walk). The per-entry deadline inside
 				// discoverShadowPaths bounds the single walk; a second walk
 				// doubled the worst-case event-loop block.
-				const shadowPaths = discoverShadowPaths(options.cwd);
+				const shadowPaths = await discoverShadowPathsAsync(options.cwd);
 				const bwrapArgs = buildTrexSandboxArgs(command, {
 					cwd: options.cwd,
 					env,

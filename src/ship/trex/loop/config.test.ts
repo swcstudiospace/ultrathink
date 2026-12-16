@@ -118,12 +118,12 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 	});
 
 	test("F-45/F-46: credential env names and forbidden required artifacts are rejected", () => {
-		for (const n of ["GH_TOKEN", "MUSE_OAUTH_TOKEN", "AWS_SECRET_ACCESS_KEY", "MY_API_KEY", "OTEL_EXPORTER_OTLP_HEADERS", "APP_URL", "SERVICE_URI", "DB__URL", "FOO--URI", "JWT", "API_JWT", "MNEMONIC", "SEED_PHRASE", "TOTP", "OTP", "MY_OTP_CODE", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "CACHEURL", "WEBHOOKURL", "ELASTICSEARCHURL", "DB_HOSTS", "MY_ENDPOINT", "SEARCH_HOSTS"]) {
+		for (const n of ["GH_TOKEN", "MUSE_OAUTH_TOKEN", "AWS_SECRET_ACCESS_KEY", "MY_API_KEY", "OTEL_EXPORTER_OTLP_HEADERS", "APP_URL", "SERVICE_URI", "DB__URL", "FOO--URI", "JWT", "API_JWT", "MNEMONIC", "SEED_PHRASE", "TOTP", "OTP", "MY_OTP_CODE", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "CACHEURL", "WEBHOOKURL", "ELASTICSEARCHURL", "DB_HOSTS", "MY_ENDPOINT", "SEARCH_HOSTS", "DB_CREDS", "CREDS", "SESSIONID", "COOKIES", "MYAPIKEY"]) {
 			const bad = structuredClone(fixture) as { sandbox: { envAllowlist: string[] } };
 			bad.sandbox.envAllowlist = ["PATH", n];
 			expect(() => resolveTrexLoopConfig(bad)).toThrow(/credential/);
 		}
-		for (const a of [".github/workflows/pwn.yml", ".git/hooks/x", "src/foo.test.ts", "package.json"]) {
+		for (const a of [".github/workflows/pwn.yml", ".git/hooks/x", "src/foo.test.ts", "package.json", "build.sbt", "pom.xml", "build.gradle", ".gitmodules", ".cargo/config.toml", "pnpm-workspace.yaml", "pnpmfile.cjs", "patches/dep.patch"]) {
 			const bad = structuredClone(fixture) as { repos: Record<string, { requiredArtifacts: string[] }> };
 			bad.repos["swcstudiospace/katalyst"]!.requiredArtifacts = [a];
 			expect(() => resolveTrexLoopConfig(bad)).toThrow(/requiredArtifacts/);

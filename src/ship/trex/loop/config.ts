@@ -353,6 +353,14 @@ export function isCredentialEnvName(name: string): boolean {
 		|| /(^|[_-])hosts?([_-]|$)/i.test(n)
 		|| /hosts$/i.test(n)
 		|| /endpoint/i.test(n)
+		// F-45 (round 5): delimiter-free concatenations -- DB_CREDS/CREDS,
+		// SESSIONID, COOKIES, MYAPIKEY carry credentials with no segment,
+		// substring token/secret/pass, url/uri/host/endpoint or proxy match.
+		|| /cred/i.test(n)
+		|| /session/i.test(n)
+		|| /cookie/i.test(n)
+		|| /apikey/i.test(n)
+		|| /(^|[_-])auth([_-]|$)/i.test(n)
 		|| n === "AUTH";
 }
 /** F-45: a required artifact must never be a CI-workflow, VCS, credential, or harness path -- writable binds there would persist PR writes into the collected patch. */
@@ -364,6 +372,13 @@ export function isForbiddenRequiredArtifact(path: string): boolean {
 	if (segs.some((s) => s === ".git" || s === ".github" || s === "node_modules")) return true;
 	if (/^(?:\.env(?:\.|$)|.*\.envrc?$)/i.test(base) || /\.(pem|key|p12|pfx|keystore)$/i.test(base)) return true;
 	if (["package.json", "bunfig.toml", "pyproject.toml", "cargo.toml", "go.mod", "deno.json", "deno.jsonc"].includes(base)) return true;
+	// F-46 (round 5): executable build wiring isForbiddenFixerFile forbids
+	// for fixers must never be a writable required artifact either.
+	if (["build.sbt", "pom.xml", "build.gradle", "build.gradle.kts", ".gitmodules", "pnpm-workspace.yaml", "pnpm-workspace.yml"].includes(base)) return true;
+	if (/^pnpmfile(?:[._-].*)?$/i.test(base)) return true;
+	if (segs.some((s) => s.toLowerCase() === ".cargo")) return true;
+	if (segs.some((s) => s.toLowerCase() === "patches") && /\.patch$/i.test(base)) return true;
+	if (/\.patch$/i.test(base) && segs.some((s) => /patch/i.test(s))) return true;
 	if (segs.some((s) => /^(?:test|tests|__tests__|fixture|fixtures|__fixtures__|snapshots?|__snapshots__|__mocks__|mocks?|e2e|cypress|playwright|spec|specs)$/i.test(s))) return true;
 	if (/\.(test|spec)\.[^/]+$/.test(base) || base.endsWith(".snap")) return true;
 	if (/^(?:jest|vitest|playwright|cypress)(\.config)?\./.test(base) || /^tsconfig(\..+)?\.json$/.test(base)) return true;
