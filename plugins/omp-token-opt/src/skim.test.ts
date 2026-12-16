@@ -79,3 +79,19 @@ describe("readSkimSpan matches the split-based reference", () => {
 		}
 	});
 });
+
+describe("readSkimSpan bounds", () => {
+	test("a negative or fractional end cannot return more than 200 lines", () => {
+		clearSkimArchive();
+		rememberSkim("src/big.ts", Array.from({ length: 1000 }, (_, i) => `l${i}`).join("\n"));
+		for (const [start, end] of [
+			[1, -1],
+			[5, -2],
+			[1.5, 900],
+			[-3, 900],
+		] as const) {
+			const out = readSkimSpan("src/big.ts", start, end);
+			expect((out ?? "").split("\n").length).toBeLessThanOrEqual(200);
+		}
+	});
+});

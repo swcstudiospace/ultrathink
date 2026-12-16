@@ -4,6 +4,8 @@ const SKIM_LINE =
 const SKIM_MIN_CHARS = 12_000;
 const SKIM_MAX_LINES = 80;
 const SKIM_ARCHIVE_CAP = 8;
+/** A span never returns more lines than this, whatever the arguments. */
+const SPAN_MAX_LINES = 200;
 const skimArchive = new Map<string, string>();
 
 /** Drop in-memory skim bodies. Does not touch the ledger or disk. */
@@ -32,12 +34,12 @@ export function readSkimSpan(path: string, start: number, end: number): string |
 	const body = skimArchive.get(path);
 	if (body === undefined) return null;
 	const from = start - 1;
-	const to = Math.min(end, start + 199);
+	const to = Math.min(end, start + SPAN_MAX_LINES - 1);
 	// The integer walk below is only equivalent to Array.slice for validated
 	// integer ranges; anything else (fractional, negative-end, non-finite)
 	// keeps the original whole-body slice semantics.
 	if (!Number.isInteger(start) || !Number.isInteger(end) || from < 0 || to < 0)
-		return body.split("\n").slice(from, to).join("\n");
+		return body.split("\n").slice(from, to).slice(0, SPAN_MAX_LINES).join("\n");
 	let pos = 0;
 	for (let skipped = 0; skipped < from; skipped += 1) {
 		const nl = body.indexOf("\n", pos);
