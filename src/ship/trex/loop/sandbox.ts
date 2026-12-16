@@ -1182,23 +1182,10 @@ export function createSandboxRunner(
 				// map it back (exitCode null + signal) except 137/SIGKILL,
 				// which stays a plain numeric exit (OOM/plain exit(137) are
 				// indistinguishable -- see the F-51 test).
-				let mappedSignal = signal ?? termSignal;
-				let effectiveExitCode = exitCode;
-				if (
-					mappedSignal === null &&
-					effectiveExitCode !== null &&
-					effectiveExitCode > 128 &&
-					effectiveExitCode !== 137
-				) {
-					const signo = effectiveExitCode - 128;
-					const name = Object.keys(constants.signals).find(
-						(k) => constants.signals[k as keyof typeof constants.signals] === signo,
-					);
-					if (name !== undefined) {
-						mappedSignal = name;
-						effectiveExitCode = null;
-					}
-				}
+				// F-50: never infer a signal from a numeric code: a plain
+				// exit(143) is indistinguishable from a forwarded SIGTERM.
+				const mappedSignal = signal ?? termSignal;
+				const effectiveExitCode = exitCode;
 				// F-45: no cleanupPrecreated() here -- untouched placeholders
 				// are removed by the loop's restore handling AFTER
 				// classify(), so a legitimately produced empty artifact

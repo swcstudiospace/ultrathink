@@ -1460,6 +1460,9 @@ export async function createCiSuitesSession(
 						abandoned = true;
 						blockedThisRound = true;
 						trexLoopQuarantined = true;
+						// F-45: durable marker now, unconditionally -- a clean
+						// late settlement (or process exit) must not clear it.
+						quarantineCwdForUnrestored(cwd);
 						// F-46/F-49: retain the live promise in the cwd-scoped
 						// registry; the next runRound entry (this or a fresh
 						// session for the same cwd) awaits it before any stage

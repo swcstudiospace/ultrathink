@@ -369,12 +369,12 @@ describe("trex sandbox runner (real child processes)", () => {
 		});
 		expect(result.exitCode).toBe(137);
 		expect(result.signal).toBeFalsy();
-		// F-50: a bwrap-forwarded self-SIGTERM (exit 143) records the signal.
+		// F-50: a plain exit(143) is an ordinary exit, never a signal.
 		const forwarded = await runner(["bun", scriptFile("process.exit(143)")], {
 			cwd: sandboxWorkDir,
 		});
-		expect(forwarded.exitCode).toBeNull();
-		expect(forwarded.signal).toBe("SIGTERM");
+		expect(forwarded.exitCode).toBe(143);
+		expect(forwarded.signal).toBeFalsy();
 	});
 
 	test("F58: host /tmp files are invisible inside and sandbox /tmp writes do not persist on the host", async () => {

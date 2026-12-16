@@ -706,52 +706,49 @@ export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 	}
 }
 export function trexQuarantineMarkerExists(cwd: string): boolean {
-	// F-49: a legacy in-tree marker is removed, never honoured.
-	try {
-		rmSync(join(cwd, TREX_QUARANTINE_MARKER), { force: true });
-	} catch {
-		/* best-effort */
-	}
+	// F-49: pure read -- never mutate the audited checkout (a legacy
+	// in-tree marker is simply never honoured).
 	if (trexQuarantineMarkerIsValid(cwd)) return true;
+	const fresh = (t: number): boolean => {
+		const age = Date.now() - t;
+		return Number.isFinite(age) && age >= -300_000 && age <= TREX_QUARANTINE_TTL_MS;
+	};
+	const freshFile = (p: string): boolean => {
+		try {
+			const st = lstatSync(p);
+			return st.isFile() && fresh(st.mtimeMs);
+		} catch {
+			return false;
+		}
+	};
 	// F-50: fail closed on a present-but-invalid MIRROR (only ever written
 	// on a real quarantine; tampering/deleting its secret or bytes must
 	// not silently clear cross-process quarantine). A lone invalid
 	// primary is still ignored (PR-plantable shape, never honoured).
-	try {
-		if (lstatSync(trexQuarantineMirrorPath(cwd)).isFile()) return true;
-	} catch {
-		/* absent */
-	}
-	// F-47: a surviving .git pointer (state+tmpdir copies and secret
-	// deleted by a same-uid helper) still fails closed.
-	try {
-		if (lstatSync(trexQuarantineGitPointerPath(cwd)).isFile()) return true;
-	} catch {
-		/* absent */
-	}
-	// F-50: surviving journal / .git-config anchors fail closed even when
-	// every marker copy and same-uid HMAC secret was deleted.
+	// F-46: bare anchors honour the same TTL as MAC markers -- an expired
+	// anchor must not permanently suppress TREX for the cwd.
+	if (freshFile(trexQuarantineMirrorPath(cwd))) return true;
+	if (freshFile(trexQuarantineGitPointerPath(cwd))) return true;
 	try {
 		const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
-		if (readFileSync(journal, "utf8").includes(trexQuarantineCwdHash(cwd))) return true;
-	} catch {
-		/* absent */
-	}
+		for (const line of readFileSync(journal, "utf8").split("\n")) {
+			try {
+				const e = JSON.parse(line) as { cwdHash?: unknown; at?: unknown };
+				if (e.cwdHash === trexQuarantineCwdHash(cwd) && typeof e.at === "string" && fresh(Date.parse(e.at))) return true;
+			} catch { /* skip malformed/blank */ }
+		}
+	} catch { /* absent */ }
 	try {
 		const cfg = readFileSync(join(cwd, ".git", "config"), "utf8");
-		if (cfg.includes(`trex-quarantine-${trexQuarantineCwdHash(cwd)}`)) return true;
-	} catch {
-		/* absent */
-	}
-	// F-46: surviving cache/.git-file anchors fail closed even when every
-	// enumerated marker copy and same-uid HMAC secret was deleted.
-	for (const p of [trexQuarantineCachePath(cwd), trexQuarantineGitFilePath(cwd)]) {
-		try {
-			if (lstatSync(p).isFile()) return true;
-		} catch {
-			/* absent */
+		const section = `trex-quarantine-${trexQuarantineCwdHash(cwd)}`;
+		const at = cfg.indexOf(section);
+		if (at >= 0) {
+			const m = /\bat\s*=\s*(\S+)/.exec(cfg.slice(at));
+			if (m && fresh(Date.parse(m[1] as string))) return true;
 		}
-	}
+	} catch { /* absent */ }
+	for (const p of [trexQuarantineCachePath(cwd), trexQuarantineGitFilePath(cwd)])
+		if (freshFile(p)) return true;
 	return false;
 }
 /** F-49: pids alive before the fixer session (Linux /proc; empty elsewhere). */
@@ -770,10 +767,25 @@ function snapshotLivePids(): Set<number> {
 /** F-49: kill process groups spawned during the in-process fixer window
  * (detached helpers included) so none can re-apply a restored edit after
  * restorePaths, in the gap before the outer driver collects the cwd. */
+/** F-48: only ppid-chain descendants of this process are fixer-owned;
+ * concurrent unrelated sessions on a shared host must never be killed. */
+function isOwnDescendant(pid: number): boolean {
+	let cur = pid;
+	for (let depth = 0; depth < 64; depth += 1) {
+		try {
+			const stat = readFileSync(`/proc/${cur}/stat`, "utf8");
+			const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(/\s+/)[1]);
+			if (!Number.isInteger(ppid) || ppid <= 0) return false;
+			if (ppid === process.pid) return true;
+			cur = ppid;
+		} catch { return false; }
+	}
+	return false;
+}
 function killFixerSpawnedProcesses(before: Set<number>): void {
 	if (before.size === 0) return;
 	for (const pid of snapshotLivePids()) {
-		if (before.has(pid) || pid === process.pid) continue;
+		if (before.has(pid) || pid === process.pid || !isOwnDescendant(pid)) continue;
 		try {
 			process.kill(-pid, "SIGKILL");
 		} catch {
@@ -1454,17 +1466,11 @@ async function restorePaths(
 			// F-49: alias of a baseline canonical path -- spare entirely
 			// (no deletion AND no unrestored report).
 			if (aliasOfBaseline(seenAbs)) continue;
-			try {
-				if (
-					!aliasOfBaseline(seenAbs) &&
-					(!hasSymlinkAncestor(seenAbs) ||
-						resolveContained(seenAbs) ||
-						baselineLinksUnchanged(seenAbs))
-				)
-					removePathNoFollow(seenAbs);
-			} catch {
-				/* reported unrestored below */
-			}
+			// F-47: never delete a seen-but-unfingerprinted pre-existing
+			// path (frontier shift can make it look changed; no bytes are
+			// captured to restore it). Sparing + unrestored quarantine is
+			// the fail-closed direction.
+			void seenAbs;
 			unrestored.push(path);
 			fingerprintCache.delete(seenAbs);
 			continue;
@@ -1994,7 +2000,12 @@ async function snapshotTree(
 						// Capture reads below use the target only when captureContents;
 						// relatime atime bumps from other readers are the accepted
 						// fail-closed direction for links (audit, not silent trust).
-						suffix = `:t:${tStat.mode}:${tStat.size}:${tStat.mtimeMs}:${tStat.ctimeMs}:${tStat.ino}`;
+						// F-46: an outside-root dir target churns ordinarily;
+						// fingerprint only the link text for it, never its stat.
+						suffix =
+							tStat.isDirectory() && !snapTargetInside(abs)
+								? ":t:outside-dir"
+								: `:t:${tStat.mode}:${tStat.size}:${tStat.mtimeMs}:${tStat.ctimeMs}:${tStat.ino}`;
 						if (
 							opts.captureContents === true &&
 							snapTargetInside(abs) &&
