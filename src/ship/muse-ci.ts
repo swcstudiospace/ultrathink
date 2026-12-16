@@ -33,6 +33,7 @@ import {
 	type RawFinding,
 	type StageRun,
 } from "./findings.ts";
+import { type ChangedRanges, changedRangesFromDiff } from "./finding-evidence.ts";
 import { createGithub, type Github } from "./github.ts";
 import {
 	buildKbRequestMarker,
@@ -162,6 +163,37 @@ export type MuseCiOutcome =
 	| { status: "armed"; headSha: string; rounds: ReviewResult[]; reason: string }
 	| { status: "blocked"; headSha: string; rounds: ReviewResult[]; reason: string }
 	| { status: "failed"; headSha: string; rounds: ReviewResult[]; reason: string };
+
+/** PR label that suspends the automated fix loop for that PR; review and merge gate are unchanged. */
+export const FIX_LOOP_SUSPEND_LABEL = "muse:no-fix";
+
+function fixLoopSuspended(
+	run: Run,
+	cwd: string,
+	repo: string,
+	prNumber: number,
+	timeoutMs: number,
+): boolean {
+	const labels = run(
+		[
+			"gh",
+			"pr",
+			"view",
+			String(prNumber),
+			"-R",
+			repo,
+			"--json",
+			"labels",
+			"--jq",
+			".labels[].name",
+		],
+		{ cwd, timeoutMs },
+	);
+	return (
+		labels.exitCode === 0 &&
+		labels.stdout.split("\n").some((name) => name.trim() === FIX_LOOP_SUSPEND_LABEL)
+	);
+}
 
 /** One line of a failure message, at most 200 chars (postMuseCheck already redacts its own). */
 function short(text: string): string {
@@ -546,6 +578,58 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// The most recent round's five-suite record, for the verdict's
 	// shadow section. Empty until a round reconciles.
 	let lastCiSuitesInfo: CiSuitesVerdictInfo | undefined;
+	// Raised-head line ranges a later head changed (finding-evidence.ts), one
+	// local `git diff` per pair. A raised head missing locally gets one fetch;
+	// a head that is not a full SHA, a missing commit or a failed diff yields no
+	// evidence, so findings raised on that head stay open rather than clear.
+	// Whitespace-only edits produce no hunk (-w); comment-only edits do count.
+	// The evidence is necessary, not sufficient: a clear also needs the review to
+	// drop the finding on the new head. (muse-review.yml checks out full history.)
+	const changedCache = new Map<string, ChangedRanges | undefined>();
+	const priorHeads = new Set<string>();
+	const FULL_SHA = /^[0-9a-f]{40}$/;
+	const changedSince = (raisedHead: string, reviewedHead: string): ChangedRanges | undefined => {
+		if (raisedHead === reviewedHead) return new Map();
+		// Failures are cached per pair only: a later reviewed head from the
+		// same raised head gets its own diff attempt, so one failed pair
+		// (unavailable head, timeout) cannot poison every later pair.
+		const key = `${raisedHead}..${reviewedHead}`;
+		if (changedCache.has(key)) return changedCache.get(key);
+		// Heads come from model output and a persisted ledger: never let one reach
+		// git as anything but a full SHA, and end the revision list explicitly.
+		const diffArgv = [
+			"git",
+			"-c",
+			"core.quotePath=false",
+			"diff",
+			"-U0",
+			// Whitespace-only edits produce no hunk; without -w they would count as evidence.
+			"-w",
+			"--ignore-blank-lines",
+			"--no-renames",
+			raisedHead,
+			reviewedHead,
+			"--",
+		];
+		let diff: ReturnType<Run> | undefined;
+		if (FULL_SHA.test(raisedHead) && FULL_SHA.test(reviewedHead)) {
+			diff = run(diffArgv, { cwd: input.cwd, timeoutMs });
+			// Fetch only a head this run has already reviewed (a raised head is a head
+			// of this PR's history), never an arbitrary SHA from a seeded ledger.
+			if (diff.exitCode !== 0 && priorHeads.has(raisedHead)) {
+				run(["git", "fetch", "--no-tags", "origin", raisedHead], { cwd: input.cwd, timeoutMs });
+				diff = run(diffArgv, { cwd: input.cwd, timeoutMs });
+			}
+		}
+		const ranges = diff?.exitCode === 0 ? changedRangesFromDiff(diff.stdout) : undefined;
+		if (!ranges) {
+			console.error(
+				`muse-ci: no diff ${raisedHead.slice(0, 12)}..${reviewedHead.slice(0, 12)}; findings raised on ${raisedHead.slice(0, 12)} stay open`,
+			);
+		}
+		changedCache.set(key, ranges);
+		return ranges;
+	};
 	// Folds one completed round into the ledger: assigns finding ids, stamps
 	// them back onto the round's comments (the fix loop binds to the ids),
 	// and computes the round's driver score from the ledger's open findings.
@@ -586,9 +670,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// reconcile inputs; it never re-runs them).
 		const shadowRaws: RawFinding[] = [...raws];
 		lastStageRuns = security.stageRuns;
+		const reviewedHead = result.headSha ?? head;
+		priorHeads.add(reviewedHead);
 		const { raised } = reconcileRound(ledger, raws, {
 			round,
-			headSha: result.headSha ?? head,
+			headSha: reviewedHead,
+			changedSince: (raisedHead) => changedSince(raisedHead, reviewedHead),
 		});
 		// Accepted-risk waivers (Phase 4, SCA): applied to the reconciled
 		// records before scoring, so a waived introduction is on the ledger
@@ -936,6 +1023,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			rounds: [initial],
 			evidence: { files: workflowFiles },
 		});
+		return finish(initial);
+	}
+	// Human kill switch: a PR carrying the suspend label keeps its review and
+	// merge gate but gets no automated fixes (the operator is fixing it by hand
+	// or the fix loop is misbehaving on it). Lookup failure leaves the loop on.
+	if (fixLoopSuspended(run, input.cwd, input.repo, input.prNumber, timeoutMs)) {
+		stopNote = `The PR carries the \`${FIX_LOOP_SUSPEND_LABEL}\` label: the fix loop was not entered. The review stands as the verdict; fix by hand and push.`;
 		return finish(initial);
 	}
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
