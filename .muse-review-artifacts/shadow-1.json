@@ -1,16 +1,16 @@
 {
-  "briefHash": "feac69cbc1d60613ea0a5c5ac6e3e1a6a0d479bf0329f91638de8910f6aca5d5",
+  "briefHash": "570a3cd1a60ef5d65e7ed74434e00c698a84cfac9583f5798ed4f6e8bd520833",
   "verdict": {
-    "briefHash": "feac69cbc1d60613ea0a5c5ac6e3e1a6a0d479bf0329f91638de8910f6aca5d5",
+    "briefHash": "570a3cd1a60ef5d65e7ed74434e00c698a84cfac9583f5798ed4f6e8bd520833",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "40cb8cd037f6751203cfb611c3e0e600e18854ca",
+    "headSha": "16c5425e6e8ff88c9f311d94f32adf8b3adcb153",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 1.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 2,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,7 +25,41 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "40cb8cd037f6751203cfb611c3e0e600e18854ca",
+        "headSha": "16c5425e6e8ff88c9f311d94f32adf8b3adcb153",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts sanitizeFlagOff/droppedIn: variation selectors are intercepted by the MARK_ONLY_RE branch before the FE00-FE0E/E0100-E01EF branch, and prevCp/prev2Cp update even for ",
+        "body": "plugins/omp-token-opt/src/core.ts sanitizeFlagOff/droppedIn: variation selectors are intercepted by the MARK_ONLY_RE branch before the FE00-FE0E/E0100-E01EF branch, and prevCp/prev2Cp update even for code points normalize drops, unlike normalize.ts prevCp/prevSignificantCp which update only on emit. FE00-FE0E and FE0F after a non-emoji letter and E0100-E01EF after a letter-like base are stripped by normalizeCheckedOutput but counted as 0 dropped here, understating the adjusted omission claim; preserved FE0F/ZWJ/skin-tone/keycap sequences after an intervening mark are conversely counted as dropped. The flag-off invariant omitted == inputLength - retainedCopied fails for selector/mark-heavy retained segments.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "16c5425e6e8ff88c9f311d94f32adf8b3adcb153",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts normalizeCheckedBounded, read_span spanPrior and the main recut paths: the prior passed to recutMarkedOmitted/finalizeAlreadyNormalized is only preCapRaw truncation (",
+        "body": "plugins/omp-token-opt/src/core.ts normalizeCheckedBounded, read_span spanPrior and the main recut paths: the prior passed to recutMarkedOmitted/finalizeAlreadyNormalized is only preCapRaw truncation (knownPriorOmitted + boundedInfo.omitted). Chars stripped by normalizeCheckedOutput from retained head/tail segments (short ESC/C1 sequences and Cf/selectors fully inside retained ranges) are never added to the final marker claim, unlike sanitizeFlagOff which adds droppedIn. The final omitted count therefore understates missing characters versus the raw input/span by the stripped count in retained segments, mixing a raw-coordinate prior with normalized-coordinate recut drops.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "16c5425e6e8ff88c9f311d94f32adf8b3adcb153",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
@@ -43,10 +77,10 @@
         "rubricVersion": "v2"
       },
       {
-        "id": "F-2",
+        "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "40cb8cd037f6751203cfb611c3e0e600e18854ca",
+        "headSha": "16c5425e6e8ff88c9f311d94f32adf8b3adcb153",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
@@ -64,10 +98,10 @@
         "rubricVersion": "v2"
       },
       {
-        "id": "F-3",
+        "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "40cb8cd037f6751203cfb611c3e0e600e18854ca",
+        "headSha": "16c5425e6e8ff88c9f311d94f32adf8b3adcb153",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
@@ -93,8 +127,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 4 confidence 0.6"
       },
       {
         "stage": "claude",
@@ -223,14 +257,14 @@
         }
       ]
     },
-    "synthesisAt": 1797456649616,
-    "signature": "ffa79769371c67f5af8c7d5ff9b6723cdc4910825d77fc11fc8346c8e5f366c8"
+    "synthesisAt": 1797457251966,
+    "signature": "7b852d9564564bb0e88cf7cda1b022c009012f7f36975a1ddc26dc4fee9c4435"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 2,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -241,13 +275,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 0.5,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 6,
-    "openMinors": 1,
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -270,7 +304,7 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
@@ -278,17 +312,17 @@
     "panelOnly": [
       "plugins/omp-token-opt/src/core.ts|security|Flag-off error/fail-closed/main paths pass an already headTailWithin-marked text to sanitizeFlagOff with prior undefined",
       "plugins/omp-token-opt/src/core.ts|security|Flag-off read_span chains forged-marker anchoring, fragment-local skim slicing, balanceInfo stray-PDI recombination, and",
-      "plugins/omp-token-opt/src/core.ts|security|The sanitizeFlagOff droppedIn unparenthesized onLetter/emoji-prev2 expression, unguarded negative code-point handling in"
+      "plugins/omp-token-opt/src/core.ts|security|The sanitizeFlagOff droppedIn unparenthesized onLetter/emoji-prev2 expression, unguarded negative code-point handling in",
+      "|correctness|plugins/omp-token-opt/src/core.ts normalizeCheckedBounded, read_span spanPrior and the main recut paths: the prior passe",
+      "|correctness|plugins/omp-token-opt/src/core.ts sanitizeFlagOff/droppedIn: variation selectors are intercepted by the MARK_ONLY_RE bra"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|When sanitizeFlagOff changed the text and flagOffPreOmitted>0 but cappedLines===normalized (no line-cap marker insertion",
-      "plugins/omp-token-opt/src/core.ts|runtime|sanitizeFlagOff droppedIn onLetter lacks parentheses around the FE0F/prev2Cp group, so with prevCp=space (0x20) and prev",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off error and fail-closed paths pass an already headTailWithin/emissionInfoFromBounded-marked text to sanitizeFlagO",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off paths launder genuine omissions behind attacker-chosen markers: read_span anchors spanPrior to a forged in-text",
-      "plugins/omp-token-opt/src/core.ts|security|On the main flag-off path already-marked oversize text is re-sanitized/recut in rewrite() with prior -1/undefined (alrea",
-      "plugins/omp-token-opt/src/core.ts|security|The sanitizeFlagOff droppedIn RangeError is amplified by fail-closed retries into deterministic evidence suppression: a ",
-      "plugins/omp-token-opt/src/core.ts|security|read_span spanPrior anchors to an in-text marker merely because sanitizeFlagOff changed the text (flagOffPreOmitted>0 fr",
-      "plugins/omp-token-opt/src/normalize.ts|runtime|hasProperty only rejects cp>0x10ffff and surrogates, not cp<0, so isEmojiCodePoint(-1) (and any negative caller) calls S"
+      "plugins/omp-token-opt/src/core.ts|correctness|normalizeCheckedBounded sets priorOmitted from preCapRaw omitted but never adds characters that normalizeCheckedOutput s",
+      "plugins/omp-token-opt/src/core.ts|correctness|sanitizeFlagOff droppedIn scans balanceInfo(seg).retainedOut with escapeSequenceEndAt, but balanceInfo drops stray PDIs ",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off error, fail-closed and main paths pass already headTailWithin-marked text to sanitizeFlagOff with prior undefin",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off read_span launders a genuine omission behind an attacker-forged omission marker: fragment-local skim/span slici",
+      "plugins/omp-token-opt/src/core.ts|security|The sanitizeFlagOff droppedIn unparenthesized onLetter/emoji-prev2 expression evaluation, unguarded negative code-point ",
+      "plugins/omp-token-opt/src/core.ts|security|genuineMarkedOmitted derives the trusted priorOmitted for flag-off main/skim already-normalized text solely from the mar"
     ]
   },
   "perLens": [
@@ -301,9 +335,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -329,7 +363,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-40cb8cd037f6",
+    "runId": "ci-swcstudiospace/ultrathink-530-16c5425e6e8f",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

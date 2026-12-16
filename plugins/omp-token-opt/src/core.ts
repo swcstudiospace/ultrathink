@@ -329,6 +329,10 @@ function markedOmittedFor(s: string, originalLength: number): number {
 	if (o < 0 || !s.includes(`\n… omitted ${o} chars …\n`)) return -1;
 	return o;
 }
+/** Trusted omitted for caller-generated marked text of known original length (F-1): never solely the closest marker's claim - a forged marker at the exact split with a small claim must not beat the genuine one, so max against the length-derived claims as the error paths do, or -1. */
+function genuineMarkedOmittedFor(s: string, originalLength: number): number {
+	return Math.max(genuineMarkedOmitted(s), originalLength - s.length, markedOmittedFor(s, originalLength));
+}
 /** Omitted claim of the marker closest to the 60/40 split in text a caller just generated (shrink/headTail), or -1 (F-5). */
 function genuineMarkedOmitted(s: string): number {
 	const idx = closestMarkerIndex(s);
@@ -1952,6 +1956,75 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		return { text: `${head}\n… omitted ${omitted} chars …\n${tail}`, omitted, markerIndex: head.length };
 	}
 
+	/** Units normalizeCheckedOutput drops from retained segment `seg`, judged in seg coordinates (F-2/F-3): escapes via escapeSequenceEndAt(seg) exactly as the normalize scanner walks seg (never the balanceInfo retainedOut, whose stray-PDI drops can recombine ESC+PDI+CSI into a phantom escape); stray PDIs dropped by balance count once; balance-appended PDIs are not in seg and never counted. Mirrors sanitizeFlagOff's droppedIn counting decisions. */
+	function strippedByNormalize(seg: string, isTail: boolean): number {
+		let drops = 0;
+		let prevCp = -1;
+		let prev2Cp = -1;
+		let depth = 0;
+		let leading = true;
+		for (let i = 0; i < seg.length; ) {
+			const cu = seg.charCodeAt(i);
+			if (cu === 0x1b || cu === 0x9b || cu === 0x9d || cu === 0x90 || cu === 0x98 || cu === 0x9e || cu === 0x9f) {
+				const e = Math.max(escapeSequenceEndAt(seg, i), i + 1);
+				drops += e - i;
+				i = e;
+				leading = false;
+				continue;
+			}
+			const cp = seg.codePointAt(i) ?? 0;
+			const l = cp > 0xffff ? 2 : 1;
+			const ch = seg.slice(i, i + l);
+			if (cp === 0x2069 && depth === 0) { drops += 1; i += l; continue; }
+			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) {
+				depth += 1;
+				if (isTail && leading) { i += l; continue; }
+			} else if (cp === 0x2069) depth -= 1;
+			const skinBases = (p: number, p2: number): number => (p === 0xfe0f ? p2 : p);
+			if (cp === 0x0d) { if (seg.charCodeAt(i + l) !== 0x0a) drops += 0; else drops += 1; }
+			else if (cp === 0x09 || cp === 0x0a || cp === 0x0b || cp === 0x0c || cp === 0x85 || cp === 0x2028 || cp === 0x2029) { /* folded/expanded, not dropped */ }
+			else if (cp === 0x20e3) {
+				const ok = isKeycapBase(prevCp) || (prevCp === 0xfe0f && isKeycapBase(prev2Cp));
+				if (!ok) drops += l;
+			}
+			else if (cp >= 0x20d0 && cp <= 0x20ff) drops += l;
+			else if (cp >= 0x1f3fb && cp <= 0x1f3ff) {
+				const b = skinBases(prevCp, prev2Cp);
+				if (!(b >= 0 && !(b >= 0x1f3fb && b <= 0x1f3ff) && isEmojiCodePoint(b))) drops += l;
+			}
+			else if (MARK_ONLY_RE !== null && MARK_ONLY_RE.test(String.fromCodePoint(cp))) {
+				const onLetter =
+					prevCp >= 0 &&
+					LETTER_LIKE_RE !== null &&
+					(LETTER_LIKE_RE.test(String.fromCodePoint(prevCp)) ||
+						isEmojiCodePoint(prevCp) ||
+						isKeycapBase(prevCp) ||
+						(prevCp === 0xfe0f &&
+							prev2Cp >= 0 &&
+							(LETTER_LIKE_RE.test(String.fromCodePoint(prev2Cp)) ||
+								isEmojiCodePoint(prev2Cp) ||
+								isKeycapBase(prev2Cp))));
+				const afterZwjLetter =
+					prevCp === 0x200d &&
+					prev2Cp >= 0 &&
+					LETTER_LIKE_RE !== null &&
+					LETTER_LIKE_RE.test(String.fromCodePoint(prev2Cp));
+				if (!onLetter && !afterZwjLetter) drops += l;
+			}
+			else if (FLAG_OFF_CONTROL_RE.test(ch) || (cp >= 0xfe00 && cp <= 0xfe0f && cp !== 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef) || (cp >= 0xd800 && cp <= 0xdfff)) drops += l;
+			else if (cp === 0x200d || cp === 0xfe0f) {
+				const next = i + l < seg.length ? (seg.codePointAt(i + l) ?? -1) : -1;
+				const keep = cp === 0x200d ? (prevCp >= 0 && next >= 0 && isEmojiCodePoint(prevCp) && isEmojiCodePoint(next)) : (prevCp >= 0 && isEmojiCodePoint(prevCp)) || (isKeycapBase(prevCp) && next === 0x20e3);
+				if (!keep) drops += l;
+			}
+			prev2Cp = prevCp;
+			prevCp = cp;
+			leading = false;
+			i += l;
+		}
+		return drops;
+	}
+
 	function normalizeCheckedBounded(
 		text: string,
 		cap: number,
@@ -1967,7 +2040,26 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		const result = normalizeCheckedOutput(bounded);
 		// Prior omission from the marker preCapRaw just generated (trusted, internal): callers that re-cut the normalized (possibly TAB-expanded) text add this back instead of recomputing from truncated text (F-1/F-2).
 		const preCapped = bounded !== text || knownPriorOmitted > 0;
-		const priorOmitted = (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted;
+		let priorOmitted = (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted;
+		// F-2: units normalize strips from the retained head/tail are true omission too; add them whenever a trusted pre-cap/emission marker is present, or flag-on recut/finalize with this prior understates the emitted marker by the stripped count.
+		if (boundedInfo.omitted > 0 || knownPriorOmitted > 0) {
+			let mIndex = -1;
+			let mLen = 0;
+			if (boundedInfo.omitted > 0 && boundedInfo.markerIndex >= 0) {
+				mIndex = boundedInfo.markerIndex;
+				mLen = `\n… omitted ${boundedInfo.omitted} chars …\n`.length;
+			} else {
+				const gi = closestMarkerIndex(bounded);
+				if (gi >= 0) {
+					const mm = [...bounded.matchAll(/\n… omitted (\d+) chars …\n/g)][gi];
+					if (mm) { mIndex = mm.index; mLen = mm[0].length; }
+				}
+			}
+			if (mIndex >= 0)
+				priorOmitted +=
+					strippedByNormalize(bounded.slice(0, mIndex), false) +
+					strippedByNormalize(bounded.slice(mIndex + mLen), true);
+		}
 		// F-3: pre-cap truncation is not sanitization; callers book it as compress, never normalize.
 		return { text: result.text, sanitized: result.sanitized, preCapped, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0 };
 	}
@@ -2241,9 +2333,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					}
 					return drops;
 				};
+				// F-3: judge escapes in seg coordinates via strippedByNormalize, never balanceInfo retainedOut (stray-PDI drops recombine ESC+PDI+CSI into a phantom escape and overcount kept payload as dropped).
 				const stripped =
-					droppedIn(preNorm.slice(0, preM.index), false) +
-					droppedIn(preNorm.slice(preM.index + preM[0].length), true);
+					strippedByNormalize(preNorm.slice(0, preM.index), false) +
+					strippedByNormalize(preNorm.slice(preM.index + preM[0].length), true);
+				void droppedIn;
 				if (base >= 0 && Number.isSafeInteger(base)) {
 					adjustedOmitted = base + stripped;
 					normalized = normalized.slice(0, postM.index) + `\n… omitted ${adjustedOmitted} chars …\n` + normalized.slice(postM.index + postM[0].length);
@@ -2844,10 +2938,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						// F-8: already-shrunk marked text must not be re-sanitized/recut as raw
 						// (TAB/Cf in retained head/tail only); re-cut preserving its omission.
 						(hasFlagOffControl(text) || FLAG_OFF_CONTROL_RE.test(text))
-							? sanitizeFlagOff(text, capNow(), alreadyNormalized ? (priorOmitted ?? genuineMarkedOmitted(text)) : -1)
+							? sanitizeFlagOff(text, capNow(), alreadyNormalized ? (priorOmitted ?? -1) : -1)
 							: text.length > capNow()
 								? alreadyNormalized
-									? recutMarkedOmitted(text, capNow(), priorOmitted ?? genuineMarkedOmitted(text))
+									? recutMarkedOmitted(text, capNow(), priorOmitted ?? -1)
 									: headTailWithin(text, capNow())
 								: text,
 			});
@@ -3008,6 +3102,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					// pre-cap omission; re-cut with the known prior add-back (mirroring
 					// the main alreadyMarked path) and carry it into rewrite.
 					// F-3: thread the known prior whenever normalizeCheckedBounded ran, not only when preCapped: priorOmitted is its true omission (0 when nothing was pre-capped), and passing it defined makes recutMarkedOmitted ignore any in-text marker claim instead of trusting a forged marker in skimmedRaw.
+					// F-1 (flag-off): never derive the skim prior solely from the closest marker's claim (a forged marker at the exact split wins); max against length-derived claims when shrink actually saved, else -1 (recompute).
 					const skimPrior = skimChecked ? skimChecked.priorOmitted : undefined;
 					const shrunkSkim =
 						skimPrior !== undefined &&
@@ -3021,7 +3116,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 								}
 							: shrinkToolText(skimBase, capNow(), true);
 					const baseline = baselineTokens;
-					const emitted = rewrite(shrunkSkim.text, true, skimPrior);
+					const emitted = rewrite(shrunkSkim.text, true, skimPrior ?? (shrunkSkim.saved > 0 ? genuineMarkedOmittedFor(shrunkSkim.text, skimmedRaw.length) : -1));
 					bookTelescoped(
 						baseline,
 						skimChecked?.sanitized && !skimChecked.preCapped ? baseline - Math.max(0, estimateTokens(skimmedRaw) - estimateTokens(skimBase)) : baseline,
@@ -3059,7 +3154,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const baseline = baselineTokens;
 			// F-3: thread the known prior omission (checked.priorOmitted already includes boundedEmission.omitted) so a balance-expansion recut in finalizeAlreadyNormalized ignores any forged in-text marker claim instead of trusting the marker closest to the 60/40 split.
 			// F-5: shrinkToolText already marked `out` when it saved, so its genuine omission is the known prior; -1 (recompute, never trust a claim) only when shrink returned the raw text unchanged.
-			const emitted = rewrite(out, true, checked ? checked.priorOmitted : boundedEmission ? boundedEmission.omitted : flags.normalizeOutput ? 0 : shrunk.saved > 0 ? genuineMarkedOmitted(out) : -1);
+			const emitted = rewrite(out, true, checked ? checked.priorOmitted : boundedEmission ? boundedEmission.omitted : flags.normalizeOutput ? 0 : shrunk.saved > 0 ? genuineMarkedOmittedFor(out, text.length) : -1);
 			// Returning undefined makes the host emit the FULL original, so this is allowed only when
 			// the true joined length fits the cap and the bounded view is the whole text (F-1);
 			// spendBudget(text) then charges exactly the emitted original.
