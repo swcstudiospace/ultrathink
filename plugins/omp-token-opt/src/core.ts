@@ -425,10 +425,12 @@ function graphemeSafeSlice(text: string, limit: number): string {
 	// full-text scan terminates past `end`, truncate at its introducer (full-text coords)
 	// instead of slicing a fragment whose partial sequence normalizes differently.
 	let escEnd = end;
+	// Search only the bounded fragment (F-3): a regex over full text scans to the next introducer however far past the cut, while seqEnd is judged on full text clamped to just past the cut.
+	const escFrag = text.slice(0, escEnd);
 	ESCAPE_INTRO_RE.lastIndex = 0;
 	{
 		let m: RegExpExecArray | null;
-		while ((m = ESCAPE_INTRO_RE.exec(text)) !== null && m.index < escEnd) {
+		while ((m = ESCAPE_INTRO_RE.exec(escFrag)) !== null && m.index < escEnd) {
 			const seqEnd = escapeSequenceEndAt(text, m.index, escEnd + 1);
 			if (seqEnd > escEnd) {
 				escEnd = m.index;
@@ -518,13 +520,16 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 	const win = joinedSlice(texts, windowStart, tailStart);
 	const lastLf = win.lastIndexOf("\n");
 	if (lastLf === -1 && windowStart > 0) return length;
+	// Judge sequences on an extended fragment past the cut, not the cut fragment alone (F-7): a terminator just past tailStart ends the sequence there in full text too. Same window/LF logic as preCapRaw (F-3/F-7); LF aborts every scanner type, so scanning from lastLf+1 matches the full-text scan alignment. Inconclusive past the lookahead drops the tail.
+	const extEnd = Math.min(length, tailStart + TAIL_ESCAPE_WINDOW);
+	const ext = joinedSlice(texts, windowStart, extEnd);
 	ESCAPE_INTRO_RE.lastIndex = lastLf + 1;
 	let m: RegExpExecArray | null;
-	while ((m = ESCAPE_INTRO_RE.exec(win)) !== null) {
-		const seqEnd = escapeSequenceEndAt(win, m.index);
-		if (seqEnd >= win.length) {
+	while ((m = ESCAPE_INTRO_RE.exec(ext)) !== null && m.index < win.length) {
+		const seqEnd = escapeSequenceEndAt(ext, m.index);
+		if (seqEnd > win.length) {
 			ESCAPE_INTRO_RE.lastIndex = 0;
-			return length;
+			return seqEnd >= ext.length && extEnd < length ? length : windowStart + seqEnd;
 		}
 		ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
 	}
@@ -564,10 +569,22 @@ function emissionFromBounded(
 		const headLen = Math.floor(budget * 0.6);
 		const tailLen = budget - headLen;
 		const head = trimUnterminatedEscape(graphemeSafeSlice(bounded.prefix, headLen));
-		let rawTail =
-			bounded.tail.length > tailLen
-				? bounded.tail.slice(bounded.tail.length - tailLen)
-				: bounded.tail;
+		// F-1: the re-cut can land inside a sequence whose introducer is earlier in bounded.tail; advance past that sequence (bounded.tail is tailLen-bounded by construction) so its payload suffix is never emitted as plain text.
+		let tailOff = bounded.tail.length > tailLen ? bounded.tail.length - tailLen : 0;
+		if (tailOff > 0) {
+			ESCAPE_INTRO_RE.lastIndex = 0;
+			let m: RegExpExecArray | null;
+			while ((m = ESCAPE_INTRO_RE.exec(bounded.tail)) !== null && m.index < tailOff) {
+				const seqEnd = escapeSequenceEndAt(bounded.tail, m.index);
+				if (seqEnd > tailOff) {
+					tailOff = seqEnd;
+					break;
+				}
+				ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
+			}
+			ESCAPE_INTRO_RE.lastIndex = 0;
+		}
+		let rawTail = bounded.tail.slice(tailOff);
 		let drop = 0;
 		if (rawTail.charCodeAt(0) >= 0xdc00 && rawTail.charCodeAt(0) <= 0xdfff) drop = 1;
 		while (drop < rawTail.length) {
@@ -878,12 +895,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// the fragment end and headLen. trimUnterminatedEscape finally guarantees no
 		// partial sequence survives in the retained fragment itself.
 		let headBound = headLen;
-		// Native search jumps between introducers (F-5) instead of a code-unit scan to headBound.
+		// Native search within the bounded head fragment only (F-3), seqEnd judged on full text clamped just past the cut so a long payload is never walked.
+		const headFrag = text.slice(0, headBound);
 		ESCAPE_INTRO_RE.lastIndex = 0;
 		{
 			let m: RegExpExecArray | null;
-			while ((m = ESCAPE_INTRO_RE.exec(text)) !== null && m.index < headBound) {
-				const seqEnd = escapeSequenceEndAt(text, m.index);
+			while ((m = ESCAPE_INTRO_RE.exec(headFrag)) !== null && m.index < headBound) {
+				const seqEnd = escapeSequenceEndAt(text, m.index, headBound + 1);
 				if (seqEnd > headBound) {
 					headBound = m.index;
 					break;
@@ -907,27 +925,31 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// full scan was inside, or drop legitimate tail text after a BEL-terminated
 		// sequence by falling back to the next LF. This scan is linear and agrees
 		// with normalizeCheckedOutput by construction.
-		const dropTail = false;
+		let dropTail = false;
 		{
-			// F-3: bound the tail escape scan to a fixed window before the cut instead of
-			// walking every introducer from offset 0 over unbounded attacker text on every
-			// call. Only a sequence spanning the cut matters: it must start within the
-			// window unless its payload runs past it without BEL/ST/abort, in which case
-			// the retained tail fragment is payload-free text the normalize scan re-checks.
-			// Native search jumps between introducers inside the window.
-			// Scan from the start (F-2): a spanning sequence may begin arbitrarily far before
-			// the cut; native search jumps between introducers and each sequence is jumped over.
-			ESCAPE_INTRO_RE.lastIndex = 0;
-			let m: RegExpExecArray | null;
-			while ((m = ESCAPE_INTRO_RE.exec(text)) !== null && m.index < tailStart) {
-				const seqEnd = escapeSequenceEndAt(text, m.index);
-				if (seqEnd > tailStart) {
-					tailStart = seqEnd;
-					break;
+			// F-3/F-7: bounded window scan identical in logic to escapeAdjustedTailStart, instead of walking every introducer from offset 0 over unbounded text on every call. LF aborts string (C0 abort), CSI (stops at <0x20) and other-ESC (intermediates/final exclude LF) sequences, so the full scanner is aligned at plain text after the last LF before the cut and no sequence starting at/before that LF can span it. No LF in window (and window not at 0) is inconclusive, so drop the tail; a spanning sequence is judged on an extended fragment past the cut and the tail dropped if it runs past the lookahead.
+			const windowStart = Math.max(0, tailStart - TAIL_ESCAPE_WINDOW);
+			const win = text.slice(windowStart, tailStart);
+			const lastLf = win.lastIndexOf("\n");
+			if (lastLf === -1 && windowStart > 0) {
+				dropTail = true;
+			} else {
+				const extEnd = Math.min(text.length, tailStart + TAIL_ESCAPE_WINDOW);
+				const ext = text.slice(windowStart, extEnd);
+				const cutInExt = tailStart - windowStart;
+				ESCAPE_INTRO_RE.lastIndex = lastLf + 1;
+				let m: RegExpExecArray | null;
+				while ((m = ESCAPE_INTRO_RE.exec(ext)) !== null && m.index < cutInExt) {
+					const seqEnd = escapeSequenceEndAt(ext, m.index);
+					if (seqEnd > cutInExt) {
+						if (seqEnd >= ext.length && extEnd < text.length) dropTail = true;
+						else tailStart = windowStart + seqEnd;
+						break;
+					}
+					ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
 				}
-				ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
+				ESCAPE_INTRO_RE.lastIndex = 0;
 			}
-			ESCAPE_INTRO_RE.lastIndex = 0;
 		}
 		if (tailStart < text.length) {
 			const first = text.charCodeAt(tailStart);
@@ -1126,6 +1148,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * recombine an escape, so balancing is the only closure these paths need.
 	 */
 	function finalizeAlreadyNormalized(text: string, cap: number): string {
+		// F-4: balance-only closure is sound only for genuinely escape-free text. Any live introducer (recombined by a shrink/emission cut of raw text) closes through the checked normalize loop instead of shipping as trusted text.
+		if (flags.normalizeOutput && /[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text))
+			return finalizeChecked(text, cap);
 		// Balance-only closure (F-4): never re-run normalizeCheckedOutput here - it strips
 		// shrink-inserted balanced PDIs/re-openers, re-wraps runs fresh, and can expand past
 		// cap or lose isolate pairing. Shrink/balance cuts of already-checked text cannot
@@ -1208,7 +1233,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		name: "read_span",
 		label: "Read span",
 		description: "Return up to 200 archived skim lines for a path. Does not read the filesystem.",
-		parameters: { path: "string", start: "number", end: "number" },
+		parameters: { path: "string", start: "number", end: "number", expectedHash: "string" },
 		async execute(params) {
 			try {
 				const path = params.path;
@@ -1232,7 +1257,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				const text = readSkimSpan(path, start, end);
+				const expectedHash =
+					typeof params.expectedHash === "string" && params.expectedHash.length > 0
+						? params.expectedHash
+						: undefined;
+				const text = readSkimSpan(path, start, end, expectedHash);
 				if (text === null) {
 					return {
 						content: [{ type: "text", text: "token-opt: path not in skim archive" }],
@@ -1429,6 +1458,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	host.on("toolResult", (event) => {
 		try {
 			if (event.toolName === "bash") void refreshRtkDelta();
+			// F-2: any non-read tool result (incl. errors, tools with other/no path fields, bash via scripts/indirection) may have mutated archived files, so evict the whole archive fail-closed; skim entries also re-check on-disk stat at span time.
+			if ((event.toolName ?? "") !== "read" && (event.toolName ?? "") !== "read_span") {
+				if (typeof event.input?.path === "string") forgetSkim(event.input.path);
+				if (event.toolName === "bash" && typeof event.input?.command === "string")
+					forgetSkimMentioned(event.input.command);
+				clearSkimArchive();
+			}
 			if (event.isError) {
 				try {
 					const errTexts = event.texts;

@@ -142,10 +142,40 @@ const ISOLATE_RE = /[\u2066-\u2069]/g;
  * types are innermost and are popped away before any stored opener is touched, so the stored
  * prefix is exact whenever the true depth at `end` is at most the cap.
  */
-function isolateOpenersBefore(text: string, end: number, maxOpeners = 1024): string {
+/** Input coverage of the first `outLen` copied code units of `text` under balanceInfo's mapping (stray PDIs dropped from out, covered at depth 0): exact replacement for out-length arithmetic, which overstates coverage when re-clean drops copied points past interleaved stray PDIs (F-5). */
+function copiedPrefixCoverage(text: string, outLen: number): number {
+	let copied = 0;
+	let depth = 0;
+	let i = 0;
+	let coverage = 0;
+	while (i < text.length && copied < outLen) {
+		const cp = text.codePointAt(i) ?? 0;
+		const len = cp > 0xffff ? 2 : 1;
+		if (cp === 0x2069 && depth === 0) {
+			i += len;
+			continue;
+		}
+		if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
+		else if (cp === 0x2069) depth -= 1;
+		copied += len;
+		i += len;
+		coverage = i;
+	}
+	if (depth === 0) {
+		while (i < text.length && text.codePointAt(i) === 0x2069) i += 1;
+		coverage = i;
+	}
+	return coverage;
+}
+
+function isolateOpenersBeforeInfo(
+	text: string,
+	end: number,
+	maxOpeners = 1024,
+): { openers: string; overflow: number } {
 	const stack: string[] = [];
 	const capOpen = Math.max(0, maxOpeners);
-	if (capOpen === 0) return "";
+	if (capOpen === 0) return { openers: "", overflow: 0 };
 	let overflow = 0;
 	ISOLATE_RE.lastIndex = 0;
 	let m: RegExpExecArray | null;
@@ -160,7 +190,13 @@ function isolateOpenersBefore(text: string, end: number, maxOpeners = 1024): str
 		}
 	}
 	ISOLATE_RE.lastIndex = 0;
-	return stack.join("");
+	return { openers: stack.join(""), overflow };
+}
+
+function isolateOpenersBefore(text: string, end: number, maxOpeners = 1024): string {
+	const info = isolateOpenersBeforeInfo(text, end, maxOpeners);
+	// Depth past the cap cannot be faithfully re-opened (F-6): the stored prefix alone would mis-pair the tail's PDIs and, under the tailLen trim, suppress real tail text. Emit the tail standalone-balanced instead (pre-cut PDIs drop as stray).
+	return info.overflow > 0 ? "" : info.openers;
 }
 
 function looksLikeEditableSource(text: string): boolean {
@@ -347,16 +383,12 @@ export function headTail(text: string, cap: number): string {
 				retained = retained.slice(0, exposed.start);
 		}
 		if (retained !== tailInfo.retainedOut) {
-			const prevInput = tailInfo.retainedInput;
-			const prevOutLen = tailInfo.retainedOut.length;
+			const synthetic = tailOpeners + tailText;
 			tailInfo = balanceInfo(retained, tailLen);
-			// F-6: retained had stray PDIs already dropped; preserve their input coverage so omitted does not count them.
+			// F-5: exact input coverage of the final retained prefix in synthetic coordinates, not out-length arithmetic over dropped stray PDIs/copied points.
 			tailInfo = {
 				...tailInfo,
-				retainedInput: Math.max(
-					tailInfo.retainedInput,
-					prevInput - (prevOutLen - retained.length),
-				),
+				retainedInput: copiedPrefixCoverage(synthetic, tailInfo.retainedOut.length),
 			};
 		}
 	}
@@ -576,15 +608,11 @@ export function headTailWithin(text: string, cap: number): string {
 				retained = retained.slice(0, exposed.start);
 		}
 		if (retained !== tailInfo.retainedOut) {
-			const prevInput = tailInfo.retainedInput;
-			const prevOutLen = tailInfo.retainedOut.length;
+			const synthetic = tailOpeners + tailText;
 			tailInfo = balanceInfo(retained, tailLen);
 			tailInfo = {
 				...tailInfo,
-				retainedInput: Math.max(
-					tailInfo.retainedInput,
-					prevInput - (prevOutLen - retained.length),
-				),
+				retainedInput: copiedPrefixCoverage(synthetic, tailInfo.retainedOut.length),
 			};
 		}
 	}

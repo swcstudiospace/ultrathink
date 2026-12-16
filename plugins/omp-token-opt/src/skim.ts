@@ -1,3 +1,6 @@
+import { statSync } from "node:fs";
+import { resolve } from "node:path";
+
 const SOURCE_EXT = /\.(ts|tsx|js|jsx|py|go|rs)$/;
 const SKIM_LINE =
 	/^(export\s+|function\s+|class\s+|def\s+|type\s+|interface\s+|async\s+function\s+)/;
@@ -13,6 +16,8 @@ interface SkimEntry {
 	body: string;
 	/** Hash of the full original body at archive time (F-2): a span may only be served for that exact version. */
 	hash: string;
+	/** On-disk stat at archive time when the path resolves to a real file (F-2): an external edit changes mtime/size and stales the entry. Null for virtual/unresolvable paths, which stat cannot judge. */
+	stat: { mtimeMs: number; size: number } | null;
 }
 const skimArchive = new Map<string, SkimEntry>();
 
@@ -20,6 +25,20 @@ function skimHash(body: string): string {
 	let h = 5381;
 	for (let i = 0; i < body.length; i += 1) h = ((h * 33) ^ body.charCodeAt(i)) >>> 0;
 	return `${body.length}:${h.toString(16)}`;
+}
+
+function skimStat(path: string): { mtimeMs: number; size: number } | null {
+	try {
+		const st = statSync(resolve(path));
+		return st.isFile() ? { mtimeMs: st.mtimeMs, size: st.size } : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Hash stored for an archived path, or null when unarchived (F-2): callers pass it back as `expectedHash` to pin a span to that exact version. */
+export function skimHashOf(path: string): string | null {
+	return skimArchive.get(path)?.hash ?? null;
 }
 
 /** Drop in-memory skim bodies. Does not touch the ledger or disk. */
@@ -41,7 +60,7 @@ export function rememberSkim(path: string, original: string, maxBody: number = S
 			: SKIM_ARCHIVE_MAX_BODY;
 	const body = original.length > bound ? original.slice(0, bound) : original;
 	if (skimArchive.has(path)) skimArchive.delete(path);
-	skimArchive.set(path, { body, hash: skimHash(original) });
+	skimArchive.set(path, { body, hash: skimHash(original), stat: skimStat(path) });
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
 		const oldest = skimArchive.keys().next().value;
 		if (oldest === undefined) break;
@@ -70,6 +89,14 @@ export function readSkimSpan(
 	const entry = skimArchive.get(path);
 	if (entry === undefined) return null;
 	if (expectedHash !== undefined && entry.hash !== expectedHash) return null;
+	// External edits between archive and span (F-2): a real file whose stat moved (or vanished) stales the entry.
+	if (entry.stat !== null) {
+		const now = skimStat(path);
+		if (now === null || now.mtimeMs !== entry.stat.mtimeMs || now.size !== entry.stat.size) {
+			skimArchive.delete(path);
+			return null;
+		}
+	}
 	const body = entry.body;
 	const from = start - 1;
 	const to = Math.min(end, start + SPAN_MAX_LINES - 1);
@@ -128,7 +155,7 @@ export function skimSource(text: string, path: string, maxScan: number = SKIM_SC
 		const selected = kept.join("\n");
 		const omitted = body.length - selected.length;
 		if (!Number.isSafeInteger(omitted) || omitted < 0) return body;
-		const skimmed = `${selected}\ntoken-opt: skimmed ${omitted} chars`;
+		const skimmed = `${selected}\ntoken-opt: skimmed ${omitted} chars hash ${skimHash(body)}`;
 		if (skimmed.length >= body.length) return body;
 		return skimmed;
 	} catch {

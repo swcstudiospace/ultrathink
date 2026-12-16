@@ -15,7 +15,7 @@ describe("skimSource", () => {
 		expect(out).toContain("export function kept() {");
 		expect(out).not.toContain("const hidden");
 		expect(out).not.toContain("x".repeat(100));
-		expect(out).toMatch(/token-opt: skimmed \d+ chars$/);
+		expect(out).toMatch(/token-opt: skimmed \d+ chars hash \d+:[0-9a-f]+$/);
 		expect(out.length).toBeLessThan(body.length);
 	});
 
