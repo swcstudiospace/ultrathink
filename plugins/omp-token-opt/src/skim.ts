@@ -247,15 +247,15 @@ export function readSkimSpan(
 		} catch {
 			return null;
 		}
-	} else if (expectedHash === undefined || skimStat(key) !== null) {
-		// Stat-less at archive time but the path has since appeared on disk (F-4):
-		// the archived body cannot be proven to be that version, so it stales for
-		// this call without destroying the entry (F-5). While the path remains
-		// unresolved the archived body is served below, but only under an exact
-		// hash pin (F-3): without the archived hash an omitted expectedHash must
+	} else {
+		// Stat-less at archive time: serve from the archive only while the path
+		// remains unresolved AND under an exact hash pin (checked above). If the
+		// path has since appeared on disk (F-4) the archived body cannot be
+		// proven to be that version, so it stales for this call without
+		// destroying the entry (F-5); without a pin an omitted expectedHash must
 		// not serve a stat-less entry as current, since no stat/content check
 		// can prove it unmutated (bash/indirect writes evade mention eviction).
-		return null;
+		if (skimStat(key) !== null || expectedHash === undefined) return null;
 	}
 	const body = entry.body;
 	// Truncated archive (F-7): spans reaching past the retained prefix fail closed

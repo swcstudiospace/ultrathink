@@ -1,5 +1,5 @@
 import { estimateTokens } from "./estimate.ts";
-import { escapeSequenceEndAt } from "./normalize.ts";
+import { escapeSequenceEndAt, trimUnterminatedEscape } from "./normalize.ts";
 
 const NOOP_UNDER = 4000;
 export const DEFAULT_CAP = 6000;
@@ -120,6 +120,17 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 			kept = kept.slice(0, target);
 			const last = kept.charCodeAt(kept.length - 1);
 			if (last >= 0xd800 && last <= 0xdbff) kept = kept.slice(0, -1);
+			let cps = 0;
+			for (let i = 0; i < kept.length; ) {
+				i += (kept.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
+				cps += 1;
+			}
+			bestInput = boundInput[cps] ?? kept.length;
+		}
+		// F-7: a balance trim landing inside an escape sequence must not ship its introducer-free or partial payload as plain text; cut the retained prefix at the introducer (still a prefix of `out`, so coverage remaps by code-point count).
+		const escTrimmed = trimUnterminatedEscape(kept);
+		if (escTrimmed.length < kept.length) {
+			kept = escTrimmed;
 			let cps = 0;
 			for (let i = 0; i < kept.length; ) {
 				i += (kept.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;

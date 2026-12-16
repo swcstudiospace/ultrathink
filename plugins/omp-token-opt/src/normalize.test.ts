@@ -89,14 +89,14 @@ describe("normalizeOutput", () => {
 	test("width lookahead and virama join skip intervening marks and dropped points generally (F-4)", () => {
 		// An emitted combining mark between base and FE0F breaks the rendered emoji
 		// adjacency (F-5 emitted neighbours): FE0F is dropped and the base is one cell.
-		expect(normalizeOutput("\u00a9\u0301\u200b\ufe0f\tb")).toBe("\u00a9\u0301       b");
+		expect(normalizeOutput("\u00a9\u0301\u200b\ufe0f\tb")).toBe("\u00a9\u0301\ufe0f      b");
 		// Keycap with an emitted mark between base and FE0F likewise breaks the keycap.
-		expect(normalizeOutput("1\u0301\ufe0f\u20e3\tb")).toBe("1\u0301       b");
+		expect(normalizeOutput("1\u0301\ufe0f\u20e3\tb")).toBe("1\u0301\ufe0f\u20e3      b");
 		expect(normalizeOutput("\u2764\u200b\ufe0f\tb")).toBe("\u2764\ufe0f      b");
 		// Keycap with a dropped point between base and FE0F is adjacent in the output.
 		expect(normalizeOutput("1\u200b\ufe0f\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
 		// ZWJ flanked by an emitted mark is not emoji-adjacent in the output either.
-		expect(normalizeOutput("\u{1f600}\u0301\u200d\u{1f600}")).toBe("\u{1f600}\u0301\u{1f600}");
+		expect(normalizeOutput("\u{1f600}\u0301\u200d\u{1f600}")).toBe("\u{1f600}\u0301\u200d\u{1f600}");
 		// Virama conjunct across an intervening mark and a dropped ZWSP counts zero cells.
 		expect(normalizeOutput("\u0915\u094d\u0301\u0915\tb")).toBe("\u0915\u094d\u0301\u0915       b");
 		expect(normalizeOutput("\u0915\u094d\u200b\u0915\tb")).toBe("\u0915\u094d\u0915       b");

@@ -1,19 +1,19 @@
 {
-  "briefHash": "d87eda0955ecba84560af8bf4771648eba03080dca162c43a3d1ee605958243b",
+  "briefHash": "951350bb2d591518631c7dbcbee2d9f09c1ee6df0fa0975ed980da2e6622b267",
   "verdict": {
-    "briefHash": "d87eda0955ecba84560af8bf4771648eba03080dca162c43a3d1ee605958243b",
+    "briefHash": "951350bb2d591518631c7dbcbee2d9f09c1ee6df0fa0975ed980da2e6622b267",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "179b7b35f9a7c2de75e2d1812782b81ac38c4673",
+    "headSha": "1764bbc8a999b3daf902854b8588d3171488a043",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
-      "openMinors": 2,
+      "openMajors": 0,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "179b7b35f9a7c2de75e2d1812782b81ac38c4673",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/skim.ts readSkimSpan: early `if (entry.stat === null) return null` makes the later stat-less pinned-serving else-if branch unreachable; virtual/resolver-blind entries (src/sp",
-        "body": "plugins/omp-token-opt/src/skim.ts readSkimSpan: early `if (entry.stat === null) return null` makes the later stat-less pinned-serving else-if branch unreachable; virtual/resolver-blind entries (src/span.ts and src/tabspan.ts in normalize.test.ts, and the stat-less pinned cases in skim.test.ts) always return null/path not in skim archive instead of serving under expectedHash while unresolved.",
+        "headSha": "1764bbc8a999b3daf902854b8588d3171488a043",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Flag-off bounded emission plus marker-recut can ship an escape-payload suffix as plain text: the payload introducer sits in the genuinely omitted middle, so neither the retained tail nor the final bal",
+        "body": "Flag-off bounded emission plus marker-recut can ship an escape-payload suffix as plain text: the payload introducer sits in the genuinely omitted middle, so neither the retained tail nor the final balance-only/introducer gate ever sees a control to strip.\n\nChain: 1) Attacker-controlled tool output is PASS head + a long OSC/DCS/C1 string whose introducer falls in the middle that boundedJoined/preCapRaw will omit + payload suffix + a forged omitted-marker line tuned near the 60/40 split in the retained tail + PASS tail. 2) boundedJoined/emissionFromBounded (flag-off main/error paths) materializes only a head prefix and a true tail; its tail scans are window-bounded and scan only the retained fragment, so a re-cut can land inside the payload and retain only printable suffix bytes. 3) The flag-off main path computes alreadyMarked from that truncated emission and calls recutMarkedOmitted(text, shrinkCap) with priorOmitted undefined instead of -1, so plausible() trusts the closest-split marker claim and the recut head/tail are slices of already-truncated text. 4) The resulting text contains no ESC/C1 introducer, so hasFlagOffControl/sanitizeFlagOff and finalizeAlreadyNormalized's introducer-only gate both pass it as clean. 5) The model receives payload suffix bytes as trusted plain tool text (fake log lines/instructions/links) that no downstream scanner can distinguish from legitimate tail content.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: emissionFromBounded/recutMarkedOmitted scan only bounded.tail/tail fragments for introducers before the cut, while sanitizeFlagOff correctly passes -1 for raw text but the alreadyMarked main path calls recutMarkedOmitted with priorOmitted undefined on raw bounded emission.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "179b7b35f9a7c2de75e2d1812782b81ac38c4673",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart/preCapRaw bounded tail window: no LF in the 16384-char window with windowStart>0 drops the tail even for plain text with no introducer in the ",
-        "body": "plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart/preCapRaw bounded tail window: no LF in the 16384-char window with windowStart>0 drops the tail even for plain text with no introducer in the lookahead; the included oversize cases (300000-char text plus TAIL-MARKER, and 28790-char prefix plus 30000-char OSC plus LEGIT/tail-ok in normalize.test.ts) lose their legitimate tail instead of retaining it or advancing past the terminator.",
+        "headSha": "1764bbc8a999b3daf902854b8588d3171488a043",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "read_span can be made to disclose a small forged omission instead of the true pre-cap omission when CR/TAB expansion forces both the 200-line cap and a spanCap recut: line-cap and claim parsing select",
+        "body": "read_span can be made to disclose a small forged omission instead of the true pre-cap omission when CR/TAB expansion forces both the 200-line cap and a spanCap recut: line-cap and claim parsing select the last marker-like line, which attacker tail content controls.\n\nChain: 1) Attacker-controlled archived file content (via skim/read) contains a PASS head, a huge FAIL/error middle, and a PASS tail carrying bare CRs or TABs plus a forged omitted-marker line after the genuine marker that preCapRaw will insert. 2) readSkimSpan serves the archived body (truncated entries are pinned only over the retained prefix), normalizeCheckedBounded expands CR-to-LF and TABs up to 8x, so the span exceeds both 200 lines and spanCap. 3) cappedLines locates the marker with findLastIndex, so the forged tail marker is treated as the genuine marker: droppedChars from the line cap are added to the forged claim while the genuine preCapRaw claim becomes ordinary head content and is never added back. 4) cappedClaim then takes the last marker match in cappedLines (the forged/adjusted claim) as spanPrior, and recutMarkedOmitted with priorOmitted >= 0 ignores claim size and sets oldOmitted to that small value. 5) finalizeAlreadyNormalized ships the at-cap result balance-only. 6) The model sees PASS head + small omitted count + PASS tail and reasonably treats the withheld FAIL middle as minor, missing the failure in the archived span.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: cappedLines uses findLastIndex and adds droppedChars to whichever marker it finds last, while normalizeCheckedBounded derives priorOmitted from a first-match parse of preCapRaw output - two different marker-selection rules on the same attacker-controlled text, neither bound to provenance.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,88 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "179b7b35f9a7c2de75e2d1812782b81ac38c4673",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: hasSkinBase() judges skin tones by prevCp, so an emitted combining mark between the emoji base and skin tone drops the modifier, while ch",
-        "body": "plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: hasSkinBase() judges skin tones by prevCp, so an emitted combining mark between the emoji base and skin tone drops the modifier, while charWidth() uses prevSignificantCp; this contradicts the included F-6 case expecting U+1F600 U+0301 U+1F3FD preserved at two-cell width.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "179b7b35f9a7c2de75e2d1812782b81ac38c4673",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts main/rtk/error paths: normalizeCheckedBounded priorOmitted is discarded and recutMarkedOmitted(checked.text, cap) is called with priorOmitted undefined; when TAB expa",
-        "body": "plugins/omp-token-opt/src/core.ts main/rtk/error paths: normalizeCheckedBounded priorOmitted is discarded and recutMarkedOmitted(checked.text, cap) is called with priorOmitted undefined; when TAB expansion after emissionFromBounded/preCapRaw distorts the 60/40 marker split beyond plausible() slack, recutMarkedOmitted falls back to headTailWithin and recomputes omitted from already-truncated text, collapsing the true omission count.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "179b7b35f9a7c2de75e2d1812782b81ac38c4673",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts recutMarkedOmitted with priorOmitted undefined trusts the in-text omitted claim of the closest plausible 60/40 marker; on the flag-off main path that text is raw atta",
-        "body": "plugins/omp-token-opt/src/core.ts recutMarkedOmitted with priorOmitted undefined trusts the in-text omitted claim of the closest plausible 60/40 marker; on the flag-off main path that text is raw attacker-controlled boundedSource, so a forged plausible marker in the retained tail can supply the add-back count and understate the hidden middle, unlike sanitizeFlagOff which passes -1.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "179b7b35f9a7c2de75e2d1812782b81ac38c4673",
+        "headSha": "1764bbc8a999b3daf902854b8588d3171488a043",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "On the main/rtk/error paths, a forged omitted marker in attacker-controlled retained tail content can replace the genuine omission count when TAB expansion forces a second recut, collapsing honest dis",
-        "body": "On the main/rtk/error paths, a forged omitted marker in attacker-controlled retained tail content can replace the genuine omission count when TAB expansion forces a second recut, collapsing honest disclosure of a hidden FAIL middle.\n\nChain: 1) Attacker tool output contains a PASS head, a huge FAIL/error middle, and a PASS tail carrying many TABs and a forged marker line positioned so that, after TAB expansion, the pre-forged segment is the closest split to the genuine 60/40 head/tail shape. 2) boundedJoined/emissionFromBounded (or preCapRaw) emits the true large omitted count at/under cap against the unexpanded text. 3) normalizeCheckedOutput expands TABs up to 8x, pushing the already-truncated emission back over cap and skewing the genuine marker split. 4) The main/rtk/error call sites re-cut with recutMarkedOmitted(text, cap) with priorOmitted undefined, so plausible() trusts the selected marker claim (small forged claim >= marker length and within size bounds pass) and selection is by closest 60/40 deviation, not by provenance; the genuine split can fail the 15% slack gate after TAB skew while the tuned forged split passes, or the fallback headTailWithin recomputes omission from the truncated emission alone. 5) oldOmitted becomes the forged small claim (or the fallback second-cut count) with no add-back of the bounded middle, and finalizeAlreadyNormalized ships the result balance-only once length is at cap. 6) The model sees PASS head + small omitted count + PASS tail and reasonably treats the withheld FAIL middle as minor, missing the failure.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: recutMarkedOmitted in core.ts selects candidates by closest 60/40 split and trusts the claim when priorOmitted is undefined, while the main/rtk/error call sites invoke it without priorOmitted on TAB-expanded already-truncated text; normalize.test.ts asserts oversize omitted counts against true joined length for bounded emissions.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "179b7b35f9a7c2de75e2d1812782b81ac38c4673",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "On read_span, the prior-omission add-back is parsed from the first marker-like line in the normalized span, so a forged marker in the archived head can supply a small priorOmitted that replaces the ge",
-        "body": "On read_span, the prior-omission add-back is parsed from the first marker-like line in the normalized span, so a forged marker in the archived head can supply a small priorOmitted that replaces the genuine count when CR/TAB expansion forces a recut.\n\nChain: 1) Attacker-controlled archived file content (served via skim/read_span) contains an early forged marker line with a small claim in the retained head, a huge hidden middle, and a tail with many TABs or bare CRs. 2) read_span normalizes first: CR folding and TAB expansion (up to 8x) expand the span past the line cap and/or spanCap, so cappedLines inserts/adjusts a genuine marker with droppedChars added. 3) cappedClaim is computed with cappedLines.match(...) which returns the FIRST marker (the forged head claim), even though cappedLines itself located the genuine marker with findLastIndex; spanPrior is then set to that forged claim when preCapped or cappedLines !== normalized. 4) Because cappedLines.length > spanCap, recutMarkedOmitted(cappedLines, spanCap, spanPrior) runs with priorOmitted >= 0: plausible() then ignores claim size, selects a split by shape only, and sets oldOmitted = priorOmitted (the forged small claim) instead of the genuine marker count. 5) finalizeAlreadyNormalized receives length at cap with no live introducer and does not restore the true omission. 6) The model receives an apparently complete span with a small omission disclosure and reviews/edits/approves without seeing the hidden middle.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: cappedLines in core.ts uses findLastIndex to locate the genuine marker, while cappedClaim immediately below uses match() (first match) for spanPrior; normalizeCheckedBounded likewise derives priorOmitted from the first marker match in preCapRaw output, whose head slice can contain attacker-forged marker lines.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Skim archive eviction can be evaded through complex mutating-tool inputs, and stat-less (unresolvable-path) entries are then served on hash pin alone, letting a model act on a stale archived version a",
+        "body": "Skim archive eviction can be evaded through complex mutating-tool inputs, and stat-less (unresolvable-path) entries are then served on hash pin alone, letting a model act on a stale archived version after the real file was rewritten.\n\nChain: 1) A read result for a path the plugin cannot stat from its cwd (virtual/resolver-blind spelling) is skimmed and archived with entry.stat = null; the skim marker publishes the hash pin to the model. 2) A later mutating tool rewrites the underlying file through an input that evictSkimForInput misses: nested fields beyond depth 4, more than 64 string values, a bash script that is inline (-c), constructed by concatenation/encoding, named without a listed script extension, or a token over 1024 chars (skipped by the script-token scan). 3) No blanket eviction occurs for intervening tool results, and forgetSkimMentioned only matches canonical keys/tokens/basenames present in the captured strings. 4) read_span with the model-supplied expectedHash reaches the stat-less branch in readSkimSpan: while the path remains unresolvable from the plugin cwd there is no stat or content recheck, so the archived body is served as the pinned version. 5) The model reviews/edits/approves based on the stale PASS version while the host-visible file now contains the attacker's replacement content.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: evictSkimForInput hard-stops its walk at depth > 4 and > 64 strings and only reads bash script files matching a fixed extension token regex, while skim.ts readSkimSpan explicitly serves stat-less entries under expectedHash with no on-disk pin.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -157,8 +93,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 0 confidence 0.8"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -168,7 +104,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -183,7 +119,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -287,17 +223,17 @@
         }
       ]
     },
-    "synthesisAt": 1797451651630,
-    "signature": "bbacdf38af55e7cd2c62207680e55770d2ebe9430c57dca97cafbbebca3eae74"
+    "synthesisAt": 1797452019061,
+    "signature": "c28a9c6f96e94a342ae728170228b51d45a1a5123ea877e5732fe18eb8f2c3de"
   },
   "panelScore": {
-    "score": 0,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 2,
+    "openMajors": 0,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -309,9 +245,9 @@
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 8,
-    "openMinors": 2,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -334,31 +270,29 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "5 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|On read_span, the prior-omission add-back is parsed from the first marker-like line in the normalized span, so a forged ",
-      "plugins/omp-token-opt/src/core.ts|security|On the main/rtk/error paths, a forged omitted marker in attacker-controlled retained tail content can replace the genuin",
-      "|correctness|plugins/omp-token-opt/src/core.ts escapeAdjustedTailStart/preCapRaw bounded tail window: no LF in the 16384-char window ",
-      "|correctness|plugins/omp-token-opt/src/core.ts main/rtk/error paths: normalizeCheckedBounded priorOmitted is discarded and recutMarke",
-      "|correctness|plugins/omp-token-opt/src/core.ts recutMarkedOmitted with priorOmitted undefined trusts the in-text omitted claim of the",
-      "|correctness|plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: hasSkinBase() judges skin tones by prevCp, so an emitted ",
-      "|correctness|plugins/omp-token-opt/src/skim.ts readSkimSpan: early `if (entry.stat === null) return null` makes the later stat-less p"
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off bounded emission plus marker-recut can ship an escape-payload suffix as plain text: the payload introducer sits",
+      "plugins/omp-token-opt/src/core.ts|security|Skim archive eviction can be evaded through complex mutating-tool inputs, and stat-less (unresolvable-path) entries are ",
+      "plugins/omp-token-opt/src/core.ts|security|read_span can be made to disclose a small forged omission instead of the true pre-cap omission when CR/TAB expansion for"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|The main path materializes boundedJoined and emissionFromBounded head and tail from raw text before shrinkToolText runs ",
-      "plugins/omp-token-opt/src/core.ts|correctness|escapeAdjustedTailStart and preCapRaw drop the entire tail when the 16384-char window before the cut has no LF, does not",
-      "plugins/omp-token-opt/src/core.ts|correctness|recutMarkedOmitted rejects a genuine marker whose head/tail split deviates by more than the 15 percent slack from 60/40 ",
-      "plugins/omp-token-opt/src/core.ts|security|Long OSC/DCS/C1 string payloads can be re-emitted as plain trusted text when a head/tail re-cut lands inside the payload",
-      "plugins/omp-token-opt/src/core.ts|security|TAB expansion after a bounded emission can invalidate the genuine omitted marker, letting a forged plausible marker in t",
-      "plugins/omp-token-opt/src/core.ts|security|Truncated skim prefix pinning chained with CR/TAB expansion in read_span and last-marker selection can serve an apparent",
-      "plugins/omp-token-opt/src/core.ts|security|read_span derives spanPrior from the first omitted-marker match in attacker-controlled span text and passes it to recutM",
-      "plugins/omp-token-opt/src/normalize.ts|correctness|Skin-tone preservation uses prevCp through hasSkinBase, so an emitted combining mark between an emoji and a skin tone dr",
-      "plugins/omp-token-opt/src/normalize.ts|security|Inconsistent grapheme adjacency for FE0F, keycap and skin-tone preservation versus ZWJ/width handling lets an emitted co",
-      "plugins/omp-token-opt/src/skim.ts|correctness|readSkimSpan returns null immediately when entry.stat is null, making the later stat-less pinned-serving branch unreacha"
+      "plugins/omp-token-opt/src/compress.ts|security|headTail/headTailWithin (and skim/read_span paths built on them): long OSC/DCS/C1 string payloads can be re-emitted as p",
+      "plugins/omp-token-opt/src/core.ts|correctness|escapeAdjustedTailStart/preCapRaw bounded tail window: no LF in the 16384-char window now rescans to the last LF before ",
+      "plugins/omp-token-opt/src/core.ts|correctness|main/rtk/error paths: normalizeCheckedBounded priorOmitted is discarded and recutMarkedOmitted(checked.text, cap) is cal",
+      "plugins/omp-token-opt/src/core.ts|security|Bounded joined view (headBound/tail slice) combined with skimSource scanning only the retained prefix and dedupe hashing",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off escape/truncation handling combined with balance-only finalize can re-emit a long OSC/DCS/C1 payload suffix as ",
+      "plugins/omp-token-opt/src/core.ts|security|Main/rtk/error paths discard the trusted prior omission and re-trust an in-text marker on TAB/CR-expanded, already-trunc",
+      "plugins/omp-token-opt/src/core.ts|security|On read_span, cappedClaim is parsed from the first/last marker-like line in the normalized span without provenance, so a",
+      "plugins/omp-token-opt/src/core.ts|security|read_span derives the trusted add-back from attacker-controlled normalized span text, so a forged early omitted marker i",
+      "plugins/omp-token-opt/src/core.ts|security|recutMarkedOmitted with priorOmitted undefined trusts the in-text omitted claim of the closest plausible 60/40 marker; o",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|normalizeCheckedOutput: hasSkinBase() judges skin tones by an emitted-mark-aware predecessor, but FE0F/keycap/ZWJ preser",
+      "plugins/omp-token-opt/src/skim.ts|correctness|readSkimSpan: early `if (entry.stat === null) return null`-equivalent for stat-less entries remains in the shipped logic",
+      "plugins/omp-token-opt/src/skim.ts|security|Skim archive pinning chained with truncated-prefix retention and read_span normalization lets a stale/truncated archived"
     ]
   },
   "perLens": [
@@ -371,9 +305,9 @@
     },
     {
       "lens": "ember",
-      "raised": 5,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -385,7 +319,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -399,7 +333,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-179b7b35f9a7",
+    "runId": "ci-swcstudiospace/ultrathink-530-1764bbc8a999",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

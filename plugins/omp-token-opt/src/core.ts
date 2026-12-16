@@ -879,20 +879,33 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 	// lookahead past the cut, advancing the tail past its terminator.
 	let scanStart = windowStart;
 	let scanFrom = lastLf + 1;
-	if (lastLf === -1 && windowStart > 0) {
-		let lfBefore = -1;
-		let segStart = 0;
-		for (let idx = 0; idx < texts.length; idx += 1) {
-			const t = texts[idx] ?? "";
-			if (idx > 0 && segStart - 1 < windowStart) lfBefore = Math.max(lfBefore, segStart - 1);
-			const lim = Math.min(t.length, Math.max(0, windowStart - segStart));
-			if (lim > 0) {
-				const p = t.lastIndexOf("\n", lim - 1);
-				if (p >= 0) lfBefore = Math.max(lfBefore, segStart + p);
-			}
-			segStart += t.length + 1;
+	if (lastLf === -1) {
+		// Bounded: judge only the last introducer at/before the cut (native
+		// per-segment lastIndexOf, no materialized rescan to a far-back LF).
+		// No introducer at all means plain text: keep the tail. A candidate
+		// before the window is judged on a fragment from the candidate itself.
+		const intros = ["\x1b", "\u0090", "\u0098", "\u009b", "\u009d", "\u009e", "\u009f"];
+		let cand = -1;
+		for (const ch of intros) {
+			const p = win.lastIndexOf(ch);
+			if (p >= 0) cand = Math.max(cand, windowStart + p);
 		}
-		scanStart = lfBefore + 1;
+		if (cand === -1 && windowStart > 0) {
+			let segStart = 0;
+			for (let idx = 0; idx < texts.length; idx += 1) {
+				const t = texts[idx] ?? "";
+				const lim = Math.min(t.length, Math.max(0, windowStart - segStart));
+				if (lim > 0) {
+					for (const ch of intros) {
+						const p = t.lastIndexOf(ch, lim - 1);
+						if (p >= 0) cand = Math.max(cand, segStart + p);
+					}
+				}
+				segStart += t.length + 1;
+			}
+		}
+		if (cand === -1) return tailStart;
+		scanStart = cand;
 		scanFrom = 0;
 	}
 	const extEnd = Math.min(length, tailStart + TAIL_ESCAPE_WINDOW);
@@ -1172,10 +1185,11 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number): s
 		const claimed = Number(m[1]);
 		// Explicit/untrusted prior (F-5): the claim is never trusted, so its size must not gate selection; only a non-empty 60/40-ish split is needed to locate the cut. Trusted internal markers keep the claim/size gates below.
 		if (priorOmitted !== undefined) {
-			if (h.length === 0 || t.length === 0) return false;
-			const total0 = h.length + t.length;
-			const slack0 = Math.max(256, total0 * 0.25);
-			return Math.abs(h.length - total0 * 0.6) <= slack0 && Math.abs(t.length - total0 * 0.4) <= slack0;
+			// Known/untrusted prior: the claim never supplies the count, so no
+			// split-ratio gate may reject the marker either (TAB expansion can
+			// distort a genuine 60/40 split beyond any slack); the closest-to-
+			// 60/40 candidate below locates the cut.
+			return h.length > 0 && t.length > 0;
 		}
 		if (!Number.isSafeInteger(claimed) || claimed < m[0].length) return false;
 		// F-2: bound the claim and the marked emission. A genuine marked emission
@@ -1595,9 +1609,27 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// their tail and a pre-window sequence resolves past the cut.
 			let scanStart = windowStart;
 			let scanFrom = lastLf + 1;
-			if (lastLf === -1 && windowStart > 0) {
-				scanStart = text.lastIndexOf("\n", windowStart - 1) + 1;
-				scanFrom = 0;
+			if (lastLf === -1) {
+				const intros = ["\x1b", "\u0090", "\u0098", "\u009b", "\u009d", "\u009e", "\u009f"];
+				let cand = -1;
+				for (const ch of intros) {
+					const p = win.lastIndexOf(ch);
+					if (p >= 0) cand = Math.max(cand, windowStart + p);
+				}
+				if (cand === -1 && windowStart > 0) {
+					for (const ch of intros) {
+						const p = text.lastIndexOf(ch, windowStart - 1);
+						if (p >= 0) cand = Math.max(cand, p);
+					}
+				}
+				if (cand === -1) {
+					// Plain text: no introducer can span the cut; keep the tail below.
+					scanStart = tailStart;
+					scanFrom = 0;
+				} else {
+					scanStart = cand;
+					scanFrom = 0;
+				}
 			}
 			{
 				const extEnd = Math.min(text.length, tailStart + TAIL_ESCAPE_WINDOW);
@@ -2018,10 +2050,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// F-2: CR-to-LF folding can expand one retained line past 200 lines;
 				// a blind slice(0,200) would cut away the preCapRaw marker and tail.
 				// Cap lines around the marker, adding dropped chars to its claim.
+				let lineCapDropped = 0;
 				const cappedLines = ((): string => {
 					const lines = normalized.split("\n");
 					if (lines.length <= 200) return normalized;
-					const markerIdx = lines.findLastIndex((l) => /^… omitted \d+ chars …$/.test(l));
+					const markerIdx = checkedSpan?.preCapped
+						? lines.findLastIndex((l) => l === `… omitted ${checkedSpan.priorOmitted} chars …`)
+						: lines.findLastIndex((l) => /^… omitted \d+ chars …$/.test(l));
 					const markerLine = markerIdx >= 0 ? (lines[markerIdx] ?? "") : null;
 					const headAvail = markerIdx >= 0 ? lines.slice(0, markerIdx) : lines;
 					const tailAvail = markerIdx >= 0 ? lines.slice(markerIdx + 1) : [];
@@ -2037,10 +2072,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					if (markerLine !== null) {
 						const claimed = Number(/^… omitted (\d+) chars …$/.exec(markerLine)?.[1] ?? 0);
 						omitted = (Number.isSafeInteger(claimed) ? claimed : 0) + droppedChars;
+						lineCapDropped = droppedChars;
 					} else {
 						const noMarkerTail = lines.slice(lines.length - 79);
 						const noMarkerHead = lines.slice(0, 120);
 						const retained = noMarkerHead.join("\n").length + (noMarkerTail.length > 0 ? 1 + noMarkerTail.join("\n").length : 0);
+						lineCapDropped = Math.max(0, normalized.length - retained);
 						return `${noMarkerHead.join("\n")}\n… omitted ${Math.max(0, normalized.length - retained)} chars …\n${noMarkerTail.join("\n")}`;
 					}
 					const head = headLines.join("\n");
@@ -2050,11 +2087,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Re-cut preserving the true prior omission (F-1): when preCapRaw truncated the span or cappedLines inserted/adjusted the marker, its claim is ours (parsed here at generation); otherwise any marker in the normalized span is content and must be recomputed (-1), never trusted. shrinkToolText would recompute from the already-capped text and understate (and could discard marker/tail).
 				const cappedClaims = [...cappedLines.matchAll(/\n… omitted (\d+) chars …\n/g)];
 				const cappedClaim = Number(cappedClaims.length > 0 ? cappedClaims[cappedClaims.length - 1]?.[1] : cappedLines.match(/^… omitted (\d+) chars …$/)?.[1] ?? -1);
-				const spanPrior =
-					checkedSpan?.preCapped || cappedLines !== normalized
+				const spanPrior = checkedSpan?.preCapped
+					? checkedSpan.priorOmitted + lineCapDropped
+					: cappedLines !== normalized
 						? Number.isSafeInteger(cappedClaim) && cappedClaim >= 0
 							? cappedClaim
-							: -1
+							: lineCapDropped
 						: -1;
 				const shrunkSpan =
 					cappedLines.length > spanCap ? recutMarkedOmitted(cappedLines, spanCap, spanPrior) : cappedLines;
@@ -2288,7 +2326,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const shrunkErr =
 							checked.text.length > cap
 								? /\n… omitted \d+ chars …\n/.test(checked.text)
-									? { text: recutMarkedOmitted(checked.text, cap), saved: 1 }
+									? { text: recutMarkedOmitted(checked.text, cap, checked.preCapped ? checked.priorOmitted : undefined), saved: 1 }
 									: shrinkToolText(checked.text, cap, true)
 								: null;
 						const outErr = shrunkErr && shrunkErr.saved > 0 ? shrunkErr.text : checked.text;
@@ -2489,6 +2527,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						text: normalized,
 						sanitized,
 						preCapped,
+						priorOmitted: rtkPriorOmitted,
 					// Normalize the emissionFromBounded view like the main path (F-3), never the spliced prefix+tail `joined` whose length understates omission.
 					} = normalizeCheckedBounded(
 						rtkSource,
@@ -2500,7 +2539,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const shrunk =
 							normalized.length > rtkCap
 								? /\n… omitted \d+ chars …\n/.test(normalized)
-									? { text: recutMarkedOmitted(normalized, rtkCap), saved: 1 }
+									? { text: recutMarkedOmitted(normalized, rtkCap, preCapped ? rtkPriorOmitted : undefined), saved: 1 }
 									: shrinkToolText(normalized, rtkCap, flags.normalizeOutput)
 								: null;
 						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
@@ -2585,7 +2624,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const alreadyMarked =
 				(bounded?.truncated || checked?.preCapped) && text.length > shrinkCap && /\n… omitted \d+ chars …\n/.test(text);
 			const shrunk = alreadyMarked
-				? { text: recutMarkedOmitted(text, shrinkCap), baseline: estimateTokens(text), current: 0, saved: 1 }
+				? { text: recutMarkedOmitted(text, shrinkCap, checked?.preCapped ? checked.priorOmitted : flags.normalizeOutput ? undefined : -1), baseline: estimateTokens(text), current: 0, saved: 1 }
 				: shrinkToolText(text, shrinkCap, true);
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = baselineTokens;
@@ -2632,7 +2671,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const checkedNorm = normalizeCheckedBounded(raw, cap);
 					const normalized = checkedNorm.text;
 					const shrunk = /\n… omitted \d+ chars …\n/.test(normalized) && normalized.length > cap
-						? { text: recutMarkedOmitted(normalized, cap), saved: 1 }
+						? { text: recutMarkedOmitted(normalized, cap, checkedNorm.preCapped ? checkedNorm.priorOmitted : undefined), saved: 1 }
 						: shrinkToolText(normalized, cap, flags.normalizeOutput);
 					const out = shrunk.saved > 0 ? shrunk.text : normalized;
 					// F-7: never emit a balance-only hardCapFinal result: close through the checked
