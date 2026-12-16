@@ -92,6 +92,19 @@ export class SandboxRefusal extends Error {
 	}
 }
 
+/** F-45: a value embedding credentials (URL user-info, user:pass@,
+ * key=value credential assignments, or a recognised secret shape) is
+ * stripped even when its name passed isCredentialEnvName -- *_HOSTS,
+ * *_ENDPOINT and innocuous names routinely carry such values. */
+export function isCredentialEnvValue(value: string): boolean {
+	return (
+		/[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s/@:]+:[^\s/@]+@/.test(value) ||
+		/(^|[\s,;])[^\s/:@,;]+:[^\s/@,;]+@/.test(value) ||
+		/(api[_-]?key|apikey|password|passwd|secret|token|authorization|cookie)\s*[:=]/i.test(value) ||
+		redactSecrets(value) !== value
+	);
+}
+
 export function buildSandboxEnv(
 	source: NodeJS.ProcessEnv,
 	allowlist: readonly string[],
@@ -100,7 +113,7 @@ export function buildSandboxEnv(
 	let stripped = 0;
 	for (const [name, value] of Object.entries(source)) {
 		if (value === undefined) continue;
-		if (allowlist.includes(name) && !isCredentialEnvName(name)) env[name] = value;
+		if (allowlist.includes(name) && !isCredentialEnvName(name) && !isCredentialEnvValue(value)) env[name] = value;
 		else stripped += 1;
 	}
 	return { env, stripped };
@@ -704,6 +717,11 @@ export function discoverShadowPaths(cwd: string): string[] {
 			seen += 1;
 			if (seen > SHADOW_MAX_ENTRIES)
 				throw new SandboxRefusal("shadow discovery truncated (entry budget); refusing run");
+			// F-49: deadline checked per entry, not only on walk entry, so a
+			// single huge directory cannot block the event loop (and starve
+			// the worktree-ownership heartbeat) until the walk returns.
+			if (Date.now() > shadowDeadline)
+				throw new SandboxRefusal("shadow discovery deadline exceeded; refusing run");
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
 			if (entry.isSymbolicLink()) {
 				let targetBase = "";
@@ -1028,6 +1046,11 @@ export function createSandboxRunner(
 				// F-50: yield so worktree-ownership heartbeat timers run
 				// between the two synchronous shadow discoveries.
 				await new Promise<void>((r) => setImmediate(r));
+				// F-49: ONE synchronous discovery per run (was two, with only
+				// a setImmediate between them -- neither yield protects the
+				// heartbeat during a walk). The per-entry deadline inside
+				// discoverShadowPaths bounds the single walk; a second walk
+				// doubled the worst-case event-loop block.
 				const shadowPaths = discoverShadowPaths(options.cwd);
 				const bwrapArgs = buildTrexSandboxArgs(command, {
 					cwd: options.cwd,
@@ -1037,15 +1060,6 @@ export function createSandboxRunner(
 					writablePaths: options.writablePaths ?? [],
 					binaryPaths: resolvedBinary ? [resolvedBinary] : [],
 				});
-				await new Promise<void>((r) => setImmediate(r));
-				const shadowAfter = discoverShadowPaths(options.cwd);
-				if (
-					shadowAfter.length !== shadowPaths.length ||
-					shadowAfter.some((p, i) => p !== shadowPaths[i])
-				)
-					throw new SandboxRefusal(
-						"shadow discovery changed between args build and spawn; refusing run",
-					);
 				for (const rawSpec of options.writablePaths ?? []) {
 					const rel = normalizeWritablePath(rawSpec).path;
 					if (!rel || containedWritableRealpath(options.cwd, rel)) continue;

@@ -343,6 +343,16 @@ export function isCredentialEnvName(name: string): boolean {
 		|| /(^|[_-])otp([_-]|$)/i.test(n)
 		|| /(^|[_-])seed([_-]|$)/i.test(n)
 		|| /seed[_-]?phrase/i.test(n)
+		// F-45: proxy values carry user:pass@ credentials; concatenated
+		// *_URL/*_URI names (CACHEURL, WEBHOOKURL) embed credentials with
+		// no delimiter segment; *_HOSTS/*_ENDPOINT values embed user:pass@
+		// or api keys. All fail closed by name; buildSandboxEnv also
+		// value-checks whatever passes.
+		|| /proxy/i.test(n)
+		|| /(url|uri)$/i.test(n)
+		|| /(^|[_-])hosts?([_-]|$)/i.test(n)
+		|| /hosts$/i.test(n)
+		|| /endpoint/i.test(n)
 		|| n === "AUTH";
 }
 /** F-45: a required artifact must never be a CI-workflow, VCS, credential, or harness path -- writable binds there would persist PR writes into the collected patch. */

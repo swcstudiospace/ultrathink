@@ -95,6 +95,7 @@ import { evidenceComments, runRepro } from "./trex/reproduce.ts";
 import {
 	clearTrexQuarantineMarker,
 	trexQuarantineMarkerExists,
+	killSurvivingTrexFixerProcesses,
 	trexQuarantineMarkerIsValid,
 	writeTrexQuarantineMarker,
 	type TrexLoopArtefact,
@@ -1519,6 +1520,19 @@ export async function createCiSuitesSession(
 				}
 				if (loopArtefact) {
 					const redactedArtefact = await redactArtefact(loopArtefact, secrets);
+					// F-51: post-redact stability audit -- during the redact
+					// await a surviving fixer helper could re-apply a restored
+					// edit or strip quarantine anchors. Re-sweep recorded
+					// fixer-owned processes now (after the await, before artefact
+					// write / outer patch collection); survivors or a present
+					// quarantine marker block this round and quarantine the cwd.
+					let postRedactSurvivors = false;
+					try { postRedactSurvivors = killSurvivingTrexFixerProcesses(); } catch { postRedactSurvivors = true; }
+					if (postRedactSurvivors || trexQuarantineMarkerExists(cwd)) {
+						writeTrexQuarantineMarker(cwd);
+						trexLoopQuarantined = true;
+						blockedThisRound = true;
+					}
 					// F-46: an artefact reporting UNRESTORED paths left in the
 					// shared cwd quarantines later rounds from re-invoking the loop.
 					if (artefactHasUnrestored(loopArtefact)) {

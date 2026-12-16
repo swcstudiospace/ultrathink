@@ -482,6 +482,23 @@ function trexQuarantineDataPath(cwd: string): string {
 function trexQuarantineConfigPath(cwd: string): string {
 	return join(homedir(), ".config", "ultrathink", "trex-loop-quarantine", `${trexQuarantineCwdHash(cwd)}.json`);
 }
+/** F-48: runtime-dir anchor, outside the state/tmp/cache/config/data set. */
+function trexQuarantineRuntimePath(cwd: string): string {
+	const rt = process.env.XDG_RUNTIME_DIR?.trim();
+	const name = `${trexQuarantineCwdHash(cwd)}.json`;
+	return rt ? join(rt, "ultrathink-trextend-quarantine", name) : join(tmpdir(), `ultrathink-trextend-runtime-${name}`);
+}
+/** F-48: .git/info anchor (never collected into a patch; .git is shadowed). */
+function trexQuarantineGitInfoPath(cwd: string): string {
+	return join(cwd, ".git", "info", `ultrathink-trextend-quarantine-${trexQuarantineCwdHash(cwd)}.json`);
+}
+/** F-48: parent-of-checkout anchor, outside every home/tmp/state dir a
+ * same-uid helper sweeps when enumerating predictable anchors. */
+function trexQuarantineParentPath(cwd: string): string {
+	let root = cwd;
+	try { root = realpathSync(cwd); } catch { /* lexical cwd */ }
+	return join(dirname(root), `.ultrathink-trextend-quarantine-${trexQuarantineCwdHash(cwd)}.json`);
+}
 /** F-47: third anchor inside the checkout's .git (never collected into a
  * patch, shadowed from the sandbox): deleting the state-dir + tmpdir
  * markers and the secret still leaves this pointer, and its mere
@@ -708,6 +725,19 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 		} catch {
 			/* best-effort git-config anchor */
 		}
+		try {
+			// F-48: runtime + .git/info + parent-of-checkout anchors, outside
+			// the state/tmp/cache/config/data/.git/journal/config set.
+			mkdirSync(dirname(trexQuarantineRuntimePath(cwd)), { mode: 0o700 });
+			writeFileNoFollow(trexQuarantineRuntimePath(cwd), content);
+			if (lstatSync(join(cwd, ".git")).isDirectory()) {
+				mkdirSync(dirname(trexQuarantineGitInfoPath(cwd)), { mode: 0o700 });
+				writeFileNoFollow(trexQuarantineGitInfoPath(cwd), content);
+			}
+			writeFileNoFollow(trexQuarantineParentPath(cwd), content);
+		} catch {
+			/* best-effort F-48 anchors; earlier anchors still quarantine */
+		}
 	} catch {
 		/* best-effort; in-memory set still quarantines this process */
 	}
@@ -726,6 +756,9 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 		trexQuarantineGitFilePath(cwd),
 		trexQuarantineConfigPath(cwd),
 		trexQuarantineDataPath(cwd),
+		trexQuarantineRuntimePath(cwd),
+		trexQuarantineGitInfoPath(cwd),
+		trexQuarantineParentPath(cwd),
 		join(trexQuarantineBaseDir(), `.host-secret-${hash}`),
 	]) {
 		try { rmSync(p, { force: true }); } catch { /* best-effort */ }
@@ -798,6 +831,9 @@ export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 			trexQuarantineCachePath(cwd),
 			trexQuarantineDataPath(cwd),
 			trexQuarantineGitFilePath(cwd),
+			trexQuarantineRuntimePath(cwd),
+			trexQuarantineGitInfoPath(cwd),
+			trexQuarantineParentPath(cwd),
 		];
 		return markerPaths.some((p) => secretsList.some((s) => validAt(p, s)));
 	} catch {
@@ -867,18 +903,44 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 	// (trexQuarantineMarkerIsValid above), not mtime freshness.
 	return false;
 }
-/** F-49: pids alive before the fixer session (Linux /proc; empty elsewhere). */
-function snapshotLivePids(): Set<number> {
-	const out = new Set<number>();
+/** F-47: process start time (/proc stat field 22) -- distinguishes a pid
+ * from a later unrelated process that reused the same pid number. */
+function pidStartTime(pid: number): string | null {
+	try {
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+		const fields = stat.slice(stat.lastIndexOf(")") + 2).split(/\s+/);
+		// After comm: field3 (state) is index 0, so field22 (starttime) is index 19.
+		const start = fields[19];
+		return start && /^\d+$/.test(start) ? start : null;
+	} catch { return null; }
+}
+/** F-49: pids alive before the fixer session (Linux /proc; empty elsewhere),
+ * keyed by pid with start time so pid reuse during the window is detectable. */
+function snapshotLivePids(): Map<number, string> {
+	const out = new Map<number, string>();
 	try {
 		for (const name of readdirSync("/proc")) {
 			const pid = Number(name);
-			if (Number.isInteger(pid) && pid > 0) out.add(pid);
+			if (Number.isInteger(pid) && pid > 0) {
+				const start = pidStartTime(pid);
+				if (start) out.set(pid, start);
+			}
 		}
 	} catch {
 		/* no /proc: enforcement unavailable */
 	}
 	return out;
+}
+/** F-47/F-51: the first fixer window's pid snapshot, for the exported
+ * post-loop sweep the outer driver runs after its redact/write await. */
+let lastFixerPidsBefore: Map<number, string> | undefined;
+/** F-51: final sweep after the caller's redact/write gap -- kills any
+ * recorded fixer-owned survivor (incl. reparented helpers recorded by
+ * the during-session poll) and clears ownership records. True = survivors. */
+export function killSurvivingTrexFixerProcesses(): boolean {
+	if (!lastFixerPidsBefore) return false;
+	try { return killFixerSpawnedProcesses(lastFixerPidsBefore); }
+	finally { fixerOwnedPids.clear(); }
 }
 /** F-49: kill process groups spawned during the in-process fixer window
  * (detached helpers included) so none can re-apply a restored edit after
@@ -898,10 +960,15 @@ function isOwnDescendant(pid: number): boolean {
 	}
 	return false;
 }
-/** F-47: pids confirmed fixer-spawned (new own descendants at first sweep). */
-const fixerOwnedPids = new Set<number>();
-function killFixerSpawnedProcesses(before: Set<number>): boolean {
+/** F-47: pids confirmed fixer-spawned (new own descendants at first sweep),
+ * keyed by pid -> start time. A reused pid (different start time) never
+ * matches a stale record, and stale records are pruned on every sweep --
+ * the map is never trusted across process reuse. */
+const fixerOwnedPids = new Map<number, string>();
+function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 	if (before.size === 0) return false;
+	for (const [pid, start] of fixerOwnedPids)
+		if (pidStartTime(pid) !== start) fixerOwnedPids.delete(pid);
 	const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
 	// F-48: ancestors of this process must never be victims.
 	const ancestors = new Set<number>();
@@ -920,7 +987,11 @@ function killFixerSpawnedProcesses(before: Set<number>): boolean {
 	const isDescendantOfOwned = (pid: number): boolean => {
 		let cur = pid;
 		for (let d = 0; d < 64; d += 1) {
-			if (fixerOwnedPids.has(cur)) return true;
+			// F-47: an owned record matches only the exact process (pid +
+			// start time) recorded while it was still our descendant; a
+			// reused pid descending from a recorded chain entry is spared.
+			const recorded = fixerOwnedPids.get(cur);
+			if (recorded !== undefined && recorded === pidStartTime(cur)) return true;
 			try {
 				const stat = readFileSync(`/proc/${cur}/stat`, "utf8");
 				const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(/\s+/)[1]);
@@ -932,31 +1003,40 @@ function killFixerSpawnedProcesses(before: Set<number>): boolean {
 	};
 	const isVictim = (pid: number): boolean => {
 		if (pid === process.pid || ancestors.has(pid)) return false;
-		const owned = fixerOwnedPids.has(pid) || isDescendantOfOwned(pid);
-		// F-47: only pids spawned in the fixer window (absent from `before`)
-		// that are own descendants (or fixer-owned) are victims. Pre-existing
-		// descendants and unrelated concurrent same-uid processes are spared.
-		if (before.has(pid) && !owned) return false;
-		if (!before.has(pid) && !owned && !isOwnDescendant(pid)) return false;
+		const start = pidStartTime(pid);
+		if (!start) return false;
+		// F-47: a record for this pid number from a previous, now-dead
+		// process (different start time) is stale -- prune, never kill on it.
+		const recorded = fixerOwnedPids.get(pid);
+		if (recorded !== undefined && recorded !== start) fixerOwnedPids.delete(pid);
+		const owned = recorded === start || isDescendantOfOwned(pid);
+		// F-47: only processes spawned in the fixer window (absent from
+		// `before`, or a start time differing from the `before` record --
+		// pid reuse) that are own descendants (or fixer-owned, incl.
+		// reparented helpers recorded by the during-session poll) are
+		// victims. Pre-existing processes and unrelated concurrent
+		// same-uid processes are spared.
+		if (before.get(pid) === start && !owned) return false;
+		if (before.get(pid) !== start && !owned && !isOwnDescendant(pid)) return false;
 		try {
 			const status = readFileSync(`/proc/${pid}/status`, "utf8");
 			const m = /^Uid:\s+(\d+)/m.exec(status);
 			if (euid !== undefined && m && Number(m[1]) !== euid) return false;
 		} catch { return false; }
-		if (!before.has(pid) && isOwnDescendant(pid)) fixerOwnedPids.add(pid);
+		if (recorded !== start && isOwnDescendant(pid)) fixerOwnedPids.set(pid, start);
 		return true;
 	};
 	// F-48: freeze (SIGSTOP) before SIGKILL so a forking helper cannot
 	// spawn past the enumeration; repeat until a sweep finds no victims.
 	for (let pass = 0; pass < 25; pass += 1) {
-		const victims = [...snapshotLivePids()].filter(isVictim);
+		const victims = [...snapshotLivePids().keys()].filter(isVictim);
 		if (victims.length === 0) return false;
 		for (const pid of victims) { try { process.kill(pid, "SIGSTOP"); } catch { /* gone */ } }
 		for (const pid of victims) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
 		try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); } catch { /* no-wait */ }
 	}
 	// F-48: survivors remain -- caller must fail closed (quarantine).
-	return [...snapshotLivePids()].some(isVictim);
+	return [...snapshotLivePids().keys()].some(isVictim);
 }
 function pinSpoolDir(dir: string): void {
 	spoolDirPins.set(dir, (spoolDirPins.get(dir) ?? 0) + 1);
@@ -2667,6 +2747,13 @@ function isForbiddenFixerFile(path: string): boolean {
 	// F-45: .cargo/config.toml sets rustc wrapper/runner executed on build;
 	// any .cargo config under the checkout is build wiring, never a fix.
 	if (segments.includes(".cargo")) return true;
+	// F-46: patches/ patch files are applied by the package manager on the
+	// next install/CI after merge (patchedDependencies) -- executable on
+	// merge even though sandboxed tests never install. Meson cross/native
+	// files likewise configure the build toolchain. Never fixer edits.
+	if (segments.includes("patches")) return true;
+	if (/^meson\.(?:cross|native)(?:[._-].*)?$/i.test(base)) return true;
+	if (/\.(?:patch|diff)$/i.test(base) && segments.some((s) => /patch/i.test(s))) return true;
 	if (/^(?:build\.sbt|flake\.nix|\.gitmodules|\.npmrc|\.yarnrc(?:\.ya?ml)?|pnpm-workspace\.ya?ml)$/i.test(base)) return true;
 	// F-46: Taskfile/Rakefile/GNUmakefile execute as build/CI tasks.
 	if (/^(?:taskfile|rakefile|gnumakefile|makefile)(?:[._-].*)?$/i.test(base)) return true;
@@ -3132,7 +3219,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	// F-47: captured once before the FIRST fixer session, reused on every
 	// re-audit/round/stability sweep and in finish() -- never refreshed
 	// (a fresh set would exempt helpers spawned in an earlier window).
-	let firstFixerPidsBefore: Set<number> | undefined;
+	let firstFixerPidsBefore: Map<number, string> | undefined;
 	const finish = (outcome: TrexLoopOutcome, unresolved: readonly TrexError[]): TrexLoopArtefact => {
 		let killSurvivors = false;
 		if (firstFixerPidsBefore) {
@@ -3605,11 +3692,29 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// F-49: process-group enforcement for the in-process fixer seam --
 		// helpers spawned during the session are killed on settle, before
 		// any audit/restore, so a detached helper cannot re-apply edits.
-		const fixerPidsBefore = (firstFixerPidsBefore ??= snapshotLivePids());
+		if (!firstFixerPidsBefore) {
+			firstFixerPidsBefore = snapshotLivePids();
+			lastFixerPidsBefore = firstFixerPidsBefore;
+			// F-47: a new run's window starts with no owned records -- stale
+			// pid records from an earlier run in this process never carry over.
+			fixerOwnedPids.clear();
+		}
+		const fixerPidsBefore = firstFixerPidsBefore;
+		// F-47: poll during the session so a helper is recorded (pid + start
+		// time) while still our descendant -- a double-fork/setsid before
+		// the first post-session sweep would reparent it to init, where
+		// isOwnDescendant can no longer see it. Recorded ownership (start-
+		// time validated) keeps reparented helpers killable in later sweeps.
+		const fixerPoll = setInterval(() => {
+			try { killFixerSpawnedProcesses(fixerPidsBefore); } catch { /* next poll */ }
+		}, 20);
+		(fixerPoll as { unref?: () => void }).unref?.();
 		try {
 			fixerResult = await input.fixer(fixerInput, { signal: input.signal });
+			clearInterval(fixerPoll);
 			killFixerSpawnedProcesses(fixerPidsBefore);
 		} catch (error) {
+			clearInterval(fixerPoll);
 			killFixerSpawnedProcesses(fixerPidsBefore);
 			const audit = await auditFixerThrow();
 			// F-29: a truncated audit snapshot may hide beyond-frontier fixer edits -- score a tamper error, never report a clean audited restore.
@@ -3680,17 +3785,48 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const mem = s.contents.get(p);
 			if (mem) return mem.toString("utf8");
 			const sp = s.spilled.get(p);
-			if (sp) { try { return readFileSync(sp, "utf8").slice(0, 1_000_000); } catch { return null; } }
+			// F-50: read the FULL spilled copy (bounded at capture), never a
+			// 1MB prefix -- a credential beyond the cap must not pass unaudited.
+			if (sp) { try { return readFileSync(sp, "utf8"); } catch { return null; } }
 			return null;
 		};
+		// F-50: every host env value that could carry a credential -- not
+		// only values whose NAME passes isCredentialEnvName (proxy/host/
+		// endpoint-named values carry secrets too), minus innocent names.
+		const innocentEnv = new Set(["PATH", "HOME", "LANG", "LANGUAGE", "LC_ALL", "TERM", "TMPDIR", "TZ", "SHELL", "USER", "LOGNAME", "PWD", "HOSTNAME"]);
 		const hostSecretValues = Object.entries(process.env)
-			.filter(([k, v]) => typeof v === "string" && v.length >= 8 && isCredentialEnvName(k))
+			.filter(([k, v]) => typeof v === "string" && !innocentEnv.has(k) && (v.length >= 8 || (v.length >= 4 && isCredentialEnvName(k))))
 			.map(([, v]) => v as string);
+		// F-50: encoded/fragmented exfiltration must not pass: raw, reversed,
+		// base64/base64url, hex, and separator-stripped (fragmented across
+		// lines/pieces, case-folded) forms of each host secret, in the FULL
+		// captured after-text vs before-text.
+		const alnum = (t: string): string => t.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+		const containsSecret = (after: string, before: string): boolean => {
+			const afterNorm = alnum(after);
+			const beforeNorm = alnum(before);
+			for (const s of hostSecretValues) {
+				if (after.includes(s) && !before.includes(s)) return true;
+				const b64 = Buffer.from(s, "utf8").toString("base64");
+				const b64url = b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+				const hex = Buffer.from(s, "utf8").toString("hex");
+				if ((after.includes(b64) || after.includes(b64url) || after.toLowerCase().includes(hex)) && !before.includes(b64)) return true;
+				const norm = alnum(s);
+				if (norm.length >= 8) {
+					const rev = [...norm].reverse().join("");
+					if ((afterNorm.includes(norm) && !beforeNorm.includes(norm)) || (afterNorm.includes(rev) && !beforeNorm.includes(rev))) return true;
+				}
+			}
+			return false;
+		};
 		const secretEdit = actualChangedFiles.find((p) => {
 			const after = snapshotText(afterFixerSnapshot, p);
-			if (after === null) return false;
+			// F-50: a changed file whose contents could not be captured
+			// (uncaptured/oversized beyond spill) is unauditable -- fail
+			// closed as a secret edit, never pass it to patch collection.
+			if (after === null) return true;
 			const before = snapshotText(preFixerSnapshot, p) ?? "";
-			if (hostSecretValues.some((s) => after.includes(s) && !before.includes(s))) return true;
+			if (containsSecret(after, before)) return true;
 			return hasSecretShape(after) && !hasSecretShape(before);
 		});
 		const forbiddenEdit =
