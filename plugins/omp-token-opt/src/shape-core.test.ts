@@ -21,7 +21,12 @@ function mount(flags: Partial<typeof ALL_FLAGS_OFF>): FakeHost {
 	return host;
 }
 
-const DUMP = `payload\n${"QUJD".repeat(300)}\nend`;
+const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BLOB = Array.from(
+	{ length: 1200 },
+	(_, i) => ALPHABET[(i * 7 + (i >> 3)) % ALPHABET.length],
+).join("");
+const DUMP = `payload\n${BLOB}\nend`;
 
 describe("blobElision through the core", () => {
 	test("off: a base64 dump below the cap is left alone", async () => {
@@ -45,7 +50,7 @@ describe("blobElision through the core", () => {
 	test("two instances mint distinct recovery keys that do not overwrite each other", async () => {
 		const first = mount({ blobElision: true });
 		await first.emit("sessionStart", { sessionId: "shape-first" });
-		const other = `payload\n${"REVG".repeat(300)}\nend`;
+		const other = `payload\n${[...BLOB].reverse().join("")}\nend`;
 		const firstReply = await first.emit("toolResult", { toolName: "bash", texts: [DUMP] });
 		const second = mount({ blobElision: true });
 		const secondReply = await second.emit("toolResult", { toolName: "bash", texts: [other] });
@@ -90,7 +95,10 @@ describe("normalizeOutput through the core", () => {
 	test("on: overwritten CR frames stay in the rewritten text", async () => {
 		const host = mount({ normalizeOutput: true });
 		await host.emit("sessionStart", { sessionId: "shape-cr" });
-		const text = `${"FAIL secret-command\n".repeat(30)}progress\rFAIL hidden-frame\rdone`;
+		const coloured = Array.from({ length: 60 }, (_, i) => `\x1b[1m\x1b[31mline ${i}\x1b[0m`).join(
+			"\n",
+		);
+		const text = `${coloured}\nprogress\rFAIL hidden-frame\rdone`;
 		const reply = await host.emit("toolResult", { toolName: "bash", texts: [text] });
 		expect(reply?.text).toContain("FAIL hidden-frame");
 		expect(reply?.text).toContain("done");

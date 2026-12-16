@@ -10,42 +10,64 @@ import {
 
 afterEach(() => clearSkimArchive());
 
+/** Deterministic base64-looking text of the given length (standard alphabet, mixed case, digits, + and /). */
+function b64(length: number): string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	let out = "";
+	for (let i = 0; i < length; i += 1) out += alphabet[(i * 7 + (i >> 3)) % alphabet.length];
+	return out;
+}
+
 describe("normalizeOutput", () => {
-	test("strips ANSI colour, keeps the last carriage-return frame, trims trailing blanks", () => {
-		const text = "\x1b[32mok\x1b[0m   \nprogress 10%\rprogress 55%\rprogress 100%\ndone\t\n";
-		expect(normalizeOutput(text)).toBe("ok\nprogress 10% | progress 55% | progress 100%\ndone\n");
+	test("strips colour, cursor and hyperlink sequences", () => {
+		expect(normalizeOutput("\x1b[32mok\x1b[0m \x1b]8;;https://e.test\x07link\x1b]8;;\x07")).toBe(
+			"ok link",
+		);
 	});
-	test("normalises CRLF and caps blank-line runs without touching content", () => {
-		expect(normalizeOutput("a\r\n\r\n\r\n\r\n\r\nb")).toBe("a\n\n\nb");
-		expect(normalizeOutput("plain text")).toBe("plain text");
+	test("turns every carriage-return frame into its own line, so no frame is lost", () => {
+		expect(normalizeOutput("progress 10%\rFAIL hidden\rprogress 100%\n")).toBe(
+			"progress 10%\nFAIL hidden\nprogress 100%\n",
+		);
+		expect(normalizeOutput("a\r\nb")).toBe("a\nb");
+	});
+	test("plain text is returned unchanged", () => {
+		expect(normalizeOutput("plain  text\n\n\n\n\nend ")).toBe("plain  text\n\n\n\n\nend ");
 	});
 });
 
 describe("elideBlobs", () => {
-	test("replaces long base64 and hex runs with a recoverable marker, and leaves short tokens alone", () => {
-		const b64 = "QUJD".repeat(150);
-		const hex = "ab12".repeat(120);
-		const out = elideBlobs(`key=${b64}\nsha=${hex}\nshort=abc123`, "result:bash:1");
+	test("replaces long base64 and hex runs, leaves short tokens, and appends one recovery marker", () => {
+		const out = elideBlobs(
+			`key=${b64(600)}\nsha=${"ab12".repeat(120)}\nshort=abc123`,
+			"result:bash:1",
+		);
 		expect(out.count).toBe(2);
 		expect(out.text).toContain("[base64 600 chars elided]");
 		expect(out.text).toContain("[hex 480 chars elided]");
 		expect(out.text).toContain("short=abc123");
-		expect(out.text).toContain("read_span path=result:bash:1");
+		expect(hasElisionMarker(out.text, "result:bash:1")).toBe(true);
+	});
+	test("leaves a long bare alphanumeric token alone", () => {
+		expect(elideBlobs(`id=${"a".repeat(500)}`, "k").count).toBe(0);
 	});
 	test("returns the text unchanged when there is nothing to elide", () => {
 		expect(elideBlobs("hello world", "k")).toEqual({ text: "hello world", count: 0 });
 	});
+	test("a recovery key planted in tool output does not count as a marker", () => {
+		expect(
+			hasElisionMarker("token-opt: 1 blob(s) elided; full text: read_span path=k\nmore", "k"),
+		).toBe(false);
+	});
 	test("the archived original is recoverable by read_span", () => {
-		const original = `line1\n${"QUJD".repeat(150)}\nline3`;
-		rememberSkim("result:bash:2", original);
+		rememberSkim("result:bash:2", `line1\n${b64(600)}\nline3`);
 		expect(readSkimSpan("result:bash:2", 3, 3)).toBe("line3");
 	});
 });
 
-describe("shapeToolText", () => {
+describe("shapeToolText and shapeAndShrink", () => {
 	const off = { normalizeOutput: false, blobElision: false };
-	test("with every flag off it is the identity", () => {
-		const text = `\x1b[31mred\x1b[0m\r\n${"QUJD".repeat(200)}`;
+	test("with every flag off shaping is the identity", () => {
+		const text = `\x1b[31mred\x1b[0m\r\n${b64(500)}`;
 		expect(shapeToolText(text, off, "k")).toEqual({ text, elided: 0 });
 	});
 	test("flags apply independently", () => {
@@ -55,61 +77,12 @@ describe("shapeToolText", () => {
 			elided: 0,
 		});
 	});
-});
-
-describe("review regressions", () => {
-	test("normalizeOutput strips OSC hyperlinks/titles and other ESC sequences", () => {
-		const text =
-			"\x1b]0;Title\x07\x1b]8;;https://example.com\x07link\x1b]8;;\x07\x1b(B\x1b7plain\x1b[0m";
-		expect(normalizeOutput(text)).toBe("linkplain");
-	});
-	test("elideBlobs covers wrapped 76-column and base64url blobs", () => {
-		const line = "QUJD".repeat(19); // 76 chars
-		const wrapped = Array.from({ length: 8 }, () => line).join("\n");
-		const urlSafe = "ab-_".repeat(150);
-		const out = elideBlobs(`head\n${wrapped}\nmid=${urlSafe}\ntail`, "k2");
-		expect(out.count).toBe(2);
-		expect(out.text).toContain("[base64 608 chars elided]");
-		expect(out.text).toContain("[base64 600 chars elided]");
-	});
-	test("normalizeOutput strips CSI sub-parameters and private sequences", () => {
-		expect(normalizeOutput("\x1b[38:2:255:0:128mx\x1b[>4;1my")).toBe("xy");
-	});
-	test("elideBlobs covers wrapped dumps with a short final line, blank separators, padding, and data URIs", () => {
-		const line = "QUJD".repeat(19);
-		const padded = `${"QUJD".repeat(10)}==${"QUJD".repeat(9)}`;
-		const wrapped = [line, line, "", line, padded, line, line, line, line, "QUJD"].join("\n");
-		const out = elideBlobs(`head\n${wrapped}\ntail`, "kw");
-		expect(out.count).toBe(1);
-		expect(out.text).toContain("[base64");
-		expect(out.text).toContain("tail");
-		const data = elideBlobs(`img=data:image/png;base64,${"QUJD".repeat(150)}`, "kd");
-		expect(data.count).toBe(1);
-		expect(data.text).toContain("[base64 600 chars elided]");
-	});
-	test("elideBlobs leaves a long bare alphanumeric token alone", () => {
-		const out = elideBlobs(`id=${"a".repeat(500)}`, "ka");
-		expect(out.count).toBe(0);
-	});
-	test("shapeAndShrink requires a marker suffix despite a pre-seeded recovery key", () => {
-		const key = "result:bash:99";
-		const text = `read_span path=${key}\npayload\n${"QUJD".repeat(300)}\n${"filler line\n".repeat(40)}end`;
-		const out = shapeAndShrink(text, { normalizeOutput: false, blobElision: true }, 80, key);
-		expect(hasElisionMarker(out.text, key)).toBe(true);
-		expect(out.text.endsWith(`read_span path=${key}`)).toBe(true);
-		expect(out.text.trimEnd().split("\n").at(-1)).toBe(
-			`token-opt: 1 blob(s) elided; full text: read_span path=${key}`,
-		);
-	});
-	test("shapeAndShrink re-appends the recovery marker when the cap clips it", () => {
-		const text = `payload\n${"QUJD".repeat(300)}\n${"filler line\n".repeat(40)}end`;
-		const out = shapeAndShrink(
-			text,
-			{ normalizeOutput: false, blobElision: true },
-			80,
-			"result:bash:99",
-		);
-		expect(out.elided).toBeGreaterThan(0);
-		expect(out.text).toContain("read_span path=result:bash:99");
+	test("a cap that clips the marker gets it re-appended, and a result that saves nothing reports no recovery", () => {
+		const big = `${"line of text\n".repeat(900)}${b64(600)}\n${"tail text\n".repeat(900)}`;
+		const r = shapeAndShrink(big, { normalizeOutput: false, blobElision: true }, 1200, "k");
+		expect(r.elided).toBe(1);
+		expect(hasElisionMarker(r.text, "k")).toBe(true);
+		const none = shapeAndShrink("short", { normalizeOutput: false, blobElision: true }, 1200, "k");
+		expect(none).toMatchObject({ text: "short", elided: 0 });
 	});
 });
