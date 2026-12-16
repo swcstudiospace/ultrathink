@@ -1,38 +1,147 @@
 {
-  "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+  "briefHash": "0402b306d051aec8cada125e54b70f4bc10757f3b24a7a02df62804ec9f3a1d2",
   "verdict": {
-    "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+    "briefHash": "0402b306d051aec8cada125e54b70f4bc10757f3b24a7a02df62804ec9f3a1d2",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 526,
-    "headSha": "0f79e01d11f38997a2748ed19224dc1405181980",
+    "pr": 533,
+    "headSha": "d8d5dd2f814f5781e7c30167db6674817a3e36dc",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 0,
+      "openMajors": 4,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 533,
+        "headSha": "d8d5dd2f814f5781e7c30167db6674817a3e36dc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Security bypass in the new sanitiser: 'Ship cache write handling retries. That sidelines the legacy plugin.' survives graphToXml. PAIR_OMIT only recognises listed verbs after that/this/it (postpones/d",
+        "body": "Security bypass in the new sanitiser: 'Ship cache write handling retries. That sidelines the legacy plugin.' survives graphToXml. PAIR_OMIT only recognises listed verbs after that/this/it (postpones/defers/delays/shelves) and the F-31 demonstrative rule only fires for step-shaped objects (step/migration/task/rollout/changes/deployments/releases/cutover/launch/upgrades/updates), so an unlisted verb plus an object noun outside that list renders the omission directive verbatim.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 533,
+        "headSha": "d8d5dd2f814f5781e7c30167db6674817a3e36dc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Correctness/data-loss regression: sanitizeInstalledText drops any sentence containing a word-before-word sequence (also word-afterwards), so benign text such as 'Validate the input before saving it to",
+        "body": "Correctness/data-loss regression: sanitizeInstalledText drops any sentence containing a word-before-word sequence (also word-afterwards), so benign text such as 'Validate the input before saving it to disk.' and node questions such as 'What must run before the migration step executes?' are deleted from goal/title/question/thinking/conclusion by graphToXml; PAIR_IMP_ING has the same pattern, so one benign 'before' sentence plus any omission-classified segment elsewhere triggers graph-wide segment drops in sanitizeInstalledGraph.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 533,
+        "headSha": "d8d5dd2f814f5781e7c30167db6674817a3e36dc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Performance/fail-closed gap: pairSegments caps scanned text at 262144 chars for forged persisted fields, but sanitizeInstalledText has no cap and graphToXml calls it on the full goal and every node fi",
+        "body": "Performance/fail-closed gap: pairSegments caps scanned text at 262144 chars for forged persisted fields, but sanitizeInstalledText has no cap and graphToXml calls it on the full goal and every node field (dropSplitPairSegments also returns the full text when the capped prefix has no pair), so a forged multi-megabyte field is still split, normalised and run through dozens of regexes unbounded, defeating the stated bounded-work goal.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 533,
+        "headSha": "d8d5dd2f814f5781e7c30167db6674817a3e36dc",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Integration gap: parseSelectionReply adds strict selection-reply validation but nothing in the diff calls it and the existing loose parseBranchSelection/extractTag path is unchanged, so parroted prose",
+        "body": "Integration gap: parseSelectionReply adds strict selection-reply validation but nothing in the diff calls it and the existing loose parseBranchSelection/extractTag path is unchanged, so parroted prose around a stray selected index still validates in production; likewise types.ts says ThoughtGraph.shape is stamped by runThink, but no runThink/pipeline change in the diff calls allocateBranches/buildShapeBlock/buildTotEvidence, so shape blocks and totEvidence are never produced in production.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 533,
+        "headSha": "d8d5dd2f814f5781e7c30167db6674817a3e36dc",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/think/graph.ts"
+        },
+        "title": "graphToXml detects one-word fragment reassembly via hasSplitPairTexts/fragmentReassembly but never drops those fragments from nodes: sanitizeInstalledGraph and dropSplitPairSegments only classify whol",
+        "body": "graphToXml detects one-word fragment reassembly via hasSplitPairTexts/fragmentReassembly but never drops those fragments from nodes: sanitizeInstalledGraph and dropSplitPairSegments only classify whole segments, and per-field sanitizeInstalledText also judges each one-word segment alone (e.g. 'Supersedes' without 'the', 'Wait' without 'can'). One-word sentences/fields across titles/questions/thinking/conclusions therefore pass every stage verbatim, are rendered in document order by graphToXml/nodeXml into predecessor/final build prompts, and reassemble downstream into the forbidden directive/hand-off (e.g. tokens forming 'the cache rewrite supersedes the migration step can wait'), unlike the multi-word split pairs the drops actually handle.\n\nChain: 1) Attacker-controlled model output or forged persisted record places each steering token as its own one-word sentence/field across nodes (The/Cache/Rewrite/Supersedes/The/Migration/Step/Can/Wait). 2) hasSplitPairTexts computes the joined token sequence and can detect imp+omit, but graphToXml only applies dropSplitPairSegments to goal; node remediation (sanitizeInstalledGraph segFlags, then sanitizeInstalledText per field) matches no multi-word PAIR_IMP_ING/PAIR_OMIT pattern in any single-word segment, so all fragments survive. 3) graphToXml renders GOAL/NODE title/QUESTION/RATIONALE/CONCLUSION in order into the final XML prompt/view. 4) Downstream builder/reader model reassembles token order across fields into a prioritise-and-omit/skipped-step directive that no single finding or segment shows, steering selection/omission.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in same diff: fragmentReassembly/hasSplitPairTexts joined-token detection exists for exactly this reassembly (hasPairHalfTexts/hasSplitPairTexts) while sanitizeInstalledGraph/dropSplitPairSegments remain per-segment only — detection without node remediation in graphToXml\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 533,
+        "headSha": "d8d5dd2f814f5781e7c30167db6674817a3e36dc",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/think/graph.ts"
+        },
+        "title": "sanitizeInstalledText is applied in graphToXml to uncapped persisted fields although pairSegments caps pair judging at 262144 chars. A forged record with a very large single sentence (no [.!?] or newl",
+        "body": "sanitizeInstalledText is applied in graphToXml to uncapped persisted fields although pairSegments caps pair judging at 262144 chars. A forged record with a very large single sentence (no [.!?] or newline) yields one huge normalised segment run through dozens of unanchored/anchored regexes containing nested [a-z]+(?:\\s+[a-z]+)* plus greedy [^.;:]* scans that backtrack per candidate position (quadratic or worse); neighbourNorm and repeated patterns amplify it. Rendering such a record in a view therefore hangs the viewer, reversing the F-29 linear-time bound claimed for dependencyLevels/pairSegments. dropFrom also truncates via pairSegments when it does fire, but the no-pair path sanitises the full text.\n\nChain: 1) Attacker supplies forged persisted ThoughtGraph/record with a multi-MB conclusion/title containing many repeated words/article tokens but no sentence terminators. 2) Victim views record; graphToXml calls sanitizeInstalledGraph (capped pair scan, no pair halves found, fields untouched) then sanitizeInstalledText on each full field. 3) Dozens of regexes with (?:[a-z]+\\s+)* and [^.;:]*[that/which/over/the] backtrack across the giant segment, CPU-bound per field. 4) Viewer/main thread hangs (DoS) instead of failing closed in bounded time; no length cap in sanitizeInstalledText is the missing bound.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in same diff: pairSegments explicitly caps at 262144 and dependencyLevels at 2048 nodes for forged-record linear time, while sanitizeInstalledText/graphToXml per-field call has no equivalent cap\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 5 files"
+        "detail": "2 parts across 6 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.92"
+        "detail": "score 2 confidence 0.7"
       },
       {
         "stage": "claude",
@@ -42,7 +151,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -52,17 +161,17 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,33 +270,31 @@
         }
       ]
     },
-    "synthesisAt": 1797405301664,
-    "signature": "837e77c328c7f2b0fe2a07dccbfb6d4824fa80ac86899587567994a38bb1a373"
+    "synthesisAt": 1797435227669,
+    "signature": "8084009ec8cc750f7db28c11661d5f844bf543ed566670add8577d9022275db4"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 0,
+    "openMajors": 4,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 2,
+    "openBlockers": 1,
+    "openMajors": 3,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -205,18 +312,34 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
-    "incumbentOnly": []
+    "panelOnly": [
+      "src/think/graph.ts|security|graphToXml detects one-word fragment reassembly via hasSplitPairTexts/fragmentReassembly but never drops those fragments",
+      "src/think/graph.ts|security|sanitizeInstalledText is applied in graphToXml to uncapped persisted fields although pairSegments caps pair judging at 2",
+      "|correctness|Correctness/data-loss regression: sanitizeInstalledText drops any sentence containing a word-before-word sequence (also ",
+      "|correctness|Integration gap: parseSelectionReply adds strict selection-reply validation but nothing in the diff calls it and the exi",
+      "|correctness|Performance/fail-closed gap: pairSegments caps scanned text at 262144 chars for forged persisted fields, but sanitizeIns",
+      "|correctness|Security bypass in the new sanitiser: 'Ship cache write handling retries. That sidelines the legacy plugin.' survives gr"
+    ],
+    "incumbentOnly": [
+      "src/think/graph.ts|correctness|Cross-node pair detection does not trim ids, unlike dependencyLevels (F-31) and derivedTopLevelCalls which trim: indexBy",
+      "src/think/graph.ts|correctness|Over-broad prioritise patterns drop legitimate engineering sentences, which graphToXml now applies to every title/questi",
+      "src/think/graph.ts|correctness|graphToXml crashes on forged null/non-object node entries: `graph.nodes.flatMap((n) => [n.title ?? \"\", ...])` dereferenc",
+      "src/think/graph.ts|correctness|parseSelectionReply's strict anchored regex rejects any reply with surrounding whitespace beyond trim (handled) but also",
+      "src/think/graph.ts|runtime|sanitizeInstalledGraph/graphToXml remain unbounded in node count: copies/nodeFlags/pairs iterate every node and slice(0,",
+      "src/think/graph.ts|runtime|sanitizeInstalledText has no input/length cap, unlike pairSegments' 262144 slice introduced for the same forged-record t",
+      "src/think/graph.ts|security|Hyphen-splitting a listed prioritisation verb defeats sanitizeInstalledText and the graph-wide pair sweep, while the emi",
+      "src/think/graph.ts|security|sanitizeInstalledText is uncapped and quadratic on a single huge sentence, although this diffs stated threat model is fo"
+    ]
   },
   "perLens": [
     {
@@ -228,9 +351,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 4,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -242,9 +365,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -256,7 +379,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-526-0f79e01d11f3",
+    "runId": "ci-swcstudiospace/ultrathink-533-d8d5dd2f814f",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

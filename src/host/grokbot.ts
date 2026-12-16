@@ -34,7 +34,7 @@ import {
 	extractJsonObject,
 	isFallbackGraph,
 	normalizeGraph,
-	parseBranchSelection,
+	parseSelectionReply,
 	readNodeText,
 } from "../think/graph.ts";
 import {
@@ -502,7 +502,7 @@ export function validateClarify(raw: string, maxQuestions = 4): Validation {
 }
 
 export function validateBranchSelection(raw: string): Validation {
-	const selected = parseBranchSelection(raw, TOT_BRANCHES);
+	const selected = parseSelectionReply(raw, TOT_BRANCHES)?.selected;
 	return selected === undefined
 		? {
 				ok: false,
