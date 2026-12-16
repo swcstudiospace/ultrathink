@@ -95,8 +95,12 @@ for (const fx of load()) {
 		});
 	}
 }
+const REJECTED = [
+	"toolProfiles (tail-weighted cap): 0 token change.",
+	"skimExtended (md/yaml/json skim): 82-92% cuts, but review rounds kept finding lossy-skim edge cases (fences, YAML block scalars, JSON pins); removed pending a design with a real parser.",
+];
 const out = JSON.stringify(
-	{ method: "estimateTokens; median of 200 after 30 warm-up", rows },
+	{ method: "estimateTokens; median of 200 after 30 warm-up", rows, rejected: REJECTED },
 	null,
 	2,
 );

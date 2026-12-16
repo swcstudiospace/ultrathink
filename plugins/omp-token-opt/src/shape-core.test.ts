@@ -41,6 +41,22 @@ describe("blobElision through the core", () => {
 		expect(span.isError).toBeUndefined();
 		expect(span.content[0]?.text).toBe(DUMP);
 	});
+
+	test("two instances mint distinct recovery keys that do not overwrite each other", async () => {
+		const first = mount({ blobElision: true });
+		await first.emit("sessionStart", { sessionId: "shape-first" });
+		const other = `payload\n${"REVG".repeat(300)}\nend`;
+		const firstReply = await first.emit("toolResult", { toolName: "bash", texts: [DUMP] });
+		const second = mount({ blobElision: true });
+		const secondReply = await second.emit("toolResult", { toolName: "bash", texts: [other] });
+		const firstKey = /read_span path=(\S+)/.exec(firstReply?.text ?? "")?.[1];
+		const secondKey = /read_span path=(\S+)/.exec(secondReply?.text ?? "")?.[1];
+		expect(firstKey).toBeDefined();
+		expect(secondKey).toBeDefined();
+		expect(secondKey).not.toBe(firstKey);
+		const span = await first.callTool("read_span", { path: firstKey, start: 1, end: 3 });
+		expect(span.content[0]?.text).toBe(DUMP);
+	});
 });
 
 describe("normalizeOutput through the core", () => {

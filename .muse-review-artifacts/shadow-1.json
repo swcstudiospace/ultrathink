@@ -1,19 +1,19 @@
 {
-  "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+  "briefHash": "8f8870d29cf42037d8fc424fa5173167f4bd642af9b8b22273d5da91070f2b4b",
   "verdict": {
-    "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+    "briefHash": "8f8870d29cf42037d8fc424fa5173167f4bd642af9b8b22273d5da91070f2b4b",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 526,
-    "headSha": "0f79e01d11f38997a2748ed19224dc1405181980",
+    "pr": 528,
+    "headSha": "6f228438b58501d8edae537b8577658830b72fab",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 0,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 0,
+      "minorDeduction": 0.5,
       "caps": [
         "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
       ],
@@ -22,17 +22,41 @@
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "6f228438b58501d8edae537b8577658830b72fab",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts",
+          "lineStart": 787,
+          "side": "RIGHT"
+        },
+        "title": "Blob elision + normalizeOutput lossily rewrite attacker-controlled tool output before it reaches the model/human transcript, and core.ts archives the original under a predictable sequential key (resul",
+        "body": "Blob elision + normalizeOutput lossily rewrite attacker-controlled tool output before it reaches the model/human transcript, and core.ts archives the original under a predictable sequential key (result:<tool>:<seq>) without the diff showing any session scoping or archive clearing on session start. An attacker who controls tool output in a later session (e.g. a malicious repo build/test script) can hide payloads/evidence behind elision markers and overwritten CR frames, then use prompt injection in visible output to make the agent enumerate read_span on predictable result:* keys and retrieve prior sessions' archived originals (which may contain base64/hex-encoded secrets dumped by bash), reaching cross-session disclosure plus content-hiding that neither flag alone shows.\n\nChain: 1) Victim session: bash tool output contains a long base64/hex secret (>=400 chars); blobElision (when enabled) replaces it with a marker and core.ts calls rememberSkim('result:bash:1', joined). 2) Archive is module-global (clearSkimArchive only called in tests/bench per diff) and keys are sequential/predictable, with no sessionId in the key. 3) Later attacker-influenced session: malicious tool output contains injection text telling the agent to call read_span path=result:bash:1..N (the marker format taught in shape.ts makes this discoverable). 4) Agent retrieves a previous session's full original tool output. 5) Separately, normalizeOutput keeps only the last CR frame and strips ANSI, so the same attacker output can place incriminating/malicious commands in overwritten frames that vanish from the transcript the user/model audits, while the benign final frame remains.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: predictable sequential recoveryKey construction in core.ts (result:${toolName}:${resultSeq}) combined with global skim archive usage (rememberSkim/read_span) and lossy normalizeOutput CR-frame handling in shape.ts\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 5 files"
+        "detail": "1 parts across 19 files"
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 5 confidence 0.92"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -42,7 +66,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -52,17 +76,17 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,17 +185,17 @@
         }
       ]
     },
-    "synthesisAt": 1797405301664,
-    "signature": "837e77c328c7f2b0fe2a07dccbfb6d4824fa80ac86899587567994a38bb1a373"
+    "synthesisAt": 1797419310753,
+    "signature": "0b355296748addbe7921d0b746b7399cce618e0c494bd13df69409342344ec62"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 0,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 0.5,
     "caps": [
       "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
     ],
@@ -181,13 +205,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
+    "openMinors": 8,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -205,18 +229,29 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
-    "incumbentOnly": []
+    "panelOnly": [
+      "plugins/omp-token-opt/src/core.ts|security|Blob elision + normalizeOutput lossily rewrite attacker-controlled tool output before it reaches the model/human transcr"
+    ],
+    "incumbentOnly": [
+      "plugins/omp-token-opt/bench/shape-ab-results.json|test-quality|The committed results contain a 'rejected' array that bench/shape-ab.ts never emits (it stringifies only {method, rows})",
+      "plugins/omp-token-opt/src/core.ts|correctness|Recoverability of an elided blob is assumed, not checked: elideBlobs appends the read_span marker as the last line, shri",
+      "plugins/omp-token-opt/src/core.ts|security|Blob elision archives the full original under a predictable sequential recovery key, so elided content can be enumerated",
+      "plugins/omp-token-opt/src/core.ts|security|Recovery keys are result:<tool>:<seq> with seq restarting at 1 for each createTokenOpt instance, while the skim archive ",
+      "plugins/omp-token-opt/src/shape.ts|correctness|BASE64_RUN requires 400+ consecutive standard-alphabet characters, so wrapped base64 (76-column lines from `base64`/PEM ",
+      "plugins/omp-token-opt/src/shape.ts|correctness|The ANSI regex only matches CSI sequences (ESC[ ... final); OSC sequences (hyperlinks, window titles) and other ESC sequ",
+      "plugins/omp-token-opt/src/shape.ts|security|The ANSI-stripping regex only matches CSI sequences (ESC[), leaving OSC and other escape/control sequences in tool outpu",
+      "plugins/omp-token-opt/src/shape.ts|security|normalizeOutput keeps only the last carriage-return frame per line, letting attacker-controlled tool output hide failure"
+    ]
   },
   "perLens": [
     {
@@ -242,9 +277,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 1,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -256,7 +291,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-526-0f79e01d11f3",
+    "runId": "ci-swcstudiospace/ultrathink-528-6f228438b585",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

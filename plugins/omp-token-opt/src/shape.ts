@@ -6,10 +6,23 @@ import { estimateTokens } from "./estimate.ts";
  *  - elide: lossy but recoverable; long base64/hex runs become a marker and the original goes to the skim archive.
  */
 
-// ESC [ params intermediates final: SGR colour, cursor movement, erase.
-const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
-const BASE64_RUN = /[A-Za-z0-9+/]{400,}={0,2}/g;
+// CSI (SGR colour, cursor movement, erase), OSC/DCS/APC string sequences
+// (hyperlinks, window titles) terminated by BEL or ST, and other ESC sequences
+// (charset selection, save/restore cursor, ...).
+const ANSI =
+	/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]/g;
+// Standard and base64url alphabets on a single line.
+const BASE64_RUN = /[A-Za-z0-9+/_-]{400,}={0,2}/g;
+// Wrapped dumps (`base64` at 76 columns, PEM at 64): whole lines holding only
+// base64/base64url characters. The replacer applies the 400-char floor to the
+// joined block, so short token lines are left alone.
+const WRAPPED_BASE64_LINES = /^(?:[ \t]*[A-Za-z0-9+/_-]{40,}={0,2}[ \t]*\r?\n?)+/gm;
 const HEX_RUN = /\b[0-9a-fA-F]{400,}\b/g;
+const MIN_BLOB_CHARS = 400;
+
+function elisionMarker(count: number, recoveryKey: string): string {
+	return `token-opt: ${count} blob(s) elided; full text: read_span path=${recoveryKey}`;
+}
 
 export interface ShapeFlags {
 	normalizeOutput: boolean;
@@ -49,12 +62,15 @@ export function elideBlobs(text: string, recoveryKey: string): { text: string; c
 	};
 	// Hex first: it is the stricter pattern, and every hex run also matches the base64 alphabet.
 	let out = text.replace(HEX_RUN, replace("hex"));
+	out = out.replace(WRAPPED_BASE64_LINES, (match) => {
+		const chars = match.replace(/\s/g, "").length;
+		if (chars < MIN_BLOB_CHARS) return match;
+		count += 1;
+		return `[base64 ${chars} chars elided]${/\r?\n$/.test(match) ? "\n" : ""}`;
+	});
 	out = out.replace(BASE64_RUN, replace("base64"));
 	if (count === 0) return { text, count };
-	return {
-		text: `${out}\ntoken-opt: ${count} blob(s) elided; full text: read_span path=${recoveryKey}`,
-		count,
-	};
+	return { text: `${out}\n${elisionMarker(count, recoveryKey)}`, count };
 }
 
 export function shapeToolText(text: string, flags: ShapeFlags, recoveryKey: string): Shaped {
@@ -86,11 +102,22 @@ export function shapeAndShrink(
 ): ShapedShrink {
 	const shaped = shapeToolText(text, flags, recoveryKey);
 	const shrunk = shrinkToolText(shaped.text, cap);
-	const out = shrunk.saved > 0 ? shrunk.text : shaped.text;
+	let out = shrunk.saved > 0 ? shrunk.text : shaped.text;
+	// The cap's head/tail cut can clip the trailing recovery marker; re-append
+	// it so an elided blob is never sent onward with a broken pointer. Only a
+	// surviving key counts as recoverable, so elided is zeroed otherwise.
+	if (shaped.elided > 0 && recoveryKey.length > 0 && !out.includes(recoveryKey)) {
+		const marker = elisionMarker(shaped.elided, recoveryKey);
+		out = out.endsWith("\n") ? `${out}${marker}` : `${out}\n${marker}`;
+	}
+	const elided =
+		shaped.elided > 0 && recoveryKey.length > 0 && out.includes(recoveryKey)
+			? shaped.elided
+			: 0;
 	return {
 		text: out,
 		baseline: estimateTokens(text),
 		current: estimateTokens(out),
-		elided: shaped.elided,
+		elided,
 	};
 }

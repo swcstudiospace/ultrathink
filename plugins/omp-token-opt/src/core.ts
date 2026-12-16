@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
@@ -379,6 +379,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	const refreshRtkDelta = createTrailingRefresh(readRtkDelta, RTK_REFRESH_MIN_MS);
 	const seenResults = new Map<string, BoundedSet>();
 	let resultSeq = 0;
+	// Per-instance random namespace: the skim archive is module-global, so two
+	// instances in one process must not mint the same predictable recovery keys.
+	const instanceNamespace = randomBytes(8).toString("hex");
 	let turnStartedAt: number | null = null;
 	let lastMessageEndAt: number | null = null;
 	let budget: BudgetState | null = null;
@@ -785,15 +788,21 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				}
 			}
 			resultSeq += 1;
-			const recoveryKey = `result:${toolName}:${resultSeq}`;
+			const sessionNamespace = createHash("sha256")
+				.update(activeSession())
+				.digest("hex")
+				.slice(0, 12);
+			const safeToolName = toolName.replace(/[^A-Za-z0-9_-]/g, "-") || "tool";
+			const recoveryKey = `result:${instanceNamespace}:${sessionNamespace}:${safeToolName}:${resultSeq}`;
 			const cap = budget ? capFor(budget.handle.tier(), DEFAULT_CAP) : DEFAULT_CAP;
 			const shaped = shapeAndShrink(joined, flags, cap, recoveryKey);
 			if (shaped.current >= shaped.baseline) {
 				spendBudget(joined);
 				return undefined;
 			}
-			// Recoverable only when the marker survived the cap; the marker is the last line, which the tail keeps.
-			if (shaped.elided > 0) rememberSkim(recoveryKey, joined);
+			// Archive only when the recovery key verifiably survived shaping and the cap.
+			if (shaped.elided > 0 && shaped.text.includes(recoveryKey))
+				rememberSkim(recoveryKey, joined);
 			compressRecord(shaped.baseline, shaped.current, shaped.text);
 			return rewrite(shaped.text);
 		} catch {

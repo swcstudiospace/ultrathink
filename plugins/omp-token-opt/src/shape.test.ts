@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { clearSkimArchive, readSkimSpan, rememberSkim } from "./skim.ts";
-import { elideBlobs, normalizeOutput, shapeToolText } from "./shape.ts";
+import { elideBlobs, normalizeOutput, shapeAndShrink, shapeToolText } from "./shape.ts";
 
 afterEach(() => clearSkimArchive());
 
@@ -48,5 +48,33 @@ describe("shapeToolText", () => {
 			text: "x",
 			elided: 0,
 		});
+	});
+});
+
+describe("review regressions", () => {
+	test("normalizeOutput strips OSC hyperlinks/titles and other ESC sequences", () => {
+		const text =
+			"\x1b]0;Title\x07\x1b]8;;https://example.com\x07link\x1b]8;;\x07\x1b(B\x1b7plain\x1b[0m";
+		expect(normalizeOutput(text)).toBe("linkplain");
+	});
+	test("elideBlobs covers wrapped 76-column and base64url blobs", () => {
+		const line = "QUJD".repeat(19); // 76 chars
+		const wrapped = Array.from({ length: 8 }, () => line).join("\n");
+		const urlSafe = "ab-_".repeat(150);
+		const out = elideBlobs(`head\n${wrapped}\nmid=${urlSafe}\ntail`, "k2");
+		expect(out.count).toBe(2);
+		expect(out.text).toContain("[base64 608 chars elided]");
+		expect(out.text).toContain("[base64 600 chars elided]");
+	});
+	test("shapeAndShrink re-appends the recovery marker when the cap clips it", () => {
+		const text = `payload\n${"QUJD".repeat(300)}\n${"filler line\n".repeat(40)}end`;
+		const out = shapeAndShrink(
+			text,
+			{ normalizeOutput: false, blobElision: true },
+			80,
+			"result:bash:99",
+		);
+		expect(out.elided).toBeGreaterThan(0);
+		expect(out.text).toContain("read_span path=result:bash:99");
 	});
 });
