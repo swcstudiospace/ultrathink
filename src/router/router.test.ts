@@ -353,6 +353,25 @@ describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () 
 		).toBe("medium");
 	});
 
+	test("F-4: separator-shifted mutated copy does not match the issued fingerprint", () => {
+		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "sep-wonder");
+		const heir = turn({ prompt: "log", trailingToolResult: true, previousDecision: wonder }, "sep-heir");
+		const sep = String.fromCharCode(31);
+		const mutated = {
+			...heir,
+			model: `${heir.model}${sep}${heir.modelLabel}`,
+			modelLabel: heir.phase,
+			phase: heir.decidingClassifier as never,
+			decidingClassifier: heir.escalationId as never,
+			escalationId: heir.inheritedFromId,
+			inheritedFromId: String(heir.stickinessOverride),
+			stickinessOverride: String(heir.timestamp) as never,
+			timestamp: "" as never,
+		};
+		expect(hasIssuedWonderTrace(mutated)).toBe(false);
+		expect(hasIssuedWonderTrace(heir)).toBe(true);
+	});
+
 	test("genuine sticky-of-sticky chain still inherits Wonder", () => {
 		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "gw");
 		const s1 = turn({ prompt: "log", trailingToolResult: true, previousDecision: wonder }, "gs1");

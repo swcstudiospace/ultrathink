@@ -6,7 +6,7 @@
  * path given as argv[2], or stdout when no path is given.
  * Usage: bun scripts/router-corpus.ts [report-path]
  */
-import { realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve, sep } from "node:path";
 import { buildGuardrailReport, RouterAccounting } from "../src/router/accounting.ts";
 import corpusCases from "../src/router/corpus-cases.json";
@@ -14,13 +14,19 @@ import { buildCorpusReport, runCorpus, validateCorpusCases } from "../src/router
 
 const cases = validateCorpusCases(corpusCases);
 
-/** Canonical path with symlinks resolved for the existing prefix/ancestors. */
-function canonicalize(p: string): string {
+/** Canonical path with symlinks resolved for the existing prefix/ancestors. A dangling symlink (realpath throws) resolves through its link target, so containment sees the real destination instead of the unresolved in-tree path (F-2). */
+function canonicalize(p: string, depth = 0): string {
+	if (depth > 40) throw new Error(`symlink loop resolving path: ${p}`);
 	try {
 		return realpathSync(p);
 	} catch {
+		try {
+			if (lstatSync(p).isSymbolicLink()) {
+				return canonicalize(resolve(dirname(p), readlinkSync(p)), depth + 1);
+			}
+		} catch { /* not a symlink: fall through to parent resolution */ }
 		const parent = dirname(p);
-		return parent === p ? p : `${canonicalize(parent)}${sep}${basename(p)}`;
+		return parent === p ? p : `${canonicalize(parent, depth + 1)}${sep}${basename(p)}`;
 	}
 }
 

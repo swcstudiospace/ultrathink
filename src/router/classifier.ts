@@ -10,7 +10,13 @@
  * reports its first success / failures through `onEvent`.
  *
  * Chain semantics: the first provider that answers wins. A provider that
- * throws or answers malformed counts as failed. No providers configured →
+ * throws or answers malformed counts as failed. Bundled-outcome trust
+ * boundary (F-1): a provider configured into this chain by the host is
+ * trusted to supply both signals in one outcome; the independence checks
+ * below apply only to grafting one provider's score onto another's tier.
+ * The Jev adapter deliberately does not bundle (it always nulls its own
+ * confidence), so the live Jev path still needs an independent donor.
+ * No providers configured →
  * "unavailable" (heuristics decide). Providers configured but every one
  * failed → "failed" (the router degrades the turn to Default; a classifier
  * failure never fails the turn and never escalates it).
@@ -108,6 +114,9 @@ export class ClassifierChain {
 				if (!tierOutcome) {
 					tierOutcome = outcome;
 					tierEntry = entry;
+					// Bundled outcome: trusted as documented at the top of
+					// this file (F-1). Only host-configured providers reach
+					// this chain; Jev never bundles its confidence.
 					if (outcome.confidenceScore != null) return outcome;
 					continue;
 				}
@@ -216,6 +225,14 @@ export function redactSecrets(text: string): string {
 			// UUID-shaped keys and long hex tokens.
 			.replace(/\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g, "[REDACTED]")
 			.replace(/\b(?=[0-9a-fA-F]*[a-fA-F])(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{20,}\b/g, "[REDACTED]")
+			// Long letters-only bare secrets (no digit, no keyword): mixed-case
+			// tokens of 20+ letters, or 32+ letter tokens spanning enough
+			// distinct letters that a repeated-character filler (e.g. a
+			// 20k run of one letter) is not mistaken for a credential.
+			.replace(/\b(?=[A-Za-z]{20,}\b)(?=.*[a-z])(?=.*[A-Z])[A-Za-z]{20,}\b/g, "[REDACTED]")
+			.replace(/\b[A-Za-z]{32,}\b/g, (m) =>
+				new Set(m.toLowerCase()).size >= 8 ? "[REDACTED]" : m,
+			)
 			// Bare opaque secrets: mixed letter+digit tokens, incl. base64
 			// bodies ending in +/= padding at a boundary. Short (>=6) bare
 			// credentials in pasted blobs are redacted too — no keyword

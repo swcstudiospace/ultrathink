@@ -92,6 +92,23 @@ describe("classifier chain", () => {
 		});
 	});
 
+	test("F-1: a host-configured bundled provider is trusted to supply both signals", async () => {
+		const chain = new ClassifierChain([
+			stub({ status: "ok", tier: "high", confidenceScore: 0.1 }, "bundled-trusted"),
+		]);
+		expect(await chain.classify({ prompt: "x" })).toEqual({
+			status: "ok", tier: "high", confidenceScore: 0.1,
+		});
+	});
+
+	test("F-3: long letters-only bare secrets are redacted; repeated-char filler is not", () => {
+		const mixedCase = "AbcdefghijKlmnopqrstUvwxYzAbCdEf";
+		expect(redactSecrets(`blob ${mixedCase} end`)).not.toContain(mixedCase);
+		const lowerOnly = "qzxvtrpnlmkjhgfdsabvewyqzxvtrpnlm";
+		expect(redactSecrets(`blob ${lowerOnly} end`)).not.toContain(lowerOnly);
+		expect(redactSecrets("x".repeat(64))).toBe("x".repeat(64));
+	});
+
 	test("throwing providers count as failed; all failed → failed", async () => {
 		const chain = new ClassifierChain([stub(new Error("boom")), stub({ status: "failed" })]);
 		expect(await chain.classify({ prompt: "x" })).toEqual({ status: "failed" });

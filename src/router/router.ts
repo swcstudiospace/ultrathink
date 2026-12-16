@@ -66,7 +66,12 @@ const sanitizeScore = (score: number | null | undefined): number | null =>
  * Ledger of Wonder traces this module actually issued in this process.
  * One fingerprint per decision id, never evicted: evicting an early entry
  * would retroactively make a legitimate creator/heir untraceable merely
- * because later traces were registered. The fingerprint binds the actual
+ * because later traces were registered. Bound (F-5): one entry per genuine
+ * Wonder decision routed in this process, retained for the process
+ * lifetime; a long-lived host process therefore grows O(Wonder turns) and
+ * must restart (or snapshot the guardrail) to reclaim it. Creators are
+ * never evicted because guardrail() traces early escalations for the life
+ * of the process. The fingerprint binds the actual
  * model/label/phase (and every other guardrail-relevant field), so a
  * recorded copy mutated in any of them no longer matches. Inheritance
  * checks the supplied decision as-is against this ledger — no
@@ -74,30 +79,20 @@ const sanitizeScore = (score: number | null | undefined): number | null =>
  * strictCreator/first-hop heir from restored records carries no
  * secret/MAC/session binding and must not be trusted.
  */
-const TRACE_FIELD_SEPARATOR = "";
+// JSON encoding (F-4): field boundaries cannot shift when an attacker-
+// controllable field contains a separator character.
 const traceFingerprint = (d: RoutingDecision): string =>
-	[
-		d.id,
-		d.tier,
-		d.model,
-		d.modelLabel,
-		d.phase,
-		d.decidingClassifier,
-		d.escalationId ?? "",
-		d.inheritedFromId ?? "",
-		String(d.stickinessOverride),
-		String(d.timestamp),
-		d.escalation?.id ?? "",
-		d.escalation?.decisionId ?? "",
+	JSON.stringify([
+		d.id, d.tier, d.model, d.modelLabel, d.phase, d.decidingClassifier,
+		d.escalationId ?? "", d.inheritedFromId ?? "",
+		String(d.stickinessOverride), String(d.timestamp),
+		d.escalation?.id ?? "", d.escalation?.decisionId ?? "",
 		d.escalation?.classifierTier ?? "",
-		String(d.escalation?.confidenceScore ?? ""),
-		String(d.escalation?.at ?? ""),
-		d.signals?.classifierTier ?? "",
-		d.signals?.classifierStatus ?? "",
+		String(d.escalation?.confidenceScore ?? ""), String(d.escalation?.at ?? ""),
+		d.signals?.classifierTier ?? "", d.signals?.classifierStatus ?? "",
 		String(d.signals?.confidenceScore ?? ""),
-		d.signals?.heuristicTier ?? "",
-		d.signals?.heuristicRule ?? "",
-	].join(TRACE_FIELD_SEPARATOR);
+		d.signals?.heuristicTier ?? "", d.signals?.heuristicRule ?? "",
+	]);
 
 /** Retained for compatibility; no longer an eviction bound (see registerIssuedWonderTrace). */
 export const MAX_ISSUED_WONDER_TRACES = 1024;
