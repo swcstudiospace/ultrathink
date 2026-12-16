@@ -253,17 +253,17 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 			i = nextLt === -1 ? tail.length : nextLt;
 			continue;
 		}
-		if (
-			tail.startsWith("<!--", i) ||
-			tail.startsWith("<![CDATA[", i) ||
-			tail.startsWith("<?", i)
-		) {
+		if (tail.startsWith("<!--", i) || tail.startsWith("<![CDATA[", i) || tail.startsWith("<?", i)) {
 			const endMark = tail.startsWith("<!--", i)
 				? "-->"
 				: tail.startsWith("<![CDATA[", i)
 					? "]]>"
 					: "?>";
-			const from = tail.startsWith("<![CDATA[", i) ? i + 9 : tail.startsWith("<!--", i) ? i + 4 : i + 2;
+			const from = tail.startsWith("<![CDATA[", i)
+				? i + 9
+				: tail.startsWith("<!--", i)
+					? i + 4
+					: i + 2;
 			const e = tail.indexOf(endMark, from);
 			if (e === -1) {
 				// F-7: unterminated inert tail is droppable prose (parity with
@@ -328,9 +328,7 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 				// F-7: a stray allowed-name close is malformed, not a sibling.
 				if (qname)
 					tags.push(
-						["GRAPH_OF_THOUGHT", "ISSUES"].includes(qname.split(":").pop() ?? "")
-							? ""
-							: qname,
+						["GRAPH_OF_THOUGHT", "ISSUES"].includes(qname.split(":").pop() ?? "") ? "" : qname,
 					);
 			} else {
 				const top = stack.length - 1;
@@ -866,12 +864,26 @@ function hasElement(
 						}
 					}
 				} else {
-					// F-9: a close matching no open frame is malformed, but the
-					// open frames STAY (grammar.ts/hasRootSpawnChild pop-through
-					// parity): following elements remain nested under an unclosed
-					// wrapper (e.g. `<WRAP></B><SCOPE>`) and never credit as direct
-					// root children. Poison credit until the stack drains.
-					broken = true;
+					// F-6: a close matching the innermost open frame only
+					// case-insensitively (e.g. `</scope>` for `<SCOPE>`) pops
+					// that frame WITHOUT crediting it (strict exact-case
+					// credit), and does not poison following siblings: the
+					// frame is closed, just malformed, so later well-formed
+					// root children still credit on their own closes.
+					const topFrame = openStack[openStack.length - 1];
+					if (topFrame && topFrame.name.toUpperCase() === qnameUpper.toUpperCase()) {
+						openStack.pop();
+						const c = (openCounts.get(topFrame.name) ?? 1) - 1;
+						if (c <= 0) openCounts.delete(topFrame.name);
+						else openCounts.set(topFrame.name, c);
+					} else {
+						// F-9: a close matching no open frame is malformed, but the
+						// open frames STAY (grammar.ts/hasRootSpawnChild pop-through
+						// parity): following elements remain nested under an unclosed
+						// wrapper (e.g. `<WRAP></B><SCOPE>`) and never credit as direct
+						// root children. Poison credit until the stack drains.
+						broken = true;
+					}
 				}
 				// F-9: poisoning is scoped to the affected subtree: reaching
 				// root level (stack empty) ends it, so later well-formed root

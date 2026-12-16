@@ -131,9 +131,9 @@ describe("validateArtifacts", () => {
 			);
 		}
 		// Inert tail text naming a spawn tag is not an element.
-		expect(
-			validateArtifacts({ text: `${plan()}<!-- <MERGE_GATE>x</MERGE_GATE> -->` }).state,
-		).toBe("ready");
+		expect(validateArtifacts({ text: `${plan()}<!-- <MERGE_GATE>x</MERGE_GATE> -->` }).state).toBe(
+			"ready",
+		);
 	});
 
 	test("a disallowed trailing element before a spawn is second_root, not root_spawn (F-7)", () => {
@@ -152,7 +152,11 @@ describe("validateArtifacts", () => {
 	});
 
 	test("a second uplift root or other trailing element after the first root is a fatal second_root (F-5)", () => {
-		for (const tail of [plan(), "<FOO>x</FOO>", "<BUILD_PROMPT><MERGE_GATE>g</MERGE_GATE></BUILD_PROMPT>"]) {
+		for (const tail of [
+			plan(),
+			"<FOO>x</FOO>",
+			"<BUILD_PROMPT><MERGE_GATE>g</MERGE_GATE></BUILD_PROMPT>",
+		]) {
 			const verdict = validateArtifacts({ text: `${plan()}${tail}` });
 			expect(verdict.state).toBe("failed_or_cancelled");
 			expect(verdict.problems).toContainEqual(
@@ -179,7 +183,11 @@ describe("validateArtifacts", () => {
 			expect.objectContaining({ severity: "fatal", code: "root_spawn" }),
 		);
 		// F-6/F-7: unterminated and unclosed allowed siblings are not allowed siblings.
-		for (const tail of ["<GRAPH_OF_THOUGHT", "<GRAPH_OF_THOUGHT>", "<GRAPH_OF_THOUGHT><NODE></GRAPH_OF_THOUGHT>"]) {
+		for (const tail of [
+			"<GRAPH_OF_THOUGHT",
+			"<GRAPH_OF_THOUGHT>",
+			"<GRAPH_OF_THOUGHT><NODE></GRAPH_OF_THOUGHT>",
+		]) {
 			const verdict = validateArtifacts({ text: `${plan()}${tail}` });
 			expect(verdict.state).toBe("failed_or_cancelled");
 			expect(verdict.problems.some((p) => p.severity === "fatal")).toBe(true);

@@ -306,7 +306,11 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 
 	test("F-7/F-8: unterminated inert trailing tail is droppable; malformed top-level tail tag keeps second_root order", () => {
 		const tail = (extra: string) => `${fullSpec()}${extra}`;
-		expect(trailingStagedSiblingTags(tail("<GRAPH_OF_THOUGHT/><GRAPH_OF_THOUGHT/>".slice(0, 0) + "<!--"))).toEqual([]);
+		expect(
+			trailingStagedSiblingTags(
+				tail("<GRAPH_OF_THOUGHT/><GRAPH_OF_THOUGHT/>".slice(0, 0) + "<!--"),
+			),
+		).toEqual([]);
 		expect(trailingStagedSiblingTags(tail("<FOO <MERGE_GATE>g</MERGE_GATE>"))?.[0]).toBe("FOO");
 		expect(checkUpliftXml(tail("<!--"), "o").ok).toBe(true);
 	});
@@ -582,12 +586,9 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 				"o",
 			),
 		).toEqual({ ok: false, reason: "root_spawn" });
-		expect(
-			checkUpliftXml(
-				`<BUILD_PROMPT>${FULL_CHILDREN}<A></B></A></BUILD_PROMPT>`,
-				"o",
-			).ok,
-		).toBe(true);
+		expect(checkUpliftXml(`<BUILD_PROMPT>${FULL_CHILDREN}<A></B></A></BUILD_PROMPT>`, "o").ok).toBe(
+			true,
+		);
 		// F-7: a malformed wrapper tag smuggling a nested spawn is likewise
 		// fail-closed (grammar.ts reports the malformed tag; the spawn is
 		// not accepted as safely nested).
