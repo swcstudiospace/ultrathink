@@ -582,6 +582,79 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		).toEqual([]);
 		expect(ledger.findings[0]?.disposition.status).toBe("open");
 	});
+	test("normalisation: ./ and backslash paths present in tree are not superseded; hostile paths are sanitised in evidence", () => {
+		for (const p of ["./src/a.ts", "src\\a.ts"]) {
+			const ledger = seeded({ location: { path: p, lineStart: 12, side: "RIGHT" } });
+			const { closed } = readjudicateLedger(
+				ledger,
+				{ changedFiles: [p], treeFiles: new Set(["src/a.ts"]), fileContent: () => "x\n".repeat(100) },
+				{ round: 2, headSha: HEAD_B },
+			);
+			expect(closed).toEqual([]);
+			expect(ledger.findings[0]?.disposition.status).toBe("open");
+		}
+		const hostile = seeded({
+			location: { path: "src/a`ts\n# injected", lineStart: 1, side: "RIGHT" },
+		});
+		readjudicateLedger(
+			ledgerSafe(hostile),
+			{ changedFiles: [], treeFiles: new Set(["src/a.ts"]) },
+			{ round: 2, headSha: HEAD_B },
+		);
+		const ev = hostile.findings[0]?.disposition.evidence ?? "";
+		expect(ev).not.toContain("\n");
+		expect(ev).not.toContain("`");
+		expect(ev).not.toContain("#");
+		function ledgerSafe(l: ReturnType<typeof seeded>) {
+			return l;
+		}
+	});
+	test("§3.2 trailing newline: first line past EOF closes, last real line does not; empty tree still fires §3.1", () => {
+		const mkLedger = (line: number) => {
+			const l = createLedger("acme/app", 7);
+			reconcileRound(l, [raw({ line })], { round: 1, headSha: "a".repeat(40) });
+			return l;
+		};
+		const snap = {
+			changedFiles: ["src/a.ts"],
+			treeFiles: new Set(["src/a.ts"]),
+			fileContent: () => "a\nb\n",
+		};
+		const pastEof = mkLedger(3);
+		expect(readjudicateLedger(pastEof, snap, { round: 2, headSha: HEAD_B }).closed).toHaveLength(1);
+		const lastLine = mkLedger(2);
+		expect(readjudicateLedger(lastLine, snap, { round: 2, headSha: HEAD_B }).closed).toEqual([]);
+		const emptyTree = mkLedger(12);
+		expect(
+			readjudicateLedger(emptyTree, { changedFiles: [], treeFiles: new Set<string>() }, { round: 2, headSha: HEAD_B }).closed,
+		).toHaveLength(1);
+	});
+	test("markers: author gate is case-insensitive; replaying an applied comment does not rewrite its round", () => {
+		const ledger = seeded();
+		const comments = [
+			{ id: 301, author: "ACME", body: "muse-disposition: F-1 waived accepted risk" },
+		];
+		const first = applyDispositionMarkers(ledger, comments, {
+			round: 2,
+			headSha: HEAD_B,
+			allowedAuthors: ["acme"],
+		});
+		expect(first.applied).toHaveLength(1);
+		expect(ledger.findings[0]?.disposition.round).toBe(2);
+		const replay = applyDispositionMarkers(ledger, comments, {
+			round: 9,
+			headSha: "c".repeat(40),
+			allowedAuthors: ["acme"],
+		});
+		expect(replay.applied).toEqual([]);
+		expect(ledger.findings[0]?.disposition.status).toBe("waived");
+		expect(ledger.findings[0]?.disposition.round).toBe(2);
+		expect(ledger.appliedDispositionCommentIds).toContain(301);
+		// A waived finding re-raised by the reviewer is not reopened in place.
+		const { raised } = reconcileRound(ledger, [raw({})], { round: 3, headSha: "c".repeat(40) });
+		expect(raised.map((f) => f.id)).toEqual(["F-2"]);
+		expect(ledger.findings[0]?.disposition.status).toBe("waived");
+	});
 	test("case2b: line range out of bounds for a shrunk file closes as superseded (§3.2)", () => {
 		const ledger = seeded();
 		const snap = {

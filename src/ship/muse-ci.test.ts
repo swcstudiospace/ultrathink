@@ -56,6 +56,14 @@ function fixRun(diff = FIX_TOUCHES_F3): { run: Run; calls: string[][] } {
 		// `git diff -U0` between the raised head and the reviewed head: what the fix changed.
 		if (argv[0] === "git" && argv.includes("diff"))
 			return { exitCode: 0, stdout: diff, stderr: "" };
+		if (argv[0] === "git" && argv[1] === "ls-tree")
+			return {
+				exitCode: 0,
+				stdout: "src/f.ts\nsrc/c.ts\nsrc/d.ts\nsrc/e.ts\nsrc/a.ts\nsrc/ship/c.ts\n",
+				stderr: "",
+			};
+		if (argv[0] === "git" && argv[1] === "show")
+			return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
 		if (argv[0] === "git" && argv[1] === "status")
 			return { exitCode: 0, stdout: " M f.ts\n", stderr: "" };
 		if (argv[0] === "git" && argv[1] === "rev-parse") {
@@ -459,6 +467,10 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 	/** A run where the fixer child succeeds but the tree stays clean (nothing to commit). */
 	function cleanTreeRun(files: string[] = []): Run {
 		return (argv) => {
+			if (argv[0] === "git" && argv[1] === "ls-tree")
+				return { exitCode: 0, stdout: "src/f.ts\n", stderr: "" };
+			if (argv[0] === "git" && argv[1] === "show")
+				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
 			if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/files")) {
 				return { exitCode: 0, stdout: files.join("\n"), stderr: "" };
 			}
@@ -535,6 +547,10 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 		let statusCalls = 0;
 		let commits = 0;
 		const run: Run = (argv) => {
+			if (argv[0] === "git" && argv[1] === "ls-tree")
+				return { exitCode: 0, stdout: "src/f.ts\n", stderr: "" };
+			if (argv[0] === "git" && argv[1] === "show")
+				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
 			if (argv[0] === "git" && argv[1] === "status") {
 				statusCalls++;
 				// Three productive fix rounds, then the fixer has nothing left.
@@ -1333,5 +1349,77 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		expect(parsed?.lastRound).toBe(4);
 		const lastRoundResult = out.rounds.at(-1);
 		expect(lastRoundResult?.driverScore?.score).toBe(5);
+	});
+
+	test("default snapshot: ls-tree/git show read the reviewed headSha, not cwd HEAD (F-3/F-4/F-5)", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[{ body: "cache races", path: "src/c.ts", line: 9, severity: "major", kind: "correctness", provenance: "incumbent" }],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const calls: string[][] = [];
+		const run: Run = (argv) => {
+			calls.push(argv);
+			if (argv[0] === "git" && argv[1] === "ls-tree")
+				return { exitCode: 0, stdout: "src/c.ts\n", stderr: "" };
+			if (argv[0] === "git" && argv[1] === "show")
+				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
+			if (argv[0] === "git" && argv.includes("diff"))
+				return { exitCode: 0, stdout: FIX_TOUCHES_C9, stderr: "" };
+			if (argv[0] === "gh" && argv[2]?.includes("/files"))
+				return { exitCode: 0, stdout: "src/c.ts\n", stderr: "" };
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const h = harness({
+			reviews: [pass],
+			priorVerdict,
+			statuses: [status({ headSha: SHA_B })],
+		});
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("armed");
+		expect(calls.some((a) => a[1] === "ls-tree" && a.includes(SHA_B))).toBe(true);
+		expect(calls.some((a) => a[1] === "show" && a.includes(`${SHA_B}:src/c.ts`))).toBe(true);
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		expect(parsed?.findings[0]?.disposition.status).toBe("addressed");
+		expect(h.verdicts.at(-1)?.body ?? "").not.toContain("Re-adjudicated this run:");
+	});
+
+	test("default gh marker reader: @json lines across pages, non-JSON skipped, author case-insensitive (F-6/F-7/F-10)", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[{ body: "cache races", path: "src/c.ts", line: 9, severity: "major", kind: "correctness", provenance: "incumbent" }],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const page1 = JSON.stringify({ id: 401, author: "Acme", body: "muse-disposition: F-1 waived accepted risk" });
+		const page2 = JSON.stringify({ id: 402, author: "acme", body: "unrelated follow-up" });
+		const run: Run = (argv) => {
+			if (argv[0] === "git" && argv[1] === "ls-tree")
+				return { exitCode: 0, stdout: "src/c.ts\n", stderr: "" };
+			if (argv[0] === "git" && argv[1] === "show")
+				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
+			if (argv[0] === "gh" && argv[2]?.includes("/issues/7/comments"))
+				return { exitCode: 0, stdout: `${page1}\nnot-json-line\n${page2}\n`, stderr: "" };
+			if (argv[0] === "gh" && argv[2]?.includes("/files"))
+				return { exitCode: 0, stdout: "src/c.ts\n", stderr: "" };
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const h = harness({ reviews: [pass], priorVerdict, statuses: [status({ headSha: SHA_B })] });
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("armed");
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		expect(parsed?.findings[0]?.disposition.status).toBe("waived");
+		expect(parsed?.appliedDispositionCommentIds).toContain(401);
 	});
 });

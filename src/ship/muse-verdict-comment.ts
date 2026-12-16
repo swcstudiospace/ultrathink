@@ -301,9 +301,11 @@ export function buildVerdictComment(input: {
 	if (input.readjudicated && input.readjudicated.length > 0) {
 		lines.push("", "Re-adjudicated this run:");
 		for (const finding of input.readjudicated) {
-			lines.push(
-				`- **[${finding.id}]** ${finding.disposition.status} - ${finding.disposition.evidence ?? finding.title}`,
-			);
+			const evidence = (finding.disposition.evidence ?? finding.title)
+				.replace(/\s+/g, " ")
+				.trim()
+				.slice(0, 500);
+			lines.push(`- **[${finding.id}]** ${finding.disposition.status} - ${evidence}`);
 		}
 	}
 	if (input.ignoredMarkers && input.ignoredMarkers.length > 0) {
@@ -325,6 +327,9 @@ export function buildVerdictComment(input: {
 			if (unlocated.length > 0) {
 				lines.push("", "Outstanding findings — needs human disposition:");
 				for (const finding of unlocated.slice(0, 50)) lines.push(ledgerFindingLine(finding));
+				if (unlocated.length > 50) {
+					lines.push(`- … and ${unlocated.length - 50} more (full text in the ledger below)`);
+				}
 			}
 		}
 	} else if (finalFindings.length > 0) {

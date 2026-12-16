@@ -26,6 +26,7 @@ import {
 	createLedger,
 	findingMatchKey,
 	INCUMBENT_PROVENANCE,
+	normaliseFindingPath,
 	normaliseKind,
 	normaliseSeverity,
 	parseLedgerFromComment,
@@ -39,8 +40,6 @@ import {
 	type ReAdjudicationSnapshot,
 	type StageRun,
 } from "./findings.ts";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { type ChangedRanges, changedRangesFromDiff } from "./finding-evidence.ts";
 import { createGithub, type Github } from "./github.ts";
 import {
@@ -659,10 +658,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 		return prFilesCache;
 	};
-	// Re-adjudication snapshot (DESIGN §3): PR diff files (already fetched) +
-	// head-tree files from the local checkout via git ls-tree. Fail-open: an
-	// empty/failed listing marks the snapshot unavailable and §3 does not fire.
-	const buildSnapshot = (): ReAdjudicationSnapshot => {
+	const priorHeads = new Set<string>();
+	const FULL_SHA = /^[0-9a-f]{40}$/;
+	// Re-adjudication snapshot (DESIGN §3): built from the REVIEWED head commit
+	// (git ls-tree/git show <headSha>), never the ambient cwd HEAD/worktree -
+	// in hosted CI the local checkout is the base tree. Fail-open only on a
+	// failed listing (exit != 0): an empty-but-successful listing is an empty
+	// tree (all-deleted PR) and must still fire §3.1.
+	const buildSnapshot = (headSha: string): ReAdjudicationSnapshot => {
 		if (input.readjudicationSnapshot) {
 			try {
 				return input.readjudicationSnapshot();
@@ -670,29 +673,55 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				return { changedFiles: getPrFiles() };
 			}
 		}
-		let treeFiles: Set<string> | undefined;
-		try {
-			const listed = run(["git", "ls-tree", "-r", "--name-only", "HEAD"], {
-				cwd: input.cwd,
-				timeoutMs,
-			});
-			if (listed.exitCode === 0) {
-				const files = listed.stdout
-					.split("\n")
-					.map((l) => l.trim())
-					.filter((l) => l.length > 0);
-				if (files.length > 0) treeFiles = new Set(files);
+		const listTree = (): Set<string> | undefined => {
+			if (!FULL_SHA.test(headSha)) return undefined;
+			try {
+				let listed = run(["git", "ls-tree", "-r", "--name-only", headSha], {
+					cwd: input.cwd,
+					timeoutMs,
+				});
+				if (listed.exitCode !== 0 && priorHeads.has(headSha)) {
+					run(["git", "fetch", "--no-tags", "origin", headSha], { cwd: input.cwd, timeoutMs });
+					listed = run(["git", "ls-tree", "-r", "--name-only", headSha], {
+						cwd: input.cwd,
+						timeoutMs,
+					});
+				}
+				if (listed.exitCode !== 0) return undefined;
+				return new Set(
+					listed.stdout
+						.split("\n")
+						.map((l) => l.trim())
+						.filter((l) => l.length > 0),
+				);
+			} catch {
+				return undefined;
 			}
-		} catch {
-			treeFiles = undefined;
-		}
+		};
+		const treeFiles = listTree();
 		return {
 			changedFiles: getPrFiles(),
 			...(treeFiles ? { treeFiles } : {}),
 			fileContent: (path: string) => {
-				if (path.includes("..")) return undefined;
+				const normalised = normaliseFindingPath(path);
+				if (
+					!FULL_SHA.test(headSha) ||
+					normalised.startsWith("/") ||
+					normalised.split("/").includes("..") ||
+					normalised.includes("\0")
+				)
+					return undefined;
 				try {
-					return readFileSync(join(input.cwd, path), "utf8");
+					const spec = `${headSha}:${normalised}`;
+					let shown = run(["git", "show", spec], { cwd: input.cwd, timeoutMs });
+					if (shown.exitCode !== 0 && priorHeads.has(headSha)) {
+						run(["git", "fetch", "--no-tags", "origin", headSha], {
+							cwd: input.cwd,
+							timeoutMs,
+						});
+						shown = run(["git", "show", spec], { cwd: input.cwd, timeoutMs });
+					}
+					return shown.exitCode === 0 ? shown.stdout : undefined;
 				} catch {
 					return undefined;
 				}
@@ -713,8 +742,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// The evidence is necessary, not sufficient: a clear also needs the review to
 	// drop the finding on the new head. (muse-review.yml checks out full history.)
 	const changedCache = new Map<string, ChangedRanges | undefined>();
-	const priorHeads = new Set<string>();
-	const FULL_SHA = /^[0-9a-f]{40}$/;
 	const changedSince = (raisedHead: string, reviewedHead: string): ChangedRanges | undefined => {
 		if (raisedHead === reviewedHead) return new Map();
 		// Failures are cached per pair only: a later reviewed head from the
@@ -801,7 +828,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		priorHeads.add(reviewedHead);
 		// Re-adjudication (DESIGN §3): before reconcile/score, on every round.
 		try {
-			const reAdj = readjudicateLedger(ledger, buildSnapshot(), { round, headSha: reviewedHead });
+			const reAdj = readjudicateLedger(ledger, buildSnapshot(reviewedHead), {
+				round,
+				headSha: reviewedHead,
+			});
 			for (const f of reAdj.closed)
 				if (!readjudicatedThisRun.includes(f)) readjudicatedThisRun.push(f);
 		} catch {

@@ -288,11 +288,21 @@ export interface FindingLedger {
 	nextId: number;
 	/** Highest round ever reconciled into this ledger, across all runs (DESIGN §5). Legacy ledgers lack it; treated as 0. */
 	lastRound: number;
+	/** Comment ids whose disposition markers have already been applied; replaying them must not rewrite history. Legacy ledgers lack it. */
+	appliedDispositionCommentIds?: number[];
 	findings: Finding[];
 }
 
 export function createLedger(repo: string, pr: number): FindingLedger {
-	return { repo, pr, rubricVersion: RUBRIC_VERSION, nextId: 1, lastRound: 0, findings: [] };
+	return {
+		repo,
+		pr,
+		rubricVersion: RUBRIC_VERSION,
+		nextId: 1,
+		lastRound: 0,
+		appliedDispositionCommentIds: [],
+		findings: [],
+	};
 }
 
 export interface ReconcileResult {
@@ -423,6 +433,23 @@ export function reconcileRound(
 	return { raised, addressed };
 }
 
+/** Canonical repo-relative path: forward slashes, no leading `./` (reviewer paths may use either). */
+export function normaliseFindingPath(path: string): string {
+	let out = path.replace(/\\/g, "/").trim();
+	while (out.startsWith("./")) out = out.slice(2);
+	return out;
+}
+
+/** A reviewer-supplied token safe to embed in evidence/verdict markdown: single line, no markdown/HTML metacharacters. */
+export function evidenceToken(value: string): string {
+	return value
+		.replace(/[\0-\x1f\x7f]+/g, " ")
+		.replace(/\s+/g, " ")
+		.trim()
+		.replace(/[`*_[\]<>\\|#~]/g, "_")
+		.slice(0, 200);
+}
+
 /** Snapshot of the current head used by re-adjudication (DESIGN §3). */
 export interface ReAdjudicationSnapshot {
 	changedFiles: readonly string[];
@@ -451,18 +478,22 @@ export function readjudicateLedger(
 ): ReAdjudicationResult {
 	const closed: Finding[] = [];
 	if (!snapshot.treeFiles) return { closed };
-	const changed = new Set(snapshot.changedFiles);
+	const headToken = evidenceToken(input.headSha);
+	const treeNorm = new Set([...snapshot.treeFiles].map(normaliseFindingPath));
+	const changed = new Set(snapshot.changedFiles.map(normaliseFindingPath));
 	for (const finding of ledger.findings) {
 		if (finding.disposition.status !== "open") continue;
-		const path = finding.location?.path;
-		if (!path) continue;
-		if (!snapshot.treeFiles.has(path)) {
+		const rawPath = finding.location?.path;
+		if (!rawPath) continue;
+		const path = normaliseFindingPath(rawPath);
+		const shownPath = evidenceToken(path);
+		if (!treeNorm.has(path)) {
 			const inDiff = changed.has(path);
 			finding.disposition = {
 				status: "superseded",
 				round: input.round,
 				headSha: input.headSha,
-				evidence: `readjudicated: path ${path} absent from head tree (git ls-tree) and PR diff (${snapshot.changedFiles.length} files${inDiff ? ", path present in diff as a deletion/change" : ""}) at ${input.headSha}`,
+				evidence: `readjudicated: path ${shownPath} absent from head tree (git ls-tree) and PR diff (${snapshot.changedFiles.length} files${inDiff ? ", path present in diff as a deletion/change" : ""}) at ${headToken}`,
 			};
 			finding.roundResolved = input.round;
 			closed.push(finding);
@@ -474,13 +505,15 @@ export function readjudicateLedger(
 			if (lineEnd !== undefined && snapshot.fileContent) {
 				const content = snapshot.fileContent(path);
 				if (content !== undefined) {
-					const lineCount = content.length === 0 ? 0 : content.split("\n").length;
+					const parts = content.length === 0 ? [] : content.split("\n");
+					if (content.endsWith("\n")) parts.pop();
+					const lineCount = parts.length;
 					if (lineEnd > lineCount) {
 						finding.disposition = {
 							status: "superseded",
 							round: input.round,
 							headSha: input.headSha,
-							evidence: `readjudicated: cited line range ending at ${lineEnd} is out of bounds for ${path} (${lineCount} lines) at ${input.headSha}`,
+							evidence: `readjudicated: cited line range ending at ${lineEnd} is out of bounds for ${shownPath} (${lineCount} lines) at ${headToken}`,
 						};
 						finding.roundResolved = input.round;
 						closed.push(finding);
@@ -521,15 +554,18 @@ export function applyDispositionMarkers(
 ): { applied: Finding[]; ignored: IgnoredMarker[] } {
 	const applied: Finding[] = [];
 	const ignored: IgnoredMarker[] = [];
-	const allowed = new Set(input.allowedAuthors);
+	const allowed = new Set(input.allowedAuthors.map((a) => a.trim().toLowerCase()).filter(Boolean));
+	ledger.appliedDispositionCommentIds ??= [];
+	const appliedIds = new Set(ledger.appliedDispositionCommentIds);
 	for (const comment of comments) {
+		if (appliedIds.has(comment.id)) continue;
 		for (const line of comment.body.split("\n")) {
 			const m = MARKER_PATTERN.exec(line.trim());
 			if (!m) continue;
 			const findingId = m[1] as string;
 			const status = m[2] as "false-positive" | "waived" | "disputed";
 			const reason = (m[3] ?? "").trim();
-			if (!allowed.has(comment.author)) {
+			if (!allowed.has(comment.author.trim().toLowerCase())) {
 				ignored.push({
 					findingId,
 					reason: "author not allowlisted",
@@ -569,6 +605,10 @@ export function applyDispositionMarkers(
 			};
 			if (status === "disputed") delete finding.roundResolved;
 			else finding.roundResolved = input.round;
+			if (!appliedIds.has(comment.id)) {
+				appliedIds.add(comment.id);
+				ledger.appliedDispositionCommentIds?.push(comment.id);
+			}
 			if (!applied.includes(finding)) applied.push(finding);
 		}
 	}
@@ -623,6 +663,9 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 				typeof ledger.rubricVersion === "string" ? ledger.rubricVersion : RUBRIC_VERSION,
 			nextId: ledger.nextId,
 			lastRound: typeof ledger.lastRound === "number" ? ledger.lastRound : 0,
+			appliedDispositionCommentIds: Array.isArray(ledger.appliedDispositionCommentIds)
+				? ledger.appliedDispositionCommentIds.filter((id): id is number => typeof id === "number")
+				: [],
 			findings: ledger.findings as Finding[],
 		};
 	} catch {
