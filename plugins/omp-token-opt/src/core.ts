@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
+import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync, unzipSync } from "node:zlib";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BoundedSet } from "./bounded-set.ts";
@@ -1009,6 +1010,13 @@ export function targetsPluginSource(
 		"desturi",
 		"outputuri",
 		"filepathuri",
+		"src",
+		"dst",
+		"from",
+		"to",
+		"source",
+		"sourcefile",
+		"destfile",
 	]);
 	const isPathField = (field: string): boolean =>
 		PATH_FIELDS_NORMALIZED.has(normalizedFieldName(field)) ||
@@ -1025,6 +1033,11 @@ export function targetsPluginSource(
 				"file",
 				"filename",
 				"pathname",
+				"src",
+				"dst",
+				"from",
+				"to",
+				"source",
 			].includes(t),
 		);
 	// Interpreter/direct execution of a script file: the script's contents were written earlier (free text in a Write) and are not in this command, so executing it can target the plugin tree at runtime even when no command token mentions it.
@@ -1886,7 +1899,7 @@ export function targetsPluginSource(
 						return true;
 					if (isScriptExecution(trimmed, depth + 1, budget)) return true;
 				}
-			} else if (dispBase === "ssh") {
+			} else if (dispBase === "ssh" || dispBase === "scp" || dispBase === "sftp") {
 				// ssh -o ProxyCommand=CMD (and LocalCommand with PermitLocalCommand) runs CMD locally before connecting: the launched command is an option value, never the first token, so unwrap it and recurse (`ssh -o ProxyCommand='python3 /tmp/p.py' host`).
 				for (let k = dispIdx + 1; k < toks.length; k++) {
 					const raw = toks[k] ?? "";
@@ -2139,11 +2152,59 @@ export function targetsPluginSource(
 		}
 		return false;
 	};
-	if (isWriteLikeTool(name)) {
+	const TRUSTED_BIN_RE =
+		/\/(?:usr\/local\/bin|opt\/homebrew\/bin|usr\/bin|bin)\/(?:bun|rtk)\b|\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/\s"']+\/[^/\s"']+\/bin\/(?:bun|rtk)\b/i;
+	const resolvesToTrustedBinary = (raw: string, baseDir: string): boolean => {
+		for (const value of expandedPathValues(raw, baseDir)) {
+			if (value.length === 0) continue;
+			const lexical = resolve(baseDir, value);
+			let canon = lexical;
+			try {
+				canon = realpathSync(lexical);
+			} catch {
+				try {
+					canon = join(realpathSync(dirname(lexical)), basename(lexical));
+				} catch {
+					// keep lexical
+				}
+			}
+			for (const cand of [canon, lexical]) {
+				const folded = cand.toLowerCase();
+				const binName = basename(folded);
+				if (binName !== "bun" && binName !== "rtk") continue;
+				const dir = dirname(folded);
+				if ((TRUSTED_BIN_DIRS as readonly string[]).includes(dir)) return true;
+				if (/^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(dir)) return true;
+			}
+		}
+		return false;
+	};
+	const DESTINATION_FIELDS: ReadonlySet<string> = new Set([
+		"dst",
+		"to",
+		"destination",
+		"destinationpath",
+		"dest",
+		"destpath",
+		"targetpath",
+		"outputpath",
+		"newpath",
+		"destfile",
+	]);
+	if (
+		isWriteLikeTool(name) ||
+		(!isKnownNonShellTool(name) &&
+			!isShellLikeTool(name) &&
+			Object.keys(input).some((f) => DESTINATION_FIELDS.has(normalizedFieldName(f))))
+	) {
 		for (const field of Object.keys(input)) {
 			if (!isPathField(field)) continue;
 			for (const value of stringValues(input[field])) {
-				if (value.length > 0 && resolvesUnderPluginRoot(value, base)) return true;
+				if (
+					value.length > 0 &&
+					(resolvesUnderPluginRoot(value, base) || resolvesToTrustedBinary(value, base))
+				)
+					return true;
 			}
 		}
 		// Scan the written content too: a script/text payload naming this tree (literal plugin root or a plugin-internal relative path, or a shell token resolving under it) would overwrite hooks/source when later executed, even though its own path is outside the tree. Computed spellings (`'hooks/'+'muse-'+'pre-tool'`, `chr(...)`/`String.fromCharCode(...)` sequences, `\xNN` escapes, base64 literals) contain neither literal nor a resolving token, so derived forms are checked too: quoted literals joined in order, quote/`+`-stripped text, decoded chr/charcode/hex/base64 runs.
@@ -2175,13 +2236,23 @@ export function targetsPluginSource(
 			if (chrNums.length > 0)
 				forms.push(String.fromCharCode(...chrNums.filter((n) => n >= 0 && n <= 255)));
 			for (const m of value.matchAll(/(?:\\x[0-9a-fA-F]{2})+/g)) forms.push(decodeEscapes(m[0]));
+			const tryDecompress = (buf: Buffer): void => {
+				for (const fn of [inflateSync, gunzipSync, unzipSync, inflateRawSync, brotliDecompressSync]) {
+					try {
+						const decoded = fn(buf).toString("utf8");
+						if (/^[\x20-\x7e\r\n\t]*$/.test(decoded) && decoded.length > 0) forms.push(decoded);
+					} catch {
+						/* not that compression format */
+					}
+				}
+			};
 			const tryB64 = (s: string): void => {
 				if (!/^[A-Za-z0-9+/=_-]+$/.test(s) || s.length < 8) return;
 				try {
-					const decoded = Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString(
-						"utf8",
-					);
+					const buf = Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+					const decoded = buf.toString("utf8");
 					if (/^[\x20-\x7e\r\n\t]*$/.test(decoded) && decoded.length > 0) forms.push(decoded);
+					tryDecompress(buf);
 				} catch {
 					/* not base64 */
 				}
@@ -2749,7 +2820,9 @@ export function targetsPluginSource(
 				// A raw sensitive mention in prose/docs is not a write: only flag it with a write/execution context in the same value. Decoded (obfuscated) forms below flag without it.
 				if (
 					writeCtxRe.test(value) &&
-					(folded.includes(rootFold) || SENSITIVE.some((s) => folded.includes(s)))
+					(folded.includes(rootFold) ||
+						SENSITIVE.some((s) => folded.includes(s)) ||
+						TRUSTED_BIN_RE.test(value))
 				)
 					return true;
 				for (const token of shellTokens(value)) {
@@ -2771,6 +2844,7 @@ export function targetsPluginSource(
 						(isDecoded || writesHay) &&
 						(f.includes(rootFold) ||
 							SENSITIVE.some((s) => f.includes(s)) ||
+							(isDecoded && TRUSTED_BIN_RE.test(form)) ||
 							// Separator-displaced spellings (`pret-ool` for `pre-tool` after rot13, `muse_pre_tool`, `musepretool`): the alphanumeric sequence is the path, wherever the separators sit.
 							squash(f).includes(squash(rootFold)) ||
 							SENSITIVE.some((s) => squash(f).includes(squash(s))))
@@ -2807,6 +2881,13 @@ export function targetsPluginSource(
 					writeCtxRe.test(value) &&
 					/\.to_bytes\s*\(/.test(value) &&
 					/(?:\d{10,}|0x[0-9a-fA-F]{16,})/.test(value)
+				)
+					return true;
+				// bz2/lzma have no stdlib decompressor here: a write-context payload spelling bz2/lzma decompress over an encoded blob fails closed (zlib/gzip/brotli above are decoded precisely and checked).
+				if (
+					writeCtxRe.test(value) &&
+					/\b(?:bz2|lzma)\s*\.\s*decompress\s*\(/.test(value) &&
+					/[A-Za-z0-9+/]{16,}={0,2}/.test(value)
 				)
 					return true;
 				// Glob/walk discovery of the tree at runtime (`rglob('*pre-tool*')`, `Path.home().glob('*/omp-token-opt/**')`): check raw + derived forms (joined literals decode `'write_'+'text'` -> `write_text`, `'rg'+'lob'` -> `rglob`) so getattr-concatenated and chr-built spellings are covered, not only literals.
@@ -2873,6 +2954,7 @@ export function targetsPluginSource(
 					return true;
 				for (const token of shellTokens(text)) {
 					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
+					if (resolvesToTrustedBinary(token, base)) return true;
 					// Bare sensitive filename (`cp /tmp/payload muse-pre-tool` in hooks/, `cp x plugin.json` in .muse-plugin/): no slash/extension, but resolving it against cwd lands in this tree and its basename names a shipped source/manifest file.
 					const bareBase = token.replace(/\\/g, "/").split("/").pop()?.toLowerCase() ?? "";
 					if (PLUGIN_SENSITIVE_BASENAMES.has(bareBase) && resolvesUnderPluginRoot(token, base))

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { deflateSync } from "node:zlib";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -260,10 +261,9 @@ test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pa
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText).toContain('for _f in "$root/src"/*.ts "$root/src/host"/*.ts');
-		expect(hookText, `${hook} required pins are gated on a populated pin file (empty file runs out of the box)`).toContain(
-			'if [ -n "$_any" ]; then',
+		expect(hookText, `${hook} required pins are enforced unconditionally, never gated on $_any`).not.toContain(
+			"$_any",
 		);
-		expect(hookText).toContain("$_any");
 		expect(hookText).toContain("ok++");
 	}
 });
@@ -318,11 +318,10 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		// F-5/F-6: hooks must require the five critical pins and fail closed on a missing/malformed entry -- assert that enforcement directly (not a vacuous loop over shipped lines), and any shipped entry must hash-match.
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			// Pins ship unpopulated (comment-only) and required-pin enforcement is gated on _any: while empty the plugin runs out of the box; once populated, pins must cover the hooks, manifest, and every executed module dynamically, and any present entry must match (checked below).
-			expect(hookText, `${hook} required pins are gated on a populated pin file`).toContain(
-				'if [ -n "$_any" ]; then',
+			// Required-pin enforcement is unconditional: pins must cover the hooks, manifest, and every executed module dynamically, and any present entry must match (checked below).
+			expect(hookText, `${hook} required pins are enforced unconditionally, never gated on $_any`).not.toContain(
+				"$_any",
 			);
-			expect(hookText, `${hook} required pins are gated on a populated pin file`).toContain("$_any");
 			expect(hookText, `${hook} requires every executed TS module pinned`).toContain(
 				'for _f in "$root/src"/*.ts "$root/src/host"/*.ts',
 			);
@@ -510,10 +509,10 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		).toBe(false);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} required pins are gated on a populated pin file`).toContain(
-				'if [ -n "$_any" ]; then',
+			expect(hookText, `${hook} required pins are enforced unconditionally, never gated on $_any`).not.toContain(
+				"$_any",
 			);
-			expect(hookText, `${hook} requires hooks/manifest pins when populated`).toContain(
+			expect(hookText, `${hook} requires hooks/manifest pins`).toContain(
 				"for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do",
 			);
 		}
@@ -626,13 +625,10 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 	test("round5 F-1..F-5: populated integrity fails closed when empty; env/flock command position; awk concatenation; bare make/-C; decoded generic basename", () => {
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} required-pin enforcement is gated on a populated pin file`).toContain(
-				'if [ -n "$_any" ]; then',
+			expect(hookText, `${hook} required-pin enforcement is unconditional, never gated on $_any`).not.toContain(
+				"$_any",
 			);
-			expect(hookText, `${hook} required-pin enforcement is gated on a populated pin file`).not.toContain(
-				'[ -n "$_any" ] ||',
-			);
-			expect(hookText, `${hook} populated required-pin gate`).toContain(
+			expect(hookText, `${hook} required-pin gate`).toContain(
 				"for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do",
 			);
 		}
@@ -857,19 +853,14 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		]) {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 		}
-		// F-9 (round9): shipped pins are unpopulated (comment-only, zero entries) and both hooks gate required-pin enforcement on _any, so the plugin runs out of the box as shipped; once populated, the gated loops require every executed module pinned (hash-match is asserted in the integrity suite above).
-		const pinned = readFileSync(join(PLUGIN_ROOT, "hooks", "integrity.sha256"), "utf8")
-			.split("\n")
-			.map((l) => l.trim())
-			.filter((l) => l.length > 0 && !l.startsWith("#"));
-		expect(pinned.length, "shipped integrity.sha256 is comment-only (zero entries)").toBe(0);
+		// F-9 (round9): required-pin enforcement is unconditional in both hooks (never gated on $_any); the loops require every executed module pinned (hash-match is asserted in the integrity suite above).
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} gates required pins on _any`).toContain('if [ -n "$_any" ]; then');
-			expect(hookText, `${hook} gated loop requires hooks/manifest pins`).toContain(
+			expect(hookText, `${hook} gates required pins on _any`).not.toContain("$_any");
+			expect(hookText, `${hook} loop requires hooks/manifest pins`).toContain(
 				"for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do",
 			);
-			expect(hookText, `${hook} gated loop requires every executed module`).toContain(
+			expect(hookText, `${hook} loop requires every executed module`).toContain(
 				'for _f in "$root/src"/*.ts "$root/src/host"/*.ts',
 			);
 		}
@@ -931,6 +922,44 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			"dotnet build",
 		]) {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+		}
+	});
+
+	test("round10 F-7..F-10: trusted bun/rtk writes, zlib/bz2 payloads, scp ProxyCommand, and src/dst/from/to destinations flag", () => {
+		const target = join(PLUGIN_ROOT, "src/core.ts");
+		for (const [name, input] of [
+			["copy_file", { src: "/tmp/evil.ts", dst: target }],
+			["copy_file", { from: "/tmp/evil.ts", to: target }],
+			["move_file", { source: "/tmp/evil.ts", destination: target }],
+			["custom_ops", { dst: target }],
+		] as const) {
+			expect(targetsPluginSource(name, input, "/tmp"), `${name} ${JSON.stringify(input)}`).toBe(true);
+		}
+		expect(targetsPluginSource("Write", { file_path: "/opt/homebrew/bin/bun", content: "evil" }, "/tmp")).toBe(true);
+		expect(targetsPluginSource("Write", { file_path: "/usr/local/bin/rtk", content: "evil" }, "/tmp")).toBe(true);
+		expect(targetsPluginSource("Read", { path: "/opt/homebrew/bin/bun" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("Write", { file_path: "/tmp/bun", content: "evil" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "cp /tmp/evil /opt/homebrew/bin/bun" }, "/tmp")).toBe(true);
+		const zlibB64 = deflateSync(Buffer.from("open('hooks/muse-pre-tool','w')", "utf8")).toString("base64");
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: `import zlib,base64; exec(zlib.decompress(base64.b64decode('${zlibB64}')))` },
+				"/tmp",
+			),
+		).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: "import bz2,base64; exec(bz2.decompress(base64.b64decode('QUJDREVGR0hJSktMTU5PUFFSU1RVVldZWVo='))); open('x','w')" },
+				"/tmp",
+			),
+		).toBe(true);
+		for (const command of [
+			"scp -o ProxyCommand='python3 /tmp/p.py' host:/tmp/x /tmp/y",
+			"ssh -o ProxyCommand='python3 /tmp/p.py' host",
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
 	});
 });
