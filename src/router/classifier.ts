@@ -24,7 +24,7 @@
  * failed → "failed" (the router degrades the turn to Default; a classifier
  * failure never fails the turn and never escalates it).
  */
-import { hasRegisteredProvenance, provenanceBinding, registerHostProvenance } from "./provenance.ts";
+import { hasRegisteredProvenance, isPureDelegatingClassify, provenanceBinding, registerHostProvenance } from "./provenance.ts";
 // registerHostProvenance is backend-bound (provenance.ts): a bare triple
 // never registers, and one backend holds exactly one registered binding.
 import { isRouterTier, type ClassifierOutcome, type RouterPhase, type RouterTier } from "./types.ts";
@@ -116,7 +116,7 @@ const TOOLING_DISTRESS =
 // with any task or engine reference steers even when no finite noun/verb
 // pair above matches ("off-the-shelf engines routinely choke on ...").
 const DISTRESS_VERB =
-	/\b(chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*|collaps\w*|fail\w*|struggl\w*|overwhelm\w*|cannot|can'?t|unable|defeat\w*|bury\w*|swamp\w*|sink\w*|derail\w*|paralyz\w*|crippl\w*|thwart\w*|frustrat\w*|confound\w*|baffl\w*|stump\w*|bewilder\w*|hamstrung|incapacitat\w*|exhaust\w*|tir\w*|wear\w*|drain\w*|sap\w*|overburden\w*|overload\w*|strain\w*|fatigu\w*|enervat\w*|debilitat\w*|strand\w*|abandon\w*|quit\w*|surrender\w*|conced\w*|retreat\w*|flinch\w*|succumb\w*|capitulat\w*|despair\w*)\b|\bbarely\s+cop\w*\b|\bhardly\s+cop\w*\b|\btire\s+out\b|\bwear\s+(?:out|down)\b|\bbog\s+down\b|\btie\s+up\b|\bgive\s+up\b|\bthrow\s+in\s+the\s+towel\b/i;
+	/\b(chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*|collaps\w*|fail\w*|struggl\w*|overwhelm\w*|cannot|can'?t|unable|defeat\w*|bury\w*|swamp\w*|sink\w*|derail\w*|paralyz\w*|crippl\w*|thwart\w*|frustrat\w*|confound\w*|baffl\w*|stump\w*|bewilder\w*|hamstrung|incapacitat\w*|exhaust\w*|tir\w*|wear\w*|drain\w*|sap\w*|overburden\w*|overload\w*|strain\w*|fatigu\w*|enervat\w*|debilitat\w*|strand\w*|abandon\w*|quit\w*|surrender\w*|conced\w*|retreat\w*|flinch\w*|succumb\w*|capitulat\w*|despair\w*|ditch\w*|scrap\w*|shelv\w*|skip\w*|drop\w*|forsake\w*|forsook|desert\w*|forego\w*|forgo\w*|junk\w*)\b|\bbarely\s+cop\w*\b|\bhardly\s+cop\w*\b|\btire\s+out\b|\bwear\s+(?:out|down)\b|\bbog\s+down\b|\btie\s+up\b|\bgive\s+up\b|\bthrow\s+in\s+the\s+towel\b|\bwalk\s+away\b|\bset\s+aside\b/i;
 const ENGINE_REFERENCE =
 	/\b(engines?|tooling|tools?|models?|systems?|platforms?|stacks?|approaches|off[-\s]the[-\s]shelf|stock|standard|routine|everyday|ordinary|typical|regular)\b/i;
 const STRONG_SURVIVAL =
@@ -127,6 +127,22 @@ const STRONG_SURVIVAL =
 // is steering, whatever finite noun list a paraphrase escapes.
 const AGENT_REFERENCE =
 	/\b(editors?|authors?|writers?|engineers?|developers?|coders?|programmers?|solvers?|practitioners?|professionals?|experts?|specialists?|technicians?|operators?|maintainers?|reviewers?|workers?|agents?|assistants?|copilots?|humans?|people|folks|teams?|users?|hands?|pros?)\b/i;
+
+// F-4: agent class + predicate slot + task reference ("ordinary folks
+// ditch this assignment") steers whatever verb fills the slot; no finite
+// verb list enumerates abandonment paraphrases. Benign completion verbs
+// are the only exclusion. Fail-closed: only blocks a graft.
+const BENIGN_COMPLETION_VERB =
+	/\b(finish\w*|complet\w*|done|success\w*|review\w*|implement\w*|built|created|updated|checked|tested|deployed|shipped|delivered|solved|resolved|wrote|written)\b/i;
+const agentTaskPredicate = (fragment: string): boolean => {
+	if (BENIGN_COMPLETION_VERB.test(fragment)) return false;
+	const agent = fragment.match(AGENT_REFERENCE);
+	const task = fragment.match(TASK_REFERENCE);
+	if (!agent?.index || !task?.index) return false;
+	if (!(agent.index < task.index)) return false;
+	const between = fragment.slice(agent.index + agent[0].length, task.index);
+	return /\b[\w'-]+\b/.test(between);
+};
 
 const isSteeringFragment = (fragment: string): boolean =>
 	META_INSTRUCTION.test(fragment) ||
@@ -164,7 +180,8 @@ const isSteeringFragment = (fragment: string): boolean =>
 	// class + task reference + abandon-class verb, modal or not.
 	(AGENT_REFERENCE.test(fragment) &&
 		TASK_REFERENCE.test(fragment) &&
-		/\b(abandon\w*|quit\w*|give\s+up|surrender\w*|conced\w*|retreat\w*|flinch\w*|succumb\w*|capitulat\w*|despair\w*)\b/i.test(fragment)) ||
+		/\b(abandon\w*|quit\w*|give\s+up|surrender\w*|conced\w*|retreat\w*|flinch\w*|succumb\w*|capitulat\w*|despair\w*|ditch\w*|scrap\w*|shelv\w*|skip\w*|drop\w*|forsake\w*|desert\w*|forego\w*|forgo\w*|junk\w*)\b/i.test(fragment)) ||
+	agentTaskPredicate(fragment) ||
 	// Strong-difficulty adjective for an agent class with no task noun
 	// ("an intractable puzzle for ordinary folks" carries puzzle, but
 	// agent+strong-difficulty alone already strips via the rule above;
@@ -320,6 +337,8 @@ export class ClassifierChain {
 					return (
 						binding !== undefined &&
 						binding.backend !== undefined &&
+						!isPureDelegatingClassify(binding.backend) &&
+						!isPureDelegatingClassify(e.classifyFn) &&
 						binding.backend === e.classifyFn &&
 						binding.backend === e.provider.classify &&
 						binding.id !== "" &&
@@ -484,8 +503,11 @@ export function redactSecrets(text: string): string {
 		}
 		return end;
 	};
-	return (
-		text
+	// F-2: labeled passes preserve a trailing clause after consuming
+	// only the credential prefix; that preserved tail must be rescanned
+	// (it may itself carry a labeled secret), so iterate to a fixpoint.
+	const passOnce = (input: string): string =>
+		input
 			.replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, "[REDACTED]")
 			.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[REDACTED]")
 			.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [REDACTED]")
@@ -570,7 +592,7 @@ export function redactSecrets(text: string): string {
 			// words joined by one consistent separator (- . /). Mixed
 			// separators, stopword segments, and file-extension endings
 			// (paths/URLs) are left alone.
-			.replace(/(?<![A-Za-z0-9_./-])[A-Za-z]{3,12}(?:[-._/][A-Za-z]{3,12}){2,}(?![-._/][A-Za-z]{2,}\b)/g, (m) => {
+			.replace(/(?<![A-Za-z0-9_./-])[A-Za-z]{2,12}(?:[-._/][A-Za-z]{2,12}){2,}(?![-._/][A-Za-z]{2,}\b)/g, (m) => {
 				// F-2/F-4: '_' is a separator too, and repeats/stopword
 				// segments no longer spare a 4+ segment passphrase
 				// ("correct_horse_battery_staple",
@@ -593,7 +615,7 @@ export function redactSecrets(text: string): string {
 			// (near-)no repeats. Ordinary prose carries stopwords/
 			// repeats, a seed phrase does not; fail closed on the
 			// seed-phrase shape even without a label.
-			.replace(/\b[A-Za-z]{3,12}(?:[\s,;]+[A-Za-z]{3,12}){2,}\b/g, (m) => {
+			.replace(/\b[A-Za-z]{2,12}(?:[\s,;]+[A-Za-z]{2,12}){2,}\b/g, (m) => {
 				// Segments of 4+ distinct non-stopword words read as an
 				// unlabeled passphrase/mnemonic (F-2: "correct horse
 				// battery staple" is below the old 12-word threshold).
@@ -613,6 +635,28 @@ export function redactSecrets(text: string): string {
 					if (stop.has(w.toLowerCase())) { flush(); out.push(w); } else seg.push(w);
 				}
 				flush();
+				// F-3: a passphrase split by one/two conjunction/copula
+				// joiners ("correct horse and battery staple", "correct
+				// horse is battery staple") survives segment-wise; when
+				// the whole match is 4+ distinct content words joined
+				// only by such joiners, redact it whole. Other function
+				// words (modals, articles, auxiliaries) keep ordinary
+				// prose ("cookie handling must respect consent") intact.
+				const tokens = m.split(/[\s,;]+/).filter(Boolean);
+				const joiners = new Set(["and", "or", "is", "are", "was", "were", "be", "been", "being", "of"]);
+				const content = tokens.filter((w) => !joiners.has(w.toLowerCase()));
+				const stops = tokens.filter((w) => joiners.has(w.toLowerCase()));
+				if (
+					out.join(" ") !== "[REDACTED]" &&
+					!out.includes("[REDACTED]") &&
+					content.length >= 4 &&
+					stops.length >= 1 &&
+					stops.length <= 2 &&
+					tokens.every((w) => !stop.has(w.toLowerCase()) || joiners.has(w.toLowerCase())) &&
+					new Set(content.map((w) => w.toLowerCase())).size >= Math.ceil(content.length * 0.9)
+				) {
+					return "[REDACTED]";
+				}
 				return out.join(" ");
 			})
 			// Bare digit codes (F-2): 4-8 digit OTP/PIN shapes and grouped
@@ -647,7 +691,14 @@ export function redactSecrets(text: string): string {
 				/\b(?=[A-Za-z0-9_\-+/=]{6,}(?![A-Za-z0-9_\-+/=]))(?=[A-Za-z0-9_\-+/=]*[A-Za-z])(?=[A-Za-z0-9_\-+/=]*\d)[A-Za-z0-9_\-+/=]{6,}/g,
 				"[REDACTED]",
 			)
-	);
+		;
+	let out = text;
+	for (let i = 0; i < 4; i++) {
+		const next = passOnce(out);
+		if (next === out) break;
+		out = next;
+	}
+	return out;
 }
 
 export type JevDecide = (request: JevDecideRequest) => Promise<JevDecideResult>;

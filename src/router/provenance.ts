@@ -10,6 +10,64 @@
  * backend; a second registration for the same backend never registers
  * the fabricated triple (F-1).
  */
+/**
+ * A wrapper closure that merely forwards to another function does not
+ * bind that delegate: registering the wrapper would let two wrappers
+ * over one backend mint distinct registered triples (F-1). Registration
+ * therefore refuses trivial forwarding functions (a lone call, or a
+ * call bound to a local and returned); the host must register the
+ * actual backend function it also installs as `classify`.
+ */
+const isPureDelegatingFunction = (fn: Function): boolean => {
+	try {
+		const src = fn.toString().trim();
+		const arrow = src.indexOf("=>");
+		let body = arrow >= 0 ? src.slice(arrow + 2).trim() : "";
+		if (arrow < 0) {
+			const open = src.indexOf("{");
+			if (open < 0) return false;
+			body = src.slice(open + 1, src.lastIndexOf("}")).trim();
+		}
+		if (body.startsWith("{") && body.endsWith("}") && arrow >= 0) {
+			// Block body (or an object literal, which the statement
+			// patterns below reject as non-call statements).
+			body = body.slice(1, -1).trim();
+		}
+		const callLike = (expr: string): boolean => {
+			const e = expr.trim().replace(/;$/, "").replace(/^return\s+/, "").replace(/^await\s+/, "");
+			return /^[\w$]+(?:\.[\w$]+|\[[^\]]+\])*\s*\(/.test(e) && e.endsWith(")");
+		};
+		const statements = body.split(";").map((s) => s.trim()).filter(Boolean);
+		if (statements.length === 0) return false;
+		let sawCall = false;
+		const locals = new Set<string>();
+		for (const stmt of statements) {
+			const decl = stmt.match(/^(?:const|let|var)\s+([\w$]+)\s*=\s*(.+)$/);
+			if (decl) {
+				if (!callLike(decl[2] as string) && !/^[\w$]+$/.test((decl[2] as string).trim())) return false;
+				if (callLike(decl[2] as string)) sawCall = true;
+				locals.add(decl[1] as string);
+				continue;
+			}
+			if (/^return\s+/.test(stmt)) {
+				const rest = stmt.replace(/^return\s+/, "");
+				if (callLike(rest)) { sawCall = true; continue; }
+				if (locals.has(rest.trim())) continue;
+				return false;
+			}
+			if (/^void\s+[\w$.\[\]]+$/.test(stmt)) continue;
+			if (callLike(stmt)) { sawCall = true; continue; }
+			return false;
+		}
+		return sawCall;
+	} catch {
+		return false;
+	}
+};
+
+export const isPureDelegatingClassify = (fn: unknown): boolean =>
+	typeof fn === "function" && isPureDelegatingFunction(fn as Function);
+
 const registeredProvenance = new WeakSet<object>();
 const provenanceBindings = new WeakMap<
 	object,
@@ -44,6 +102,7 @@ const mintToken = (
 			: undefined;
 	if (
 		backendKey !== undefined &&
+		!isPureDelegatingClassify(backend) &&
 		binding.id &&
 		binding.endpoint &&
 		binding.model &&

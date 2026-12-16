@@ -77,6 +77,23 @@ describe("router-corpus report path (F-2)", () => {
 		}
 	});
 
+	test("a successful in-tree .md write through the fd-relative walk lands the report", () => {
+		const inTreeDir = mkdtempSync(join(repoRoot, ".corpus-link-test-"));
+		scratch = inTreeDir;
+		try {
+			const dest = join(inTreeDir, "report.md");
+			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, dest)], { cwd: repoRoot });
+			expect(proc.exitCode).toBe(0);
+			expect(existsSync(dest)).toBe(true);
+			const body = readFileSync(dest, "utf8");
+			expect(body).toContain("# Router corpus run");
+			expect(body).toContain("Wonder");
+		} finally {
+			scratch = undefined;
+			rmSync(inTreeDir, { recursive: true, force: true });
+		}
+	});
+
 	test("a hardlink to a trusted in-tree document is rejected and left unchanged", () => {
 		const inTreeDir = mkdtempSync(join(repoRoot, ".corpus-link-test-"));
 		scratch = inTreeDir;

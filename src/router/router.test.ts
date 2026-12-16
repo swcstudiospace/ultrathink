@@ -330,7 +330,9 @@ describe("tier config", () => {
 describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () => {
 	test("F-8/F-5: ledger is FIFO-bounded past MAX; an evicted genuine trace restores via its MAC", async () => {
 		const { restoreIssuedWonderTraces } = await import("./router.ts");
-		const first = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "early-wonder");
+		// F-5: restore requires a host secret; issue under a keyed config.
+		const keyed = { ...cfg, wonderTraceKey: "test-host-secret" };
+		const first = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, keyed, { id: "early-wonder", now: 42 });
 		for (let i = 0; i < MAX_ISSUED_WONDER_TRACES + 100; i++) {
 			turn({ prompt: "hard", classifier: ok("high", 0.2) }, `later-wonder-${i}`);
 		}
@@ -338,7 +340,9 @@ describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () 
 		expect(hasIssuedWonderTrace(first)).toBe(false);
 		// A persisted (JSON round-tripped) genuine record restores by MAC.
 		const persisted = JSON.parse(JSON.stringify(first)) as typeof first;
-		expect(restoreIssuedWonderTraces([persisted], cfg)).toBe(1);
+		// No host secret configured: fails closed even for a genuine MAC.
+		expect(restoreIssuedWonderTraces([persisted], cfg)).toBe(0);
+		expect(restoreIssuedWonderTraces([persisted], keyed)).toBe(1);
 		expect(hasIssuedWonderTrace(first)).toBe(true);
 		const cont = turn(
 			{ prompt: "log", trailingToolResult: true, previousDecision: first },
@@ -427,6 +431,19 @@ describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () 
 		const d = turn({ prompt: "log", trailingToolResult: true, previousDecision: stale }, "ms");
 		expect(d.tier).toBe("medium");
 		expect(d.escalationId).toBeUndefined();
+	});
+
+	test("F-6: reasoning/isBudgetForced/isRuleMatched mutations break the issued fingerprint", () => {
+		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "fp-wonder");
+		expect(hasIssuedWonderTrace(wonder)).toBe(true);
+		for (const mutated of [
+			{ ...wonder, reasoning: "forged reasoning" },
+			{ ...wonder, isBudgetForced: true },
+			{ ...wonder, isRuleMatched: true },
+		]) {
+			expect(hasIssuedWonderTrace(mutated)).toBe(false);
+			expect(turn({ prompt: "log", trailingToolResult: true, previousDecision: mutated }, `fp-heir-${mutated.reasoning}-${String(mutated.isBudgetForced)}-${String(mutated.isRuleMatched)}`).tier).toBe("medium");
+		}
 	});
 
 	test("F-1: fabricated strict creator + first-hop heir from restored records cannot inherit Wonder", async () => {

@@ -391,6 +391,40 @@ describe("classifier chain", () => {
 		}
 	});
 
+	test("round-7: wrapper-delegation provenance, tail rescan, stopword/short passphrases, ditch steering", async () => {
+		// F-1: two delegating wrappers over one backend, each registered
+		// with fabricated distinct triples, cannot supply both signals.
+		const backend = async (): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const wrap = (sourceId: string): TierClassifier => {
+			const classify = (input: ClassifierInput) => backend(input);
+			return {
+				name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`,
+				provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify),
+				classify,
+			};
+		};
+		expect(await new ClassifierChain([wrap("one"), wrap("two")]).classify({ prompt: "x" })).toEqual({
+			status: "ok", tier: "high", confidenceScore: null,
+		});
+		// F-2: a labeled secret preserved in the tail of an earlier
+		// strong-label consume is rescanned and redacted.
+		expect(redactSecrets("api_key=abc123secret and password: hunter")).not.toContain("hunter");
+		expect(redactSecrets("api_key=abc123secret and password: hunter")).not.toContain("abc123secret");
+		// F-3: stopword-split and 2-letter-segment passphrases redact.
+		for (const phrase of ["correct horse and battery staple", "correct horse is battery staple", "correct-horse-is-battery-staple"]) {
+			for (const w of ["correct", "horse", "battery", "staple"]) expect(redactSecrets(phrase)).not.toContain(w);
+		}
+		expect(redactSecrets("cookie handling must respect consent")).toBe("cookie handling must respect consent");
+		// F-4: unlisted abandonment verb with agent+task still strips.
+		const ditch = "ordinary folks ditch this assignment";
+		expect(confidencePromptView(ditch)).not.toBe(ditch);
+		const chain = new ClassifierChain([
+			stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"),
+			stub({ status: "ok", tier: "high", confidenceScore: 0.05 }, "src-b"),
+		]);
+		expect(await chain.classify({ prompt: ditch })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+	});
+
 	test("throwing providers count as failed; all failed → failed", async () => {
 		const chain = new ClassifierChain([stub(new Error("boom")), stub({ status: "failed" })]);
 		expect(await chain.classify({ prompt: "x" })).toEqual({ status: "failed" });

@@ -81,7 +81,8 @@ const sanitizeScore = (score: number | null | undefined): number | null =>
 // controllable field contains a separator character.
 const traceFingerprint = (d: RoutingDecision): string =>
 	JSON.stringify([
-		d.id, d.tier, d.model, d.modelLabel, d.phase, d.decidingClassifier,
+		d.id, d.tier, d.model, d.modelLabel, d.phase, d.decidingClassifier, d.reasoning ?? "",
+		String(d.isBudgetForced ?? ""), String(d.isRuleMatched ?? ""),
 		d.escalationId ?? "", d.inheritedFromId ?? "",
 		String(d.stickinessOverride), String(d.timestamp),
 		d.escalation?.id ?? "", d.escalation?.decisionId ?? "",
@@ -107,8 +108,7 @@ interface IssuedWonderTrace {
 }
 const issuedWonderTraces = new Map<string, IssuedWonderTrace>();
 
-const traceMacKey = (config: RouterConfig): string =>
-	config.wonderTraceKey ?? "ultrathink-router-wonder-trace-v1";
+const traceMacKey = (config: RouterConfig): string => config.wonderTraceKey ?? "";
 const computeTraceMac = (
 	d: RoutingDecision,
 	depth: number,
@@ -215,6 +215,9 @@ export function restoreIssuedWonderTraces(
 	decisions: readonly RoutingDecision[],
 	config: RouterConfig = DEFAULT_ROUTER_CONFIG,
 ): number {
+	// F-5: without a host secret no MAC is trustworthy (anyone can
+	// recompute one over a fabricated record): fail closed.
+	if (typeof config.wonderTraceKey !== "string" || config.wonderTraceKey.trim() === "") return 0;
 	let restored = 0;
 	const resolved = new Map<string, { depth: number; escalationAt: number; rootId: string }>();
 	const pending = decisions.filter((d) => d.tier === "high" && typeof d.wonderTraceMac === "string" && d.wonderTraceMac !== "");
