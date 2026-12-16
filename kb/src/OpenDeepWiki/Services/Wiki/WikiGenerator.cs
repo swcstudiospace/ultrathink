@@ -1293,7 +1293,12 @@ Execute the workflow now. The runtime context already contains the directory tre
                     if (resolvedTarget is not null)
                     {
                         var targetRel = Path.GetRelativePath(Path.GetFullPath(workspace.WorkingDirectory), resolvedTarget.FullName).Replace('\\', '/');
-                        if (!targetRel.StartsWith("..", StringComparison.Ordinal)) allowedWithCanonicalTargets.Add(targetRel);
+                        // F-3: only expand to a canonical target already attributed
+                        // to this page. Expanding to any in-repo target let a
+                        // TypeChanged symlink at an attributed path read (and
+                        // write into the page) an unattributed file's content.
+                        if (!targetRel.StartsWith("..", StringComparison.Ordinal)
+                            && allowedReadPaths.Contains(targetRel, StringComparer.Ordinal)) allowedWithCanonicalTargets.Add(targetRel);
                     }
                 }
                 catch { /* dangling link: probe/retire logic below handles it */ }
@@ -1677,7 +1682,13 @@ Execute the workflow now. The runtime context already contains the directory tre
     internal static bool ScoutLeafCorresponds(
         WikiCatalogLeaf leaf, IReadOnlyList<string> orphanAdditions, IReadOnlyList<ChangedPath> changedPaths)
     {
-        if (HasSteeredCatalogTitle(leaf.Title)) return false;
+        // F-1: a title we ourselves derived from the leaf path (retained scout
+        // leaves get DeriveCatalogTitleFromPath) must not self-trip the steered
+        // check — e.g. 'ignore-previous-instructions.cs' derives to
+        // 'ignore previous instructions'. Only model/filename-steered titles
+        // that differ from the deterministic derived title are rejected.
+        if (HasSteeredCatalogTitle(leaf.Title)
+            && !string.Equals(leaf.Title, DeriveCatalogTitleFromPath(leaf.Path), StringComparison.OrdinalIgnoreCase)) return false;
         var leafPath = WikiCatalogLeaf.NormalizePath(leaf.Path);
         bool Matches(string candidate)
         {

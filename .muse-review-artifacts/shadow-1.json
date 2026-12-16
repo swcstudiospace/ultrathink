@@ -1,19 +1,19 @@
 {
-  "briefHash": "7fbed0255f49c35de04384b9ce67c7abd034f79b58edf8770121af93512179bb",
+  "briefHash": "2fd13ce887a239b2fe17333abdb3c66caf591a767ad4cf46c5354600f1e19a3b",
   "verdict": {
-    "briefHash": "7fbed0255f49c35de04384b9ce67c7abd034f79b58edf8770121af93512179bb",
+    "briefHash": "2fd13ce887a239b2fe17333abdb3c66caf591a767ad4cf46c5354600f1e19a3b",
     "repo": "swcstudiospace/ultrathink",
     "pr": 523,
-    "headSha": "c389d24434717ad7f2c3247d1015dfec12406f5e",
+    "headSha": "95d93519b9a2351cc14d6b8c2eed9b47fc92cf0f",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 0.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
-      "openMinors": 1,
+      "openMajors": 3,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "c389d24434717ad7f2c3247d1015dfec12406f5e",
+        "headSha": "95d93519b9a2351cc14d6b8c2eed9b47fc92cf0f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "IncrementalUpdateService.cs IsFollowUpStall/ApplyRunOutcomeToStateAsync: any NeedsFollowUp run (including WikiGenerator.HasUnhandledOrphans returns) increments NeedsFollowUpCount and sets follow-up-es",
-        "body": "IncrementalUpdateService.cs IsFollowUpStall/ApplyRunOutcomeToStateAsync: any NeedsFollowUp run (including WikiGenerator.HasUnhandledOrphans returns) increments NeedsFollowUpCount and sets follow-up-escalation drift after 2 runs with no attacker-controllable guard; a scout-rejected orphan (broad-ancestor or steered-title leaf rejected by ScoutLeafCorresponds) deterministically drives drift, and EscalateDriftToFullRegenAsync/full generation then reads repository content unrestricted and unfenced, bypassing the scoped confinement the incremental path enforces.",
+        "title": "WikiGenerator.cs IncrementalUpdatePagesAsync allowedWithCanonicalTargets: every allowed path's canonical symlink target inside the repo is added to allowedReadPaths without checking it was attributed ",
+        "body": "WikiGenerator.cs IncrementalUpdatePagesAsync allowedWithCanonicalTargets: every allowed path's canonical symlink target inside the repo is added to allowedReadPaths without checking it was attributed to the page or changed. Combined with RepositoryAnalyzer mapping TypeChanged to Modified, replacing an attributed source with a symlink to an unattributed in-repo file makes GitTool.IsCanonicalReadAllowed pass for that target and the scoped agent can publish its content into the established page.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "c389d24434717ad7f2c3247d1015dfec12406f5e",
+        "headSha": "95d93519b9a2351cc14d6b8c2eed9b47fc92cf0f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "IncrementalUpdateService.cs IsAttackerControllableScopedFailure marker list omits this diff's no-write failures ('wrote no document', 'did not persist a write') while filtering sibling provenance/outs",
-        "body": "IncrementalUpdateService.cs IsAttackerControllableScopedFailure marker list omits this diff's no-write failures ('wrote no document', 'did not persist a write') while filtering sibling provenance/outside-set messages; RecordRunFailureSafelyAsync therefore counts an attributed-payload-steered agent abstention or refused WriteDoc toward failure-escalation drift and unrestricted full regeneration.",
+        "title": "WikiGenerator.cs DeriveCatalogTitleFromPath/ScoutLeafCorresponds: derived titles from filenames such as ignore-previous-*.cs or call-writedoc*.cs themselves trip HasSteeredCatalogTitle. Retained scout",
+        "body": "WikiGenerator.cs DeriveCatalogTitleFromPath/ScoutLeafCorresponds: derived titles from filenames such as ignore-previous-*.cs or call-writedoc*.cs themselves trip HasSteeredCatalogTitle. Retained scout leaves are stored with that title, so the cap/failure deferred re-add rejects them on every follow-up, AttributePagePaths returns empty, and the leaf is never scoped-generated.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "c389d24434717ad7f2c3247d1015dfec12406f5e",
+        "headSha": "95d93519b9a2351cc14d6b8c2eed9b47fc92cf0f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "IncrementalUpdateService.cs ChangedPathSetsEqual compares only normalized Path, ignoring Status and OldPath, yet is used for duplicate-ping payloadChanged detection, ping-vs-git-diff verification, rep",
-        "body": "IncrementalUpdateService.cs ChangedPathSetsEqual compares only normalized Path, ignoring Status and OldPath, yet is used for duplicate-ping payloadChanged detection, ping-vs-git-diff verification, replay already-applied checks, and worker enriched-after-claim detection: a Modified-to-Deleted or rename-OldPath correction for the same path is treated as unchanged (merged payload discarded, finished task not requeued) and a ping carrying wrong statuses passes the git-diff match.",
+        "title": "IncrementalUpdateService.cs/WikiGenerator.cs unhandled-orphan handling: a permanently unrepresented orphan returns HasUnhandledOrphans=true and NeedsFollowUp=true, the baseline is withheld, EnqueueFol",
+        "body": "IncrementalUpdateService.cs/WikiGenerator.cs unhandled-orphan handling: a permanently unrepresented orphan returns HasUnhandledOrphans=true and NeedsFollowUp=true, the baseline is withheld, EnqueueFollowUpTaskAsync requeues the same MergeCommitSha task, the scout-attempted marker blocks re-scouting, and IsFollowUpStall exempts unhandled orphans from drift. A dropped, broad-ancestor, or steered-title scout leaf therefore loops follow-up runs forever instead of reaching a terminal state.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "c389d24434717ad7f2c3247d1015dfec12406f5e",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "WikiGenerator.cs DeriveCatalogTitleFromPath replaces scout titles with stem-derived titles that can themselves trip HasSteeredCatalogTitle (e.g. ignore-previous-*/call-writedoc filenames); on the cap/",
-        "body": "WikiGenerator.cs DeriveCatalogTitleFromPath replaces scout titles with stem-derived titles that can themselves trip HasSteeredCatalogTitle (e.g. ignore-previous-*/call-writedoc filenames); on the cap/failure deferred path ScoutLeafCorresponds then rejects the retained leaf on every follow-up (deferred re-add, AttributePagePaths, HasUnhandledOrphans), stranding it in a follow-up/drift/full-regen cycle.",
+        "headSha": "95d93519b9a2351cc14d6b8c2eed9b47fc92cf0f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
+        },
+        "title": "Scoped confinement for an established page is defeated by canonical-target expansion: a TypeChanged symlink at an attributed path is legitimized, its unattributed in-repo target is added to the page a",
+        "body": "Scoped confinement for an established page is defeated by canonical-target expansion: a TypeChanged symlink at an attributed path is legitimized, its unattributed in-repo target is added to the page allowlist, and target content can be published under the established page with a Written ledger row and baseline advance.\n\nChain: 1) Attacker replaces a regular file recorded in a page's SourceFiles (e.g. src/auth/login.cs) with a symlink to an unattributed in-repo file (e.g. config/prod.env or another private module); RepositoryAnalyzer.GetChangedPathsBetweenCommits reports TypeChanged as Modified, so WikiImpactMapper selects the victim page via SourceMatch. 2) IncrementalUpdatePagesAsync builds allowedReadPaths from attributed paths, then the allowedWithCanonicalTargets expansion resolves the symlink and adds its repo-relative target to allowedReadPaths without verifying the target was ever attributed to the page. 3) GenerateDocumentContentAsync passes the expanded set to GitTool.RestrictReadsTo and to the pinned DocTool; GitTool.IsCanonicalReadAllowed compares the canonical target against that expanded set (which now contains it), so ReadFile returns the target's content to the scoped model, and the post-generation IsScopedReadAllowed check and DocTool attributed-read check also pass against the expanded set. 4) Provenance repair unions the attributed symlink path (already recorded), so an established page needs no new provenance; a Written ledger row is appended and the baseline advances, publishing unattributed target-derived content under the established page.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: GitTool.IsCanonicalReadAllowed's restricted-mode comment stating canonicalizing allowed entries would let an attributed symlink read its unattributed in-repo target, combined with WikiGenerator deliberately performing that expansion before RestrictReadsTo.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +97,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "c389d24434717ad7f2c3247d1015dfec12406f5e",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "WikiGenerator.cs DeleteScoutInsertedRowsAsync returns early when origCatalogs is empty, so on a catalog-less branch a failed RunStructuralScoutAsync leaves scout-inserted rows in place (the finally re",
-        "body": "WikiGenerator.cs DeleteScoutInsertedRowsAsync returns early when origCatalogs is empty, so on a catalog-less branch a failed RunStructuralScoutAsync leaves scout-inserted rows in place (the finally revert only restores pre-existing rows by Id); the inserted leaf is then treated as pre-existing baseline on retry.",
+        "headSha": "95d93519b9a2351cc14d6b8c2eed9b47fc92cf0f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs"
+        },
+        "title": "An attacker who can commit to the ingested repo can deterministically force drift escalation to unrestricted full regeneration by sustaining over-cap impact sets across a capped run and its automatic ",
+        "body": "An attacker who can commit to the ingested repo can deterministically force drift escalation to unrestricted full regeneration by sustaining over-cap impact sets across a capped run and its automatic follow-up drain, after which attacker file content reaches the model unfenced and without the scoped tool/read restrictions.\n\nChain: 1) Attacker lands a merge touching more than twice the per-run cap (default 12) of deterministically mapped pages, e.g. modifying sources recorded by 25+ pages or adding 25+ orphan files the scout turns into leaves, including a file containing instruction prose aimed at the model. 2) Run 1 writes the first cap, records the rest Skipped, returns NeedsFollowUp with HasUnhandledOrphans=false; IsFollowUpStall counts any capped run regardless of pages written, so NeedsFollowUpCount=1, the baseline is withheld, and EnqueueFollowUpTaskAsync queues the drain. 3) The follow-up run re-derives the still-capped remainder (pending-skipped union minus already-written pages), writes the next cap but still skips pages, returns NeedsFollowUp again despite progress, NeedsFollowUpCount=2, and ApplyRunOutcomeToStateAsync sets DriftFlag follow-up-escalation. 4) The next incremental pickup calls EscalateDriftToFullRegenAsync and enqueues full generation instead of the scoped engine. 5) Full generation constructs GitTool/DocTool unrestricted (no RestrictReadsTo, allowedReadFiles null), returns ReadFile/Grep/ListFiles bodies raw with no WrapUntrustedSourceContent fencing (fencing is scoped-only), and merges snapshot tools via BuildTools; the steered file's prose can therefore steer the model to publish attacker content to established pages, bypassing the per-page tool allowlist, pinned-catalog, attributed-read, and fencing confinement the scoped path enforces.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: IsFollowUpStall explicitly ignores pagesWritten/progress (with a unit test asserting a capped run that wrote 24 pages still counts), combined with scoped-only fencing in GitTool.Readfile/Grep/ListFiles and the unrestricted BuildTools path in GenerateDocumentContentAsync.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,16 +118,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "c389d24434717ad7f2c3247d1015dfec12406f5e",
+        "headSha": "95d93519b9a2351cc14d6b8c2eed9b47fc92cf0f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
         },
-        "title": "Scoped incremental regeneration legitimizes an unattributed in-repo symlink target: a TypeChanged symlink replacing an attributed source is selected as Modified, WikiGenerator adds its canonical in-re",
-        "body": "Scoped incremental regeneration legitimizes an unattributed in-repo symlink target: a TypeChanged symlink replacing an attributed source is selected as Modified, WikiGenerator adds its canonical in-repo target to allowedReadPaths, GitTool's canonical check then passes for that target, and the scoped agent can publish the target's content into the established wiki page.\n\nChain: 1) Attacker replaces a regular file recorded in a page's SourceFiles (e.g. src/auth/login.cs) with a symlink to an unattributed in-repo file (e.g. config/prod.env or another private module); RepositoryAnalyzer.GetChangedPathsBetweenCommits now reports TypeChanged as Modified, so WikiImpactMapper selects the victim page (SourceMatch). 2) In IncrementalUpdatePagesAsync the allowedWithCanonicalTargets expansion resolves that symlink and adds its repo-relative target to allowedReadPaths without verifying the target was ever attributed to the page. 3) GenerateDocumentContentAsync calls GitTool.RestrictReadsTo(expanded set); GitTool.IsCanonicalReadAllowed compares the symlink's canonical target against that expanded set, which now contains it, so ReadFile returns the target's raw (fenced) content to the scoped model — exactly the read GitTool's own comment warns canonicalizing allowed entries would permit. 4) The agent, steered by the target's content, writes via the page-pinned DocTool; DocTool's attributed-read check passes because the read is recorded under the attributed symlink path/expanded allowed set, and provenance repair unions that attributed path. 5) A Written ledger row is appended (established pages do not require new provenance), the baseline advances, and unattributed target content is published under the established page.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: GitTool.IsCanonicalReadAllowed's restricted-mode comment stating canonicalizing allowed entries would let an attributed symlink read its unattributed in-repo target, combined with WikiGenerator.cs allowedWithCanonicalTargets deliberately performing that expansion for every allowed path before RestrictReadsTo.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A steered-name orphan stranded by the derived-title check livelocks the branch: the baseline is withheld forever and follow-up tasks churn indefinitely, freezing wiki updates for all subsequent merges",
+        "body": "A steered-name orphan stranded by the derived-title check livelocks the branch: the baseline is withheld forever and follow-up tasks churn indefinitely, freezing wiki updates for all subsequent merges.\n\nChain: 1) Attacker adds an orphan file whose stem-derived title trips HasSteeredCatalogTitle (e.g. ignore-previous-instructions.cs or call-writedoc.cs) among enough orphan additions that its scout leaf is deferred beyond the per-run cap (Skipped with a scout-review-pending marker). 2) At scout-retention time the leaf's benign scout title is replaced in the database with DeriveCatalogTitleFromPath(path), i.e. the steered stem itself. 3) On every follow-up, deferred re-addition and HasUnhandledOrphans require ScoutLeafCorresponds, which now rejects the leaf solely because of the derived title, so it is never re-added for scoped generation and the orphan is permanently unhandled and unretired. 4) The service withholds the branch baseline and enqueues another follow-up; the persisted scout-attempted marker suppresses any corrective scout rerun for that baseline-to-tip pair. 5) Future merges do not help: the cumulative baseline-to-tip diff still contains the steered orphan, HasUnhandledOrphans stays true, the baseline never advances, and scheduled scans/follow-ups loop indefinitely (task churn and a frozen wiki baseline) with no drift escalation because hasUnhandledOrphans is exempt from IsFollowUpStall.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: DeriveCatalogTitleFromPath has no steered-title sanitization while ScoutLeafCorresponds gates on HasSteeredCatalogTitle over the persisted leaf title, combined with the service baseline-withhold plus EnqueueFollowUpTaskAsync loop on HasUnhandledOrphans.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -137,7 +145,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.8"
+        "detail": "score 2 confidence 0.75"
       },
       {
         "stage": "claude",
@@ -147,7 +155,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -162,7 +170,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -266,17 +274,17 @@
         }
       ]
     },
-    "synthesisAt": 1797390196224,
-    "signature": "d7f88855dd075c7a5c1da676b42d8dbfd9150a508bae3e008e6e6344fae31739"
+    "synthesisAt": 1797390813355,
+    "signature": "274331762805227bc5086ba7102d8bf8a605554b377cada15143c041a4235c13"
   },
   "panelScore": {
-    "score": 0,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 1,
+    "openMajors": 3,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -286,9 +294,9 @@
   "incumbentScore": {
     "score": 1,
     "rubricVersion": "v2",
-    "openBlockers": 0,
+    "openBlockers": 1,
     "openMajors": 2,
-    "openMinors": 5,
+    "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -313,27 +321,27 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Scoped incremental regeneration legitimizes an unattributed in-repo symlink target: a TypeChanged symlink replacing an a",
-      "|correctness|IncrementalUpdateService.cs ChangedPathSetsEqual compares only normalized Path, ignoring Status and OldPath, yet is used",
-      "|correctness|IncrementalUpdateService.cs IsAttackerControllableScopedFailure marker list omits this diff's no-write failures ('wrote ",
-      "|correctness|IncrementalUpdateService.cs IsFollowUpStall/ApplyRunOutcomeToStateAsync: any NeedsFollowUp run (including WikiGenerator.",
-      "|correctness|WikiGenerator.cs DeleteScoutInsertedRowsAsync returns early when origCatalogs is empty, so on a catalog-less branch a fa",
-      "|correctness|WikiGenerator.cs DeriveCatalogTitleFromPath replaces scout titles with stem-derived titles that can themselves trip HasS"
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|An attacker who can commit to the ingested repo can deterministically force drift escalation to unrestricted full regene",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|A steered-name orphan stranded by the derived-title check livelocks the branch: the baseline is withheld forever and fol",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Scoped confinement for an established page is defeated by canonical-target expansion: a TypeChanged symlink at an attrib",
+      "|correctness|IncrementalUpdateService.cs/WikiGenerator.cs unhandled-orphan handling: a permanently unrepresented orphan returns HasUn",
+      "|correctness|WikiGenerator.cs DeriveCatalogTitleFromPath/ScoutLeafCorresponds: derived titles from filenames such as ignore-previous-",
+      "|correctness|WikiGenerator.cs IncrementalUpdatePagesAsync allowedWithCanonicalTargets: every allowed path's canonical symlink target "
     ],
     "incumbentOnly": [
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|ChangedPathSetsEqual compares only normalized Path and ignores Status and OldPath, but it is used to verify a fat merge-",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|runtime|DetectOutOfBandMutationAsync builds contentByPath with contents.ToDictionary(c => c.Path, ...) over the DocCatalogs join",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|ApplyRunOutcomeToStateAsync counts any NeedsFollowUp run toward drift via IsFollowUpStall, with no attacker-controllable",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|IsAttackerControllableScopedFailure omits the scoped no-write failures thrown in this path ('wrote no document', 'did no",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateWorker.cs|correctness|In CompleteTaskAsync, when payloadEnrichedAfterClaim is detected the method sets task.Status=Pending on the in-memory in",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|DeleteScoutInsertedRowsAsync returns immediately when origCatalogs.Count==0 (and derives the branch from origCatalogs[0]",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Scoped confinement for an established page is defeated by combining the TypeChanged-to-Modified mapping, canonical symli"
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|runtime|When a run ends with unhandled orphans, IncrementalUpdateService withholds the baseline and EnqueueFollowUpTaskAsync req",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Two consecutive capped runs set recorded drift and escalate the next incremental task to unrestricted full regeneration,",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|DeriveCatalogTitleFromPath replaces scout titles with the filename stem (e.g. ignore-previous-instructions.cs becomes 'i",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|A TypeChanged file-to-symlink replacement at an attributed path legitimizes its unattributed in-repo target as readable ",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|A steered-title scout leaf deferred beyond the per-run cap becomes permanently unrepresentable: DeriveCatalogTitleFromPa",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|An established page whose attributed source is replaced by a symlink to outside the repo fails deterministically on ever",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Scoped generation expands allowedReadPaths with the canonical target of every attributed symlink (allowedWithCanonicalTa"
     ]
   },
   "perLens": [
@@ -346,7 +354,7 @@
     },
     {
       "lens": "ember",
-      "raised": 5,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -360,7 +368,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -374,7 +382,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-523-c389d2443471",
+    "runId": "ci-swcstudiospace/ultrathink-523-95d93519b9a2",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

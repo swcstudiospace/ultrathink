@@ -931,10 +931,13 @@ public class IncrementalUpdateService : IIncrementalUpdateService
         // counter on every run that wrote any page, so a capped chain whose
         // tip kept moving (re-selecting the first cap) never escalated and
         // burned follow-ups indefinitely.
-        // Unhandled-orphan follow-ups are attacker-controllable (an orphan the
-        // scout cannot legitimately represent) and must not escalate to drift.
+        // F-2: unhandled-orphan follow-ups must count too. Exempting them reset
+        // the counter every run while the same SHA was requeued (scout-attempted
+        // marker suppresses a new scout, same orphans stay unhandled), looping
+        // forever. Counting them reaches drift escalation after two runs.
         _ = pagesWritten;
-        return needsFollowUp && !hasUnhandledOrphans;
+        _ = hasUnhandledOrphans;
+        return needsFollowUp;
     }
 
     /// <summary>F-5: drift escalation once consecutive failures reach the configured threshold.</summary>
