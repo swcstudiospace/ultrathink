@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRemoteSink, type RemoteSink, type RemoteSinkOptions, type SinkRow } from "./remote-sink.ts";
+import {
+	createRemoteSink,
+	type RemoteSink,
+	type RemoteSinkOptions,
+	type SinkRow,
+} from "./remote-sink.ts";
 
 const UNREACHABLE_PASSWORD = "hunter2-unreachable-pw";
 const UNREACHABLE_URL = `postgres://u:${UNREACHABLE_PASSWORD}@127.0.0.1:1/db`;
@@ -27,7 +32,15 @@ function track(options: RemoteSinkOptions): RemoteSink {
 }
 
 function row(i: number): SinkRow {
-	return { at: 1_700_000_000_000 + i, sessionId: `s${i}`, kind: "savings", source: "graph", baseline: 100, current: 40, saved: 60 };
+	return {
+		at: 1_700_000_000_000 + i,
+		sessionId: `s${i}`,
+		kind: "savings",
+		source: "graph",
+		baseline: 100,
+		current: 40,
+		saved: 60,
+	};
 }
 
 function jsonlLines(path: string): string[] {
@@ -84,7 +97,11 @@ describe("createRemoteSink without url", () => {
 		const realSetTimeout = globalThis.setTimeout;
 		const armed: Array<() => void> = [];
 		let unreffed = false;
-		const spy = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, delay?: number, ...rest: unknown[]) => {
+		const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+			callback: () => void,
+			delay?: number,
+			...rest: unknown[]
+		) => {
 			if (delay !== 37) return realSetTimeout(callback, delay, ...rest);
 			armed.push(callback);
 			return { unref: () => (unreffed = true) } as unknown as Timer;
@@ -124,7 +141,13 @@ describe("createRemoteSink without url", () => {
 describe("createRemoteSink table validation", () => {
 	test("invalid table names throw RangeError", () => {
 		const fallbackPath = join(dir, "unused.jsonl");
-		for (const table of ["Bad-Name", "1starts_with_digit", "has space", "x".repeat(64), "drop;table"]) {
+		for (const table of [
+			"Bad-Name",
+			"1starts_with_digit",
+			"has space",
+			"x".repeat(64),
+			"drop;table",
+		]) {
 			expect(() => createRemoteSink({ fallbackPath, table })).toThrow(RangeError);
 		}
 	});
@@ -203,7 +226,9 @@ function startFakePostgres(received: string[], stall = false) {
 							continue;
 						}
 						state.started = true;
-						socket.write(Buffer.concat([pgMessage("R", int32Body(0)), pgMessage("Z", Buffer.from("I"))]));
+						socket.write(
+							Buffer.concat([pgMessage("R", int32Body(0)), pgMessage("Z", Buffer.from("I"))]),
+						);
 						continue;
 					}
 					if (state.pending.length < 5) return;
@@ -214,7 +239,10 @@ function startFakePostgres(received: string[], stall = false) {
 					state.pending = state.pending.subarray(1 + length);
 					if (type === "P" || type === "Q") received.push(body.toString("utf8"));
 					if ((type === "S" || type === "Q") && !stall) {
-						const error = pgMessage("E", Buffer.from("SERROR\0C42P01\0Mrelation does not exist\0\0", "utf8"));
+						const error = pgMessage(
+							"E",
+							Buffer.from("SERROR\0C42P01\0Mrelation does not exist\0\0", "utf8"),
+						);
 						socket.write(Buffer.concat([error, pgMessage("Z", Buffer.from("I"))]));
 					}
 					if (type === "X") socket.end();
@@ -271,7 +299,11 @@ describe("createRemoteSink schema provisioning", () => {
 describe("createRemoteSink close with a stalled remote", () => {
 	test("close returns within about timeoutMs and spills every queued row to JSONL", async () => {
 		// A real listener that accepts TCP and never answers the Postgres handshake.
-		const stalled = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open() {}, data() {} } });
+		const stalled = Bun.listen({
+			hostname: "127.0.0.1",
+			port: 0,
+			socket: { open() {}, data() {} },
+		});
 		const fallbackPath = join(dir, "stalled.jsonl");
 		const timeoutMs = 400;
 		const warnings = spyOn(process, "emitWarning").mockImplementation(() => {});
@@ -330,17 +362,20 @@ describe("createRemoteSink with a timed-out write", () => {
 });
 
 describe("createRemoteSink against TimescaleDB", () => {
-	test.skipIf(!process.env.TOKEN_OPT_TEST_TIMESCALE_URL)("writes a row to a hypertable", async () => {
-		const sink = track({
-			url: LIVE_URL,
-			fallbackPath: join(dir, "live-fallback.jsonl"),
-			table: `token_opt_test_${Date.now()}`,
-			ensureSchema: true,
-			flushMs: 60_000,
-		});
-		sink.push(row(0));
-		await sink.close();
+	test.skipIf(!process.env.TOKEN_OPT_TEST_TIMESCALE_URL)(
+		"writes a row to a hypertable",
+		async () => {
+			const sink = track({
+				url: LIVE_URL,
+				fallbackPath: join(dir, "live-fallback.jsonl"),
+				table: `token_opt_test_${Date.now()}`,
+				ensureSchema: true,
+				flushMs: 60_000,
+			});
+			sink.push(row(0));
+			await sink.close();
 
-		expect(sink.stats()).toEqual({ queued: 0, sent: 1, dropped: 0, fellBack: 0, maybeStored: 0 });
-	});
+			expect(sink.stats()).toEqual({ queued: 0, sent: 1, dropped: 0, fellBack: 0, maybeStored: 0 });
+		},
+	);
 });

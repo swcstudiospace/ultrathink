@@ -39,7 +39,9 @@ describe("shrinkToolText", () => {
 			expect(text.length).toBeGreaterThan(4000);
 			const out = shrinkToolText(text, 500);
 			const omitted = text.length - 500;
-			expect(out.text).toBe(`${text.slice(0, 300)}\n… omitted ${omitted} chars …\n${text.slice(-200)}`);
+			expect(out.text).toBe(
+				`${text.slice(0, 300)}\n… omitted ${omitted} chars …\n${text.slice(-200)}`,
+			);
 			expect(out.saved).toBe(out.baseline - out.current);
 			expect(out.saved).toBeGreaterThan(0);
 		});
@@ -66,7 +68,9 @@ describe("shrinkToolText", () => {
 	});
 
 	test("a cap below 4000 applies to results shorter than 4000 chars", () => {
-		const text = Array.from({ length: 150 }, (_, i) => `row ${i} value ${(i * 7919) % 10007}`).join("\n");
+		const text = Array.from({ length: 150 }, (_, i) => `row ${i} value ${(i * 7919) % 10007}`).join(
+			"\n",
+		);
 		expect(text.length).toBeGreaterThan(1200);
 		expect(text.length).toBeLessThan(4000);
 		expect(shrinkToolText(text).saved).toBe(0);

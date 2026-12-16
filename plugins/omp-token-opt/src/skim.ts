@@ -1,5 +1,6 @@
 const SOURCE_EXT = /\.(ts|tsx|js|jsx|py|go|rs)$/;
-const SKIM_LINE = /^(export\s+|function\s+|class\s+|def\s+|type\s+|interface\s+|async\s+function\s+)/;
+const SKIM_LINE =
+	/^(export\s+|function\s+|class\s+|def\s+|type\s+|interface\s+|async\s+function\s+)/;
 const SKIM_MIN_CHARS = 12_000;
 const SKIM_MAX_LINES = 80;
 const SKIM_ARCHIVE_CAP = 8;
@@ -38,7 +39,8 @@ export function readSkimSpan(path: string, start: number, end: number): string |
 
 function skipBody(text: string): boolean {
 	const start = text.trimStart();
-	if (/^diff(?:\s|--git)/.test(start) || (start.startsWith("--- ") && text.includes("\n+++ "))) return true;
+	if (/^diff(?:\s|--git)/.test(start) || (start.startsWith("--- ") && text.includes("\n+++ ")))
+		return true;
 	if (start.startsWith("[") && /^\[[^\n]*#[^\n]*\]/.test(start)) return true;
 	return false;
 }
