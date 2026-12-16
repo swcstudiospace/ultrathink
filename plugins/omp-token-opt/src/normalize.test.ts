@@ -403,6 +403,39 @@ describe("normalizeOutput through the core", () => {
 		expect(tabbed?.text).toContain("export function kept()");
 	});
 
+	test("on: skim keeps a declaration in the pre-cap omitted middle (F-2)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-skim-mid" });
+		const filler = `${"x".repeat(100)}\n`.repeat(400);
+		const body = `${filler}export function middleKept() {}\n${"y".repeat(100)}\n`.repeat(3);
+		const reply = await host.emit("toolResult", {
+			toolName: "read",
+			input: { path: "src/mid.ts" },
+			texts: [body],
+		});
+		expect(reply?.text).toContain("export function middleKept() {}");
+		expect(reply?.text.includes("\u2066")).toBe(false);
+	});
+
+	test("on: pre-cap tail cut drops the second regional indicator of a pair (F-3)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-precab-ri" });
+		// Total 49200 chars: pair at 29998..30001, so the 48000 raw-limit tail cut (30000)
+		// lands on its second RI; LF at 29500 keeps the escape-window branch on the cut.
+		const text =
+			"[a#b]\n" +
+			"a".repeat(29494) +
+			"\n" +
+			"a".repeat(497) +
+			"\u{1f1e6}\u{1f1e7}" +
+			"x".repeat(19198);
+		expect(text.length).toBe(49200);
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [text] });
+		expect(reply?.text).toContain("… omitted");
+		expect(reply?.text.includes("\u{1f1e7}")).toBe(false);
+		expect(reply?.text.includes("\u{1f1e6}")).toBe(false);
+	});
+
 	test("on: read_span normalizes before the 200-line cap (F-5)", async () => {
 		const host = mount(true);
 		await host.emit("sessionStart", { sessionId: "norm-span" });

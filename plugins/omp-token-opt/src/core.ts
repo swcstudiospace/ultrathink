@@ -316,25 +316,28 @@ function isEmptyToolResult(text: string): boolean {
 /** Prefix of `text` within `limit` code units, cut at a grapheme-safe point: no lone surrogate, dangling ZWJ, half flag pair, or base whose combining/selector/modifier continuation was cut off. */
 function graphemeSafeSlice(text: string, limit: number): string {
 	if (text.length <= limit) return text;
-	let out = text.slice(0, limit);
-	// Decodes the last code point before `end` in `out` (a lone surrogate decodes as itself, never as half a pair).
-	const decodeLast = (end: number): { cp: number; start: number } | null => {
-		if (end <= 0) return null;
-		const last = out.charCodeAt(end - 1);
-		if (last >= 0xdc00 && last <= 0xdfff && end > 1) {
-			const hi = out.charCodeAt(end - 2);
+	if (limit <= 0) return "";
+	// Index-based (F-4): advance `end` and slice once at the end, instead of re-slicing the
+	// retained prefix per dropped code point (O(n^2) on a long combining-mark run at the cut).
+	let end = limit;
+	// Decodes the last code point before `end` in `text` (a lone surrogate decodes as itself, never as half a pair).
+	const decodeLast = (e: number): { cp: number; start: number } | null => {
+		if (e <= 0) return null;
+		const last = text.charCodeAt(e - 1);
+		if (last >= 0xdc00 && last <= 0xdfff && e > 1) {
+			const hi = text.charCodeAt(e - 2);
 			if (hi >= 0xd800 && hi <= 0xdbff)
-				return { cp: 0x10000 + ((hi - 0xd800) << 10) + (last - 0xdc00), start: end - 2 };
+				return { cp: 0x10000 + ((hi - 0xd800) << 10) + (last - 0xdc00), start: e - 2 };
 		}
-		return { cp: last, start: end - 1 };
+		return { cp: last, start: e - 1 };
 	};
 	const dropLast = (): void => {
-		const d = decodeLast(out.length);
-		if (d) out = out.slice(0, d.start);
+		const d = decodeLast(end);
+		if (d) end = d.start;
 	};
-	if (out.length > 0) {
-		const last = out.charCodeAt(out.length - 1);
-		if (last >= 0xd800 && last <= 0xdbff) out = out.slice(0, -1);
+	if (end > 0) {
+		const last = text.charCodeAt(end - 1);
+		if (last >= 0xd800 && last <= 0xdbff) end -= 1;
 	}
 	const isExtend = (cp: number): boolean =>
 		cp === 0x200d ||
@@ -343,8 +346,8 @@ function graphemeSafeSlice(text: string, limit: number): string {
 		(cp >= 0xe0100 && cp <= 0xe01ef) ||
 		(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
 		/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
-	while (out.length > 0) {
-		if (decodeLast(out.length)?.cp === 0x200d) {
+	while (end > 0) {
+		if (decodeLast(end)?.cp === 0x200d) {
 			// Continue, not break (F-4): dropping the ZWJ can expose a lone RI or an extend-next base.
 			dropLast();
 			continue;
@@ -352,22 +355,22 @@ function graphemeSafeSlice(text: string, limit: number): string {
 		// Count only the contiguous RI run at the very end, by code point, excluding any RI joined
 		// to the run by ZWJ (those are not flag pairs and must not affect parity).
 		let trailingRi = 0;
-		for (let end = out.length; end > 0;) {
-			const d = decodeLast(end);
+		for (let e = end; e > 0;) {
+			const d = decodeLast(e);
 			if (!d || d.cp < 0x1f1e6 || d.cp > 0x1f1ff) break;
 			if (decodeLast(d.start)?.cp === 0x200d) break;
 			trailingRi += 1;
-			end = d.start;
+			e = d.start;
 		}
 		if (trailingRi % 2 === 1) {
 			dropLast();
 			continue;
 		}
-		const nextCp = text.codePointAt(out.length);
+		const nextCp = text.codePointAt(end);
 		if (nextCp === undefined || !isExtend(nextCp)) break;
 		dropLast();
 	}
-	return balanceDirectionalIsolates(out, limit);
+	return balanceDirectionalIsolates(text.slice(0, end), limit);
 }
 
 function l2Key(tenant: string, key: string): string {
@@ -606,19 +609,54 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const first = text.charCodeAt(tailStart);
 			if (first >= 0xdc00 && first <= 0xdfff) tailStart += 1;
 		}
-		let tail = dropTail ? "" : text.slice(tailStart);
-		while (tail.length > 0) {
-			const cp = tail.codePointAt(0) ?? 0;
-			const isExtend =
-				cp === 0x200d ||
-				cp === 0x20e3 ||
-				(cp >= 0xfe00 && cp <= 0xfe0f) ||
-				(cp >= 0xe0100 && cp <= 0xe01ef) ||
-				(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
-				/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
-			if (!isExtend) break;
-			tail = tail.slice(cp > 0xffff ? 2 : 1);
+		// Index-based tail cleanup (F-3/F-4): advance tailStart and slice once, instead of
+		// re-slicing the retained tail per dropped code point (O(n^2) on a long mark run).
+		// RI parity mirrors headTail: a tail starting on the second RI of a pair drops that
+		// orphan, and an odd leading RI run drops whole, so no half-flag survives the marker.
+		if (!dropTail) {
+			const isRI = (cp: number): boolean => cp >= 0x1f1e6 && cp <= 0x1f1ff;
+			const decodePrev = (e: number): { cp: number; start: number } | null => {
+				if (e <= 0) return null;
+				const last = text.charCodeAt(e - 1);
+				if (last >= 0xdc00 && last <= 0xdfff && e > 1) {
+					const hi = text.charCodeAt(e - 2);
+					if (hi >= 0xd800 && hi <= 0xdbff)
+						return { cp: 0x10000 + ((hi - 0xd800) << 10) + (last - 0xdc00), start: e - 2 };
+				}
+				return { cp: last, start: e - 1 };
+			};
+			for (;;) {
+				const before = tailStart;
+				while (tailStart < text.length) {
+					const cp = text.codePointAt(tailStart) ?? 0;
+					const isExtend =
+						cp === 0x200d ||
+						cp === 0x20e3 ||
+						(cp >= 0xfe00 && cp <= 0xfe0f) ||
+						(cp >= 0xe0100 && cp <= 0xe01ef) ||
+						(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+						/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
+					if (isRI(cp) || !isExtend) break;
+					tailStart += cp > 0xffff ? 2 : 1;
+				}
+				if (tailStart < text.length && isRI(text.codePointAt(tailStart) ?? 0)) {
+					let offset = 0;
+					for (let e = tailStart; e > 0;) {
+						const d = decodePrev(e);
+						if (!d || !isRI(d.cp)) break;
+						if (decodePrev(d.start)?.cp === 0x200d) break;
+						offset += 1;
+						e = d.start;
+					}
+					if (offset % 2 === 1) tailStart += 2;
+					let lead = 0;
+					while (tailStart + lead * 2 < text.length && isRI(text.codePointAt(tailStart + lead * 2) ?? 0)) lead += 1;
+					if (lead % 2 === 1) tailStart += lead * 2;
+				}
+				if (tailStart === before) break;
+			}
 		}
+		let tail = dropTail ? "" : text.slice(tailStart);
 		const omitted = text.length - head.length - tail.length;
 		return `${head}\n… omitted ${omitted} chars …\n${tail}`;
 	}
@@ -987,32 +1025,25 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				return undefined;
 			}
 			// Skim applies only to read results. Its slices are file content, so the central gate (not
-			// skimmed.length) is what keeps escapes out; normalize before shrink/booking so the estimate
-			// matches the emitted text, and fall through to the main path when skim saves nothing so a
-			// sanitized-but-not-shorter read result still rewrites instead of returning undefined (F-2).
+			// skimmed.length) is what keeps escapes out; fall through to the main path when skim
+			// saves nothing so a sanitized-but-not-shorter read result still rewrites instead of
+			// returning undefined (F-2).
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
-				// Normalize before skim/shrink/booking: skim operates on normalized lines and all
-				// token math is against the final emitted text, so TAB expansion cannot sneak past.
-				const skimChecked = flags.normalizeOutput ? normalizeCheckedBounded(joined, capNow()) : null;
-				const skimBase = skimChecked ? skimChecked.text : joined;
-				const skimSanitized = skimChecked?.sanitized ?? false;
-				const skimPreCapped = skimChecked?.preCapped ?? false;
-				let skimmed = skimSource(skimBase, event.input.path);
-				const skimSaved = skimmed.length < skimBase.length;
-				if (skimSaved) rememberSkim(event.input.path, joined);
-				// Always shrink to the effective cap (DEFAULT_CAP without a session budget): the early
-				// return below must never emit a still-oversized skimmed/sanitized text whole.
-				const shrunkSkim = shrinkToolText(skimmed, capNow());
-				const skimShrinkSaved = shrunkSkim.saved > 0;
-				skimmed = shrunkSkim.text;
-				if (skimSaved || skimShrinkSaved || skimSanitized || skimPreCapped) {
+				// Skim on the full joined text first (F-2): skimSource is a line scan with no
+				// per-code-point work, so it stays bounded, whereas normalizing first would
+				// preCapRaw-truncate the middle and lose kept lines there. Normalize only the
+				// skimmed result, then shrink to cap so estimates match the emitted text.
+				const skimmedRaw = skimSource(joined, event.input.path);
+				if (skimmedRaw.length < joined.length) {
+					rememberSkim(event.input.path, joined);
+					const skimChecked = flags.normalizeOutput ? normalizeCheckedBounded(skimmedRaw, capNow()) : null;
+					const skimBase = skimChecked ? skimChecked.text : skimmedRaw;
+					const shrunkSkim = shrinkToolText(skimBase, capNow());
 					const baseline = estimateTokens(joined);
-					const emitted = rewrite(skimmed, true);
-					// Telescoping split (joined -> normalized joined -> emitted); book only when the
-					// final emitted text actually saves against the original baseline.
+					const emitted = rewrite(shrunkSkim.text, true);
 					bookTelescoped(
 						baseline,
-						skimSanitized && !skimPreCapped ? estimateTokens(skimBase) : baseline,
+						skimChecked?.sanitized && !skimChecked.preCapped ? estimateTokens(skimBase) : baseline,
 						emitted.text,
 					);
 					return emitted;

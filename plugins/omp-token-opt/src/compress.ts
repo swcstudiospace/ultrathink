@@ -44,24 +44,28 @@ export function balanceDirectionalIsolates(text: string, maxLen?: number): strin
 		}
 		const append = "\u2069".repeat(stack.length);
 		if (maxLen !== undefined && Number.isSafeInteger(maxLen) && maxLen >= 0 && out.length + append.length > maxLen) {
-			let body = out;
-			while (body.length > 0 && body.length + append.length > maxLen) {
-				const last = body.charCodeAt(body.length - 1);
-				if (last >= 0xdc00 && last <= 0xdfff && body.length > 1) {
-					const hi = body.charCodeAt(body.length - 2);
+			// Index-based trim (F-4/F-5): dropping a trailing PDI pushes a needed closer, so the
+			// condition must use the live stack depth, not the initial append length; advance an
+			// end index instead of re-slicing the retained prefix per dropped code point.
+			let end = out.length;
+			const depth = [...stack];
+			while (end > 0 && end + depth.length > maxLen) {
+				let cp = out.charCodeAt(end - 1);
+				let start = end - 1;
+				if (cp >= 0xdc00 && cp <= 0xdfff && end > 1) {
+					const hi = out.charCodeAt(end - 2);
 					if (hi >= 0xd800 && hi <= 0xdbff) {
-						body = body.slice(0, -2);
-						continue;
+						cp = 0x10000 + ((hi - 0xd800) << 10) + (cp - 0xdc00);
+						start = end - 2;
 					}
 				}
-				const cp = body.codePointAt(body.length - 1) ?? 0;
-				body = body.slice(0, cp > 0xffff ? -2 : -1);
-				if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) stack.pop();
-				else if (cp === 0x2069) stack.push(cp);
+				end = start;
+				if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth.pop();
+				else if (cp === 0x2069) depth.push(cp);
 			}
-			const closing = "\u2069".repeat(Math.max(0, stack.length));
-			const res = body + closing;
-			return res.length <= maxLen ? res : res.slice(0, maxLen);
+			if (end === 0) return "";
+			const res = out.slice(0, end) + "\u2069".repeat(depth.length);
+			return res.length <= maxLen ? res : "";
 		}
 		return out + append;
 	} catch {
@@ -191,9 +195,12 @@ function headTail(text: string, cap: number): string {
 	}
 	// Balance isolates across the cuts (F-5): close any opener still open at the head cut, and re-open
 	// on the tail any isolate the cut landed inside (even when leadingOrphan dropped its opener there).
-	let head = balanceDirectionalIsolates(text.slice(0, headEnd));
-	let tail = balanceDirectionalIsolates(isolateOpenersBefore(text, tailStart) + text.slice(tailStart));
-	const omitted = text.length - head.length - tail.length;
+	// Bound each side to its own slice budget (F-1): raw isolate-heavy text would otherwise emit
+	// one PDI per unclosed head opener and duplicate every pre-tail opener plus its PDI, blowing
+	// past cap and making the omitted count negative. Omitted counts original chars between cuts.
+	let head = balanceDirectionalIsolates(text.slice(0, headEnd), headLen);
+	let tail = balanceDirectionalIsolates(isolateOpenersBefore(text, tailStart) + text.slice(tailStart), tailLen);
+	const omitted = tailStart - headEnd;
 	return `${head}\n… omitted ${omitted} chars …\n${tail}`;
 }
 

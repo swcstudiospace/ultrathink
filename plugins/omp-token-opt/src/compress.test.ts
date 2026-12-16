@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { shrinkToolText } from "./compress.ts";
+import { balanceDirectionalIsolates, shrinkToolText } from "./compress.ts";
 
 describe("shrinkToolText", () => {
 	test("no-op under 4000 chars", () => {
@@ -65,6 +65,25 @@ describe("shrinkToolText", () => {
 				expect(shrinkToolText(text, cap)).toEqual(shrinkToolText(text));
 			},
 		);
+	});
+
+	test("isolate-heavy text stays within cap at head and tail cuts (F-1)", () => {
+		const text = "\u2066".repeat(10_000) + "\n" + "filler line\n".repeat(100);
+		const out = shrinkToolText(text, 500).text;
+		expect(out.length).toBeLessThan(600);
+		const omitted = Number(out.match(/omitted (\d+) chars/)?.[1] ?? -1);
+		expect(omitted).toBeGreaterThanOrEqual(0);
+		const head = out.split("\n… omitted")[0] ?? "";
+		const tail = out.slice(out.lastIndexOf("\n") + 1);
+		const bal = (s: string) => (s.match(/[\u2066\u2067\u2068]/g) ?? []).length === (s.match(/\u2069/g) ?? []).length;
+		expect(bal(head)).toBe(true);
+		expect(bal(tail)).toBe(true);
+	});
+
+	test("balanceDirectionalIsolates stays within maxLen when a trailing PDI is trimmed (F-5)", () => {
+		const out = balanceDirectionalIsolates("\u2066\u2066a\u2069", 3);
+		expect(out).toBe("\u2066\u2069");
+		expect(out.length).toBeLessThanOrEqual(3);
 	});
 
 	test("a cap below 4000 applies to results shorter than 4000 chars", () => {

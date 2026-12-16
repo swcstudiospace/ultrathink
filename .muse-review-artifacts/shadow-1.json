@@ -1,20 +1,22 @@
 {
-  "briefHash": "e2194a4469cd21ecaeb142a356e77be66dea630b2d03525e65dc80fed849affc",
+  "briefHash": "64c874569608fa88c652a078cb858ee98a0b7a0f81956844d714c691ef8b08ff",
   "verdict": {
-    "briefHash": "e2194a4469cd21ecaeb142a356e77be66dea630b2d03525e65dc80fed849affc",
+    "briefHash": "64c874569608fa88c652a078cb858ee98a0b7a0f81956844d714c691ef8b08ff",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
+    "headSha": "dfe3d2032e552ca23afacfb1d3a1ef2fb6982ef5",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
-      "openMinors": 3,
+      "openMajors": 0,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1.5,
-      "caps": [],
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
@@ -25,143 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/compress.ts headTail tail regional-indicator handling: when the tail starts at a pair boundary before an odd-length RI run, tailStart += (lead - 1) * 2 skips the valid flag p",
-        "body": "plugins/omp-token-opt/src/compress.ts headTail tail regional-indicator handling: when the tail starts at a pair boundary before an odd-length RI run, tailStart += (lead - 1) * 2 skips the valid flag pairs and keeps only the final lone regional indicator. Example: an oversized text whose retained tail begins with three RIs (one flag pair plus a lone RI) loses the pair and emits the lone RI instead of preserving the pair.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: a stripped ESC/C1/format sequence between the two halves of a surrogate pair leaves the two lone halves emitted consecutively, recombinin",
-        "body": "plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: a stripped ESC/C1/format sequence between the two halves of a surrogate pair leaves the two lone halves emitted consecutively, recombining them into an astral code point that was never format/emoji checked. E.g. U+DB40 + ESC[31m + U+DC67 outputs U+E0067, a tag format character that isFormatCodePoint would strip if contiguous; single-pass callers such as core.ts read_span return the recombined character without re-normalizing.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts read_span path: normalize inserts U+2066/U+2067...U+2069 isolates for mixed-direction runs, but the subsequent shrinkToolText/headTail cut in compress.ts has no isola",
-        "body": "plugins/omp-token-opt/src/core.ts read_span path: normalize inserts U+2066/U+2067...U+2069 isolates for mixed-direction runs, but the subsequent shrinkToolText/headTail cut in compress.ts has no isolate balancing and leadingOrphan drops a leading Cf isolate opener at the tail cut. read_span returns the shrunk text directly with no re-normalization (unlike the rewrite() paths), so a tail segment containing both the unwrapped RTL run and later LTR text is emitted mixed-direction and can be visually reordered by a bidi renderer.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts preCapRaw tail handling: the tail cut only drops a lone low surrogate and leading extend/Cf code points, with no regional-indicator parity check unlike graphemeSafeSl",
-        "body": "plugins/omp-token-opt/src/core.ts preCapRaw tail handling: the tail cut only drops a lone low surrogate and leading extend/Cf code points, with no regional-indicator parity check unlike graphemeSafeSlice/headTail. For inputs over rawLimit, a tail starting on the second RI of a pair emits that lone RI after the omitted marker; the repeated tail.slice(...) per leading extend also makes a long leading mark run at the cut quadratic in the retained tail length.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts skim path with normalizeOutput on: normalizeCheckedBounded/preCapRaw truncates the raw read result to head+tail before skimSource runs, so a kept line in the omitted ",
-        "body": "plugins/omp-token-opt/src/core.ts skim path with normalizeOutput on: normalizeCheckedBounded/preCapRaw truncates the raw read result to head+tail before skimSource runs, so a kept line in the omitted middle of a file over rawLimit is lost even when skimSource on the full file would have produced a result fitting the cap.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
+        "headSha": "dfe3d2032e552ca23afacfb1d3a1ef2fb6982ef5",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Post-cap bidi re-normalization can emit up to ~3x the cap: shrinkToolText caps the normalized text, then rewrite() re-runs normalizeBounded on the shrunk text and neutralizeMixedDirection adds an isol",
-        "body": "Post-cap bidi re-normalization can emit up to ~3x the cap: shrinkToolText caps the normalized text, then rewrite() re-runs normalizeBounded on the shrunk text and neutralizeMixedDirection adds an isolate opener and closer around every directional run, with no re-shrink after that final rewrite.\n\nChain: 1) Attacker-controlled file/tool output alternates single Latin and Hebrew/Arabic letters (L R L R...) and exceeds DEFAULT_CAP/session cap. 2) First normalize wraps runs; shrinkToolText/headTail cuts emitted text to cap. 3) rewrite(out) re-normalizes the capped text: each 1-code-point run gains U+2066/U+2067 + U+2069 (+2 chars per char, up to ~3x cap). 4) Main/skim/rtk return rewrite() output directly via bookTelescoped with no post-rewrite length check, so every such result exceeds DEFAULT_CAP/tier cap and can be repeated to exhaust context/cost; spendBudget only books the overshoot after emission. Neither the cap nor the bidi wrapper alone shows this; their ordering (cap before final expansion) creates it.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: normalize.ts neutralizeMixedDirection inserts \\u2066/\\u2067...\\u2069 per strong run, while core.ts calls rewrite() (= normalizeBounded) after shrinkToolText in main/skim/rtk paths and returns bookTelescoped(..., emitted.text) with no subsequent shrinkToolText/cap check\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "read_span is single-pass: it normalizeBounds once, then applies the 200-line/spamCap shrink, unlike rewrite-gated paths which re-normalize after shrinking. headTail's leadingOrphan drops leading Cf co",
-        "body": "read_span is single-pass: it normalizeBounds once, then applies the 200-line/spamCap shrink, unlike rewrite-gated paths which re-normalize after shrinking. headTail's leadingOrphan drops leading Cf code points, so it deletes the U+2067 isolate opener that neutralizeMixedDirection relies on, leaving the tail RTL run unwrapped after the omitted marker.\n\nChain: 1) Attacker file read via skim/retained cache contains a line >spanCap mixing Latin PASS/FAIL text with a strong RTL filename/word positioned at the tail cut. 2) normalizeCheckedBounded wraps the RTL run in U+2067...U+2069 as the sole defense against inherent bidi reordering (bidi controls are stripped). 3) read_span shrinkToolText/headTail cuts tailStart inside the wrapper and its leadingOrphan (/\\p{M}|\\p{Cf}/) drops the leading U+2067; the inserted newline+omitted marker starts a new bidi paragraph with the bare mixed-direction tail. 4) read_span returns this without a second normalize/re-wrap (rewrite() paths are masked by their second pass), so the renderer visibly reorders Latin/RTL text (e.g. filename extension or PASS/FAIL) exactly as if neutralization never ran.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: compress.ts headTail leadingOrphan explicitly matches \\p{Cf} (isolates U+2066-U+2069 are Cf) with no isolate-balance handling, while core.ts read_span does normalizeBounded then shrinkToolText(cappedLines, spanCap) and returns directly, unlike main/skim/rtk which pass through rewrite() after shrinking\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "9844bb36e12a75078d8ff6290b441c7027aa960f",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/normalize.ts"
-        },
-        "title": "normalizeCheckedOutput emits lone surrogate halves separately when a stripped ESC/C1/format sequence sits between them; the halves become adjacent in output and recombine into the astral code point th",
-        "body": "normalizeCheckedOutput emits lone surrogate halves separately when a stripped ESC/C1/format sequence sits between them; the halves become adjacent in output and recombine into the astral code point the scanner never classified (e.g. tag/format U+E0067, supplementary variation selector or astral Cf). read_span returns after one pass, so the resurrected invisible character reaches the transcript/log renderer.\n\nChain: 1) Attacker file encodes a forbidden astral format/tag code point split as high-surrogate + ESC[0m (or OSC/C1/format sequence) + low-surrogate. 2) Scanner sees each half as a lone surrogate (format check only fires on an intact decoded pair), strips the intervening sequence, and emits both halves consecutively. 3) Output string now contains the intact astral tag/Cf character that single-pass sanitization was meant to strip. 4) core.ts read_span path (normalizeBounded once, then line/shrink cap, return) never re-normalizes, so the invisible tag/format/VS reaches terminal/log rendering where it can hide or spoof text (e.g. subdivision-flag tags); rewrite-gated main/skim/rtk paths mask this via their second normalize pass, read_span does not.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: normalize.ts emits text[i] per code unit with pair-decoding only when halves are adjacent in input, and core.ts read_span applies normalizeBounded a single time before slice/shrink with no rewrite() second pass present on that path\" is not driver-verifiable and does not lift the ceiling",
+        "title": "preCapRaw/escape-fragment recombination can resurrect controls via the second-pass masks claimed to fix read_span/single-pass paths: normalizeCheckedBounded first cuts raw input to 8*cap head+tail (pr",
+        "body": "preCapRaw/escape-fragment recombination can resurrect controls via the second-pass masks claimed to fix read_span/single-pass paths: normalizeCheckedBounded first cuts raw input to 8*cap head+tail (preCapRaw), synthesizing a fresh boundary between head and tail (joined by '\\n… omitted …\\n'), then normalizeCheckedOutput scans that spliced text; a high-surrogate/ESC/C1 sequence or RI/ZWJ/isolate opener split at the rawLimit cut is recombined or left unbalanced differently than in the full text, and the later shrinkToolText/headTail + balanceDirectionalIsolates (compress.ts) adds its own cuts/openers that are never re-scanned for format/Cf except on rewrite paths that now pass alreadyNormalized=true (core.ts rewrite(out,true)) so the second pass that previously masked single-pass bugs is deliberately skipped.\n\nChain: 1) Attacker controls a >rawLimit (8*cap) file/tool result read via read_span or main/skim/rtk. 2) Place a stripped sequence (ESC/C1/format) between surrogate halves, or a U+2066/2067 isolate opener/RTL run, or an unterminated ESC string exactly at the preCapRaw head/tail cut (or at the later headTail cut after normalize). 3) preCapRaw's grapheme/escape-window logic + headTail leadingOrphan (drops Cf incl. isolates, marks, ZWJ) and RI parity drops/moves halves, while balanceDirectionalIsolates fabricates new PDI/openers without format scanning. 4) Because rewrite() is called with alreadyNormalized=true on main/skim/rtk and read_span never re-normalizes at all, the recombined astral format/tag (e.g. U+E0067), unbalanced isolate, or lone RI emitted after the omitted marker reaches the terminal/log/model transcript verbatim — sanitization, pre-cap, and shrink each look safe alone, only their composition (cut-then-scan-then-cut-again, no final scan) creates the bypass.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.ts preCapRaw truncates BEFORE normalizeCheckedBounded/normalizeCheckedOutput and core.ts rewrite(text, alreadyNormalized) skips re-normalization on main/skim/rtk while read_span normalizes once then shrinkToolText; compress.ts headTail/balanceDirectionalIsolates then cuts and inserts U+2066-2069 with no further format scan\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -178,8 +53,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 2 confidence 0.8"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -189,7 +64,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -204,7 +79,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -308,18 +183,20 @@
         }
       ]
     },
-    "synthesisAt": 1797430001982,
-    "signature": "40c662bacb4188bf1f47b42bf7b74e6cb89f4f10133644aac9aa5be20078ad08"
+    "synthesisAt": 1797430627104,
+    "signature": "e038fd1a992b8cf001e649e9072c64d79889ee35aa91abdc336a65aeac514ef1"
   },
   "panelScore": {
-    "score": 0,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 3,
+    "openMajors": 0,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1.5,
-    "caps": [],
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
@@ -329,9 +206,9 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 5,
-    "openNits": 1,
+    "openMajors": 4,
+    "openMinors": 4,
+    "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
@@ -355,34 +232,23 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Post-cap bidi re-normalization can emit up to ~3x the cap: shrinkToolText caps the normalized text, then rewrite() re-ru",
-      "plugins/omp-token-opt/src/core.ts|security|read_span is single-pass: it normalizeBounds once, then applies the 200-line/spamCap shrink, unlike rewrite-gated paths ",
-      "plugins/omp-token-opt/src/normalize.ts|security|normalizeCheckedOutput emits lone surrogate halves separately when a stripped ESC/C1/format sequence sits between them; ",
-      "|correctness|plugins/omp-token-opt/src/compress.ts headTail tail regional-indicator handling: when the tail starts at a pair boundary",
-      "|correctness|plugins/omp-token-opt/src/core.ts preCapRaw tail handling: the tail cut only drops a lone low surrogate and leading exte",
-      "|correctness|plugins/omp-token-opt/src/core.ts read_span path: normalize inserts U+2066/U+2067...U+2069 isolates for mixed-direction ",
-      "|correctness|plugins/omp-token-opt/src/core.ts skim path with normalizeOutput on: normalizeCheckedBounded/preCapRaw truncates the raw",
-      "|correctness|plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: a stripped ESC/C1/format sequence between the two halves "
+      "plugins/omp-token-opt/src/core.ts|security|preCapRaw/escape-fragment recombination can resurrect controls via the second-pass masks claimed to fix read_span/single"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/compress.ts|correctness|compress.ts headTail tail RI logic: `while (tailStart + lead * 2 < text.length && isRI(text.codePointAt(tailStart + lead",
-      "plugins/omp-token-opt/src/core.ts|correctness|bookTelescoped: hasNormalize = normalizedTokens < baseline && emittedTokens < baseline. If normalization grows tokens (T",
-      "plugins/omp-token-opt/src/core.ts|correctness|catch fail-closed fallback: normalizeBounded(raw, cap) -> shrinkToolText(normalized, cap) -> if out.length>cap graphemeS",
-      "plugins/omp-token-opt/src/core.ts|correctness|graphemeSafeSlice: while loop drops last code point when nextCp isExtend, then loop repeats. If text is long run of comb",
-      "plugins/omp-token-opt/src/core.ts|correctness|normalizeCheckedBounded forces sanitized=true whenever preCapRaw truncated (bounded !== text), even if normalizeCheckedO",
-      "plugins/omp-token-opt/src/core.ts|correctness|preCapRaw slices head/tail of raw (unsanitized) text before normalizeCheckedOutput (core.ts: preCapRaw called from norma",
-      "plugins/omp-token-opt/src/core.ts|correctness|rewrite() calls normalizeBounded() on already-normalized text (out in main path, skimmed, pointer). normalizeBounded cal",
-      "plugins/omp-token-opt/src/core.ts|security|On the read_span path, bidi neutralization and cap slicing compose unsafely with no repair pass: normalizeBounded wraps ",
-      "plugins/omp-token-opt/src/core.ts|security|read_span is the only flag-on path that normalizes once and then emits without the rewrite() second normalization applie",
-      "plugins/omp-token-opt/src/normalize.test.ts|test-quality|normalize.test.ts 'on: a toolResult handler failure fails closed' passes object with toString throwing as texts[0]. text",
-      "plugins/omp-token-opt/src/normalize.ts|security|normalize.ts neutralizeMixedDirection: isStrongRtl requires LETTER_RE test, but tokens classified 'mark' include SPACE_M",
-      "plugins/omp-token-opt/src/normalize.ts|security|normalizeCheckedOutput surrogate recombination: when a format/supplementary-selector astral code point is stripped (code"
+      "plugins/omp-token-opt/src/compress.ts|correctness|balanceDirectionalIsolates with maxLen captures append from the initial unclosed count and uses append.length in the tri",
+      "plugins/omp-token-opt/src/compress.ts|security|headTail calls balanceDirectionalIsolates(headSlice) and balanceDirectionalIsolates(isolateOpenersBefore(text, tailStart",
+      "plugins/omp-token-opt/src/core.ts|correctness|The skim path runs normalizeCheckedBounded (which preCapRaw-truncates the raw result to head+tail of an 8x-cap window) b",
+      "plugins/omp-token-opt/src/core.ts|correctness|preCapRaw tail cleanup drops a lone low surrogate and leading extend/Cf code points but has no regional-indicator parity",
+      "plugins/omp-token-opt/src/core.ts|runtime|Both preCapRaw bounding steps copy the retained string on every dropped code point: the tail loop reassigns tail = tail.",
+      "plugins/omp-token-opt/src/core.ts|security|Skim operates on skimBase from normalizeCheckedBounded, so preCapRaw head/tail truncation discards the file middle befor",
+      "plugins/omp-token-opt/src/core.ts|security|preCapRaw was added to keep normalization work constant-size for hostile multi-megabyte output, but its head and tail cu",
+      "plugins/omp-token-opt/src/core.ts|security|read_span emits up to spanCap per call with no spendBudget/bookTelescoped/record call, while capNow() only reads the bud"
     ]
   },
   "perLens": [
@@ -395,9 +261,9 @@
     },
     {
       "lens": "ember",
-      "raised": 5,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -409,7 +275,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -423,7 +289,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-9844bb36e12a",
+    "runId": "ci-swcstudiospace/ultrathink-530-dfe3d2032e55",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
