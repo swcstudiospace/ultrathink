@@ -434,7 +434,7 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 	const seenDerivedIds = new Set<string>();
 	const safeNodes = (Array.isArray(graph?.nodes) ? graph.nodes : []).filter(
 		(n): n is ThoughtNode => {
-			if (!isUsableNode(n) || typeof n.id !== "string" || n.id === "" || seenDerivedIds.has(n.id))
+			if (!isUsableNode(n) || typeof n.id !== "string" || n.id.trim() === "" || seenDerivedIds.has(n.id))
 				return false;
 			seenDerivedIds.add(n.id);
 			return true;

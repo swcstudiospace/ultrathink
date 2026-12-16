@@ -188,7 +188,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// F-26: drop duplicate/empty raw-id nodes first-wins, exactly as buildPlanView, so both views render the same node set (accounting below still reads readAll, whose stamp gate rejects duplicates).
 	const seenRawIdsRender = new Set<string>();
 	const read = readAll.filter((item) => {
-		if (typeof item.id !== "string" || item.id === "" || seenRawIdsRender.has(item.id))
+		if (typeof item.id !== "string" || item.id.trim() === "" || seenRawIdsRender.has(item.id))
 			return false;
 		seenRawIdsRender.add(item.id);
 		return true;
@@ -419,7 +419,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		const seenStampIds = new Set<string>();
 		for (const item of readAll) {
 			// F-28: duplicate/empty raw ids reject stamp accounting, matching measuredPromptAccounting in src/host/view.ts.
-			if (typeof item.id !== "string" || item.id === "" || seenStampIds.has(item.id))
+			if (typeof item.id !== "string" || item.id.trim() === "" || seenStampIds.has(item.id))
 				return undefined;
 			seenStampIds.add(item.id);
 			if (!isNodeKind(item.kind)) return undefined;
@@ -475,7 +475,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			if (
 				Array.isArray(item) ||
 				typeof item.id !== "string" ||
-				item.id === "" ||
+				item.id.trim() === "" ||
 				seenRawIds.has(item.id)
 			)
 				return false;

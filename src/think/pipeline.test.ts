@@ -371,8 +371,12 @@ describe("runThink", () => {
 		// line shows the real spend.
 		const allocated = result.graph.nodes.reduce((sum, n) => sum + (n.allocatedBranches ?? 0), 0);
 		expect(allocated).toBeLessThanOrEqual(48);
-		expect(actualBilled).toBe(billed);
+		// F-27: stamps/shape/accounting attest verifiable pipeline launches
+		// (one per logical call), not self-reported completer internals;
+		// the honest report (3 per call) still flags the ceiling in shape.
+		expect(billed).toBe(actualBilled / 3);
 		expect(result.promptAccounting).toContain(`${billed} branches`);
+		expect(result.shape.flags.map((f) => f.code)).toContain("branch_budget_exceeded");
 	});
 
 	test("F-25 (round 3): a Portuguese descriptive imperative (da/que, unlisted verb) is dropped at install, not installed verbatim", async () => {

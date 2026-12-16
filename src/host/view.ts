@@ -312,7 +312,7 @@ function unstampedNodes(record: SessionRecord): never[] {
 		.filter((n) => {
 			if (typeof n !== "object" || n === null || Array.isArray(n)) return false;
 			const id = (n as unknown as Record<string, unknown>).id;
-			if (typeof id !== "string" || id === "" || seenUnstampedIds.has(id)) return false;
+			if (typeof id !== "string" || id.trim() === "" || seenUnstampedIds.has(id)) return false;
 			seenUnstampedIds.add(id);
 			return true;
 		})
@@ -449,7 +449,7 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 		if (raw.selectionAttempts !== undefined && !isNonNegativeInt(raw.selectionAttempts))
 			return undefined;
 		if (raw.branchAttempts !== undefined || raw.selectionAttempts !== undefined) stamped = true;
-		if (typeof raw.id !== "string" || raw.id === "" || seenStampIds.has(raw.id)) return undefined;
+		if (typeof raw.id !== "string" || raw.id.trim() === "" || seenStampIds.has(raw.id)) return undefined;
 		seenStampIds.add(raw.id);
 		branches += Number(raw.branchAttempts ?? 0);
 		selections += Number(raw.selectionAttempts ?? 0);
@@ -497,7 +497,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		(n): n is ThoughtNode => {
 			if (typeof n !== "object" || n === null || Array.isArray(n)) return false;
 			const id = (n as ThoughtNode).id;
-			if (typeof id !== "string" || id === "" || seenNodeIds.has(id)) return false;
+			if (typeof id !== "string" || id.trim() === "" || seenNodeIds.has(id)) return false;
 			seenNodeIds.add(id);
 			return true;
 		},

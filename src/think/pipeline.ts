@@ -230,8 +230,11 @@ interface FillContext {
 	/** F-28: completer-reported attempts settled over the 48 ceiling (per pool, max); node stamps and ctx counters carry the full uncapped spend, and shape `used`/the exceeded flag derive from it. */
 	budgetOverflow?: number;
 	branchCalls: number;
-	/** F-26: branch calls launched but not yet stamped; branchCalls + branchLaunched is the measured spend a new reservation must fit under BRANCH_BUDGET. */
+	/** F-26: branch calls launched but not yet stamped (in-flight only). The launch gate bounds in-flight reservations, never settled spend, so measured/reported excess cannot starve later nodes, retries, or repair. */
 	branchLaunched: number;
+	/** F-27: completer-reported internal attempts (self-reported, unverified in-code); diagnostic only, never charged to branchCalls/selectionCalls, stamps, shape `used`, or promptAccounting. The 48 ceiling bounds pipeline-launched logical calls, the only spend this code can count. */
+	reportedBranchAttempts: number;
+	reportedSelectionAttempts: number;
 	/** F-24: selection calls launched but not yet stamped; selectionCalls + selectionLaunched gates attemptSelection under the same ceiling. */
 	selectionLaunched: number;
 	causes: Map<string, string>;
@@ -1644,7 +1647,11 @@ function successAttemptCount(raw: string, tracked?: unknown): number {
 	// F-27: take the maximum across every report channel, never the first
 	// non-null -- a completer that under-reports on one channel (e.g. 1)
 	// must not hide a larger count reported on another past chargeCalls.
-	const candidates = [reportedAttemptsOf(tracked), reportedSuccessAttempts(), readReport(raw)?.attempts]
+	// F-30: reportedAttemptsOf(tracked) already reads the same ALS store as
+	// reportedSuccessAttempts(), so they are one channel, not two: never
+	// count both. The only independent second channel is a report on the
+	// boxed-string result.
+	const candidates = [reportedAttemptsOf(tracked) ?? reportedSuccessAttempts(), readReport(raw)?.attempts]
 		.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1);
 	return candidates.length > 0 ? Math.max(...candidates) : 1;
 }
@@ -2148,7 +2155,14 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 		// them, never the full branch tree plus a fresh selector over the
 		// same emptied branch. With no survivor left, mark malformed-skipped
 		// so repair does not repeat the same tree+selector spend.
-		const survivors = fill.branches.filter((_, i) => i !== chosenBranch);
+		// F-29: keep only survivors that themselves survive install
+		// sanitisation. If none do, the emptied conclusion is deterministic
+		// (every candidate empties at install), so mark malformedFailed and
+		// let repairPass skip the node instead of re-running tree+selection
+		// to empty again. Viable survivors still get a selection-only repair.
+		const survivors = fill.branches
+			.filter((_, i) => i !== chosenBranch)
+			.filter((b) => sanitizeNodePair(b.fill.thinking, b.fill.conclusion)[1].trim() !== "");
 		if (survivors.length > 0) ctx.installEmptiedSurvivors.set(node.id, survivors);
 		else ctx.malformedFailed.add(node.id);
 		return;
@@ -2252,6 +2266,12 @@ function chargeCalls(
 	// call settling to at most 48 total) and kept the exceeded flag from
 	// ever firing on actual spend over the ceiling.
 	const rawCharged = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+	// F-27: charge ONE verifiable logical launch per settled pipeline call.
+	// Completer-reported internal attempts (rawCharged) are self-reported and
+	// unverifiable in-code (a completer doing 10 internal calls but reporting
+	// 1 must not attest compliant spend, and one reporting 3 must not starve
+	// later nodes via the gate): track them separately as a diagnostic and
+	// charge them to no stamp, shape `used`, or promptAccounting total.
 	// F-26/F-29: charge the completer-reported count in full, uncapped. The
 	// billed attempts already happened inside the completer before any
 	// settlement could gate them; capping settlement at the remaining
@@ -2260,12 +2280,14 @@ function chargeCalls(
 	// call once settled + in-flight spend reaches BRANCH_BUDGET (now
 	// reachable with the uncapped total), so retries/repair cannot launch
 	// past it and stamps/shape `used` attest the true billed spend.
-	const charged = rawCharged;
+	const charged = rawCharged > 0 ? 1 : 0;
 	if (kind === "branch") {
 		ctx.branchCalls += charged;
+		if (rawCharged > 0) ctx.reportedBranchAttempts += rawCharged;
 		ctx.branchLaunched = Math.max(0, ctx.branchLaunched - reserved);
 	} else {
 		ctx.selectionCalls += charged;
+		if (rawCharged > 0) ctx.reportedSelectionAttempts += rawCharged;
 		ctx.selectionLaunched = Math.max(0, ctx.selectionLaunched - reserved);
 	}
 	// F-28: attest the overflow in the pool that breached it (never summed
@@ -2273,6 +2295,8 @@ function chargeCalls(
 	const overflow = Math.max(
 		0,
 		(kind === "branch" ? ctx.branchCalls : ctx.selectionCalls) - BRANCH_BUDGET,
+		(kind === "branch" ? ctx.reportedBranchAttempts : ctx.reportedSelectionAttempts) -
+			BRANCH_BUDGET,
 	);
 	if (overflow > 0) ctx.budgetOverflow = Math.max(ctx.budgetOverflow ?? 0, overflow);
 	return charged;
@@ -2329,12 +2353,16 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 						// completer-reported attempts uncapped, so gating on settled spend
 						// starves later nodes/retries/repair once measured retries pass 48.
 						() => {
-							if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
+							// F-26: gate on in-flight logical launches only, never settled
+							// spend: allocation (allocateBranches) bounds the launch set,
+							// and settled reported/measured excess must not starve later
+							// nodes, retries, or repair -- it is flagged instead.
+							if (ctx.branchLaunched >= BRANCH_BUDGET) return false;
 							ctx.branchLaunched += 1;
 							return true;
 						},
 						() => {
-							if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
+							if (ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 							ctx.selectionLaunched += 1;
 							return true;
 						},
@@ -2645,12 +2673,13 @@ async function repairPass(
 				// in-flight reservations only, never measured settled spend, so repair
 				// can recover after measured retries exceed the ceiling.
 				() => {
-					if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
+					// F-26: same in-flight-only gate as fillNode (see there).
+					if (ctx.branchLaunched >= BRANCH_BUDGET) return false;
 					ctx.branchLaunched += 1;
 					return true;
 				},
 				() => {
-					if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
+					if (ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 					ctx.selectionLaunched += 1;
 					return true;
 				},
@@ -2745,6 +2774,8 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 		branchCalls: 0,
 		branchLaunched: 0,
 		selectionLaunched: 0,
+		reportedBranchAttempts: 0,
+		reportedSelectionAttempts: 0,
 		causes: new Map(),
 		providerFailed: new Set(),
 		malformedFailed: new Set(),
@@ -2842,6 +2873,9 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 				ctx.failed.add(node.id);
 				ctx.causes.set(node.id, describeCause(new FillRejectedError()));
 				ctx.providerFailed.delete(node.id);
+				// F-29: same consistent marking as applyFill -- a sweep-emptied
+				// conclusion is a deterministic install-stage rejection.
+				ctx.malformedFailed.add(node.id);
 			} else if (!node.degraded && node.conclusion?.trim() && !node.thinking?.trim()) {
 				node.thinking = node.conclusion;
 			}
@@ -2852,6 +2886,17 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 		fills.map((id) => [id, ctx.causes.get(id) ?? "unknown failure"]),
 	);
 	graph.shape = buildShapeBlock(graph, opts.prescribedNodeCount, ctx.branchCalls);
+	// F-27: honestly-reported completer-internal attempts over the ceiling
+	// still flag exceeded (actual = reported), even though shape `used`
+	// attests only verifiable pipeline launches. Under-reported internal
+	// attempts are unverifiable in-code and are not attested either way.
+	if (ctx.reportedBranchAttempts > BRANCH_BUDGET)
+		graph.shape.flags.push({
+			code: "branch_budget_exceeded",
+			budget: BRANCH_BUDGET,
+			actual: ctx.reportedBranchAttempts,
+			allocated: graph.shape.branchBudget.used,
+		});
 	const finalXml = injectGraphXml(opts.uplift.xml, graph);
 	return {
 		...opts.uplift,
