@@ -235,11 +235,13 @@ describe("isCheckAuthFailure", () => {
 		["gh: Validation Failed\nBad credentials (HTTP 401)", false],
 		["a\nb\nc\nd\ne\nBad credentials (HTTP 401)", false],
 		['gh: Validation Failed\n{"message":"Bad credentials","status":"401"}', false],
-		// F-13: first-line-only - a pretty multi-line object whose `{` is
-		// alone on line 1 never counts, even when the whole text parses.
-		['{\n  "message": "Bad credentials",\n  "status": "401"\n}', false],
-		['{\n"message":"Bad credentials"\n} extra-log-line', false],
-		["generic prefix\ngh: Bad credentials (HTTP 401)", false],
+		// F-11: a pretty multi-line object whose `{` is alone on line 1
+		// DOES count when it is gh's first output unit (whole object parses).
+		['{\n  "message": "Bad credentials",\n  "status": "401"\n}', true],
+		['{\n"message":"Bad credentials"\n} extra-log-line', true],
+		// F-10: a gh:-anchored line within the first lines counts (prefix
+		// warning lines no longer hide a genuine 401).
+		["generic prefix\ngh: Bad credentials (HTTP 401)", true],
 		[`${"x".repeat(250)} Bad credentials (HTTP 401)`, false],
 		["Bad credentials (HTTP 401)", false],
 		["gh: Validation Failed", false],
@@ -256,14 +258,17 @@ describe("isCheckAuthFailure", () => {
 describe("isGitAuthFailure (F-5)", () => {
 	test.each([
 		["fatal: Authentication failed for 'https://github.com/acme/app.git/'", true],
-		["remote: Invalid username or password", true],
+		// F-12: remote: lines are hook-echoable (git prefixes hook output
+		// with remote:), so only git's own fatal: line counts.
+		["remote: Invalid username or password", false],
+		["remote: Authentication failed", false],
 		["gh: Bad credentials (HTTP 401)", false],
 		["error: failed to push some refs", false],
 		[
-			"error: failed to push some refs\nremote: Authentication failed for 'https://github.com/acme/app.git/'",
+			"error: failed to push some refs\nremote: Authentication failed for 'https://github.com/acme/app.git/'\nfatal: Authentication failed for 'https://github.com/acme/app.git/'",
 			true,
 		],
-		["  remote: Invalid username or password", true],
+		["  remote: Invalid username or password", false],
 		// F-10: bare phrases, prompt echoes, and mid-line markers are
 		// echoed/PR-controlled content, never git's own anchored lines.
 		["Invalid username or password", false],

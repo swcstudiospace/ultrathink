@@ -61,6 +61,16 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		});
 		expect(out.addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
+
+	// F-9: a zero-count old hunk (-12,0) inserts AFTER line 12, so its
+	// anchor is line 13 (once per insertion block), never line 12.
+	test("zero-count insertion anchors at the next line, once per block", () => {
+		const ranges = touchedRangesFromPatch("@@ -12,0 +13,2 @@\n+inserted\n+also inserted\n");
+		expect(ranges.filter((r) => r.side === "LEFT")).toEqual([
+			{ lineStart: 13, lineEnd: 13, side: "LEFT" },
+		]);
+		expect(ranges).not.toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT" });
+	});
 });
 
 function result(over: Partial<ReviewResult>): ReviewResult {

@@ -358,16 +358,19 @@ export interface ReconcileResult {
  */
 /**
  * Ranges-aware eligibility shared by reconcileRound's later-round rule and
- * the driver's verification-fold candidate filter (F-8): when a per-head
- * ranges entry is present (even empty) the flagged lines must overlap a
- * LEFT/untagged range; when absent, touched-path evidence alone decides.
+ * the driver's verification-fold candidate filter (F-8): the flagged lines
+ * must overlap a LEFT/untagged range from the finding's own head entry.
+ * A missing per-head ranges entry fails closed - it must never downgrade
+ * to touched-path evidence alone (the driver sets a present-but-empty
+ * entry on patch-fetch failure, so absence means ranges were skipped or
+ * unavailable for that head, bypassing the hunk-overlap gate).
  * Ledger paths are matched trimmed as well as exactly, so surrounding
  * whitespace in a seeded ledger path cannot silently miss exact
  * JSON-parsed filenames.
  */
 export function findingEvidenceEligible(
 	finding: Finding,
-	touchedPathsByHead: Readonly<Record<string, readonly string[]>>,
+	_touchedPathsByHead: Readonly<Record<string, readonly string[]>>,
 	touchedRangesByHead: Readonly<Record<string, Readonly<Record<string, readonly TouchedRange[]>>>>,
 ): boolean {
 	const rawPath = finding.location?.path;
@@ -392,8 +395,9 @@ export function findingEvidenceEligible(
 			)
 			.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
 	}
-	const touched = touchedPathsByHead[finding.headSha] ?? [];
-	return touched.includes(rawPath) || touched.includes(path);
+	// F-8: no ranges entry for this head - fail closed, never fall back
+	// to touched-path evidence alone (see doc above).
+	return false;
 }
 
 export function reconcileRound(
@@ -584,15 +588,13 @@ export function reconcileRound(
 			input.touchedPaths !== undefined || input.touchedPathsByHead !== undefined;
 		const rangesOverlap = located && rangesOverlapFinding(finding, locatedPath);
 		const touchedPathOk = touchedForFinding || (located && !pathChannelSupplied && rangesOverlap);
-		// F-10 (round 2): ranges are mandatory only when supplied FOR THIS
-		// FINDING'S HEAD. With a per-head map, a missing entry means the patch
-		// fetch was unavailable for that head (driver sets no key on failure)
-		// and falls back to touched-path evidence instead of latching; a
-		// present entry (even empty) with no overlap still fails closed.
+		// F-8: ranges are mandatory whenever a ranges channel is supplied.
+		// With a per-head map, a missing entry for this head (ranges fetch
+		// skipped/unavailable, or recorded only paths) fails closed exactly
+		// like a present-but-empty entry: path evidence alone must never
+		// bypass the hunk-overlap gate. This matches findingEvidenceEligible.
 		const rangesSuppliedForFinding =
-			input.touchedRangesByHead !== undefined
-				? input.touchedRangesByHead[finding.headSha] !== undefined
-				: input.touchedRanges !== undefined;
+			input.touchedRangesByHead !== undefined ? true : input.touchedRanges !== undefined;
 		const eligible = located
 			? evidenceSupplied
 				? // F-9: ranges are required for EVERY located severity when

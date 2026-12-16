@@ -377,6 +377,50 @@ describe("reconcileRound", () => {
 				},
 			}).addressed.map((f) => f.id),
 		).toEqual(["F-1"]);
+		// F-8: own-head path but NO ranges entry for that head (ranges for
+		// another head only): fail closed, matching findingEvidenceEligible.
+		expect(
+			reconcileRound(mk(), [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+				touchedRangesByHead: {
+					["c".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] },
+				},
+			}).addressed,
+		).toEqual([]);
+	});
+
+	// F-13: a verification-style re-fold (same raws/evidence at round 2)
+	// addresses the seeded candidate, but a divergent raw (identity
+	// includes opening text) was re-raised as a NEW open finding in round
+	// 1 and stays open through the re-fold, so the score stays capped.
+	test("re-fold addresses seeded candidate while a divergent raw's new finding stays open (F-13)", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({ body: "src/a.ts: original wording" })], {
+			round: 1,
+			headSha: "a".repeat(40),
+		});
+		const evidence = {
+			headSha: "b".repeat(40),
+			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+			touchedRangesByHead: {
+				["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" as const }] },
+			},
+		};
+		const divergent = raw({ body: "src/a.ts: reworded wording" });
+		const r1 = reconcileRound(ledger, [divergent], { round: 1, ...evidence });
+		expect(r1.raised.map((f) => f.id)).toEqual(["F-2"]);
+		expect(r1.addressed).toEqual([]);
+		const r2 = reconcileRound(ledger, [divergent], { round: 2, ...evidence });
+		expect(r2.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(ledger.findings.map((f) => [f.id, f.disposition.status])).toEqual([
+			["F-1", "addressed"],
+			["F-2", "open"],
+		]);
+		const score = computeDriverScore(ledger.findings, RAN);
+		expect(score.openMajors).toBe(1);
+		expect(score.score).toBe(4);
 	});
 
 	test("per-head touched evidence cannot clear a finding raised on another head (F-2)", () => {

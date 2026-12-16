@@ -321,26 +321,37 @@ export function touchedRangesFromPatch(patch: string): {
 	let oldLine = 0;
 	let newLine = 0;
 	let inHunk = false;
+	let lastAnchor = -1;
 	for (const line of patch.split("\n")) {
-		const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+		const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
 		if (m) {
-			oldLine = Number(m[1]);
-			newLine = Number(m[2]);
+			// F-9: a zero-count old hunk (-N,0) inserts AFTER line N, so
+			// the insertion gap precedes line N+1 - anchor there, never
+			// at N (which the insertion did not touch).
+			oldLine = m[2] === "0" ? Number(m[1]) + 1 : Number(m[1]);
+			newLine = Number(m[3]);
 			inHunk = true;
+			lastAnchor = -1;
 			continue;
 		}
 		if (!inHunk || line.length === 0) continue;
 		if (line.startsWith("+")) {
 			if (newLine >= 1) out.push({ lineStart: newLine, lineEnd: newLine, side: "RIGHT" });
-			// F-9: raised-head anchor for this insertion (see doc above).
-			if (oldLine >= 1) out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT" });
+			// F-9: raised-head anchor for this insertion (see doc above),
+			// emitted once per insertion block at the next old line.
+			if (oldLine >= 1 && oldLine !== lastAnchor) {
+				out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT" });
+				lastAnchor = oldLine;
+			}
 			newLine++;
 		} else if (line.startsWith("-")) {
 			if (oldLine >= 1) out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT" });
 			oldLine++;
+			lastAnchor = -1;
 		} else if (line.startsWith(" ")) {
 			oldLine++;
 			newLine++;
+			lastAnchor = -1;
 		}
 		// "\\ No newline at end of file" markers touch no line.
 	}
@@ -942,20 +953,24 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// terminal publications use and retry the compare once, instead
 			// of silently contributing no evidence and latching the finding.
 			if ((!listing || listing.exitCode !== 0) && input.bot) {
-				// F-10: scan both streams (gh may put the JSON body on either).
-				// F-12: classify on stderr only - stdout carries the
-				// @json filename listing (PR-controlled names must never
-				// drive a token remint/replay via an echoed phrase).
-				const authFailure = listing !== undefined && isCheckAuthFailure(listing.stderr);
+				// F-10: classify on both streams on this failure path - gh
+				// may print the credential rejection (plain or pretty JSON)
+				// to stdout instead of stderr. This branch runs only on a
+				// failed compare, where stdout is gh's error body, never a
+				// successful @json filename listing, so PR-controlled
+				// filenames cannot drive a remint here.
+				const authFailure =
+					listing !== undefined &&
+					(isCheckAuthFailure(listing.stderr) || isCheckAuthFailure(listing.stdout));
 				// F-13/F-9: refresh only on auth failure, near-expiry, or
 				// unknown expiry; replay the compare ONLY when a refresh
 				// actually landed. A known-fresh non-auth failure is not
 				// retried unchanged (it would mask a persistent error);
 				// its original stderr classification above stands.
+				// F-10: unknown expiry also refreshes (no-op without a remint
+				// seam) so a missed classification cannot latch evidence.
 				const nearExpiry =
-					botExpiresAt === undefined
-						? input.bot?.remint !== undefined
-						: now() >= botExpiresAt - 60_000;
+					botExpiresAt === undefined ? true : now() >= botExpiresAt - 60_000;
 				// F-13: only on positive auth evidence or a known near-expiry,
 				// and never when run() threw (listing undefined) - a
 				// deterministic local throw would just throw again.

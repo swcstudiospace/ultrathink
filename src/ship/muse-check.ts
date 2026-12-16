@@ -82,33 +82,53 @@ function firstLine(text: string): string {
  * credential remint/retry.
  */
 export function isCheckAuthFailure(text: string): boolean {
-	// F-12 (round 2): only gh's FIRST output unit counts. A structured
-	// shape on line 2+ may be an echoed/PR-controlled body (e.g. a file
-	// listing or validation error quoting `{"message":"Bad credentials"}`)
-	// and must never force a token remint/replay. F-13: the first unit is
-	// ONLY the first non-empty line; a whole-text multi-line JSON parse
-	// would let an echoed multi-line object drive a remint, so a
-	// pretty-printed body whose `{` sits alone on line 1 never counts.
-	const lines = text.split("\n");
-	const firstIdx = lines.findIndex((l) => l.trim().length > 0);
-	if (firstIdx < 0) return false;
-	const first = (lines[firstIdx] as string).trim();
-	if (/^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i.test(first)) return true;
+	// F-10/F-11: gh's first output unit counts. That is: a `gh:`/`GraphQL:`-
+	// anchored Bad-credentials line among the first non-empty lines (gh may
+	// prefix a warning line), a first-line `"message"` fragment, or a JSON
+	// error object that is the first unit - single-line or pretty-printed
+	// across lines (line 1 alone may be just `{`). A JSON object starting
+	// later (echoed/PR-controlled bodies quote one on line 2+) never counts.
+	const nonEmpty = text.split("\n").filter((l) => l.trim().length > 0);
+	if (nonEmpty.length === 0) return false;
+	for (const line of nonEmpty.slice(0, 3)) {
+		if (/^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i.test(line.trim()))
+			return true;
+	}
+	const first = (nonEmpty[0] as string).trim();
 	if (/^"message"\s*:\s*"Bad credentials"\s*,?$/.test(first)) return true;
-	if (first.startsWith("{")) {
-		for (const candidate of [first]) {
-			try {
-				const parsed: unknown = JSON.parse(candidate);
-				if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-					const msg = (parsed as { message?: unknown }).message;
-					if (
-						typeof msg === "string" &&
-						/^Bad credentials\s*(?:\(HTTP\s*401\))?\.?$/i.test(msg.trim())
-					)
-						return true;
+	const trimmed = text.trim();
+	if (trimmed.startsWith("{")) {
+		// Extract the first balanced top-level object (string-aware) and
+		// parse it: covers pretty-printed multi-line bodies whose `{`
+		// sits alone on line 1, with or without trailing gh lines.
+		let depth = 0;
+		let inString = false;
+		let escaped = false;
+		for (let i = 0; i < trimmed.length; i++) {
+			const ch = trimmed[i] as string;
+			if (inString) {
+				if (escaped) escaped = false;
+				else if (ch === "\\") escaped = true;
+				else if (ch === '"') inString = false;
+				continue;
+			}
+			if (ch === '"') inString = true;
+			else if (ch === "{") depth++;
+			else if (ch === "}" && --depth === 0) {
+				try {
+					const parsed: unknown = JSON.parse(trimmed.slice(0, i + 1));
+					if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+						const msg = (parsed as { message?: unknown }).message;
+						if (
+							typeof msg === "string" &&
+							/^Bad credentials\s*(?:\(HTTP\s*401\))?\.?$/i.test(msg.trim())
+						)
+							return true;
+					}
+				} catch {
+					// Garbled span: no evidence.
 				}
-			} catch {
-				// Not a JSON object: try the single-line form, else no evidence.
+				break;
 			}
 		}
 	}
@@ -123,17 +143,19 @@ export function isCheckAuthFailure(text: string): boolean {
 const GIT_AUTH_FAILURE_PATTERN = /(?:authentication failed|invalid username or password)/i;
 
 /**
- * F-10: only git's own lines count - a line ANCHORED (after trim) at
- * `fatal:` or `remote:` carrying the auth phrase. A marker or auth
- * phrase appearing mid-line, a bare auth phrase, or a
- * username/password prompt line is echoed/PR-controlled content (a
- * test fixture, a hook's output) and must never drive a credential
- * remint/re-push on its own.
+ * F-12: only git's own `fatal:` lines count - a line ANCHORED (after trim)
+ * at `fatal:` carrying the auth phrase ("fatal: Authentication failed
+ * for 'https://…'"). `remote:` lines never count: git prefixes hook
+ * output with `remote:`, so a PR-controlled repository hook could emit
+ * "remote: Authentication failed" during push and force a credential
+ * rotation/replay loop. A marker or auth phrase appearing mid-line, a
+ * bare auth phrase, or a username/password prompt line is likewise
+ * echoed/PR-controlled content and must never drive a remint/re-push.
  */
 export function isGitAuthFailure(text: string): boolean {
 	return text.split("\n").some((line) => {
 		if (!GIT_AUTH_FAILURE_PATTERN.test(line)) return false;
-		return /^(?:fatal|remote):/i.test(line.trim());
+		return /^fatal:/i.test(line.trim());
 	});
 }
 
