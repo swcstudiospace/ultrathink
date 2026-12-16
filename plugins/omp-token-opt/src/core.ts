@@ -348,9 +348,10 @@ function genuineMarkedOmittedFor(s: string, originalLength: number): number {
 		const next = originalLength - (s.length - ml);
 		if (next === o) break;
 		o = next;
-		if (o < 0 || !Number.isSafeInteger(o)) return -1;
+		if (o < 0 || !Number.isSafeInteger(o)) break;
 	}
-	return o >= 0 && Number.isSafeInteger(o) ? o : -1;
+	if (o >= 0 && Number.isSafeInteger(o) && s.includes(`\n… omitted ${o} chars …\n`)) return o;
+	return Math.max(0, originalLength - s.length);
 }
 /** Char index of the marker in `s` whose claim exactly satisfies the length derivation against `originalLength`, or -1 (F-3). */
 function genuineMarkerIndexFor(s: string, originalLength: number): number {
@@ -426,14 +427,14 @@ function repairGraphemeBoundaries(text: string): { text: string; drops: number[]
 	};
 }
 /** Evict skim entries for every string value nested anywhere in a mutating tool's input (F-4: alternate/nested path fields), plus mentioned paths, plus targets named inside a script a bash command runs. Fails closed: a mention or unreadable script evicts by basename/content mention. */
-function evictSkimForInput(input: unknown, toolName?: string): void {
+function evictSkimForInput(input: unknown, toolName?: string, isError = false): void {
 	// F-4: empty archive — nothing to evict, so skip the input walk, token canonicalization (realpathSync per token) and script reads entirely; the only forgone side effect is clearSkimArchive on overflow, a no-op for an empty archive.
 	if (skimArchiveSize() === 0) return;
 	const strs: string[] = [];
 	let overflow = false;
 	const walk = (v: unknown, d: number): void => {
 		if (d > 4 || strs.length > 64) { overflow = true; return; }
-		if (typeof v === "string") strs.push(v);
+		if (typeof v === "string") { if (v.length > 1024) { overflow = true; strs.push(v.slice(0, 1024)); } else strs.push(v); }
 		else if (Array.isArray(v)) for (const x of v) walk(x, d + 1);
 		else if (v !== null && typeof v === "object")
 			for (const x of Object.values(v as Record<string, unknown>)) walk(x, d + 1);
@@ -441,11 +442,11 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 	walk(input, 0);
 	// Any mutating tool (not only bash/script paths) can supersede a stat-less entry via a dynamically constructed path evading mention scans; stat-pinned entries re-validate on disk at span time.
 	forgetStatLessSkim();
-	if (overflow || strs.some((s) => s.length > 1024)) clearSkimArchive();
+	if (overflow || strs.some((s) => s.length > 1024)) forgetStatLessSkim();
 	for (const s of strs) if ((s.includes("/") || s.includes("\\") || s.includes(".")) && isSkimArchived(s)) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"));
 	// F-5: with an empty skim archive there is nothing to evict — skip the token canonicalization + script reads entirely.
-	if (toolName === "bash" && skimArchiveSize() > 0) {
+	if (toolName === "bash" && !isError && skimArchiveSize() > 0) {
 		// F-6: inline/dynamic bash (python -c with a fragmented path, heredocs) may
 		// mutate stat-less archived files while evading mention/script-token scans
 		// entirely, so any bash invocation evicts stat-less entries; stat-pinned
@@ -485,7 +486,7 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 						const st = fstatSync(fd);
 						if (!st.isFile()) throw new Error("not a regular file");
 						const scriptFp = `${st.mtimeMs}:${st.size}:${st.dev}:${st.ino}`;
-						const cachedScript = scriptTextCache.get(canonTok);
+						void scriptTextCache.get(canonTok);
 						// F-1: never reuse mention sets on a fingerprint hit alone (same-size/same-mtime preserved edits collide); always re-read, reuse only on exact fp+text match below.
 						if (st.size > scriptReadBudget) {
 							clearSkimArchive();
@@ -499,12 +500,10 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 								filled += n;
 							}
 							scriptReadBudget -= filled;
+							if (filled < st.size) { clearSkimArchive(); break outer; }
 							const scriptText = buf.subarray(0, filled).toString("utf8");
 							// F-4: a cached scan is reused only on an exact fingerprint AND text match; a same-size/same-mtime edit (fp collision) still falls through to a fresh scan via the text comparison, and a changed fingerprint rescans even if the read text were equal.
-							const mentions =
-								cachedScript && cachedScript.fp === scriptFp && cachedScript.text === scriptText
-									? { canonical: cachedScript.canonical, basenames: cachedScript.basenames, overflow: cachedScript.overflow }
-									: skimMentionSets(scriptText);
+							const mentions = skimMentionSets(scriptText);
 							scriptTextCache.set(canonTok, { fp: scriptFp, text: scriptText, canonical: mentions.canonical, basenames: mentions.basenames, overflow: mentions.overflow });
 							while (scriptTextCache.size > 8) scriptTextCache.delete(scriptTextCache.keys().next().value as string);
 							forgetSkimByMentionSets(mentions.canonical, mentions.basenames, mentions.overflow);
@@ -2094,7 +2093,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						return normalizeCheckedOutput(headSeg).text.length + (headSeg.endsWith("\r") ? 0 : 1);
 					})()
 				: -1;
-		return { text: result.text, sanitized: result.sanitized, preCapped: preCapped || priorOmitted > 0, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0, preCapOmitted: (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted, preCapMarkerLine, preCapMarkerIndex };
+		let outText = result.text;
+		if (boundedInfo.omitted === 0 && knownPriorOmitted === 0 && !/\n… omitted \d+ chars …\n/.test(bounded) && /\n… omitted \d+ chars …\n/.test(outText))
+			outText = outText.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n");
+		return { text: outText, sanitized: result.sanitized, preCapped: preCapped || priorOmitted > 0, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0, preCapOmitted: (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted, preCapMarkerLine, preCapMarkerIndex };
 	}
 
 	function normalizeBounded(text: string, cap: number): string {
@@ -2110,13 +2112,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * already-shrunk text (cap + omitted marker) from being re-shrunk on every pass.
 	 */
 	/** Hard cap guarantee (F-1/F-4): never emit more than cap, whatever shrink/balance/re-wrap did. */
-	function hardCapFinal(text: string, cap: number, priorOmitted?: number): string {
+	function hardCapFinal(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1): string {
 		const limit = cap;
 		if (text.length <= limit) return balanceDirectionalIsolates(text, limit);
 		// headTail emits budget + omitted marker (F-5): shrink its budget by the marker
 		// length (re-measured as the omitted count shifts) so the total never exceeds cap.
 		// F-6: thread the known prior so a forged in-text marker cannot replace genuine omission.
-		let cut = /\n… omitted \d+ chars …\n/.test(text) ? recutMarkedOmitted(text, cap, priorOmitted) : headTailWithin(text, cap);
+		let cut = /\n… omitted \d+ chars …\n/.test(text) ? recutMarkedOmitted(text, cap, priorOmitted, genuineMarkerIndex) : headTailWithin(text, cap);
 		for (let i = 0; i < 3 && cut.length > limit; i += 1) {
 			const markers = cut.match(/\n… omitted \d+ chars …\n/g);
 			const marker = markers?.[markers.length - 1] ?? "";
@@ -2136,7 +2138,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * recombined escape/Cf sequence that only a fresh scan can strip. The budget
 	 * reaches 0 (empty, checked) in the pathological oscillation case.
 	 */
-	function finalizeChecked(text: string, cap: number, priorOmitted?: number): string {
+	function finalizeChecked(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1): string {
 		let cur = text;
 		let budget = cap;
 		for (let i = 0; i < 8; i += 1) {
@@ -2144,7 +2146,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (normalized.length <= cap) return normalized;
 			const excess = normalized.length - budget;
 			budget = Math.max(0, budget - excess - 8);
-			cur = hardCapFinal(normalized, budget, priorOmitted);
+			cur = hardCapFinal(normalized, budget, priorOmitted, genuineMarkerIndex);
 			if (budget === 0) {
 				const checked = normalizeCheckedOutput(cur).text;
 				return checked.length <= cap ? checked : "";
@@ -2158,7 +2160,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		return cut.length <= cap ? cut : "";
 	}
 
-	function finalizeNormalized(text: string, cap: number, priorOmitted?: number): string {
+	function finalizeNormalized(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1): string {
 		if (!flags.normalizeOutput) return text;
 		let cur = text;
 		for (let i = 0; i < 4; i += 1) {
@@ -2171,16 +2173,16 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			let sized =
 				normalized.length > cap
 					? /\n… omitted \d+ chars …\n/.test(normalized)
-						? recutMarkedOmitted(normalized, cap, priorOmitted)
+						? recutMarkedOmitted(normalized, cap, priorOmitted, genuineMarkerIndex)
 						: shrinkToolText(normalized, cap, flags.normalizeOutput).text
 					: normalized;
-			if (sized.length > cap) sized = hardCapFinal(sized, cap, priorOmitted);
-			if (sized === cur) return finalizeChecked(sized, cap, priorOmitted);
+			if (sized.length > cap) sized = hardCapFinal(sized, cap, priorOmitted, genuineMarkerIndex);
+			if (sized === cur) return finalizeChecked(sized, cap, priorOmitted, genuineMarkerIndex);
 			cur = sized;
 		}
 		// Iteration cap exhausted (F-2/F-4): never return a fresh normalize unchecked or
 		// a balance-only hard cap; close through the checked normalize/hard-cap loop.
-		return finalizeChecked(cur, cap, priorOmitted);
+		return finalizeChecked(cur, cap, priorOmitted, genuineMarkerIndex);
 	}
 
 	/**
@@ -2192,7 +2194,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 */
 	function finalizeAlreadyNormalized(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1): string {
 		// F-4/F-9: balance-only closure is sound only for genuinely escape-free text. Any live introducer (recombined by a shrink/emission cut of raw archived text, e.g. read_span flag-off) closes through the checked normalize loop instead of shipping a payload suffix as trusted plain text.
-		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap, priorOmitted);
+		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap, priorOmitted, genuineMarkerIndex);
 		// F-5: marked text is evidence of a prior fragment-local cut whose introducer may live in a discarded fragment (payload suffix now looks plain); without a known prior proving full-context escape adjustment, close through a fresh checked scan instead of balance-only trust.
 		// F-3: flag-off clean text must not escalate to finalizeChecked (which folds CRLF to LF; the flag-off main path leaves CRLF verbatim). Dirty flag-off text is sanitized just below; flag-on keeps the escalation.
 	if ((priorOmitted === undefined || priorOmitted < 0) && flags.normalizeOutput)
@@ -2208,7 +2210,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const gi = closestMarkerIndex(repaired0.text);
 			const adj = (priorOmitted ?? 0) + (gi >= 0 ? (repaired0.drops[gi] ?? 0) : 0);
 			// F-3: pre-bump the genuine marker by the known prior so a fits-cap finalizeChecked return (which ignores adj when nothing recuts) cannot drop it.
-			return finalizeChecked(bumpMarkerByPrior(repaired0.text, priorOmitted ?? 0, genuineMarkerIndex), cap, adj);
+			return finalizeChecked(bumpMarkerByPrior(repaired0.text, priorOmitted ?? 0, genuineMarkerIndex), cap, adj, genuineMarkerIndex);
 		}
 		// Balance-only closure (F-4): never re-run normalizeCheckedOutput here - it strips
 		// shrink-inserted balanced PDIs/re-openers, re-wraps runs fresh, and can expand past
@@ -2223,20 +2225,22 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			return recutMarkedOmitted(t, cap, priorOmitted, genuineMarkerIndex);
 		};
 		for (let i = 0; i < 3 && cur.length > cap; i += 1) {
-			const shrunk = /\n… omitted \d+ chars …\n/.test(cur)
-				? recutWithPrior(cur)
-				: shrinkToolText(cur, cap, true).text;
-			cur = balanceDirectionalIsolates(
-				shrunk.length < cur.length ? shrunk : recutWithPrior(cur),
-				cap,
-			);
+			if (/\n… omitted \d+ chars …\n/.test(cur)) {
+				cur = balanceDirectionalIsolates(recutWithPrior(cur), cap);
+			} else {
+				const shrunk = shrinkToolText(cur, cap, true).text;
+				if (shrunk.length < cur.length) {
+					priorInRecut = false;
+					cur = balanceDirectionalIsolates(shrunk, cap);
+				} else cur = balanceDirectionalIsolates(recutWithPrior(cur), cap);
+			}
 		}
 		const done = cur.length <= cap ? cur : balanceDirectionalIsolates(recutWithPrior(cur), cap);
 		const repairedDone = repairGraphemeBoundaries(done);
 		if (repairedDone.text !== done || hasLoneSurrogateIn(done)) {
 			const gi = closestMarkerIndex(repairedDone.text);
 			const adj = (priorOmitted ?? 0) + (gi >= 0 ? (repairedDone.drops[gi] ?? 0) : 0);
-			return finalizeChecked(bumpMarkerByPrior(repairedDone.text, priorOmitted ?? 0, genuineMarkerIndex), cap, adj);
+			return finalizeChecked(bumpMarkerByPrior(repairedDone.text, priorOmitted ?? 0, genuineMarkerIndex), cap, adj, genuineMarkerIndex);
 		}
 		// F-3: a balance trim to cap cuts the text end (not a marker-adjacent end,
 		// so repairGraphemeBoundaries never sees it): a dangling ZWJ or lone RI
@@ -2259,7 +2263,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						adjusted.slice(0, last.index) +
 						`\n… omitted ${Number(last[1]) + dropped} chars …\n` +
 						adjusted.slice(last.index + last[0].length);
-				return finalizeChecked(adjusted, cap, (priorOmitted ?? 0) + dropped);
+				return finalizeChecked(adjusted, cap, (priorOmitted ?? 0) + dropped, genuineMarkerIndex);
 			}
 		}
 		// F-1: when no over-cap recut ran, priorOmitted (stripped-by-normalize + pre-cap chars counted against the normalized length by shrink/preCapRaw) is not yet in the in-text marker claim — add it to the genuine marker (provenance index when threaded, else the closest genuine split) so the common cap-fitting case does not understate omission.
@@ -2369,10 +2373,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 		if (normalized.length > cap && /\n… omitted \d+ chars …\n/.test(normalized)) {
 			// Raw-derived text (F-5): any marker here is attacker content, never a trusted add-back; recompute from the true normalized length. An adjusted genuine marker instead supplies its true omission.
-			const recut = recutMarkedOmitted(normalized, cap, adjustedOmitted ?? fallbackOmitted ?? priorOmitted ?? -1);
+			const recut = recutMarkedOmitted(normalized, cap, adjustedOmitted ?? fallbackOmitted ?? priorOmitted ?? -1, genuineMarkerIndex);
 			if (!/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(recut)) return recut;
 		}
-		const finalized = finalizeChecked(normalized, cap, adjustedOmitted ?? fallbackOmitted ?? priorOmitted ?? -1);
+		const finalized = finalizeChecked(normalized, cap, adjustedOmitted ?? fallbackOmitted ?? priorOmitted ?? -1, genuineMarkerIndex);
 		// F-2: finalizeChecked re-normalizes/recuts from the stripped text, so chars it strips (or drops before any marker existed) must still be counted in the claim: bump the final marker by the uncounted retained delta (finalize's own recut drops are already in its claim, hence the subtraction), or by the pre-sanitize stripped+prior+pre-cap total when no adjusted marker was carried in.
 		{
 			const findM = (s: string): RegExpExecArray | null => {
@@ -2617,7 +2621,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					spanMarkerIndex,
 				);
 				// F-8: an identical repeat span (same path/range/body) returns the already-booked emission without spending again; a tightened tier (cached text over the current cap) misses and re-cuts.
-				const spanKey = `${path}|${start}|${end}|${skimContentHashOf(path) ?? ""}`;
+				const spanKey = `${canonicalSkimPath(path)}|${start}|${end}|${skimContentHashOf(path) ?? ""}`;
 				const spanHit = spanDedupe.get(spanKey);
 				// F-7: LRU refresh on hit + a 64-entry bound (was 8, FIFO): rotating a handful of distinct spans no longer evicts a repeatedly-verified span back into a full re-spend each cycle.
 				if (spanHit !== undefined && spanHit.length <= spanCap) {
@@ -2822,7 +2826,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (event.isError) {
 				// A mutating tool may have partially written before erroring (F-4): evict its path (and bash-mentioned paths) even on error.
 				if (!READONLY_SKIM_TOOLS.has(event.toolName ?? "") && (event.toolName ?? "") !== "read_span") {
-					evictSkimForInput(event.input, event.toolName ?? undefined);
+					evictSkimForInput(event.input, event.toolName ?? undefined, true);
 				}
 				// No replacement may be returned (or booked) when the host cannot apply one (F-6).
 				if (!caps.rewriteToolResult) return undefined;
@@ -2853,7 +2857,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const shrunkErr =
 							checked.text.length > cap
 								? /\n… omitted \d+ chars …\n/.test(checked.text)
-									? { text: recutMarkedOmitted(checked.text, cap, checked.priorOmitted), saved: 1 }
+									? { text: recutMarkedOmitted(checked.text, cap, checked.priorOmitted, checked.preCapMarkerIndex), saved: 1 }
 									: shrinkToolText(checked.text, cap, true)
 								: null;
 						const outErr = shrunkErr && shrunkErr.saved > 0 ? shrunkErr.text : checked.text;
@@ -2987,7 +2991,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 								? alreadyNormalized
 									? recutMarkedOmitted(text, capNow(), priorOmitted ?? -1, genuineMarkerIndex)
 									: headTailWithin(text, capNow())
-								: text,
+								: genuineMarkerIndex < 0 && (priorOmitted === undefined || priorOmitted < 0) && /\n… omitted \d+ chars …\n/.test(text)
+									? text.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n")
+									: text,
 			});
 			// Bounded join first (F-3): cap-independent full joins/scans (empty check,
 			// dedupe hash, skim, baseline) must not run over unbounded attacker text
@@ -3038,7 +3044,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const hash = createHash("sha256");
 				hash.update(sessionId).update("\0").update(toolName).update("\0");
 				// F-5: the tool-input subject is part of the dedupe key: identical output produced for a different path/command/url/query is not a repeat for the new subject (and must not be elided under the first subject's framing).
-				const dedupeSubject = str(event.input?.path) || str(event.input?.command) || str(event.input?.url) || str(event.input?.query) || "";
+				const dedupeSubject = (event.input?.path ? cachedCanonicalSkimPath(str(event.input?.path)) : "") || str(event.input?.command) || str(event.input?.url) || str(event.input?.query) || "";
 				hash.update(dedupeSubject).update("\0");
 				if (bounded && bounded.truncated) {
 					// F-5: oversize dedupe without unbounded hashing: length + bounded head/tail + 16 sampled windows across the whole join (middle differences at any 1/16th land in a window).
@@ -3104,7 +3110,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const shrunk =
 							normalized.length > rtkCap
 								? /\n… omitted \d+ chars …\n/.test(normalized)
-									? { text: recutMarkedOmitted(normalized, rtkCap, rtkPriorOmitted), saved: 1 }
+									? { text: recutMarkedOmitted(normalized, rtkCap, rtkPriorOmitted, rtkPreCapMarkerIndex), saved: 1 }
 									: shrinkToolText(normalized, rtkCap, flags.normalizeOutput)
 								: null;
 						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
@@ -3257,7 +3263,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const checkedNorm = normalizeCheckedBounded(raw, cap, rawBounded?.truncated ? emissionInfoFromBounded(rawBounded, cap).omitted : 0);
 					const normalized = checkedNorm.text;
 					const shrunk = /\n… omitted \d+ chars …\n/.test(normalized) && normalized.length > cap
-						? { text: recutMarkedOmitted(normalized, cap, checkedNorm.priorOmitted), saved: 1 }
+						? { text: recutMarkedOmitted(normalized, cap, checkedNorm.priorOmitted, checkedNorm.preCapMarkerIndex), saved: 1 }
 						: shrinkToolText(normalized, cap, flags.normalizeOutput);
 					const out = shrunk.saved > 0 ? shrunk.text : normalized;
 					// F-7: never emit a balance-only hardCapFinal result: close through the checked

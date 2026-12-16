@@ -50,6 +50,10 @@ export function cachedCanonicalSkimPath(token: string): string {
 	return c;
 }
 
+function invalidateCanonTokensFor(keys: ReadonlySet<string>): void {
+	for (const [tok, canon] of [...skimTokenCanonCache]) if (keys.has(canon)) skimTokenCanonCache.delete(tok);
+}
+
 function skimHash(body: string): string {
 	// SHA-256 over the full body (F-8): a 32-bit prefix hash is collidable and must not pin a version.
 	return `${body.length}:${createHash("sha256").update(body).digest("hex")}`;
@@ -82,12 +86,15 @@ export function skimHashOf(path: string): string | null {
 
 /** Evict stat-less entries (F-4): they carry no on-disk pin, so a script that ran (even one constructing the target path dynamically, evading mention scans) may have superseded them; stat-pinned entries re-validate at span time and survive. */
 export function forgetStatLessSkim(): void {
+	const removed = new Set<string>();
 	for (const p of [...skimArchive.keys()]) {
 		if (skimArchive.get(p)?.stat === null) {
 			skimArchive.delete(p);
 			skimMemo.delete(p);
+			removed.add(p);
 		}
 	}
+	invalidateCanonTokensFor(removed);
 }
 
 /** Drop in-memory skim bodies. Does not touch the ledger or disk. */
@@ -96,6 +103,7 @@ export function clearSkimArchive(): void {
 	skimMemo.clear();
 	skimPinCache.clear();
 	scriptTextCache.clear();
+	skimTokenCanonCache.clear();
 }
 
 /** Deterministic retained-body hash for an archived path (F-8), or null when unarchived: stable across re-archives of the same body, unlike the random skim hash pin. */
@@ -165,6 +173,8 @@ export function rememberSkim(
 		for (let i = 0; i < body.length; i += 1) if (body.charCodeAt(i) === 10) nlCount += 1;
 		availLines = nlCount + (body.endsWith("\n") ? 0 : 1);
 	}
+	skimTokenCanonCache.delete(path);
+	invalidateCanonTokensFor(new Set([key]));
 	skimArchive.set(key, {
 		body,
 		fullLength: trueFullLength,
@@ -189,11 +199,16 @@ export function forgetSkim(path: string): void {
 	skimMemo.delete(key);
 	skimPinCache.delete(key);
 	scriptTextCache.delete(key);
+	skimTokenCanonCache.delete(path);
+	invalidateCanonTokensFor(new Set([key]));
 }
 
 /** Evict only the archived body, keeping the skim memo (F-9): a non-shortening re-read supersedes the archive entry but must not force a memo re-scan. */
 export function forgetSkimArchiveEntry(path: string): void {
-	skimArchive.delete(canonicalSkimPath(path));
+	const key = canonicalSkimPath(path);
+	skimArchive.delete(key);
+	skimTokenCanonCache.delete(path);
+	invalidateCanonTokensFor(new Set([key]));
 }
 
 /** Evict archived paths mentioned in `text` (F-2/F-7, e.g. a bash command that may have rewritten them): matches the canonical key as a substring and any whitespace/quote-delimited token that canonicalizes to it, so `./src/x.ts`, absolute and symlink spellings all hit. */

@@ -150,7 +150,7 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 		// Stray PDIs dropped from `out` just past the retained prefix are balance, not a cut:
 		// when the retained depth is 0 a following input PDI can only be stray, so cover it.
 		if (bestDepth === 0) {
-			while (bestInput < text.length && text.codePointAt(bestInput) === 0x2069) bestInput += 1;
+			{ let rawPos = bestInput + (boundLone[bestBoundary] ?? 0); while (rawPos < text.length) { const cp0 = text.codePointAt(rawPos) ?? 0; const len0 = cp0 > 0xffff ? 2 : 1; if (len0 === 1 && cp0 >= 0xd800 && cp0 <= 0xdfff) { rawPos += len0; continue; } if (cp0 !== 0x2069) break; rawPos += len0; bestInput += len0; } }
 		}
 		// Defensive clamp (F-2): kept+closers fits by construction; never emit over maxLen.
 		if (kept.length + bestDepth > maxLen) {
@@ -258,7 +258,7 @@ export function copiedPrefixCoverage(text: string, outLen: number): number {
 				escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + 1);
 				break;
 			}
-			if (cp !== 0x2069) break;
+			if (cp >= 0xd800 && cp <= 0xdfff) { i += 1; continue; } if (cp !== 0x2069) break;
 			i += 1;
 		}
 		coverage = i;

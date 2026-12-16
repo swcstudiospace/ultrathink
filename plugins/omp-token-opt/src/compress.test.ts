@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { balanceDirectionalIsolates, shrinkToolText } from "./compress.ts";
+import { balanceDirectionalIsolates, balanceInfo, shrinkToolText } from "./compress.ts";
 
 describe("shrinkToolText", () => {
 	test("no-op under 4000 chars", () => {
@@ -9,6 +9,13 @@ describe("shrinkToolText", () => {
 		expect(out.text).toBe(text);
 		expect(out.saved).toBe(0);
 		expect(out.current).toBe(out.baseline);
+	});
+
+	test("balanceInfo stray-PDI coverage skips a lone surrogate at the trim boundary", () => {
+		const text = "aaaaa\ud800\u2069bbbbb";
+		const info = balanceInfo(text, 5);
+		expect(info.retainedOut).toBe("aaaaa");
+		expect(info.retainedInput).toBe(6);
 	});
 
 	test("reduces a 20k repeated-log blob", () => {
