@@ -434,7 +434,8 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	)
 		view.branchBudgetExceeded = true;
 	// F-27 (round 3): surface measured spend from valid stamps instead of discarding it for the kind-derived nominal allocation.
-	const hasStamp = read.some(
+	// F-30: stamp evidence reads readAll (same sliced raw set stampedLine scans), not deduped read, so duplicate-id stamped records agree with PlanView.
+	const hasStamp = readAll.some(
 		(item) =>
 			(Number.isInteger(item.branchAttempts) && (item.branchAttempts ?? -1) >= 0) ||
 			(Number.isInteger(item.selectionAttempts) && (item.selectionAttempts ?? -1) >= 0),

@@ -574,11 +574,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	const safeXml = xmlTooLarge || typeof record.result?.xml !== "string" ? "" : record.result.xml;
 	const jointTexts: string[] = [
 		typeof graph?.goal === "string" ? graph.goal.slice(0, 262144) : "",
+		// F-28: cap each field before any sanitiser work so a multi-MB forged field cannot wedge the viewer.
 		...graphNodes.flatMap((n) => [
-			n.title ?? "",
-			n.question ?? "",
-			n.thinking ?? "",
-			n.conclusion ?? "",
+			typeof n.title === "string" ? n.title.slice(0, 262144) : "",
+			typeof n.question === "string" ? n.question.slice(0, 262144) : "",
+			typeof n.thinking === "string" ? n.thinking.slice(0, 262144) : "",
+			typeof n.conclusion === "string" ? n.conclusion.slice(0, 262144) : "",
 		]),
 		...(Array.isArray(record.clarifications)
 			? record.clarifications
@@ -725,11 +726,16 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	const modelResolution = projectResolution(record.modelResolution);
 	// F-27: a forgery-laundered accounting record (stamps present but no stamp-derived line survives, or spend over ceiling) must not expose its result.xml as replayable fullPromptXml.
 	const branchExceeded = recordedBranchSpendExceeded(record);
-	const hasStampEvidence = (Array.isArray(record.graph?.nodes) ? record.graph.nodes : []).some(
-		(raw) =>
-			isRecord(raw) &&
-			(isNonNegativeInt(raw.branchAttempts) || isNonNegativeInt(raw.selectionAttempts)),
-	);
+	// F-29/F-30: stamp evidence scans the same sliced raw node set (first 256, duplicates included) buildGraphView's readAll/stampedLine scans, never nodes past 256 -- both views agree on duplicate-stamped records.
+	const hasStampEvidence = (
+		Array.isArray(record.graph?.nodes) ? record.graph.nodes : []
+	)
+		.slice(0, 256)
+		.some(
+			(raw) =>
+				isRecord(raw) &&
+				(isNonNegativeInt(raw.branchAttempts) || isNonNegativeInt(raw.selectionAttempts)),
+		);
 	const accountingLaundered = hasStampEvidence && measuredPromptAccounting(record) === undefined;
 	// F-26/F-31: stamp/budget/pair gates all derive from the same unauthenticated persisted record, so they cannot authenticate result.xml -- a lone imperative-ing steering sentence (no omission partner, passing jointSplitPair) must fail the same installed-text sanitisation every other field passes. Suppress fullPromptXml entirely when that sanitiser would drop any sentence from the stripped xml (whitespace-normalised comparison, so clean multi-sentence xml still exposes verbatim); this gate is independent of forged stamps at the derived floor.
 	const xmlText = safeXml ? xmlDecodedText(safeXml) : "";
@@ -741,9 +747,10 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// F-27: phantom NODE sections in result.xml (a duplicate id, or an id no
 	// kept node carries) fail closed -- declarative halves there match no
 	// pair pattern yet rejoin the kept node's half downstream.
+	// F-28: oversize xml (safeXml="") is never scanned; its cap gate suppresses fullPromptXml instead.
 	const xmlNodeIds =
-		typeof record.result?.xml === "string"
-			? [...record.result.xml.matchAll(/<NODE\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map((m) => {
+		safeXml !== ""
+			? [...safeXml.matchAll(/<NODE\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map((m) => {
 					// Tokenise attributes (quoted values consumed whole) so only a real
 					// `id` attribute counts -- never data-id nor id= inside a quoted value.
 					let id = "";
@@ -770,8 +777,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// (never equal to the rendered trimmed id) and unclosed sections also
 	// suppress. Single-token fragments ("x") carry no steering sentence.
 	const xmlNodeTextMismatch = ((): boolean => {
-		if (typeof record.result?.xml !== "string") return false;
-		const xml = record.result.xml;
+		if (xmlTooLarge) return true;
+		if (safeXml === "") return false;
+		const xml = safeXml;
 		const sections = [
 			...xml.matchAll(/<NODE\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/NODE\s*>/g),
 		];
@@ -813,8 +821,14 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			const sanQuestion = renderedField(cleanNode.question);
 			// F-27: question is oracle text only when PlanView actually renders it -- via derived steps (no plan subIssues supplanting, thinking/conclusion supplanting) -- i.e. when the sanitised question appears in the node's rendered step titles. Otherwise blank.
 			const stepsText = norm(nodes[nodeIndex]?.steps.map((s) => s.title).join(" ") ?? "");
+			// F-26: per-sentence oracle -- include only question sentences actually rendered in step titles, so a truncated/derived genuine question validates sentence-wise while unrendered steering (supplanted steps) never does.
 			const questionOracle =
-				sanQuestion !== "" && stepsText.includes(norm(sanQuestion)) ? sanQuestion : "";
+				sanQuestion === ""
+					? ""
+					: sanQuestion
+							.split(/(?<=[.!?])\s+/)
+							.filter((s) => s.trim() !== "" && stepsText.includes(norm(s.trim())))
+							.join(" ");
 			const fields = norm(
 				[
 					node.id,
@@ -853,7 +867,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	})();
 	// F-27 (round 7): text outside NODE sections needs an oracle too -- GOAL content must match the rendered goal, and any terminal-punctuated multi-word sentence in outside text/attributes must appear in rendered view texts, else a forged <GOAL> directive validates verbatim.
 	const xmlOutsideNodeTextMismatch = ((): boolean => {
-		if (typeof record.result?.xml !== "string") return false;
+		if (xmlTooLarge) return true;
+		if (safeXml === "") return false;
 		const norm2 = (s: string): string =>
 			xmlDecodedText(s).normalize("NFC").replace(/\s+/g, " ").trim();
 		const renderedGoal =
@@ -875,8 +890,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			return frags.some((t) => {
 				const words = t.split(/\s+/).filter(Boolean).length;
 				if (words <= 1 || oracle.includes(t)) return false;
-				if (/[.!?]$/.test(t) || frags.length === 1) return true;
-				return words >= 4;
+				// F-27: any multi-word fragment not in the oracle is a mismatch -- a 4+ word unterminated steering sentence in a non-final multi-fragment segment must not escape.
+				return true;
 			});
 		};
 		const outside = safeXml.replace(

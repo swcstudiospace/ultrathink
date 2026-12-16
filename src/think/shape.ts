@@ -377,24 +377,27 @@ function computeShapeFlags(
 	// branchBudget.used) over it -- so record-only consumers attesting budget
 	// compliance from flags cannot miss an amplified actual spend.
 	// F-27: a selection-pool breach flags too (per-pool, never summed into branch used).
+	// F-34: selection excess alone never emits the branch-budget flag (actualSelectionCalls retained for callers, not consulted here).
 	if (
 		used > BRANCH_BUDGET ||
-		(actualBranchCalls !== undefined && actualBranchCalls > BRANCH_BUDGET) ||
-		(actualSelectionCalls !== undefined && actualSelectionCalls > BRANCH_BUDGET)
+		(actualBranchCalls !== undefined && actualBranchCalls > BRANCH_BUDGET)
 	)
 		flags.push({
 			code: "branch_budget_exceeded",
 			budget: BRANCH_BUDGET,
-			actual: Math.max(used, actualBranchCalls ?? used, actualSelectionCalls ?? used),
+			// F-34: selection spend never misattributes as branch `actual`.
+			actual: Math.max(used, actualBranchCalls ?? used),
 			allocated: used,
 		});
+	// F-35: dependencyLevels caps at 2048 nodes, so compare against the capped count it can actually level.
+	const levelNodeCount = Math.min(nodeCount, 2048);
 	const levels = dependencyLevels(nodes).length;
-	if (levels > guidanceMaxLevels(nodeCount)) {
+	if (levels > guidanceMaxLevels(levelNodeCount)) {
 		flags.push({
 			code: "wave_depth_exceeds_call_budget",
-			nodeCount,
+			nodeCount: levelNodeCount,
 			levels,
-			guidanceMaxLevels: guidanceMaxLevels(nodeCount),
+			guidanceMaxLevels: guidanceMaxLevels(levelNodeCount),
 		});
 	}
 	return flags;
