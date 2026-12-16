@@ -15,7 +15,6 @@ import {
 } from "../claude/output.ts";
 import {
 	dependencyLevels,
-	hasPairHalfTexts,
 	hasSplitPairTexts,
 	sanitizeInstalledGraph,
 	sanitizeInstalledText,

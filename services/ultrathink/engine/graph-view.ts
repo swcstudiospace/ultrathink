@@ -8,7 +8,6 @@
  */
 import type { SessionRecord } from "../../../src/claude/state.ts";
 import {
-	hasPairHalfTexts,
 	hasSplitPairTexts,
 	isFallbackGraph,
 	sanitizeInstalledGraph,
@@ -468,7 +467,10 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			return true;
 		})
 		.map(({ item, i }) => {
-		const copy = { ...(item as unknown as Record<string, unknown>), id: ids[i] };
+			const copy: Record<string, unknown> = {
+				...(item as unknown as Record<string, unknown>),
+				id: ids[i],
+			};
 		// F-27: judge degraded on the ORIGINAL node (see src/host/view.ts): forged degraded on a filled/evidenced node is stripped so its kind default counts; only genuinely empty degraded keeps promptAccounting's zero exemption.
 		const origHasFill =
 			(typeof copy.conclusion === "string" && copy.conclusion.trim() !== "") ||

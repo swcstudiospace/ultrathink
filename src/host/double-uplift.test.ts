@@ -93,8 +93,13 @@ describe("buildPlanView double uplift projection", () => {
 		// F-26 (view.ts): stamps and line come from the same unauthenticated
 		// persisted record -- never honoured verbatim; the stamp-derived line
 		// renders marked (derived), matching buildGraphView.
+		// Post-98ff3d1b contract: a measured claim above the 48 ceiling is
+		// unauthenticated laundering -- the stamp sum falls back to the
+		// trim-aware derived floor, with branchBudgetExceeded surfaced.
 		const view = buildPlanView({ ...stamped, promptAccounting: measured }, 0);
-		expect(view.promptAccounting).toBe(`${measured} (derived)`);
+		expect(view.promptAccounting).toBe(
+			"1 graph + 7 node trees (47 branches + 7 selections) + 2 uplifts = 57 (derived)",
+		);
 		expect(view.branchBudgetExceeded).toBe(true);
 	});
 
@@ -169,8 +174,11 @@ describe("buildPlanView double uplift projection", () => {
 			"1 graph + 7 node trees (47 branches + 7 selections) + 2 uplifts = 57 (derived)",
 		);
 		expect(view.branchBudgetExceeded).toBe(true);
-		expect(view.nodes[0]?.conclusion).toContain("direct cache write");
-		expect(view.nodes[0]?.conclusion).toContain("this avoids stale entries");
+		// Post-aac62a76 contract: the graph-wide pair sweep judges every node
+		// together -- n1's imp-ing+omission directive drops both halves across
+		// the whole graph, so n0's now-adjacent "this avoids" demonstrative
+		// half fails closed too; the flag and derived line above still surface.
+		expect(view.nodes[0]?.conclusion).toBeUndefined();
 		expect(view.nodes[1]?.conclusion).toBeUndefined();
 	});
 

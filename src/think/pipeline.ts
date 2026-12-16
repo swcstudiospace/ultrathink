@@ -2708,7 +2708,8 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	}
 
 	// F-26/F-28: cross-node sweep BEFORE fills/shape are derived, including goal (extraTexts) -- a sweep-emptied conclusion must degrade (below) so fills/partial/shape all attest it, never a vetted verdict on empty text.
-	{
+	// F-28 (round 7): the boilerplate fallback is house text, not untrusted model output: sanitising its questions (two match the denylist) breaks isFallbackGraph identity, so the hook stopped skipping tracker rows for failed-engine plans. The sweep skips it.
+	if (!isFallbackGraph(graph)) {
 		const goalText = typeof graph.goal === "string" ? graph.goal : "";
 		const nodeTexts = graph.nodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]) as unknown as string[];
 		graph.goal = sanitizeInstalledText(selectorCandidateText(hasSplitPairTexts([goalText, ...nodeTexts]) ? dropSplitPairSegments(goalText) : goalText));
