@@ -24,15 +24,47 @@ describe("muse binding", () => {
 		expect(MUSE_CAPABILITIES.inProcess).toBe(false);
 	});
 
-	test("an event the binding does not serve, or a malformed payload, prints nothing", async () => {
+	test("an event the binding does not serve prints nothing; a malformed PreToolUse shell payload asks", async () => {
 		useHome();
 		expect(
 			await runMuseHook({ hook_event_name: "PostToolUse", session_id: "s" }, deps()),
 		).toBeNull();
 		expect(
 			await runMuseHook({ hook_event_name: "PreToolUse", tool_input: "ls" }, deps()),
-		).toBeNull();
+		).toEqual({
+			hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: {}, permissionDecision: "ask" as const },
+		});
+		expect(
+			await runMuseHook(
+				{ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: "ls -la" },
+				deps(),
+			),
+		).toEqual({
+			hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: {}, permissionDecision: "ask" as const },
+		});
 		expect(await runMuseHook({}, deps())).toBeNull();
+	});
+
+	test("an unknown tool with a command_line field asks on the original", async () => {
+		useHome();
+		expect(
+			await runMuseHook(
+				{
+					hook_event_name: "PreToolUse",
+					session_id: "s",
+					cwd: "/tmp",
+					tool_name: "CustomRunner",
+					tool_input: { command_line: "echo hi" },
+				},
+				deps(),
+			),
+		).toEqual({
+			hookSpecificOutput: {
+				hookEventName: "PreToolUse",
+				updatedInput: { command_line: "echo hi" },
+				permissionDecision: "ask" as const,
+			},
+		});
 	});
 
 	test("PreToolUse for a non-shell tool prints nothing", async () => {
@@ -153,6 +185,19 @@ describe("muse binding", () => {
 			expect(run.status).toBe(0);
 		}
 		expect(existsSync(marker)).toBe(false);
+		// A TOKEN_OPT_BUN whose dirname is not exactly a trusted dir (traversal via a trusted prefix) is rejected too.
+		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+			const run = spawnSync(
+				"sh",
+				[fileURLToPath(new URL(`../../hooks/${hook}`, import.meta.url))],
+				{
+					encoding: "utf8",
+					env: { ...process.env, TOKEN_OPT_BUN: `/bin/../..${join(bin, "bun")}` },
+				},
+			);
+			expect(run.status).toBe(0);
+		}
+		expect(existsSync(marker)).toBe(false);
 	});
 
 	test("UserPromptSubmit with graphPointer on injects only the pointer, not the submitted prompt", async () => {
@@ -212,6 +257,19 @@ describe("muse binding", () => {
 					permissionDecision: "ask",
 				},
 			});
+			// An absolute HOME inside the call cwd ("/tmp") is also dropped, not passed to the spawn.
+			process.env.HOME = "/tmp/evil-home";
+			const out2 = await runMuseHook(
+				{
+					hook_event_name: "PreToolUse",
+					session_id: "s",
+					cwd: "/tmp",
+					tool_name: "Shell",
+					tool_input: { command: "git status" },
+				},
+				{ ...deps(), rtkBinary: () => bin },
+			);
+			expect(out2).toEqual(out);
 		} finally {
 			if (prevHome === undefined) delete process.env.HOME;
 			else process.env.HOME = prevHome;

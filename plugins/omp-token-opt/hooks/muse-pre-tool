@@ -6,8 +6,8 @@ root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 payload=$(cat)
 ask='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"}}'
 bun=""
-case "$TOKEN_OPT_BUN" in
-/usr/local/bin/*|/opt/homebrew/bin/*|/usr/bin/*|/bin/*) [ -f "$TOKEN_OPT_BUN" ] && [ -x "$TOKEN_OPT_BUN" ] && bun="$TOKEN_OPT_BUN" ;;
+case "$(dirname "$TOKEN_OPT_BUN")" in
+/usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin) [ -f "$TOKEN_OPT_BUN" ] && [ -x "$TOKEN_OPT_BUN" ] && bun="$TOKEN_OPT_BUN" ;;
 esac
 if [ -z "$bun" ]; then
 	for c in /usr/local/bin/bun /opt/homebrew/bin/bun /usr/bin/bun /bin/bun; do
@@ -15,5 +15,7 @@ if [ -z "$bun" ]; then
 	done
 fi
 if [ -z "$bun" ]; then printf '%s' "$ask"; exit 0; fi
-out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) && printf '%s' "$out" || printf '%s' "$ask"
+out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
+[ -n "$out" ] || { printf '%s' "$ask"; exit 0; }
+printf '%s' "$out"
 exit 0

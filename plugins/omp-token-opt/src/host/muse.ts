@@ -7,7 +7,31 @@
  *  - UserPromptSubmit `additionalContext`: the graph pointer.
  * Muse rejects any PostToolUse replacement of a tool result, so `rewriteToolResult` is false and the result shrinkers do not run.
  */
-import { createTokenOpt, type CoreDeps } from "../core.ts";
+import {
+	createTokenOpt,
+	isKnownNonShellTool,
+	isLikelyShellCall,
+	type CoreDeps,
+} from "../core.ts";
+
+/** Fail-closed shell detection shared with the CLI fallback: likely shell calls, and any tool not known to be non-shell, ask on the original input. */
+function shouldAskOnOriginal(
+	payload: MuseHookPayload,
+	input: Record<string, unknown>,
+): boolean {
+	const name = typeof payload.tool_name === "string" ? payload.tool_name : undefined;
+	return isLikelyShellCall(name, input) || !isKnownNonShellTool(name);
+}
+
+function askOutput(input: Record<string, unknown>): MuseHookOutput {
+	return {
+		hookSpecificOutput: {
+			hookEventName: "PreToolUse",
+			updatedInput: input,
+			permissionDecision: "ask" as const,
+		},
+	};
+}
 import type {
 	Host,
 	HostCapabilities,
@@ -73,7 +97,7 @@ function coreToolName(name: string): string {
 	return name.toLowerCase();
 }
 
-/** Runs one Muse hook event through the core. Never throws: any failure is `null`, so the turn proceeds unchanged. */
+/** Runs one Muse hook event through the core. Never throws: failures on a likely-shell PreToolUse ask on the original input; other failures are `null` (no change). */
 export async function runMuseHook(
 	payload: MuseHookPayload,
 	deps: CoreDeps = {},
@@ -88,7 +112,10 @@ export async function runMuseHook(
 
 		if (event === "PreToolUse") {
 			const input = payload.tool_input;
-			if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
+			if (typeof input !== "object" || input === null || Array.isArray(input)) {
+				// Malformed tool_input on a shell-like (or unknown) PreToolUse fails closed, never silent allow.
+				return shouldAskOnOriginal(payload, {}) ? askOutput({}) : null;
+			}
 			const reply: ToolInputRewrite | undefined = await host.handlers.toolCall?.({
 				toolName: coreToolName(str(payload.tool_name)),
 				cwd,
@@ -96,13 +123,8 @@ export async function runMuseHook(
 			});
 			if (!reply) {
 				const rec = input as Record<string, unknown>;
-				const name = str(payload.tool_name).toLowerCase();
-				const shellLike =
-					["bash", "shell", "sh", "zsh", "exec", "run_command", "terminal"].includes(name) ||
-					"command" in rec || "cmd" in rec || "script" in rec ||
-					typeof payload.tool_name !== "string" || payload.tool_name.length === 0;
-				if (!shellLike) return null;
-				return { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: rec, permissionDecision: "ask" as const } };
+				if (!shouldAskOnOriginal(payload, rec)) return null;
+				return askOutput(rec);
 			}
 			// Every rewrite asks: rtk output carries no integrity proof, so an allow rule
 			// for the rewritten `rtk ...` input must never approve it silently.
@@ -136,13 +158,8 @@ export async function runMuseHook(
 		const input = p.tool_input;
 		const isObj = typeof input === "object" && input !== null && !Array.isArray(input);
 		const rec = isObj ? (input as Record<string, unknown>) : {};
-		const name = coreToolName(str(p.tool_name));
-		const shellLike =
-			["bash", "shell", "sh", "zsh", "exec", "run_command", "terminal"].includes(name) ||
-			"command" in rec || "cmd" in rec || "script" in rec ||
-			typeof p.tool_name !== "string" || p.tool_name.length === 0;
-		if (str(p.hook_event_name) === "PreToolUse" && shellLike && isObj)
-			return { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: rec, permissionDecision: "ask" as const } };
+		if (str(p.hook_event_name) === "PreToolUse" && shouldAskOnOriginal(p, rec))
+			return askOutput(rec);
 		return null;
 	}
 }

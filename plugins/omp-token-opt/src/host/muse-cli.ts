@@ -1,30 +1,27 @@
 /** Entry for Muse hook processes: reads the hook payload on stdin, prints the reply on stdout. */
+import { isKnownNonShellTool, isLikelyShellCall } from "../core.ts";
 import { runMuseHook, type MuseHookOutput } from "./muse.ts";
 
-const SHELL_TOOLS = new Set(["bash", "shell", "sh", "zsh", "exec", "run_command", "terminal"]);
-function isShellLike(p: Record<string, unknown>, input: Record<string, unknown>): boolean {
-	const name = typeof p.tool_name === "string" ? p.tool_name.toLowerCase() : "";
-	if (SHELL_TOOLS.has(name)) return true;
-	if ("command" in input || "cmd" in input || "script" in input) return true;
-	return typeof p.tool_name !== "string" || p.tool_name.length === 0;
+function shouldAsk(p: Record<string, unknown>, input: Record<string, unknown>): boolean {
+	const name = typeof p.tool_name === "string" ? p.tool_name : undefined;
+	return isLikelyShellCall(name, input) || !isKnownNonShellTool(name);
 }
-/** Fail-closed reply for a PreToolUse shell call: ask on the original input, never silently allow. */
+
+/** Fail-closed reply for a PreToolUse shell call: ask on the original input, never silently allow. Malformed (non-object) tool_input still asks with an empty updatedInput; only a non-object payload (unparseable JSON) returns null so the shell hook's ask fallback fires. */
 function askOnOriginal(payload: unknown): MuseHookOutput | null {
 	if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
 	const p = payload as Record<string, unknown>;
+	if (p.hook_event_name !== "PreToolUse") return null;
 	const input = p.tool_input;
-	if (
-		p.hook_event_name !== "PreToolUse" ||
-		typeof input !== "object" ||
-		input === null ||
-		Array.isArray(input) ||
-		!isShellLike(p, input as Record<string, unknown>)
-	)
-		return null;
+	const rec =
+		typeof input === "object" && input !== null && !Array.isArray(input)
+			? (input as Record<string, unknown>)
+			: {};
+	if (!shouldAsk(p, rec)) return null;
 	return {
 		hookSpecificOutput: {
 			hookEventName: "PreToolUse",
-			updatedInput: input as Record<string, unknown>,
+			updatedInput: rec,
 			permissionDecision: "ask" as const,
 		},
 	};
@@ -37,6 +34,10 @@ try {
 	payload = JSON.parse(raw) as Record<string, unknown>;
 	const out = await runMuseHook(payload as Record<string, unknown>);
 	if (out !== null) process.stdout.write(JSON.stringify(out));
+	else {
+		const ask = askOnOriginal(payload);
+		if (ask !== null) process.stdout.write(JSON.stringify(ask));
+	}
 } catch {
 	const out = askOnOriginal(payload);
 	if (out !== null) {

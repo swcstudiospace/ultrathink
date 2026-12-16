@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
@@ -276,26 +276,90 @@ export const SHELL_LIKE_TOOLS: ReadonlySet<string> = new Set([
 	"exec",
 	"run_command",
 	"terminal",
+	"run_shell_command",
+	"shell_command",
+	"execute_command",
+	"exec_command",
+	"terminal_command",
+	"bash_tool",
+	"command",
 ]);
 
 /** Input fields that carry the shell command, in preference order. */
-export const COMMAND_FIELDS = ["command", "cmd", "script"] as const;
+export const COMMAND_FIELDS = [
+	"command",
+	"cmd",
+	"script",
+	"command_line",
+	"commandLine",
+	"commandline",
+	"shell_command",
+	"shellCommand",
+	"run_command",
+	"args",
+	"argv",
+] as const;
+
+/** Non-shell tools a host may pass through without an ask fallback; anything else unknown fails closed in the Muse binding. */
+export const KNOWN_NON_SHELL_TOOLS: ReadonlySet<string> = new Set([
+	"read",
+	"write",
+	"edit",
+	"multiedit",
+	"notebookedit",
+	"notebookread",
+	"grep",
+	"glob",
+	"webfetch",
+	"websearch",
+	"task",
+	"agent",
+	"todowrite",
+	"todoread",
+	"exitplanmode",
+	"enterplanmode",
+	"skill",
+	"askuserquestion",
+]);
 
 export function isShellLikeTool(name: string | undefined): boolean {
 	return name !== undefined && SHELL_LIKE_TOOLS.has(name.toLowerCase());
 }
 
-/** The command-carrying field present in `input`, if any. */
-export function commandFieldOf(input: Record<string, unknown>): string | undefined {
-	return COMMAND_FIELDS.find((field) => field in input);
+export function isKnownNonShellTool(name: string | undefined): boolean {
+	return name !== undefined && name.length > 0 && KNOWN_NON_SHELL_TOOLS.has(name.toLowerCase());
 }
 
-/** The field to rewrite for a call: its command field, or `command` for a shell-like tool that has not named one yet. */
+function normalizedFieldName(field: string): string {
+	return field.toLowerCase().replace(/[_-]/g, "");
+}
+
+const NORMALIZED_COMMAND_FIELDS: ReadonlySet<string> = new Set(
+	COMMAND_FIELDS.map(normalizedFieldName),
+);
+
+/** The command-carrying field present in `input`, if any: exact spellings first, then separator/case variants (commandLine, shell-command, ...). */
+export function commandFieldOf(input: Record<string, unknown>): string | undefined {
+	const exact = COMMAND_FIELDS.find((field) => field in input);
+	if (exact) return exact;
+	return Object.keys(input).find((field) => NORMALIZED_COMMAND_FIELDS.has(normalizedFieldName(field)));
+}
+
+/** True when a call looks shell-executing regardless of its tool's name: a shell-like or missing name, or any command-carrying field. */
+export function isLikelyShellCall(
+	name: string | undefined,
+	input: Record<string, unknown>,
+): boolean {
+	if (name === undefined || name.trim() === "") return true;
+	return isShellLikeTool(name) || commandFieldOf(input) !== undefined;
+}
+
+/** The field to rewrite for a call: its command field, or `command` for a likely shell call that has not named one yet. */
 export function shellCommandField(
 	toolName: string | undefined,
 	input: Record<string, unknown>,
 ): string | undefined {
-	return commandFieldOf(input) ?? (isShellLikeTool(toolName) ? "command" : undefined);
+	return commandFieldOf(input) ?? (isLikelyShellCall(toolName, input) ? "command" : undefined);
 }
 
 function trustedPathEnv(): string {
@@ -313,13 +377,31 @@ function isExecutableFile(path: string): boolean {
 	}
 }
 
-/** Sanitised env for pre-approval spawns: trusted PATH only, no loader/interpreter injection vars, no cwd-derived config. HOME is passed only when absolute: a relative or attacker-set HOME must not redirect config lookup into the workspace. */
-function sanitizedEnv(): Record<string, string> {
+function canonicalPath(path: string): string {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolve(path);
+	}
+}
+
+function isPathInside(child: string, parent: string): boolean {
+	const rel = relative(parent, child);
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/** Sanitised env for pre-approval spawns: trusted PATH only, no loader/interpreter injection vars, no cwd-derived config. HOME is passed only when absolute and outside both the process cwd and the call cwd: a relative, workspace-contained, or attacker-set HOME must not redirect config lookup into workspace files. */
+function sanitizedEnv(cwd?: string): Record<string, string> {
 	const env: Record<string, string> = { PATH: trustedPathEnv() };
 	for (const key of ["HOME", "LANG", "LC_ALL", "TZ", "TERM", "USER"]) {
 		const value = process.env[key];
 		if (typeof value !== "string" || value.length === 0) continue;
-		if (key === "HOME" && !isAbsolute(value)) continue;
+		if (key === "HOME") {
+			if (!isAbsolute(value)) continue;
+			const home = canonicalPath(value);
+			const roots = [process.cwd(), ...(typeof cwd === "string" && cwd.length > 0 ? [cwd] : [])];
+			if (roots.some((root) => isPathInside(home, canonicalPath(resolve(root))))) continue;
+		}
 		env[key] = value;
 	}
 	return env;
@@ -346,7 +428,7 @@ interface RtkRun {
 	failed: boolean;
 }
 
-async function runRtkRaw(argv: string[], _cwd?: string): Promise<RtkRun> {
+async function runRtkRaw(argv: string[], cwd?: string): Promise<RtkRun> {
 	const killer = new AbortController();
 	const timer = setTimeout(() => killer.abort(), RTK_TIMEOUT_MS);
 	try {
@@ -357,7 +439,7 @@ async function runRtkRaw(argv: string[], _cwd?: string): Promise<RtkRun> {
 			stderr: "ignore",
 			stdin: "ignore",
 			signal: killer.signal,
-			env: sanitizedEnv(),
+			env: sanitizedEnv(cwd),
 		});
 		const { text: stdout, truncated } = await readStream(proc.stdout, 65_536);
 		const exitCode = await proc.exited;
@@ -466,8 +548,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		command: string,
 		cwd: string,
 	): Promise<{ command: string; requiresApproval: boolean } | { failed: true } | null> {
-		if (command.trimStart().startsWith("rtk ")) return null;
-		if (rtkExtensionPresent(cwd)) return null;
+		// Already-rtk-prefixed and host-extension cases are failures, not pass-throughs: returning null here would let the original call run under an `rtk *` allow rule with no ask. Fail closed so the handler asks on the original input.
+		if (command.trimStart().startsWith("rtk ")) return { failed: true };
+		if (rtkExtensionPresent(cwd)) return { failed: true };
 		const bin = rtkBinary();
 		if (!bin) return { failed: true };
 		// rtk exits 0 or 3 for a rewrite; any other exit (incl. spawn failure 127) is `failed`, never a silent pass-through.

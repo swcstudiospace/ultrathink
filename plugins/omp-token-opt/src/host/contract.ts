@@ -248,13 +248,38 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			expect(
 				await full.emit("toolCall", { toolName: "read", cwd, input: { path: "a.ts" } }),
 			).toBeUndefined();
+			// Already-rtk-prefixed and host-extension cases fail closed (ask on original), never pass through under an `rtk *` allow rule.
 			expect(
 				await full.emit("toolCall", {
 					toolName: "bash",
 					cwd,
 					input: { command: "rtk git status" },
 				}),
-			).toBeUndefined();
+			).toEqual({ input: { command: "rtk git status" }, requiresApproval: true });
+			const extPresent = mount({}, { rtkBinary: () => bin, rtkExtensionPresent: () => true });
+			expect(await extPresent.emit("toolCall", event)).toEqual({
+				input: { command: "git status" },
+				requiresApproval: true,
+			});
+			// Unknown tool name with a command_line/argv field is still treated as shell-executing.
+			expect(
+				await full.emit("toolCall", {
+					toolName: "custom_runner",
+					cwd,
+					input: { command_line: "git status" },
+				}),
+			).toEqual(
+				aliasAsk
+					? { input: { command_line: "rtk fake git status" }, requiresApproval: true }
+					: { input: { command_line: "git status" }, requiresApproval: true },
+			);
+			expect(
+				await full.emit("toolCall", {
+					toolName: "custom_runner",
+					cwd,
+					input: { argv: ["git", "status"] },
+				}),
+			).toEqual({ input: { argv: ["git", "status"] }, requiresApproval: true });
 
 			const limited = mount({ rewriteToolInput: false }, { rtkBinary: () => bin });
 			expect(limited.isRegistered("toolCall")).toBe(false);

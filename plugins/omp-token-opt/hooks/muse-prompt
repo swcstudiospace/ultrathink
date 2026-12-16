@@ -4,8 +4,8 @@
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 payload=$(cat)
 bun=""
-case "$TOKEN_OPT_BUN" in
-/usr/local/bin/*|/opt/homebrew/bin/*|/usr/bin/*|/bin/*) [ -f "$TOKEN_OPT_BUN" ] && [ -x "$TOKEN_OPT_BUN" ] && bun="$TOKEN_OPT_BUN" ;;
+case "$(dirname "$TOKEN_OPT_BUN")" in
+/usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin) [ -f "$TOKEN_OPT_BUN" ] && [ -x "$TOKEN_OPT_BUN" ] && bun="$TOKEN_OPT_BUN" ;;
 esac
 if [ -z "$bun" ]; then
 	for c in /usr/local/bin/bun /opt/homebrew/bin/bun /usr/bin/bun /bin/bun; do
