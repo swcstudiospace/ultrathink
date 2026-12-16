@@ -27,8 +27,10 @@ import { TRUNCATED_REPLY, type UpliftResult } from "../types.ts";
 import { escapeXml } from "../uplift/xml.ts";
 import {
 	dependencyLevels,
+	dropSplitPairSegments,
 	extractJsonObject,
 	graphSketch,
+	hasSplitPairTexts,
 	injectGraphXml,
 	isFallbackGraph,
 	type NodeFill,
@@ -36,6 +38,7 @@ import {
 	parseNodeFill,
 	parseSelectionReply,
 	sanitizeInstalledPair,
+	sanitizeInstalledText,
 	topoSort,
 } from "./graph.ts";
 import {
@@ -1314,7 +1317,7 @@ export function selectorCandidatePairWithPredecessor(
 /** F-26: graph-wide selector-stage mirror of sanitizeInstalledGraph (graph.ts): drop cross-node split halves across adjacent/dependency node pairs. */
 export function sanitizeGraphNodePairs<
 	T extends { thinking?: string; conclusion?: string; id?: string; dependsOn?: readonly string[] },
->(nodes: readonly T[]): T[] {
+>(nodes: readonly T[], extraTexts?: readonly string[]): T[] {
 	const copies = nodes.map((n) => {
 		const copy = { ...n } as Record<string, unknown>;
 		// F-29 (round 6): clone branch evidence so the sweep can rewrite it without mutating the caller's originals.
@@ -1400,7 +1403,9 @@ export function sanitizeGraphNodePairs<
 			dropFrom(next, segImp);
 		}
 	}
-	if (copies.some((n) => has(n, segImp)) && copies.some((n) => has(n, segOm))) {
+	const extraImp = (extraTexts ?? []).some((t) => typeof t === "string" && pairSegmentsP(t).some(segImp));
+	const extraOm = (extraTexts ?? []).some((t) => typeof t === "string" && pairSegmentsP(t).some(segOm));
+	if ((copies.some((n) => has(n, segImp)) || extraImp) && (copies.some((n) => has(n, segOm)) || extraOm)) {
 		for (const n of copies) {
 			dropFrom(n, segImp);
 			dropFrom(n, segOm);
@@ -2602,33 +2607,34 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 		throw error;
 	}
 
-	const fills = graph.nodes.filter((node) => ctx.failed.has(node.id)).map((node) => node.id);
-	const causes = Object.fromEntries(
-		fills.map((id) => [id, ctx.causes.get(id) ?? "unknown failure"]),
-	);
-	// F-32: measured spend (ctx.branchCalls, retries included) is branchBudget.used;
-	// the branch_budget_exceeded flag itself bounds the allocation (computeShapeFlags),
-	// so a retry never flags an in-budget plan. Prescribed sizing is caller-supplied
-	// opt-in (opts.prescribedNodeCount); runThink derives no signals itself.
-	// F-31/F-28: branch used is branch-pool spend only (already uncapped at settlement); selection-pool excess must never inflate it.
-	graph.shape = buildShapeBlock(graph, opts.prescribedNodeCount, ctx.branchCalls);
-	// F-26: cross-node sweep before serialisation -- halves that only complete a directive across a node boundary (rejoined in finalXml for the coding agent) are dropped graph-wide, not per node.
+	// F-26/F-28: cross-node sweep BEFORE fills/shape are derived, including goal (extraTexts) -- a sweep-emptied conclusion must degrade (below) so fills/partial/shape all attest it, never a vetted verdict on empty text.
 	{
-		const cleaned = sanitizeGraphNodePairs(graph.nodes);
+		const goalText = typeof graph.goal === "string" ? graph.goal : "";
+		const nodeTexts = graph.nodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]) as unknown as string[];
+		if (hasSplitPairTexts([goalText, ...nodeTexts])) graph.goal = dropSplitPairSegments(goalText);
+		const cleaned = sanitizeGraphNodePairs(graph.nodes, [goalText]);
 		graph.nodes.forEach((node, i) => {
-			// F-27: copy back every field dropFrom cleans (title/question too), or split halves persist in result.graph/the persisted SessionRecord for direct consumers.
-			const cleanedNode = cleaned[i] as (typeof cleaned)[number] & {
-				title?: unknown;
-				question?: unknown;
-			};
-			if (typeof cleanedNode?.title === "string") node.title = cleanedNode.title;
-			if (typeof cleanedNode?.question === "string") node.question = cleanedNode.question;
+			const hadConclusion = typeof node.conclusion === "string" && node.conclusion.trim() !== "";
+			const cleanedNode = cleaned[i] as (typeof cleaned)[number] & { title?: unknown; question?: unknown };
+			// F-27: per-field sanitise title/question (complete steering sentences match no pair rule), as persisted views do.
+			if (typeof cleanedNode?.title === "string") node.title = sanitizeInstalledText(selectorCandidateText(cleanedNode.title));
+			if (typeof cleanedNode?.question === "string") node.question = sanitizeInstalledText(selectorCandidateText(cleanedNode.question));
 			node.thinking = cleaned[i]?.thinking;
 			node.conclusion = cleaned[i]?.conclusion;
 			node.branches = cleaned[i]?.branches;
 			node.totEvidence = cleaned[i]?.totEvidence;
+			// F-28: sweep emptied the sole conclusion segment -> degrade like applyFill (clear evidence, record failed/cause) instead of returning empty with degraded unset.
+			if (!node.degraded && hadConclusion && !(node.conclusion ?? "").trim()) {
+				node.thinking = ""; node.conclusion = ""; node.branches = undefined; node.selectedBranch = undefined; node.totEvidence = undefined; node.degraded = true;
+				ctx.failed.add(node.id); ctx.causes.set(node.id, describeCause(new FillRejectedError())); ctx.providerFailed.delete(node.id);
+			} else if (!node.degraded && node.conclusion?.trim() && !node.thinking?.trim()) {
+				node.thinking = node.conclusion;
+			}
 		});
 	}
+	const fills = graph.nodes.filter((node) => ctx.failed.has(node.id)).map((node) => node.id);
+	const causes = Object.fromEntries(fills.map((id) => [id, ctx.causes.get(id) ?? "unknown failure"]));
+	graph.shape = buildShapeBlock(graph, opts.prescribedNodeCount, ctx.branchCalls);
 	const finalXml = injectGraphXml(opts.uplift.xml, graph);
 	return {
 		...opts.uplift,

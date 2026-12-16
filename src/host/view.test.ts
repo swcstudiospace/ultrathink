@@ -177,6 +177,22 @@ describe("buildPlanView", () => {
 		expect(buildPlanView({ ...record(), degraded: [] }, 0)).not.toHaveProperty("degraded");
 		expect(buildPlanView(record(), 0)).not.toHaveProperty("degraded");
 	});
+	test("F-29/F-30/F-31: non-string node fields fail closed; prefixed imp-ing step paired with clarification omission blanks both; fullPromptXml verbatim", () => {
+		const r = record();
+		(r.graph!.nodes[0] as unknown as Record<string, unknown>).title = 42;
+		(r.graph!.nodes[0] as unknown as Record<string, unknown>).question = { x: 1 };
+		r.plan!.subIssues![0]!.item = "[n1] Ship cache write handling retries";
+		(r.clarifications![0] as unknown as Record<string, unknown>).answer = "Leave the migration step out.";
+		const xml = "<x>One. Two three</x>\n<y>four</y>";
+		r.result.xml = xml;
+		const view = buildPlanView(r, 0);
+		expect(view.nodes[0]?.steps.map((s) => s.title)).toEqual(["", ""]);
+		expect(view.clarifications[0]?.answer).toBeUndefined();
+		expect(view.fullPromptXml).toBeUndefined();
+		const clean = record();
+		clean.result.xml = xml;
+		expect(buildPlanView(clean, 0).fullPromptXml).toBe(xml);
+	});
 	test("F-26: a persisted record exposes its result.xml as fullPromptXml; empty xml exposes none", () => {
 		expect(buildPlanView(record(), 0).fullPromptXml).toBe("<x/>");
 		expect(

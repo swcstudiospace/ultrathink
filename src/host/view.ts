@@ -481,7 +481,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		for (const node of level) waveOf.set(node.id, index);
 	});
 	// F-26: judge node texts graph-wide first -- a split directive across a node boundary (imp-ing ending one node, omission imperative starting its successor) passes per-node sanitisation alone yet rejoins in the rendered plan.
-	const crossCleanedNodes = sanitizeInstalledGraph(graphNodes);
+	const crossCleanedNodes = sanitizeInstalledGraph(graphNodes, [typeof graph?.goal === "string" ? graph.goal : ""]);
 	// F-30: judge every text this view renders together -- goal vs clarifications, clarification vs clarification, step titles vs clarifications/goal, and fullPromptXml vs any of them. Per-field checks against node texts alone let a forged imp-ing half in goal/a step title and an omission half in a clarification answer both render and reassemble downstream.
 	const jointSplitPair = hasSplitPairTexts([
 		typeof graph?.goal === "string" ? graph.goal : "",
@@ -503,7 +503,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			: []),
 		...(Array.isArray(plan?.subIssues)
 			? plan.subIssues.flatMap((row) =>
-					typeof row?.item === "string" ? [row.item] : [],
+					// F-30: judge the rendered title (NODE_PREFIX stripped), not raw item -- anchored pair patterns miss "[n1] Ship ... handling ...".
+					typeof row?.item === "string" ? [row.item.replace(NODE_PREFIX, "")] : [],
 				)
 			: []),
 		typeof record.result?.xml === "string" ? record.result.xml.replace(/<[^>]*>/g, " ") : "",
@@ -664,7 +665,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			record.result.xml.replace(/<[^>]*>/g, " "),
 			...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
 		])
-			? { fullPromptXml: sanitizeInstalledText(selectorCandidateText(record.result.xml)) }
+			// F-31: expose the recorded finalXml verbatim (pair/budget gates above still fail closed); sanitising splits/rejoins sentences with newlines, falsifying the text and stageLineCountRows' measured line count.
+			? { fullPromptXml: record.result.xml }
 			: {}),
 		elapsedMs,
 		...(branchExceeded ? { branchBudgetExceeded: true } : {}),

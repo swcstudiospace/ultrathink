@@ -240,7 +240,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 
 	const sourceById = new Map<string, ThoughtNode>();
 	// F-26: cross-node split halves are dropped graph-wide before per-node rendering, so they cannot rejoin in steps/conclusions.
-	const cleanRead = sanitizeInstalledGraph(read);
+	const cleanRead = sanitizeInstalledGraph(read, [flat(graph.goal)]);
 	for (const [i, item] of cleanRead.entries()) sourceById.set(ids[i]!, item);
 	const dependsById = new Map(acyclic.map((node) => [node.id, node.dependsOn] as const));
 	const waveOf = new Map<string, number>();

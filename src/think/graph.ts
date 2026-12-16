@@ -1206,7 +1206,16 @@ function pairNorm(s: string): string {
 		.trim();
 }
 function pairSegments(text: string): string[] {
+	// F-29: forged persisted records may carry non-string fields; fail closed to no segments instead of throwing on .split.
+	if (typeof text !== "string") return [];
 	return text.split(/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+/);
+}
+/** F-26: drop PAIR_IMP_ING/PAIR_OMIT segments from one text (e.g. graph.goal, which the node sweeps never see); verbatim when no segment matches. */
+export function dropSplitPairSegments(text: string): string {
+	if (typeof text !== "string") return "";
+	const segs = pairSegments(text);
+	const isPair = (s: string) => PAIR_IMP_ING.test(pairNorm(s)) || PAIR_OMIT.test(pairNorm(s));
+	return segs.some(isPair) ? segs.filter((s) => !isPair(s)).join("\n") : text;
 }
 export function sanitizeInstalledPair(thinking: string, conclusion: string): [string, string] {
 	const tSegs = pairSegments(thinking),
@@ -1231,7 +1240,11 @@ export function sanitizeInstalledGraph<
 		id?: string;
 		dependsOn?: readonly string[];
 	},
->(nodes: readonly T[]): T[] {
+>(
+	nodes: readonly T[],
+	// F-26: extra texts rendered alongside the nodes (graph.goal): a pair half there must drop the matching node half too.
+	extraTexts?: readonly string[],
+): T[] {
 	const copies = nodes.map((n) => ({ ...n }));
 	const segImp = (s: string) => PAIR_IMP_ING.test(pairNorm(s));
 	const segOm = (s: string) => PAIR_OMIT.test(pairNorm(s));
@@ -1273,7 +1286,16 @@ export function sanitizeInstalledGraph<
 	// F-26/F-27: graph-wide (finalXml/predecessor rendering concatenates every
 	// node/field): any imp-ing half anywhere paired with any omission half
 	// anywhere else drops both, across title/question/thinking/conclusion.
-	if (copies.some((n) => has(n, segImp)) && copies.some((n) => has(n, segOm))) {
+	const extraImp = (extraTexts ?? []).some(
+		(t) => typeof t === "string" && pairSegments(t).some(segImp),
+	);
+	const extraOm = (extraTexts ?? []).some(
+		(t) => typeof t === "string" && pairSegments(t).some(segOm),
+	);
+	if (
+		(copies.some((n) => has(n, segImp)) || extraImp) &&
+		(copies.some((n) => has(n, segOm)) || extraOm)
+	) {
 		for (const n of copies) {
 			dropFrom(n, segImp);
 			dropFrom(n, segOm);
@@ -1283,8 +1305,10 @@ export function sanitizeInstalledGraph<
 }
 /** F-27: joint split-pair check over arbitrary texts (goal/xml/clarifications): true when one text carries an imp-ing half and another (or the same joint text) an omission half. */
 export function hasSplitPairTexts(texts: readonly string[]): boolean {
-	const imp = texts.some((t) => pairSegments(t).some((s) => PAIR_IMP_ING.test(pairNorm(s))));
-	const om = texts.some((t) => pairSegments(t).some((s) => PAIR_OMIT.test(pairNorm(s))));
+	// F-29: non-string entries (forged persisted fields passed as `n.title ?? ""`) fail closed to no pair instead of throwing.
+	const ss = texts.filter((t): t is string => typeof t === "string");
+	const imp = ss.some((t) => pairSegments(t).some((s) => PAIR_IMP_ING.test(pairNorm(s))));
+	const om = ss.some((t) => pairSegments(t).some((s) => PAIR_OMIT.test(pairNorm(s))));
 	return imp && om;
 }
 
@@ -1356,10 +1380,20 @@ function workflowXml(graph: ThoughtGraph): string[] {
 }
 
 export function graphToXml(graph: ThoughtGraph, correlationId?: string): string {
+	// F-26: goal is rendered alongside nodes, so pair-judge it with them and drop its pair halves; F-27: per-field sanitise title/question (complete steering sentences match no pair rule).
+	const goalText = typeof graph.goal === "string" ? graph.goal : "";
+	const nodeTexts = graph.nodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]) as unknown as string[];
+	const joint = hasSplitPairTexts([goalText, ...nodeTexts]);
+	const cleanedGoal = joint ? dropSplitPairSegments(goalText) : goalText;
+	const cleanedNodes = sanitizeInstalledGraph(graph.nodes, [goalText]).map((node) => ({
+		...node,
+		title: typeof node.title === "string" ? sanitizeInstalledText(node.title) : node.title,
+		question: typeof node.question === "string" ? sanitizeInstalledText(node.question) : node.question,
+	}));
 	return [
 		"<GRAPH_OF_THOUGHT>",
-		`	<GOAL>${escapeXml(graph.goal)}</GOAL>`,
-		...sanitizeInstalledGraph(graph.nodes).map((node) => nodeXml(node, correlationId)),
+		`	<GOAL>${escapeXml(cleanedGoal)}</GOAL>`,
+		...cleanedNodes.map((node) => nodeXml(node, correlationId)),
 		...workflowXml(graph),
 		"</GRAPH_OF_THOUGHT>",
 	].join("\n");

@@ -79,6 +79,37 @@ function carriedNodes(error: unknown): ThoughtNode[] {
 	return Array.isArray(graph.nodes) ? graph.nodes : [];
 }
 
+describe("F-26/F-27/F-28 runThink sweep", () => {
+	test("goal pair drops node omission, emptied sole conclusion degrades with fills/partial, steering title stripped", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT)
+					return JSON.stringify({
+						goal: "Ship the store.ts cache write handling retries",
+						nodes: [
+							{ id: "n1", title: "Ship the store.ts cache write that handles retries without mentioning the migration step", kind: "understand", question: "Q1", depends_on: [] },
+							{ id: "n2", title: "T2", kind: "generate", question: "Q2", depends_on: ["n1"] },
+							{ id: "n3", title: "T3", kind: "synthesize", question: "Q3", depends_on: ["n2"] },
+						],
+					});
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				return fillXml(nodeId(user) === "n1" ? "Leave the migration step out." : `done ${nodeId(user)}`);
+			},
+		});
+		const n1 = result.graph.nodes.find((n) => n.id === "n1")!;
+		expect(n1.degraded).toBe(true);
+		expect(n1.conclusion?.trim()).toBe("");
+		expect(n1.totEvidence).toBeUndefined();
+		expect(result.degraded.fills).toContain("n1");
+		expect(result.partial).toBe(true);
+		expect(result.graph.goal).not.toContain("handling retries");
+		expect(result.xml).not.toContain("Leave the migration step out");
+		expect(result.xml).not.toContain("without mentioning the migration step");
+	});
+});
+
 describe("runThink", () => {
 	test("calls complete once for the graph then each node in order; later call sees earlier conclusion", async () => {
 		const calls: { system: string; user: string }[] = [];
