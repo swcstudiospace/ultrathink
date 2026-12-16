@@ -265,6 +265,71 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		]);
 	});
 
+	// F-16: an intervening deletion+replacement between an upward
+	// move's '+' and its matching '-' must not discard the moved add.
+	test("upward move with intervening deletion emits no LEFT for the moved line (F-16)", () => {
+		const patch =
+			"@@ -12,4 +12,4 @@\n+const x = arr[i];\n-oldCall();\n+newCall();\n ctx\n-const x = arr[i];\n";
+		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
+		]);
+	});
+
+	// F-17: an interior block-comment line whose opener and closer are
+	// both outside the patch is comment, not code.
+	test("block-comment interior edit with no in-patch opener/closer emits no LEFT (F-17)", () => {
+		for (const [del, add] of [
+			[" * interior alpha", " * interior beta"],
+			["generated note alpha", "generated note beta"],
+		]) {
+			const patch = `@@ -12,1 +12,1 @@\n-${del}\n+${add}\n`;
+			expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
+		}
+		const deref = "@@ -12,1 +12,1 @@\n-*p = 1;\n+*q = 2;\n";
+		expect(touchedRangesFromPatch(deref).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
+		]);
+	});
+
+	// F-18: a quote inside a regex literal never opens string state, so
+	// a trailing comment change after the regex is neutral; a regex
+	// content change is real.
+	test("regex literal with quote neutralises trailing comment edit only (F-18)", () => {
+		const patch = "@@ -12,1 +12,1 @@\n-const r = /[\"']/; // old\n+const r = /[\"']/; // new\n";
+		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
+		const real = "@@ -12,1 +12,1 @@\n-const r = /[\"']/; // same\n+const r = /[']x/; // same\n";
+		expect(touchedRangesFromPatch(real).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
+		]);
+	});
+
+	// F-19: an unmatched apostrophe never opens string state.
+	test("unmatched apostrophe does not swallow trailing comment (F-19)", () => {
+		const patch = "@@ -12,1 +12,1 @@\n-fn f(x: &'a str) // old\n+fn f(x: &'a str) // new\n";
+		expect(touchedRangesFromPatch(patch).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([]);
+		const real = "@@ -12,1 +12,1 @@\n-let v = &'a arr[i]; // same\n+let v = &'a arr[j]; // same\n";
+		expect(touchedRangesFromPatch(real).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
+		]);
+	});
+
+	// F-20: '#' in stringification, C++ raw strings and CSS hex colours
+	// is code, while a trailing '#' comment stays neutral.
+	test("stringification, raw-string and hex '#' changes keep LEFT (F-20)", () => {
+		const stringify = "@@ -12,1 +12,1 @@\n-#define S(x) #x\n+#define S(x) #y\n";
+		expect(touchedRangesFromPatch(stringify).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
+		]);
+		const raw = '@@ -12,1 +12,1 @@\n-const char* s = R"(say "hi" #old)"; // same\n+const char* s = R"(say "hi" #new)"; // same\n';
+		expect(touchedRangesFromPatch(raw).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
+		]);
+		const hex = "@@ -12,1 +12,1 @@\n-color: #fff;\n+color: #000;\n";
+		expect(touchedRangesFromPatch(hex).filter((r) => r.side === "LEFT" && !r.anchor)).toEqual([
+			{ lineStart: 12, lineEnd: 12, side: "LEFT" },
+		]);
+	});
+
 	test("zero-count insertion anchors at the next line, once per block", () => {
 		const ranges = touchedRangesFromPatch("@@ -12,0 +13,2 @@\n+inserted\n+also inserted\n");
 		expect(ranges.filter((r) => r.side === "LEFT")).toEqual([

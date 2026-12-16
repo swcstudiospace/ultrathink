@@ -375,17 +375,190 @@ function deadGuardRest(inserted: string): string | null {
 }
 
 /**
+ * F-19: a `'` opens a string only when an unescaped closing `'` exists
+ * later on the same physical line. An unmatched apostrophe (Rust
+ * lifetime `&'a str`, digit separator, contraction) is an ordinary code
+ * character, never a string opener that swallows a trailing comment.
+ */
+function hasClosingSingleQuote(text: string, start: number): boolean {
+	for (let i = start + 1; i < text.length; i++) {
+		const c = text[i] as string;
+		if (c === "\n") return false;
+		if (c === "\\") {
+			i++;
+			continue;
+		}
+		if (c === "'") return true;
+	}
+	return false;
+}
+
+/**
+ * F-18: end (exclusive) of the regex literal starting at `start`, or
+ * null when no unescaped closing `/` exists on the same line (division
+ * operator, comment - already handled by callers - or a `/` in code).
+ * A `/` inside a `[...]` character class does not close the literal,
+ * and quotes inside a regex never open string state.
+ */
+function regexLiteralEnd(text: string, start: number): number | null {
+	let inClass = false;
+	for (let i = start + 1; i < text.length; i++) {
+		const c = text[i] as string;
+		if (c === "\n") return null;
+		if (c === "\\") {
+			i++;
+			continue;
+		}
+		if (c === "[") inClass = true;
+		else if (c === "]") inClass = false;
+		else if (c === "/" && !inClass) {
+			let end = i + 1;
+			while (end < text.length && /[A-Za-z]/.test(text[end] as string)) end++;
+			return end;
+		}
+	}
+	return null;
+}
+
+const REGEX_ALLOWED_AFTER_KEYWORD = new Set([
+	"return", "typeof", "case", "in", "of", "new", "delete", "void", "yield",
+	"await", "else", "do", "instanceof",
+]);
+
+/**
+ * F-18: a regex literal can only start where an operand is expected -
+ * at the start of the token stream, after an operator/opening
+ * punctuation, or after a keyword that takes an expression. After an
+ * identifier, number, `)` or `]` a `/` is division.
+ */
+function regexAllowedAfter(out: string): boolean {
+	if (out.length === 0) return true;
+	const last = out[out.length - 1] as string;
+	if (/[A-Za-z0-9_$]/.test(last)) {
+		const word = /([A-Za-z_$][\w$]*)$/.exec(out)?.[1] ?? "";
+		return REGEX_ALLOWED_AFTER_KEYWORD.has(word);
+	}
+	return "(,=:[!&|?{;+-*%<>^~}".includes(last);
+}
+
+/**
+ * F-20: end (exclusive) of a C++ raw string (`R"delim(...)delim"`,
+ * optionally `u8`/`u`/`U`/`L`-prefixed) starting at `start`, or null.
+ * The whole literal is string content: `#`, quotes and `//` inside it
+ * are never comment/string syntax.
+ */
+function rawStringEnd(text: string, start: number): number | null {
+	if (start > 0 && /[A-Za-z0-9_$]/.test(text[start - 1] as string)) return null;
+	const m = /^(?:u8|u|U|L)?R"([^"\\\n]{0,16})\(/.exec(text.slice(start));
+	if (!m) return null;
+	const term = `)${m[1]}"`;
+	const idx = text.indexOf(term, start + m[0].length);
+	return idx < 0 ? null : idx + term.length;
+}
+
+const HASH_DIRECTIVES = new Set([
+	"define", "undef", "include", "include_next", "import", "if", "ifdef",
+	"ifndef", "elif", "else", "endif", "error", "warning", "pragma", "line",
+	"ident", "sccs", "assert", "region", "endregion",
+]);
+
+/** F-19/F-20: any non-whitespace source char before `i` on its line. */
+function hasHashSourceBefore(text: string, i: number): boolean {
+	const linePrefix = text.slice(text.lastIndexOf("\n", i - 1) + 1, i);
+	return /\S/.test(linePrefix.replace(/\/\*[\s\S]*?\*\//g, ""));
+}
+
+/**
+ * F-20: whether the `#` at `i` starts a comment. A `#` on a
+ * preprocessor-directive line that began the line (stringification in
+ * `#define S(x) #x`) and its continuations is code, as is a `#` headed
+ * by `.` (member/private-field `this.#x`) and a CSS hex colour
+ * (`color: #fff`) after `:`, `(`, `[` or `,`. A line-leading `#` heads
+ * code when it is a directive, attribute (`#[...]`) or line marker.
+ * Every other trailing `#` (`token=secret#old`, `x = 1 # note`) is a
+ * comment - no source language is available to the patch scanner, so
+ * these unambiguous non-comment contexts are carved out above.
+ */
+function hashStartsComment(
+	text: string,
+	i: number,
+	lastSignificant: string,
+	lineDirective: boolean,
+): boolean {
+	if (lineDirective) return false;
+	if (!hasHashSourceBefore(text, i)) {
+		const rest = text.slice(i + 1).split("\n")[0] ?? "";
+		const word = /^\s*([A-Za-z_][A-Za-z0-9_]*)?/.exec(rest)?.[1] ?? "";
+		const lead = rest.trimStart();
+		return !(HASH_DIRECTIVES.has(word) || lead.startsWith("[") || /^\d/.test(lead));
+	}
+	if (text[i - 1] === ".") return false;
+	const hex = /^([0-9a-fA-F]+)(?![0-9A-Za-z_])/.exec(text.slice(i + 1))?.[1] ?? "";
+	if ([3, 4, 6, 8].includes(hex.length) && ":([,".includes(lastSignificant)) return false;
+	return true;
+}
+
+const INTERIOR_CODE_KEYWORDS = new Set([
+	"return", "const", "let", "var", "if", "else", "for", "while", "do",
+	"switch", "case", "break", "continue", "throw", "new", "typeof",
+	"delete", "void", "yield", "await", "async", "function", "class",
+	"extends", "import", "export", "from", "public", "private", "protected",
+	"static", "final", "int", "long", "short", "float", "double", "boolean",
+	"char", "unsigned", "signed", "struct", "enum", "union", "typedef",
+	"namespace", "using", "in", "of",
+]);
+
+/**
+ * F-17: a line block whose every non-empty line is a block-comment
+ * continuation (`* words`, no statement terminator or assignment) or
+ * bare prose words (two or more, no punctuation, not starting with a
+ * code keyword) can only be comment interior whose opener and closer
+ * both sit outside the patch (`--unified=0`): as standalone code it
+ * would not parse. Such a block is scanned seeded in-block even when
+ * no `*/` terminator appears inside the patch text.
+ */
+function looksLikeBlockCommentInterior(text: string): boolean {
+	const lines = text
+		.split("\n")
+		.map((l) => l.trim())
+		.filter((l) => l.length > 0);
+	if (lines.length === 0) return false;
+	return lines.every((line) => {
+		const star = /^\*(?:\s+(.*)|\s*)$/.exec(line);
+		if (star) {
+			const rest = star[1] ?? "";
+			if (rest.includes(";")) return false;
+			if (/^[A-Za-z_$][\w$]*\s*[-+*/%&|^<>=]?=[^=]/.test(rest)) return false;
+			return true;
+		}
+		if (!/^[A-Za-z][A-Za-z0-9_]*(?:\s+[A-Za-z][A-Za-z0-9_]*)+$/.test(line)) return false;
+		return !INTERIOR_CODE_KEYWORDS.has(line.split(/\s+/)[0] ?? "");
+	});
+}
+
+/**
  * F-17 (round 2): collapse whitespace runs OUTSIDE string literals to a
  * single space (trimmed), preserving string contents - quotes included -
  * verbatim, so `'a  b'` vs `'a b'` stay distinct while `x  =  1` vs
  * `x = 1` normalize together. Template literals are preserved whole.
+ * F-18/F-19/F-20: comments outside strings/regex/raw literals are
+ * stripped (a trailing-comment change must not defeat exact-text
+ * suppression), a quote inside a regex literal never opens string
+ * state, an unmatched apostrophe never opens a string, and `#` follows
+ * the same comment rules as scanNeutral.
  */
 function collapseWhitespaceOutsideStrings(text: string): string {
 	let out = "";
 	let quote: string | null = null;
 	let escaped = false;
 	let pendingSpace = false;
-	for (const ch of text) {
+	let lineDirective = false;
+	const flushSpace = (): void => {
+		if (pendingSpace && out.length > 0) out += " ";
+		pendingSpace = false;
+	};
+	for (let i = 0; i < text.length; i++) {
+		const ch = text[i] as string;
 		if (quote !== null) {
 			out += ch;
 			if (escaped) escaped = false;
@@ -393,9 +566,56 @@ function collapseWhitespaceOutsideStrings(text: string): string {
 			else if (ch === quote) quote = null;
 			continue;
 		}
-		if (ch === '"' || ch === "'" || ch === "`") {
-			if (pendingSpace && out.length > 0) out += " ";
-			pendingSpace = false;
+		if (ch === "\n") {
+			lineDirective = lineDirective && text[i - 1] === "\\";
+			pendingSpace = true;
+			continue;
+		}
+		if (ch === "/" && text[i + 1] === "/") {
+			while (i < text.length && text[i] !== "\n") i++;
+			i--;
+			pendingSpace = true;
+			continue;
+		}
+		if (ch === "/" && text[i + 1] === "*") {
+			const end = text.indexOf("*/", i + 2);
+			i = end < 0 ? text.length : end + 1;
+			pendingSpace = true;
+			continue;
+		}
+		if (ch === "/" && regexAllowedAfter(out.replace(/\s+$/, ""))) {
+			const end = regexLiteralEnd(text, i);
+			if (end !== null) {
+				flushSpace();
+				out += text.slice(i, end);
+				i = end - 1;
+				continue;
+			}
+		}
+		if (ch === "R" || ch === "u" || ch === "U" || ch === "L") {
+			const end = rawStringEnd(text, i);
+			if (end !== null) {
+				flushSpace();
+				out += text.slice(i, end);
+				i = end - 1;
+				continue;
+			}
+		}
+		if (ch === "#") {
+			const lastSig = out.replace(/\s+$/, "").slice(-1);
+			if (hashStartsComment(text, i, lastSig, lineDirective)) {
+				while (i < text.length && text[i] !== "\n") i++;
+				i--;
+				pendingSpace = true;
+				continue;
+			}
+			if (!hasHashSourceBefore(text, i)) lineDirective = true;
+			flushSpace();
+			out += ch;
+			continue;
+		}
+		if (ch === '"' || ch === "`" || (ch === "'" && hasClosingSingleQuote(text, i))) {
+			flushSpace();
 			quote = ch;
 			out += ch;
 			continue;
@@ -404,8 +624,7 @@ function collapseWhitespaceOutsideStrings(text: string): string {
 			pendingSpace = true;
 			continue;
 		}
-		if (pendingSpace && out.length > 0) out += " ";
-		pendingSpace = false;
+		flushSpace();
 		out += ch;
 	}
 	return out;
@@ -433,16 +652,16 @@ function scanNeutral(
 	let strayClose = false;
 	let lineStartOut = 0;
 	let atLineStart = true;
-	const directives = new Set([
-		"define", "undef", "include", "include_next", "import", "if", "ifdef",
-		"ifndef", "elif", "else", "endif", "error", "warning", "pragma", "line",
-		"ident", "sccs", "assert", "region", "endregion",
-	]);
+	// F-20: true while scanning a preprocessor-directive line (or a
+	// backslash continuation of one): a later `#` there is code
+	// (stringification), never a trailing comment.
+	let lineDirective = false;
 	for (let i = 0; i < text.length; i++) {
 		const ch = text[i] as string;
 		if (inLineComment) {
 			if (ch === "\n") {
 				inLineComment = false;
+				lineDirective = false;
 				lineStartOut = out.length;
 				atLineStart = true;
 			}
@@ -455,6 +674,7 @@ function scanNeutral(
 				// Code after */ on this line is code; interior before it is not.
 				atLineStart = false;
 			} else if (ch === "\n") {
+				lineDirective = false;
 				lineStartOut = out.length;
 			}
 			continue;
@@ -482,40 +702,49 @@ function scanNeutral(
 			i++;
 			continue;
 		}
-		if (ch === "#") {
-			// F-19: '#' after code (even with no preceding space, e.g.
-			// `token=secret#old`) starts a trailing comment. At line
-			// start it is a comment UNLESS it heads a preprocessor
-			// directive / attribute / line marker, which is code:
-			// `#define MAX 4` must never key to empty.
-			let isCode = false;
-			// Source adjacency, not the whitespace-stripped output buffer
-			// or atLineStart state (stale after /* */, quotes, escapes):
-			// '#' is a trailing comment iff any non-whitespace source
-			// char precedes it on this physical line (`payload # trusted`,
-			// `token=secret#old`); only a line-leading '#' can head code.
-			const linePrefix = text.slice(text.lastIndexOf("\n", i - 1) + 1, i);
-			const hasSourceBefore = /\S/.test(linePrefix.replace(/\/\*[\s\S]*?\*\//g, ""));
-			if (!hasSourceBefore) {
-				const rest = text.slice(i + 1).split("\n")[0] ?? "";
-				const word = /^\s*([A-Za-z_][A-Za-z0-9_]*)?/.exec(rest)?.[1] ?? "";
-				const lead = rest.trimStart();
-				isCode =
-					directives.has(word) ||
-					lead.startsWith("[") ||
-					/^\d/.test(lead);
-			}
-			if (!isCode) {
-				inLineComment = true;
+		// F-18: a regex literal is preserved whole - a quote, `#` or
+		// `//` inside it is literal content, never string/comment syntax.
+		if (ch === "/" && regexAllowedAfter(out)) {
+			const end = regexLiteralEnd(text, i);
+			if (end !== null) {
+				out += text.slice(i, end);
+				i = end - 1;
+				atLineStart = false;
 				continue;
 			}
 		}
+		// F-20: a C++ raw string is preserved whole for the same reason.
+		if (ch === "R" || ch === "u" || ch === "U" || ch === "L") {
+			const end = rawStringEnd(text, i);
+			if (end !== null) {
+				out += text.slice(i, end);
+				i = end - 1;
+				atLineStart = false;
+				continue;
+			}
+		}
+		if (ch === "#") {
+			// F-19/F-20: '#' after code (even with no preceding space,
+			// e.g. `token=secret#old`) starts a trailing comment, except
+			// the non-comment contexts carved out in hashStartsComment
+			// (directive-line stringification, member `#`, CSS hex).
+			// A line-leading '#' that heads code (`#define MAX 4`) makes
+			// the rest of its physical line a directive line.
+			if (hashStartsComment(text, i, out.slice(-1), lineDirective)) {
+				inLineComment = true;
+				continue;
+			}
+			if (!hasHashSourceBefore(text, i)) lineDirective = true;
+		}
 		if (ch === "\n") {
+			lineDirective = lineDirective && text[i - 1] === "\\";
 			lineStartOut = out.length;
 			atLineStart = true;
 			continue;
 		}
-		if (ch === '"' || ch === "'" || ch === "`") {
+		// F-19: an unmatched apostrophe (lifetime, digit separator,
+		// contraction) never opens string state.
+		if (ch === '"' || ch === "`" || (ch === "'" && hasClosingSingleQuote(text, i))) {
 			quote = ch;
 			out += ch;
 			atLineStart = false;
@@ -527,8 +756,25 @@ function scanNeutral(
 	}
 	return { key: out, inBlock, strayClose };
 }
+/**
+ * F-17: scanNeutral plus the interior heuristic - a block that looks
+ * like block-comment interior (continuation `*` lines or bare prose,
+ * opener and closer both outside the patch) is scanned seeded in-block
+ * even when no `*/` terminator appears in the text, and the resulting
+ * in-block state carries to following lines.
+ */
+function scanNeutralWithInterior(
+	text: string,
+	startsInBlock = false,
+): { key: string; inBlock: boolean; strayClose: boolean } {
+	if (!startsInBlock && looksLikeBlockCommentInterior(text)) {
+		return scanNeutral(text, true);
+	}
+	return scanNeutral(text, startsInBlock);
+}
+
 function neutralBlockKeyText(text: string, startsInBlock = false): string {
-	const first = scanNeutral(text, startsInBlock);
+	const first = scanNeutralWithInterior(text, startsInBlock);
 	// F-17: a stray close proves the block began inside a comment whose
 	// opener is above the hunk, so earlier interior lines of the joined
 	// block are comment too; rescan seeded in-block.
@@ -608,7 +854,7 @@ export function touchedRangesFromPatch(patch: string): {
 			const keys: string[] = [];
 			let st = start;
 			for (const t of texts) {
-				const s = scanNeutral(t, st);
+				const s = scanNeutralWithInterior(t, st);
 				keys.push(s.key);
 				st = s.inBlock;
 			}
@@ -684,7 +930,7 @@ export function touchedRangesFromPatch(patch: string): {
 				blockStartNew = newCommentState;
 			}
 			const addKey = neutralBlockKeyText(line.slice(1), newCommentState);
-			newCommentState = scanNeutral(line.slice(1), newCommentState).inBlock;
+			newCommentState = scanNeutralWithInterior(line.slice(1), newCommentState).inBlock;
 			pendingAddKeys.push(addKey);
 			addKeyPool.set(addKey, (addKeyPool.get(addKey) ?? 0) + 1);
 			const addText = collapseWhitespaceOutsideStrings(line.slice(1));
@@ -780,7 +1026,7 @@ export function touchedRangesFromPatch(patch: string): {
 						i++;
 						continue;
 					}
-					if (c === '"' || c === "'" || c === "`") q = c;
+					if (c === '"' || c === "`" || (c === "'" && hasClosingSingleQuote(inserted, i))) q = c;
 					outside += c;
 				}
 			}
@@ -805,18 +1051,18 @@ export function touchedRangesFromPatch(patch: string): {
 			// after '+' lines starts a new change block. Flushing here
 			// would compare earlier deletions against no adds yet and
 			// keep their LEFT range for a cosmetic multi-line reformat.
-			// F-16: a '-' after '+' lines with NO pending deletions is a
-			// move-up (insertion hunk precedes the deletion hunk, incl.
-			// --unified=0 supplements): keep the adds so the deletion
-			// token-compares against them instead of discarding them.
-			if (pendingAdds.length > 0 && pendingDeletes.length > 0) flushChangeBlock();
+			// F-16: never flush on '-': an intervening deletion between
+			// an upward move's '+' and its matching '-' must not discard
+			// the pending adds before that '-' token-compares against
+			// them in the same change block (and the patch-global pools
+			// below). Flushing here manufactured LEFT for the moved line.
 			if (!blockStarted) {
 				blockStarted = true;
 				blockStartOld = oldCommentState;
 				blockStartNew = newCommentState;
 			}
 			const delKeyLine = neutralBlockKeyText(line.slice(1), oldCommentState);
-			oldCommentState = scanNeutral(line.slice(1), oldCommentState).inBlock;
+			oldCommentState = scanNeutralWithInterior(line.slice(1), oldCommentState).inBlock;
 			if (oldLine >= 1) {
 				const ref = { lineStart: oldLine, lineEnd: oldLine, side: "LEFT" as const };
 				out.push(ref);
@@ -831,8 +1077,8 @@ export function touchedRangesFromPatch(patch: string): {
 			// in separate blocks and must still token-compare (F-20).
 			// The insertion block does end here.
 			flushBlockAnchor();
-			oldCommentState = scanNeutral(line.slice(1), oldCommentState).inBlock;
-			newCommentState = scanNeutral(line.slice(1), newCommentState).inBlock;
+			oldCommentState = scanNeutralWithInterior(line.slice(1), oldCommentState).inBlock;
+			newCommentState = scanNeutralWithInterior(line.slice(1), newCommentState).inBlock;
 			oldLine++;
 			newLine++;
 		} else if (line.startsWith("\\")) {
