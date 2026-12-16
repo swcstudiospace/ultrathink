@@ -1,5 +1,23 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { createLedger, isValidSnapshot, LedgerReject, releaseLock, type Ledger, type LedgerDrop, type SavingsPoint, type TokenSavingsSnapshot } from "./ledger.ts";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
+import {
+	createLedger,
+	isValidSnapshot,
+	LedgerReject,
+	releaseLock,
+	type Ledger,
+	type LedgerDrop,
+	type SavingsPoint,
+	type TokenSavingsSnapshot,
+} from "./ledger.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, spyOn, test } from "bun:test";
@@ -60,9 +78,15 @@ describe("ledger", () => {
 		ledger.load("sess");
 		const live = join(dir, "live.json");
 		const before = readFileSync(live, "utf8");
-		expect(() => ledger.record({ at: 1, source: "graph", baseline: 10, current: 3, saved: 9 })).toThrow(LedgerReject);
-		expect(() => ledger.record({ at: 1.5, source: "graph", baseline: 4, current: 0, saved: 4 })).toThrow(LedgerReject);
-		expect(() => ledger.record({ at: 1, source: "graph", baseline: -1, current: 0, saved: -1 })).toThrow(LedgerReject);
+		expect(() =>
+			ledger.record({ at: 1, source: "graph", baseline: 10, current: 3, saved: 9 }),
+		).toThrow(LedgerReject);
+		expect(() =>
+			ledger.record({ at: 1.5, source: "graph", baseline: 4, current: 0, saved: 4 }),
+		).toThrow(LedgerReject);
+		expect(() =>
+			ledger.record({ at: 1, source: "graph", baseline: -1, current: 0, saved: -1 }),
+		).toThrow(LedgerReject);
 		expect(readFileSync(live, "utf8")).toBe(before);
 		expect(mustSnapshot(ledger).points).toEqual([]);
 		expect(mustSnapshot(ledger).savedTokens).toBe(0);
@@ -80,7 +104,10 @@ describe("ledger", () => {
 		expect(snap.lastQueryMs).toBe(3);
 		expect(snap.savedTokens).toBe(snap.baselineTokens - snap.currentTokens);
 		expect(snap.savedTokens).toBe(6);
-		const live = JSON.parse(readFileSync(join(dir, "live.json"), "utf8")) as Record<string, unknown>;
+		const live = JSON.parse(readFileSync(join(dir, "live.json"), "utf8")) as Record<
+			string,
+			unknown
+		>;
 		expect(live.lastTurnMs).toBe(12);
 		expect(live.cacheHitPct).toBe(40);
 		expect(live.lastQueryMs).toBe(3);
@@ -99,7 +126,9 @@ describe("ledger", () => {
 			points: [],
 		};
 		expect(isValidSnapshot(bare, "sess")).toBe(true);
-		expect(isValidSnapshot({ ...bare, lastTurnMs: 0, cacheHitPct: 100, lastQueryMs: 0 }, "sess")).toBe(true);
+		expect(
+			isValidSnapshot({ ...bare, lastTurnMs: 0, cacheHitPct: 100, lastQueryMs: 0 }, "sess"),
+		).toBe(true);
 		expect(isValidSnapshot({ ...bare, lastTurnMs: -1 }, "sess")).toBe(false);
 		expect(isValidSnapshot({ ...bare, cacheHitPct: 101 }, "sess")).toBe(false);
 		expect(isValidSnapshot({ ...bare, lastQueryMs: 1.5 }, "sess")).toBe(false);
@@ -118,7 +147,9 @@ describe("ledger", () => {
 		expect(snap.rtkSavedTokens).toBe(15);
 		expect(snap.savedTokens).toBe(6);
 		expect(snap.savedTokens).toBe(snap.baselineTokens - snap.currentTokens);
-		const live = JSON.parse(readFileSync(join(dir, "live.json"), "utf8")) as { rtkSavedTokens?: number };
+		const live = JSON.parse(readFileSync(join(dir, "live.json"), "utf8")) as {
+			rtkSavedTokens?: number;
+		};
 		expect(live.rtkSavedTokens).toBe(15);
 		expect(isValidSnapshot({ ...snap, rtkSavedTokens: -1 }, "sess")).toBe(false);
 		expect(isValidSnapshot({ ...snap, lastPayloadChars: 1.2 }, "sess")).toBe(false);
@@ -402,7 +433,10 @@ describe("ledger", () => {
 		ledger.load("sess");
 		await ledger.flush();
 		expect(events).toEqual([
-			{ kind: "write-failed", errorClass: thrownClassName(() => mkdirSync(dir, { recursive: true })) },
+			{
+				kind: "write-failed",
+				errorClass: thrownClassName(() => mkdirSync(dir, { recursive: true })),
+			},
 			{ kind: "flush", dropped: 1 },
 		]);
 		expect(ledger.droppedWrites()).toBe(1);
@@ -412,7 +446,10 @@ describe("ledger", () => {
 		ledger.load("other");
 		await ledger.flush();
 		expect(events.slice(2)).toEqual([
-			{ kind: "write-failed", errorClass: thrownClassName(() => mkdirSync(dir, { recursive: true })) },
+			{
+				kind: "write-failed",
+				errorClass: thrownClassName(() => mkdirSync(dir, { recursive: true })),
+			},
 			{ kind: "flush", dropped: 1 },
 		]);
 		expect(ledger.droppedWrites()).toBe(2);
@@ -486,7 +523,9 @@ describe("ledger", () => {
 		ledger.load("sess");
 		await ledger.flush();
 		expect(ledger.writesCompleted()).toBe(1);
-		expect(() => ledger.record({ at: 1, source: "graph", baseline: 10, current: 3, saved: 9 })).toThrow(LedgerReject);
+		expect(() =>
+			ledger.record({ at: 1, source: "graph", baseline: 10, current: 3, saved: 9 }),
+		).toThrow(LedgerReject);
 		await ledger.flush();
 		expect(ledger.writesCompleted()).toBe(1);
 		expect(ledger.droppedWrites()).toBe(0);

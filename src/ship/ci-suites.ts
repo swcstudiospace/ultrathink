@@ -97,7 +97,6 @@ import {
 	trexQuarantineMarkerExists,
 	trexFinishTreeDigestFor,
 	killSurvivingTrexFixerProcesses,
-	trexQuarantineMarkerIsValid,
 	writeTrexQuarantineMarker,
 	trexTreeDigest,
 	trexHostSecretValues,
@@ -380,7 +379,6 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 		let scanBudgetExceeded = false;
 		const scanTooLarge = (parts: readonly string[]): boolean =>
 			scanBudgetExceeded || parts.reduce((n, p) => n + p.length, 0) > 1_048_576;
-		const fragmentSentinelCache = new Map<readonly string[], Map<string, string>>();
 		const fragmentCoverLeak = async (parts: readonly string[], s: string): Promise<boolean> => {
 			// F-45: fragments may be as small as 1 char (a credential split
 			// into labelled 1-3 char chunks across strings must tile), and
@@ -417,8 +415,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				// count from any part (exact tiling of a long credential from
 				// honest text remains implausible).
 				const smallFromAnyPart = true;
-				const labelled =
-					smallFromAnyPart || part.trim().length <= 24 + 3;
+				const labelled = smallFromAnyPart || part.trim().length <= 24 + 3;
 				for (let i = 0; i < s.length; i += 1) {
 					if (!Number.isFinite(dp[i])) continue;
 					// Longest prefix of s[i..] contained in this one part.
@@ -547,10 +544,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				if (joinedParts.includes(rot) || parts.some((p) => p.includes(rot))) return true;
 				// F-50: probe with a 3-char head so a rotation split into
 				// <=3-char fragments (no 4-char contiguous head) still gates in.
-				if (
-					joinedParts.includes(rot.slice(0, 3)) &&
-					(await fragmentCoverLeak(parts, rot))
-				)
+				if (joinedParts.includes(rot.slice(0, 3)) && (await fragmentCoverLeak(parts, rot)))
 					return true;
 			}
 			return false;
@@ -595,7 +589,9 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			return Buffer.from(out).toString("utf8");
 		};
 		const decodeFullwidth = (t: string): string =>
-			t.replace(/[\uFF01-\uFF5E\u3000]/g, (ch) => (ch === "\u3000" ? " " : String.fromCodePoint((ch.codePointAt(0) as number) - 0xfee0)));
+			t.replace(/[\uFF01-\uFF5E\u3000]/g, (ch) =>
+				ch === "\u3000" ? " " : String.fromCodePoint((ch.codePointAt(0) as number) - 0xfee0),
+			);
 		const decodeOnce = (t: string): string => decodePct(decodeHtml(decodeFullwidth(t)));
 		const decodedParts = allStrings.map(decodeOnce);
 		const encodedLeak = async (s: string): Promise<boolean> => {
@@ -1089,7 +1085,10 @@ export async function createCiSuitesSession(
 			} else {
 				// F-52: an explicit clean artefact (hasUnrestoredPaths=false)
 				// clears the early timeout quarantine, like the grace path.
-				const explicitlyClean = typeof settledArtefact === "object" && settledArtefact !== null && (settledArtefact as { hasUnrestoredPaths?: unknown }).hasUnrestoredPaths === false;
+				const explicitlyClean =
+					typeof settledArtefact === "object" &&
+					settledArtefact !== null &&
+					(settledArtefact as { hasUnrestoredPaths?: unknown }).hasUnrestoredPaths === false;
 				if (explicitlyClean && !artefactHasUnrestored(settledArtefact)) {
 					clearQuarantineCwd(cwd);
 					trexLoopQuarantined = false;
@@ -1440,8 +1439,14 @@ export async function createCiSuitesSession(
 								// during the grace must await it instead of racing it.
 								abandonedTrexLoopsByCwd.set(cwd, loopPromise);
 								loopPromise.then(
-									() => { if (abandonedTrexLoopsByCwd.get(cwd) === loopPromise) abandonedTrexLoopsByCwd.delete(cwd); },
-									() => { if (abandonedTrexLoopsByCwd.get(cwd) === loopPromise) abandonedTrexLoopsByCwd.delete(cwd); },
+									() => {
+										if (abandonedTrexLoopsByCwd.get(cwd) === loopPromise)
+											abandonedTrexLoopsByCwd.delete(cwd);
+									},
+									() => {
+										if (abandonedTrexLoopsByCwd.get(cwd) === loopPromise)
+											abandonedTrexLoopsByCwd.delete(cwd);
+									},
 								);
 								trexLoopQuarantined = true;
 								controller.abort();
@@ -1460,7 +1465,8 @@ export async function createCiSuitesSession(
 				// seam contract requires honouring AbortSignal. A late
 				// artefact is discarded; the timeout verdict below stands.
 				if (timedOut) {
-					quarantineCwdForUnrestored(cwd); trexLoopQuarantined = true;
+					quarantineCwdForUnrestored(cwd);
+					trexLoopQuarantined = true;
 					// F-45: bound the post-abort wait -- a seam that ignores
 					// AbortSignal must be abandoned after a short grace, not
 					// awaited indefinitely (blocks this and later rounds).
@@ -1550,7 +1556,11 @@ export async function createCiSuitesSession(
 					// before it returned -- a helper writing between finish()
 					// and a post-loop digest must differ from baseline, not
 					// become it. Fallback: kill survivors first, then digest.
-					try { treeDigestBeforeRedact = trexFinishTreeDigestFor(cwd); } catch { treeDigestBeforeRedact = undefined; }
+					try {
+						treeDigestBeforeRedact = trexFinishTreeDigestFor(cwd);
+					} catch {
+						treeDigestBeforeRedact = undefined;
+					}
 					// F-46/F-48: an unavailable baseline fails closed (blocks) --
 					// never re-baseline from a post-finish digest: two equal
 					// digests taken only after finish() would absorb a
@@ -1559,10 +1569,20 @@ export async function createCiSuitesSession(
 					const treeDigestUnavailable = !treeDigestBeforeRedact;
 					// F-46: also redact loop-harvested host file/env secrets.
 					const artefactSecrets = [...secrets];
-					try { for (const v of trexHostSecretValues()) if (v && !artefactSecrets.includes(v)) artefactSecrets.push(v); } catch { /* session secrets still apply */ }
+					try {
+						for (const v of trexHostSecretValues())
+							if (v && !artefactSecrets.includes(v)) artefactSecrets.push(v);
+					} catch {
+						/* session secrets still apply */
+					}
 					const redactedArtefact = await redactArtefact(loopArtefact, artefactSecrets);
 					// F-51: a fail-closed redaction (encoded/fragmented leak suspected) blocks this round and quarantines the cwd -- patch collection must never proceed on a withheld-leak artefact.
-					if (redactedArtefact === REDACT_FAIL_CLOSED || (typeof redactedArtefact === "object" && redactedArtefact !== null && (redactedArtefact as { redacted?: unknown }).redacted === true)) {
+					if (
+						redactedArtefact === REDACT_FAIL_CLOSED ||
+						(typeof redactedArtefact === "object" &&
+							redactedArtefact !== null &&
+							(redactedArtefact as { redacted?: unknown }).redacted === true)
+					) {
 						writeTrexQuarantineMarker(cwd);
 						trexLoopQuarantined = true;
 						blockedThisRound = true;
@@ -1574,11 +1594,18 @@ export async function createCiSuitesSession(
 					// write / outer patch collection); survivors or a present
 					// quarantine marker block this round and quarantine the cwd.
 					let postRedactSurvivors = false;
-					try { postRedactSurvivors = killSurvivingTrexFixerProcesses(); } catch { postRedactSurvivors = true; }
+					try {
+						postRedactSurvivors = killSurvivingTrexFixerProcesses();
+					} catch {
+						postRedactSurvivors = true;
+					}
 					let treeChangedDuringRedact = treeDigestUnavailable;
 					if (treeDigestBeforeRedact !== undefined && !treeDigestUnavailable) {
-						try { treeChangedDuringRedact = (await trexTreeDigest(cwd)) !== treeDigestBeforeRedact; }
-						catch { treeChangedDuringRedact = true; }
+						try {
+							treeChangedDuringRedact = (await trexTreeDigest(cwd)) !== treeDigestBeforeRedact;
+						} catch {
+							treeChangedDuringRedact = true;
+						}
 					}
 					if (postRedactSurvivors || treeChangedDuringRedact || trexQuarantineMarkerExists(cwd)) {
 						writeTrexQuarantineMarker(cwd);
@@ -1601,10 +1628,18 @@ export async function createCiSuitesSession(
 					// are audited too -- final kill sweep + digest vs baseline.
 					{
 						let lateSurvivors = false;
-						try { lateSurvivors = killSurvivingTrexFixerProcesses(); } catch { lateSurvivors = true; }
+						try {
+							lateSurvivors = killSurvivingTrexFixerProcesses();
+						} catch {
+							lateSurvivors = true;
+						}
 						let lateChanged = treeDigestUnavailable;
 						if (treeDigestBeforeRedact !== undefined && !treeDigestUnavailable) {
-							try { lateChanged = (await trexTreeDigest(cwd)) !== treeDigestBeforeRedact; } catch { lateChanged = true; }
+							try {
+								lateChanged = (await trexTreeDigest(cwd)) !== treeDigestBeforeRedact;
+							} catch {
+								lateChanged = true;
+							}
 						}
 						if (lateSurvivors || lateChanged) {
 							writeTrexQuarantineMarker(cwd);

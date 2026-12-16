@@ -47,10 +47,20 @@ import {
 	writeFileSync,
 	type Dirent,
 } from "node:fs";
-import { constants, homedir } from "node:os";
-import { readdir as readdirAsync, readlink as readlinkAsync, realpath as realpathAsync, stat as statAsync } from "node:fs/promises";
+import { homedir } from "node:os";
+import {
+	readdir as readdirAsync,
+	readlink as readlinkAsync,
+	realpath as realpathAsync,
+	stat as statAsync,
+} from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
-import { dangerousInterpreterFlag, isCredentialEnvName, isForbiddenRequiredArtifact, type TrexSandboxConfig } from "./config.ts";
+import {
+	dangerousInterpreterFlag,
+	isCredentialEnvName,
+	isForbiddenRequiredArtifact,
+	type TrexSandboxConfig,
+} from "./config.ts";
 import { redactSecrets } from "../../../redact.ts";
 
 // F-51 (round 3): no exit-code-to-signal mapping. Bubblewrap forwards a
@@ -97,8 +107,13 @@ export class SandboxRefusal extends Error {
  * key=value credential assignments, or a recognised secret shape) is
  * stripped even when its name passed isCredentialEnvName -- *_HOSTS,
  * *_ENDPOINT and innocuous names routinely carry such values. */
-export function isCredentialEnvValue(value: string, name?: string): boolean {
-	if (name !== undefined && /(login|username|passwd|password|credential|secret|token|b64|base64)/i.test(name) && value.length > 0) return true;
+function isCredentialEnvValue(value: string, name?: string): boolean {
+	if (
+		name !== undefined &&
+		/(login|username|passwd|password|credential|secret|token|b64|base64)/i.test(name) &&
+		value.length > 0
+	)
+		return true;
 	const trimmed = value.trim();
 	// F-48: a bare long base64/base64url/hex blob under an innocuous name is a credential payload, not config.
 	// F-50: short bare passwords/base64 credentials under innocuous names
@@ -109,7 +124,33 @@ export function isCredentialEnvValue(value: string, name?: string): boolean {
 	// need not contain a digit/symbol or be >=8 chars to be reconstructable
 	// from labelled fragments in published output. Only recognisably benign
 	// config shapes survive (paths, versions, numbers, booleans/levels).
-	const benignShort = new Set(["true", "false", "yes", "no", "on", "off", "debug", "info", "warn", "warning", "error", "trace", "test", "testing", "dev", "development", "prod", "production", "staging", "local", "linux", "darwin", "windows", "x64", "arm64"]);
+	const benignShort = new Set([
+		"true",
+		"false",
+		"yes",
+		"no",
+		"on",
+		"off",
+		"debug",
+		"info",
+		"warn",
+		"warning",
+		"error",
+		"trace",
+		"test",
+		"testing",
+		"dev",
+		"development",
+		"prod",
+		"production",
+		"staging",
+		"local",
+		"linux",
+		"darwin",
+		"windows",
+		"x64",
+		"arm64",
+	]);
 	if (!trimmed) return false;
 	if (benignShort.has(trimmed.toLowerCase())) return false;
 	if (/^\d+(?:\.\d+)*$/.test(trimmed)) return false;
@@ -134,10 +175,15 @@ export function isCredentialEnvValue(value: string, name?: string): boolean {
 	if (/\s/.test(trimmed)) return true;
 	const pathishName =
 		name !== undefined &&
-		(name === "PATH" || name === "HOME" || name === "TMPDIR" || name === "SHELL" ||
+		(name === "PATH" ||
+			name === "HOME" ||
+			name === "TMPDIR" ||
+			name === "SHELL" ||
 			/(?:^|_)(PATH|HOME|DIR|ROOT|BIN|PREFIX)$/i.test(name));
 	const strictPathList =
-		/^(\/|\.\.?\/)[A-Za-z0-9_.\-]+(\/[A-Za-z0-9_.\-]+)*(:(\/|\.\.?\/)[A-Za-z0-9_.\-]+(\/[A-Za-z0-9_.\-]+)*)*$/.test(trimmed);
+		/^(\/|\.\.?\/)[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*(:(\/|\.\.?\/)[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*)*$/.test(
+			trimmed,
+		);
 	if (strictPathList && pathishName) return false;
 	if (
 		name !== undefined &&
@@ -147,14 +193,16 @@ export function isCredentialEnvValue(value: string, name?: string): boolean {
 		return false;
 	if (
 		name === "TERM" &&
-		/^(xterm|screen|tmux|vt[0-9]+|linux|dumb|ansi|rxvt|st|alacritty|kitty|wezterm|foot|gnome|konsole|putty|cygwin|sun|hurd|cns|dtterm|aixterm|Eterm|mlterm|nsterm|iTerm|Apple_Terminal)(-[A-Za-z0-9_.]+)*$/i.test(trimmed)
+		/^(xterm|screen|tmux|vt[0-9]+|linux|dumb|ansi|rxvt|st|alacritty|kitty|wezterm|foot|gnome|konsole|putty|cygwin|sun|hurd|cns|dtterm|aixterm|Eterm|mlterm|nsterm|iTerm|Apple_Terminal)(-[A-Za-z0-9_.]+)*$/i.test(
+			trimmed,
+		)
 	)
 		return false;
 	// Any remaining non-benign shape is treated as a credential: bare
 	// alphabetic/dashed/dotted words of any length >=4 (benign short
 	// words and numbers already returned above), symbol-bearing tokens
 	// of any length, and base64/hex-like blobs.
-	if (/[^A-Za-z0-9_.\-]/.test(trimmed)) return true;
+	if (/[^A-Za-z0-9_.-]/.test(trimmed)) return true;
 	return trimmed.length >= 4 || /^[A-Za-z0-9+/=_-]+$/.test(trimmed);
 }
 
@@ -166,7 +214,12 @@ export function buildSandboxEnv(
 	let stripped = 0;
 	for (const [name, value] of Object.entries(source)) {
 		if (value === undefined) continue;
-		if (allowlist.includes(name) && !isCredentialEnvName(name) && !isCredentialEnvValue(value, name)) env[name] = value;
+		if (
+			allowlist.includes(name) &&
+			!isCredentialEnvName(name) &&
+			!isCredentialEnvValue(value, name)
+		)
+			env[name] = value;
 		else stripped += 1;
 	}
 	return { env, stripped };
@@ -503,7 +556,8 @@ export function buildTrexSandboxArgs(
 	const boundWritableRel: string[] = [];
 	for (const rawRel of opts.writablePaths ?? []) {
 		const rel = normalizeWritablePath(rawRel).path;
-		if (!rel || rel.includes("..") || rel.startsWith("/") || isForbiddenRequiredArtifact(rel)) continue;
+		if (!rel || rel.includes("..") || rel.startsWith("/") || isForbiddenRequiredArtifact(rel))
+			continue;
 		// F-28: refuse symlink components / paths escaping cwd; a bind of
 		// the symlink target would persist sandbox writes on the host.
 		const contained = containedWritableRealpath(opts.cwd, rel);
@@ -865,42 +919,114 @@ export function discoverShadowPaths(cwd: string): string[] {
 }
 
 /** F-50: async shadow discovery -- yields every 256 entries so timers (worktree-lock heartbeat) fire during large walks. Mirrors discoverShadowPaths budgets/refusals. */
-export async function discoverShadowPathsAsync(cwd: string): Promise<string[]> {
-	const out: string[] = []; let seen = 0; const deadline = Date.now() + 10_000;
-	const bareSensitiveDir = (name: string): boolean => ["secrets", "secret", "credentials", "credential"].includes(name.toLowerCase());
-	const yieldNow = async (): Promise<void> => { await new Promise<void>((r) => setImmediate(r)); };
-	const walk = async (rel: string, inheritedSensitive = false, ancestorReals: readonly string[] = []): Promise<void> => {
-		if (seen > SHADOW_MAX_ENTRIES) throw new SandboxRefusal("shadow discovery truncated (entry budget); refusing run");
-		let entries: Awaited<ReturnType<typeof readdirAsync>>;
-		try { entries = await readdirAsync(rel ? join(cwd, rel) : cwd, { withFileTypes: true }) as unknown as Dirent[]; } catch (error) {
+async function discoverShadowPathsAsync(cwd: string): Promise<string[]> {
+	const out: string[] = [];
+	let seen = 0;
+	const deadline = Date.now() + 10_000;
+	const bareSensitiveDir = (name: string): boolean =>
+		["secrets", "secret", "credentials", "credential"].includes(name.toLowerCase());
+	const yieldNow = async (): Promise<void> => {
+		await new Promise<void>((r) => setImmediate(r));
+	};
+	const walk = async (
+		rel: string,
+		inheritedSensitive = false,
+		ancestorReals: readonly string[] = [],
+	): Promise<void> => {
+		if (seen > SHADOW_MAX_ENTRIES)
+			throw new SandboxRefusal("shadow discovery truncated (entry budget); refusing run");
+		let entries: Dirent<string>[];
+		try {
+			entries = await readdirAsync(rel ? join(cwd, rel) : cwd, { withFileTypes: true });
+		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-			throw new SandboxRefusal(`shadow discovery unreadable directory "${rel || "."}"; refusing run`);
+			throw new SandboxRefusal(
+				`shadow discovery unreadable directory "${rel || "."}"; refusing run`,
+			);
 		}
-		for (const entry of entries as Dirent[]) {
+		for (const entry of entries) {
 			seen += 1;
-			if (seen > SHADOW_MAX_ENTRIES) throw new SandboxRefusal("shadow discovery truncated (entry budget); refusing run");
-			if (seen % 256 === 0) { if (Date.now() > deadline) throw new SandboxRefusal("shadow discovery deadline exceeded; refusing run"); await yieldNow(); }
+			if (seen > SHADOW_MAX_ENTRIES)
+				throw new SandboxRefusal("shadow discovery truncated (entry budget); refusing run");
+			if (seen % 256 === 0) {
+				if (Date.now() > deadline)
+					throw new SandboxRefusal("shadow discovery deadline exceeded; refusing run");
+				await yieldNow();
+			}
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
 			if (entry.isSymbolicLink()) {
-				let targetBase = ""; let targetText = ""; let targetReal = ""; let targetIsDir = false;
-				try { targetText = await readlinkAsync(join(cwd, path)); targetBase = targetText.split(/[\\/]/).pop() ?? ""; } catch { /* ignore */ }
-				try { targetReal = await realpathAsync(join(cwd, path)); targetIsDir = (await statAsync(join(cwd, path))).isDirectory(); } catch { /* broken */ }
-				const targetSegs = [...targetText.split(/[\\/]/), ...targetReal.split(/[\\/]/)].filter(Boolean);
-				const targetSensitive = isSensitiveName(targetBase) || targetSegs.some((s) => bareSensitiveDir(s)) || targetSegs.some((s) => isSensitiveName(s, true)) || targetSegs.some((s) => /(secret|credential|passwd|password|vault|token|api[-_]?key|private[-_]?key)/i.test(s));
-				if (inheritedSensitive || isSensitiveName(entry.name, targetIsDir) || isSensitiveName(entry.name) || targetSensitive) {
-					if (out.length >= SHADOW_MAX_EMITTED) throw new SandboxRefusal("shadow discovery truncated (emitted budget); refusing run");
-					out.push(path); continue;
+				let targetBase = "";
+				let targetText = "";
+				let targetReal = "";
+				let targetIsDir = false;
+				try {
+					targetText = await readlinkAsync(join(cwd, path));
+					targetBase = targetText.split(/[\\/]/).pop() ?? "";
+				} catch {
+					/* ignore */
 				}
-				if (targetIsDir && !ancestorReals.includes(targetReal)) await walk(path, inheritedSensitive || bareSensitiveDir(entry.name) || /(secret|credential|passwd|password|vault|token)/i.test(entry.name) || targetSegs.some((s) => bareSensitiveDir(s) || /(secret|credential|passwd|password|vault|token)/i.test(s)), [...ancestorReals, targetReal]);
+				try {
+					targetReal = await realpathAsync(join(cwd, path));
+					targetIsDir = (await statAsync(join(cwd, path))).isDirectory();
+				} catch {
+					/* broken */
+				}
+				const targetSegs = [...targetText.split(/[\\/]/), ...targetReal.split(/[\\/]/)].filter(
+					Boolean,
+				);
+				const targetSensitive =
+					isSensitiveName(targetBase) ||
+					targetSegs.some((s) => bareSensitiveDir(s)) ||
+					targetSegs.some((s) => isSensitiveName(s, true)) ||
+					targetSegs.some((s) =>
+						/(secret|credential|passwd|password|vault|token|api[-_]?key|private[-_]?key)/i.test(s),
+					);
+				if (
+					inheritedSensitive ||
+					isSensitiveName(entry.name, targetIsDir) ||
+					isSensitiveName(entry.name) ||
+					targetSensitive
+				) {
+					if (out.length >= SHADOW_MAX_EMITTED)
+						throw new SandboxRefusal("shadow discovery truncated (emitted budget); refusing run");
+					out.push(path);
+					continue;
+				}
+				if (targetIsDir && !ancestorReals.includes(targetReal))
+					await walk(
+						path,
+						inheritedSensitive ||
+							bareSensitiveDir(entry.name) ||
+							/(secret|credential|passwd|password|vault|token)/i.test(entry.name) ||
+							targetSegs.some(
+								(s) =>
+									bareSensitiveDir(s) || /(secret|credential|passwd|password|vault|token)/i.test(s),
+							),
+						[...ancestorReals, targetReal],
+					);
 				continue;
 			}
 			if (inheritedSensitive || isSensitiveName(entry.name, entry.isDirectory())) {
-				if (out.length >= SHADOW_MAX_EMITTED) throw new SandboxRefusal("shadow discovery truncated (emitted budget); refusing run");
-				out.push(path); continue;
+				if (out.length >= SHADOW_MAX_EMITTED)
+					throw new SandboxRefusal("shadow discovery truncated (emitted budget); refusing run");
+				out.push(path);
+				continue;
 			}
 			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git") {
-				let dirReal = path; try { dirReal = await realpathAsync(join(cwd, path)); } catch { /* lexical */ }
-				if (!ancestorReals.includes(dirReal)) await walk(path, inheritedSensitive || bareSensitiveDir(entry.name) || /(secret|credential|passwd|password|vault|token)/i.test(entry.name), [...ancestorReals, dirReal]);
+				let dirReal = path;
+				try {
+					dirReal = await realpathAsync(join(cwd, path));
+				} catch {
+					/* lexical */
+				}
+				if (!ancestorReals.includes(dirReal))
+					await walk(
+						path,
+						inheritedSensitive ||
+							bareSensitiveDir(entry.name) ||
+							/(secret|credential|passwd|password|vault|token)/i.test(entry.name),
+						[...ancestorReals, dirReal],
+					);
 			}
 		}
 	};
@@ -1011,7 +1137,8 @@ export function createSandboxRunner(
 			const spec = normalizeWritablePath(rawSpec);
 			const rel = spec.path;
 			const segs = rel.split("/").filter((s) => s.length > 0 && s !== ".");
-			if (segs.length === 0 || segs.some((s) => s === "..") || isForbiddenRequiredArtifact(rel)) continue;
+			if (segs.length === 0 || segs.some((s) => s === "..") || isForbiddenRequiredArtifact(rel))
+				continue;
 			let cur = options.cwd;
 			let symlinked = false;
 			for (const seg of segs) {
@@ -1133,290 +1260,294 @@ export function createSandboxRunner(
 		// F-45: no host scratch dir is created -- buildTrexSandboxArgs mounts
 		// a fresh tmpfs at /tmp and /tmp/scratch (TMPDIR remapped there), so a
 		// host mkdtemp dir would be unused dead weight leaking on process death.
-		return await new Promise<SandboxedRunResult>(async (resolve, reject) => {
-			let child: ReturnType<typeof spawn>;
-			try {
-				// F-45: discover shadow binds, build args, then re-discover
-				// and re-validate writable containment immediately before
-				// spawn; any drift (new/vanished shadow path, symlink swap)
-				// refuses instead of binding a stale snapshot of the tree.
-				// F-50: yield so worktree-ownership heartbeat timers run
-				// between the two synchronous shadow discoveries.
-				await new Promise<void>((r) => setImmediate(r));
-				// F-49: ONE synchronous discovery per run (was two, with only
-				// a setImmediate between them -- neither yield protects the
-				// heartbeat during a walk). The per-entry deadline inside
-				// discoverShadowPaths bounds the single walk; a second walk
-				// doubled the worst-case event-loop block.
-				const shadowPaths = await discoverShadowPathsAsync(options.cwd);
-				const bwrapArgs = buildTrexSandboxArgs(command, {
-					cwd: options.cwd,
-					env,
-					bunDir: dirname(process.execPath),
-					shadowPaths,
-					writablePaths: options.writablePaths ?? [],
-					binaryPaths: resolvedBinary ? [resolvedBinary] : [],
-				});
-				for (const rawSpec of options.writablePaths ?? []) {
-					const rel = normalizeWritablePath(rawSpec).path;
-					if (!rel || containedWritableRealpath(options.cwd, rel)) continue;
-					// F-45: missing artifact => no bind only; symlink => refuse.
-					const segs2 = rel.split("/").filter((s) => s.length > 0 && s !== ".");
-					let cur2 = options.cwd;
-					let symlinked2 = false;
-					for (const seg of segs2) {
-						cur2 = join(cur2, seg);
+		return await new Promise<SandboxedRunResult>((resolve, reject) => {
+			const start = async (): Promise<void> => {
+				let child: ReturnType<typeof spawn>;
+				try {
+					// F-45: discover shadow binds, build args, then re-discover
+					// and re-validate writable containment immediately before
+					// spawn; any drift (new/vanished shadow path, symlink swap)
+					// refuses instead of binding a stale snapshot of the tree.
+					// F-50: yield so worktree-ownership heartbeat timers run
+					// between the two synchronous shadow discoveries.
+					await new Promise<void>((r) => setImmediate(r));
+					// F-49: ONE synchronous discovery per run (was two, with only
+					// a setImmediate between them -- neither yield protects the
+					// heartbeat during a walk). The per-entry deadline inside
+					// discoverShadowPaths bounds the single walk; a second walk
+					// doubled the worst-case event-loop block.
+					const shadowPaths = await discoverShadowPathsAsync(options.cwd);
+					const bwrapArgs = buildTrexSandboxArgs(command, {
+						cwd: options.cwd,
+						env,
+						bunDir: dirname(process.execPath),
+						shadowPaths,
+						writablePaths: options.writablePaths ?? [],
+						binaryPaths: resolvedBinary ? [resolvedBinary] : [],
+					});
+					for (const rawSpec of options.writablePaths ?? []) {
+						const rel = normalizeWritablePath(rawSpec).path;
+						if (!rel || containedWritableRealpath(options.cwd, rel)) continue;
+						// F-45: missing artifact => no bind only; symlink => refuse.
+						const segs2 = rel.split("/").filter((s) => s.length > 0 && s !== ".");
+						let cur2 = options.cwd;
+						let symlinked2 = false;
+						for (const seg of segs2) {
+							cur2 = join(cur2, seg);
+							try {
+								if (lstatSync(cur2).isSymbolicLink()) symlinked2 = true;
+							} catch {
+								break;
+							}
+						}
+						if (symlinked2)
+							throw new SandboxRefusal(
+								`writable artifact "${rel}" failed spawn-time revalidation; refusing run`,
+							);
+					}
+					child = spawn("bwrap", bwrapArgs, {
+						cwd: options.cwd,
+						env: {},
+						stdio: ["ignore", "pipe", "pipe"],
+						detached: true,
+					});
+				} catch (error) {
+					cleanupPrecreated();
+					const code = (error as NodeJS.ErrnoException).code;
+					if (code === "E2BIG") {
+						// PR-tree-forced argv overflow is scored, never a trusted env gap.
+						resolve({
+							exitCode: null,
+							stdout: "",
+							stderr: "Error: spawn bwrap E2BIG argument list too long",
+							timedOut: false,
+							memoryExceeded: false,
+							outputExceeded: false,
+							spawnFailed: false,
+							memoryEnforced: false,
+							envNames: Object.keys(env).sort(),
+							envStripped: stripped,
+							durationMs: Date.now() - started,
+						});
+						return;
+					}
+					reject(error instanceof Error ? error : new Error(String(error)));
+					return;
+				}
+				let stdout = "";
+				let stderr = "";
+				// F-34: stateful decoders buffer partial multibyte sequences
+				// across pipe chunks (and the cap slice) instead of corrupting
+				// them into U+FFFD per independent chunk decode.
+				const stdoutDecoder = new StringDecoder("utf8");
+				const stderrDecoder = new StringDecoder("utf8");
+				let stdoutBytes = 0;
+				let stderrBytes = 0;
+				let timedOut = false;
+				let aborted = false;
+				let memoryExceeded = false;
+				let outputExceeded = false;
+				let spawnFailed = false;
+				let memoryEnforced = false;
+				let memoryEnumerationFailed = false;
+				let settled = false;
+				let killSent = false;
+				let termSignal: string | null = null;
+				let grace: ReturnType<typeof setTimeout> | undefined;
+				const killGroup = (): void => {
+					if (killSent) return;
+					killSent = true;
+					termSignal = "SIGKILL";
+					// Kill every known descendant (incl. detached grandchildren
+					// in their own process group) by pid, best-effort via /proc.
+					// Inside the pid namespace a double-forked grandchild is
+					// reparented to the ns init and dies with the namespace too.
+					if (child.pid !== undefined) {
+						for (const pid of descendantPids(child.pid).pids.reverse()) {
+							try {
+								process.kill(pid, "SIGKILL");
+							} catch {
+								// Already exited between enumeration and kill.
+							}
+						}
 						try {
-							if (lstatSync(cur2).isSymbolicLink()) symlinked2 = true;
+							process.kill(-child.pid, "SIGKILL");
 						} catch {
-							break;
+							// Process group already gone.
 						}
 					}
-					if (symlinked2)
-						throw new SandboxRefusal(
-							`writable artifact "${rel}" failed spawn-time revalidation; refusing run`,
-						);
-				}
-				child = spawn("bwrap", bwrapArgs, {
-					cwd: options.cwd,
-					env: {},
-					stdio: ["ignore", "pipe", "pipe"],
-					detached: true,
-				});
-			} catch (error) {
-				cleanupPrecreated();
-				const code = (error as NodeJS.ErrnoException).code;
-				if (code === "E2BIG") {
-					// PR-tree-forced argv overflow is scored, never a trusted env gap.
+					try {
+						child.kill("SIGKILL");
+					} catch {
+						// Child already settled.
+					}
+					child.stdout?.destroy();
+					child.stderr?.destroy();
+					// F-53: do not settle on a fixed 250ms grace while a
+					// setsid/reparented grandchild may still be alive and
+					// writing to writable binds. Re-kill enumerated
+					// descendants until none remain (bounded at 2s); inside
+					// the pid namespace they also die with the namespace.
+					const graceDeadline = Date.now() + 2_000;
+					const graceTick = (): void => {
+						if (settled) return;
+						if (child.pid !== undefined) {
+							const { pids: remaining } = descendantPids(child.pid);
+							for (const pid of remaining.reverse()) {
+								try {
+									process.kill(pid, "SIGKILL");
+								} catch {
+									/* already exited */
+								}
+							}
+							if (remaining.length > 0 && Date.now() < graceDeadline) {
+								grace = setTimeout(graceTick, 50);
+								return;
+							}
+						}
+						finish(null);
+					};
+					grace = setTimeout(graceTick, 50);
+				};
+				const onAbort = (): void => {
+					if (settled) return;
+					aborted = true;
+					killGroup();
+				};
+				const finish = (exitCode: number | null, signal: string | null = null) => {
+					if (settled) return;
+					settled = true;
+					// F-45: never leak the abort listener -- a later abort on a
+					// reused signal must not re-enter killGroup() for a settled run.
+					options.signal?.removeEventListener("abort", onAbort);
+					// F-50: bwrap forwards a signal-killed child as exit 128+signo
+					// (e.g. self-SIGTERM -> 143). Map it back to the signal (137
+					// stays ambiguous/unmapped) so classify takes the signal path
+					// instead of the generic no-error-lines path.
+					// F-51 (round 3): preserve the numeric exit code verbatim;
+					// signal is set only for an observed/own signal death.
+					// F-50: bwrap forwards a signal-killed child as exit 128+signo;
+					// map it back (exitCode null + signal) except 137/SIGKILL,
+					// which stays a plain numeric exit (OOM/plain exit(137) are
+					// indistinguishable -- see the F-51 test).
+					// F-50: never infer a signal from a numeric code: a plain
+					// exit(143) is indistinguishable from a forwarded SIGTERM.
+					const mappedSignal = signal ?? termSignal;
+					const effectiveExitCode = exitCode;
+					// F-45: no cleanupPrecreated() here -- untouched placeholders
+					// are removed by the loop's restore handling AFTER
+					// classify(), so a legitimately produced empty artifact
+					// (e.g. an empty dir) is not deleted before classify sees it.
+					if (grace !== undefined) clearTimeout(grace);
+					clearTimeout(timer);
+					clearInterval(poll);
+					// F-58: a secret straddling the byte cap is sliced mid-token
+					// and its fragment no longer matches redaction patterns.
+					// On overflow, drop the trailing partial line/word (the
+					// cap-edge fragment) before redaction/publication.
+					const dropCapFragment = (s: string): string => {
+						if (!outputExceeded) return s;
+						const cut = Math.max(s.lastIndexOf("\n"), s.lastIndexOf(" "));
+						return cut > 0 ? s.slice(0, cut) : "";
+					};
 					resolve({
-						exitCode: null,
-						stdout: "",
-						stderr: "Error: spawn bwrap E2BIG argument list too long",
-						timedOut: false,
-						memoryExceeded: false,
-						outputExceeded: false,
-						spawnFailed: false,
-						memoryEnforced: false,
+						exitCode: effectiveExitCode,
+						signal: mappedSignal,
+						stdout: redactSecrets(dropCapFragment(stdout)),
+						stderr: redactSecrets(dropCapFragment(stderr)),
+						timedOut,
+						aborted,
+						memoryExceeded,
+						outputExceeded,
+						spawnFailed,
+						memoryEnforced,
+						memoryEnumerationFailed,
 						envNames: Object.keys(env).sort(),
 						envStripped: stripped,
 						durationMs: Date.now() - started,
 					});
-					return;
-				}
-				reject(error instanceof Error ? error : new Error(String(error)));
-				return;
-			}
-			let stdout = "";
-			let stderr = "";
-			// F-34: stateful decoders buffer partial multibyte sequences
-			// across pipe chunks (and the cap slice) instead of corrupting
-			// them into U+FFFD per independent chunk decode.
-			const stdoutDecoder = new StringDecoder("utf8");
-			const stderrDecoder = new StringDecoder("utf8");
-			let stdoutBytes = 0;
-			let stderrBytes = 0;
-			let timedOut = false;
-			let aborted = false;
-			let memoryExceeded = false;
-			let outputExceeded = false;
-			let spawnFailed = false;
-			let memoryEnforced = false;
-			let memoryEnumerationFailed = false;
-			let settled = false;
-			let killSent = false;
-			let termSignal: string | null = null;
-			let grace: ReturnType<typeof setTimeout> | undefined;
-			const killGroup = (): void => {
-				if (killSent) return;
-				killSent = true;
-				termSignal = "SIGKILL";
-				// Kill every known descendant (incl. detached grandchildren
-				// in their own process group) by pid, best-effort via /proc.
-				// Inside the pid namespace a double-forked grandchild is
-				// reparented to the ns init and dies with the namespace too.
-				if (child.pid !== undefined) {
-					for (const pid of descendantPids(child.pid).pids.reverse()) {
-						try {
-							process.kill(pid, "SIGKILL");
-						} catch {
-							// Already exited between enumeration and kill.
+				};
+				const timer = setTimeout(() => {
+					timedOut = true;
+					killGroup();
+				}, config.timeoutMs);
+				const poll = setInterval(() => {
+					if (child.pid === undefined) return;
+					// Sum RSS over the whole descendant tree: a detached
+					// grandchild must not evade the memory budget.
+					let totalKb = 0;
+					let seen = false;
+					const { pids: descendants, complete } = descendantPids(child.pid);
+					// F-47: reflect THIS poll only -- a transient incomplete poll
+					// must not latch unenforced across later complete polls.
+					memoryEnumerationFailed = !complete;
+					for (const pid of [child.pid, ...descendants]) {
+						const rssKb = readRssKb(pid);
+						if (rssKb !== undefined) {
+							seen = true;
+							totalKb += rssKb;
 						}
+						// F-52: an unreadable RSS for an enumerated pid is usually
+						// the normal race of a short-lived descendant exiting
+						// between enumeration and read -- skip that pid only. Only
+						// tree-enumeration failure (!complete above) marks memory
+						// unenforced, never a per-pid read race.
 					}
-					try {
-						process.kill(-child.pid, "SIGKILL");
-					} catch {
-						// Process group already gone.
+					if (!seen) return;
+					memoryEnforced = !memoryEnumerationFailed;
+					if (totalKb / 1024 > config.maxMemoryMb) {
+						memoryExceeded = true;
+						killGroup();
 					}
-				}
-				try {
-					child.kill("SIGKILL");
-				} catch {
-					// Child already settled.
-				}
-				child.stdout?.destroy();
-				child.stderr?.destroy();
-				// F-53: do not settle on a fixed 250ms grace while a
-				// setsid/reparented grandchild may still be alive and
-				// writing to writable binds. Re-kill enumerated
-				// descendants until none remain (bounded at 2s); inside
-				// the pid namespace they also die with the namespace.
-				const graceDeadline = Date.now() + 2_000;
-				const graceTick = (): void => {
-					if (settled) return;
-					if (child.pid !== undefined) {
-						const { pids: remaining } = descendantPids(child.pid);
-						for (const pid of remaining.reverse()) {
-							try {
-								process.kill(pid, "SIGKILL");
-							} catch {
-								/* already exited */
-							}
-						}
-						if (remaining.length > 0 && Date.now() < graceDeadline) {
-							grace = setTimeout(graceTick, 50);
-							return;
-						}
+				}, 50);
+				options.signal?.addEventListener("abort", onAbort, { once: true });
+				if (options.signal?.aborted) onAbort();
+				const onData = (isStdout: boolean, chunk: Buffer): void => {
+					// F-21: cap accounting is in BYTES (chunk.byteLength), not
+					// decoded-string characters (multibyte UTF-8 is up to
+					// 4 bytes/char); slicing is by byte subarray.
+					const curBytes = isStdout ? stdoutBytes : stderrBytes;
+					const exceedsCap = curBytes + chunk.byteLength > cap;
+					if (curBytes < cap) {
+						const kept = (isStdout ? stdoutDecoder : stderrDecoder).write(
+							chunk.subarray(0, cap - curBytes),
+						);
+						if (isStdout) stdout += kept;
+						else stderr += kept;
 					}
+					if (isStdout) stdoutBytes += chunk.byteLength;
+					else stderrBytes += chunk.byteLength;
+					if (exceedsCap) {
+						outputExceeded = true;
+						killGroup();
+					}
+				};
+				child.stdout?.on("data", (chunk: Buffer) => onData(true, chunk));
+				child.stderr?.on("data", (chunk: Buffer) => onData(false, chunk));
+				child.on("error", (error) => {
+					if ((error as NodeJS.ErrnoException).code === "ENOENT" && !settled) {
+						// bubblewrap missing: fail closed, never fall back to a
+						// bare host-uid spawn of PR code.
+						settled = true;
+						options.signal?.removeEventListener("abort", onAbort);
+						// F-47: like finish()/sync-throw, drop runner placeholders.
+						cleanupPrecreated();
+						clearTimeout(timer);
+						clearInterval(poll);
+						reject(
+							new SandboxRefusal("bubblewrap unavailable; refusing unsandboxed run (fail-closed)"),
+						);
+						return;
+					}
+					// E2BIG (PR-forced ARG_MAX overflow) is scored, not an env gap.
+					if ((error as NodeJS.ErrnoException).code !== "E2BIG") spawnFailed = true;
+					if (stderr.length < cap)
+						stderr = `${stderr}${error.name}: ${error.message}`.slice(0, cap);
 					finish(null);
-				};
-				grace = setTimeout(graceTick, 50);
-			};
-			const onAbort = (): void => {
-				if (settled) return;
-				aborted = true;
-				killGroup();
-			};
-			const finish = (exitCode: number | null, signal: string | null = null) => {
-				if (settled) return;
-				settled = true;
-				// F-45: never leak the abort listener -- a later abort on a
-				// reused signal must not re-enter killGroup() for a settled run.
-				options.signal?.removeEventListener("abort", onAbort);
-				// F-50: bwrap forwards a signal-killed child as exit 128+signo
-				// (e.g. self-SIGTERM -> 143). Map it back to the signal (137
-				// stays ambiguous/unmapped) so classify takes the signal path
-				// instead of the generic no-error-lines path.
-				// F-51 (round 3): preserve the numeric exit code verbatim;
-				// signal is set only for an observed/own signal death.
-				// F-50: bwrap forwards a signal-killed child as exit 128+signo;
-				// map it back (exitCode null + signal) except 137/SIGKILL,
-				// which stays a plain numeric exit (OOM/plain exit(137) are
-				// indistinguishable -- see the F-51 test).
-				// F-50: never infer a signal from a numeric code: a plain
-				// exit(143) is indistinguishable from a forwarded SIGTERM.
-				const mappedSignal = signal ?? termSignal;
-				const effectiveExitCode = exitCode;
-				// F-45: no cleanupPrecreated() here -- untouched placeholders
-				// are removed by the loop's restore handling AFTER
-				// classify(), so a legitimately produced empty artifact
-				// (e.g. an empty dir) is not deleted before classify sees it.
-				if (grace !== undefined) clearTimeout(grace);
-				clearTimeout(timer);
-				clearInterval(poll);
-				// F-58: a secret straddling the byte cap is sliced mid-token
-				// and its fragment no longer matches redaction patterns.
-				// On overflow, drop the trailing partial line/word (the
-				// cap-edge fragment) before redaction/publication.
-				const dropCapFragment = (s: string): string => {
-					if (!outputExceeded) return s;
-					const cut = Math.max(s.lastIndexOf("\n"), s.lastIndexOf(" "));
-					return cut > 0 ? s.slice(0, cut) : "";
-				};
-				resolve({
-					exitCode: effectiveExitCode,
-					signal: mappedSignal,
-					stdout: redactSecrets(dropCapFragment(stdout)),
-					stderr: redactSecrets(dropCapFragment(stderr)),
-					timedOut,
-					aborted,
-					memoryExceeded,
-					outputExceeded,
-					spawnFailed,
-					memoryEnforced,
-					memoryEnumerationFailed,
-					envNames: Object.keys(env).sort(),
-					envStripped: stripped,
-					durationMs: Date.now() - started,
 				});
+				child.on("close", (code, signal) => finish(code, signal));
 			};
-			const timer = setTimeout(() => {
-				timedOut = true;
-				killGroup();
-			}, config.timeoutMs);
-			const poll = setInterval(() => {
-				if (child.pid === undefined) return;
-				// Sum RSS over the whole descendant tree: a detached
-				// grandchild must not evade the memory budget.
-				let totalKb = 0;
-				let seen = false;
-				const { pids: descendants, complete } = descendantPids(child.pid);
-				// F-47: reflect THIS poll only -- a transient incomplete poll
-				// must not latch unenforced across later complete polls.
-				memoryEnumerationFailed = !complete;
-				for (const pid of [child.pid, ...descendants]) {
-					const rssKb = readRssKb(pid);
-					if (rssKb !== undefined) {
-						seen = true;
-						totalKb += rssKb;
-					}
-					// F-52: an unreadable RSS for an enumerated pid is usually
-					// the normal race of a short-lived descendant exiting
-					// between enumeration and read -- skip that pid only. Only
-					// tree-enumeration failure (!complete above) marks memory
-					// unenforced, never a per-pid read race.
-				}
-				if (!seen) return;
-				memoryEnforced = !memoryEnumerationFailed;
-				if (totalKb / 1024 > config.maxMemoryMb) {
-					memoryExceeded = true;
-					killGroup();
-				}
-			}, 50);
-			options.signal?.addEventListener("abort", onAbort, { once: true });
-			if (options.signal?.aborted) onAbort();
-			const onData = (isStdout: boolean, chunk: Buffer): void => {
-				// F-21: cap accounting is in BYTES (chunk.byteLength), not
-				// decoded-string characters (multibyte UTF-8 is up to
-				// 4 bytes/char); slicing is by byte subarray.
-				const curBytes = isStdout ? stdoutBytes : stderrBytes;
-				const exceedsCap = curBytes + chunk.byteLength > cap;
-				if (curBytes < cap) {
-					const kept = (isStdout ? stdoutDecoder : stderrDecoder).write(
-						chunk.subarray(0, cap - curBytes),
-					);
-					if (isStdout) stdout += kept;
-					else stderr += kept;
-				}
-				if (isStdout) stdoutBytes += chunk.byteLength;
-				else stderrBytes += chunk.byteLength;
-				if (exceedsCap) {
-					outputExceeded = true;
-					killGroup();
-				}
-			};
-			child.stdout?.on("data", (chunk: Buffer) => onData(true, chunk));
-			child.stderr?.on("data", (chunk: Buffer) => onData(false, chunk));
-			child.on("error", (error) => {
-				if ((error as NodeJS.ErrnoException).code === "ENOENT" && !settled) {
-					// bubblewrap missing: fail closed, never fall back to a
-					// bare host-uid spawn of PR code.
-					settled = true;
-					options.signal?.removeEventListener("abort", onAbort);
-					// F-47: like finish()/sync-throw, drop runner placeholders.
-					cleanupPrecreated();
-					clearTimeout(timer);
-					clearInterval(poll);
-					reject(
-						new SandboxRefusal("bubblewrap unavailable; refusing unsandboxed run (fail-closed)"),
-					);
-					return;
-				}
-				// E2BIG (PR-forced ARG_MAX overflow) is scored, not an env gap.
-				if ((error as NodeJS.ErrnoException).code !== "E2BIG") spawnFailed = true;
-				if (stderr.length < cap) stderr = `${stderr}${error.name}: ${error.message}`.slice(0, cap);
-				finish(null);
-			});
-			child.on("close", (code, signal) => finish(code, signal));
+			start().catch(reject);
 		});
 	};
 }

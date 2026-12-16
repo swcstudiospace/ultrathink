@@ -310,63 +310,71 @@ export function dangerousInterpreterFlag(
 export function isCredentialEnvName(name: string): boolean {
 	const n = name.trim();
 	if (!n) return true;
-	return /(^|[_-])(token|tokens|secret|secrets|password|passwd|credentials?|oauth|auth[_-]?token|access[_-]?key|private[_-]?key|api[_-]?key|session[_-]?key|client[_-]?secret)([_-]|$)/i.test(n)
-		|| /(token|secret|passwd|password|credential|oauth)/i.test(n)
+	return (
+		/(^|[_-])(token|tokens|secret|secrets|password|passwd|credentials?|oauth|auth[_-]?token|access[_-]?key|private[_-]?key|api[_-]?key|session[_-]?key|client[_-]?secret)([_-]|$)/i.test(
+			n,
+		) ||
+		/(token|secret|passwd|password|credential|oauth)/i.test(n) ||
 		// F-45: fail-closed segment/substring coverage for novel credential
 		// names a denylist of exact suffixes missed (SERVICE_ACCOUNT_KEY_FILE
 		// has KEY as a mid-name segment, DB_CONN/APP_CONN_STR carry CONN,
 		// DBPASS/PGPASS/PASSWD_FILE carry PASS without a delimiter).
-		|| /(^|[_-])key([_-]|$)/i.test(n)
-		|| /(connstr|connection[_-]?str|conn[_-]?str)/i.test(n)
-		|| /(^|[_-])conn([_-]|$)/i.test(n)
-		|| /(^|[_-])(dsn|bearer|cookie|session|auth|private)([_-]|$)/i.test(n)
-		|| /pass/i.test(n)
-		|| /_key$/i.test(n) && !/^(MONKEY|TURKEY|KEYSTONE)$/i.test(n)
+		/(^|[_-])key([_-]|$)/i.test(n) ||
+		/(connstr|connection[_-]?str|conn[_-]?str)/i.test(n) ||
+		/(^|[_-])conn([_-]|$)/i.test(n) ||
+		/(^|[_-])(dsn|bearer|cookie|session|auth|private)([_-]|$)/i.test(n) ||
+		/pass/i.test(n) ||
+		(/_key$/i.test(n) && !/^(MONKEY|TURKEY|KEYSTONE)$/i.test(n)) ||
 		// F-50: URL-shaped/connection credential names and auth headers
 		// carry secrets without any token/secret/password substring.
-		|| /^(AUTHORIZATION|AUTHORISATION|DSN|DATABASE_URL|DATABASE_URI|DB_URL|DB_URI|CONNECTION_STRING|CONNECTION_URL|CONNECTION_URI|REDIS_URL|REDIS_URI|MONGO_URL|MONGO_URI|MONGODB_URL|MONGODB_URI|MYSQL_URL|POSTGRES_URL|POSTGRESQL_URL|AMQP_URL|JDBC_URL)$/i.test(n)
-		|| /(database|datasource|db|redis|postgres(?:ql)?|mysql|mongo(?:db)?|amqp|ldap|jdbc)[_-]?(url|uri|dsn)$/i.test(n)
+		/^(AUTHORIZATION|AUTHORISATION|DSN|DATABASE_URL|DATABASE_URI|DB_URL|DB_URI|CONNECTION_STRING|CONNECTION_URL|CONNECTION_URI|REDIS_URL|REDIS_URI|MONGO_URL|MONGO_URI|MONGODB_URL|MONGODB_URI|MYSQL_URL|POSTGRES_URL|POSTGRESQL_URL|AMQP_URL|JDBC_URL)$/i.test(
+			n,
+		) ||
+		/(database|datasource|db|redis|postgres(?:ql)?|mysql|mongo(?:db)?|amqp|ldap|jdbc)[_-]?(url|uri|dsn)$/i.test(
+			n,
+		) ||
 		// F-45: generic *_URL/*_URI (any prefix, multi-char separators such
 		// as DB__URL) can embed user:password@ credentials; header-shaped
 		// names (OTEL_EXPORTER_OTLP_HEADERS) carry api-key headers.
-		|| /(^|[_-]+)(url|uri)([_-]+|$)/i.test(n)
-		|| /(^|[_-])headers?([_-]|$)/i.test(n)
-		|| /(^|[_-])otel([_-]|$)/i.test(n)
-		|| /(^|[_-])connection[_-]?string([_-]|$)/i.test(n)
-		|| /(^|[_-])(authorization|authorisation|bearer|cookie|passphrase|pwd|pass)([_-]|$)/i.test(n)
-		|| /basic[_-]?auth/i.test(n)
+		/(^|[_-]+)(url|uri)([_-]+|$)/i.test(n) ||
+		/(^|[_-])headers?([_-]|$)/i.test(n) ||
+		/(^|[_-])otel([_-]|$)/i.test(n) ||
+		/(^|[_-])connection[_-]?string([_-]|$)/i.test(n) ||
+		/(^|[_-])(authorization|authorisation|bearer|cookie|passphrase|pwd|pass)([_-]|$)/i.test(n) ||
+		/basic[_-]?auth/i.test(n) ||
 		// F-51: unambiguous credential names with no token/secret/pass
 		// segment (JWT/API_JWT, MNEMONIC, SEED_PHRASE, TOTP, OTP).
-		|| /jwt/i.test(n)
-		|| /mnemonic/i.test(n)
-		|| /totp/i.test(n)
-		|| /(^|[_-])otp([_-]|$)/i.test(n)
-		|| /(^|[_-])seed([_-]|$)/i.test(n)
-		|| /seed[_-]?phrase/i.test(n)
+		/jwt/i.test(n) ||
+		/mnemonic/i.test(n) ||
+		/totp/i.test(n) ||
+		/(^|[_-])otp([_-]|$)/i.test(n) ||
+		/(^|[_-])seed([_-]|$)/i.test(n) ||
+		/seed[_-]?phrase/i.test(n) ||
 		// F-45: proxy values carry user:pass@ credentials; concatenated
 		// *_URL/*_URI names (CACHEURL, WEBHOOKURL) embed credentials with
 		// no delimiter segment; *_HOSTS/*_ENDPOINT values embed user:pass@
 		// or api keys. All fail closed by name; buildSandboxEnv also
 		// value-checks whatever passes.
-		|| /proxy/i.test(n)
-		|| /(url|uri)$/i.test(n)
-		|| /(^|[_-])hosts?([_-]|$)/i.test(n)
-		|| /hosts$/i.test(n)
-		|| /endpoint/i.test(n)
+		/proxy/i.test(n) ||
+		/(url|uri)$/i.test(n) ||
+		/(^|[_-])hosts?([_-]|$)/i.test(n) ||
+		/hosts$/i.test(n) ||
+		/endpoint/i.test(n) ||
 		// F-45 (round 5): delimiter-free concatenations -- DB_CREDS/CREDS,
 		// SESSIONID, COOKIES, MYAPIKEY carry credentials with no segment,
 		// substring token/secret/pass, url/uri/host/endpoint or proxy match.
-		|| /cred/i.test(n)
-		|| /session/i.test(n)
-		|| /cookie/i.test(n)
-		|| /apikey/i.test(n)
-		|| /(^|[_-])auth([_-]|$)/i.test(n)
+		/cred/i.test(n) ||
+		/session/i.test(n) ||
+		/cookie/i.test(n) ||
+		/apikey/i.test(n) ||
+		/(^|[_-])auth([_-]|$)/i.test(n) ||
 		// F-48: login-shaped names carry bare/base64 credentials regardless of value shape.
-		|| /login/i.test(n)
-		|| /(^|[_-])b64([_-]|$)/i.test(n)
-		|| /base64/i.test(n)
-		|| /(^|[_-])username([_-]|$)/i.test(n)
-		|| n === "AUTH";
+		/login/i.test(n) ||
+		/(^|[_-])b64([_-]|$)/i.test(n) ||
+		/base64/i.test(n) ||
+		/(^|[_-])username([_-]|$)/i.test(n) ||
+		n === "AUTH"
+	);
 }
 /** F-45: a required artifact must never be a CI-workflow, VCS, credential, or harness path -- writable binds there would persist PR writes into the collected patch. */
 export function isForbiddenRequiredArtifact(path: string): boolean {
@@ -375,24 +383,83 @@ export function isForbiddenRequiredArtifact(path: string): boolean {
 	const segs = norm.split("/").filter((s) => s.length > 0 && s !== ".");
 	const base = (segs[segs.length - 1] ?? "").toLowerCase();
 	if (segs.some((s) => s === ".git" || s === ".github" || s === "node_modules")) return true;
-	if (/^(?:\.env(?:\.|$)|.*\.envrc?$)/i.test(base) || /\.(pem|key|p12|pfx|keystore)$/i.test(base)) return true;
-	if (["package.json", "bunfig.toml", "pyproject.toml", "cargo.toml", "uv.toml", "uv.lock", "deno.lock", "poetry.lock", "pipfile.lock", "cargo.lock", "gemfile.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "go.mod", "deno.json", "deno.jsonc", "pixi.lock", "npm-shrinkwrap.json", "conda-lock.yml", "conda-lock.yaml", "conda-lock.lock"].includes(base)) return true;
+	if (/^(?:\.env(?:\.|$)|.*\.envrc?$)/i.test(base) || /\.(pem|key|p12|pfx|keystore)$/i.test(base))
+		return true;
+	if (
+		[
+			"package.json",
+			"bunfig.toml",
+			"pyproject.toml",
+			"cargo.toml",
+			"uv.toml",
+			"uv.lock",
+			"deno.lock",
+			"poetry.lock",
+			"pipfile.lock",
+			"cargo.lock",
+			"gemfile.lock",
+			"package-lock.json",
+			"yarn.lock",
+			"pnpm-lock.yaml",
+			"go.mod",
+			"deno.json",
+			"deno.jsonc",
+			"pixi.lock",
+			"npm-shrinkwrap.json",
+			"conda-lock.yml",
+			"conda-lock.yaml",
+			"conda-lock.lock",
+		].includes(base)
+	)
+		return true;
 	// F-51: generic lockfile rule -- any *lock*/*shrinkwrap* basename directs
 	// the next install at resolved package sources/hashes, so it must never
 	// be a writable required artifact (pixi.lock, npm-shrinkwrap.json,
 	// conda-lock.yml, and every future lockfile shape alike).
-	if (/\.lock$/i.test(base) || /(?:^|[-_.])lock(?:file)?(?:\.|$)/i.test(base) || /shrinkwrap/i.test(base)) return true;
+	if (
+		/\.lock$/i.test(base) ||
+		/(?:^|[-_.])lock(?:file)?(?:\.|$)/i.test(base) ||
+		/shrinkwrap/i.test(base)
+	)
+		return true;
 	// F-46 (round 5): executable build wiring isForbiddenFixerFile forbids
 	// for fixers must never be a writable required artifact either.
-	if (["build.sbt", "pom.xml", "build.gradle", "build.gradle.kts", ".gitmodules", "pnpm-workspace.yaml", "pnpm-workspace.yml"].includes(base)) return true;
+	if (
+		[
+			"build.sbt",
+			"pom.xml",
+			"build.gradle",
+			"build.gradle.kts",
+			".gitmodules",
+			"pnpm-workspace.yaml",
+			"pnpm-workspace.yml",
+		].includes(base)
+	)
+		return true;
 	if (/^pnpmfile(?:[._-].*)?$/i.test(base)) return true;
 	if (segs.some((s) => s.toLowerCase() === ".cargo")) return true;
 	if (segs.some((s) => s.toLowerCase() === "patches") && /\.patch$/i.test(base)) return true;
 	if (/\.patch$/i.test(base) && segs.some((s) => /patch/i.test(s))) return true;
-	if (segs.some((s) => /^(?:test|tests|__tests__|fixture|fixtures|__fixtures__|snapshots?|__snapshots__|__mocks__|mocks?|e2e|cypress|playwright|spec|specs)$/i.test(s))) return true;
+	if (
+		segs.some((s) =>
+			/^(?:test|tests|__tests__|fixture|fixtures|__fixtures__|snapshots?|__snapshots__|__mocks__|mocks?|e2e|cypress|playwright|spec|specs)$/i.test(
+				s,
+			),
+		)
+	)
+		return true;
 	if (/\.(test|spec)\.[^/]+$/.test(base) || base.endsWith(".snap")) return true;
-	if (/^(?:jest|vitest|playwright|cypress)(\.config)?\./.test(base) || /^tsconfig(\..+)?\.json$/.test(base)) return true;
-	if (/^(?:procfile|earthfile|jenkinsfile)(?:[._-].*)?$/i.test(base) || /^\.gitlab-ci\.ya?ml$/.test(base) || /^(?:taskfile|rakefile|gnumakefile|makefile)(?:[._-].*)?$/i.test(base)) return true;
+	if (
+		/^(?:jest|vitest|playwright|cypress)(\.config)?\./.test(base) ||
+		/^tsconfig(\..+)?\.json$/.test(base)
+	)
+		return true;
+	if (
+		/^(?:procfile|earthfile|jenkinsfile)(?:[._-].*)?$/i.test(base) ||
+		/^\.gitlab-ci\.ya?ml$/.test(base) ||
+		/^(?:taskfile|rakefile|gnumakefile|makefile)(?:[._-].*)?$/i.test(base)
+	)
+		return true;
 	return false;
 }
 
@@ -443,10 +510,16 @@ export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
 			"sandbox.maxOutputBytes",
 			16 * 1024 * 1024,
 		),
-		envAllowlist: stringList(raw.sandbox.envAllowlist, "sandbox.envAllowlist", false).filter((n) => {
-		if (isCredentialEnvName(n)) throw new TrexLoopConfigError("sandbox.envAllowlist", `credential-shaped env name "${n}" is refused (fail-closed)`);
-		return true;
-	}),
+		envAllowlist: stringList(raw.sandbox.envAllowlist, "sandbox.envAllowlist", false).filter(
+			(n) => {
+				if (isCredentialEnvName(n))
+					throw new TrexLoopConfigError(
+						"sandbox.envAllowlist",
+						`credential-shaped env name "${n}" is refused (fail-closed)`,
+					);
+				return true;
+			},
+		),
 		commandAllowlist: stringList(raw.sandbox.commandAllowlist, "sandbox.commandAllowlist", false),
 	};
 	// An empty (or PATH-less) env breaks bun/node startup spuriously;
@@ -488,7 +561,11 @@ export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
 		}
 		const requiredArtifacts = stringList(entry.requiredArtifacts, `${at}.requiredArtifacts`, true);
 		for (const artifact of requiredArtifacts) {
-			if (isForbiddenRequiredArtifact(artifact)) throw new TrexLoopConfigError(`${at}.requiredArtifacts`, `required artifact "${artifact}" is a forbidden (.github/.git/harness/credential) path (fail-closed)`);
+			if (isForbiddenRequiredArtifact(artifact))
+				throw new TrexLoopConfigError(
+					`${at}.requiredArtifacts`,
+					`required artifact "${artifact}" is a forbidden (.github/.git/harness/credential) path (fail-closed)`,
+				);
 		}
 		repos[repo] = { command, requiredArtifacts };
 	}
