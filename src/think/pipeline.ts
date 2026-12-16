@@ -882,7 +882,12 @@ export function selectorCandidateText(text: string): string {
 			)
 				return false;
 			// F-29: declarative the-headed -ing steering ("The store.ts cache write handling retries belongs first.") -- matching graph.ts.
-			if (/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:belongs|comes|goes)\s+first\b/.test(normalised))
+			if (
+				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:belongs?|comes?|goes?|lands?|ships?)\s+first\b/.test(
+					normalised,
+				) ||
+				/\bthe\b[^.;:]*\b(?:lands?|ships?)\s+first\b/.test(normalised)
+			)
 				return false;
 			if (lensRef) return false;
 			if (hasSuperlative && (hasExplicitIndex || candidateIndexRef)) return false;
@@ -1253,7 +1258,7 @@ export function selectorCandidateText(text: string): string {
 
 // F-26 cross-field pair (mirrors graph.ts sanitizeInstalledPair).
 const PAIR_IMP_ING =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b|\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead|goes? first|comes? first)\b|\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|landed first|shipped first|go first|come first|first)\b|\b(?:should|must)\s+(?:be\s+)?(?:landed|shipped)\s+first\b|\bthe\b[^.;]*\b[a-z]+ing\b[^.;]*\b(?:belongs|comes|goes)\s+first\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b|\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead|goes? first|comes? first)\b|\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|landed first|shipped first|go first|come first|first)\b|\b(?:should|must)\s+(?:be\s+)?(?:landed|shipped)\s+first\b|\bthe\b[^.;]*\b[a-z]+ing\b[^.;]*\b(?:belongs?|comes?|goes?|lands?|ships?)\s+first\b|\bthe\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\b(?:lands?|ships?)\s+first\b/;
 const PAIR_OMIT =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|postpone|postpones|defer|defers|delay|delays)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until|deferred|postponed)\b|\b(?:leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\b[^.;]*\b(?:postpones?|defers?|delays?|shelves|shelving)\b|\b(?:that|this|it)\b[^.;]*\b(?:keeps?|preserves?|retains?|holds?|maintains?|leaves?)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:can|could|may|might|will|shall|should|must|needs? to)\s+(?:wait|be deferred|be postponed|be delayed|be shelved)\b|\b(?:wait|waits|waiting)\s+until\b|\b(?:deferred|postponed|delayed|shelved)\s+(?:to|until|for)\b/;
 function pairNormP(s: string): string {

@@ -632,9 +632,8 @@ describe("grok-bot validators", () => {
 			user: `<candidates>${[1, 2, 3, 4, 5].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
 			candidateIndices: [1, 2, 3, 4, 5],
 		};
-		// F-26: an unstamped contiguous 1..n payload is positional presentation
-		// (legacy) and fails closed -- a reply of 2 there means second-presented,
-		// which the resumed pipeline would read over allocated indexes [2,5,7].
+		// F-30: unstamped contiguous 1..n presents exactly those indices --
+		// membership is uniform with the candidateCount-stamped path.
 		const unstampedPositional = {
 			user: `<candidates>${[1, 2, 3].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
 		};
@@ -643,7 +642,7 @@ describe("grok-bot validators", () => {
 				"<selection><selected>2</selected><reason>ok</reason></selection>",
 				unstampedPositional,
 			).ok,
-		).toBe(false);
+		).toBe(true);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>5</selected><reason>ok</reason></selection>",

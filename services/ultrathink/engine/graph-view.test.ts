@@ -122,6 +122,36 @@ describe("buildGraphView", () => {
 		expect(built?.promptAccounting).not.toContain("999 branches");
 	});
 
+	test("F-26/F-27/F-28: stamp-matched 80-branch line renders (derived) in GraphView; duplicate ids fall back to derived", () => {
+		const g80: ThoughtGraph = {
+			...SMALL,
+			nodes: Array.from({ length: 7 }, (_, i) =>
+				node(`n${i + 1}`, "generate", i === 0 ? [] : [`n${i}`], {
+					branchAttempts: i === 0 ? 14 : 11,
+					selectionAttempts: i === 0 ? 3 : 1,
+				} as Partial<ThoughtNode>),
+			),
+		};
+		const b80 = buildGraphView({
+			...record(g80),
+			promptAccounting: "1 graph + 7 node trees (80 branches + 9 selections) + 2 uplifts = 92",
+		});
+		expect(b80?.promptAccounting).toBe(
+			"1 graph + 7 node trees (80 branches + 9 selections) + 2 uplifts = 92 (derived)",
+		);
+		expect(b80?.branchBudgetExceeded).toBe(true);
+		const dup = {
+			...SMALL,
+			nodes: SMALL.nodes.map((n, i) => ({
+				...n,
+				id: i === 1 ? "n1" : n.id,
+				branchAttempts: 8,
+				selectionAttempts: 1,
+			})),
+		};
+		const bd = buildGraphView(record(dup));
+		expect(bd?.promptAccounting).not.toContain("32 branches");
+	});
 	test("F-28: partial stamps (node without selectionAttempts) still yield stamp accounting", () => {
 		const g: ThoughtGraph = {
 			...SMALL,

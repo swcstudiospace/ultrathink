@@ -394,7 +394,12 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		let branches = 0;
 		let selections = 0;
 		let stampedAny = false;
+		const seenStampIds = new Set<string>();
 		for (const item of read) {
+			// F-28: duplicate/empty raw ids reject stamp accounting, matching measuredPromptAccounting in src/host/view.ts.
+			if (typeof item.id !== "string" || item.id === "" || seenStampIds.has(item.id))
+				return undefined;
+			seenStampIds.add(item.id);
 			if (!isNodeKind(item.kind)) return undefined;
 			// F-28: partial stamps are genuine (branch-phase degraded node: branchAttempts only) and a reported zero-attempt call stamps 0; missing contributes 0, present-but-invalid rejects. The derived-floor guard after derivedLine rejects laundered low sums.
 			if (
@@ -413,11 +418,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			selections += item.selectionAttempts ?? 0;
 		}
 		if (!stampedAny) return undefined;
-		// F-30: over-ceiling stamp sums reject like host/view measuredPromptAccounting, so GraphView never displays a stamped sum PlanView derives away.
-		if (branches > 48) {
-			view.branchBudgetExceeded = true;
-			return undefined;
-		}
+		// F-26/F-27: over-ceiling sums render like host/view (flagged below), not rejected, so both views agree.
 		// F-28: stamp sums below the trim-aware derived floor are laundered low spend -- enforced against derivedLine below (a flat 5/node floor rejected genuine partial-stamp records).
 		// F-28: a recorded line mismatching the stamp sums is unauthenticated,
 		// exactly as host/view measuredPromptAccounting treats it: fall back

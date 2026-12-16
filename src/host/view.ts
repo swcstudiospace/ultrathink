@@ -456,7 +456,9 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 		selections += Number(raw.selectionAttempts ?? 0);
 	}
 	if (!stamped) return undefined;
-	if (branches > 48) return undefined;
+	// F-26/F-27: over-ceiling stamp sums still render (marked derived, flag
+	// via recordedBranchSpendExceeded) when they pass floor/mismatch checks
+	// below -- both views agree instead of PlanView deriving 47 away.
 	// F-28: stamp sums below the trim-aware derived floor are laundered low spend.
 	const floorM = ACCOUNTING_RE.exec(derivedPromptAccounting(record));
 	if (floorM && branches < Number(floorM[2])) return undefined;

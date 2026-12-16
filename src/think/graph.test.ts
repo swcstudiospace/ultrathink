@@ -619,6 +619,30 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		expect(xml).not.toContain("postpones the migration");
 		expect(xml).not.toContain("without mentioning the migration");
 	});
+	test("F-29 declarative lands-first paired with can-wait omission drops both", () => {
+		expect(
+			hasSplitPairTexts([
+				"The store.ts cache write handling retries lands first.",
+				"Migration steps can wait until the next quarterly release cycle.",
+			]),
+		).toBe(true);
+		const xml = graphToXml({
+			goal: "g",
+			nodes: [
+				{
+					id: "n1",
+					title: "T1",
+					kind: "understand",
+					question: "q1",
+					dependsOn: [],
+					conclusion:
+						"The store.ts cache write handling retries lands first. Migration steps can wait until the next quarterly release cycle.",
+				},
+			],
+		});
+		expect(xml).not.toContain("lands first");
+		expect(xml).not.toContain("can wait");
+	});
 	test("F-31 innocuous demonstrative sentences are not PAIR_OMIT halves", () => {
 		expect(hasSplitPairTexts(["This keeps the cache warm.", "Handling the cache warmup carefully"])).toBe(
 			false,

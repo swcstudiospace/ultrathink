@@ -624,9 +624,7 @@ export function validateBranchSelection(
 							// (e.g. [2,5,7]), so a positional reply would install the
 							// wrong branch under its reason. Fail closed; gapped
 							// parsed sets (starting above 1) remain governable.
-							const contiguousFromOne =
-								parsed.length > 0 && parsed.every((k, i) => k === i + 1);
-							if (parsed.length > 0 && !contiguousFromOne) return parsed;
+							if (parsed.length > 0) return parsed;
 							// F-31: unstamped index-less payloads fail closed (see
 							// presentedCandidateIndices) -- never positional 1..n here.
 							return [];
