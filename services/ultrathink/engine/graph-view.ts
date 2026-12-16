@@ -209,8 +209,23 @@ function xmlDecodedText(xml: string): string {
 			pos = last = end + 3;
 			continue;
 		}
-		const end = xmlTagEnd(xml, lt);
-		if (end === -1) break;
+		// F-27: one-pass tag scan -- stop at the next unquoted '<' instead of
+		// rescanning to a distant '>' from every '<' start (mirrors view.ts).
+		let end = -1;
+		let innerLt = -1;
+		{
+			let quote = "";
+			for (let i = lt + 1; i < xml.length; i++) {
+				const ch = xml[i]!;
+				if (quote) {
+					if (ch === quote) quote = "";
+				} else if (ch === '"' || ch === "'") quote = ch;
+				else if (ch === ">") { end = i; break; }
+				else if (ch === "<") { innerLt = i; break; }
+			}
+		}
+		if (end === -1 && innerLt === -1) break;
+		if (innerLt !== -1) { pos = innerLt; continue; }
 		parts.push(decodeXmlEntities(xml.slice(last, lt)));
 		for (const a of xml
 			.slice(lt, end + 1)

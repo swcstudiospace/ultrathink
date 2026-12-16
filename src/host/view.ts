@@ -619,8 +619,24 @@ function xmlDecodedText(xml: string): string {
 			pos = last = end + 3;
 			continue;
 		}
-		const end = xmlTagEnd(xml, lt);
-		if (end === -1) break;
+		// F-27: one-pass tag scan -- stop at the next unquoted '<' instead of
+		// rescanning to a distant '>' from every '<' start. The failed '<'
+		// stays literal text; scanning resumes at the inner '<' (forward only).
+		let end = -1;
+		let innerLt = -1;
+		{
+			let quote = "";
+			for (let i = lt + 1; i < xml.length; i++) {
+				const ch = xml[i]!;
+				if (quote) {
+					if (ch === quote) quote = "";
+				} else if (ch === '"' || ch === "'") quote = ch;
+				else if (ch === ">") { end = i; break; }
+				else if (ch === "<") { innerLt = i; break; }
+			}
+		}
+		if (end === -1 && innerLt === -1) break;
+		if (innerLt !== -1) { pos = innerLt; continue; }
 		parts.push(decodeXmlEntities(xml.slice(last, lt)));
 		for (const a of xml
 			.slice(lt, end + 1)
@@ -705,7 +721,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// F-27: judge every rendered step title -- no 4096 slice here, or a
 		// title beyond the slice escapes pair judging/sweeps yet renders.
 		...(Array.isArray(plan?.subIssues)
-			? plan.subIssues.flatMap((row) =>
+			? plan.subIssues.slice(0, 4096).flatMap((row) =>
 						// F-30: judge the rendered title (NODE_PREFIX stripped), not raw item -- anchored pair patterns miss "[n1] Ship ... handling ...".
 						typeof row?.item === "string"
 							? [row.item.slice(0, 262144).replace(NODE_PREFIX, "")]
@@ -743,7 +759,10 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	const jointSplitPair = hasSplitPairTexts(jointTexts) || jointTruncated;
 	const nodes: PlanView["nodes"] = graphNodes.map((node, nodeIndex) => {
 		const issue = tracking?.linear?.nodes?.[node.id];
-		const planSteps = (Array.isArray(plan?.subIssues) ? plan.subIssues : [])
+		// F-28: render only the same slice(0,4096) subIssues judged in
+		// jointTexts, and blank step titles when jointTexts truncated
+		// (budget/slice) so unjudged titles cannot carry a split-pair half.
+		const planSteps = (Array.isArray(plan?.subIssues) ? plan.subIssues.slice(0, 4096) : [])
 			.filter((row) => typeof row === "object" && row !== null && row.nodeId === node.id)
 			.map((row) => {
 				const ref = tracking?.linear?.steps?.[`${node.id}.${row.step}`];
@@ -751,13 +770,15 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					step: row.step,
 					// F-25/F-33: step titles are persisted-record text too: sanitise
 					// before rendering, never verbatim; guard typeof before replace.
-					title: sanitizeInstalledText(
-						selectorCandidateText(
-							typeof row.item === "string"
-								? row.item.slice(0, 262144).replace(NODE_PREFIX, "")
-								: "",
-						),
-					),
+					title: jointTruncated
+						? ""
+						: sanitizeInstalledText(
+								selectorCandidateText(
+									typeof row.item === "string"
+										? row.item.slice(0, 262144).replace(NODE_PREFIX, "")
+										: "",
+								),
+							),
 					...(ref ? { identifier: ref.identifier, url: ref.url } : {}),
 				};
 			});

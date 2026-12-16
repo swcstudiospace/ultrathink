@@ -600,7 +600,12 @@ export function validateBranchSelection(
 									? (section.match(/<candidate index="\d+"/g)?.length ?? 0)
 									: 0;
 								if (parsed.length > 0 && openings === indexed && indexed === parsed.length) return parsed;
-								// F-26: index-less count-stamped payloads present contiguous 1..count (the stamp is the contract tests assert).
+								// F-26/F-29: partially indexed payloads (injected/partial
+								// openings) have no recoverable allocated set -- fail closed
+								// instead of inventing contiguous 1..count, which the
+								// pipeline's allocated-index parse would disagree with.
+								if (indexed > 0) return [];
+								// Index-less count-stamped payloads present contiguous 1..count.
 								return Array.from(
 									{ length: request.candidateCount },
 									(_, i) => i + 1,
