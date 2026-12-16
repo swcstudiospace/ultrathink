@@ -162,6 +162,24 @@ describe("readSkimSpan bounds", () => {
 		clearSkimArchive();
 	});
 
+	test("a stat-less unpinned span does not destroy the entry for a later pinned call (F-7)", () => {
+		clearSkimArchive();
+		rememberSkim("src/virtual-kept.ts", "export const a = 1;\nbody\n");
+		expect(rawReadSkimSpan("src/virtual-kept.ts", 1, 1)).toBeNull();
+		expect(rawReadSkimSpan("src/virtual-kept.ts", 1, 1, skimHashOf("src/virtual-kept.ts") ?? "")).toBe(
+			"export const a = 1;",
+		);
+		clearSkimArchive();
+	});
+
+	test("a declared-full-length hash marks the retained prefix truncated (F-1)", () => {
+		clearSkimArchive();
+		rememberSkim("src/declared.ts", "x\n".repeat(50), undefined, "100000:abc123");
+		expect(readSkimSpan("src/declared.ts", 1, 1, "100000:abc123")).toBe("x");
+		expect(readSkimSpan("src/declared.ts", 999, 1000, "100000:abc123")).toBeNull();
+		clearSkimArchive();
+	});
+
 	test("a span past a truncated archive fails closed instead of empty success (F-7)", () => {
 		clearSkimArchive();
 		rememberSkim("src/trunc.ts", `${"x\n".repeat(600_000)}tail\n`, 100);

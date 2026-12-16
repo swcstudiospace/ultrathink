@@ -207,7 +207,9 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 						toolName: event.toolName,
 						isError: event.isError,
 						input: event.input,
-						texts: event.isError ? [] : textsOf(event.content),
+						// Error texts must reach the core too (F-8): dropping them left
+						// undersize flag-off errors unspent/unrewritten forever.
+						texts: textsOf(event.content),
 					};
 					const rewrite = handler(translated);
 					if (!rewrite) return undefined;

@@ -65,6 +65,8 @@ const MARK_CF_RE = (() => {
 	}
 })();
 const ESCAPE_INTRO_RE = /[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/g;
+/** Read-only tools whose results cannot supersede an archived skim body (F-2): only mutating tools (or bash mentioning the path) evict. */
+const READONLY_SKIM_TOOLS = new Set(["read", "read_span", "grep", "glob", "ls", "list", "search", "find", "stat"]);
 const GRAPH_BUDGET_DEFAULT = 2_000;
 /** Most recent entries kept per seen-set; older entries are forgotten so a long session cannot grow them without limit. */
 const SEEN_MAX_ENTRIES = 4_096;
@@ -732,7 +734,54 @@ function emissionFromBounded(
 			}
 		}
 		rawTail = rawTail.slice(drop);
-		const tailInfo = balanceInfo(rawTail, tailLen);
+		let tailInfo = balanceInfo(rawTail, tailLen);
+		if (tailInfo.trimmed) {
+			// Balance trim can end after one RI of a pair or inside an escape (F-3/F-5):
+			// re-clean the retained end (drop dangling ZWJ, odd trailing RI, unterminated
+			// escape) and re-balance so no half-flag or payload suffix ships.
+			let retained = trimUnterminatedEscape(tailInfo.retainedOut);
+			for (;;) {
+				while (retained.endsWith("\u200d")) retained = retained.slice(0, -1);
+				let trailingRi = 0;
+				for (let e = retained.length; e > 0; ) {
+					const lastU = retained.charCodeAt(e - 1);
+					const start =
+						lastU >= 0xdc00 && lastU <= 0xdfff && e > 1 && retained.charCodeAt(e - 2) >= 0xd800 && retained.charCodeAt(e - 2) <= 0xdbff
+							? e - 2
+							: e - 1;
+					const cp = retained.codePointAt(start) ?? 0;
+					if (cp < 0x1f1e6 || cp > 0x1f1ff) break;
+					const prevStart = start;
+					const prev =
+						prevStart > 0
+							? ((): number => {
+									const pu = retained.charCodeAt(prevStart - 1);
+									const ps =
+										pu >= 0xdc00 && pu <= 0xdfff && prevStart > 1 && retained.charCodeAt(prevStart - 2) >= 0xd800 && retained.charCodeAt(prevStart - 2) <= 0xdbff
+											? prevStart - 2
+											: prevStart - 1;
+									return retained.codePointAt(ps) ?? 0;
+								})()
+							: 0;
+					if (prev === 0x200d) break;
+					trailingRi += 1;
+					e = start;
+				}
+				if (trailingRi % 2 === 0) break;
+				const lastU = retained.charCodeAt(retained.length - 1);
+				const start =
+					lastU >= 0xdc00 && lastU <= 0xdfff && retained.length > 1 && retained.charCodeAt(retained.length - 2) >= 0xd800 && retained.charCodeAt(retained.length - 2) <= 0xdbff
+						? retained.length - 2
+						: retained.length - 1;
+				retained = retained.slice(0, start);
+			}
+			if (retained !== tailInfo.retainedOut) {
+				tailInfo = {
+					...balanceInfo(retained, tailLen),
+					retainedInput: copiedPrefixCoverage(rawTail, retained.length),
+				};
+			}
+		}
 		const tail = tailInfo.text;
 		// Omitted in original coordinates (F-3): the gap between head and tail start, plus
 		// the dropped bounded.tail prefix (tailOff escape advance + extend drop), plus any
@@ -774,7 +823,23 @@ function recutMarkedOmitted(text: string, cap: number): string {
 		const hl = Math.floor(budget * 0.6);
 		const tl = budget - hl;
 		const h = graphemeSafeSlice(head, hl);
-		let t = tail.slice(Math.max(0, tail.length - tl));
+		let tOff = Math.max(0, tail.length - tl);
+		// Escape-aware re-cut (F-5/F-9): advance past any sequence spanning the cut
+		// in the full tail so a payload suffix never ships as plain text.
+		{
+			ESCAPE_INTRO_RE.lastIndex = 0;
+			let m: RegExpExecArray | null;
+			while ((m = ESCAPE_INTRO_RE.exec(tail)) !== null && m.index < tOff) {
+				const seqEnd = escapeSequenceEndAt(tail, m.index);
+				if (seqEnd > tOff) {
+					tOff = seqEnd;
+					break;
+				}
+				ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
+			}
+			ESCAPE_INTRO_RE.lastIndex = 0;
+		}
+		let t = tail.slice(tOff);
 		let d = 0;
 		while (d < t.length) {
 			const cp = t.codePointAt(d) ?? 0;
@@ -1355,9 +1420,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * recombine an escape, so balancing is the only closure these paths need.
 	 */
 	function finalizeAlreadyNormalized(text: string, cap: number): string {
-		// F-4: balance-only closure is sound only for genuinely escape-free text. Any live introducer (recombined by a shrink/emission cut of raw text) closes through the checked normalize loop instead of shipping as trusted text.
-		if (flags.normalizeOutput && /[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text))
-			return finalizeChecked(text, cap);
+		// F-4/F-9: balance-only closure is sound only for genuinely escape-free text. Any live introducer (recombined by a shrink/emission cut of raw archived text, e.g. read_span flag-off) closes through the checked normalize loop instead of shipping a payload suffix as trusted plain text.
+		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap);
 		// Balance-only closure (F-4): never re-run normalizeCheckedOutput here - it strips
 		// shrink-inserted balanced PDIs/re-openers, re-wraps runs fresh, and can expand past
 		// cap or lose isolate pairing. Shrink/balance cuts of already-checked text cannot
@@ -1669,13 +1733,19 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		try {
 			if (event.toolName === "bash") void refreshRtkDelta();
 			// F-2: any non-read tool result (incl. errors, tools with other/no path fields, bash via scripts/indirection) may have mutated archived files, so evict the whole archive fail-closed; skim entries also re-check on-disk stat at span time.
-			if ((event.toolName ?? "") !== "read" && (event.toolName ?? "") !== "read_span") {
+			if (
+				!event.isError &&
+				(event.toolName ?? "") !== "read" &&
+				(event.toolName ?? "") !== "read_span" &&
+				!READONLY_SKIM_TOOLS.has(event.toolName ?? "")
+			) {
 				if (typeof event.input?.path === "string") forgetSkim(event.input.path);
 				if (event.toolName === "bash" && typeof event.input?.command === "string")
 					forgetSkimMentioned(event.input.command);
 				// No blanket eviction (F-6): read-only intervening results (grep/glob/bash
-				// listings) must not destroy the archive a later read_span depends on; only
-				// path-specific or bash-mentioned evictions above apply.
+				// listings) and failed calls must not destroy the archive a later
+				// read_span depends on; only path-specific evictions for mutating
+				// tools (or bash-mentioned paths) above apply (F-2).
 			}
 			if (event.isError) {
 				// No replacement may be returned (or booked) when the host cannot apply one (F-6).
@@ -1762,7 +1832,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					}
 					return { text: FAIL_CLOSED_TEXT };
 				}
-				// Under-cap flag-off error: host emits the original, so charge it (F-9).
+				// Under-cap flag-off error (F-8): charge the original the host emits;
+				// when it carries ESC/C1/CR payloads, return a booked rewrite of the
+				// bounded text instead of leaving it raw and unspent indefinitely.
+				if (/[\x1b\u0090-\u009f\r]/.test(b.text)) {
+					const errBaseline = Math.ceil(b.length / 4);
+					bookTelescoped(errBaseline, errBaseline, b.text);
+					return { text: b.text };
+				}
 				try {
 					spendBudget(b.text);
 				} catch {
@@ -1815,7 +1892,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// Skim subject (skim's own cap-independent bound, F-4) is built lazily in the read branch only (F-5): non-read results never pay the SKIM_SCAN_MAX slice copy.
 			const toolName = event.toolName ?? "tool";
 			// F-2: mutating/non-read tools supersede any archived skim for their path; bash may rewrite mentioned paths.
-			if (toolName !== "read" && toolName !== "read_span" && typeof event.input?.path === "string")
+			if (
+				toolName !== "read" &&
+				toolName !== "read_span" &&
+				!READONLY_SKIM_TOOLS.has(toolName) &&
+				typeof event.input?.path === "string"
+			)
 				forgetSkim(event.input.path);
 			if (toolName === "bash" && typeof event.input?.command === "string")
 				forgetSkimMentioned(event.input.command);
@@ -1925,11 +2007,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// instead of staying at SKIM_SCAN_MAX however tight capNow() gets.
 				// Full subject up to SKIM_SCAN_MAX (F-7): declarations and the skimmed count
 				// are against the true joined length, not a cap-scaled prefix.
-				const skimSubject = bounded
-					? joinedLength <= SKIM_SCAN_MAX
-						? (texts as string[]).join("\n")
-						: joinedSlice(texts as string[], 0, SKIM_SCAN_MAX)
-					: joined.slice(0, SKIM_SCAN_MAX);
+				// Full joined subject (F-1): never the cap-scaled bounded head+tail
+				// splice, so declarations past a collapsed tier cap are still seen;
+				// retention still truncates to SKIM_ARCHIVE_MAX_BODY inside
+				// rememberSkim, flagged truncated via the full-length marker hash.
+				const skimSubject = bounded ? (texts as string[]).join("\n") : joined;
 				const skimmedRaw = skimSource(skimSubject, event.input.path, SKIM_SCAN_MAX, joinedLength);
 				// F-2: a read that skim no longer shortens is a superseding version; evict the stale archive (rememberSkim below re-adds when skimmed).
 				forgetSkim(event.input.path);

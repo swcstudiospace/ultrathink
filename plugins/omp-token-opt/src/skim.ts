@@ -88,10 +88,18 @@ export function rememberSkim(
 		typeof precomputedHash === "string" && precomputedHash.length > 0
 			? precomputedHash
 			: skimHash(original);
+	// A precomputed marker hash may declare the FULL length of a subject that was
+	// truncated before archiving (F-1): the retained body is then a truncated
+	// prefix of that full length even when it fits `bound` exactly, so spans past
+	// the retained prefix fail closed instead of returning empty success.
+	const declared = /^(\d+):/.exec(hash)?.[1];
+	const declaredLen =
+		declared !== undefined && Number.isSafeInteger(Number(declared)) ? Number(declared) : 0;
+	const fullLength = Math.max(original.length, declaredLen);
 	skimArchive.set(key, {
 		body,
-		fullLength: original.length,
-		truncated: original.length > bound,
+		fullLength,
+		truncated: original.length > bound || fullLength > original.length,
 		hash,
 		stat: skimStat(path),
 	});
@@ -161,13 +169,13 @@ export function readSkimSpan(
 		// Stat-less at archive time (F-4): the path now resolves to a real file, so the archived
 		// body can no longer be proven current. Stale the entry instead of serving it.
 		skimArchive.delete(key);
+		skimMemo.delete(key);
 		return null;
 	} else if (expectedHash === undefined) {
 		// Stat-less and still unresolvable (F-2): nothing can prove the archived body current,
 		// and the common unpinned read_span call supplied no hash to pin it. Fail closed
-		// instead of serving a potentially superseded body indefinitely; a caller that
-		// pins the skim marker hash (expectedHash) may still fetch that exact version.
-		skimArchive.delete(key);
+		// for this call without destroying the entry (F-7): a later pinned call carrying
+		// the skim marker hash may still fetch that exact archived version.
 		return null;
 	}
 	const body = entry.body;
