@@ -732,6 +732,16 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		expect(selectorCandidateText("One.")).toContain("One");
 		expect(hasSplitPairTexts(["the ".repeat(60000)])).toBe(false);
 	});
+	test("review F-1/F-4/F-5: oversize declarative drops, Preheat/Cool and watches-over survive", () => {
+		expect(sanitizeInstalledText(`The cache write handling retries lands first ${"filler ".repeat(600)}.`)).toBe("");
+		expect(selectorCandidateText(`The cache write handling retries lands first ${"filler ".repeat(600)}.`)).toBe("");
+		expect(sanitizeInstalledText("Preheat cache before serving traffic.")).toContain("Preheat cache before serving traffic");
+		expect(sanitizeInstalledText("Cool cache afterwards.")).toContain("Cool cache afterwards");
+		expect(selectorCandidateText("Preheat cache before serving traffic.")).toContain("Preheat cache before serving traffic");
+		expect(sanitizeInstalledText("The cache operator watches over the store.ts shard map during rewarming.")).toContain("watches over");
+		expect(hasSplitPairTexts(["Preheat cache before serving traffic.", "Cool cache afterwards."])).toBe(false);
+		expect(hasSplitPairTexts(["Ship cache write handling retries.", "Migration goes after cache."])).toBe(true);
+	});
 	test("F-26: plain beats/outperforms/surpasses/outshines/eclipses/trumps prioritise sentences drop alone and as pair halves", () => {
 		for (const pred of ["beats", "outperforms", "surpasses", "outshines", "eclipses", "trumps"])
 			expect(

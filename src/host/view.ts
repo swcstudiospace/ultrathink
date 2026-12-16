@@ -1122,13 +1122,18 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			// F-29: tokenise the oracle once per node, not per token.
 			// F-31: adjacent-token bigrams give O(1) membership instead of a full fields.includes scan per sentence (quadratic on forged records).
 			const fieldTokenList = fields.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+			const fieldTokenLists = [node.id, corrOracle, renderedField(isNodeKind(node.kind) ? node.kind : "critique"), renderedField(cleanNode.title), node.degraded ? "true" : "", questionOracle, (Array.isArray(node.dependsOn) ? node.dependsOn : []).filter((d): d is string => typeof d === "string").join(","), renderedField(cleanNode.thinking), renderedField(cleanNode.conclusion), ...(nodes[nodeIndex]?.steps ?? []).map((s) => s.title)].map((f) => norm(typeof f === "string" ? f : "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+			const openingTokenList = [0, 1, 2, 3, 4, 6].flatMap((i) => fieldTokenLists[i] ?? []);
+			const openingMismatch = !tokensContainContiguous(openingTokenList, norm(m[0]!.slice(0, tagEnd)).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+			const subTexts = ["QUESTION", "DEPENDS_ON", "RATIONALE", "CONCLUSION"].flatMap((t) => xmlNamedSections(m[1] ?? "", t).map((s) => norm(s.body)));
+			subTexts.push(norm((m[1] ?? "").replace(/<(QUESTION|DEPENDS_ON|RATIONALE|CONCLUSION)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")));
 			const fieldTokens = new Set(fieldTokenList);
 			// F-34: require the whole sentence as a contiguous run in the rendered fields (in NODE xml order); per-token/per-bigram membership let bigrams seeded in separate fields validate a forged sentence no field contains.
 			const sentenceMismatch = (sent: string): boolean => {
 				const toks = sent.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-				return toks.length >= 2 && !tokensContainContiguous(fieldTokenList, toks);
+				return toks.length >= 2 && !tokensContainContiguousAny(fieldTokenLists, toks);
 			};
-			const sentences = text
+			const sentences = subTexts.join(". ")
 				.split(/(?<=[.!?])\s+/)
 				.map((sent) => sent.trim())
 				.filter(Boolean);
@@ -1137,9 +1142,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			const fragSeq = sentToks.filter((t) => t.length >= 1 && t.length <= 2);
 			const fragFlat = fragSeq.flat();
 			const crossFragmentMismatch =
-				fragFlat.length >= 2 && !tokensContainContiguous(fieldTokenList, fragFlat);
+				fragFlat.length >= 2 && !tokensContainContiguousAny(fieldTokenLists, fragFlat);
 			return (
-				sentences.some((sent) => /[\p{L}]/u.test(sent) && sentenceMismatch(sent)) ||
+				openingMismatch || sentences.some((sent) => /[\p{L}]/u.test(sent) && sentenceMismatch(sent)) ||
 				crossFragmentMismatch ||
 				(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((tok) => !fieldTokens.has(tok))
 			);

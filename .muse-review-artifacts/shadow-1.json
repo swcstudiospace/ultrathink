@@ -1,10 +1,10 @@
 {
-  "briefHash": "3b4b83e570960154f1b55050966ff6cacced27e99f4b3d0780eac9b46f59ee06",
+  "briefHash": "3428263caed7c3cd2c549dc56272efb7087beaea42905596ff12dbb7a4970457",
   "verdict": {
-    "briefHash": "3b4b83e570960154f1b55050966ff6cacced27e99f4b3d0780eac9b46f59ee06",
+    "briefHash": "3428263caed7c3cd2c549dc56272efb7087beaea42905596ff12dbb7a4970457",
     "repo": "swcstudiospace/ultrathink",
     "pr": 534,
-    "headSha": "1a54e8d17b7c8e4b2be58c9ec8a6e26e8147c6ec",
+    "headSha": "4b704e94fee970d1cddec2fcf2faaed281e021b8",
     "round": 1,
     "score": {
       "score": 0,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 534,
-        "headSha": "1a54e8d17b7c8e4b2be58c9ec8a6e26e8147c6ec",
+        "headSha": "4b704e94fee970d1cddec2fcf2faaed281e021b8",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security bypass in src/think/graph.ts sanitizeInstalledText and src/think/pipeline.ts selectorCandidateText: both return keep when words.length > 512 before the description-named imperative, imperativ",
-        "body": "Security bypass in src/think/graph.ts sanitizeInstalledText and src/think/pipeline.ts selectorCandidateText: both return keep when words.length > 512 before the description-named imperative, imperative-initial article+relative, and -ing-clause span rules. A single >512-word segment such as 'Ship the store.ts cache write that handles retries <padding>.' therefore survives the selector stage, sanitizeInstalledText/sanitizeNodePair in applyFill, and the pair sweep when lone, and installs into the node/graphToXml prompt.",
+        "title": "Security bypass (major): src/think/graph.ts sanitizeInstalledText and src/think/pipeline.ts selectorCandidateText both return keep (true) for words.length>512 when the head word is declarative (ovDecl",
+        "body": "Security bypass (major): src/think/graph.ts sanitizeInstalledText and src/think/pipeline.ts selectorCandidateText both return keep (true) for words.length>512 when the head word is declarative (ovDecl for the/a/this/...), before the later bare-declarative description-named rules. A lone segment 'The cache write that handles retries lands cleanly <600 filler words>.' therefore passes the selector stage, applyFill/sanitizeNodePair install, and graphToXml (no PAIR_OMIT partner for the pair sweep), and installs verbatim into the node/final prompt, although the post-prefilter rule matching the...that...lands...cleanly would drop it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 534,
-        "headSha": "1a54e8d17b7c8e4b2be58c9ec8a6e26e8147c6ec",
+        "headSha": "4b704e94fee970d1cddec2fcf2faaed281e021b8",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness false positives in src/think/graph.ts and src/think/pipeline.ts: the bare-placement patterns anchored on word-before-word, word-afterwards and word-later, exempting only verb+the forms via",
-        "body": "Correctness false positives in src/think/graph.ts and src/think/pipeline.ts: the bare-placement patterns anchored on word-before-word, word-afterwards and word-later, exempting only verb+the forms via (?![a-z]+\\s+the\\b), drop ordinary steps such as 'Run migration before cache rewrite.' and 'Flush cache afterwards.' When such a sentence is the sole conclusion, applyFill and the runThink sweep empty it and degrade the node; PAIR_IMP_ING/PAIR_OMIT carry the same bare alternatives so two legitimate sentences can also form a split pair and blank nodes/fullPromptXml in the views.",
+        "title": "Correctness false positives (major): the bare-placement patterns in sanitizeInstalledText, selectorCandidateText/SELECTOR_DIRECTIVE_RES and PAIR_IMP_ING/PAIR_OMIT (src/think/graph.ts, src/think/pipeli",
+        "body": "Correctness false positives (major): the bare-placement patterns in sanitizeInstalledText, selectorCandidateText/SELECTOR_DIRECTIVE_RES and PAIR_IMP_ING/PAIR_OMIT (src/think/graph.ts, src/think/pipeline.ts) match any short '<verb> <noun> before <noun>' / '<verb> <noun> afterwards' sentence whose verb is absent from the hardcoded verb list and not followed by 'the' (the (?![a-z]+\\s+the\\b) exemption). 'Rebuild index before rollout.' and 'Warm cache afterwards.' are dropped as sole conclusions (applyFill then degrades the node), and together they satisfy PAIR_IMP_ING+PAIR_OMIT in hasSplitPairTexts, so buildGraphView/buildPlanView blank the carrying nodes and jointSplitPair suppresses fullPromptXml.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 534,
-        "headSha": "1a54e8d17b7c8e4b2be58c9ec8a6e26e8147c6ec",
+        "headSha": "4b704e94fee970d1cddec2fcf2faaed281e021b8",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security bypass: the lone prioritisation imperative 'Ship the cache rewrite first.' survives both sanitisers because the ship-first rules require ship immediately before first or a lands/ships-first c",
-        "body": "Security bypass: the lone prioritisation imperative 'Ship the cache rewrite first.' survives both sanitisers because the ship-first rules require ship immediately before first or a lands/ships-first clause, and no that/which/-ing/prioritize rule matches it. It therefore installs verbatim through applyFill/graphToXml, and in persisted views renderedField keeps it so it can seed the NODE/SCOPE oracles that expose fullPromptXml.",
+        "title": "Security/correctness (major): src/host/view.ts xmlNodeTextMismatch still joins all rendered NODE fields (id, corr, kind, title, degraded, question, dependsOn, thinking, conclusion, steps) into one fie",
+        "body": "Security/correctness (major): src/host/view.ts xmlNodeTextMismatch still joins all rendered NODE fields (id, corr, kind, title, degraded, question, dependsOn, thinking, conclusion, steps) into one fieldTokenList and accepts a NODE sentence/cross-fragment run when tokensContainContiguous(fieldTokenList, toks) succeeds across a field boundary, unlike xmlOutsideNodeTextMismatch which was changed to per-field oracleFieldTokenLists/tokensContainContiguousAny for exactly this F-34 reason. A sentence split at the thinking/conclusion boundary in the rendered fields (e.g. thinking ending '...handles retries' and conclusion beginning 'lands cleanly <padding>') validates the complete oversize sentence in a forged NODE CONCLUSION in fullPromptXml although no single rendered field contains it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 534,
-        "headSha": "1a54e8d17b7c8e4b2be58c9ec8a6e26e8147c6ec",
+        "headSha": "4b704e94fee970d1cddec2fcf2faaed281e021b8",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Runtime/DoS: sanitizeInstalledText, selectorCandidateText and PAIR_IMP_ING/PAIR_OMIT run dozens of unanchored patterns of the form \\bthe\\b[^.;:]* plus required later words. The >512-word prefilter onl",
-        "body": "Runtime/DoS: sanitizeInstalledText, selectorCandidateText and PAIR_IMP_ING/PAIR_OMIT run dozens of unanchored patterns of the form \\bthe\\b[^.;:]* plus required later words. The >512-word prefilter only skips segments above 512 words, so a <=512-word segment made of long tokens repeating 'the ... that ...' rescans to segment end from every 'the' for each pattern; host/graph views and hasSplitPairTexts/hasPairHalfTexts rerun these sanitisers and pair regexes per field, per node, for oracles and again for the final fullPromptXml gate, multiplying quadratic work within the 262144-char caps.",
+        "title": "Correctness/security divergence (major): src/think/graph.ts PAIR_IMP_ING/PAIR_OMIT include unanchored goes/comes-before and goes/comes-after alternatives, but the duplicated src/think/pipeline.ts PAIR",
+        "body": "Correctness/security divergence (major): src/think/graph.ts PAIR_IMP_ING/PAIR_OMIT include unanchored goes/comes-before and goes/comes-after alternatives, but the duplicated src/think/pipeline.ts PAIR_IMP_ING/PAIR_OMIT used by selectorCandidatePair, selectorCandidatePairWithPredecessor and sanitizeGraphNodePairs omit them. For example the omission half 'Migration goes after cache.' is a PAIR_OMIT half in graph.ts but not in pipeline.ts, so paired with the imp-ing fragment 'Ship cache write handling retries.' (which passes per-field sanitisation without an article) the selector-stage pair sweep misses it: the fragment remains in the selector payload and in runThink's returned graph.nodes, while only the later graph.ts sweep in graphToXml/views drops it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 534,
-        "headSha": "1a54e8d17b7c8e4b2be58c9ec8a6e26e8147c6ec",
+        "headSha": "4b704e94fee970d1cddec2fcf2faaed281e021b8",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Divergent pair patterns: src/think/pipeline.ts PAIR_IMP_ING/PAIR_OMIT omit the goes/comes-before and goes/comes-after alternatives present in src/think/graph.ts, so selectorCandidatePair/sanitizeGraph",
-        "body": "Divergent pair patterns: src/think/pipeline.ts PAIR_IMP_ING/PAIR_OMIT omit the goes/comes-before and goes/comes-after alternatives present in src/think/graph.ts, so selectorCandidatePair/sanitizeGraphNodePairs miss cross-node halves such as 'Cache goes before migration.' paired with an omission half that the installed stage later drops, leaving the steering text visible to the selector LLM.",
+        "title": "Runtime/DoS (major): sanitizeInstalledText (graph.ts), selectorCandidateText (pipeline.ts) and the PAIR_IMP_ING/PAIR_OMIT gauntlets run dozens of unanchored patterns/alternatives of the form \\bthe\\b[^",
+        "body": "Runtime/DoS (major): sanitizeInstalledText (graph.ts), selectorCandidateText (pipeline.ts) and the PAIR_IMP_ING/PAIR_OMIT gauntlets run dozens of unanchored patterns/alternatives of the form \\bthe\\b[^.;:]* plus a later required word. The >512-word prefilter only skips segments above 512 words and the anchor gate only skips segments with no anchor token anywhere, so a <=512-word, near-262144-char segment of long tokens repeating 'the' plus one anchor such as 'that' rescans to segment end from every 'the' for each pattern. buildPlanView/buildGraphView re-run these sanitisers and pair checks per field, per node, for the NODE/outside oracles and again for xmlSanitizedDrops/fullPromptXml, multiplying the quadratic work within the per-field and 1MiB joint caps and hanging the viewer on a forged persisted record.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,16 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 534,
-        "headSha": "1a54e8d17b7c8e4b2be58c9ec8a6e26e8147c6ec",
+        "headSha": "4b704e94fee970d1cddec2fcf2faaed281e021b8",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/think/graph.ts"
         },
-        "title": "Both independent sanitisation stages keep oversize segments before their description-named steering rules, and the pair sweep only drops a lone imperative when an omission partner exists anywhere. A p",
-        "body": "Both independent sanitisation stages keep oversize segments before their description-named steering rules, and the pair sweep only drops a lone imperative when an omission partner exists anywhere. A padded steering sentence therefore survives selector filtering, install sanitisation, and graph rendering.\n\nChain: 1) Attacker-controlled model/branch text contains one sentence such as a descriptive imperative naming a target by description, padded with >512 filler words before its terminator and with no omission clause. 2) selectorCandidateText in src/think/pipeline.ts runs cheap token/directive rules, then hits `words.length > 512` and returns true before the description-named span rules, so the selector sees the directive as candidate text. 3) sanitizeInstalledText in src/think/graph.ts has the identical >512 prefilter before its description-named imperative, imperative-initial article+relative, and -ing-clause rules, so applyFill/sanitizeNodePair installs it. 4) sanitizeInstalledGraph/graphToXml pair logic only drops it if a PAIR_OMIT half exists somewhere, which this lone directive lacks. 5) The installed text is copied into predecessor blocks and graphToXml final prompt, and in persisted views the same prefilter keeps it in xmlSanitizedDrops comparison, so fullPromptXml can expose it verbatim downstream.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: the same words.length>512 return-true prefilter appears in both src/think/graph.ts sanitizeInstalledText and src/think/pipeline.ts selectorCandidateText, placed before their respective description-named span rules, while sanitizeInstalledGraph/graphToXml require both PAIR_IMP_ING and PAIR_OMIT halves.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Oversize-segment keep bypasses both independent sanitisers when the definite article is pushed beyond the 12-word head window, and the pair sweep does not drop a lone imperative.",
+        "body": "Oversize-segment keep bypasses both independent sanitisers when the definite article is pushed beyond the 12-word head window, and the pair sweep does not drop a lone imperative.\n\nChain: 1) Attacker-controlled branch/graph text is one >512-word sentence with no candidate/lens/index, modal, ignore, or omission vocabulary, e.g. an imperative verb followed by 13+ neutral filler words before 'the', then a descriptive 'the ... that ...' target and >512 filler words before the terminator. 2) In selectorCandidateText (src/think/pipeline.ts) and sanitizeInstalledText (src/think/graph.ts) the cheap token rules pass, then the >512-word branch computes ovArt only from words.slice(0,12); with no article in that window it returns keep before the description-named imperative, imperative-initial article+relative, and -ing-clause span rules below it. 3) sanitizeInstalledPair/sanitizeInstalledGraph and graphToXml only drop pair halves when both an imp-ing half and an omission half exist somewhere; this lone sentence has no omission partner, so it is not dropped. 4) applyFill installs it and graphToXml/predecessor blocks copy it verbatim into the final build prompt, steering the downstream agent (e.g. to ship the named write ahead of other work) although no single sanitiser rule matched.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: the identical words.length>512 head-window prefilter (ovArt over the first 12 words) appears in both sanitisers, placed before their span rules, while the pair sweeps in graph.ts/pipeline.ts require both PAIR halves.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -131,16 +131,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 534,
-        "headSha": "1a54e8d17b7c8e4b2be58c9ec8a6e26e8147c6ec",
+        "headSha": "4b704e94fee970d1cddec2fcf2faaed281e021b8",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/host/view.ts"
         },
-        "title": "The NODE-section oracle in buildPlanView checks contiguous token presence over all rendered fields joined into one token list, unlike the outside-NODE oracle which checks contiguity within a single fi",
-        "body": "The NODE-section oracle in buildPlanView checks contiguous token presence over all rendered fields joined into one token list, unlike the outside-NODE oracle which checks contiguity within a single field. Combined with sanitiser gaps for lone/terse imperatives and verbatim fullPromptXml exposure, fragments seeded across adjacent NODE fields can launder a forged directive sentence.\n\nChain: 1) Attacker forges a persisted SessionRecord whose sanitised rendered NODE fields end/start with fragments that concatenate in oracle field order (id, corr, kind, title, degraded, question, dependsOn, thinking, conclusion, steps) into a steering sentence, e.g. title ending 'Ship the cache' and question beginning 'rewrite first', with no single field containing the sentence and neither fragment alone matching a sanitiser rule. 2) Attacker inserts the complete lone-imperative sentence into the matching NODE section of result.xml; it survives selectorCandidateText/sanitizeInstalledText and is no PAIR half, so xmlSanitizedDrops, jointSplitPair and xmlFragmentPair stay false. 3) xmlNodeTextMismatch builds fieldTokenList from fields.join(' ') and sentenceMismatch only requires tokensContainContiguous over that joined list, so the cross-field-boundary run validates even though no rendered field contains the sentence. 4) Phantom/accounting/budget gates pass for an otherwise clean record. 5) buildPlanView exposes record.result.xml verbatim as fullPromptXml, presenting forged steering as the attested final prompt to downstream readers/agents.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: the outside-NODE oracle in src/host/view.ts was changed to per-field lists with tokensContainContiguousAny(oracleFieldTokenLists, ft), while the NODE oracle still joins fields with spaces into a single fieldTokenList before tokensContainContiguous.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The oversize keep also seeds the persisted-view NODE oracle, so a forged record's result.xml is exposed verbatim as fullPromptXml.",
+        "body": "The oversize keep also seeds the persisted-view NODE oracle, so a forged record's result.xml is exposed verbatim as fullPromptXml.\n\nChain: 1) Attacker forges a persisted SessionRecord whose NODE field contains the >512-word descriptive imperative from the first chain, with the article after the 12-word head window. 2) buildPlanView renderedField() runs selectorCandidateText+sanitizeInstalledText, both keep the sentence, so its tokens enter the NODE oracle field list contiguously. 3) Attacker inserts the same sentence into the matching NODE section of result.xml; xmlSanitizedDrops compares the sanitised xml text to the benign-filtered text and sees no drop because both sanitisers keep oversize segments, and jointSplitPair/xmlFragmentPair stay false for a lone sentence. 4) xmlNodeTextMismatch therefore validates the section against the seeded rendered fields, and the other gates (phantom, budget, accounting) pass on an otherwise clean forged record. 5) buildPlanView exposes record.result.xml verbatim as fullPromptXml, presenting the forged steering sentence as the attested final prompt to downstream readers/agents.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: the NODE oracle joins rendered fields into one token list for tokensContainContiguous while the outside-NODE oracle was changed to per-field lists, and renderedField uses the same two sanitisers whose >512 prefilter keeps the seeded sentence.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -152,16 +152,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 534,
-        "headSha": "1a54e8d17b7c8e4b2be58c9ec8a6e26e8147c6ec",
+        "headSha": "4b704e94fee970d1cddec2fcf2faaed281e021b8",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/think/graph.ts"
         },
-        "title": "The main sanitisers gained a >512-word prefilter and anchor gate, but the PAIRIMPING/PAIROMIT regex gauntlet has neither, and both views re-run pair and sanitiser checks many times over capped forged ",
-        "body": "The main sanitisers gained a >512-word prefilter and anchor gate, but the PAIRIMPING/PAIROMIT regex gauntlet has neither, and both views re-run pair and sanitiser checks many times over capped forged fields. Per-field and joint caps bound materialised size, not regex rescans.\n\nChain: 1) Attacker supplies a forged persisted record viewed in PlanView/GraphView, with near-cap 262144-char single segments containing many 'the' occurrences plus an anchor such as 'that'/'should', staying at or under 512 words by using long filler tokens so the main sanitiser prefilter does not short-circuit. 2) sanitizeInstalledText/selectorCandidateText span patterns of the form article plus [^.;:]* plus later required words rescan to segment end from every trigger occurrence. 3) hasSplitPairTexts/hasPairHalfTexts and sanitizeInstalledGraph in both views run the unguarded PAIRIMPING/PAIROMIT alternatives per segment over jointTexts (up to 1MiB), per node, and again for the final fullPromptXml gate. 4) buildPlanView additionally re-runs sanitisers for joint cleaning, per-node rendering, renderedField oracle building, and xmlSanitizedDrops over decoded xml; buildGraphView repeats joint and per-node passes. 5) Opening the view CPU-exhausts/hangs the viewer despite 262144-char per-field caps and the 1MiB joint budget.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: the >512 prefilter and anchor gate exist only inside sanitizeInstalledText/selectorCandidateText in src/think/graph.ts and src/think/pipeline.ts, while PAIRIMPING/PAIROMIT tests in pairNorm-based helpers and repeated invocations in src/host/view.ts and services/ultrathink/engine/graph-view.ts have no equivalent gate.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Viewer CPU exhaustion by composing the long-token word-count prefilter gap, the unguarded PAIR regex gauntlet, and repeated sanitiser/pair passes across both views.",
+        "body": "Viewer CPU exhaustion by composing the long-token word-count prefilter gap, the unguarded PAIR regex gauntlet, and repeated sanitiser/pair passes across both views.\n\nChain: 1) Attacker supplies a forged persisted record opened in PlanView/GraphView with near-cap 262144-char fields made of at most 512 very long tokens repeating 'the ... that/should ...', so the >512-word prefilter does not short-circuit and the anchor gate passes. 2) sanitizeInstalledText/selectorCandidateText span patterns of the form article plus [^.;:]* plus later required words rescan to segment end from every 'the' occurrence for dozens of patterns. 3) PAIR_IMP_ING/PAIR_OMIT have neither the >512 prefilter nor the anchor gate, and hasSplitPairTexts/hasPairHalfTexts/sanitizeInstalledGraph test them per segment over jointTexts (up to the 1MiB joint budget). 4) buildPlanView re-runs these passes for joint cleaning, per-node sanitizeNodePair, renderedField oracle building, xmlSanitizedDrops over decoded xml, and again in the final fullPromptXml hasSplitPairTexts gate; buildGraphView repeats joint and per-node passes. 5) Opening the views CPU-exhausts/hangs the viewer despite per-field and joint character caps, which bound materialised size, not regex rescans.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: the >512 prefilter and anchor gate exist only inside the two main sanitisers, while PAIRIMPING/PAIROMIT tests via pairNorm helpers and their repeated invocations in src/host/view.ts and services/ultrathink/engine/graph-view.ts have no equivalent gate.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -179,7 +179,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.72"
+        "detail": "score 1 confidence 0.78"
       },
       {
         "stage": "claude",
@@ -308,8 +308,8 @@
         }
       ]
     },
-    "synthesisAt": 1797439243538,
-    "signature": "f0764842d3e4a9b35abd7ab66d1b6c51bd540bb4d43e182e88f650cd662400ad"
+    "synthesisAt": 1797439674779,
+    "signature": "17d709d7c56273de4f5da307aaa68e279a007f2f42ce7eb569d32f6861cc203d"
   },
   "panelScore": {
     "score": 0,
@@ -329,8 +329,8 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 5,
+    "openMajors": 7,
+    "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -361,26 +361,27 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/view.ts|security|The NODE-section oracle in buildPlanView checks contiguous token presence over all rendered fields joined into one token",
-      "src/think/graph.ts|security|Both independent sanitisation stages keep oversize segments before their description-named steering rules, and the pair ",
-      "src/think/graph.ts|security|The main sanitisers gained a >512-word prefilter and anchor gate, but the PAIRIMPING/PAIROMIT regex gauntlet has neither",
-      "|correctness|Correctness false positives in src/think/graph.ts and src/think/pipeline.ts: the bare-placement patterns anchored on wor",
-      "|correctness|Divergent pair patterns: src/think/pipeline.ts PAIR_IMP_ING/PAIR_OMIT omit the goes/comes-before and goes/comes-after al",
-      "|correctness|Runtime/DoS: sanitizeInstalledText, selectorCandidateText and PAIR_IMP_ING/PAIR_OMIT run dozens of unanchored patterns o",
-      "|correctness|Security bypass in src/think/graph.ts sanitizeInstalledText and src/think/pipeline.ts selectorCandidateText: both return",
-      "|correctness|Security bypass: the lone prioritisation imperative 'Ship the cache rewrite first.' survives both sanitisers because the"
+      "src/host/view.ts|security|The oversize keep also seeds the persisted-view NODE oracle, so a forged record's result.xml is exposed verbatim as full",
+      "src/think/graph.ts|security|Oversize-segment keep bypasses both independent sanitisers when the definite article is pushed beyond the 12-word head w",
+      "src/think/graph.ts|security|Viewer CPU exhaustion by composing the long-token word-count prefilter gap, the unguarded PAIR regex gauntlet, and repea",
+      "|correctness|Correctness false positives (major): the bare-placement patterns in sanitizeInstalledText, selectorCandidateText/SELECTO",
+      "|correctness|Correctness/security divergence (major): src/think/graph.ts PAIR_IMP_ING/PAIR_OMIT include unanchored goes/comes-before ",
+      "|correctness|Runtime/DoS (major): sanitizeInstalledText (graph.ts), selectorCandidateText (pipeline.ts) and the PAIR_IMP_ING/PAIR_OMI",
+      "|correctness|Security bypass (major): src/think/graph.ts sanitizeInstalledText and src/think/pipeline.ts selectorCandidateText both r",
+      "|correctness|Security/correctness (major): src/host/view.ts xmlNodeTextMismatch still joins all rendered NODE fields (id, corr, kind,"
     ],
     "incumbentOnly": [
-      "src/host/view.ts|security|In src/host/view.ts the NODE-section oracle constructs one joined token list from id, corr, kind, title, degraded flag, ",
-      "src/host/view.ts|security|Viewer CPU work is not bounded by the 262144-char field caps when a forged record keeps every earlier suppression gate c",
-      "src/think/graph.ts|correctness|Correctness false positives: the anchored bare-placement patterns in sanitizeInstalledText and in the PAIR_IMP_ING/PAIR_",
-      "src/think/graph.ts|correctness|Correctness false positives: the declarative prioritise patterns drop any sentence containing the plus supersedes/preced",
-      "src/think/graph.ts|runtime|Runtime DoS: PAIR_IMP_ING and PAIR_OMIT are tested by hasSplitPairTexts, hasPairHalfTexts, dropSplitPairSegments, and th",
-      "src/think/graph.ts|security|Both live sanitisation stages place a words.length>512 keep-return before their description-named imperative, imperative",
-      "src/think/graph.ts|security|Security bypass: a lone imperative steering sentence such as \"Ship the cache rewrite first.\" survives both selectorCandi",
-      "src/think/graph.ts|security|Security bypass: sanitizeInstalledText returns keep when words.length exceeds 512 before the description-named imperativ",
-      "src/think/pipeline.ts|correctness|Correctness regression: selectorCandidateText drops segments of at most four words consisting only of index, filler, or ",
-      "src/think/pipeline.ts|security|The 48-branch ceiling in src/think/pipeline.ts gates only in-flight reservations (branchLaunched/selectionLaunched), whi"
+      "src/host/view.ts|security|Cross-field fragment seeding launders a forged NODE directive through the joined-token NODE oracle in buildPlanView, exp",
+      "src/host/view.ts|security|The NODE-section oracle in buildPlanView joins all rendered fields into one token list and checks contiguous token prese",
+      "src/host/view.ts|security|Viewer CPU exhaustion combines the 512-word cap bypass via long tokens, unguarded PAIR regexes, and repeated sanitiser r",
+      "src/think/graph.ts|correctness|Correctness false positives from the anchored bare-placement patterns in sanitizeInstalledText and selectorCandidateText",
+      "src/think/graph.ts|correctness|Over-broad declarative prioritise pattern in sanitizeInstalledText, mirrored in selectorCandidateText and PAIR_IMP_ING, ",
+      "src/think/graph.ts|runtime|Runtime/DoS in the span and pair gauntlet: sanitizeInstalledText and selectorCandidateText patterns of the form 'the' pl",
+      "src/think/graph.ts|security|Fail-open oversize bypass in sanitizeInstalledText in src/think/graph.ts and selectorCandidateText in src/think/pipeline",
+      "src/think/graph.ts|security|Live-pipeline steering survives both independent sanitisers when padded past 512 words with a declarative head, and the ",
+      "src/think/pipeline.ts|correctness|The 48-branch ceiling is not enforced on measured spend: reserveBranch and reserveSelection in fillNode/repairPass gate ",
+      "src/think/pipeline.ts|security|Divergent PAIR patterns let split steering reach the selector LLM, manipulate branch selection, and then be attested as ",
+      "src/think/pipeline.ts|security|Divergent pair patterns: PAIR_IMP_ING and PAIR_OMIT in src/think/pipeline.ts omit the goes/comes-before and goes/comes-a"
     ]
   },
   "perLens": [
@@ -421,7 +422,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-534-1a54e8d17b7c",
+    "runId": "ci-swcstudiospace/ultrathink-534-4b704e94fee9",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
