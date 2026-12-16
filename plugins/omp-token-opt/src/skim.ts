@@ -248,14 +248,14 @@ export function readSkimSpan(
 			return null;
 		}
 	} else {
-		// Stat-less at archive time: serve from the archive only while the path
-		// remains unresolved AND under an exact hash pin (checked above). If the
-		// path has since appeared on disk (F-4) the archived body cannot be
-		// proven to be that version, so it stales for this call without
-		// destroying the entry (F-5); without a pin an omitted expectedHash must
-		// not serve a stat-less entry as current, since no stat/content check
-		// can prove it unmutated (bash/indirect writes evade mention eviction).
-		if (skimStat(key) !== null || expectedHash === undefined) return null;
+		// F-4: stat-less entries never serve on expectedHash equality alone.
+		// While the path remains unresolved from this cwd there is no stat or
+		// content-hash recheck against the true file, so a rewrite that mention
+		// eviction missed would leave the stale archived body servable as the
+		// pinned version. Fail closed for this call without destroying the
+		// entry (F-5); a path that later resolves real-file still cannot serve
+		// here because no archive-time stat exists to pin it against.
+		return null;
 	}
 	const body = entry.body;
 	// Truncated archive (F-7): spans reaching past the retained prefix fail closed

@@ -365,7 +365,10 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 	for (const s of strs) if (s.includes("/") || s.includes("\\") || s.includes(".")) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"));
 	if (toolName === "bash") {
-		clearSkimArchive();
+		// F-3: do not clear unconditionally (that made the script inspection below
+		// dead and evicted every entry on any bash result, incl. read-only
+		// listings): mentioned paths already evicted above; script targets are
+		// evicted by inspection below, unreadable scripts fail closed there.
 		for (const s of strs) {
 			for (const tok of s.split(/[\s"'`;<>()[\]{}|&]+/)) {
 				if (!/\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(tok)) continue;
@@ -949,12 +952,35 @@ function collapseBoundedSplice(
 	const collapsed = out.join("\n");
 	const removed = bounded.text.length - collapsed.length;
 	if (removed <= 0) return bounded;
+	// F-1: collapse shifts the tail start; re-derive it escape-adjusted in collapsed
+	// coordinates (scanning the full collapsed splice, not only the retained tail)
+	// so a cut landing inside an OSC/DCS/C1 payload whose introducer sits in the
+	// discarded collapsed head advances past the sequence instead of shipping its
+	// payload suffix as plain text (emission/normalize only see the retained tail).
+	let tailStart = Math.max(0, collapsed.length - tailLen);
+	try {
+		ESCAPE_INTRO_RE.lastIndex = 0;
+		let m: RegExpExecArray | null;
+		while ((m = ESCAPE_INTRO_RE.exec(collapsed)) !== null && m.index < tailStart) {
+			const seqEnd = escapeSequenceEndAt(collapsed, m.index);
+			if (seqEnd > tailStart) {
+				tailStart = seqEnd;
+				break;
+			}
+			ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
+		}
+	} catch {
+		// fall through with unadjusted tail start
+	} finally {
+		ESCAPE_INTRO_RE.lastIndex = 0;
+	}
+	tailStart = advanceTailPastOrphans(collapsed, tailStart);
 	return {
 		text: collapsed,
 		length: Math.max(collapsed.length, bounded.length - removed),
 		truncated: true,
 		prefix: collapsed.slice(0, headLen),
-		tail: collapsed.slice(Math.max(0, collapsed.length - tailLen)),
+		tail: collapsed.slice(tailStart),
 	};
 }
 
@@ -2606,9 +2632,24 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						? normalizeCheckedBounded(skimmedRaw, capNow())
 						: null;
 					const skimBase = skimChecked ? skimChecked.text : skimmedRaw;
-					const shrunkSkim = shrinkToolText(skimBase, capNow(), true);
+					// F-2: a pre-cap-truncated skimBase re-cut by shrinkToolText would
+					// recompute omission from skimBase.length and understate it by the
+					// pre-cap omission; re-cut with the known prior add-back (mirroring
+					// the main alreadyMarked path) and carry it into rewrite.
+					const skimPrior = skimChecked?.preCapped ? skimChecked.priorOmitted : undefined;
+					const shrunkSkim =
+						skimPrior !== undefined &&
+						skimBase.length > capNow() &&
+						/\n… omitted \d+ chars …\n/.test(skimBase)
+							? {
+									text: recutMarkedOmitted(skimBase, capNow(), skimPrior),
+									baseline: estimateTokens(skimBase),
+									current: 0,
+									saved: 1,
+								}
+							: shrinkToolText(skimBase, capNow(), true);
 					const baseline = baselineTokens;
-					const emitted = rewrite(shrunkSkim.text, true);
+					const emitted = rewrite(shrunkSkim.text, true, skimPrior);
 					bookTelescoped(
 						baseline,
 						skimChecked?.sanitized && !skimChecked.preCapped ? baseline - Math.max(0, estimateTokens(skimmedRaw) - estimateTokens(skimBase)) : baseline,
