@@ -24,7 +24,7 @@ export const MUSE_CAPABILITIES: Readonly<HostCapabilities> = Object.freeze({
 	rewriteToolInput: true,
 	rewriteSystemPrompt: true,
 	providerRequestHook: false,
-	inProcess: true,
+	inProcess: false,
 });
 
 /** The fields of Muse's Claude-shaped hook payload that the binding reads. */
@@ -34,6 +34,7 @@ export interface MuseHookPayload {
 	cwd?: unknown;
 	tool_name?: unknown;
 	tool_input?: unknown;
+	prompt?: unknown;
 }
 
 /** What a hook prints. `null` means print nothing: no change. */
@@ -74,7 +75,7 @@ export async function runMuseHook(
 		const host = new CaptureHost();
 		createTokenOpt(host, deps);
 		const start: SessionStartEvent = { sessionId: str(payload.session_id) || undefined };
-		host.handlers.sessionStart?.(start);
+		await host.handlers.sessionStart?.(start);
 		const cwd = str(payload.cwd) || undefined;
 
 		if (event === "PreToolUse") {
@@ -92,11 +93,13 @@ export async function runMuseHook(
 		}
 
 		if (event === "UserPromptSubmit") {
-			const reply: SystemPromptRewrite | undefined = host.handlers.agentStart?.({
-				systemPrompt: [],
+			const prompt = str(payload.prompt);
+			const base = prompt ? [prompt] : [];
+			const reply: SystemPromptRewrite | undefined = await host.handlers.agentStart?.({
+				systemPrompt: base,
 				cwd,
 			});
-			const text = reply?.systemPrompt
+			const text = (reply?.systemPrompt.slice(base.length) ?? [])
 				.filter((part): part is string => typeof part === "string")
 				.join("\n");
 			return text
