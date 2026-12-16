@@ -262,11 +262,10 @@ async function readStream(
 	return { text: new TextDecoder().decode(Buffer.concat(chunks)), truncated };
 }
 
-async function runRtk(
+async function runRtkRaw(
 	argv: string[],
 	cwd?: string,
-	okExitCodes: readonly number[] = [0],
-): Promise<string | null> {
+): Promise<{ stdout: string; exitCode: number } | null> {
 	const killer = new AbortController();
 	const timer = setTimeout(() => killer.abort(), RTK_TIMEOUT_MS);
 	try {
@@ -280,13 +279,46 @@ async function runRtk(
 		const { text: stdout, truncated } = await readStream(proc.stdout, 65_536);
 		const exitCode = await proc.exited;
 		// A clipped output is incomplete: a clipped rewrite is a different command, and clipped JSON cannot parse.
-		if (truncated || !okExitCodes.includes(exitCode)) return null;
-		return stdout;
+		if (truncated) return null;
+		return { stdout, exitCode };
 	} catch {
 		return null;
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+async function runRtk(
+	argv: string[],
+	cwd?: string,
+	okExitCodes: readonly number[] = [0],
+): Promise<string | null> {
+	const raw = await runRtkRaw(argv, cwd);
+	if (raw === null || !okExitCodes.includes(raw.exitCode)) return null;
+	return raw.stdout;
+}
+
+const SHELL_PAYLOAD_MARKERS = [";", "|", "&", "<", ">", "`", "$(", "${"] as const;
+
+/**
+ * True when the text after `rtk ` is the original command, optionally preceded by plain
+ * word tokens rtk inserted (for example a proxy subcommand). A rewrite that appends a
+ * shell payload (`; <payload>`, pipes, substitutions) or trailing arguments, or that
+ * drops part of the original, does not correspond and must not be substituted.
+ */
+function rtkRewriteCorresponds(remainder: string, command: string): boolean {
+	const original = command.trim();
+	if (remainder.length === 0 || original.length === 0) return false;
+	for (const marker of SHELL_PAYLOAD_MARKERS) {
+		if (remainder.includes(marker) && !original.includes(marker)) return false;
+	}
+	const originalTokens = original.split(/\s+/).filter((token) => token.length > 0);
+	const remainderTokens = remainder.split(/\s+/).filter((token) => token.length > 0);
+	if (remainderTokens.length < originalTokens.length) return false;
+	const prefix = remainderTokens.slice(0, remainderTokens.length - originalTokens.length);
+	if (!prefix.every((token) => /^[A-Za-z0-9._-]+$/.test(token))) return false;
+	const suffix = remainderTokens.slice(remainderTokens.length - originalTokens.length);
+	return suffix.join(" ") === originalTokens.join(" ");
 }
 
 function parseRtkTotalSaved(text: string): number | null {
@@ -324,14 +356,19 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	const rtkBinary = deps.rtkBinary ?? (() => Bun.which("rtk"));
 	const caps = host.capabilities;
 
-	async function rewriteWithRtk(command: string, cwd: string): Promise<string | null> {
+	async function rewriteWithRtk(
+		command: string,
+		cwd: string,
+	): Promise<{ command: string; deferApproval: boolean } | null> {
 		if (command.trimStart().startsWith("rtk ")) return null;
 		if (rtkExtensionPresent(cwd)) return null;
 		const bin = rtkBinary();
 		if (!bin) return null;
 		// rtk exits 0 (rewrite, allow rules cover it) or 3 (rewrite, defer approval to the host). Both are rewrites; 1 and 2 are not.
-		const stdout = await runRtk([bin, "rewrite", command], cwd, [0, 3]);
-		if (stdout === null) return null;
+		// Exit 3 must stay distinct: the host has to approve the rewritten command itself, never inherit an allow.
+		const raw = await runRtkRaw([bin, "rewrite", command], cwd);
+		if (raw === null || (raw.exitCode !== 0 && raw.exitCode !== 3)) return null;
+		const stdout = raw.stdout;
 		// Single-line purity (exit 0 and 3 alike): exactly one line, no CR/LF, no leading
 		// whitespace — a multiline diagnostic whose first line starts with "rtk " is not a command.
 		const line = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
@@ -343,7 +380,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			!line.startsWith("rtk ")
 		)
 			return null;
-		return line;
+		if (!rtkRewriteCorresponds(line.slice("rtk ".length), command)) return null;
+		return { command: line, deferApproval: raw.exitCode === 3 };
 	}
 
 	async function readRtkTotalSaved(): Promise<number | null> {
@@ -725,7 +763,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (typeof command !== "string") return undefined;
 				const rewritten = await rewriteWithRtk(command, callCwd(event));
 				if (!rewritten) return undefined;
-				return { input: { ...event.input, command: rewritten } };
+				return {
+					input: { ...event.input, command: rewritten.command },
+					...(rewritten.deferApproval ? { deferApproval: true } : {}),
+				};
 			} catch {
 				return undefined;
 			}

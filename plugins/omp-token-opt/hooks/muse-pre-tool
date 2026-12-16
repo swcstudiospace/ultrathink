@@ -1,14 +1,11 @@
 #!/bin/sh
 # Muse PreToolUse hook: runs the token-opt core for one event. Always exits 0 so a missing bun never blocks a tool call.
-# Muse spawns `sh hooks/muse-pre-tool` with cwd at the plugin root (manifest-relative); $0 may still be relative or bare,
-# so resolve the plugin root from $0 first and fall back to cwd candidates that contain the CLI entry.
+# Muse spawns `sh hooks/muse-pre-tool` with cwd at the plugin root (manifest-relative); resolve the plugin root from $0
+# only. Never fall back to cwd candidates: a checkout-controlled $PWD containing src/host/muse-cli.ts must not be executed.
 trap 'exit 0' EXIT
-root=""
-for cand in "$(dirname "$0")/.." "." "$PWD" "$PWD/plugins/omp-token-opt"; do
-	resolved=$(CDPATH= cd -- "$cand" 2>/dev/null && pwd) || continue
-	if [ -f "$resolved/src/host/muse-cli.ts" ]; then root=$resolved; break; fi
-done
-[ -n "$root" ] || exit 0
+case "$0" in */*) ;; *) exit 0 ;; esac
+root=$(CDPATH= cd -- "$(dirname "$0")/.." 2>/dev/null && pwd) || exit 0
+[ -f "$root/src/host/muse-cli.ts" ] || exit 0
 command -v bun >/dev/null 2>&1 || exit 0
 # No exec: exec would replace the shell and skip the EXIT trap, letting a non-zero bun exit fail the hook.
 bun "$root/src/host/muse-cli.ts" || true

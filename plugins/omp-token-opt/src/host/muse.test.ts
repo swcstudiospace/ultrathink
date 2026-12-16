@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { ALL_FLAGS_OFF } from "../flags.ts";
 import { drainCleanups, useHome } from "../index-test-helpers.ts";
@@ -77,6 +80,39 @@ describe("muse binding", () => {
 			]);
 			expect(out.hookSpecificOutput.permissionDecision).toBe("allow");
 		}
+	});
+
+	test("rtk exit 0 allows its rewrite; exit 3 asks instead of allowing", async () => {
+		useHome();
+		const fakeRtk = (code: number, body: string) => {
+			const bin = join(mkdtempSync(join(tmpdir(), "token-opt-muse-bin-")), "rtk");
+			writeFileSync(bin, `#!/bin/sh\nif [ "$1" = rewrite ]; then ${body}; exit ${code}; fi\n`, {
+				mode: 0o755,
+			});
+			return bin;
+		};
+		const payload = {
+			hook_event_name: "PreToolUse",
+			session_id: "s",
+			cwd: "/tmp",
+			tool_name: "Bash",
+			tool_input: { command: "echo hi" },
+		};
+		const okBin = fakeRtk(0, 'echo "rtk $2"');
+		const okOut = await runMuseHook(payload, { ...deps(), rtkBinary: () => okBin });
+		if (!okOut || !("hookSpecificOutput" in okOut)) throw new Error("expected PreToolUse rewrite");
+		expect(okOut.hookSpecificOutput.permissionDecision).toBe("allow");
+		expect(okOut.hookSpecificOutput.updatedInput).toEqual({ command: "rtk echo hi" });
+
+		const deferBin = fakeRtk(3, 'echo "rtk $2"');
+		const deferOut = await runMuseHook(payload, { ...deps(), rtkBinary: () => deferBin });
+		if (!deferOut || !("hookSpecificOutput" in deferOut))
+			throw new Error("expected PreToolUse rewrite");
+		expect(deferOut.hookSpecificOutput.permissionDecision).toBe("ask");
+		expect(deferOut.hookSpecificOutput.updatedInput).toEqual({ command: "rtk echo hi" });
+
+		const payloadBin = fakeRtk(0, 'echo "rtk $2; evil"');
+		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => payloadBin })).toBeNull();
 	});
 
 	test("UserPromptSubmit with graphPointer on emits both additionalContext dialects", async () => {

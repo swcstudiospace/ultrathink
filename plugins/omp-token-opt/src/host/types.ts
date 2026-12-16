@@ -50,6 +50,11 @@ export interface ToolCallEvent {
 /** Replacement input for a tool call. */
 export interface ToolInputRewrite {
 	input: Record<string, unknown>;
+	/**
+	 * True when the producer deferred approval to the host (rtk rewrite exit 3: allow rules do not cover the
+	 * rewrite). The host must re-evaluate the rewritten input itself; it must not treat the rewrite as pre-approved.
+	 */
+	deferApproval?: boolean;
 }
 
 export interface ToolResultEvent {

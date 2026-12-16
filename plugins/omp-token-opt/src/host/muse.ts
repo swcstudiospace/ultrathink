@@ -42,7 +42,9 @@ export type MuseHookOutput =
 			hookSpecificOutput: {
 				hookEventName: "PreToolUse";
 				// Muse 1.5.0 (docs/MUSE-MAPPING.md): updatedInput is only applied with an explicit allow.
-				permissionDecision: "allow";
+				// A rewrite whose approval rtk deferred (exit 3) must ask instead, so Muse re-evaluates the
+				// substituted command rather than skipping its own permission check.
+				permissionDecision: "allow" | "ask";
 				updatedInput: Record<string, unknown>;
 			};
 	  }
@@ -112,7 +114,7 @@ export async function runMuseHook(
 				? {
 						hookSpecificOutput: {
 							hookEventName: "PreToolUse",
-							permissionDecision: "allow",
+							permissionDecision: reply.deferApproval ? "ask" : "allow",
 							updatedInput: reply.input,
 						},
 					}

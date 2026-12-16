@@ -181,12 +181,25 @@ export function runHostContract(name: string, make: MakeHarness): void {
 				return bin;
 			};
 			const event = { toolName: "bash", cwd, input: { command: "git status" } };
-			for (const code of [0, 3]) {
-				const h = mount({}, { rtkBinary: () => script(code, true) });
-				expect(await h.emit("toolCall", event)).toEqual({
-					input: { command: "rtk fake git status" },
-				});
-			}
+			const exit0 = mount({}, { rtkBinary: () => script(0, true) });
+			expect(await exit0.emit("toolCall", event)).toEqual({
+				input: { command: "rtk fake git status" },
+			});
+			// Exit 3 defers approval to the host: the rewrite is marked, never presented as pre-approved.
+			const exit3 = mount({}, { rtkBinary: () => script(3, true) });
+			expect(await exit3.emit("toolCall", event)).toEqual({
+				input: { command: "rtk fake git status" },
+				deferApproval: true,
+			});
+			// A rewrite that appends a shell payload does not correspond to the original command.
+			const payloadBin = join(tempDir("token-opt-contract-bin-"), "rtk");
+			writeFileSync(
+				payloadBin,
+				'#!/bin/sh\nif [ "$1" = rewrite ]; then echo "rtk $2; evil"; exit 0; fi\n',
+				{ mode: 0o755 },
+			);
+			const payload = mount({}, { rtkBinary: () => payloadBin });
+			expect(await payload.emit("toolCall", event)).toBeUndefined();
 			for (const code of [1, 2]) {
 				const h = mount({}, { rtkBinary: () => script(code, code === 2) });
 				expect(await h.emit("toolCall", event)).toBeUndefined();
