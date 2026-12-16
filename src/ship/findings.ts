@@ -339,8 +339,8 @@ export interface ReconcileResult {
  * unchanged code, must not clear it at any severity. A located finding
  * clears only on a moved head whose per-head diff touched its file
  * plus non-reproduction, and any fold over the same head clears
- * nothing. Every located finding at every severity additionally
- * requires a later round: a same-round cross-run fold never clears
+ * nothing. Every located finding at every severity also requires a
+ * later round: a same-round cross-run fold never clears
  * on touched-path evidence alone, because a cosmetic touch plus a
  * stochastic reviewer miss is not a semantic fix (a misclassified
  * security defect must not launder to 5/5 either). Callers supplying
@@ -506,8 +506,7 @@ export function reconcileRound(
 		const laterRound = finding.roundRaised < input.round;
 		// F-8: a missing/blank path is unlocated, never a path of "".
 		const locatedPath = finding.location?.path;
-		const located =
-			typeof locatedPath === "string" && locatedPath.trim().length > 0;
+		const located = typeof locatedPath === "string" && locatedPath.trim().length > 0;
 		const touchedForFinding = located
 			? input.touchedPathsByHead !== undefined
 				? (touchedPathsByHead.get(finding.headSha)?.has(locatedPath) ?? false)
@@ -524,13 +523,11 @@ export function reconcileRound(
 		// minor/nit non-security findings require a later round on a
 		// moved head. Any fold over the same head clears nothing.
 		const highStakes =
-			finding.severity === "blocker" ||
-			finding.severity === "major" ||
-			finding.kind === "security";
+			finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security";
 		// F-8/F-9: EVERY located finding requires a later round (same-round
 		// never clears on touch alone, any severity). F-10: when a ranges
-		// channel is supplied, high-stakes additionally require a touched
-		// hunk overlapping the flagged lines, not just the same path; with
+		// channel is supplied, high-stakes also require a touched hunk
+		// overlapping the flagged lines, not just the same path; with
 		// no ranges channel at all, touched-path evidence suffices.
 		// F-9: no evidence supplied fails closed unless legacy opted in.
 		// F-8/F-9 (round 2): ranges evidence NEVER substitutes for a missing
@@ -543,8 +540,7 @@ export function reconcileRound(
 		const pathChannelSupplied =
 			input.touchedPaths !== undefined || input.touchedPathsByHead !== undefined;
 		const rangesOverlap = located && rangesOverlapFinding(finding, locatedPath);
-		const touchedPathOk =
-			touchedForFinding || (located && !pathChannelSupplied && rangesOverlap);
+		const touchedPathOk = touchedForFinding || (located && !pathChannelSupplied && rangesOverlap);
 		// F-10 (round 2): ranges are mandatory only when supplied FOR THIS
 		// FINDING'S HEAD. With a per-head map, a missing entry means the patch
 		// fetch was unavailable for that head (driver sets no key on failure)

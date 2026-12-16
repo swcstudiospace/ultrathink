@@ -236,6 +236,12 @@ export function buildVerdictComment(input: {
 	ledger?: FindingLedger;
 	/** The driver-computed score for the final state, when one was computed. */
 	driverScore?: DriverScore;
+	/**
+	 * Line recording the bounded in-run verification fold (SPE-47514):
+	 * how many seeded stale findings it addressed at the next round on
+	 * moved-head touched-file evidence. Absent when no fold ran.
+	 */
+	verificationNote?: string;
 	/** Driver-score gate mode for this run (Wave 2, SPE-47511); defaults to "gate". */
 	driverScoreGate?: "gate" | "shadow";
 	/**
@@ -290,6 +296,7 @@ export function buildVerdictComment(input: {
 	];
 	if (input.driverScore)
 		lines.push("", driverScoreLine(input.driverScore, input.driverScoreGate ?? "gate"));
+	if (input.verificationNote) lines.push("", input.verificationNote);
 	if (input.stages && input.stages.length > 0)
 		lines.push("", securityStagesLine(input.stages, ledger));
 	if (input.kb) lines.push("", kbContextLine(input.kb));

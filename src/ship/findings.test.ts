@@ -565,9 +565,9 @@ describe("reconcileRound", () => {
 		]) {
 			const ledger = createLedger("acme/app", 7);
 			reconcileRound(ledger, [raw(over)], { round: 1, headSha: "a".repeat(40) });
-			expect(
-				reconcileRound(ledger, [], { round: 2, headSha: "b".repeat(40) }).addressed,
-			).toEqual([]);
+			expect(reconcileRound(ledger, [], { round: 2, headSha: "b".repeat(40) }).addressed).toEqual(
+				[],
+			);
 		}
 	});
 

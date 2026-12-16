@@ -107,9 +107,10 @@ function fixRun(): { run: Run; calls: string[][] } {
 			}
 			return {
 				exitCode: 0,
-				stdout: ["f.ts", "src/c.ts", "src/d.ts", "src/ship/c.ts"]
-					.map((f) => JSON.stringify(f))
-					.join("\n") + "\n",
+				stdout:
+					["f.ts", "src/c.ts", "src/d.ts", "src/ship/c.ts"]
+						.map((f) => JSON.stringify(f))
+						.join("\n") + "\n",
 				stderr: "",
 			};
 		}
@@ -252,7 +253,20 @@ describe("runMuseCiReview", () => {
 		const fixedSha = String(1).padStart(40, "c");
 		const h = harness({
 			reviews: [
-				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) =>
+					result({
+						score: 3,
+						comments: [
+							{
+								body: "fix this",
+								path: "src/c.ts",
+								line: 9,
+								severity: "major",
+								kind: "correctness",
+							},
+						],
+						headSha,
+					}),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [status(), status({ headSha: fixedSha })],
@@ -375,7 +389,20 @@ describe("runMuseCiReview", () => {
 		let t = 0;
 		const h = harness({
 			reviews: [
-				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) =>
+					result({
+						score: 3,
+						comments: [
+							{
+								body: "fix this",
+								path: "src/c.ts",
+								line: 9,
+								severity: "major",
+								kind: "correctness",
+							},
+						],
+						headSha,
+					}),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [status(), status({ headSha: fixedSha, checks: "none" })],
@@ -394,7 +421,20 @@ describe("runMuseCiReview", () => {
 		let t = 0;
 		const h = harness({
 			reviews: [
-				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) =>
+					result({
+						score: 3,
+						comments: [
+							{
+								body: "fix this",
+								path: "src/c.ts",
+								line: 9,
+								severity: "major",
+								kind: "correctness",
+							},
+						],
+						headSha,
+					}),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [
@@ -462,7 +502,20 @@ describe("runMuseCiReview", () => {
 		const fixedSha = String(1).padStart(40, "c");
 		const h = harness({
 			reviews: [
-				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) =>
+					result({
+						score: 3,
+						comments: [
+							{
+								body: "fix this",
+								path: "src/c.ts",
+								line: 9,
+								severity: "major",
+								kind: "correctness",
+							},
+						],
+						headSha,
+					}),
 				(headSha) => result({ score: 5, comments: [], headSha }),
 			],
 			statuses: [status(), status({ headSha: fixedSha })],
@@ -834,14 +887,165 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 			...h,
 		});
 		// F-9: round 1 (same round as raised) never clears on touch alone;
-		// the later fix-loop round at the moved head clears it.
-		expect(out.rounds[0]?.driverScore?.score).toBe(4.5);
-		expect(out.rounds.at(-1)?.driverScore?.score).toBe(5);
+		// the driver's single verification re-fold at round 2 clears it.
+		expect(out.rounds).toHaveLength(1);
+		expect(out.rounds[0]?.driverScore?.score).toBe(5);
 		expect(out.status).toBe("armed");
+		expect(h.verdicts[0]?.body).toContain("**Verification fold:** 1 seeded stale finding(s)");
 		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
 		expect(ledger?.findings.map((f) => [f.id, f.disposition.status])).toEqual([
 			["F-1", "addressed"],
 		]);
+	});
+
+	// The widened severity gate (F-1/F-6/F-7) keeps a seeded blocker/major/
+	// security finding open at the cross-run round-1 fold. The driver's
+	// bounded verification fold resolves the latch: one re-fold of the same
+	// round-1 inputs at round 2, no new review.
+	test("a seeded stale major clears via the one-shot verification fold, with no extra review", async () => {
+		const priorLedger = createLedger("acme/app", 7);
+		reconcileRound(
+			priorLedger,
+			[
+				{
+					body: "cache write races on concurrent put",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4 })],
+			outcome: { status: "blocked", reason: "held" },
+			ledger: priorLedger,
+		});
+		// The fix landed between runs: the head moved, the touched-path
+		// evidence names the finding's file, and the fresh review reproduces
+		// nothing (self 5/5, zero comments). Round 1 alone cannot clear a
+		// major, so the driver re-folds once at round 2 and arms.
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			priorVerdict,
+			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
+			statuses: [status({ headSha: fixedSha })],
+		});
+		const fr = fixRun();
+		const compareRun: Run = (argv) => {
+			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
+				if ((argv[4] ?? "").includes("filename"))
+					return { exitCode: 0, stdout: `${JSON.stringify("src/c.ts")}\n`, stderr: "" };
+				return {
+					exitCode: 0,
+					stdout: `${JSON.stringify({ filename: "src/c.ts", patch: "@@ -1,12 +1,12 @@\n+y\n+y\n+y\n+y\n+y\n+y\n+y\n+y\n+y\n+y\n+y\n+y\n" })}\n`,
+					stderr: "",
+				};
+			}
+			return fr.run(argv);
+		};
+		const out = await runMuseCiReview({
+			...base,
+			run: compareRun,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+		});
+		// One review only: the fold reuses round 1's inputs, never a model call.
+		expect(out.rounds).toHaveLength(1);
+		expect(out.rounds[0]?.driverScore?.score).toBe(5);
+		expect(out.status).toBe("armed");
+		expect(h.verdicts[0]?.body).toContain("**Verification fold:** 1 seeded stale finding(s)");
+		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
+		expect(ledger?.findings.map((f) => [f.id, f.disposition.status, f.roundResolved])).toEqual([
+			["F-1", "addressed", 2],
+		]);
+	});
+
+	test("the verification fold never clears a major whose file the moved head left untouched", async () => {
+		const priorLedger = createLedger("acme/app", 7);
+		reconcileRound(
+			priorLedger,
+			[
+				{
+					body: "cache write races on concurrent put",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4 })],
+			outcome: { status: "blocked", reason: "held" },
+			ledger: priorLedger,
+		});
+		// Cosmetic commit: the head moved but the finding's file is not in
+		// the per-head diff. Anti-gaming holds: no clear, no arm, and the
+		// verdict records no fold.
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			priorVerdict,
+			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
+			statuses: [status({ headSha: fixedSha })],
+		});
+		const fr = fixRun();
+		const compareRun: Run = (argv) =>
+			argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")
+				? { exitCode: 0, stdout: `${JSON.stringify("docs/readme.md")}\n`, stderr: "" }
+				: fr.run(argv);
+		const out = await runMuseCiReview({
+			...base,
+			run: compareRun,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+		});
+		expect(out.rounds[0]?.driverScore?.score).toBe(4);
+		expect(out.status).toBe("blocked");
+		expect(h.armed).toEqual([]);
+		expect(h.verdicts[0]?.body).not.toContain("**Verification fold:**");
+	});
+
+	test("a seeded major reproduced at the same head is never folded away", async () => {
+		const priorLedger = createLedger("acme/app", 7);
+		reconcileRound(
+			priorLedger,
+			[
+				{
+					body: "stale",
+					path: "src/c.ts",
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4 })],
+			outcome: { status: "blocked", reason: "held" },
+			ledger: priorLedger,
+		});
+		// The new run reviews the SAME head and reproduces nothing: no head
+		// move means no evidence, so the fold does not run and the finding
+		// stays open.
+		const h = harness({
+			priorVerdict,
+			reviews: [() => result({ score: 5, comments: [], headSha: SHA_A })],
+		});
+		const cleanTree: Run = () => ({ exitCode: 0, stdout: "", stderr: "" });
+		const out = await runMuseCiReview({
+			...base,
+			run: cleanTree,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+		});
+		expect(out.status).toBe("blocked");
+		expect(out.rounds[0]?.driverScore?.openMajors).toBe(1);
 	});
 
 	test("a head moved after the arm call is held and auto-merge disable is attempted (F-10)", async () => {
@@ -1239,10 +1443,11 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 			return fr.run(argv);
 		};
 		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
-		// F-9: same round does not clear; the later round does, via the
-		// local diff supplement, with no per-commit sweep (F-10).
-		expect(out.rounds[0]?.driverScore?.score).toBe(4.5);
-		expect(out.rounds.at(-1)?.driverScore?.score).toBe(5);
+		// F-9: same round does not clear; the verification re-fold does,
+		// because the local diff supplement put src/c.ts in the evidence,
+		// with no per-commit sweep (F-10).
+		expect(out.rounds).toHaveLength(1);
+		expect(out.rounds[0]?.driverScore?.score).toBe(5);
 		expect(sweepCalls).toBe(0);
 		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
 		expect(ledger?.findings.map((f) => f.disposition.status)).toEqual(["addressed"]);

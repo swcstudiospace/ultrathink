@@ -49,8 +49,18 @@ touched-file evidence alone when no ranges channel is supplied at
 all, or by an explicit human
 waived/false-positive disposition. Minor and nit non-security
 findings likewise require a later round: a same-round fold never
-clears any located finding on touched-file evidence alone (the
-SPE-47514 latch fix is the later-round moved-head fold). A caller
+clears any located finding on touched-file evidence alone. The
+cross-run latch (SPE-47514) resolves through the driver's bounded
+in-run verification fold: when a fresh run's first round reproduces
+nothing the fix loop could apply, the driver re-folds that round's
+captured inputs once at the next round number: same head, same raws,
+same touched-path evidence, no extra review call. The moved head plus
+the touched evidence plus the reviewer's non-reproduction then satisfy
+the later-round requirement and the seeded finding addresses. A
+finding the fold re-raises stays open; a finding covered by a waived
+or false-positive disposition is not resurrected by the fold. The
+fold runs at most once per driver run, never as a loop, and the
+verdict comment records how many findings it addressed. A caller
 that supplies ANY evidence channel gets fail-closed behaviour: a
 later round with no touched-file evidence for the finding's own
 head clears nothing - a cosmetic commit that leaves the finding's

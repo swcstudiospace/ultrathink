@@ -32,6 +32,7 @@ import {
 	type FindingLedger,
 	type RawFinding,
 	type StageRun,
+	type TouchedRange,
 } from "./findings.ts";
 import { createGithub, type Github } from "./github.ts";
 import {
@@ -208,8 +209,7 @@ function short(text: string): string {
 export function parseGhFilenameListing(stdout: string): string[] {
 	try {
 		const whole: unknown = JSON.parse(stdout);
-		if (Array.isArray(whole))
-			return whole.filter((v): v is string => typeof v === "string");
+		if (Array.isArray(whole)) return whole.filter((v): v is string => typeof v === "string");
 	} catch {
 		// Not a whole-array listing: fall through to per-line JSON.
 	}
@@ -599,8 +599,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// A legacy string remint (or an object without expiry) still
 				// expires ~1h after mint: estimate it instead of clearing it,
 				// or ensureFreshBotToken would never refresh again.
-				botExpiryEstimated = typeof fresh === "string" || fresh.expiresAt === undefined;
-				botExpiresAt = botExpiryEstimated ? now() + ESTIMATED_TOKEN_TTL_MS : fresh.expiresAt;
+				if (typeof fresh === "string" || fresh.expiresAt === undefined) {
+					botExpiryEstimated = true;
+					botExpiresAt = now() + ESTIMATED_TOKEN_TTL_MS;
+				} else {
+					botExpiryEstimated = false;
+					botExpiresAt = fresh.expiresAt;
+				}
 				// F-13: never mutate caller's bot object (shared/reused/concurrent).
 				return true;
 			}
@@ -805,6 +810,19 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// The most recent round's five-suite record, for the verdict's
 	// shadow section. Empty until a round reconciles.
 	let lastCiSuitesInfo: CiSuitesVerdictInfo | undefined;
+	// The round-1 fold's inputs, kept for the bounded verification re-fold
+	// (SPE-47514, #506 arbitration): one later-round fold of the SAME data,
+	// never a new review. Undefined until round 1 reconciles.
+	let firstFold:
+		| {
+				headSha: string;
+				raws: RawFinding[];
+				touchedPathsByHead: Record<string, string[]>;
+				touchedRangesByHead: Record<string, Record<string, TouchedRange[]>>;
+		  }
+		| undefined;
+	// Findings the verification fold addressed; rendered as a verdict line.
+	let verificationAddressed = 0;
 	// Folds one completed round into the ledger: assigns finding ids, stamps
 	// them back onto the round's comments (the fix loop binds to the ids),
 	// and computes the round's driver score from the ledger's open findings.
@@ -907,15 +925,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// F-12: classify on stderr only - stdout carries the
 				// @json filename listing (PR-controlled names must never
 				// drive a token remint/replay via an echoed phrase).
-				const authFailure =
-					listing !== undefined && isCheckAuthFailure(listing.stderr);
+				const authFailure = listing !== undefined && isCheckAuthFailure(listing.stderr);
 				// F-13/F-9: refresh only on auth failure, near-expiry, or
 				// unknown expiry; replay the compare ONLY when a refresh
 				// actually landed. A known-fresh non-auth failure is not
 				// retried unchanged (it would mask a persistent error);
 				// its original stderr classification above stands.
-				const nearExpiry =
-					botExpiresAt !== undefined && now() >= botExpiresAt - 60_000;
+				const nearExpiry = botExpiresAt !== undefined && now() >= botExpiresAt - 60_000;
 				// F-13: only on positive auth evidence or a known near-expiry,
 				// and never when run() threw (listing undefined) - a
 				// deterministic local throw would just throw again.
@@ -956,10 +972,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// touched then reverted by intermediate commits.
 				if (touched.size >= 300) {
 					try {
-						const local = run(
-							["git", "diff", "--name-only", "-z", `${oldHead}..${currentHead}`],
-							{ cwd: input.cwd, timeoutMs },
-						);
+						const local = run(["git", "diff", "--name-only", "-z", `${oldHead}..${currentHead}`], {
+							cwd: input.cwd,
+							timeoutMs,
+						});
 						if (local.exitCode === 0) {
 							for (const p of parseLocalDiffNames(local.stdout)) touched.add(p);
 						}
@@ -1051,6 +1067,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			touchedPathsByHead,
 			touchedRangesByHead,
 		});
+		if (round === 1)
+			firstFold = {
+				headSha: currentHead,
+				raws: shadowRaws,
+				touchedPathsByHead,
+				touchedRangesByHead,
+			};
 		// Accepted-risk waivers (Phase 4, SCA): applied to the reconciled
 		// records before scoring, so a waived introduction is on the ledger
 		// with its reason and out of the arithmetic - recorded, not skipped.
@@ -1119,6 +1142,60 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const initial = await review(head);
 	rounds.push(initial);
 	await reconcile(initial, 1);
+	// Bounded in-run verification fold (SPE-47514, #506 arbitration): the
+	// widened severity gate keeps seeded blocker/major/security findings
+	// open at the cross-run round-1 fold even when the moved head and the
+	// touched-path evidence prove they no longer reproduce. When the
+	// reviewer also raised nothing new, the fix loop has nothing to apply
+	// and the run would latch (self 5/5, driver <5). One single re-fold of
+	// the captured round-1 inputs at round 2 clears those findings through
+	// the laterRound clause the gate already permits: same raws, same
+	// head, same touched-path evidence, no extra model call, never a loop.
+	// Returns true when it addressed at least one finding.
+	const verificationRefold = (): boolean => {
+		const fold = firstFold;
+		if (!fold) return false;
+		const candidates = ledger.findings.filter((f) => {
+			if (f.disposition.status !== "open" || f.roundRaised !== 1) return false;
+			if (f.headSha === fold.headSha) return false;
+			const path = f.location?.path;
+			if (path === undefined) return true;
+			return (fold.touchedPathsByHead[f.headSha] ?? []).includes(path);
+		});
+		if (candidates.length === 0) return false;
+		// A raw matching a waived/false-positive record would re-create it
+		// under a fresh open id (only open/disputed records hold identity
+		// across folds). Those dispositions are the human's, settled outside
+		// any fold, so the re-fold input drops them.
+		// Disputed records keep their identity and are left untouched by the
+		// fold's auto-address rules either way.
+		const terminatedKeys = new Set(
+			ledger.findings
+				.filter(
+					(f) => f.disposition.status === "waived" || f.disposition.status === "false-positive",
+				)
+				.map((f) => findingMatchKey({ path: f.location?.path, kind: f.kind, body: f.body })),
+		);
+		const { addressed } = reconcileRound(
+			ledger,
+			fold.raws.filter((raw) => !terminatedKeys.has(findingMatchKey(raw))),
+			{
+				round: 2,
+				headSha: fold.headSha,
+				touchedPathsByHead: fold.touchedPathsByHead,
+				touchedRangesByHead: fold.touchedRangesByHead,
+			},
+		);
+		verificationAddressed = addressed.length;
+		initial.driverScore = computeDriverScore(ledger.findings, [
+			{ stage: "incumbent", status: "ran" },
+			...lastStageRuns,
+		]);
+		console.log(
+			`muse-ci: verification fold: ${addressed.length}/${candidates.length} seeded stale finding(s) addressed at round 2; ${gateScoreLogLine(config, initial)}`,
+		);
+		return addressed.length > 0;
+	};
 
 	// Terminal publication + merge hand-off for the loop's (or the single
 	// review's) final round. Defined once so every path publishes exactly once.
@@ -1325,7 +1402,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// unparseable/absent report falls through to the re-read below.
 			try {
 				const view = run(
-					["gh", "pr", "view", String(input.prNumber), "--json", "state,autoMergeRequest,headRefOid"],
+					[
+						"gh",
+						"pr",
+						"view",
+						String(input.prNumber),
+						"--json",
+						"state,autoMergeRequest,headRefOid",
+					],
 					{ cwd: input.cwd, timeoutMs },
 				);
 				if (view.exitCode === 0) {
@@ -1346,10 +1430,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						typeof parsed.headRefOid === "string" &&
 						parsed.headRefOid.toLowerCase() === finalHead.toLowerCase();
 					const unverifiable = Boolean(req) && !armedOid && !headProven;
-					if (
-						unverifiable ||
-						(armedOid && armedOid.toLowerCase() !== finalHead.toLowerCase())
-					) {
+					if (unverifiable || (armedOid && armedOid.toLowerCase() !== finalHead.toLowerCase())) {
 						const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 						return {
 							// F-11: a failed disable is NOT a safe hold - report
@@ -1505,6 +1586,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				);
 			}
 			const driverScore = [...rounds].reverse().find((round) => round.driverScore)?.driverScore;
+			const verificationNote =
+				verificationAddressed > 0
+					? `**Verification fold:** ${verificationAddressed} seeded stale finding(s) addressed at round 2 on moved-head touched-file evidence. No new review ran; the fold reused round 1's inputs.`
+					: undefined;
 			if (!(await ensureFreshBotToken())) {
 				console.error(
 					"muse-ci: posting credential rejected or expired and could not be refreshed [verdict-post-auth-lost]; skipping verdict comment",
@@ -1523,6 +1608,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					...(stopNote ? { stopNote } : {}),
 					ledger,
 					...(driverScore ? { driverScore } : {}),
+					...(verificationNote ? { verificationNote } : {}),
 					driverScoreGate: driverScoreGateMode(config),
 					...(lastStageRuns.length > 0 ? { stages: lastStageRuns } : {}),
 					...(lastCiSuitesInfo ? { ciSuites: lastCiSuitesInfo } : {}),
@@ -1576,11 +1662,22 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	if (initial.status === "completed" && reviewPasses(config, initial)) return finish(initial);
 	if (initial.status !== "completed") return finish(initial);
 	if (initial.comments.length === 0) {
+		// Before declaring the convergence stop, try the bounded verification
+		// fold: a seeded stale finding whose file the moved head touched and
+		// the reviewer no longer reproduces is evidence-backed, and the
+		// widened severity gate only defers it past the same round (F-1/F-6/
+		// F-7). One fold of the captured round-1 inputs at round 2; if the
+		// re-fold lifts the gating score, the review passes on its merits.
+		if (verificationRefold() && reviewPasses(config, initial)) return finish(initial);
 		// A completed sub-5/5 review with no findings leaves the loop nothing
 		// to iterate on: the convergence stop, reached without a round.
 		markEscalation({
 			kind: "converge_stop",
-			reason: "The review scored below 5/5 and listed no finding the fix loop could apply.",
+			reason:
+				"The review scored below 5/5 and listed no finding the fix loop could apply." +
+				(verificationAddressed > 0
+					? ` A verification fold addressed ${verificationAddressed} seeded stale finding(s); the round still did not pass.`
+					: ""),
 			rounds: [initial],
 		});
 		return finish(initial);
