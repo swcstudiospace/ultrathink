@@ -560,7 +560,11 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 				'if [ -n "$_any" ]; then for _req in hooks/muse-pre-tool',
 			);
 		}
-		for (const command of ["env FOO=bar grep python3 setup.py", "flock lk echo python3 setup", "flock lk -c 'echo hi'"]) {
+		for (const command of [
+			"env FOO=bar grep python3 setup.py",
+			"flock lk echo python3 setup",
+			"flock lk -c 'echo hi'",
+		]) {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 		}
 		for (const command of [
@@ -573,15 +577,16 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		]) {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
-		expect(targetsPluginSource("bash", { command: `awk 'BEGIN{system("echo " "hi")}'` }, "/tmp")).toBe(false);
+		expect(
+			targetsPluginSource("bash", { command: `awk 'BEGIN{system("echo " "hi")}'` }, "/tmp"),
+		).toBe(false);
 		expect(targetsPluginSource("bash", { command: "make --version" }, "/tmp")).toBe(false);
 		expect(
 			targetsPluginSource(
 				"Write",
 				{
 					file_path: "/tmp/x.ts",
-					content:
-						"const f=String.fromCharCode(105,110,100,101,120,46,116,115); import(f)",
+					content: "const f=String.fromCharCode(105,110,100,101,120,46,116,115); import(f)",
 				},
 				"/tmp",
 			),

@@ -1322,10 +1322,7 @@ export function targetsPluginSource(
 					hasTarget = true;
 				}
 				if (hasDir) return true;
-				if (
-					!hasTarget &&
-					!restLow.some((l) => l === "--version" || l === "--help" || l === "-v")
-				)
+				if (!hasTarget && !restLow.some((l) => l === "--version" || l === "--help" || l === "-v"))
 					return true;
 			} else if (
 				dispBase === "awk" ||
@@ -1411,8 +1408,7 @@ export function targetsPluginSource(
 					if (t.length > 1 && t.startsWith("-")) {
 						const eq = low.indexOf("=");
 						const flag = eq >= 0 ? low.slice(0, eq) : low;
-						if (wbase === "env" && (flag === "-s" || flag === "--split-string"))
-							afterSplit = true;
+						if (wbase === "env" && (flag === "-s" || flag === "--split-string")) afterSplit = true;
 						if (!afterSplit && eq < 0 && argFlags.has(flag) && low === flag) idx += 2;
 						else idx++;
 						continue;
