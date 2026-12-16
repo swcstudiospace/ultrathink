@@ -8,6 +8,9 @@ export const FLAG_NAMES = [
 	"boundedDedupe",
 	"graphPointer",
 	"remoteSink",
+	"normalizeOutput",
+	"blobElision",
+	"skimExtended",
 ] as const;
 
 export type FlagName = (typeof FLAG_NAMES)[number];
@@ -22,6 +25,9 @@ export const FLAG_ENV: Record<FlagName, string> = {
 	boundedDedupe: "TOKEN_OPT_FF_BOUNDED_DEDUPE",
 	graphPointer: "TOKEN_OPT_FF_GRAPH_POINTER",
 	remoteSink: "TOKEN_OPT_FF_REMOTE_SINK",
+	normalizeOutput: "TOKEN_OPT_FF_NORMALIZE_OUTPUT",
+	blobElision: "TOKEN_OPT_FF_BLOB_ELISION",
+	skimExtended: "TOKEN_OPT_FF_SKIM_EXTENDED",
 };
 
 export const ALL_FLAGS_OFF: Flags = {
@@ -33,6 +39,9 @@ export const ALL_FLAGS_OFF: Flags = {
 	boundedDedupe: false,
 	graphPointer: false,
 	remoteSink: false,
+	normalizeOutput: false,
+	blobElision: false,
+	skimExtended: false,
 };
 
 function isOn(value: string | undefined): boolean {

@@ -1,4 +1,13 @@
 const SOURCE_EXT = /\.(ts|tsx|js|jsx|py|go|rs)$/;
+/** Opt-in (skimExtended). Headings for prose, top-level keys for config; both stay recoverable through read_span. */
+const EXTENDED_EXT = /\.(md|mdx|ya?ml|json)$/;
+const EXTENDED_LINE: Record<string, RegExp> = {
+	md: /^#{1,4}\s/,
+	mdx: /^#{1,4}\s/,
+	yaml: /^[A-Za-z_][\w.-]*:/,
+	yml: /^[A-Za-z_][\w.-]*:/,
+	json: /^ {1,2}"[^"]+":/,
+};
 const SKIM_LINE =
 	/^(export\s+|function\s+|class\s+|def\s+|type\s+|interface\s+|async\s+function\s+)/;
 const SKIM_MIN_CHARS = 12_000;
@@ -64,17 +73,20 @@ function skipBody(text: string): boolean {
 }
 
 /** Return a declaration skim, or the original text. Never throws. */
-export function skimSource(text: string, path: string): string {
+export function skimSource(text: string, path: string, extended = false): string {
 	try {
 		const body = typeof text === "string" ? text : "";
 		if (typeof path !== "string" || path.length === 0) return body;
-		if (!SOURCE_EXT.test(path) || path.includes(":")) return body;
+		const ext =
+			extended && EXTENDED_EXT.test(path) ? (path.split(".").pop() ?? "").toLowerCase() : "";
+		if ((!SOURCE_EXT.test(path) && ext === "") || path.includes(":")) return body;
+		const lineRe = ext === "" ? SKIM_LINE : (EXTENDED_LINE[ext] ?? SKIM_LINE);
 		if (body.length <= SKIM_MIN_CHARS || skipBody(body)) return body;
 		const kept: string[] = [];
 		for (let pos = 0; pos <= body.length && kept.length < SKIM_MAX_LINES; ) {
 			const nl = body.indexOf("\n", pos);
 			const line = nl === -1 ? body.slice(pos) : body.slice(pos, nl);
-			if (SKIM_LINE.test(line)) kept.push(line);
+			if (lineRe.test(line)) kept.push(line);
 			if (nl === -1) break;
 			pos = nl + 1;
 		}

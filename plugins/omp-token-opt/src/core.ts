@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
+import { shapeAndShrink } from "./shape.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
 import {
@@ -377,6 +378,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	/** One `rtk gain` at a time; hook-driven calls are rate limited and a skipped one schedules a trailing read, /token-status forces a fresh read. */
 	const refreshRtkDelta = createTrailingRefresh(readRtkDelta, RTK_REFRESH_MIN_MS);
 	const seenResults = new Map<string, BoundedSet>();
+	let resultSeq = 0;
 	let turnStartedAt: number | null = null;
 	let lastMessageEndAt: number | null = null;
 	let budget: BudgetState | null = null;
@@ -770,7 +772,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				return undefined;
 			}
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
-				let skimmed = skimSource(joined, event.input.path);
+				let skimmed = skimSource(joined, event.input.path, flags.skimExtended);
 				if (skimmed.length < joined.length) rememberSkim(event.input.path, joined);
 				if (budget) {
 					skimmed = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP)).text;
@@ -782,15 +784,18 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return rewrite(skimmed);
 				}
 			}
-			const shrunk = budget
-				? shrinkToolText(joined, capFor(budget.handle.tier(), DEFAULT_CAP))
-				: shrinkToolText(joined);
-			if (shrunk.saved <= 0) {
+			resultSeq += 1;
+			const recoveryKey = `result:${toolName}:${resultSeq}`;
+			const cap = budget ? capFor(budget.handle.tier(), DEFAULT_CAP) : DEFAULT_CAP;
+			const shaped = shapeAndShrink(joined, flags, cap, recoveryKey);
+			if (shaped.current >= shaped.baseline) {
 				spendBudget(joined);
 				return undefined;
 			}
-			compressRecord(shrunk.baseline, shrunk.current, shrunk.text);
-			return rewrite(shrunk.text);
+			// Recoverable only when the marker survived the cap; the marker is the last line, which the tail keeps.
+			if (shaped.elided > 0) rememberSkim(recoveryKey, joined);
+			compressRecord(shaped.baseline, shaped.current, shaped.text);
+			return rewrite(shaped.text);
 		} catch {
 			return undefined;
 		}

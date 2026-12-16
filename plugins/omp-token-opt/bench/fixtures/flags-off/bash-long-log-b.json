@@ -3,28 +3,22 @@
     {
       "event": "token-opt:savings",
       "payload": {
-        "baselineTokens": 4158,
-        "currentTokens": 1507,
+        "baselineTokens": 16701,
+        "cacheHitPct": 0,
+        "currentTokens": 4520,
         "points": [
           {
-            "baseline": 4158,
+            "baseline": 10677,
             "current": 1507,
-            "saved": 2651,
+            "saved": 9170,
             "source": "compress"
-          }
-        ],
-        "savedTokens": 2651,
-        "sessionId": "bench-session",
-        "v": 1
-      }
-    },
-    {
-      "event": "token-opt:savings",
-      "payload": {
-        "baselineTokens": 4158,
-        "cacheHitPct": 0,
-        "currentTokens": 1507,
-        "points": [
+          },
+          {
+            "baseline": 1866,
+            "current": 1506,
+            "saved": 360,
+            "source": "compress"
+          },
           {
             "baseline": 4158,
             "current": 1507,
@@ -34,9 +28,44 @@
         ],
         "providerCacheRead": 0,
         "providerCacheWrite": 0,
-        "providerInput": 4158,
+        "providerInput": 13552,
         "providerOutput": 0,
-        "savedTokens": 2651,
+        "savedTokens": 12181,
+        "sessionId": "bench-session",
+        "v": 1
+      }
+    },
+    {
+      "event": "token-opt:savings",
+      "payload": {
+        "baselineTokens": 16701,
+        "cacheHitPct": 0,
+        "currentTokens": 4520,
+        "points": [
+          {
+            "baseline": 10677,
+            "current": 1507,
+            "saved": 9170,
+            "source": "compress"
+          },
+          {
+            "baseline": 1866,
+            "current": 1506,
+            "saved": 360,
+            "source": "compress"
+          },
+          {
+            "baseline": 4158,
+            "current": 1507,
+            "saved": 2651,
+            "source": "compress"
+          }
+        ],
+        "providerCacheRead": 0,
+        "providerCacheWrite": 0,
+        "providerInput": 17710,
+        "providerOutput": 0,
+        "savedTokens": 12181,
         "sessionId": "bench-session",
         "v": 1
       }

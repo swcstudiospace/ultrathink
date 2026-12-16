@@ -1,0 +1,58 @@
+{
+  "method": "estimateTokens; median of 200 after 30 warm-up",
+  "rows": [
+    {
+      "flag": "normalizeOutput",
+      "fixture": "bash-ansi-progress",
+      "offTokens": 1507,
+      "onTokens": 1506,
+      "cutPct": 0.1,
+      "offP50Ms": 0.1,
+      "onP50Ms": 0.253,
+      "pass": false
+    },
+    {
+      "flag": "normalizeOutput",
+      "fixture": "bash-ansi-test-run",
+      "offTokens": 1506,
+      "onTokens": 1061,
+      "cutPct": 29.5,
+      "offP50Ms": 0.026,
+      "onP50Ms": 0.044,
+      "pass": true
+    },
+    {
+      "flag": "blobElision",
+      "fixture": "bash-base64-dump",
+      "offTokens": 1009,
+      "onTokens": 32,
+      "cutPct": 96.8,
+      "offP50Ms": 0.001,
+      "onP50Ms": 0.004,
+      "pass": true
+    },
+    {
+      "flag": "skimExtended",
+      "fixture": "read-json-lock",
+      "offTokens": 1507,
+      "onTokens": 265,
+      "cutPct": 82.4,
+      "offP50Ms": 0.062,
+      "onP50Ms": 0.026,
+      "pass": true
+    },
+    {
+      "flag": "skimExtended",
+      "fixture": "read-md-guide",
+      "offTokens": 1506,
+      "onTokens": 120,
+      "cutPct": 92,
+      "offP50Ms": 0.013,
+      "onP50Ms": 0.01,
+      "pass": true
+    }
+  ],
+  "rejected": [
+    "toolProfiles (tail-weighted cap for command tools): the cap is unchanged, so it cuts 0 tokens; it only moves which text survives. Rejected by the >=10% token gate and removed."
+  ]
+}

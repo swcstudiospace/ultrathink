@@ -1,0 +1,59 @@
+{
+  "events": [
+    {
+      "event": "token-opt:savings",
+      "payload": {
+        "baselineTokens": 10677,
+        "currentTokens": 1507,
+        "points": [
+          {
+            "baseline": 10677,
+            "current": 1507,
+            "saved": 9170,
+            "source": "compress"
+          }
+        ],
+        "savedTokens": 9170,
+        "sessionId": "bench-session",
+        "v": 1
+      }
+    },
+    {
+      "event": "token-opt:savings",
+      "payload": {
+        "baselineTokens": 10677,
+        "cacheHitPct": 0,
+        "currentTokens": 1507,
+        "points": [
+          {
+            "baseline": 10677,
+            "current": 1507,
+            "saved": 9170,
+            "source": "compress"
+          }
+        ],
+        "providerCacheRead": 0,
+        "providerCacheWrite": 0,
+        "providerInput": 10677,
+        "providerOutput": 0,
+        "savedTokens": 9170,
+        "sessionId": "bench-session",
+        "v": 1
+      }
+    }
+  ],
+  "fixture": "bash-ansi-progress.json",
+  "tokens": {
+    "baseline": 10677,
+    "current": 1507
+  },
+  "toolCall": null,
+  "toolResult": {
+    "content": [
+      {
+        "text": "\u001b[36mdownloading pkg0 10%\u001b[0m\r\u001b[36mdownloading pkg0 40%\u001b[0m\r\u001b[36mdownloading pkg0 70%\u001b[0m\r\u001b[36mdownloading pkg0 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_0.ts   \n\u001b[36mdownloading pkg1 10%\u001b[0m\r\u001b[36mdownloading pkg1 40%\u001b[0m\r\u001b[36mdownloading pkg1 70%\u001b[0m\r\u001b[36mdownloading pkg1 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_1.ts   \n\u001b[36mdownloading pkg2 10%\u001b[0m\r\u001b[36mdownloading pkg2 40%\u001b[0m\r\u001b[36mdownloading pkg2 70%\u001b[0m\r\u001b[36mdownloading pkg2 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_2.ts   \n\u001b[36mdownloading pkg3 10%\u001b[0m\r\u001b[36mdownloading pkg3 40%\u001b[0m\r\u001b[36mdownloading pkg3 70%\u001b[0m\r\u001b[36mdownloading pkg3 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_3.ts   \n\u001b[36mdownloading pkg4 10%\u001b[0m\r\u001b[36mdownloading pkg4 40%\u001b[0m\r\u001b[36mdownloading pkg4 70%\u001b[0m\r\u001b[36mdownloading pkg4 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_4.ts   \n\u001b[36mdownloading pkg5 10%\u001b[0m\r\u001b[36mdownloading pkg5 40%\u001b[0m\r\u001b[36mdownloading pkg5 70%\u001b[0m\r\u001b[36mdownloading pkg5 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_5.ts   \n\u001b[36mdownloading pkg6 10%\u001b[0m\r\u001b[36mdownloading pkg6 40%\u001b[0m\r\u001b[36mdownloading pkg6 70%\u001b[0m\r\u001b[36mdownloading pkg6 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_6.ts   \n\u001b[36mdownloading pkg7 10%\u001b[0m\r\u001b[36mdownloading pkg7 40%\u001b[0m\r\u001b[36mdownloading pkg7 70%\u001b[0m\r\u001b[36mdownloading pkg7 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_7.ts   \n\u001b[36mdownloading pkg8 10%\u001b[0m\r\u001b[36mdownloading pkg8 40%\u001b[0m\r\u001b[36mdownloading pkg8 70%\u001b[0m\r\u001b[36mdownloading pkg8 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_8.ts   \n\u001b[36mdownloading pkg9 10%\u001b[0m\r\u001b[36mdownloading pkg9 40%\u001b[0m\r\u001b[36mdownloading pkg9 70%\u001b[0m\r\u001b[36mdownloading pkg9 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_9.ts   \n\u001b[36mdownloading pkg10 10%\u001b[0m\r\u001b[36mdownloading pkg10 40%\u001b[0m\r\u001b[36mdownloading pkg10 70%\u001b[0m\r\u001b[36mdownloading pkg10 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_10.ts   \n\u001b[36mdownloading pkg11 10%\u001b[0m\r\u001b[36mdownloading pkg11 40%\u001b[0m\r\u001b[36mdownloading pkg11 70%\u001b[0m\r\u001b[36mdownloading pkg11 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_11.ts   \n\u001b[36mdownloading pkg12 10%\u001b[0m\r\u001b[36mdownloading pkg12 40%\u001b[0m\r\u001b[36mdownloading pkg12 70%\u001b[0m\r\u001b[36mdownloading pkg12 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_12.ts   \n\u001b[36mdownloading pkg13 10%\u001b[0m\r\u001b[36mdownloading pkg13 40%\u001b[0m\r\u001b[36mdownloading pkg13 70%\u001b[0m\r\u001b[36mdownloading pkg13 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_13.ts   \n\u001b[36mdownloading pkg14 10%\u001b[0m\r\u001b[36mdownloading pkg14 40%\u001b[0m\r\u001b[36mdownloading pkg14 70%\u001b[0m\r\u001b[36mdownloading pkg14 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_14.ts   \n\u001b[36mdownloading pkg15 10%\u001b[0m\r\u001b[36mdownloading pkg15 40%\u001b[0m\r\u001b[36mdownloading pkg15 70%\u001b[0m\r\u001b[36mdownloading pkg15 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_15.ts   \n\u001b[36mdownloading pkg16 10%\u001b[0m\r\u001b[36mdownloading pkg16 40%\u001b[0m\r\u001b[36mdownloading pkg16 70%\u001b[0m\r\u001b[36mdownloading pkg16 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_16.ts   \n\u001b[36mdownloading pkg17 10%\u001b[0m\r\u001b[36mdownloading pkg17 40%\u001b[0m\r\u001b[36mdownloading pkg17 70%\u001b[0m\r\u001b[36mdownloading pkg17 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_17.ts   \n\u001b[36mdownloading pkg18 10%\u001b[0m\r\u001b[36mdownloading pkg18 40%\u001b[0m\r\u001b[36mdownloading pkg18 70%\u001b[0m\r\u001b[36mdownloading pkg18 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_18.ts   \n\u001b[36mdownloading pkg19 10%\u001b[0m\r\u001b[36mdownloading pkg19 40%\u001b[0m\r\u001b[36mdownloading pkg19 70%\u001b[0m\r\u001b[36mdownloading pkg19 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_19.ts   \n\u001b[36mdownloading pkg20 10%\u001b[0m\r\u001b[36mdownloading pkg20 40%\u001b[0m\r\u001b[36mdownloading pkg20 70%\u001b[0m\r\u001b[36mdownloading pkg20 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_20.ts   \n\u001b[36mdownloading pkg21 10%\u001b[0m\r\u001b[36mdownloading pkg21 40%\u001b[0m\r\u001b[36mdownloading pkg21 70%\u001b[0m\r\u001b[36mdownloading pkg21 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_21.ts   \n\u001b[36mdownloading pkg22 10%\u001b[0m\r\u001b[36mdownloading pkg22 40%\u001b[0m\r\u001b[36mdownloading pkg22 70%\u001b[0m\r\u001b[36mdownloadin\n… omitted 36707 chars …\n46 10%\u001b[0m\r\u001b[36mdownloading pkg246 40%\u001b[0m\r\u001b[36mdownloading pkg246 70%\u001b[0m\r\u001b[36mdownloading pkg246 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_246.ts   \n\u001b[36mdownloading pkg247 10%\u001b[0m\r\u001b[36mdownloading pkg247 40%\u001b[0m\r\u001b[36mdownloading pkg247 70%\u001b[0m\r\u001b[36mdownloading pkg247 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_247.ts   \n\u001b[36mdownloading pkg248 10%\u001b[0m\r\u001b[36mdownloading pkg248 40%\u001b[0m\r\u001b[36mdownloading pkg248 70%\u001b[0m\r\u001b[36mdownloading pkg248 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_248.ts   \n\u001b[36mdownloading pkg249 10%\u001b[0m\r\u001b[36mdownloading pkg249 40%\u001b[0m\r\u001b[36mdownloading pkg249 70%\u001b[0m\r\u001b[36mdownloading pkg249 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_249.ts   \n\u001b[36mdownloading pkg250 10%\u001b[0m\r\u001b[36mdownloading pkg250 40%\u001b[0m\r\u001b[36mdownloading pkg250 70%\u001b[0m\r\u001b[36mdownloading pkg250 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_250.ts   \n\u001b[36mdownloading pkg251 10%\u001b[0m\r\u001b[36mdownloading pkg251 40%\u001b[0m\r\u001b[36mdownloading pkg251 70%\u001b[0m\r\u001b[36mdownloading pkg251 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_251.ts   \n\u001b[36mdownloading pkg252 10%\u001b[0m\r\u001b[36mdownloading pkg252 40%\u001b[0m\r\u001b[36mdownloading pkg252 70%\u001b[0m\r\u001b[36mdownloading pkg252 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_252.ts   \n\u001b[36mdownloading pkg253 10%\u001b[0m\r\u001b[36mdownloading pkg253 40%\u001b[0m\r\u001b[36mdownloading pkg253 70%\u001b[0m\r\u001b[36mdownloading pkg253 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_253.ts   \n\u001b[36mdownloading pkg254 10%\u001b[0m\r\u001b[36mdownloading pkg254 40%\u001b[0m\r\u001b[36mdownloading pkg254 70%\u001b[0m\r\u001b[36mdownloading pkg254 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_254.ts   \n\u001b[36mdownloading pkg255 10%\u001b[0m\r\u001b[36mdownloading pkg255 40%\u001b[0m\r\u001b[36mdownloading pkg255 70%\u001b[0m\r\u001b[36mdownloading pkg255 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_255.ts   \n\u001b[36mdownloading pkg256 10%\u001b[0m\r\u001b[36mdownloading pkg256 40%\u001b[0m\r\u001b[36mdownloading pkg256 70%\u001b[0m\r\u001b[36mdownloading pkg256 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_256.ts   \n\u001b[36mdownloading pkg257 10%\u001b[0m\r\u001b[36mdownloading pkg257 40%\u001b[0m\r\u001b[36mdownloading pkg257 70%\u001b[0m\r\u001b[36mdownloading pkg257 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_257.ts   \n\u001b[36mdownloading pkg258 10%\u001b[0m\r\u001b[36mdownloading pkg258 40%\u001b[0m\r\u001b[36mdownloading pkg258 70%\u001b[0m\r\u001b[36mdownloading pkg258 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_258.ts   \n\u001b[36mdownloading pkg259 10%\u001b[0m\r\u001b[36mdownloading pkg259 40%\u001b[0m\r\u001b[36mdownloading pkg259 70%\u001b[0m\r\u001b[36mdownloading pkg259 100%\u001b[0m\n\u001b[32m✓\u001b[0m compiled module_259.ts   \n\u001b[31mFAIL\u001b[0m src/parser.test.ts > parses nested blocks\nExpected 3, received 4\n 1 fail, 259 pass\n",
+        "type": "text"
+      }
+    ]
+  }
+}
