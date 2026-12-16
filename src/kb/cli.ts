@@ -792,11 +792,22 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// getter side-effects (or hang/throw paths) from those objects.
 	// Getter-backed fields are simply not harvested.
 	const walkCred = (root: unknown): void => {
-		const seen = new Set<object>();
+		// F-16: track the shallowest depth and strongest credential context
+		// each object was visited under: a shared object first reached
+		// non-credential (or deep) must be re-walked when later reached
+		// under a credential key (or shallower), or its strings never enter
+		// secretValues. Re-walks are bounded: depth strictly decreases or
+		// cred flips false->true, at most once per object each way.
+		const seen = new Map<object, { depth: number; cred: boolean }>();
 		const walk = (o: unknown, depth: number, cred: boolean): void => {
 			if (depth > 4 || typeof o !== "object" || o === null) return;
-			if (seen.has(o)) return;
-			seen.add(o);
+			const prev = seen.get(o);
+			if (prev && prev.depth <= depth && (prev.cred || !cred)) return;
+			seen.set(o, {
+				depth: prev ? Math.min(prev.depth, depth) : depth,
+				cred: cred || (prev?.cred ?? false),
+			});
+			cred = cred || (prev?.cred ?? false);
 			// F-19: arrays are not keyed objects: harvest only string
 			// elements under an already-credential context, never recurse
 			// into indices/prototype structures of array values.
@@ -933,6 +944,89 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	} catch {
 		// Unreadable/invalid token file: nothing to harvest.
 	}
+	// F-17: blocked config sources are excluded from loadConfig below, so
+	// harvest them directly with a bounded fd-bound non-blocking read: try
+	// a JSON parse (precise walkCred) and fall back to credential key/value
+	// pairs found while streaming, so a bare echoed token defined only in
+	// such a source is still scrubbed without risking a FIFO/oversize hang.
+	const harvestBlockedSource = (p: string): void => {
+		let fd: number | undefined;
+		try {
+			fd = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+			const parseCap = 4 * 1024 * 1024;
+			const readCap = 64 * 1024 * 1024;
+			const chunks: Buffer[] = [];
+			let buffered = 0;
+			let total = 0;
+			let tail = "";
+			const buf = Buffer.alloc(64 * 1024);
+			for (;;) {
+				let n: number;
+				try {
+					n = readSync(fd, buf, 0, buf.length, null);
+				} catch (error) {
+					const code = (error as { code?: string })?.code;
+					if (code === "EAGAIN" || code === "EWOULDBLOCK") break;
+					throw error;
+				}
+				if (n <= 0) break;
+				total += n;
+				const chunk = buf.subarray(0, n);
+				if (buffered < parseCap) {
+					const take = Math.min(chunk.length, parseCap - buffered);
+					chunks.push(Buffer.from(chunk.subarray(0, take)));
+					buffered += take;
+				}
+				const text = tail + chunk.toString("utf8");
+				const pair = /"((?:[^"\\]|\\.)*)"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
+				let m: RegExpExecArray | null;
+				while ((m = pair.exec(text)) !== null) {
+					const unescape = (raw: string): string => {
+						try {
+							return JSON.parse(`"${raw}"`) as string;
+						} catch {
+							return raw;
+						}
+					};
+					const key = unescape(m[1] as string);
+					const value = unescape(m[2] as string);
+					const normalized = key
+						.replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+						.replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
+						.toLowerCase();
+					const authorKey =
+						normalized.includes("author") &&
+						!normalized.includes("authorization") &&
+						!normalized.includes("authorisation");
+					const metaKey = /(?:^|_)(count|length|size|bytes|version)$/.test(normalized);
+					const credKey =
+						/(token|secret|password|passwd|credential|bearer|api[_-]?key|apikey|auth)/.test(
+							normalized,
+						);
+					if (!authorKey && !metaKey && credKey && harvestable(value)) pushHarvested(value);
+				}
+				tail = text.slice(-256);
+				if (total > readCap) break;
+			}
+			if (buffered === total) {
+				try {
+					walkCred(JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown);
+				} catch {
+					// Torn/oversize JSON: the streaming pairs above already harvested.
+				}
+			}
+		} catch {
+			// Unreadable blocked source: nothing more to harvest.
+		} finally {
+			if (fd !== undefined) {
+				try {
+					closeSync(fd);
+				} catch {
+					// Already closed.
+				}
+			}
+		}
+	};
 	// F-18: loadConfig on every errorLine call re-reads/merges config (and
 	// may throw/side-effect) even for unrelated errors. Harvest once per
 	// env object + cwd and reuse; env/config changes get a fresh env object
@@ -982,6 +1076,13 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				}
 			}
 			if (cfg !== undefined) walkCred(cfg);
+			// F-17: harvest blocked sources too (bounded, above): excluding
+			// them from loadConfig must not leave their bare echoed tokens
+			// out of secretValues.
+			configSources.forEach((src, i) => {
+				if (identities[i]?.blocked)
+					harvestBlockedSource(typeof src === "string" ? src : src.path);
+			});
 		} catch {
 			// Unreadable config: nothing to harvest.
 		}
@@ -1478,7 +1579,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			return 0;
 		}
 		if (pointer === null) {
-			deps.stdout(`generations: none in ${dir}\n`);
+			deps.stdout(`generations: none in ${oneLine(dir)}\n`);
 			return 0;
 		}
 		const lines = [

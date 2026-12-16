@@ -2231,6 +2231,85 @@ PRAGMA user_version = 1;
 		expect(out).not.toContain("embedsecretvalue1");
 	});
 
+	test("F-16: errorLine harvests a shared object first reached non-cred then cred", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const shared = { value: "sharedsecretvalue123" };
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: root,
+			env: {},
+			embedClient: {
+				plain: shared,
+				auth: { nested: shared },
+				embedBatch: async () => {
+					throw new Error("failed sharedsecretvalue123 bare end");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain("sharedsecretvalue123");
+		expect(out).toContain("bare end");
+	});
+
+	test("F-17: errorLine harvests a credential defined only in a blocked oversize config", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		const big = `{"apiKey":"blockedsecretvalue123","pad":"${"x".repeat(17 * 1024 * 1024)}"}`;
+		writeFiles(root, { ".claude/ultrathink.json": big });
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: root,
+			env: {},
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error("failed blockedsecretvalue123 bare end");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain("blockedsecretvalue123");
+		expect(out).toContain("bare end");
+	});
+
+	test("F-18: gen status empty line collapses newline in dir", async () => {
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: "/tmp",
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		};
+		expect(await runKbCli(["gen", "status", "--dir", "evil\ninjected"], deps)).toBe(0);
+		expect(out).toContain("generations: none in");
+		expect(out).toContain("evil injected");
+		expect(out).not.toContain("evil\ninjected");
+	});
+
 	test("F-17: dirty submodule at recorded HEAD refuses bootstrap", async () => {
 		const { root } = makeSubmoduleRepo();
 		const subAbs = join(root, "vendor", "sub");
