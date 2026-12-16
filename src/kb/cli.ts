@@ -37,6 +37,7 @@ import {
 	readSync,
 	statSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { redactSecretShapes } from "../redact.ts";
@@ -698,8 +699,11 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// getter side-effects (or hang/throw paths) from those objects.
 	// Getter-backed fields are simply not harvested.
 	const walkCred = (root: unknown): void => {
-		const walk = (o: unknown, depth: number, cred: boolean): void => {
+		const seen = new Set<object>();
+		const walk = (o: unknown, depth: number, cred: boolean, thisArg?: unknown): void => {
 			if (depth > 4 || typeof o !== "object" || o === null) return;
+			if (seen.has(o)) return;
+			seen.add(o);
 			// F-19: arrays are not keyed objects: harvest only string
 			// elements under an already-credential context, never recurse
 			// into indices/prototype structures of array values.
@@ -710,8 +714,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			}
 			for (const k of Object.getOwnPropertyNames(o as Record<string, unknown>)) {
 				const desc = Object.getOwnPropertyDescriptor(o, k);
-				if (desc === undefined || !("value" in desc)) continue;
-				const v: unknown = desc.value;
+				if (desc === undefined) continue;
 				// F-17: an AUTHOR segment (author/authorName/AUTHOR_NAME, as
 				// in the env path above) is not AUTH credential context, so
 				// the bare `auth` alternative must not fire on it; other
@@ -734,6 +737,18 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 					cred ||
 					/token|secret|pass|credential|api[_-]?key|_key$/i.test(k) ||
 					(/auth/i.test(k) && !hasAuthorPart);
+				// F-20: harvest credential-named/context getters too (only
+				// those, invoked with the owning instance as `this`, try/caught):
+				// a getter is how a #private credential is exposed.
+				let v: unknown;
+				if ("value" in desc) v = desc.value;
+				else if (desc.get !== undefined && isCred) {
+					try {
+						v = desc.get.call(thisArg ?? o);
+					} catch {
+						continue;
+					}
+				} else continue;
 				if (typeof v === "string") {
 					if (isCred && harvestable(v)) pushHarvested(v);
 				} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
@@ -743,8 +758,14 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// F-18: also walk the prototype chain (class clients carry data
 		// fields there, invisible to own-property scan of the instance).
 		try {
-			const proto = typeof root === "object" && root !== null ? Object.getPrototypeOf(root) : null;
-			if (proto !== null && proto !== Object.prototype) walk(proto, 0, false);
+			let proto =
+				typeof root === "object" && root !== null ? Object.getPrototypeOf(root) : null;
+			while (proto !== null && proto !== Object.prototype) {
+				// Getters on the prototype run with the instance as `this`
+				// (so #private fields resolve), not with the prototype object.
+				walk(proto, 0, false, root);
+				proto = Object.getPrototypeOf(proto);
+			}
 		} catch {
 			// Best-effort harvest.
 		}
@@ -826,8 +847,9 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				...configSources.map((src) => {
 					const p = typeof src === "string" ? src : src.path;
 					try {
-						const st = statSync(p);
-						return `${p}:${st.mtimeMs}:${st.size}`;
+						// F-19: content hash, not mtime+size: a same-size
+						// rotation with restored mtime must not hit the cache.
+						return `${p}:${createHash("sha256").update(readFileSync(p)).digest("hex")}`;
 					} catch {
 						return `${p}:missing`;
 					}
@@ -878,7 +900,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// plus the ENTIRE remaining header value to end-of-line, not one
 		// whitespace-delimited token (which masked only the scheme word).
 		.replace(
-			/(\b(?:Proxy-)?Authorization["']?\s*[:=]\s*["']?(?:[A-Za-z][A-Za-z0-9_-]*\s+["']?)?)[^\r\n]+/gi,
+			/(\b(?:Proxy-)?Authorization["']?\s*[:=]\s*["']?(?:[A-Za-z][A-Za-z0-9_-]*\s+["']?)?)(?:"[^"]*"|'[^']*'|[^\s,;"']+(?:\s*,\s*(?:[A-Za-z][\w-]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s,;"']+)|[^\s,;"']+))*)/gi,
 			"$1***",
 		)
 		.replace(/(\b(?:x-api-key|api-key|apikey|api_key)["']?\s*[:=]\s*["']?)[^\s,;"']+/gi, "$1***")

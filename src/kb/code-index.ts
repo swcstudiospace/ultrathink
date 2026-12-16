@@ -549,6 +549,21 @@ function containedEntryState(root: string, relPath: string): "missing" | "presen
 	let cur = rootReal;
 	for (const seg of repoRelSegs(relPath)) {
 		if (seg === "" || seg === ".") continue;
+		if (seg === "..") {
+			// F-18: `..` applies to the PHYSICAL prefix (resolve symlinks in
+			// `cur` first), matching repoRealpathSync/containedRepoPathFromReal;
+			// join(cur, "..") would collapse lexically and lstat the wrong dir
+			// when the preceding component is a symlink.
+			let phys: string;
+			try {
+				phys = repoRealpathSync(cur);
+			} catch {
+				return "present";
+			}
+			cur = dirname(phys);
+			if (!isContainedPath(rootReal, cur)) return "present";
+			continue;
+		}
 		cur = join(cur, seg);
 		let st: Stats;
 		try {
@@ -569,14 +584,39 @@ function containedEntryState(root: string, relPath: string): "missing" | "presen
 
 /** Size of a contained regular file, or null when out-of-tree/unreadable/not a file. Never stats through an unchecked join. */
 export function statContainedRepoFileSize(root: string, relPath: string): number | null {
+	let fd: number | undefined;
 	try {
 		const rootReal = repoRealpathSync(resolve(root));
 		const target = containedRepoPathFromReal(rootReal, relPath);
 		if (target === null) return null;
-		const st = statSync(target);
-		return st.isFile() ? st.size : null;
+		const validated = statSync(target);
+		if (!validated.isFile()) return null;
+		// F-21: bind the size to the opened fd, not a bare statSync(target):
+		// a symlink component swapped after validation must not point the
+		// stat out-of-tree. fstat the fd and re-bind it by dev/ino to the
+		// re-resolved contained target (mirroring readContainedRepoFile).
+		fd = openSync(
+			target,
+			constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+		);
+		const opened = fstatSync(fd);
+		if (!opened.isFile()) return null;
+		if (validated.dev !== opened.dev || validated.ino !== opened.ino) return null;
+		const again = repoRealpathSync(target);
+		if (!isContainedPath(rootReal, again)) return null;
+		const reopened = statSync(again);
+		if (reopened.dev !== opened.dev || reopened.ino !== opened.ino) return null;
+		return opened.size;
 	} catch {
 		return null;
+	} finally {
+		if (fd !== undefined) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Already closed.
+			}
+		}
 	}
 }
 
@@ -744,6 +784,10 @@ export function readContainedRepoFile(
 					again,
 					...(walkedReal !== undefined ? [walkedReal] : []),
 				]);
+				// F-16: case-insensitive filesystems may spell the fd path
+				// with different component casing than `again`/`walkedReal`;
+				// match case-folded (dev/ino below still proves same inode).
+				const acceptableFolded = new Set([...acceptable].map((s) => s.toLowerCase()));
 				const candidates = new Set<string>([fdPath]);
 				{
 					const fdSegs = fdPath.split(sep);
@@ -782,7 +826,14 @@ export function readContainedRepoFile(
 					// intermediate component) does NOT bind the fd: the
 					// pre-open exclusion/canonical checks ran on the
 					// validated/walked spellings only.
-					if (cand === "" || !isContainedPath(rootReal, cand) || !acceptable.has(cand)) {
+					if (
+						cand === "" ||
+						(!isContainedPath(rootReal, cand) &&
+							![...acceptable].some(
+								(a) => a.toLowerCase() === cand.toLowerCase() && isContainedPath(rootReal, a),
+							)) ||
+						(!acceptable.has(cand) && !acceptableFolded.has(cand.toLowerCase()))
+					) {
 						if (cand !== "") fdCandidateRejected = true;
 						continue;
 					}
@@ -790,7 +841,10 @@ export function readContainedRepoFile(
 						const linked = statSync(cand);
 						if (linked.dev === opened.dev && linked.ino === opened.ino) {
 							const candReal = repoRealpathSync(cand);
-							if (!isContainedPath(rootReal, candReal)) {
+							if (
+								!isContainedPath(rootReal, candReal) &&
+								!acceptableFolded.has(candReal.toLowerCase())
+							) {
 								fdCandidateRejected = true;
 								continue;
 							}
