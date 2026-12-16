@@ -145,15 +145,23 @@ describe("normalizeOutput through the core", () => {
 		expect(host.savings().at(-1)?.savedTokens).toBeGreaterThan(0);
 	});
 
-	test("on: non-terminal tools keep escapes verbatim", async () => {
+	test("on: non-terminal tools have escapes and bare CR stripped (F-1/F-2)", async () => {
 		const host = mount(true);
 		await host.emit("sessionStart", { sessionId: "norm-read" });
-		expect(
-			await host.emit("toolResult", {
-				toolName: "grep",
-				texts: ["\x1b[31mneedle\x1b[0m ".repeat(20)],
-			}),
-		).toBeUndefined();
+		const reply = await host.emit("toolResult", {
+			toolName: "grep",
+			texts: ["\x1b[31mneedle\x1b[0m ".repeat(20)],
+		});
+		expect(reply?.text.includes("\x1b")).toBe(false);
+		expect(reply?.text).toContain("needle");
+		// Sanitized but token-neutral: must still rewrite, not return undefined (F-2).
+		const cr = await host.emit("toolResult", {
+			toolName: "grep",
+			texts: ["FAIL hidden\rPASS shown"],
+		});
+		expect(cr?.text).toBe("FAIL hidden\nPASS shown");
+		// U+2028 folds like a bare CR (F-3).
+		expect(normalizeOutput("a\u2028b\u2029c")).toBe("a\nb\nc");
 	});
 
 	test("on: a normalization-only saving is booked as normalize, not compress", async () => {
@@ -224,15 +232,15 @@ describe("normalizeOutput through the core", () => {
 		expect(host.savings().at(-1)?.points?.some((p) => p.source === "normalize")).toBe(true);
 	});
 
-	test("on: the read/skim path keeps escapes verbatim (bash-only flag)", async () => {
+	test("on: the read/skim path has escapes stripped (F-1)", async () => {
 		const host = mount(true);
 		await host.emit("sessionStart", { sessionId: "norm-skim" });
-		expect(
-			await host.emit("toolResult", {
-				toolName: "read",
-				input: { path: "src/x.ts" },
-				texts: ["\x1b[32mok\x1b[0m ".repeat(20)],
-			}),
-		).toBeUndefined();
+		const reply = await host.emit("toolResult", {
+			toolName: "read",
+			input: { path: "src/x.ts" },
+			texts: ["\x1b[32mok\x1b[0m ".repeat(20)],
+		});
+		expect(reply?.text.includes("\x1b")).toBe(false);
+		expect(reply?.text).toContain("ok");
 	});
 });

@@ -1,20 +1,22 @@
 {
-  "briefHash": "9b4d59e0ad4fc50bcd64f1a84e61b3420b9433664232e1c9fa8978240066de16",
+  "briefHash": "0d557311c48286c41678c05c95110632e1b4b8cb527d3e5ea2310d2303e88af9",
   "verdict": {
-    "briefHash": "9b4d59e0ad4fc50bcd64f1a84e61b3420b9433664232e1c9fa8978240066de16",
+    "briefHash": "0d557311c48286c41678c05c95110632e1b4b8cb527d3e5ea2310d2303e88af9",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "0f3372fcfc2de4b1d64a7a6598d6af83c2dba55a",
+    "headSha": "1360a7d726f41ea2bae50329d8300812adac02eb",
     "round": 1,
     "score": {
-      "score": 2.5,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 2,
+      "openMajors": 0,
       "openMinors": 1,
       "openNits": 0,
       "minorDeduction": 0.5,
-      "caps": [],
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
@@ -25,50 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "0f3372fcfc2de4b1d64a7a6598d6af83c2dba55a",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/normalize.ts preserves bare CR: TAB/LF/CR are exempt from C0 stripping and normalize.test.ts expects progress CR FAIL progress text unchanged, so core.ts rewrite(out) can sti",
-        "body": "plugins/omp-token-opt/src/normalize.ts preserves bare CR: TAB/LF/CR are exempt from C0 stripping and normalize.test.ts expects progress CR FAIL progress text unchanged, so core.ts rewrite(out) can still return CR-overwrite bytes (e.g. FAIL...\\rPASS...) that spoof displayed output in a terminal/log renderer.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "0f3372fcfc2de4b1d64a7a6598d6af83c2dba55a",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts main bash path only returns normalized text when estimateTokens(out) < estimateTokens(joined); if stripping a short escape/C0 sequence does not cross a token-estimate",
-        "body": "plugins/omp-token-opt/src/core.ts main bash path only returns normalized text when estimateTokens(out) < estimateTokens(joined); if stripping a short escape/C0 sequence does not cross a token-estimate boundary, current>=baseline returns undefined and the original joined text with live ESC/control bytes is passed through, unlike the rtk branch which rewrites on any textual normalization difference.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "0f3372fcfc2de4b1d64a7a6598d6af83c2dba55a",
+        "headSha": "1360a7d726f41ea2bae50329d8300812adac02eb",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
+          "path": "plugins/omp-token-opt/src/normalize.ts"
         },
-        "title": "normalizeOutput is only applied to bash results when the caller will actually rewrite the result, and rewrite is gated on a token saving, so attacker-controlled bash output containing live escapes can",
-        "body": "normalizeOutput is only applied to bash results when the caller will actually rewrite the result, and rewrite is gated on a token saving, so attacker-controlled bash output containing live escapes can pass through verbatim on the no-saving paths while the TOKEN_OPT_FF_NORMALIZE_OUTPUT=on guarantee elsewhere implies output is escape-free. In core.ts the main bash path computes normalizeOutput(joined) but returns undefined (original joined text, escapes intact) when estimateTokens(out) >= estimateTokens(joined), and when the only difference is CRLF folding it deliberately keeps joined verbatim. The rtk path similarly falls through to spendBudget(joined); return undefined when normalized differs only by CRLF. Separately the repeated-result dedupe path and the read/skim early return return rewrite(skimmed)/pointer text built without normalize on the result body. An attacker who controls bash output (malicious repo test/build script) can therefore craft output whose token estimate does not drop after stripping (e.g. escapes attached to text they can pad so the token estimator counts the stripped form no lower, or a CRLF-only normalised diff on a payload whose escapes sit on a path that takes an early return), and the intact ESC/OSC/CSI sequences reach the model transcript and any terminal/log rendering of the tool result, enabling full terminal injection (cursor moves, hyperlink/title spoofing, overwriting earlier FAIL lines) rather than the mere CR/BS residual of the normalised path.\n\nChain: 1. Attacker-controlled command/test output contains ANSI/OSC escapes plus padding chosen so estimateTokens(normalized) >= estimateTokens(joined) (or the output takes the rtk/skim/dedupe early-return path, or differs from joined only after CRLF folding). 2. core.ts computes normalizeOutput but the `current >= baseline` check (main path) or the CRLF-only / fall-through checks (rtk path) return undefined, so the host keeps the original joined text verbatim instead of rewrite(normalized). 3. The un-stripped text is shown in the host terminal/log viewer and/or stored in the session transcript that a later terminal render replays. 4. The terminal executes the surviving CSI/OSC sequences (clear line, move cursor, set title/hyperlink) to overwrite or hide genuine failure output and substitute attacker-chosen PASS text, an impact beyond the bare-CR residual because arbitrary escape sequences, not just CR/BS, survive.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: core.ts main path `if (current >= baseline) { spendBudget(joined); return undefined; }` and CRLF-only `text = normalizedText !== joined.replace(/\\r\\n/g, \"\\n\") ? normalizedText : joined`, plus rtk-path fall-through `spendBudget(joined); return undefined;`, all returning the original un-normalized joined text with normalizeOutput enabled; no deterministic D-ref this round so capped at minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "normalizeOutput preserves Unicode bidirectional controls (U+202A-U+202E, U+2066-U+2069) and line/paragraph separators (U+2028/U+2029): normalize.ts only drops ESC/C1/C0-other-than-TAB/LF and folds CR,",
+        "body": "normalizeOutput preserves Unicode bidirectional controls (U+202A-U+202E, U+2066-U+2069) and line/paragraph separators (U+2028/U+2029): normalize.ts only drops ESC/C1/C0-other-than-TAB/LF and folds CR, copying every other code unit verbatim, and core.ts rewrite() returns that normalized text as sanitized for bash. An attacker who controls bash/test output can therefore embed bidi overrides/reordering controls around FAIL/PASS text; they survive stripping (unlike ESC/CR), reach the transcript/terminal or log renderer with the plugin's escape-free guarantee, and visually reorder/overlay genuine failure output as attacker-chosen PASS text in renderers honoring the Unicode bidi algorithm. This is display spoofing no single ESC/CR finding shows: the ESC strip succeeds yet a second, preserved control class still controls presentation.\n\nChain: 1. Malicious repo test/build script prints output containing U+202E/U+2066-U+2069 (and/or U+2028/U+2029) bracketing FAIL vs PASS strings, with no ESC needed. 2. With TOKEN_OPT_FF_NORMALIZE_OUTPUT=on, core.ts main/rtk paths compute normalizeOutput(joined); the scanner copies bidi/separator code points unchanged while stripping ESC/C1/CR, and the sanitized rewrite returns them (rewrite(normalizeOutput(text)) is idempotent for these). 3. The text is stored in the session transcript and rendered by the host terminal/log viewer, which applies the bidi algorithm/line separation. 4. Genuine failure text is visually reordered/hidden and attacker text presented as PASS, spoofing the displayed result despite the output being nominally escape-free.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: normalize.ts copies all code units >=0x20 except C1/DEL verbatim (no U+202A-U+202E/U+2066-U+2069/U+2028/U+2029 handling or tests), while core.ts comment/gate treats bash normalizeOutput output as safe to rewrite unconditionally; no deterministic D-ref this round so capped at minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -85,8 +53,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 4 confidence 0.72"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -215,31 +183,33 @@
         }
       ]
     },
-    "synthesisAt": 1797425802948,
-    "signature": "d050c5c00d814c19344d63bc9bc03620c29acfe2ea0cdbd2299788c8635ba879"
+    "synthesisAt": 1797426117710,
+    "signature": "7470939c5d89e77b8d59505846c845cf93cc6888ae36297fed09e18a1b402d2b"
   },
   "panelScore": {
-    "score": 2.5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 0,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
-    "caps": [],
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 3,
-    "openNits": 0,
-    "minorDeduction": 1.5,
+    "openMajors": 1,
+    "openMinors": 2,
+    "openNits": 1,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -262,24 +232,19 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|normalizeOutput is only applied to bash results when the caller will actually rewrite the result, and rewrite is gated o",
-      "|correctness|plugins/omp-token-opt/src/core.ts main bash path only returns normalized text when estimateTokens(out) < estimateTokens(",
-      "|correctness|plugins/omp-token-opt/src/normalize.ts preserves bare CR: TAB/LF/CR are exempt from C0 stripping and normalize.test.ts e"
+      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput preserves Unicode bidirectional controls (U+202A-U+202E, U+2066-U+2069) and line/paragraph separators (U"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|Early skim return (rewrite(skimmed)) and other pre-existing branches return without applying normalizeOutput, so bash re",
-      "plugins/omp-token-opt/src/core.ts|correctness|Only returns normalized text when estimateTokens(out) < estimateTokens(joined); if stripping escapes does not reduce the",
-      "plugins/omp-token-opt/src/core.ts|security|normalizeOutput is applied only when event.toolName is bash, while read results return through the skim path and grep re",
-      "plugins/omp-token-opt/src/normalize.test.ts|test-quality|C1 handling in the committed scanner looks broader than the shadow finding suggests, but the fixture/test coverage for U",
-      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput preserves bare CR (and core.ts returns it verbatim), so attacker-controlled bash output like 'FAIL...\\rP",
-      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput removes ESC and most C0 controls but deliberately preserves bare CR and TAB. Combined with the LF-orient",
-      "plugins/omp-token-opt/src/normalize.ts|security|scanString/scanCsi abort handling can leave a following ESC sequence unconsumed in a way that subsequent scanning re-int"
+      "plugins/omp-token-opt/src/core.ts|correctness|Early-return pruning paths before the rtk/main normalization still return rewrite(pointer) where pointer embeds joined.l",
+      "plugins/omp-token-opt/src/core.ts|security|The read/grep early return and the empty/dedupe/slim revrites still return text built from joined without normalizeOutpu",
+      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput folds bare CR to LF but preserves TAB and LF, and scanString/scanCsi abort on TAB/LF/CR/CAN/SUB leaving ",
+      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput in plugins/omp-token-opt/src/normalize.ts strips only ESC, C0 (except TAB/LF), DEL and C1 (0x80-0x9f), a"
     ]
   },
   "perLens": [
@@ -292,9 +257,9 @@
     },
     {
       "lens": "ember",
-      "raised": 2,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -320,7 +285,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-0f3372fcfc2d",
+    "runId": "ci-swcstudiospace/ultrathink-530-1360a7d726f4",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

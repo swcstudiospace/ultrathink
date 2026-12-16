@@ -555,7 +555,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				const capped = text.split("\n").slice(0, 200).join("\n");
+				const raw = text.split("\n").slice(0, 200).join("\n");
+				const capped = flags.normalizeOutput ? normalizeOutput(raw) : raw;
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
 				return {
@@ -725,22 +726,23 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (!caps.rewriteToolResult) return undefined;
 			const texts = event.texts;
 			if (texts.length === 0) return undefined;
-			// Central gate (F-2): every rewrite return for bash passes through normalizeOutput when the flag is
-			// on, so no branch (empty/dedupe pointers, rtk, skim, main) can emit raw ESC/C1/CR for a bash result.
-			// Skim is read-only today, so its rewrite(skimmed) is a no-op here; the gate keeps it safe if that changes.
+			// Central gate (F-1/F-2): every rewrite return, for every tool, passes through normalizeOutput when
+			// the flag is on, so no branch (empty/dedupe pointers, rtk, skim, main) can emit raw ESC/C1/CR. Tool
+			// is not a trust boundary here: a read/grep result (or a skim slice of one) is attacker-controlled
+			// file content and reaches the same terminal transcript as bash output.
 			const rewrite = (text: string) => ({
-				text:
-					flags.normalizeOutput && event.toolName === "bash" ? normalizeOutput(text) : text,
+				text: flags.normalizeOutput ? normalizeOutput(text) : text,
 			});
 			const joined = texts.join("\n");
 			const toolName = event.toolName ?? "tool";
 			if (isEmptyToolResult(joined)) {
 				const pointer = `token-opt: ${toolName} empty`;
+				const gated = rewrite(pointer);
 				const baseline = estimateTokens(joined);
-				const current = estimateTokens(pointer);
-				if (baseline > current) compressRecord(baseline, current, pointer);
-				else spendBudget(pointer);
-				return rewrite(pointer);
+				const current = estimateTokens(gated.text);
+				if (baseline > current) compressRecord(baseline, current, gated.text);
+				else spendBudget(gated.text);
+				return gated;
 			}
 			if (joined.length > DEDUPE_MIN_CHARS) {
 				const sessionId = activeSession();
@@ -800,12 +802,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				spendBudget(joined);
 				return undefined;
 			}
-			// Skim applies only to read results, so it can never bypass normalizeOutput on bash output.
+			// Skim applies only to read results. Its slices are file content, so the central gate (not
+			// skimmed.length) is what keeps escapes out; normalize before shrink/booking so the estimate
+			// matches the emitted text, and fall through to the main path when skim saves nothing so a
+			// sanitized-but-not-shorter read result still rewrites instead of returning undefined (F-2).
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
 				let skimmed = skimSource(joined, event.input.path);
 				if (skimmed.length < joined.length) rememberSkim(event.input.path, joined);
+				if (flags.normalizeOutput) skimmed = normalizeOutput(skimmed);
 				if (budget) {
 					skimmed = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP)).text;
+					if (flags.normalizeOutput) skimmed = normalizeOutput(skimmed);
 				}
 				const baseline = estimateTokens(joined);
 				const current = estimateTokens(skimmed);
@@ -814,10 +821,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return rewrite(skimmed);
 				}
 			}
-			// normalizeOutput applies only to terminal output (bash): stripping escapes from read/grep
-			// results would mutate file content the model asked to see verbatim.
-			const normalizedText =
-				flags.normalizeOutput && event.toolName === "bash" ? normalizeOutput(joined) : joined;
+			// normalizeOutput applies to every tool result (F-1): read/grep file content can carry the same
+			// attacker-controlled ESC/C1/bare-CR as bash output and reaches the same transcript.
+			const normalizedText = flags.normalizeOutput ? normalizeOutput(joined) : joined;
 			// A CRLF-only difference is not an escape strip: keep the verbatim joined text (and book no normalize
 			// point) so line endings survive exactly as before normalization existed. Any other difference (ESC/C1/
 			// C0 stripped, or a bare CR folded to LF) is sanitization and rewrites unconditionally (F-3): it must

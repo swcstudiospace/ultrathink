@@ -1,8 +1,9 @@
 /**
  * normalizeOutput (default off, TOKEN_OPT_FF_NORMALIZE_OUTPUT): strips terminal control sequences from a tool result before the length cap.
- * Colour, cursor and hyperlink sequences carry nothing the model reads but cost tokens. CRLF and a bare CR both become
- * LF: a bare CR is a line separator (classic-Mac/CSV), and folding it to LF keeps every frame on its own line instead
- * of letting CR (like BS, already dropped as a C0 control) overwrite earlier output in a terminal or log renderer.
+ * Colour, cursor and hyperlink sequences carry nothing the model reads but cost tokens. CRLF, a bare CR and the
+ * Unicode line/paragraph separators (U+2028/U+2029) all become LF: a bare CR is a line separator (classic-Mac/CSV),
+ * and folding it to LF keeps every frame on its own line instead of letting CR (like BS, already dropped as a C0
+ * control) overwrite earlier output in a terminal or log renderer.
  * Nothing else is changed apart from the control bytes removed by the scanner below.
  */
 
@@ -106,9 +107,9 @@ export function normalizeOutput(text: string): string {
 			i = scanString(text, i + 1);
 			continue;
 		}
-		if (code === CR) {
+		if (code === CR || code === 0x2028 || code === 0x2029) {
 			out += "\n";
-			i += i + 1 < text.length && text.charCodeAt(i + 1) === LF ? 2 : 1;
+			i += code === CR && i + 1 < text.length && text.charCodeAt(i + 1) === LF ? 2 : 1;
 			continue;
 		}
 		if (isC1(code) || code === 0x7f || (code < 0x20 && code !== TAB && code !== LF)) {

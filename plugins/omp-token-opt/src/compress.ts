@@ -42,9 +42,18 @@ function headTail(text: string, cap: number): string {
 	const headLen = Math.floor(cap * 0.6);
 	const tailLen = cap - headLen;
 	if (text.length <= headLen + tailLen) return text;
-	const omitted = text.length - headLen - tailLen;
-	const head = text.slice(0, headLen);
-	const tail = text.slice(text.length - tailLen);
+	let head = text.slice(0, headLen);
+	let tail = text.slice(text.length - tailLen);
+	// A slice can split a surrogate pair at the cut; drop the orphan half so neither side carries a lone surrogate.
+	if (head.length > 0) {
+		const last = head.charCodeAt(head.length - 1);
+		if (last >= 0xd800 && last <= 0xdbff) head = head.slice(0, -1);
+	}
+	if (tail.length > 0) {
+		const first = tail.charCodeAt(0);
+		if (first >= 0xdc00 && first <= 0xdfff) tail = tail.slice(1);
+	}
+	const omitted = text.length - head.length - tail.length;
 	return `${head}\n… omitted ${omitted} chars …\n${tail}`;
 }
 
