@@ -602,7 +602,7 @@ function isPluginSensitiveRelativePath(rawRest: string): boolean {
 	return PLUGIN_SENSITIVE_BASENAMES.has(last);
 }
 
-/** Expanded spellings of one path value: `file://` stripped, leading `~`/`~user` expanded (current user via the passwd/home dir, other users under both Linux and macOS home roots), and `$VAR`/`${VAR}` expanded from the environment (`$HOME` falls back to the home dir, `$PWD` to `base`, `$PLUGIN_ROOT` to this tree). An unset variable stays literal in its candidate, so it cannot silently match, but the stripped-variable candidate still catches a suffix planted after it. A variable known to the shell session but not this process (e.g. `$WORKSPACE/hooks/muse-pre-tool`) additionally yields the plugin-root/cwd-joined suffix after it when that suffix names this tree, so the unknown prefix cannot hide a plugin-internal target. */
+/** Expanded spellings of one path value: `file://` stripped, leading `~`/`~user` expanded (current user via the passwd/home dir, other users under both Linux and macOS home roots), and `$VAR`/`${VAR}` expanded from the environment (`$HOME` falls back to the home dir, `$PWD` to `base`, `$PLUGIN_ROOT` to this tree). An unset variable stays literal in its candidate, so it cannot silently match, but the stripped-variable candidate still catches a suffix planted after it. A variable known to the shell session but not this process (e.g. `$WORKSPACE/hooks/muse-pre-tool`) also yields the plugin-root/cwd-joined suffix after it when that suffix names this tree, so the unknown prefix cannot hide a plugin-internal target. */
 function expandedPathValues(raw: string, base: string): string[] {
 	let value = dequotedValue(raw);
 	if (value.startsWith("file://")) {
@@ -953,7 +953,7 @@ export function targetsPluginSource(
 		/^(?:python|pypy|micropython|ipython|ruby|perl|php|lua|node|nodejs|bun|deno|dash|ash|ksh|mksh|tclsh|sh|bash|zsh)\d*(?:\.\d+)*(?:-config)?$/.test(
 			base,
 		);
-	// Wrapper prefixes that merely launch the real command, with the flags that consume a following value token: `timeout 5 cmd`, `timeout -k 2 5 cmd`, `sudo -u user cmd`, `env X=1 cmd`, `command cmd`, `exec cmd`, `nice -n 5 cmd`, `stdbuf -oL cmd`-style. `timeout` additionally consumes its duration operand.
+	// Wrapper prefixes that merely launch the real command, with the flags that consume a following value token: `timeout 5 cmd`, `timeout -k 2 5 cmd`, `sudo -u user cmd`, `env X=1 cmd`, `command cmd`, `exec cmd`, `nice -n 5 cmd`, `stdbuf -oL cmd`-style. `timeout` also consumes its duration operand.
 	const WRAPPER_ARG_FLAGS: Record<string, ReadonlySet<string>> = {
 		sudo: new Set([
 			"-u",
