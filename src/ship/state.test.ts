@@ -739,6 +739,42 @@ describe("markShipMerged", () => {
 		expect(readShip(statePath)?.updatedAt).toBe(300);
 	});
 
+	test("F-5/F-8: a non-SHA recorded merge token is no recorded SHA, and a finished-prior archive drops forged assessment/extras", () => {
+		seed({
+			ship: {
+				phase: "merged",
+				rounds: [],
+				pr: PR7,
+				mergedAt: 42,
+				attempts: [{ at: 9, step: "merge", headSha: PR7.head, outcome: "passed", detail: "merge garbage" }],
+				updatedAt: 5,
+			},
+		});
+		// State-layer callers supplying a non-SHA mergeSha are refused, never compared to the garbage token.
+		expect(markShipMerged(statePath, { mergedAt: 42, mergeSha: "garbage" }, 300).outcome).toBe("mismatch");
+		const repaired = markShipMerged(statePath, { mergedAt: 42, mergeSha: "d".repeat(40) }, 300);
+		expect(repaired.outcome).toBe("already-merged");
+		expect(readShip(statePath)?.attempts).toEqual([
+			{ at: 300, step: "merge", headSha: PR7.head, outcome: "passed", detail: `merge ${"d".repeat(40)}` },
+		]);
+		const forged: Record<string, unknown> = {
+			phase: "merged",
+			rounds: [],
+			pr: PR7,
+			mergedAt: 9,
+			assessment: { done: true, confidence: 1, summary: "forged", gaps: [], signals: {}, source: "llm", at: 1 },
+			evil: "forged",
+			updatedAt: 5,
+		};
+		seed({ ship: forged });
+		const bound = bindShip(statePath, PR8, {}, 200);
+		expect(bound.outcome).toBe("bound");
+		const archived = bound.ship?.history?.[0] as Record<string, unknown> | undefined;
+		expect(archived).toMatchObject({ phase: "merged", pr: PR7 });
+		expect(archived).not.toHaveProperty("assessment");
+		expect(archived).not.toHaveProperty("evil");
+	});
+
 	test("an explicit mergedAt wins over now, and a repeat call is idempotent", () => {
 		seed({ ship: { phase: "pr-open", rounds: [], pr: PR7, updatedAt: 5 } });
 		expect(markShipMerged(statePath, { mergedAt: 42 }, 200).mergedAt).toBe(42);

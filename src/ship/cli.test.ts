@@ -4270,6 +4270,55 @@ describe("session↔PR binding commands", () => {
 		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ matches: [{ session: "s", where: "history" }] });
 	});
 
+	test("F-6: find verifies a legacy abbreviated history head against GitHub's full head", async () => {
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			history: [{ phase: "merged", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" }, updatedAt: 1 }],
+			updatedAt: 1,
+		} as Record<string, unknown>);
+		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps({ status: { headSha: `abc1234${"0".repeat(33)}` } }))).output).toMatchObject({ ok: true, matches: [{ session: "s", where: "history" }] });
+	});
+
+	test("F-7: a mid-GitHub-call sessions swap does not re-anchor onto a mirror even with the reset armed", async () => {
+		seedSession();
+		const base = deps();
+		const racing: ShipDeps = {
+			...base,
+			github: (cwd) => {
+				const inner = base.github(cwd);
+				return {
+					...inner,
+					prStatus: (n, repo) => {
+						rmSync(sessionsDir(), { recursive: true, force: true });
+						mkdirSync(sessionsDir(), { recursive: true });
+						writeFileSync(bindPath(), JSON.stringify({ sessionId: "s", at: 1, workRepos: ["o/r"] }));
+						rmSync(join(bindStateDir, ".sessions-anchor.json"), { force: true });
+						return inner.prStatus(n, repo);
+					},
+				};
+			},
+		};
+		process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
+		try {
+			expect((await runShip(bindArgv(), racing)).output).toMatchObject({ ok: false });
+		} finally { delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET; }
+		expect(() => readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8")).toThrow();
+	});
+
+	test("F-4: a key replaced after first validation no longer validates a forged anchor in this process", async () => {
+		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 });
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true });
+		const attackerHex = randomBytes(32).toString("hex");
+		writeFileSync(anchorKeyPathForTest(), `${attackerHex}\n`, { mode: 0o600 });
+		const ds = lstatSync(sessionsDir());
+		const ps = lstatSync(bindStateDir);
+		const core = { dev: ds.dev, ino: ds.ino, real: realpathSync(sessionsDir()), pdev: ps.dev, pino: ps.ino };
+		const mac = createHmac("sha256", Buffer.from(attackerHex, "hex")).update(`${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`).digest("hex");
+		writeFileSync(join(bindStateDir, ".sessions-anchor.json"), `${JSON.stringify({ ...core, mac })}\n`);
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
+	});
+
 	test("F-4: find accepts [A,B] archived binds of one PR when GitHub reports B; F-9: short --merge-sha prefix is not merge proof", async () => {
 		seedSession({
 			phase: "pr-open",

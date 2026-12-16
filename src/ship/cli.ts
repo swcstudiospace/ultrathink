@@ -2019,8 +2019,10 @@ function anchorKeyPath(lexical: string): string {
 	const tag = createHash("sha256").update(lexical).digest("hex").slice(0, 16);
 	return join(dirname(dirname(lexical)), `.sessions-anchor-${tag}.key`);
 }
+/** F-4: the first key this process validates is pinned by lexical path (dev/ino + content hash), kept across invocation boundaries like the one-shot reset: a key file replaced afterwards (planted key + forged anchor) no longer validates in this process. Only an operator-reset rotation (ensureAnchorKey with replaceCorrupt) re-pins trust. */
+const trustedAnchorKeys = new Map<string, { dev: number; ino: number; hash: string }>();
 /** null = absent, undefined = corrupt/unreadable/wrong-mode (fail closed). */
-function readAnchorKeyFile(lexical: string): Buffer | null | undefined {
+function readAnchorKeyFileBound(lexical: string): { key: Buffer; dev: number; ino: number } | null | undefined {
 	if (constants.O_NOFOLLOW === undefined) return undefined;
 	let fd: number | undefined;
 	try {
@@ -2036,16 +2038,26 @@ function readAnchorKeyFile(lexical: string): Buffer | null | undefined {
 			off += n;
 		}
 		const key = Buffer.from(buf.toString("utf8", 0, off).trim(), "hex");
-		return key.length === 32 ? key : undefined;
+		return key.length === 32 ? { key, dev: st.dev, ino: st.ino } : undefined;
 	} catch (error) {
 		return (error as { code?: string })?.code === "ENOENT" ? null : undefined;
 	} finally {
 		if (fd !== undefined) closeSync(fd);
 	}
 }
+/** Reads the anchor key through the F-4 trust pin: a key file whose dev/ino or content differs from the first key this process validated fails closed. */
+function readTrustedAnchorKey(lexical: string): Buffer | null | undefined {
+	const bound = readAnchorKeyFileBound(lexical);
+	if (bound === null || bound === undefined) return bound;
+	const hash = createHash("sha256").update(bound.key).digest("hex");
+	const trusted = trustedAnchorKeys.get(lexical);
+	if (trusted && (trusted.dev !== bound.dev || trusted.ino !== bound.ino || trusted.hash !== hash)) return undefined;
+	trustedAnchorKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
+	return bound.key;
+}
 /** Loads the anchor key, creating it (0600, exclusive) when absent. On an operator reset (replaceCorrupt) any pre-existing key is ROTATED, never trusted (F-6): a well-formed key planted at the predictable path before first genuine anchoring is attacker-known, so trusting it would let the planter forge anchors later with only state-dir write access. A create race fails closed instead of trusting a racer's key. */
 function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | undefined {
-	const existing = readAnchorKeyFile(lexical);
+	const existing = readTrustedAnchorKey(lexical);
 	if (existing && !replaceCorrupt) return existing;
 	if (existing === undefined && !replaceCorrupt) return undefined;
 	try { unlinkSync(anchorKeyPath(lexical)); } catch { /* already gone */ }
@@ -2061,6 +2073,9 @@ function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | und
 			off += n;
 		}
 		fsyncSync(fd);
+		// F-4: a rotation/creation re-pins trust to the fresh key this process generated.
+		const kst = fstatSync(fd);
+		trustedAnchorKeys.set(lexical, { dev: kst.dev, ino: kst.ino, hash: createHash("sha256").update(key).digest("hex") });
 		return key;
 	} catch {
 		return undefined;
@@ -2156,7 +2171,7 @@ function readAnchor(lexical: string): SessionsAnchor | null | undefined {
 		if (typeof dev !== "number" || typeof ino !== "number" || typeof real !== "string" || !real) return undefined;
 		if (typeof pdev !== "number" || typeof pino !== "number" || typeof mac !== "string" || !mac) return undefined;
 		// F-5: an unauthenticated (or legacy mac-less) anchor is never trusted.
-		const key = readAnchorKeyFile(lexical);
+		const key = readTrustedAnchorKey(lexical);
 		if (!key) return undefined;
 		const expected = Buffer.from(anchorMac(key, { dev, ino, real, pdev, pino }), "utf8");
 		const given = Buffer.from(mac, "utf8");
@@ -2180,7 +2195,7 @@ function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean):
 	let landed = false;
 	try {
 		fd = openSync(tmp, (constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-		const key = readAnchorKeyFile(lexical);
+		const key = readTrustedAnchorKey(lexical);
 		if (!key) return false;
 		const bytes = Buffer.from(`${JSON.stringify({ ...anchor, mac: anchorMac(key, anchor) })}\n`, "utf8");
 		let off = 0;
@@ -2241,7 +2256,11 @@ function sessionsPin(): SessionsPin | undefined {
 	sessionsPinFailure = undefined;
 	const lexical = resolve(join(defaultStateDir(), "sessions"));
 	let cached = sessionsPins.get(lexical);
-	if (poisonedPins.has(lexical) && !sessionsAnchorReset()) return undefined;
+	// F-7: a pin proven deleted mid-invocation latches for the rest of the invocation
+	// even when the operator reset is armed — falling through to re-anchor whatever now
+	// sits at the pathname is exactly the mid-call mirror swap the latch exists to stop.
+	// The reset recovers at the next invocation boundary (poisonedPins cleared there).
+	if (poisonedPins.has(lexical)) return undefined;
 	if (cached && pinWasDeleted(cached)) {
 		// F-6: a pin proven deleted mid-invocation poisons this invocation; never re-pin whatever replaced it at the pathname.
 		poisonedPins.add(lexical);
@@ -2249,7 +2268,8 @@ function sessionsPin(): SessionsPin | undefined {
 		try { closeSync(cached.fd); } catch { /* already closed */ }
 		sessionsPins.delete(lexical);
 		cached = undefined;
-		if (!sessionsAnchorReset()) return undefined;
+		// F-7: latched above — never fall through to re-pin/re-anchor in this invocation.
+		return undefined;
 	}
 	let lst: ReturnType<typeof lstatSync>;
 	try {
@@ -2497,6 +2517,11 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	const github = ctx.deps.github(ctx.cwd);
 	const authUser = authenticatedGhUser(github);
 	const status = github.prStatus(pr.number, pr.repo);
+	// F-7: recheck confinement immediately after the GitHub call, as stepBound does: a
+	// sessions dir deleted/replaced mid-call must surface here, before the verified
+	// status is used for anything.
+	if (!inSessionsDir(ctx.statePath))
+		return sessionsFailureOutput("state path is not in a sessions directory");
 	const urlRepo = statusUrlRepo(status?.url);
 	if (
 		pr.repo === undefined ||
@@ -2873,10 +2898,13 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			// F-8: verify the reported entry like bind/mark-merged — head, author
 			// continuity, authenticated user, non-fork, and record-proven origin.
 			// F-4: GitHub only reports the current head, so with several archived binds of this PR ([A,B]) at least one matching entry must verify (some, not every); the live slot is verified on its own so a verified history entry never launders an unverified live claim (and vice versa below).
-			// F-8: require the entry's exact full head (40+ hex, sameHead) — a 7-char abbreviated head must not prefix-verify a forged history entry into this PR's provenance.
+			// F-6: verify against GitHub's authoritative full head with the legacy
+			// prefix form (headsCompatible, as headVerified does elsewhere): a
+			// pre-existing abbreviated (7-char) entry head still verifies, instead of
+			// silently vanishing from find. Author continuity below still required.
 			const verifyEntry = (entry: PrRef) =>
 				status !== undefined &&
-				sameHead(entry.head, status.headSha) &&
+				headsCompatible(entry.head, status.headSha) &&
 				status.author !== undefined &&
 				authUser !== undefined &&
 				status.author.toLowerCase() === authUser.toLowerCase() &&

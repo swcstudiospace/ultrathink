@@ -556,11 +556,27 @@ function stripProvenance<T extends Partial<ShipState>>(ship: T): T {
 	return ship;
 }
 
-function priorForHead(prior: Partial<ShipState>, _head: string, _ref?: PrRef): Partial<ShipState> {
-	const kept: Partial<ShipState> = { ...prior };
+/**
+ * F-8: a wholesale spread of a prior ship would persist a forged `assessment` (or any
+ * arbitrary extra field from a corrupt prior section) into the live ship and into
+ * history, where readers may trust it. Only known, non-provenance fields carry over;
+ * assessment and unenumerated fields are dropped, provenance is stripped as before.
+ */
+function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
+	const kept: Partial<ShipState> = {};
+	if (source.phase !== undefined) kept.phase = source.phase;
+	if (source.pr !== undefined) kept.pr = source.pr;
+	if (source.blockedReason !== undefined) kept.blockedReason = source.blockedReason;
+	if (source.nudgedAt !== undefined) kept.nudgedAt = source.nudgedAt;
+	if (source.updatedAt !== undefined) kept.updatedAt = source.updatedAt;
 	stripProvenance(kept);
-	if (Array.isArray(kept.history))
-		kept.history = kept.history.map((entry) => ({ ...stripProvenance({ ...entry }), rounds: [] }));
+	return kept;
+}
+
+function priorForHead(prior: Partial<ShipState>, _head: string, _ref?: PrRef): Partial<ShipState> {
+	const kept = cleanPriorShip(prior);
+	if (Array.isArray(prior.history))
+		kept.history = prior.history.map((entry) => ({ ...cleanPriorShip(entry), rounds: [] }));
 	return kept;
 }
 
@@ -691,7 +707,7 @@ export function bindShip(
 			// pre-GitHub snapshot, so verbatim rounds/attempts/mergedAt from that snapshot
 			// would be laundered into verified history (stepFind checks refs alone).
 			const priorHistory = Array.isArray(prior.history)
-				? prior.history.map((entry) => ({ ...stripProvenance({ ...entry }), rounds: [] }))
+				? prior.history.map((entry) => ({ ...cleanPriorShip(entry), rounds: [] }))
 				: [];
 			let history = priorHistory;
 			let displaced: PrRef | undefined;
@@ -817,10 +833,15 @@ export function markShipMerged(
 					// A GitHub-verified corrective call repairs a forged/absent
 					// mergedAt/merge detail in place instead of returning it as
 					// authoritative (and later archiving it into history).
-					const recordedSha =
+					// F-5: only a hex-SHA token counts as a recorded merge SHA; a non-SHA
+					// token (e.g. `merge garbage`) is no recorded SHA, so a state-layer
+					// caller supplying a mergeSha repairs instead of comparing to garbage.
+					const recordedToken =
 						typeof recorded.detail === "string"
 							? recorded.detail.match(/^merge\s+(\S+)/)?.[1]
 							: undefined;
+					const recordedSha =
+						recordedToken !== undefined && isValidHead(recordedToken) ? recordedToken : undefined;
 					const shaMismatch =
 						opts.mergeSha !== undefined &&
 						(recordedSha === undefined ||
