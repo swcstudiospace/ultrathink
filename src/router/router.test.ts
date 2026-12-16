@@ -299,3 +299,44 @@ describe("tier config", () => {
 		);
 	});
 });
+
+describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () => {
+	test("forged escalationId with no genuine record downgrades sticky and direct", () => {
+		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "fw");
+		const forged = { ...wonder, escalation: undefined, escalationId: "esc-x" };
+		expect(turn({ prompt: "log", trailingToolResult: true, previousDecision: forged }, "fs").tier).toBe("medium");
+		expect(turn({ prompt: "summary", reason: "direct", previousDecision: forged }, "fd").tier).toBe("medium");
+		const mismatched = { ...wonder, id: "other", escalationId: "esc-x" };
+		expect(turn({ prompt: "log", trailingToolResult: true, previousDecision: mismatched }, "fs2").tier).toBe("medium");
+		const badScore = {
+			...wonder,
+			escalation: wonder.escalation ? { ...wonder.escalation, confidenceScore: 0.99 } : undefined,
+		};
+		expect(turn({ prompt: "log", trailingToolResult: true, previousDecision: badScore }, "fs3").tier).toBe("medium");
+	});
+
+	test("genuine sticky-of-sticky chain still inherits Wonder", () => {
+		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "gw");
+		const s1 = turn({ prompt: "log", trailingToolResult: true, previousDecision: wonder }, "gs1");
+		const s2 = turn({ prompt: "log", trailingToolResult: true, previousDecision: s1 }, "gs2");
+		expect(s2.tier).toBe("high");
+		expect(s2.escalationId).toBe(wonder.escalationId);
+	});
+
+	test("F-2: sticky re-derives model/modelLabel/phase from config, drops foreign fields", () => {
+		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "mw");
+		const stale = {
+			...wonder,
+			model: "foreign/model-x",
+			modelLabel: "Foreign Wonder",
+			phase: "lightweight" as const,
+			isRuleMatched: true,
+		};
+		const d = turn({ prompt: "log", trailingToolResult: true, previousDecision: stale }, "ms");
+		expect(d.tier).toBe("high");
+		expect(d.model).toBe("muse-code/muse-wonder-full-1.0-contributor");
+		expect(d.modelLabel).toBe("Muse Wonder");
+		expect(d.phase).toBe("planning");
+		expect(d.isRuleMatched).toBeUndefined();
+	});
+});

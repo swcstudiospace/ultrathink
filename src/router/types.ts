@@ -156,8 +156,9 @@ export interface RouteTurnInput {
 	budgetExceeded?: boolean;
 	requestClass?: RouteRequestClass;
 	classifier: ClassifierOutcome;
-	/** Usage the host measured for the turn, when known; recorded into accounting verbatim. */
-	usage?: RouteUsage;
+	// No `usage` field: token usage is measured after the turn executes, so it
+	// cannot be an input to routing. Hosts record it via
+	// `RouterAccounting.record(decision, usage)` (see accounting.ts).
 }
 
 /** Token usage for one routed turn, as reported by the host. Absent fields are unknown, never zero-filled. */

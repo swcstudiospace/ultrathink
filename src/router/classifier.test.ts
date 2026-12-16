@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	ClassifierChain,
 	createJevTierClassifier,
+	redactSecrets,
 	type JevDecide,
 	type TierClassifier,
 } from "./classifier.ts";
@@ -17,6 +18,7 @@ const stub = (outcome: ClassifierOutcome | Error): TierClassifier => ({
 		return outcome;
 	},
 });
+const consent = () => true;
 
 describe("classifier chain", () => {
 	test("no providers → unavailable (heuristics are the live path)", async () => {
@@ -37,6 +39,24 @@ describe("classifier chain", () => {
 		});
 	});
 
+	test("F-3: a tier-only outcome merges confidence only from a different provider", async () => {
+		const chain = new ClassifierChain([
+			stub({ status: "ok", tier: "high", confidenceScore: null }),
+			stub({ status: "ok", tier: "low", confidenceScore: 0.1 }),
+		]);
+		expect(await chain.classify({ prompt: "x" })).toEqual({
+			status: "ok",
+			tier: "high",
+			confidenceScore: 0.1,
+		});
+		const solo = new ClassifierChain([stub({ status: "ok", tier: "high", confidenceScore: null })]);
+		expect(await solo.classify({ prompt: "x" })).toEqual({
+			status: "ok",
+			tier: "high",
+			confidenceScore: null,
+		});
+	});
+
 	test("throwing providers count as failed; all failed → failed", async () => {
 		const chain = new ClassifierChain([stub(new Error("boom")), stub({ status: "failed" })]);
 		expect(await chain.classify({ prompt: "x" })).toEqual({ status: "failed" });
@@ -50,28 +70,39 @@ describe("jev adapter (behind config, on the Decisions path)", () => {
 		expect(createJevTierClassifier({ enabled: config.jevEnabled, decide })).toBeUndefined();
 	});
 
-	test("enabled: tier choice and Default-completion probability become the outcome", async () => {
-		const decide: JevDecide = async (request: JevDecideRequest): Promise<JevDecideResult> => {
-			expect(request.questions.tier.type).toBe("choice");
-			expect(request.questions.defaultCompletesWell.type).toBe("probability");
-			return {
-				answers: {
-					tier: { choice: "high", confidence: 0.8 },
-					defaultCompletesWell: { probability: 0.18 },
-				},
-			};
+	test("F-4: no per-turn consent → decide() is never called (no egress)", async () => {
+		let calls = 0;
+		const decide: JevDecide = async () => {
+			calls += 1;
+			return { answers: { tier: { choice: "high" } } };
 		};
-		const classifier = createJevTierClassifier({ enabled: true, decide });
-		expect(await classifier?.classify({ prompt: "hard problem" })).toEqual({
-			status: "ok",
-			tier: "high",
-			confidenceScore: 0.18,
-		});
+		const noGate = createJevTierClassifier({ enabled: true, decide });
+		expect(await noGate?.classify({ prompt: "secret prompt" })).toEqual({ status: "failed" });
+		const denied = createJevTierClassifier({ enabled: true, decide, canSendToJev: () => false });
+		expect(await denied?.classify({ prompt: "secret prompt" })).toEqual({ status: "failed" });
+		expect(calls).toBe(0);
 	});
 
-	test("a missing probability answer yields a null score (which can never escalate)", async () => {
-		const decide: JevDecide = async () => ({ answers: { tier: { choice: "high" } } });
-		const classifier = createJevTierClassifier({ enabled: true, decide });
+	test("F-4: consented egress is redacted before sending", async () => {
+		let seen = "";
+		const decide: JevDecide = async (request) => {
+			seen = request.state.prompt;
+			return { answers: { tier: { choice: "low" } } };
+		};
+		const classifier = createJevTierClassifier({ enabled: true, decide, canSendToJev: consent });
+		await classifier?.classify({ prompt: "deploy with api_key=abc123 and Bearer tok-999" });
+		expect(seen).not.toContain("abc123");
+		expect(seen).not.toContain("tok-999");
+		expect(redactSecrets("password: hunter2")).not.toContain("hunter2");
+	});
+
+	test("F-3: enabled Jev supplies the tier signal only, never confidence", async () => {
+		const decide: JevDecide = async (request: JevDecideRequest): Promise<JevDecideResult> => {
+			expect(request.questions.tier.type).toBe("choice");
+			expect((request.questions as unknown as Record<string, unknown>).defaultCompletesWell).toBeUndefined();
+			return { answers: { tier: { choice: "high", confidence: 0.8 } } };
+		};
+		const classifier = createJevTierClassifier({ enabled: true, decide, canSendToJev: consent });
 		expect(await classifier?.classify({ prompt: "hard problem" })).toEqual({
 			status: "ok",
 			tier: "high",
@@ -87,13 +118,14 @@ describe("jev adapter (behind config, on the Decisions path)", () => {
 		const a = createJevTierClassifier({
 			enabled: true,
 			decide: down,
+			canSendToJev: consent,
 			onEvent: (e) => events.push(e.kind),
 		});
 		expect(await a?.classify({ prompt: "x" })).toEqual({ status: "failed" });
 		expect(events).toEqual(["failed"]);
 
 		const malformed: JevDecide = async () => ({ answers: { tier: { choice: "enormous" } } });
-		const b = createJevTierClassifier({ enabled: true, decide: malformed });
+		const b = createJevTierClassifier({ enabled: true, decide: malformed, canSendToJev: consent });
 		expect(await b?.classify({ prompt: "x" })).toEqual({ status: "failed" });
 	});
 
@@ -103,7 +135,7 @@ describe("jev adapter (behind config, on the Decisions path)", () => {
 			seen = request.state.prompt.length;
 			return { answers: { tier: { choice: "low" } } };
 		};
-		const classifier = createJevTierClassifier({ enabled: true, decide });
+		const classifier = createJevTierClassifier({ enabled: true, decide, canSendToJev: consent });
 		await classifier?.classify({ prompt: "x".repeat(20_000) });
 		expect(seen).toBe(16_000);
 	});

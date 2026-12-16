@@ -82,6 +82,33 @@ export function routeTurn(
 		...extra,
 	});
 
+	// Fail-closed Wonder-trace validation (F-1): a previous high decision may
+	// be inherited (direct/sticky) only when its escalation trace is genuine —
+	// the carried record's id matches escalationId, its classifier tier is
+	// high, its score is a finite adverse score, and it names this decision as
+	// its creator. A decision that itself inherited the trace (sticky/direct
+	// inheritor: no embedded record, but an inheritedFromId link) may carry
+	// the id forward; a bare escalationId='esc-x' with neither is forged.
+	const hasValidWonderTrace = (prev: RoutingDecision): boolean => {
+		if (!prev.escalationId) return false;
+		const esc = prev.escalation;
+		if (esc) {
+			const score = sanitizeScore(esc.confidenceScore);
+			return (
+				esc.id === prev.escalationId &&
+				esc.classifierTier === "high" &&
+				esc.decisionId === prev.id &&
+				score !== null &&
+				score <= config.adverseConfidenceAt
+			);
+		}
+		return (
+			typeof prev.inheritedFromId === "string" &&
+			prev.inheritedFromId.length > 0 &&
+			prev.inheritedFromId !== prev.id
+		);
+	};
+
 	const noSignals: RoutingSignals = {
 		heuristicTier: null,
 		heuristicRule: null,
@@ -115,16 +142,16 @@ export function routeTurn(
 				{ isBudgetForced: true },
 			);
 		}
-		if (tier === "high" && !previous?.escalationId) {
+		if (tier === "high" && (!previous || !hasValidWonderTrace(previous))) {
 			return build(
 				"medium",
 				"direct-rule",
-				"Direct request (e.g. compaction summary): the previous Wonder decision carries no escalation trace, so it cannot land on Wonder untraceable; downgraded to Default.",
+				"Direct request (e.g. compaction summary): the previous Wonder decision carries no valid escalation trace, so it cannot land on Wonder untraceable; downgraded to Default.",
 				noSignals,
 			);
 		}
 		const inherited =
-			tier === "high" && previous?.escalationId
+			tier === "high" && previous
 				? { escalationId: previous.escalationId, inheritedFromId: previous.id }
 				: {};
 		return build(
@@ -163,26 +190,28 @@ export function routeTurn(
 				{ stickinessOverride: true, inheritedFromId: previous.id, isBudgetForced: true },
 			);
 		}
-		if (previous.tier === "high" && !previous.escalationId) {
+		if (previous.tier === "high" && !hasValidWonderTrace(previous)) {
 			return build(
 				"medium",
 				"sticky",
-				"Sticky continuation: the previous Wonder decision carries no escalation trace, so it cannot land on Wonder untraceable; downgraded to Default.",
+				"Sticky continuation: the previous Wonder decision carries no valid escalation trace, so it cannot land on Wonder untraceable; downgraded to Default.",
 				signals,
 				{ stickinessOverride: true, inheritedFromId: previous.id },
 			);
 		}
-		return {
-			...previous,
-			id,
-			timestamp: now,
-			decidingClassifier: "sticky",
-			reasoning: `Preserved ${previous.tier} tier for tool-result continuation to maintain prompt cache and thinking state.`,
+		// Re-derive tier → model/phase from config via build() (F-2): never
+		// execute on a caller-supplied previous.model/modelLabel/phase.
+		return build(
+			previous.tier,
+			"sticky",
+			`Preserved ${previous.tier} tier for tool-result continuation to maintain prompt cache and thinking state.`,
 			signals,
-			stickinessOverride: true,
-			inheritedFromId: previous.id,
-			escalation: undefined,
-		};
+			{
+				stickinessOverride: true,
+				inheritedFromId: previous.id,
+				...(previous.tier === "high" ? { escalationId: previous.escalationId } : {}),
+			},
+		);
 	}
 
 	const heuristic = decideHeuristics({
