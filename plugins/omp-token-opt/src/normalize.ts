@@ -84,9 +84,13 @@ function isSupplementaryVariationSelector(cp: number): boolean {
 	return cp >= 0xe0100 && cp <= 0xe01ef;
 }
 
-/** A code point that can be one side of an emoji sequence (pictograph, flag component, skin tone, symbol, keycap base). */
+/** A code point that can be one side of an emoji ZWJ/FE0F sequence (pictograph, flag component, skin tone, symbol).
+ * Keycap bases (digits, '#', '*') are excluded: they are emoji only as a keycap sequence base+FE0F?+U+20E3, never
+ * a ZWJ component, and a stray FE0F after one is not part of an emoji sequence. Their FE0F-before-U+20E3 case and
+ * two-cell width are handled explicitly by the caller (see the FE0F branch and charWidth). */
 function isEmojiCodePoint(cp: number): boolean {
-	if (cp < 0x2000) return cp === 0x00a9 || cp === 0x00ae || isKeycapBase(cp) || hasProperty(EMOJI_RE, cp);
+	if (isKeycapBase(cp)) return false;
+	if (cp < 0x2000) return cp === 0x00a9 || cp === 0x00ae || hasProperty(EMOJI_RE, cp);
 	if (cp >= 0x1f000 && cp <= 0x1faff)
 		return (
 			hasProperty(EMOJI_RE, cp) ||
@@ -587,7 +591,11 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			}
 			// Preserved: fall through to the output branch, which counts it zero-width and joins the next point.
 		} else if (code >= 0xfe00 && code <= 0xfe0f) {
-			if (!(code === 0xfe0f && isEmojiCodePoint(prevSignificantCp))) {
+			const keycapFe0f =
+				code === 0xfe0f &&
+				isKeycapBase(prevSignificantCp) &&
+				codePointAt(text, i + 1)?.cp === 0x20e3;
+			if (!(code === 0xfe0f && (isEmojiCodePoint(prevSignificantCp) || keycapFe0f))) {
 				sanitized = true;
 				i += 1;
 				continue;

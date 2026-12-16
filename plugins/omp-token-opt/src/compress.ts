@@ -74,31 +74,39 @@ function headTail(text: string, cap: number): string {
 		(cp >= 0xfe00 && cp <= 0xfe0f) ||
 		(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
 		/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
-	while (tailStart < text.length) {
-		const cp = text.codePointAt(tailStart) ?? 0;
-		if (isRI(cp) || !leadingOrphan(cp)) break;
-		tailStart += cpLen(cp);
-	}
-	// Tail RI parity, symmetric with the head: pair up RIs from the start of their run in the original
-	// text. A tail RI that is the second half of a pair split across the cut is dropped (orphan); a
-	// tail starting on a pair boundary keeps its pairs, and a leftover lone RI at the run's end drops.
-	if (tailStart < text.length && isRI(text.codePointAt(tailStart) ?? 0)) {
-		let offset = 0;
-		for (let end = tailStart; end > 0;) {
-			const d = decodeLast(end);
-			if (!d || !isRI(d.cp)) break;
-			const before = decodeLast(d.start);
-			if (before?.cp === 0x200d) break;
-			offset += 1;
-			end = d.start;
+	// Loop tail cleanup until stable: RI-parity advances can land on a ZWJ/orphan the leadingOrphan
+	// pass would drop, and dropping that orphan can land on another RI needing its own parity check.
+	for (;;) {
+		const beforeTail = tailStart;
+		while (tailStart < text.length) {
+			const cp = text.codePointAt(tailStart) ?? 0;
+			if (isRI(cp) || !leadingOrphan(cp)) break;
+			tailStart += cpLen(cp);
 		}
-		if (offset % 2 === 1) tailStart += 2;
-		let lead = 0;
-		while (tailStart + lead * 2 < text.length && isRI(text.codePointAt(tailStart + lead * 2) ?? 0)) lead += 1;
-		if (lead % 2 === 1) tailStart += (lead - 1) * 2;
+		// Tail RI parity, symmetric with the head: pair up RIs from the start of their run in the original
+		// text. A tail RI that is the second half of a pair split across the cut is dropped (orphan); a
+		// tail starting on a pair boundary keeps its pairs, and a leftover lone RI at the run's end drops.
+		if (tailStart < text.length && isRI(text.codePointAt(tailStart) ?? 0)) {
+			let offset = 0;
+			for (let end = tailStart; end > 0;) {
+				const d = decodeLast(end);
+				if (!d || !isRI(d.cp)) break;
+				const before = decodeLast(d.start);
+				if (before?.cp === 0x200d) break;
+				offset += 1;
+				end = d.start;
+			}
+			if (offset % 2 === 1) tailStart += 2;
+			let lead = 0;
+			while (tailStart + lead * 2 < text.length && isRI(text.codePointAt(tailStart + lead * 2) ?? 0)) lead += 1;
+			if (lead % 2 === 1) tailStart += (lead - 1) * 2;
+		}
+		if (tailStart === beforeTail) break;
 	}
-	while (headEnd > 0 && text.charCodeAt(headEnd - 1) === 0x200d) headEnd -= 1;
-	{
+	// Loop head cleanup until stable: dropping an odd trailing RI can expose a dangling ZWJ (or a
+	// ZWJ-joined RI whose pair-mate was just dropped), so re-run the ZWJ strip after each RI drop.
+	for (;;) {
+		while (headEnd > 0 && text.charCodeAt(headEnd - 1) === 0x200d) headEnd -= 1;
 		let trailingRi = 0;
 		for (let end = headEnd; end > 0;) {
 			const d = decodeLast(end);
@@ -108,7 +116,10 @@ function headTail(text: string, cap: number): string {
 			trailingRi += 1;
 			end = d.start;
 		}
-		if (trailingRi % 2 === 1) headEnd -= 2;
+		if (trailingRi % 2 === 0) break;
+		headEnd -= 2;
+		const exposed = decodeLast(headEnd);
+		if (exposed && isRI(exposed.cp) && decodeLast(exposed.start)?.cp === 0x200d) headEnd = exposed.start;
 	}
 	let head = text.slice(0, headEnd);
 	let tail = text.slice(tailStart);

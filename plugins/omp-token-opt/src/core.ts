@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
-import { normalizeCheckedOutput, normalizeOutput } from "./normalize.ts";
+import { normalizeCheckedOutput } from "./normalize.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
 import {
@@ -544,6 +544,54 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		else spendBudget(emittedText);
 	}
 
+	function capNow(): number {
+		return budget ? capFor(budget.handle.tier(), DEFAULT_CAP) : DEFAULT_CAP;
+	}
+
+	/**
+	 * Head/tail pre-cap applied BEFORE normalization on flag-on paths: normalize expands TABs up to 8x and
+	 * neutralizeMixedDirection builds a token per code point, so bounding the raw input first keeps that
+	 * work constant-size for multi-megabyte hostile output. The omitted marker keeps the cut honest, and
+	 * the post-normalize shrink still applies the real cap. Inputs at or under the raw limit are untouched.
+	 */
+	function preCapRaw(text: string, cap: number): string {
+		const rawLimit = Math.max(cap, DEFAULT_CAP) * 8;
+		if (text.length <= rawLimit) return text;
+		const headLen = Math.floor(rawLimit * 0.6);
+		const tailLen = rawLimit - headLen;
+		const head = graphemeSafeSlice(text, headLen);
+		let tailStart = text.length - tailLen;
+		if (tailStart < text.length) {
+			const first = text.charCodeAt(tailStart);
+			if (first >= 0xdc00 && first <= 0xdfff) tailStart += 1;
+		}
+		let tail = text.slice(tailStart);
+		while (tail.length > 0) {
+			const cp = tail.codePointAt(0) ?? 0;
+			const isExtend =
+				cp === 0x200d ||
+				cp === 0x20e3 ||
+				(cp >= 0xfe00 && cp <= 0xfe0f) ||
+				(cp >= 0xe0100 && cp <= 0xe01ef) ||
+				(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+				/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
+			if (!isExtend) break;
+			tail = tail.slice(cp > 0xffff ? 2 : 1);
+		}
+		const omitted = text.length - head.length - tail.length;
+		return `${head}\n… omitted ${omitted} chars …\n${tail}`;
+	}
+
+	function normalizeCheckedBounded(text: string, cap: number): { text: string; sanitized: boolean } {
+		const bounded = preCapRaw(text, cap);
+		const result = normalizeCheckedOutput(bounded);
+		return bounded === text ? result : { text: result.text, sanitized: true };
+	}
+
+	function normalizeBounded(text: string, cap: number): string {
+		return normalizeCheckedBounded(text, cap).text;
+	}
+
 	function activeSession(): string {
 		return ledger.snapshot()?.sessionId ?? "default";
 	}
@@ -647,9 +695,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				}
 				// Normalize before the line cap: bare CR/U+2028/NEL/VT/FF only become LF during
 				// normalization, so capping raw \n lines first could emit far more than 200 lines.
-				const normalized = flags.normalizeOutput ? normalizeOutput(text) : text;
+				const spanCap = capNow();
+				const normalized = flags.normalizeOutput ? normalizeBounded(text, spanCap) : text;
 				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
-				const spanCap = budget ? capFor(budget.handle.tier(), DEFAULT_CAP) : DEFAULT_CAP;
 				const capped = cappedLines.length > spanCap ? shrinkToolText(cappedLines, spanCap).text : cappedLines;
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
@@ -825,7 +873,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// is not a trust boundary here: a read/grep result (or a skim slice of one) is attacker-controlled
 			// file content and reaches the same terminal transcript as bash output.
 			const rewrite = (text: string) => ({
-				text: flags.normalizeOutput ? normalizeOutput(text) : text,
+				text: flags.normalizeOutput ? normalizeBounded(text, capNow()) : text,
 			});
 			const joined = texts.join("\n");
 			const toolName = event.toolName ?? "tool";
@@ -855,7 +903,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (seen.has(hash)) {
 					// Name the call so the model can re-run it after the original result left its context.
 					const rawSubject = str(event.input?.path) || str(event.input?.command);
-					const subject = flags.normalizeOutput ? normalizeOutput(rawSubject) : rawSubject;
+					const subject = flags.normalizeOutput ? normalizeBounded(rawSubject, capNow()) : rawSubject;
 					const subjectSlice = graphemeSafeSlice(subject, 80);
 					const pointer = `token-opt: repeated ${toolName} result omitted (${joined.length} chars)${subject.length > 0 ? ` for ${subjectSlice}` : ""}`;
 					const gated = rewrite(pointer);
@@ -875,11 +923,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// rtk already rewrote the command, so no shrink here; normalize-on still strips escapes from its
 				// output. A CRLF/TAB-only difference is left verbatim, as on the main path below.
 				if (flags.normalizeOutput) {
-					const { text: normalized, sanitized } = normalizeCheckedOutput(joined);
+					const rtkCap = capNow();
+					const { text: normalized, sanitized } = normalizeCheckedBounded(joined, rtkCap);
 					if (sanitized) {
 						const baseline = estimateTokens(joined);
 						const normalizedTokens = estimateTokens(normalized);
-						const rtkCap = budget ? capFor(budget.handle.tier(), DEFAULT_CAP) : DEFAULT_CAP;
 						const shrunk = normalized.length > rtkCap ? shrinkToolText(normalized, rtkCap) : null;
 						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
 						const emitted = rewrite(out);
@@ -897,18 +945,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
 				// Normalize before skim/shrink/booking: skim operates on normalized lines and all
 				// token math is against the final emitted text, so TAB expansion cannot sneak past.
-				const skimChecked = flags.normalizeOutput ? normalizeCheckedOutput(joined) : null;
+				const skimChecked = flags.normalizeOutput ? normalizeCheckedBounded(joined, capNow()) : null;
 				const skimBase = skimChecked ? skimChecked.text : joined;
 				const skimSanitized = skimChecked?.sanitized ?? false;
 				let skimmed = skimSource(skimBase, event.input.path);
 				const skimSaved = skimmed.length < skimBase.length;
 				if (skimSaved) rememberSkim(event.input.path, joined);
-				let skimShrinkSaved = false;
-				if (budget) {
-					const shrunkSkim = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP));
-					skimShrinkSaved = shrunkSkim.saved > 0;
-					skimmed = shrunkSkim.text;
-				}
+				// Always shrink to the effective cap (DEFAULT_CAP without a session budget): the early
+				// return below must never emit a still-oversized skimmed/sanitized text whole.
+				const shrunkSkim = shrinkToolText(skimmed, capNow());
+				const skimShrinkSaved = shrunkSkim.saved > 0;
+				skimmed = shrunkSkim.text;
 				if (skimSaved || skimShrinkSaved || skimSanitized) {
 					const baseline = estimateTokens(joined);
 					const emitted = rewrite(skimmed);
@@ -920,7 +967,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 			// normalizeOutput applies to every tool result (F-1): read/grep file content can carry the same
 			// attacker-controlled ESC/C1/bare-CR as bash output and reaches the same transcript.
-			const checked = flags.normalizeOutput ? normalizeCheckedOutput(joined) : null;
+			const checked = flags.normalizeOutput ? normalizeCheckedBounded(joined, capNow()) : null;
 			const normalizedText = checked ? checked.text : joined;
 			// Normalize FIRST (TAB expansion/CRLF folding/Cf stripping all count as changed), then
 			// shrink the normalized text and book only against the final emitted text. A sanitized
@@ -948,7 +995,23 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// if even that throws, emit nothing rather than the unsanitized original.
 			if (flags.normalizeOutput) {
 				try {
-					return { text: normalizeOutput((event.texts ?? []).join("\n")) };
+					const raw = (event.texts ?? []).join("\n");
+					const cap = capNow();
+					const normalized = normalizeBounded(raw, cap);
+					const shrunk = shrinkToolText(normalized, cap);
+					let out = shrunk.saved > 0 ? shrunk.text : normalized;
+					if (out.length > cap) out = graphemeSafeSlice(out, cap);
+					const emitted = normalizeBounded(out, cap);
+					try {
+						bookTelescoped(estimateTokens(raw), estimateTokens(normalized), emitted);
+					} catch {
+						try {
+							spendBudget(emitted);
+						} catch {
+							// fail closed on content, fail open on bookkeeping
+						}
+					}
+					return { text: emitted };
 				} catch {
 					return { text: "" };
 				}
