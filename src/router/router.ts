@@ -83,7 +83,7 @@ export function routeTurn(
 	});
 
 	// Fail-closed Wonder-trace validation (F-1): a previous high decision may
-	// be inherited (direct/sticky) only when its escalation trace is genuine —
+	// be inherited (direct/sticky) only when its escalation trace is genuine -
 	// the carried record's id matches escalationId, its classifier tier is
 	// high, its score is a finite adverse score, and it names this decision as
 	// its creator. A decision that itself inherited the trace (sticky/direct

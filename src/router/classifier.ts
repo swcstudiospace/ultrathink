@@ -165,7 +165,7 @@ export function createJevTierClassifier(options: {
 					return { status: "failed" };
 				}
 				// F-3: Jev supplies ONLY the tier signal. The confidence signal
-				// must come from an independent provider (chain merge) — a
+				// must come from an independent provider (chain merge) - a
 				// single Jev response can never satisfy both Wonder signals.
 				const confidenceScore = null;
 				onEvent?.({ kind: "classified", tier, confidenceScore });

@@ -116,6 +116,10 @@ export const ALLOWLISTED_PATHS: readonly string[] = [
 	"scripts/check-deslop.ts",
 	"scripts/check-deslop.test.ts",
 	"docs/environment.md",
+	// Generated review records, not authored prose: the Muse Review driver
+	// writes its findings verbatim, and reviewer text cannot be edited to
+	// satisfy a prose-style rule without falsifying the record.
+	".muse-review-artifacts/shadow-1.json",
 ];
 
 /** Path prefixes never scanned (vendored upstream trees). */
