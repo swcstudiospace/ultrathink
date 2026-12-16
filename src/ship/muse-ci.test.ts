@@ -53,7 +53,23 @@ function fixRun(): { run: Run; calls: string[][] } {
 	let commits = 0;
 	const run: Run = (argv) => {
 		calls.push(argv);
-		if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/"))
+		if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
+			// Patch call (`.files[] | @json`): '-' lines 1..50 so ranges
+			// overlap flagged lines in raised-head coordinates (F-8/F-9).
+			if (argv.join(" ").includes(".files[] | @json")) {
+				const patch =
+					"@@ -1,50 +1,50 @@\n" +
+					Array.from({ length: 50 }, () => "-old").join("\n") +
+					"\n" +
+					Array.from({ length: 50 }, () => "+new").join("\n");
+				return {
+					exitCode: 0,
+					stdout: ["f.ts", "src/c.ts", "src/d.ts", "src/ship/c.ts"]
+						.map((f) => JSON.stringify({ filename: f, patch }))
+						.join("\n") + "\n",
+					stderr: "",
+				};
+			}
 			return {
 				exitCode: 0,
 				stdout: ["f.ts", "src/c.ts", "src/d.ts", "src/ship/c.ts"]
@@ -61,6 +77,7 @@ function fixRun(): { run: Run; calls: string[][] } {
 					.join("\n") + "\n",
 				stderr: "",
 			};
+		}
 		if (argv[0] === "git" && argv[1] === "status")
 			return { exitCode: 0, stdout: " M f.ts\n", stderr: "" };
 		if (argv[0] === "git" && argv[1] === "rev-parse") {
@@ -761,10 +778,20 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		// The compare API listing is the same-round evidence: the moved head
 		// touched the finding's file, so the fold addresses it.
 		const fr = fixRun();
-		const compareRun: Run = (argv) =>
-			argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")
-				? { exitCode: 0, stdout: `${JSON.stringify("src/c.ts")}\n`, stderr: "" }
-				: fr.run(argv);
+		const compareRun: Run = (argv) => {
+			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
+				if (argv.join(" ").includes(".files[] | @json")) {
+					const patch = "@@ -1,9 +1,9 @@\n" + "-old\n".repeat(9) + "+new\n".repeat(9);
+					return {
+						exitCode: 0,
+						stdout: `${JSON.stringify({ filename: "src/c.ts", patch })}\n`,
+						stderr: "",
+					};
+				}
+				return { exitCode: 0, stdout: `${JSON.stringify("src/c.ts")}\n`, stderr: "" };
+			}
+			return fr.run(argv);
+		};
 		const out = await runMuseCiReview({
 			...base,
 			run: compareRun,

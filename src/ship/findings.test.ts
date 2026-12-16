@@ -284,14 +284,23 @@ describe("reconcileRound", () => {
 		};
 		// Same round, moved head, no evidence supplied: not addressed.
 		expect(reconcileRound(mk(), [], { round: 1, headSha: "b".repeat(40) }).addressed).toEqual([]);
-		// Later round, no evidence channel at all: pre-gate legacy rule
-		// (moved head, and same head for a local fixer flow) addresses.
+		// F-13: absent opt-in is fail-closed; explicit opt-in requires a
+		// later round AND a moved head (same head never clears).
+		expect(reconcileRound(mk(), [], { round: 2, headSha: "b".repeat(40) }).addressed).toEqual([]);
 		expect(
-			reconcileRound(mk(), [], { round: 2, headSha: "b".repeat(40) }).addressed.map((f) => f.id),
+			reconcileRound(mk(), [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				allowLegacyLaterRoundWithoutEvidence: true,
+			}).addressed.map((f) => f.id),
 		).toEqual(["F-1"]);
 		expect(
-			reconcileRound(mk(), [], { round: 2, headSha: "a".repeat(40) }).addressed.map((f) => f.id),
-		).toEqual(["F-1"]);
+			reconcileRound(mk(), [], {
+				round: 2,
+				headSha: "a".repeat(40),
+				allowLegacyLaterRoundWithoutEvidence: true,
+			}).addressed,
+		).toEqual([]);
 		// Explicit opt-out restores fail-closed for no-evidence callers.
 		expect(
 			reconcileRound(mk(), [], {
@@ -336,14 +345,36 @@ describe("reconcileRound", () => {
 				touchedRangesByHead: { ["a".repeat(40)]: {} },
 			}).addressed,
 		).toEqual([]);
-		// Own-head touched path + NO ranges entry for that head (patch fetch
-		// unavailable): falls back to touched-path evidence, clears.
+		// F-11: a present-but-unhelpful ranges channel (empty entry set by
+		// the driver on patch-fetch failure) fails closed; no overlap from
+		// a '+' (RIGHT, current-head) range also fails closed (F-8), while
+		// a '-' (LEFT, raised-head) overlap clears.
 		expect(
 			reconcileRound(mk(), [], {
 				round: 2,
 				headSha: "b".repeat(40),
 				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
-				touchedRangesByHead: {},
+				touchedRangesByHead: { ["a".repeat(40)]: {} },
+			}).addressed,
+		).toEqual([]);
+		expect(
+			reconcileRound(mk(), [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+				touchedRangesByHead: {
+					["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "RIGHT" }] },
+				},
+			}).addressed,
+		).toEqual([]);
+		expect(
+			reconcileRound(mk(), [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+				touchedRangesByHead: {
+					["a".repeat(40)]: { "src/a.ts": [{ lineStart: 12, lineEnd: 12, side: "LEFT" }] },
+				},
 			}).addressed.map((f) => f.id),
 		).toEqual(["F-1"]);
 	});
@@ -492,13 +523,15 @@ describe("reconcileRound", () => {
 				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
 			}).addressed,
 		).toEqual([]);
+		// F-9: with evidence supplied, an unlocated finding has no
+		// file/hunk evidence and fails closed even on a moved head.
 		expect(
 			reconcileRound(unlocated, [], {
 				round: 2,
 				headSha: "b".repeat(40),
 				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
-			}).addressed.map((f) => f.id),
-		).toEqual(["F-1"]);
+			}).addressed,
+		).toEqual([]);
 	});
 
 	test("same-round located findings never clear on touch alone, any severity (F-9)", () => {

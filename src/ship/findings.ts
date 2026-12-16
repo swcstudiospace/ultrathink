@@ -91,6 +91,16 @@ export interface FindingLocation {
 export interface TouchedRange {
 	lineStart: number;
 	lineEnd: number;
+	/**
+	 * Side of the inter-head patch that produced the range: "LEFT" = '-'
+	 * lines (raised-head coordinates), "RIGHT" = '+' lines (current-head
+	 * coordinates). Untagged ranges supplied directly by a caller are
+	 * treated as raised-head coordinates. A RIGHT-side finding line lives
+	 * in raised-head coordinates, so only LEFT/untagged ranges are
+	 * comparable to it; RIGHT ('+') ranges are in shifted current-head
+	 * coordinates and must never overlap a stale line numerically.
+	 */
+	side?: "LEFT" | "RIGHT";
 }
 
 /** One located, first-class finding record. The full text lives in `body`; nothing truncates it. */
@@ -481,7 +491,16 @@ export function reconcileRound(
 		// so a ranges channel can never clear them (same-file membership is
 		// not touched flagged lines/hunks, per docs/review-rubric.md).
 		if (fStart === undefined || fEnd === undefined) return false;
-		return valid.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
+		// F-8: a RIGHT (raised-head) finding line is comparable only to
+		// patch '-' ranges (LEFT, raised-head coordinates) or untagged
+		// caller ranges (raised-head coordinates by contract). Patch '+'
+		// ranges (RIGHT) are in current-head coordinates: padding above
+		// the flagged code shifts them, so a numeric overlap with the
+		// stale line proves nothing. A LEFT (base-side) finding line is
+		// in neither inter-head coordinate system: fail closed.
+		if (finding.location?.side === "LEFT") return false;
+		const comparable = valid.filter((r) => r.side === undefined || r.side === "LEFT");
+		return comparable.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
 	};
 	for (const finding of ledger.findings) {
 		const laterRound = finding.roundRaised < input.round;
@@ -537,20 +556,23 @@ export function reconcileRound(
 				: input.touchedRanges !== undefined;
 		const eligible = located
 			? evidenceSupplied
-				? highStakes
-					? headMoved &&
-						touchedPathOk &&
-						laterRound &&
-						(!rangesSuppliedForFinding || rangesOverlap)
-					: headMoved && touchedPathOk && laterRound
-				: // F-17 (round 2): a caller supplying NO evidence channel retains
-					// the pre-gate legacy rule - later round, any head (same head
-					// included, e.g. a local fixer reviewing its own unpushed fix)
-					// addresses on non-reproduction. Explicit `false` opts out.
-					// Evidence-supplying callers (the shipped driver) stay
-					// fail-closed above.
-					input.allowLegacyLaterRoundWithoutEvidence !== false && laterRound
-			: !highStakes && laterRound && headMoved;
+				? // F-9: ranges are required for EVERY located severity when
+					// supplied for this head, not only high-stakes.
+					headMoved &&
+					touchedPathOk &&
+					laterRound &&
+					(!rangesSuppliedForFinding || rangesOverlap)
+				: // F-13: legacy applies only on explicit opt-in (`=== true`;
+					// absent is fail-closed) and still requires a moved head.
+					input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
+			: // F-9: unlocated findings have no file/hunk evidence; when an
+				// evidence channel is supplied they fail closed. Only the
+				// explicit legacy opt-in (no evidence) may clear minor/nit.
+				!highStakes &&
+				laterRound &&
+				headMoved &&
+				!evidenceSupplied &&
+				input.allowLegacyLaterRoundWithoutEvidence === true;
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {
 			finding.disposition = { status: "addressed", round: input.round };
 			finding.roundResolved = input.round;

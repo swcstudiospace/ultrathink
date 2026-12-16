@@ -292,8 +292,12 @@ function parseLocalDiffNames(stdout: string): string[] {
  * (@@ -N,M +0,0 @@) yield '-' ranges from their old lines, so neither
  * collapses to lineStart 0.
  */
-export function touchedRangesFromPatch(patch: string): { lineStart: number; lineEnd: number }[] {
-	const out: { lineStart: number; lineEnd: number }[] = [];
+export function touchedRangesFromPatch(patch: string): {
+	lineStart: number;
+	lineEnd: number;
+	side: "LEFT" | "RIGHT";
+}[] {
+	const out: { lineStart: number; lineEnd: number; side: "LEFT" | "RIGHT" }[] = [];
 	let oldLine = 0;
 	let newLine = 0;
 	let inHunk = false;
@@ -307,10 +311,10 @@ export function touchedRangesFromPatch(patch: string): { lineStart: number; line
 		}
 		if (!inHunk || line.length === 0) continue;
 		if (line.startsWith("+")) {
-			if (newLine >= 1) out.push({ lineStart: newLine, lineEnd: newLine });
+			if (newLine >= 1) out.push({ lineStart: newLine, lineEnd: newLine, side: "RIGHT" });
 			newLine++;
 		} else if (line.startsWith("-")) {
-			if (oldLine >= 1) out.push({ lineStart: oldLine, lineEnd: oldLine });
+			if (oldLine >= 1) out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT" });
 			oldLine++;
 		} else if (line.startsWith(" ")) {
 			oldLine++;
@@ -398,6 +402,9 @@ function armAutoMergeWithGh(input: {
 		{ cwd: input.cwd, timeoutMs: input.timeoutMs },
 	);
 	if (view.exitCode !== 0) {
+		// F-10: the merge call succeeded, so auto-merge may be armed even
+		// though the arm is unverifiable: disable before reporting failure.
+		disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
 		return { ok: false, error: short(`gh pr view failed: ${view.stderr || view.stdout}`) };
 	}
 	try {
@@ -408,7 +415,10 @@ function armAutoMergeWithGh(input: {
 		};
 		if (parsed.state === "MERGED") return { ok: true, merged: true };
 		const req = parsed.autoMergeRequest;
-		if (!req) return { ok: false, error: "auto-merge was not armed on the PR" };
+		if (!req) {
+			disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
+			return { ok: false, error: "auto-merge was not armed on the PR" };
+		}
 		// F-11 (round 2): verify the ARMED commit itself. Older gh may omit
 		// commitOid/commit.oid from autoMergeRequest; then fall back to the
 		// PR headRefOid (the --match-head-commit pin is server-side, so an
@@ -418,16 +428,22 @@ function armAutoMergeWithGh(input: {
 			(typeof req.commitOid === "string" ? req.commitOid : undefined) ??
 			(typeof req.commit?.oid === "string" ? req.commit.oid : undefined);
 		const headOid = typeof parsed.headRefOid === "string" ? parsed.headRefOid : undefined;
-		if (armedOid)
-			return armedOid.toLowerCase() === input.headSha.toLowerCase()
-				? { ok: true, merged: false }
-				: { ok: false, error: "auto-merge armed on a different commit than reviewed" };
-		if (headOid)
-			return headOid.toLowerCase() === input.headSha.toLowerCase()
-				? { ok: true, merged: false }
-				: { ok: false, error: "auto-merge armed on a different commit than reviewed" };
+		if (armedOid) {
+			if (armedOid.toLowerCase() === input.headSha.toLowerCase())
+				return { ok: true, merged: false };
+			disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
+			return { ok: false, error: "auto-merge armed on a different commit than reviewed" };
+		}
+		if (headOid) {
+			if (headOid.toLowerCase() === input.headSha.toLowerCase())
+				return { ok: true, merged: false };
+			disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
+			return { ok: false, error: "auto-merge armed on a different commit than reviewed" };
+		}
+		disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
 		return { ok: false, error: "auto-merge arm could not be verified against the reviewed head" };
 	} catch {
+		disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
 		return { ok: false, error: "gh pr view returned unparseable output" };
 	}
 }
@@ -926,7 +942,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// a successful local diff already determines the net
 				// changed paths, and the sweep would only union in files
 				// touched then reverted by intermediate commits.
-				let localDiffSucceeded = false;
 				if (touched.size >= 300) {
 					try {
 						const local = run(
@@ -934,7 +949,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							{ cwd: input.cwd, timeoutMs },
 						);
 						if (local.exitCode === 0) {
-							localDiffSucceeded = true;
 							for (const p of parseLocalDiffNames(local.stdout)) touched.add(p);
 						}
 					} catch {
@@ -947,19 +961,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// silently missed; a successful net diff already determines
 				// the evidence and the sweep (which would re-include
 				// later-reverted touches) never runs.
-				if (touched.size >= 300 && !localDiffSucceeded) {
-					try {
-						const sweep = run(
-							["git", "log", "--name-only", "--pretty=format:", `${oldHead}..${currentHead}`],
-							{ cwd: input.cwd, timeoutMs },
-						);
-						if (sweep.exitCode === 0) {
-							for (const p of sweep.stdout.split("\n")) if (p.length > 0) touched.add(p);
-						}
-					} catch {
-						// Sweep unavailable: evidence fails closed beyond truncation.
-					}
-				}
+				// F-12: no per-commit `git log` sweep fallback. It unions
+				// paths touched by intermediate commits (including files
+				// touched then reverted before currentHead), which are not
+				// in the net diff. When the net local diff fails, evidence
+				// stays at the (possibly truncated) listing: fail closed.
 				// F-10: high-stakes findings need net-diff hunk ranges. Fetch the
 				// compare's per-file patches (same two-dot net diff) only when a
 				// stale high-stakes located finding exists for this head.
@@ -968,8 +974,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						f.disposition.status === "open" &&
 						f.headSha === oldHead &&
 						typeof f.location?.path === "string" &&
-						f.location.path.trim().length > 0 &&
-						(f.severity === "blocker" || f.severity === "major" || f.kind === "security"),
+						f.location.path.trim().length > 0,
 				);
 				if (needsRanges) {
 					try {
@@ -984,7 +989,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							{ cwd: input.cwd, timeoutMs },
 						);
 						if (patches.exitCode === 0) {
-							const ranges: Record<string, { lineStart: number; lineEnd: number }[]> = {};
+							const ranges: Record<
+								string,
+								{ lineStart: number; lineEnd: number; side: "LEFT" | "RIGHT" }[]
+							> = {};
 							// F-14 (round 2): balanced-object parsing survives
 							// pretty-printed multi-line `--jq @json` output that
 							// per-line parsing would silently drop.
@@ -999,11 +1007,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							}
 							touchedRangesByHead[oldHead] = ranges;
 						} else {
+							// F-11: present-but-empty entry = ranges supplied
+							// with no overlap, so located findings fail closed
+							// instead of downgrading to touched-path evidence.
+							touchedRangesByHead[oldHead] = {};
 							console.error(
 								`muse-ci: touched-range patch listing ${oldHead}...${currentHead} failed: ${short(patches.stderr || patches.stdout)}; high-stakes findings fail closed`,
 							);
 						}
 					} catch (error) {
+						touchedRangesByHead[oldHead] = {};
 						console.error(
 							`muse-ci: touched-range patch listing ${oldHead}...${currentHead} threw: ${short(error instanceof Error ? error.message : String(error))}; high-stakes findings fail closed`,
 						);
@@ -1278,7 +1291,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					};
 				armed = arm({ prNumber: input.prNumber, method: config.mergeMethod, headSha: finalHead });
 			}
-			if (!armed.ok) return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
+			if (!armed.ok) {
+				// F-10: a post-arm verification failure may have left
+				// auto-merge armed; attempt disable before reporting failure.
+				disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
+				return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
+			}
 			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };
 			// F-11: verify the ARMED commit itself, not only the PR head
 			// re-read (which races GitHub propagation). When GitHub reports

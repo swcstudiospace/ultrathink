@@ -56,19 +56,21 @@ later round with no touched-file evidence for the finding's own
 head clears nothing - a cosmetic commit that leaves the finding's
 file untouched, followed by a reviewer miss, never addresses it,
 and any fold over the same head clears nothing. Ranges evidence is
-per-head: a missing per-head ranges entry (patch fetch unavailable
-for that head) falls back to touched-path evidence, while a supplied
-entry with no overlapping hunk fails closed; ranges evidence never
+per-head and required for every located severity when supplied for
+the finding's head: a present entry (including the empty entry the
+driver records on patch-fetch failure) with no overlapping hunk
+fails closed, and only old-side ('-') ranges in raised-head
+coordinates can overlap a stale flagged line ('+' new-side ranges
+are in shifted current-head coordinates); ranges evidence never
 substitutes for a missing per-head touched-path entry. A caller
-that supplies NO evidence channel at all retains the pre-gate legacy
-rule - a later round at any head (same head included, e.g. a local
-fixer reviewing its own not-yet-pushed fix) addresses on
-non-reproduction - unless it explicitly opts out; the shipped driver
-always supplies evidence, so it is always fail-closed. Unlocated
-findings have no file to touch:
+that supplies NO evidence channel at all is fail-closed by default;
+the legacy rule (later round on a moved head addresses on
+non-reproduction) applies only on explicit opt-in. The shipped
+driver always supplies evidence, so it is always fail-closed.
+Unlocated findings have no file to touch:
 blocker/major/security unlocated findings never auto-address by
-disappearance, and unlocated minor/nit findings require a later
-round on a moved head.
+disappearance, and unlocated minor/nit findings fail closed when
+evidence is supplied (legacy opt-in only).
 Identity across rounds is path + kind + the finding's opening text (the
 line number is not part of identity; fixes move lines). A disputed
 finding is not auto-addressed by disappearing on any head; a dispute is
