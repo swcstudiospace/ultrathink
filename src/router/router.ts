@@ -29,6 +29,7 @@
  *     classifier (upstream budget rule) - it beats even an agreed
  *     escalation, and a downgraded escalation creates no escalation record.
  */
+import { createHmac } from "node:crypto";
 import type { ClassifierChain } from "./classifier.ts";
 import { decideHeuristics, phaseForTier } from "./heuristics.ts";
 import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
@@ -106,7 +107,30 @@ interface IssuedWonderTrace {
 }
 const issuedWonderTraces = new Map<string, IssuedWonderTrace>();
 
-const registerIssuedWonderTrace = (d: RoutingDecision): void => {
+const traceMacKey = (config: RouterConfig): string =>
+	config.wonderTraceKey ?? "ultrathink-router-wonder-trace-v1";
+const computeTraceMac = (
+	d: RoutingDecision,
+	depth: number,
+	escalationAt: number,
+	config: RouterConfig,
+): string =>
+	createHmac("sha256", traceMacKey(config))
+		.update(JSON.stringify([traceFingerprint(d), depth, escalationAt]))
+		.digest("hex");
+const evictIssuedWonderTraces = (): void => {
+	while (issuedWonderTraces.size > MAX_ISSUED_WONDER_TRACES) {
+		const oldest = issuedWonderTraces.keys().next().value;
+		if (oldest === undefined) break;
+		issuedWonderTraces.delete(oldest);
+	}
+};
+
+const registerIssuedWonderTrace = (
+	d: RoutingDecision,
+	config: RouterConfig = DEFAULT_ROUTER_CONFIG,
+): void => {
+	delete d.wonderTraceMac;
 	if (d.tier !== "high" || (!d.escalation && !d.escalationId)) return;
 	if (
 		!d.escalation &&
@@ -132,15 +156,16 @@ const registerIssuedWonderTrace = (d: RoutingDecision): void => {
 	// downgrades instead of landing on Wonder.
 	if (depth > MAX_WONDER_INHERITANCE_HOPS) return;
 	if (typeof d.timestamp === "number" && Number.isFinite(d.timestamp) && Number.isFinite(escalationAt) && d.timestamp - escalationAt > WONDER_INHERITANCE_TTL_MS) return;
+	const fingerprint = traceFingerprint(d);
+	d.wonderTraceMac = computeTraceMac(d, depth, escalationAt, config);
 	issuedWonderTraces.delete(d.id);
-	issuedWonderTraces.set(d.id, { fingerprint: traceFingerprint(d), depth, escalationAt });
-	// F-6: issued traces are RETAINED for the process lifetime. FIFO
-	// eviction / TTL pruning here retroactively made historical Wonder
-	// turns guardrail violations (accounting requires hasIssuedWonderTrace)
-	// and failed in-flight sticky continuations. Hop/TTL bounds still gate
-	// NEW inheritance at registration/inheritance time above; they must
-	// never erase evidence of a trace already issued. MAX_ISSUED_WONDER_TRACES
-	// is retained as a exported reference bound only, not an eviction rule.
+	issuedWonderTraces.set(d.id, { fingerprint, depth, escalationAt });
+	// F-8: the ledger is actually bounded: past MAX_ISSUED_WONDER_TRACES
+	// the oldest traces are FIFO-evicted, so a long-lived host grows
+	// O(MAX), not O(Wonder turns). An evicted trace can be recovered by
+	// re-registering its persisted record via restoreIssuedWonderTraces
+	// (its MAC still verifies); hop/TTL bounds gate new inheritance.
+	evictIssuedWonderTraces();
 };
 
 /** True iff this module minted this exact Wonder trace in this process (accounting guardrail consumes this). */
@@ -176,20 +201,75 @@ const strictCreator = (d: RoutingDecision, config: RouterConfig): boolean => {
 };
 
 /**
- * Re-register persisted Wonder decisions after a restart. Deliberately a
- * no-op: restored records are untrusted and self-consistency (a fabricated
- * esc-<id> creator with high tier and an adverse score, plus a first-hop
- * heir naming it) is forgeable end-to-end with no secret/MAC/session
- * binding, so registering them would mint genuine sticky heirs and a clean
- * guardrail trace for forged Wonder execution. Cross-restart Wonder
- * inheritance therefore fails closed; only traces this process minted
- * (via routeTurn) are in the issued ledger.
+ * Re-register persisted Wonder decisions after a restart (F-5). A record
+ * is trusted only when the MAC stamped at issuance verifies over its
+ * fingerprint, depth and escalation time, its shape is strict (creator:
+ * strictCreator; heir: sticky/direct shape, configured high model,
+ * escalationId naming the chain root, within hop/TTL bounds, parent
+ * itself restored), and creators resolve before their heirs. A fabricated
+ * strict creator/heir carries no valid MAC and registers nothing, so
+ * self-consistency alone still cannot mint a genuine trace (F-1/F-6).
+ * Returns how many traces were restored into the bounded ledger.
  */
 export function restoreIssuedWonderTraces(
-	_decisions: readonly RoutingDecision[],
-	_config: RouterConfig = DEFAULT_ROUTER_CONFIG,
+	decisions: readonly RoutingDecision[],
+	config: RouterConfig = DEFAULT_ROUTER_CONFIG,
 ): number {
-	return 0;
+	let restored = 0;
+	const resolved = new Map<string, { depth: number; escalationAt: number; rootId: string }>();
+	const pending = decisions.filter((d) => d.tier === "high" && typeof d.wonderTraceMac === "string" && d.wonderTraceMac !== "");
+	let progress = true;
+	while (progress) {
+		progress = false;
+		for (const d of pending) {
+			if (resolved.has(d.id)) continue;
+			let depth: number;
+			let escalationAt: number;
+			let rootId: string;
+			if (d.escalation) {
+				if (!strictCreator(d, config)) continue;
+				depth = 0;
+				escalationAt = d.escalation.at;
+				rootId = d.id;
+			} else {
+				if (
+					(d.decidingClassifier !== "sticky" && d.decidingClassifier !== "direct-rule") ||
+					typeof d.inheritedFromId !== "string" ||
+					d.inheritedFromId === "" ||
+					typeof d.escalationId !== "string" ||
+					d.escalationId === "" ||
+					d.model !== config.tiers.high.model ||
+					d.modelLabel !== config.tiers.high.label ||
+					d.phase !== "planning"
+				) {
+					continue;
+				}
+				const parent = resolved.get(d.inheritedFromId);
+				if (!parent) continue;
+				depth = parent.depth + 1;
+				escalationAt = parent.escalationAt;
+				rootId = parent.rootId;
+				if (depth > MAX_WONDER_INHERITANCE_HOPS) continue;
+				if (d.escalationId !== `esc-${rootId}`) continue;
+				if (
+					typeof d.timestamp === "number" &&
+					Number.isFinite(d.timestamp) &&
+					Number.isFinite(escalationAt) &&
+					d.timestamp - escalationAt > WONDER_INHERITANCE_TTL_MS
+				) {
+					continue;
+				}
+			}
+			if (d.wonderTraceMac !== computeTraceMac(d, depth, escalationAt, config)) continue;
+			issuedWonderTraces.delete(d.id);
+			issuedWonderTraces.set(d.id, { fingerprint: traceFingerprint(d), depth, escalationAt });
+			evictIssuedWonderTraces();
+			resolved.set(d.id, { depth, escalationAt, rootId });
+			restored += 1;
+			progress = true;
+		}
+	}
+	return restored;
 }
 
 export function routeTurn(
@@ -237,7 +317,7 @@ export function routeTurn(
 		decision.reasoning = reasoning;
 		decision.signals = signals;
 		decision.timestamp = now;
-		registerIssuedWonderTrace(decision);
+		registerIssuedWonderTrace(decision, config);
 		return decision;
 	};
 

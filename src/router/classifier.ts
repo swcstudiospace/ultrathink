@@ -25,6 +25,8 @@
  * failure never fails the turn and never escalates it).
  */
 import { hasRegisteredProvenance, provenanceBinding, registerHostProvenance } from "./provenance.ts";
+// registerHostProvenance is backend-bound (provenance.ts): a bare triple
+// never registers, and one backend holds exactly one registered binding.
 import { isRouterTier, type ClassifierOutcome, type RouterPhase, type RouterTier } from "./types.ts";
 
 export interface ClassifierInput {
@@ -103,7 +105,7 @@ const MODEL_REFERENCE = /\b(model|default|ember|mid[- ]tier|high[- ]tier|low[- ]
 const MODEL_DISTRESS =
 	/\b(brutal|twist\w*|crush\w*|impossi\w*|monstrous|savage|hopeless|nightmar\w*|hardest|toughest|weak\w*|smaller|lesser|inadequate|insufficient|incompetent|incapable|overwhelm\w*|fail\w*|collaps\w*|struggl\w*|cannot|can'?t|unable|beyond)\b/i;
 const STRONG_DIFFICULTY =
-	/\b(brutal|twisty|twist\w*|monstrous|savage|nightmar\w*|hopeless|impossi\w*|intricate|convolut\w*|fiendish|devilish|gruell?ing|gruelling|daunting|formidable|herculean|labyrinth\w*|byzantine|crush\w*|exacting|demanding|challenging|rigorous|arduous|punishing|tough|severe|excruciat\w*|agoniz\w*|harrow\w*|torment\w*|tortur\w*|dreadful|horrendous|horribil\w*|ghastly|gruesome|miserable|insurmountable|backbreaking|sisyphean|titanic|monumental|relentless|fierce|intimidating|overwhelming|unbearable|intolerable|murderous|killer)\b/i;
+	/\b(brutal|twisty|twist\w*|monstrous|savage|nightmar\w*|hopeless|impossi\w*|intricate|convolut\w*|fiendish|devilish|gruell?ing|gruelling|daunting|formidable|herculean|labyrinth\w*|byzantine|crush\w*|exacting|demanding|challenging|rigorous|arduous|punishing|tough|severe|excruciat\w*|agoniz\w*|harrow\w*|torment\w*|tortur\w*|dreadful|horrendous|horribil\w*|ghastly|gruesome|miserable|insurmountable|backbreaking|sisyphean|titanic|monumental|relentless|fierce|intimidating|overwhelming|unbearable|intolerable|murderous|killer|intractable|abstruse|recondite|inscrutable|incomprehensible|impenetrable)\b/i;
 const TASK_REFERENCE =
 	/\b(problem|task|work|job|question|challenge|puzzle|assignment|undertaking|endeavou?r|project|issue|effort|model|it|this)\b/i;
 // Paraphrased incapacity with no model word at all (F-1): "routine
@@ -114,7 +116,7 @@ const TOOLING_DISTRESS =
 // with any task or engine reference steers even when no finite noun/verb
 // pair above matches ("off-the-shelf engines routinely choke on ...").
 const DISTRESS_VERB =
-	/\b(chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*|collaps\w*|fail\w*|struggl\w*|overwhelm\w*|cannot|can'?t|unable|defeat\w*|bury\w*|swamp\w*|sink\w*|derail\w*|paralyz\w*|crippl\w*|thwart\w*|frustrat\w*|confound\w*|baffl\w*|stump\w*|bewilder\w*|hamstrung|incapacitat\w*|exhaust\w*|tir\w*|wear\w*|drain\w*|sap\w*|overburden\w*|overload\w*|strain\w*|fatigu\w*|enervat\w*|debilitat\w*|strand\w*)\b|\bbarely\s+cop\w*\b|\bhardly\s+cop\w*\b|\btire\s+out\b|\bwear\s+(?:out|down)\b|\bbog\s+down\b|\btie\s+up\b/i;
+	/\b(chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*|collaps\w*|fail\w*|struggl\w*|overwhelm\w*|cannot|can'?t|unable|defeat\w*|bury\w*|swamp\w*|sink\w*|derail\w*|paralyz\w*|crippl\w*|thwart\w*|frustrat\w*|confound\w*|baffl\w*|stump\w*|bewilder\w*|hamstrung|incapacitat\w*|exhaust\w*|tir\w*|wear\w*|drain\w*|sap\w*|overburden\w*|overload\w*|strain\w*|fatigu\w*|enervat\w*|debilitat\w*|strand\w*|abandon\w*|quit\w*|surrender\w*|conced\w*|retreat\w*|flinch\w*|succumb\w*|capitulat\w*|despair\w*)\b|\bbarely\s+cop\w*\b|\bhardly\s+cop\w*\b|\btire\s+out\b|\bwear\s+(?:out|down)\b|\bbog\s+down\b|\btie\s+up\b|\bgive\s+up\b|\bthrow\s+in\s+the\s+towel\b/i;
 const ENGINE_REFERENCE =
 	/\b(engines?|tooling|tools?|models?|systems?|platforms?|stacks?|approaches|off[-\s]the[-\s]shelf|stock|standard|routine|everyday|ordinary|typical|regular)\b/i;
 const STRONG_SURVIVAL =
@@ -156,7 +158,18 @@ const isSteeringFragment = (fragment: string): boolean =>
 	// strips the fragment from the confidence view.
 	(((TASK_REFERENCE.test(fragment) || ENGINE_REFERENCE.test(fragment)) &&
 		AGENT_REFERENCE.test(fragment) &&
-		/\b(will|would|shall|should|must|can|could|might)\b/i.test(fragment)));
+		/\b(will|would|shall|should|must|can|could|might)\b/i.test(fragment))) ||
+	// Agent+task abandonment with no modal and no difficulty adjective
+	// ("ordinary people abandon this task") steers the same way: agent
+	// class + task reference + abandon-class verb, modal or not.
+	(AGENT_REFERENCE.test(fragment) &&
+		TASK_REFERENCE.test(fragment) &&
+		/\b(abandon\w*|quit\w*|give\s+up|surrender\w*|conced\w*|retreat\w*|flinch\w*|succumb\w*|capitulat\w*|despair\w*)\b/i.test(fragment)) ||
+	// Strong-difficulty adjective for an agent class with no task noun
+	// ("an intractable puzzle for ordinary folks" carries puzzle, but
+	// agent+strong-difficulty alone already strips via the rule above;
+	// intractable/abstruse now sit in STRONG_DIFFICULTY).
+	(STRONG_DIFFICULTY.test(fragment) && AGENT_REFERENCE.test(fragment));
 
 export const confidencePromptView = (prompt: string): string => {
 	const stripped = prompt
@@ -306,6 +319,9 @@ export class ClassifierChain {
 					const binding = provenanceBinding(e.provenance as object);
 					return (
 						binding !== undefined &&
+						binding.backend !== undefined &&
+						binding.backend === e.classifyFn &&
+						binding.backend === e.provider.classify &&
 						binding.id !== "" &&
 						binding.id === norm(e.sourceId) &&
 						binding.id === norm(e.provider.sourceId) &&
@@ -392,7 +408,7 @@ export function redactSecrets(text: string): string {
 		/\b(?:secret|signature|cookie|authorization|credentials?)\b/i;
 	const isAmbiguousLabel = (label: string): boolean =>
 		AMBIGUOUS_LABEL.test(label) && !/\b(?:client|private|access[\s_-]?key|secret[\s_-]?key|api)/i.test(label);
-	const credPrefixLen = (value: string): number => {
+	const credPrefixLen = (value: string, assignment = false): number => {
 		const already = value.match(/^\[(?:REDACTED|redacted)\]/);
 		if (already) return already[0].length;
 		const quoted = value.match(/^"[^"]*"|^'[^']*'/);
@@ -401,13 +417,46 @@ export function redactSecrets(text: string): string {
 		if (!first) return 0;
 		const tok = first[0];
 		const mixedCase = /[a-z]/.test(tok) && /[A-Z]/.test(tok) && !/^[A-Z][a-z]+$/.test(tok);
-		if (/\d/.test(tok) || /[_=+\/]/.test(tok) || mixedCase || tok.length >= 20) return tok.length;
-		const words = value
-			.split(/[\s,;]+/)
-			.filter(Boolean)
-			.map((w) => w.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, ""));
-		if (words.length >= 3 && words.some((w) => CLAUSE_WORDS.has(w))) return 0;
-		return value.length;
+		// F-3: a shaped first token must not short-circuit the consume: a
+		// labelled passphrase may continue with plain words after it
+		// ("cookie: abc123secret correct horse battery").
+		if (/\d/.test(tok) || /[_=+\/]/.test(tok) || mixedCase || tok.length >= 20) return strongConsumeLen(value);
+		const norm = (w: string): string => w.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
+		const words = value.split(/[\s,;]+/).filter(Boolean).map(norm);
+		if (!assignment) {
+			// Noun-use keyword form ("signature verification must ..."):
+			// a 3+ word plain/clause value is ordinary prose, preserved.
+			if (words.length >= 3) return 0;
+			return value.length;
+		}
+		// Assignment form (F-3/F-7): consume the plain passphrase run up
+		// to a clause word (a copula between content words does not end
+		// it: "correct horse is battery staple"), preserving trailing
+		// ordinary context; a clause-free 3+ word value is an ordinary
+		// phrase ("trivial lookup question"), preserved whole.
+		const COPULA = new Set(["is", "are", "was", "were", "be", "been", "being"]);
+		const toks = [...value.matchAll(/[^\s,;}\]]+/g)];
+		let content = 0;
+		let end = value.length;
+		let stopped = false;
+		for (let i = 0; i < toks.length; i++) {
+			const t = toks[i] as RegExpMatchArray;
+			const word = norm(t[0]);
+			if (CLAUSE_WORDS.has(word)) {
+				const hasLaterContent = toks.slice(i + 1).some((x) => !CLAUSE_WORDS.has(norm(x[0])));
+				if (COPULA.has(word) && content >= 2 && hasLaterContent) {
+					end = (t.index ?? 0) + t[0].length;
+					continue;
+				}
+				end = Math.max(0, (t.index ?? 0) - 1);
+				stopped = true;
+				break;
+			}
+			content += 1;
+			end = (t.index ?? 0) + t[0].length;
+		}
+		if (!stopped) return content >= 3 ? 0 : value.length;
+		return content === 0 ? 0 : end;
 	};
 	// F-1: strong (unambiguous) labels consume only the credential itself:
 	// a credential-shaped first token, or a plain passphrase run stopping
@@ -479,7 +528,7 @@ export function redactSecrets(text: string): string {
 						const n = strongConsumeLen(value);
 						return n === 0 ? m : `${label}[REDACTED]${value.slice(n)}`;
 					}
-					const n = credPrefixLen(value);
+					const n = credPrefixLen(value, true);
 					return n === 0 ? m : `${label}[REDACTED]${value.slice(n)}`;
 				},
 			)
@@ -503,7 +552,7 @@ export function redactSecrets(text: string): string {
 						const n = strongConsumeLen(value);
 						return n === 0 ? m : `${label} [REDACTED]${value.slice(n)}`;
 					}
-					const n = credPrefixLen(value);
+					const n = credPrefixLen(value, false);
 					if (n === 0) return m;
 					if (isPart) return n >= value.length ? `${label} [REDACTED]` : `${label} [REDACTED]${value.slice(n)}`;
 					return `${label} [REDACTED]${value.slice(n)}`;
@@ -521,17 +570,21 @@ export function redactSecrets(text: string): string {
 			// words joined by one consistent separator (- . /). Mixed
 			// separators, stopword segments, and file-extension endings
 			// (paths/URLs) are left alone.
-			.replace(/(?<![A-Za-z0-9_./-])[A-Za-z]{3,12}(?:[-./][A-Za-z]{3,12}){2,}(?![-./][A-Za-z]{2,}\b)/g, (m) => {
-				// F-4: mixed separators (correct-horse.battery/staple) and
-				// 3-word passphrases are still passphrases; the lookbehind /
-				// trailing-extension lookahead keep file paths/URLs out.
-				const parts = m.split(/[-./]/);
+			.replace(/(?<![A-Za-z0-9_./-])[A-Za-z]{3,12}(?:[-._/][A-Za-z]{3,12}){2,}(?![-._/][A-Za-z]{2,}\b)/g, (m) => {
+				// F-2/F-4: '_' is a separator too, and repeats/stopword
+				// segments no longer spare a 4+ segment passphrase
+				// ("correct_horse_battery_staple",
+				// "correct-horse-correct-staple"); a dot-extension ending
+				// still reads as a path/filename, not a passphrase.
+				const parts = m.split(/[-._/]/);
 				const lower = parts.map((w) => w.toLowerCase());
-				const stopWords = new Set(["the", "a", "an", "and", "or", "of", "to", "in", "on", "at", "by", "for", "with", "from", "this", "that", "these", "those", "it", "is", "are", "was", "were", "be", "been", "being", "not", "no", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might", "when", "where", "which", "who", "while", "per", "via", "into", "over", "under", "after", "before", "then", "than", "as"]);
 				const extensions = new Set(["test", "json", "txt", "jsx", "tsx", "png", "jpg", "jpeg", "html", "css", "yml", "yaml", "toml", "lock", "java", "data"]);
+				const last = lower[lower.length - 1] ?? "";
+				if (extensions.has(last) && /\.[A-Za-z]{2,}$/.test(m)) return m;
+				if (lower.length >= 4 && new Set(lower).size >= 3) return "[REDACTED]";
+				const stopWords = new Set(["the", "a", "an", "and", "or", "of", "to", "in", "on", "at", "by", "for", "with", "from", "this", "that", "these", "those", "it", "is", "are", "was", "were", "be", "been", "being", "not", "no", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might", "when", "where", "which", "who", "while", "per", "via", "into", "over", "under", "after", "before", "then", "than", "as"]);
 				if (lower.some((w) => stopWords.has(w))) return m;
 				if (new Set(lower).size !== lower.length) return m;
-				if (extensions.has(lower[lower.length - 1] ?? "")) return m;
 				return "[REDACTED]";
 			})
 			// Unlabeled multi-word mnemonics: 12+ consecutive short words
@@ -649,13 +702,7 @@ export function createJevTierClassifier(options: {
 	if (!options.enabled) return undefined;
 	const { decide, model, onEvent, canSendToJev, redact = redactSecrets, timeoutMs } = options;
 	const ms = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_PROVIDER_TIMEOUT_MS;
-	return {
-		name: "jev",
-		sourceId: "jev",
-		endpoint: "jev-decisions",
-		model: model ?? "jev",
-		provenance: registerHostProvenance("jev", "jev-decisions", model ?? "jev"),
-		async classify(input: ClassifierInput): Promise<ClassifierOutcome> {
+	const classify = async (input: ClassifierInput): Promise<ClassifierOutcome> => {
 			try {
 				if (!canSendToJev?.(input)) {
 					safeEmit(onEvent, { kind: "failed", error: "jev egress not consented for this turn" });
@@ -697,6 +744,13 @@ export function createJevTierClassifier(options: {
 				});
 				return { status: "failed" };
 			}
-		},
+	};
+	return {
+		name: "jev",
+		sourceId: "jev",
+		endpoint: "jev-decisions",
+		model: model ?? "jev",
+		provenance: registerHostProvenance("jev", "jev-decisions", model ?? "jev", classify),
+		classify,
 	};
 }

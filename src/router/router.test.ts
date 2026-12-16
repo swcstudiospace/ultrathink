@@ -235,14 +235,17 @@ describe("spawns, direct requests, pins, rules, failure", () => {
 describe("routeTurnWithClassifier", () => {
 	test("consults the chain for ordinary turns and skips it for sticky ones", async () => {
 		let calls = 0;
-		const mk = (sourceId: string): TierClassifier => ({
-			name: "stub", sourceId, endpoint: `endpoint-${sourceId}`, model: `model-${sourceId}`,
-			provenance: registerHostProvenance(sourceId, `endpoint-${sourceId}`, `model-${sourceId}`),
-			async classify() {
+		const mk = (sourceId: string): TierClassifier => {
+			const classify = async (): Promise<ClassifierOutcome> => {
 				calls += 1;
 				return { status: "ok", tier: "high", confidenceScore: 0.2 };
-			},
-		});
+			};
+			return {
+				name: "stub", sourceId, endpoint: `endpoint-${sourceId}`, model: `model-${sourceId}`,
+				provenance: registerHostProvenance(sourceId, `endpoint-${sourceId}`, `model-${sourceId}`, classify),
+				classify,
+			};
+		};
 		const chain = new ClassifierChain([mk("src-a"), mk("src-b")]);
 		const first = await routeTurnWithClassifier({ prompt: "hard" }, chain, cfg, { id: "a1" });
 		expect(first.tier).toBe("high");
@@ -268,14 +271,17 @@ describe("routeTurnWithClassifier", () => {
 
 	test("a continuation whose high pin breaks stickiness consults the classifier and can earn Wonder", async () => {
 		let calls = 0;
-		const mk = (sourceId: string): TierClassifier => ({
-			name: "stub", sourceId, endpoint: `endpoint-${sourceId}`, model: `model-${sourceId}`,
-			provenance: registerHostProvenance(sourceId, `endpoint-${sourceId}`, `model-${sourceId}`),
-			async classify() {
+		const mk = (sourceId: string): TierClassifier => {
+			const classify = async (): Promise<ClassifierOutcome> => {
 				calls += 1;
 				return { status: "ok" as const, tier: "high" as const, confidenceScore: 0.2 };
-			},
-		});
+			};
+			return {
+				name: "stub", sourceId, endpoint: `endpoint-${sourceId}`, model: `model-${sourceId}`,
+				provenance: registerHostProvenance(sourceId, `endpoint-${sourceId}`, `model-${sourceId}`, classify),
+				classify,
+			};
+		};
 		const chain = new ClassifierChain([mk("src-a"), mk("src-b")]);
 		const previous = turn({ prompt: "What is TEI?" }, "prev-low");
 		const d = await routeTurnWithClassifier(
@@ -322,11 +328,17 @@ describe("tier config", () => {
 });
 
 describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () => {
-	test("F-6: issued traces are retained past MAX — no FIFO eviction retroactively breaks guardrail/sticky", () => {
+	test("F-8/F-5: ledger is FIFO-bounded past MAX; an evicted genuine trace restores via its MAC", async () => {
+		const { restoreIssuedWonderTraces } = await import("./router.ts");
 		const first = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "early-wonder");
 		for (let i = 0; i < MAX_ISSUED_WONDER_TRACES + 100; i++) {
 			turn({ prompt: "hard", classifier: ok("high", 0.2) }, `later-wonder-${i}`);
 		}
+		// Bounded: the oldest trace was FIFO-evicted from the ledger.
+		expect(hasIssuedWonderTrace(first)).toBe(false);
+		// A persisted (JSON round-tripped) genuine record restores by MAC.
+		const persisted = JSON.parse(JSON.stringify(first)) as typeof first;
+		expect(restoreIssuedWonderTraces([persisted], cfg)).toBe(1);
 		expect(hasIssuedWonderTrace(first)).toBe(true);
 		const cont = turn(
 			{ prompt: "log", trailingToolResult: true, previousDecision: first },

@@ -76,6 +76,13 @@ export interface RouterConfig {
 	/** A score strictly above this line is favourable (Default is expected to complete the turn well). */
 	favourableConfidenceAbove: number;
 	classifier: RouterClassifierConfig;
+	/**
+	 * Optional host-held key for the Wonder trace MAC (router.ts). When set,
+	 * it binds issued trace MACs to this host's secret so a persisted record
+	 * restored after a restart can be re-registered without trusting
+	 * self-consistency alone. Absent: a fixed non-secret fallback key.
+	 */
+	wonderTraceKey?: string;
 }
 
 /** A custom routing rule (absorbed from upstream): first matching set wins by highest tier rank. */
@@ -138,6 +145,14 @@ export interface RoutingDecision {
 	isBudgetForced?: boolean;
 	isRuleMatched?: boolean;
 	timestamp: number;
+	/**
+	 * MAC over this Wonder trace's fingerprint, depth and escalation time,
+	 * stamped at issuance (router.ts). Lets restoreIssuedWonderTraces
+	 * re-register a genuine persisted decision after a restart; a record
+	 * without it (or with a mismatched MAC) is never trusted from storage.
+	 * Absent on non-Wonder decisions.
+	 */
+	wonderTraceMac?: string;
 }
 
 /** What kind of request a turn is: ordinary primary work, or a delegated spawn that can never reach Wonder. */

@@ -94,14 +94,12 @@ function writeReport(dest: string, report: string): void {
 	let dirFd: number | undefined;
 	try {
 		if (!fdRoot) {
-			// No fd-relative walk available on this host: re-validate the
-			// canonical path immediately before opening by pathname with
-			// O_NOFOLLOW on the final component and an fstat check before
-			// truncating (portable fallback, not a silent bypass).
-			validatedOutPath(dest);
-			const fd = openSync(dest, constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK | nofollow, 0o666);
-			try { writeChecked(fd); } finally { closeSync(fd); }
-			return;
+			// F-6: no fd-relative walk on this host: fail closed. A
+			// pathname open would follow an intermediate symlink swapped
+			// in after validatedOutPath's checks (O_NOFOLLOW covers only
+			// the final component, and may be 0), redirecting the
+			// truncate/write outside the validated in-tree location.
+			throw new Error(`no fd-relative write path available on this host: ${dest}`);
 		}
 		dirFd = openSync(cwd, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0));
 		for (const part of relParts.slice(0, -1)) {

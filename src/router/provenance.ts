@@ -2,30 +2,54 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * Internal provenance registry (not exported from the router barrel or
- * from classifier.ts): only in-package host wiring mints tokens here,
- * bound to one actual classifier source's identity (id + endpoint +
- * model). External provider implementations cannot mint registered
- * tokens, so fabricated distinct endpoint/model strings declared by
- * wrappers fronting one backend prove nothing (F-6).
+ * from classifier.ts): only host wiring that binds a token to an actual
+ * backend function/object registers here. A bare id/endpoint/model
+ * triple proves nothing: two wrappers over one backend can fabricate
+ * distinct triples, so registration requires the backend identity
+ * itself (the provider's classify function) and binds one triple per
+ * backend; a second registration for the same backend never registers
+ * the fabricated triple (F-1).
  */
 const registeredProvenance = new WeakSet<object>();
-const provenanceBindings = new WeakMap<object, { id: string; endpoint: string; model: string }>();
+const provenanceBindings = new WeakMap<
+	object,
+	{ id: string; endpoint: string; model: string; backend?: unknown }
+>();
+const backendBindings = new WeakMap<object, { id: string; endpoint: string; model: string }>();
 
-/**
- * Mint a registered provenance token bound to one actual classifier
- * source's identity (id + endpoint + model). Host wiring mints one per
- * real source; providers fronting the same source share one token (same
- * binding). A token minted without a complete binding is NOT registered
- * and can never graft: self-declared ids alone prove nothing.
- */
-const mintToken = (id: string, endpoint?: string, model?: string, register: boolean): object => {
-	const binding = {
+export interface ProvenanceBinding {
+	id: string;
+	endpoint: string;
+	model: string;
+	/** Backend identity (classify function) the token was bound to, when registered. */
+	backend?: unknown;
+}
+
+const mintToken = (
+	id: string,
+	endpoint?: string,
+	model?: string,
+	backend?: unknown,
+): object => {
+	const binding: ProvenanceBinding = {
 		id: typeof id === "string" ? id.trim() : "",
 		endpoint: typeof endpoint === "string" ? endpoint.trim() : "",
 		model: typeof model === "string" ? model.trim() : "",
+		backend,
 	};
-	const token = Object.freeze({ ...binding });
-	if (register && binding.id && binding.endpoint && binding.model) {
+	const token = Object.freeze({ id: binding.id, endpoint: binding.endpoint, model: binding.model });
+	const backendKey =
+		backend !== null && (typeof backend === "object" || typeof backend === "function")
+			? (backend as object)
+			: undefined;
+	if (
+		backendKey !== undefined &&
+		binding.id &&
+		binding.endpoint &&
+		binding.model &&
+		!backendBindings.has(backendKey)
+	) {
+		backendBindings.set(backendKey, binding);
 		registeredProvenance.add(token);
 		provenanceBindings.set(token, binding);
 	}
@@ -33,31 +57,31 @@ const mintToken = (id: string, endpoint?: string, model?: string, register: bool
 };
 
 /**
- * F-3: self-declared provenance. Any caller can fabricate a distinct
+ * Self-declared provenance. Any caller can fabricate a distinct
  * id/endpoint/model triple, so this NEVER registers: a token minted here
- * can never satisfy a graft check. Kept for declaring identity/shape only;
- * host wiring that has actually verified a distinct backend registers via
- * registerHostProvenance below instead.
+ * can never satisfy a graft check. Kept for declaring identity/shape only.
  */
 export function classifierProvenance(id: string, endpoint?: string, model?: string): object {
-	return mintToken(id, endpoint, model, false);
+	return mintToken(id, endpoint, model);
 }
 
 /**
- * Host-only registration: in-package host wiring calls this once per
- * *verified* distinct backend (never provider/wrapper code minting its own
- * claimed identity). Only tokens minted here enter the registry the
- * ClassifierChain graft gate consults.
+ * Host registration bound to a verified backend: `backend` must be the
+ * provider's actual classify function (or backend object). Registration
+ * is refused (token never registers) when no backend identity is given
+ * or when that backend already has a registered binding, so wrappers
+ * over one backend cannot mint distinct registered triples for it.
  */
-export function registerHostProvenance(id: string, endpoint?: string, model?: string): object {
-	return mintToken(id, endpoint, model, true);
+export function registerHostProvenance(
+	id: string,
+	endpoint?: string,
+	model?: string,
+	backend?: unknown,
+): object {
+	return mintToken(id, endpoint, model, backend);
 }
-export const mintHostProvenance = registerHostProvenance;
-export const hostClassifierProvenance = registerHostProvenance;
-export const registerClassifierProvenance = registerHostProvenance;
 
 export const hasRegisteredProvenance = (token: object): boolean => registeredProvenance.has(token);
 
-export const provenanceBinding = (
-	token: object,
-): { id: string; endpoint: string; model: string } | undefined => provenanceBindings.get(token);
+export const provenanceBinding = (token: object): ProvenanceBinding | undefined =>
+	provenanceBindings.get(token);

@@ -89,7 +89,7 @@ const decisionDivergenceKey = (d: RoutingDecision): string =>
 		d.signals?.heuristicTier ?? null, d.signals?.heuristicRule ?? null,
 		d.signals?.classifierTier ?? null, d.signals?.classifierStatus ?? null, d.signals?.confidenceScore ?? null,
 		d.escalation?.id ?? null, d.escalation?.decisionId ?? null, d.escalation?.classifierTier ?? null,
-		d.escalation?.confidenceScore ?? null, d.escalation?.at ?? null,
+		d.escalation?.confidenceScore ?? null, d.escalation?.at ?? null, d.wonderTraceMac ?? null,
 	]);
 
 export class RouterAccounting {

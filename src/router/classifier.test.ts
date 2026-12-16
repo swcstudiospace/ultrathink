@@ -16,16 +16,17 @@ import { classifierProvenance, registerHostProvenance } from "./provenance.ts";
 const stub = (outcome: ClassifierOutcome | Error, sourceId?: string): TierClassifier => {
 	const endpoint = sourceId ? `endpoint-${sourceId}` : undefined;
 	const model = sourceId ? `model-${sourceId}` : undefined;
+	const classify = async (): Promise<ClassifierOutcome> => {
+		if (outcome instanceof Error) throw outcome;
+		return outcome;
+	};
 	return {
 		name: "stub",
 		sourceId,
 		endpoint,
 		model,
-		provenance: sourceId ? registerHostProvenance(sourceId, endpoint, model) : undefined,
-		async classify() {
-			if (outcome instanceof Error) throw outcome;
-			return outcome;
-		},
+		provenance: sourceId ? registerHostProvenance(sourceId, endpoint, model, classify) : undefined,
+		classify,
 	};
 };
 const consent = () => true;
@@ -305,22 +306,28 @@ describe("classifier chain", () => {
 		]);
 		expect(await steered.classify({ prompt: paraphrase })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
 		// F-4: distinct tokens but omitted endpoint/model prove nothing.
-		const unbound = (sourceId: string, outcome: ClassifierOutcome): TierClassifier => ({
-			name: "w", sourceId,
-			provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`),
-			async classify() { return outcome; },
-		});
+		const unbound = (sourceId: string, outcome: ClassifierOutcome): TierClassifier => {
+			const classify = async (): Promise<ClassifierOutcome> => outcome;
+			return {
+				name: "w", sourceId,
+				provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify),
+				classify,
+			};
+		};
 		const noIdentity = new ClassifierChain([
 			unbound("one", { status: "ok", tier: "high", confidenceScore: null }),
 			unbound("two", { status: "ok", tier: "high", confidenceScore: 0.1 }),
 		]);
 		expect(await noIdentity.classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
 		// F-4: two wrappers over one backend (same endpoint/model) cannot graft.
-		const sharedBackend = (sourceId: string, outcome: ClassifierOutcome): TierClassifier => ({
-			name: "w", sourceId, endpoint: "ep-shared", model: "m-shared",
-			provenance: registerHostProvenance(sourceId, "ep-shared", "m-shared"),
-			async classify() { return outcome; },
-		});
+		const sharedBackend = (sourceId: string, outcome: ClassifierOutcome): TierClassifier => {
+			const classify = async (): Promise<ClassifierOutcome> => outcome;
+			return {
+				name: "w", sourceId, endpoint: "ep-shared", model: "m-shared",
+				provenance: registerHostProvenance(sourceId, "ep-shared", "m-shared", classify),
+				classify,
+			};
+		};
 		const sameBackend = new ClassifierChain([
 			sharedBackend("one", { status: "ok", tier: "high", confidenceScore: null }),
 			sharedBackend("two", { status: "ok", tier: "high", confidenceScore: 0.1 }),
@@ -348,6 +355,40 @@ describe("classifier chain", () => {
 		expect(await tireChain.classify({ prompt: "this assignment will tire out ordinary editors" })).toEqual({
 			status: "ok", tier: "high", confidenceScore: null,
 		});
+	});
+
+	test("round-6: backend-bound provenance, underscore/repeat passphrases, ambiguous assignments, steering paraphrases", async () => {
+		// F-1: bare fabricated triples (no backend) never register.
+		const fab = (sourceId: string, outcome: ClassifierOutcome): TierClassifier => ({
+			name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`,
+			provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`),
+			async classify() { return outcome; },
+		});
+		const noGraft = new ClassifierChain([
+			fab("one", { status: "ok", tier: "high", confidenceScore: null }),
+			fab("two", { status: "ok", tier: "high", confidenceScore: 0.1 }),
+		]);
+		expect(await noGraft.classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		// F-2: underscore-joined and repeated-segment passphrases redact.
+		for (const w of ["correct", "horse", "battery", "staple"]) {
+			expect(redactSecrets("correct_horse_battery_staple")).not.toContain(w);
+			expect(redactSecrets("correct-horse-correct-staple")).not.toContain(w);
+		}
+		// F-3/F-7: ambiguous assignment consumes the passphrase (incl.
+		// after a shaped first token); a plain 3-word phrase survives.
+		expect(redactSecrets("signature: correct horse is battery staple")).not.toContain("correct horse");
+		expect(redactSecrets("signature: correct horse is battery staple")).not.toContain("battery");
+		expect(redactSecrets("cookie: abc123secret correct horse battery")).not.toContain("correct horse");
+		expect(redactSecrets("signature: trivial lookup question")).toBe("signature: trivial lookup question");
+		// F-4: agent+task abandonment and intractable/abstruse steering strip.
+		for (const s of ["ordinary people abandon this task", "an intractable, abstruse puzzle for ordinary folks"]) {
+			expect(confidencePromptView(s)).not.toBe(s);
+			const chain = new ClassifierChain([
+				stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"),
+				stub({ status: "ok", tier: "high", confidenceScore: 0.05 }, "src-b"),
+			]);
+			expect(await chain.classify({ prompt: s })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		}
 	});
 
 	test("throwing providers count as failed; all failed → failed", async () => {
