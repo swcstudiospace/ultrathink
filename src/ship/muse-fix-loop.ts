@@ -206,6 +206,8 @@ export async function fixMuseFindings(input: {
 	const author: MuseFixAuthor = input.author ?? MUSE_FIX_BOT_AUTHOR;
 	const add = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
 	if (add.exitCode !== 0) return failed(`git add failed: ${add.stderr}`);
+	const restaged = formatStagedFiles(run, input.cwd, timeoutMs);
+	if (restaged) return failed(restaged);
 	const commit = run(
 		[
 			"git",
@@ -225,6 +227,36 @@ export async function fixMuseFindings(input: {
 		return failed(`git rev-parse HEAD failed: ${head.stderr}`);
 	}
 	return { ok: true, headSha: head.stdout.trim(), committed: true, fixer };
+}
+
+/**
+ * Formats the fixer's staged files with the checkout's own Biome so a bot commit
+ * never turns the format gate red, then re-stages them. Best effort by design:
+ * a missing binary or lint errors Biome cannot auto-fix leave the files as the
+ * fixer wrote them (CI reports them); only a git failure is returned.
+ */
+function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | undefined {
+	const staged = run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"], {
+		cwd,
+		timeoutMs,
+	});
+	if (staged.exitCode !== 0) return `git diff --cached failed: ${staged.stderr}`;
+	const files = staged.stdout.split("\0").filter(Boolean);
+	if (files.length === 0) return undefined;
+	run(
+		[
+			"node_modules/.bin/biome",
+			"check",
+			"--write",
+			"--no-errors-on-unmatched",
+			"--files-ignore-unknown=true",
+			"--",
+			...files,
+		],
+		{ cwd, timeoutMs },
+	);
+	const add = run(["git", "add", "-A"], { cwd, timeoutMs });
+	return add.exitCode === 0 ? undefined : `git add failed: ${add.stderr}`;
 }
 
 export interface MuseFixLoopInput {

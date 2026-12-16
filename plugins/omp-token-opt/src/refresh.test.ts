@@ -111,13 +111,10 @@ describe("createTrailingRefresh", () => {
 
 	test("a failing read does not stop later reads", async () => {
 		let calls = 0;
-		const refresh = createTrailingRefresh(
-			() => {
-				calls++;
-				return Promise.reject(new Error("rtk missing"));
-			},
-			0,
-		);
+		const refresh = createTrailingRefresh(() => {
+			calls++;
+			return Promise.reject(new Error("rtk missing"));
+		}, 0);
 		await refresh();
 		await refresh();
 		expect(calls).toBe(2);
@@ -125,13 +122,10 @@ describe("createTrailingRefresh", () => {
 
 	test("a read that throws synchronously is handled and does not stop later reads", async () => {
 		let calls = 0;
-		const refresh = createTrailingRefresh(
-			() => {
-				calls++;
-				throw new Error("rtk missing");
-			},
-			0,
-		);
+		const refresh = createTrailingRefresh(() => {
+			calls++;
+			throw new Error("rtk missing");
+		}, 0);
 		await expect(refresh()).resolves.toBeUndefined();
 		await expect(refresh()).resolves.toBeUndefined();
 		expect(calls).toBe(2);

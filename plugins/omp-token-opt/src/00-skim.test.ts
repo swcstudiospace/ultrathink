@@ -2,10 +2,18 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { FLAG_ENV } from "./flags.ts";
-import { cleanups, drainCleanups, liveOf, mount, statusOf, tempDir, useHome, type TextOut } from "./index-test-helpers.ts";
+import {
+	cleanups,
+	drainCleanups,
+	liveOf,
+	mount,
+	statusOf,
+	tempDir,
+	useHome,
+	type TextOut,
+} from "./index-test-helpers.ts";
 
 afterEach(drainCleanups);
-
 
 // This file sorts first among this directory's test files (00- prefix), so it runs within the
 // preload-covered window where src/test.setup.ts setDefaultTimeout still applies under Bun

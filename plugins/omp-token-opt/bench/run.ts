@@ -3,7 +3,16 @@
  * Usage: bun bench/run.ts [--flags none|all|name[,name...]] [--out <path>]
  * Token and cost fields are deterministic. Latency fields are measured and vary by machine.
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+	cpSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,7 +119,8 @@ function parseArgs(argv: readonly string[]): Args {
 			if (value === undefined) throw new Error(`--flags needs a value\n${usage}`);
 			args.flags = value;
 		} else if (key === "--out") {
-			if (value === undefined || value.length === 0) throw new Error(`--out needs a path\n${usage}`);
+			if (value === undefined || value.length === 0)
+				throw new Error(`--out needs a path\n${usage}`);
 			args.out = resolve(value);
 		} else {
 			throw new Error(`unknown argument: ${arg}\n${usage}`);
@@ -125,14 +135,16 @@ function parseFlags(spec: string): Set<FlagName> {
 		.map((token) => token.trim())
 		.filter((token) => token.length > 0);
 	if (tokens.length === 0 || tokens.includes("none")) {
-		if (tokens.some((token) => token !== "none")) throw new Error("'none' cannot be combined with flag names");
+		if (tokens.some((token) => token !== "none"))
+			throw new Error("'none' cannot be combined with flag names");
 		return new Set<FlagName>();
 	}
 	if (tokens.includes("all")) return new Set<FlagName>(FLAG_NAMES);
 	const enabled = new Set<FlagName>();
 	for (const token of tokens) {
 		const name = FLAG_NAMES.find((candidate) => candidate === token);
-		if (name === undefined) throw new Error(`unknown flag: ${token}. Known: ${FLAG_NAMES.join(", ")}`);
+		if (name === undefined)
+			throw new Error(`unknown flag: ${token}. Known: ${FLAG_NAMES.join(", ")}`);
 		enabled.add(name);
 	}
 	return enabled;
@@ -144,40 +156,58 @@ function applyFlags(enabled: ReadonlySet<FlagName>): void {
 }
 
 function parseFixture(name: string, raw: FixtureFile): ToolResultFixture {
-	if (typeof raw.toolName !== "string" || typeof raw.input !== "object" || raw.input === null || !Array.isArray(raw.content)) {
+	if (
+		typeof raw.toolName !== "string" ||
+		typeof raw.input !== "object" ||
+		raw.input === null ||
+		!Array.isArray(raw.content)
+	) {
 		throw new Error(`invalid tool-result fixture: ${name}`);
 	}
 	const content = raw.content.map((block): TextBlock => {
-		if (block.type !== "text" || typeof block.text !== "string") throw new Error(`invalid content block in ${name}`);
+		if (block.type !== "text" || typeof block.text !== "string")
+			throw new Error(`invalid content block in ${name}`);
 		return { type: "text", text: block.text };
 	});
 	return { name, toolName: raw.toolName, input: raw.input, isError: raw.isError === true, content };
 }
 
 function loadToolResults(): ToolResultFixture[] {
-	if (!existsSync(TOOL_RESULT_DIR)) throw new Error(`missing ${TOOL_RESULT_DIR}; run: bun bench/record.ts`);
+	if (!existsSync(TOOL_RESULT_DIR))
+		throw new Error(`missing ${TOOL_RESULT_DIR}; run: bun bench/record.ts`);
 	const files = readdirSync(TOOL_RESULT_DIR)
 		.filter((file) => file.endsWith(".json"))
 		.sort();
-	if (files.length === 0) throw new Error(`no tool-result fixtures in ${TOOL_RESULT_DIR}; run: bun bench/record.ts`);
+	if (files.length === 0)
+		throw new Error(`no tool-result fixtures in ${TOOL_RESULT_DIR}; run: bun bench/record.ts`);
 	return files.map((file) =>
-		parseFixture(`tool-results/${file}`, JSON.parse(readFileSync(join(TOOL_RESULT_DIR, file), "utf8")) as FixtureFile),
+		parseFixture(
+			`tool-results/${file}`,
+			JSON.parse(readFileSync(join(TOOL_RESULT_DIR, file), "utf8")) as FixtureFile,
+		),
 	);
 }
 
 function loadQuestions(): string[] {
-	if (!existsSync(QUESTIONS_FILE)) throw new Error(`missing ${QUESTIONS_FILE}; run: bun bench/record.ts`);
+	if (!existsSync(QUESTIONS_FILE))
+		throw new Error(`missing ${QUESTIONS_FILE}; run: bun bench/record.ts`);
 	const raw = JSON.parse(readFileSync(QUESTIONS_FILE, "utf8")) as QuestionsFile;
-	if (!Array.isArray(raw.questions) || raw.questions.length === 0) throw new Error("graph-questions.json needs a non-empty questions array");
+	if (!Array.isArray(raw.questions) || raw.questions.length === 0)
+		throw new Error("graph-questions.json needs a non-empty questions array");
 	for (const question of raw.questions) {
-		if (typeof question !== "string" || question.trim().length === 0) throw new Error("graph questions must be non-empty strings");
+		if (typeof question !== "string" || question.trim().length === 0)
+			throw new Error("graph questions must be non-empty strings");
 	}
 	return raw.questions;
 }
 
 function loadPrice(): number {
 	const raw = JSON.parse(readFileSync(PRICES_FILE, "utf8")) as PriceFile;
-	if (raw.estimated !== true || !Number.isFinite(raw.inputUsdPerMillionTokens) || raw.inputUsdPerMillionTokens < 0) {
+	if (
+		raw.estimated !== true ||
+		!Number.isFinite(raw.inputUsdPerMillionTokens) ||
+		raw.inputUsdPerMillionTokens < 0
+	) {
 		throw new Error("prices.json needs estimated: true and a finite inputUsdPerMillionTokens >= 0");
 	}
 	return raw.inputUsdPerMillionTokens;
@@ -186,10 +216,16 @@ function loadPrice(): number {
 /** Copies src/ into a temp root and builds its graph with the real graphify binary. Returns the query cwd. */
 async function buildGraph(root: string): Promise<string> {
 	const bin = Bun.which("graphify");
-	if (bin === null) throw new Error("graphify is not on PATH; graph query latency needs the real binary");
+	if (bin === null)
+		throw new Error("graphify is not on PATH; graph query latency needs the real binary");
 	const cwd = join(root, "src");
 	cpSync(SRC_DIR, cwd, { recursive: true });
-	const proc = Bun.spawn([bin, "update", cwd], { cwd: root, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+	const proc = Bun.spawn([bin, "update", cwd], {
+		cwd: root,
+		stdin: "ignore",
+		stdout: "ignore",
+		stderr: "pipe",
+	});
 	const [code, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
 	if (code !== 0) throw new Error(`graphify update exited ${code}: ${stderr.slice(-500)}`);
 	const graphFile = join(cwd, "graphify-out", "graph.json");
@@ -242,7 +278,8 @@ function textOf(blocks: readonly TextBlock[]): string {
 
 /** Text of a hook's returned content, or the fallback when the hook left the result unchanged. */
 function outputText(out: unknown, fallback: string): string {
-	if (typeof out !== "object" || out === null || !("content" in out) || !Array.isArray(out.content)) return fallback;
+	if (typeof out !== "object" || out === null || !("content" in out) || !Array.isArray(out.content))
+		return fallback;
 	return textOf(out.content);
 }
 
@@ -263,7 +300,11 @@ async function measureTokens(
 	let bpeCurrent = 0;
 	for (const fixture of fixtures) {
 		const before = textOf(fixture.content);
-		await hooks.toolCall({ toolName: fixture.toolName, input: structuredClone(fixture.input), cwd });
+		await hooks.toolCall({
+			toolName: fixture.toolName,
+			input: structuredClone(fixture.input),
+			cwd,
+		});
 		const after = outputText(
 			hooks.toolResult({
 				toolName: fixture.toolName,
@@ -317,7 +358,12 @@ function measureMessageEnd(tokenOpt: TokenOpt, fixtures: readonly ToolResultFixt
 			message: {
 				role: "assistant",
 				id: `bench-latency-${i}`,
-				usage: { input: estimateTokens(textOf(fixture.content)), output: 0, cacheRead: 0, cacheWrite: 0 },
+				usage: {
+					input: estimateTokens(textOf(fixture.content)),
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+				},
 			},
 		};
 		const started = performance.now();
@@ -328,7 +374,11 @@ function measureMessageEnd(tokenOpt: TokenOpt, fixtures: readonly ToolResultFixt
 	return samples;
 }
 
-async function measureGraphQuery(hooks: Hooks, questions: readonly string[], cwd: string): Promise<{ samples: number[]; outputTokens: number }> {
+async function measureGraphQuery(
+	hooks: Hooks,
+	questions: readonly string[],
+	cwd: string,
+): Promise<{ samples: number[]; outputTokens: number }> {
 	const samples: number[] = [];
 	let outputTokens = 0;
 	for (let round = 0; round < GRAPH_ROUNDS; round++) {

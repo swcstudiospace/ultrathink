@@ -307,6 +307,8 @@ describe("fixMuseFindings", () => {
 		ompExit?: number;
 		qwenExit?: number;
 		commitExit?: number;
+		stagedOut?: string;
+		biomeExit?: number;
 	}) {
 		const calls: string[][] = [];
 		let prompt = "";
@@ -331,6 +333,12 @@ describe("fixMuseFindings", () => {
 				return { exitCode: 0, stdout: opts.statusOut, stderr: "" };
 			}
 			if (argv[0] === "git" && argv[1] === "add") return { exitCode: 0, stdout: "", stderr: "" };
+			if (argv[0] === "git" && argv[1] === "diff") {
+				return { exitCode: 0, stdout: opts.stagedOut ?? "src/x.ts\0", stderr: "" };
+			}
+			if (argv[0] === "node_modules/.bin/biome") {
+				return { exitCode: opts.biomeExit ?? 0, stdout: "", stderr: "lint error" };
+			}
 			if (argv[0] === "git" && argv.includes("commit")) {
 				if (opts.commitExit !== undefined && opts.commitExit !== 0) {
 					return { exitCode: opts.commitExit, stdout: "", stderr: "hook declined" };
@@ -384,6 +392,32 @@ describe("fixMuseFindings", () => {
 		expect(authorOf(commit ?? [], "user.name")).toBe(MUSE_FIX_BOT_AUTHOR.name);
 		expect(authorOf(commit ?? [], "user.email")).toBe(MUSE_FIX_BOT_AUTHOR.email);
 		expect(commit?.at(-1)).toBe("ship: address muse review findings (round 1)");
+	});
+
+	test("formats exactly the staged files with the checkout's biome before committing", async () => {
+		const { run, calls } = fixRun({ statusOut: " M a.ts\n", stagedOut: "a.ts\0dir/b.tsx\0" });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result).toMatchObject({ ok: true, committed: true });
+		const kinds = calls
+			.filter((argv) => argv[0] !== "env")
+			.map((argv) => (argv.includes("commit") ? "commit" : `${argv[0]} ${argv[1]}`));
+		expect(kinds).toEqual([
+			"git status",
+			"git add",
+			"git diff",
+			"node_modules/.bin/biome check",
+			"git add",
+			"commit",
+			"git rev-parse",
+		]);
+		const biome = calls.find((argv) => argv[0] === "node_modules/.bin/biome");
+		expect(biome?.slice(-3)).toEqual(["--", "a.ts", "dir/b.tsx"]);
+	});
+
+	test("unfixable lint errors from biome do not block the fix commit", async () => {
+		const { run } = fixRun({ statusOut: " M a.ts\n", biomeExit: 1 });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result).toMatchObject({ ok: true, committed: true });
 	});
 
 	test("honors a configured commit identity", async () => {
@@ -527,6 +561,10 @@ describe("ship review with reviewer muse", () => {
 			if (argv[0] === "git" && (argv[1] === "fetch" || argv[1] === "add")) {
 				return { exitCode: 0, stdout: "", stderr: "" };
 			}
+			if (argv[0] === "git" && argv[1] === "diff" && argv.includes("--cached")) {
+				return { exitCode: 0, stdout: "src/x.ts\0", stderr: "" };
+			}
+			if (argv[0] === "node_modules/.bin/biome") return { exitCode: 0, stdout: "", stderr: "" };
 			if (argv[0] === "git" && argv[1] === "diff") {
 				return { exitCode: 0, stdout: DIFF, stderr: "" };
 			}

@@ -1,4 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
@@ -40,7 +48,11 @@ describe("runGraphify", () => {
 			const fail2 = await runGraphify(cwd, ["explain", "missing"]);
 			expect(fail1.cached).toBe(false);
 			expect(fail2.cached).toBe(false);
-			expect(readFileSync(log, "utf8").trim().split("\n").filter(Boolean)).toEqual(["call", "call", "call"]);
+			expect(readFileSync(log, "utf8").trim().split("\n").filter(Boolean)).toEqual([
+				"call",
+				"call",
+				"call",
+			]);
 		} finally {
 			setGraphifyBinForTests(null);
 		}
@@ -85,7 +97,10 @@ describe("runGraphify options", () => {
 		mkdirSync(binDir);
 		const log = join(root, "calls");
 		const bin = join(binDir, "graphify");
-		writeFileSync(bin, `#!/bin/sh\necho call >> ${JSON.stringify(log)}\necho "n=$(wc -l < ${JSON.stringify(log)} | tr -d ' ') argv=$*"\nexit 0\n`);
+		writeFileSync(
+			bin,
+			`#!/bin/sh\necho call >> ${JSON.stringify(log)}\necho "n=$(wc -l < ${JSON.stringify(log)} | tr -d ' ') argv=$*"\nexit 0\n`,
+		);
 		chmodSync(bin, 0o755);
 		const cwd = join(root, "proj");
 		mkdirSync(cwd);
@@ -185,7 +200,9 @@ describe("runGraphify options", () => {
 			expect(alpha.text).toContain("argv=query alpha");
 			expect(beta.text).toContain("argv=query beta");
 			expect(beta.text).not.toBe(alpha.text);
-			const alphaAgain = await runGraphify(cwd, ["query", "alpha"], undefined, { keyedCache: true });
+			const alphaAgain = await runGraphify(cwd, ["query", "alpha"], undefined, {
+				keyedCache: true,
+			});
 			expect(alphaAgain.cached).toBe(true);
 			expect(alphaAgain.text).toBe(alpha.text);
 			expect(spawns(log)).toBe(2);
@@ -215,11 +232,17 @@ describe("runGraphify options", () => {
 		};
 		try {
 			setGraphifyBinForTests(bin);
-			const a = await runGraphify(cwd, ["query", "a"], undefined, { keyedCache: true, l2: rejecting });
+			const a = await runGraphify(cwd, ["query", "a"], undefined, {
+				keyedCache: true,
+				l2: rejecting,
+			});
 			expect(a.exitCode).toBe(0);
 			expect(a.cached).toBe(false);
 			expect(a.text).toContain("argv=query a");
-			const b = await runGraphify(cwd, ["query", "b"], undefined, { keyedCache: true, l2: throwing });
+			const b = await runGraphify(cwd, ["query", "b"], undefined, {
+				keyedCache: true,
+				l2: throwing,
+			});
 			expect(b.exitCode).toBe(0);
 			expect(b.cached).toBe(false);
 			expect(b.text).toContain("argv=query b");
@@ -238,7 +261,10 @@ describe("runGraphify options", () => {
 		try {
 			setGraphifyBinForTests(bin);
 			const started = Date.now();
-			const result = await runGraphify(cwd, ["query", "hang"], undefined, { keyedCache: true, l2: hanging });
+			const result = await runGraphify(cwd, ["query", "hang"], undefined, {
+				keyedCache: true,
+				l2: hanging,
+			});
 			const took = Date.now() - started;
 			expect(result.exitCode).toBe(0);
 			expect(result.cached).toBe(false);
@@ -424,7 +450,10 @@ describe("runGraphify options", () => {
 			setGraphifyBinForTests(bin);
 			// WAIT_MS is a module constant on a real clock; the poll loop has no injectable timer, so the wait is real.
 			const started = Date.now();
-			const result = await runGraphify(cwd, ["query", "lonely"], undefined, { keyedCache: true, l2 });
+			const result = await runGraphify(cwd, ["query", "lonely"], undefined, {
+				keyedCache: true,
+				l2,
+			});
 			const took = Date.now() - started;
 			expect(result.exitCode).toBe(0);
 			expect(result.cached).toBe(false);
@@ -450,7 +479,10 @@ describe("runGraphify options", () => {
 			setGraphifyBinForTests(bin);
 			// Real clock on purpose: the L2 timeout is a module constant, so the bound is measured on wall time.
 			const started = Date.now();
-			const result = await runGraphify(cwd, ["query", "outage"], undefined, { keyedCache: true, l2 });
+			const result = await runGraphify(cwd, ["query", "outage"], undefined, {
+				keyedCache: true,
+				l2,
+			});
 			const took = Date.now() - started;
 			expect(result.exitCode).toBe(0);
 			expect(result.cached).toBe(false);
@@ -508,7 +540,10 @@ describe("runGraphify options", () => {
 		try {
 			setGraphifyBinForTests(bin);
 			const started = Date.now();
-			const result = await runGraphify(cwd, ["query", "cancelled"], controller.signal, { keyedCache: true, l2 });
+			const result = await runGraphify(cwd, ["query", "cancelled"], controller.signal, {
+				keyedCache: true,
+				l2,
+			});
 			// Without the abort check the waiter would sit out WAIT_MS (2000 ms) and then spawn.
 			expect(Date.now() - started).toBeLessThan(1000);
 			expect(result.exitCode).toBe(1);
@@ -538,7 +573,10 @@ describe("runGraphify options", () => {
 		};
 		try {
 			setGraphifyBinForTests(bin);
-			const result = await runGraphify(cwd, ["query", "cancelled"], controller.signal, { keyedCache: true, l2 });
+			const result = await runGraphify(cwd, ["query", "cancelled"], controller.signal, {
+				keyedCache: true,
+				l2,
+			});
 			expect(result.exitCode).toBe(1);
 			expect(result.text).toStartWith("graphify failed:");
 			expect(acquires).toBe(0);
