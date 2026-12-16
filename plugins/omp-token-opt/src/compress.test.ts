@@ -109,6 +109,26 @@ describe("shrinkToolText", () => {
 		expect(out.length).toBeLessThanOrEqual(3);
 	});
 
+	test("balanceDirectionalIsolates recomputes closers from the retained prefix (F-3)", () => {
+		for (const [text, maxLen] of [
+			["\u2066\u2066a\u2069\u2069", 4],
+			["\u2066a\u2069\u2069\u2066\u2066b", 3],
+			["\u2069\u2066\u2066\u2066abc\u2069", 2],
+			["\u2066\u2066\u2066a\u2069\u2069\u2069b", 5],
+			["ab\u2066cd\u2069ef\u2066gh", 4],
+		] as const) {
+			const out = balanceDirectionalIsolates(text, maxLen);
+			expect(out.length).toBeLessThanOrEqual(maxLen);
+			let depth = 0;
+			for (const ch of out) {
+				if (ch === "\u2066" || ch === "\u2067" || ch === "\u2068") depth += 1;
+				else if (ch === "\u2069") depth -= 1;
+				expect(depth).toBeGreaterThanOrEqual(0);
+			}
+			expect(depth).toBe(0);
+		}
+	});
+
 	test("a cap below 4000 applies to results shorter than 4000 chars", () => {
 		const text = Array.from({ length: 150 }, (_, i) => `row ${i} value ${(i * 7919) % 10007}`).join(
 			"\n",

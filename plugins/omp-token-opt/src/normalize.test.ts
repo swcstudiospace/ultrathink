@@ -86,9 +86,12 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("1\ufe0f\u200b\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
 	});
 	test("width lookahead and virama join skip intervening marks and dropped points generally (F-4)", () => {
-		// General emoji base (not only U+00A9/keycap): an emitted combining mark plus a dropped
-		// ZWSP between base and FE0F still preserves FE0F and counts the base two cells.
-		expect(normalizeOutput("\u00a9\u0301\u200b\ufe0f\tb")).toBe("\u00a9\u0301\ufe0f      b");
+		// General emoji base (not only U+00A9/keycap): an emitted combining mark between
+		// base and FE0F breaks the rendered emoji adjacency, so the base is one cell
+		// (F-5) even though the scanner still preserves the (zero-width) FE0F.
+		expect(normalizeOutput("\u00a9\u0301\u200b\ufe0f\tb")).toBe("\u00a9\u0301\ufe0f       b");
+		// Keycap with an emitted mark between base and FE0F likewise breaks the keycap.
+		expect(normalizeOutput("1\u0301\ufe0f\u20e3\tb")).toBe("1\u0301\ufe0f\u20e3       b");
 		expect(normalizeOutput("\u2764\u200b\ufe0f\tb")).toBe("\u2764\ufe0f      b");
 		// Keycap with a dropped point between base and FE0F.
 		expect(normalizeOutput("1\u200b\ufe0f\u20e3\tb")).toBe("1\ufe0f\u20e3      b");

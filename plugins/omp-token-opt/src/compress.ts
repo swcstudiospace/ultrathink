@@ -84,15 +84,41 @@ function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 			if ((boundPos[b] ?? 0) + (boundDepth[b] ?? 0) <= maxLen) best = b;
 		}
 		const pos = boundPos[best] ?? 0;
-		const depth = boundDepth[best] ?? 0;
 		const retained = out.slice(0, pos);
+		// F-3: verify the recorded depth against the retained prefix itself instead of
+		// trusting scan-time stack lengths at same-pos stray-PDI boundaries. Closers are
+		// recomputed from `kept`; while kept + its own closers exceed maxLen, drop the
+		// last code point of kept (never a trailing PDI from the end of `out`, which
+		// would raise the closer count) and recompute. This guarantees the returned
+		// length even where recorded depths and the retained prefix disagree.
+		let kept = retained;
+		let keptDepth = 0;
+		for (;;) {
+			let d = 0;
+			for (let i = 0; i < kept.length; ) {
+				const cp = kept.codePointAt(i) ?? 0;
+				const len = cp > 0xffff ? 2 : 1;
+				if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) d += 1;
+				else if (cp === 0x2069 && d > 0) d -= 1;
+				i += len;
+			}
+			keptDepth = d;
+			if (kept.length + d <= maxLen || kept.length === 0) break;
+			let end = kept.length - 1;
+			if (end > 0) {
+				const lo = kept.charCodeAt(kept.length - 1);
+				const hi = kept.charCodeAt(end - 1);
+				if (lo >= 0xdc00 && lo <= 0xdfff && hi >= 0xd800 && hi <= 0xdbff) end -= 1;
+			}
+			kept = kept.slice(0, end);
+		}
 		// Trimmed iff a copied suffix was cut (F-3): `pos < out.length`. Stray-PDI boundaries
 		// past `best` (same pos, larger input coverage) are balance drops, not a trim.
 		return {
-			text: retained + "\u2069".repeat(depth),
-			retainedOut: retained,
-			retainedInput: boundInput[best] ?? 0,
-			trimmed: pos < out.length,
+			text: kept + "\u2069".repeat(keptDepth),
+			retainedOut: kept,
+			retainedInput: Math.max(0, (boundInput[best] ?? 0) - (retained.length - kept.length)),
+			trimmed: kept.length < out.length,
 		};
 	}
 	return {

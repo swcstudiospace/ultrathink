@@ -564,7 +564,11 @@ export function escapeSequenceEndAt(text: string, start: number): number {
  * U+00A9+U+200B+U+FE0F count the base as one cell while the FE0F was preserved, expanding a
  * following TAB by one extra space (F-3).
  */
-function nextSignificantCp(text: string, start: number): { cp: number; end: number } | null {
+function nextSignificantCp(
+	text: string,
+	start: number,
+	skipEmittedMarks = true,
+): { cp: number; end: number } | null {
 	let idx = start;
 	while (idx < text.length) {
 		const code = text.charCodeAt(idx);
@@ -598,7 +602,14 @@ function nextSignificantCp(text: string, start: number): { cp: number; end: numb
 			return { cp, end: idx + d.len };
 		if (
 			cp === 0x200d ||
-			(cp !== 0x20e3 && (hasProperty(MARK_RE, cp) || hasProperty(SPACE_MARK_RE, cp))) ||
+			// Width lookahead passes skipEmittedMarks=false (F-5): only points the scanner
+			// drops are skipped there, so an emitted combining/spacing mark (or a virama)
+			// between a base and its FE0F/U+20E3 breaks the keycap/emoji adjacency a
+			// terminal actually renders, exactly as emitted adjacency requires. The
+			// scanner's own prevSignificantCp preservation keeps the default (skips marks).
+			(skipEmittedMarks &&
+				cp !== 0x20e3 &&
+				(hasProperty(MARK_RE, cp) || hasProperty(SPACE_MARK_RE, cp))) ||
 			(cp >= 0xfe00 && cp <= 0xfe0e) ||
 			isFormatCodePoint(cp) ||
 			isSupplementaryVariationSelector(cp) ||
@@ -805,8 +816,9 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 					len = 2;
 				}
 			}
-			const nextSig = nextSignificantCp(text, i + len);
-			const nextNextSig = nextSig === null ? null : nextSignificantCp(text, nextSig.end);
+			const nextSig = nextSignificantCp(text, i + len, false);
+			const nextNextSig =
+				nextSig === null ? null : nextSignificantCp(text, nextSig.end, false);
 			col += charWidth(
 				cp,
 				prevCp,

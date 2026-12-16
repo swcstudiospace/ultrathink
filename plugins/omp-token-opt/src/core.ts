@@ -572,12 +572,6 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		trySpendBudget(text);
 	}
 
-	/** Single booking contract for a normalized-but-unshrunk result: ledger point and budget spend, exactly once. */
-	function normalizeRecord(baseline: number, current: number, text: string): void {
-		record({ at: Date.now(), source: "normalize", baseline, current, saved: baseline - current });
-		trySpendBudget(text);
-	}
-
 	/**
 	 * Telescoping booking (joined -> normalized -> emitted) with exactly one budget spend of the
 	 * emitted text: a normalize point when normalization itself saved, a compress point when the
@@ -585,41 +579,77 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * sanitized-but-unshrunk result can never skip spendBudget and exceed the session budget.
 	 */
 	function bookTelescoped(baseline: number, normalizedTokens: number, emittedText: string): void {
-		const emittedTokens = estimateTokens(emittedText);
-		const compressBaseline = Math.min(baseline, normalizedTokens);
-		const hasNormalize = normalizedTokens < baseline && emittedTokens < baseline;
-		const hasCompress = emittedTokens < compressBaseline;
-		// Never throw (F-1): a fault after an earlier record in this sequence has already
-		// persisted that point, so propagating to a caller catch/retry would re-record it
-		// and re-spend. Each step is guarded; the spend happens exactly once below.
-		if (hasNormalize && !hasCompress) {
-			try {
-				normalizeRecord(baseline, emittedTokens, emittedText);
-			} catch {
-				trySpendBudget(emittedText);
-			}
-			return;
-		}
-		if (hasNormalize) {
-			try {
-				record({
+		// F-1: never throw, and book the normalize+compress pair in ONE ledger commit
+		// (recordMany) instead of two sequential records. A fault between two records
+		// previously left the normalize point persisted, so a caller-level retry
+		// (toolResult fail-closed catch, read_span catch) re-recorded it and inflated
+		// saved tokens. One commit is atomic at the snapshot level; the spend below
+		// is attempted exactly once per invocation regardless of faults.
+		let spent = false;
+		try {
+			const emittedTokens = estimateTokens(emittedText);
+			const compressBaseline = Math.min(baseline, normalizedTokens);
+			const hasNormalize = normalizedTokens < baseline && emittedTokens < baseline;
+			const hasCompress = emittedTokens < compressBaseline;
+			const points: SavingsPoint[] = [];
+			if (hasNormalize && !hasCompress) {
+				points.push({
 					at: Date.now(),
 					source: "normalize",
 					baseline,
-					current: normalizedTokens,
-					saved: baseline - normalizedTokens,
+					current: emittedTokens,
+					saved: baseline - emittedTokens,
 				});
-			} catch {
-				// swallowed: no retry may re-record a point this sequence already persisted
+			} else {
+				if (hasNormalize) {
+					points.push({
+						at: Date.now(),
+						source: "normalize",
+						baseline,
+						current: normalizedTokens,
+						saved: baseline - normalizedTokens,
+					});
+				}
+				if (hasCompress) {
+					points.push({
+						at: Date.now(),
+						source: "compress",
+						baseline: compressBaseline,
+						current: emittedTokens,
+						saved: compressBaseline - emittedTokens,
+					});
+				}
 			}
+			if (points.length > 0) {
+				try {
+					const snap = ledger.recordMany(points);
+					publish(snap);
+					for (const point of points) {
+						try {
+							sink?.push({
+								at: point.at,
+								sessionId: activeSession(),
+								kind: "savings",
+								source: point.source,
+								baseline: point.baseline,
+								current: point.current,
+								saved: point.saved,
+							});
+						} catch {
+							// fail open: points are already booked in one commit
+						}
+					}
+				} catch {
+					// swallowed: no retry may re-record points this commit may have persisted
+				}
+			}
+		} catch {
+			// swallowed before any record (e.g. estimateTokens): spend still attempted once
 		}
-		if (hasCompress) {
-			try {
-				compressRecord(compressBaseline, emittedTokens, emittedText);
-			} catch {
-				trySpendBudget(emittedText);
-			}
-		} else trySpendBudget(emittedText);
+		if (!spent) {
+			spent = true;
+			trySpendBudget(emittedText);
+		}
 	}
 
 	function capNow(): number {
@@ -643,32 +673,36 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// LF only after the cut) truncates the head at its introducer. Sequences ending at
 		// or before the cut scan identically in fragment and full text and are kept; a
 		// fragment-unterminated tail (grapheme back-off) is then trimmed as before.
-		let head = graphemeSafeSlice(text, headLen);
-		{
-			let cut = head.length;
-			for (let j = 0; j < cut && j < headLen; ) {
-				const c = text.charCodeAt(j);
-				const isIntro =
-					c === 0x1b ||
-					c === 0x9b ||
-					c === 0x9d ||
-					c === 0x90 ||
-					c === 0x98 ||
-					c === 0x9e ||
-					c === 0x9f;
-				if (isIntro) {
-					const seqEnd = escapeSequenceEndAt(text, j);
-					if (seqEnd > headLen) {
-						cut = j;
-						break;
-					}
-					j = Math.max(seqEnd, j + 1);
-					continue;
+		// F-4: bound by the escape-safe prefix of the FULL text first (first introducer
+		// whose sequence ends past headLen), then grapheme-slice within that bound in
+		// full-text coordinates. Judging seqEnd against head.length (the grapheme
+		// fragment, possibly shorter, with stray PDIs dropped/balance PDIs appended)
+		// diverged from the full-text normalize scan for sequences ending between
+		// the fragment end and headLen. trimUnterminatedEscape finally guarantees no
+		// partial sequence survives in the retained fragment itself.
+		let headBound = headLen;
+		for (let j = 0; j < headBound; ) {
+			const c = text.charCodeAt(j);
+			const isIntro =
+				c === 0x1b ||
+				c === 0x9b ||
+				c === 0x9d ||
+				c === 0x90 ||
+				c === 0x98 ||
+				c === 0x9e ||
+				c === 0x9f;
+			if (isIntro) {
+				const seqEnd = escapeSequenceEndAt(text, j);
+				if (seqEnd > headBound) {
+					headBound = j;
+					break;
 				}
-				j += 1;
+				j = Math.max(seqEnd, j + 1);
+				continue;
 			}
-			head = trimUnterminatedEscape(head.slice(0, cut));
+			j += 1;
 		}
+		const head = trimUnterminatedEscape(graphemeSafeSlice(text, headBound));
 		let tailStart = text.length - tailLen;
 		if (tailStart < text.length) {
 			const first = text.charCodeAt(tailStart);
@@ -676,14 +710,18 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 		// F-1 tail: if the cut lands inside an escape spanning it, advance past that sequence (found via a
 		// bounded backward window); if inconclusive, start at the next LF, else drop the tail fragment.
-		let dropTail = false;
+		// F-4: forward scan from the start, exactly as the normalize scanner walks the
+		// full text (each sequence jumped over, aborting introducers re-scanned). The
+		// old 4096-byte backward window was inconclusive for a payload spanning it:
+		// it could leak payload when a window LF/introducer was not the sequence the
+		// full scan was inside, or drop legitimate tail text after a BEL-terminated
+		// sequence by falling back to the next LF. This scan is linear and agrees
+		// with normalizeCheckedOutput by construction.
+		const dropTail = false;
 		{
-			const winStart = Math.max(0, tailStart - 4096);
-			const win = text.slice(winStart, tailStart);
-			const lastLf = win.lastIndexOf("\n");
-			let lastIntro = -1;
-			for (let j = win.length - 1; j >= 0; j -= 1) {
-				const c = win.charCodeAt(j);
+			let j = 0;
+			while (j < tailStart) {
+				const c = text.charCodeAt(j);
 				if (
 					c === 0x1b ||
 					c === 0x9b ||
@@ -693,19 +731,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					c === 0x9e ||
 					c === 0x9f
 				) {
-					lastIntro = j;
-					break;
+					const seqEnd = escapeSequenceEndAt(text, j);
+					if (seqEnd > tailStart) {
+						tailStart = seqEnd;
+						break;
+					}
+					j = Math.max(seqEnd, j + 1);
+					continue;
 				}
-			}
-			if (lastLf > lastIntro) {
-				// Line boundary after any introducer in the window: safe.
-			} else if (lastIntro >= 0) {
-				const seqEnd = escapeSequenceEndAt(text, winStart + lastIntro);
-				if (seqEnd > tailStart) tailStart = seqEnd;
-			} else {
-				const lf = text.indexOf("\n", tailStart);
-				if (lf >= 0) tailStart = lf;
-				else dropTail = true;
+				j += 1;
 			}
 		}
 		if (tailStart < text.length) {
@@ -794,26 +828,35 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * then re-inserts only balanced wraps), iterating to a fixed point. The +64 slack keeps an
 	 * already-shrunk text (cap + omitted marker) from being re-shrunk on every pass.
 	 */
+	/** Hard cap guarantee (F-2): never emit more than cap+64, whatever shrink/balance did. */
+	function hardCapFinal(text: string, cap: number): string {
+		const limit = cap + 64;
+		if (text.length <= limit) return balanceDirectionalIsolates(text, limit);
+		let cut = headTail(text, cap);
+		if (cut.length > limit) cut = graphemeSafeSlice(cut, limit);
+		return balanceDirectionalIsolates(cut, limit);
+	}
+
 	function finalizeNormalized(text: string, cap: number): string {
 		if (!flags.normalizeOutput) return text;
 		let cur = text;
 		for (let i = 0; i < 4; i += 1) {
 			const normalized = normalizeCheckedOutput(cur).text;
-			const sized =
+			// shrinkToolText can return its input unchanged oversize (saved<=0 once the
+			// omitted marker is counted, or editable-source no-op): force a headTail cut
+			// then (F-2), so TAB/isolate expansion is bounded at every budget tier.
+			let sized =
 				normalized.length > cap + 64 ? shrinkToolText(normalized, cap).text : normalized;
-			if (sized === cur) return sized;
+			if (sized.length > cap + 64) sized = headTail(sized, cap);
+			if (sized === cur) return hardCapFinal(sized, cap);
 			cur = sized;
 		}
 		// Iteration cap exhausted (F-2/F-4): never return a fresh normalize unchecked -
 		// neutralizeMixedDirection re-expands and can exceed cap, and shrink cuts since the
-		// last scan can leave isolates unbalanced. Close bounded and balanced instead: the
-		// final normalize is escape-free with balanced wraps, and shrinkToolText /
-		// graphemeSafeSlice only cut it while balancing isolates within cap.
+		// last scan can leave isolates unbalanced. Close bounded and balanced instead.
 		const normalized = normalizeCheckedOutput(cur).text;
 		if (normalized.length <= cap + 64) return normalized;
-		const shrunk = shrinkToolText(normalized, cap).text;
-		if (shrunk.length <= cap + 64) return shrunk;
-		return balanceDirectionalIsolates(headTail(normalized, cap));
+		return hardCapFinal(normalized, cap);
 	}
 
 	/**
@@ -830,7 +873,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (cur.length <= cap + 64) return balanceDirectionalIsolates(cur, cap + 64);
 			cur = shrinkToolText(cur, cap).text;
 		}
-		return balanceDirectionalIsolates(headTail(cur, cap));
+		return hardCapFinal(cur, cap);
 	}
 
 	function activeSession(): string {

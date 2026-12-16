@@ -1,10 +1,10 @@
 {
-  "briefHash": "754ab96408ceee82bbed5f941da4459c8779350dce1d504ea6e0662cd4607c1b",
+  "briefHash": "c9268f5ac2436c34e458c2cab583cbb888777d86ef0c9bcde50b3e5c08f6734d",
   "verdict": {
-    "briefHash": "754ab96408ceee82bbed5f941da4459c8779350dce1d504ea6e0662cd4607c1b",
+    "briefHash": "c9268f5ac2436c34e458c2cab583cbb888777d86ef0c9bcde50b3e5c08f6734d",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "478fe96d3df9470d27548e1f765d18a6730b25f8",
+    "headSha": "78ac9cd89bc7983e08a5936761361654e5b3fc1d",
     "round": 1,
     "score": {
       "score": 4,
@@ -27,16 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "478fe96d3df9470d27548e1f765d18a6730b25f8",
+        "headSha": "78ac9cd89bc7983e08a5936761361654e5b3fc1d",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Finalize/pre-cap expansion and budget-tier feedback loop: attacker text that expands under normalize (TABs, mixed-direction isolate wrapping) is emitted oversize in a given call, then bookTelescoped/s",
-        "body": "Finalize/pre-cap expansion and budget-tier feedback loop: attacker text that expands under normalize (TABs, mixed-direction isolate wrapping) is emitted oversize in a given call, then bookTelescoped/spendBudget charges the expanded emitted size so capNow() tier drops shrink the base cap, but the expansion is proportional to that cap (additive isolates/TAB spaces per run), so the overshoot persists at every tier while repeated results flood context and drain session budget faster than legitimate capped results.\n\nChain: 1) Attacker controls a tool result/file with many short alternating LTR/RTL runs and TABs above cap. 2) preCapRaw bounds raw input to 8*max(cap,DEFAULT_CAP), then normalizeCheckedOutput/neutralizeMixedDirection wraps each run in LRI/RLI+PDI and expands TABs up to 8x, so normalized text exceeds cap. 3) shrinkToolText cuts to cap but balanceDirectionalIsolates in headTail re-opens/fabricates isolates, and finalizeNormalized re-normalizes (stripping fabricated isolates, re-wrapping new head/tail runs) and only iterates 4 times before guaranteeing balance via graphemeSafeSlice/shrink fallbacks at best cap-sized, with +64 slack on earlier returns. 4) bookTelescoped spendBudget(emitted) charges the >cap emitted size against the session budget. 5) capNow()=capFor(budget.handle.tier(),DEFAULT_CAP) lowers the base cap for all subsequent traffic, but each new attacker result re-expands proportionally (isolate pairs per run, TAB stops per tab), so oversize emission and accelerated tier drain repeat indefinitely, degrading legitimate results to truncation while attacker results still flood context at the new smaller cap.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.ts finalizeNormalized/preCapRaw expansion before shrink combined with bookTelescoped spendBudget(emittedText) and capNow() deriving cap from budget.handle.tier() in the same diff - emitted-size charging closes the loop back into the cap\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Expansion-to-budget feedback loop in core.ts: attacker-controlled tool text expands under normalizeCheckedOutput (TABs to up to 8 spaces, neutralizeMixedDirection wrapping each alternating LTR/RTL run",
+        "body": "Expansion-to-budget feedback loop in core.ts: attacker-controlled tool text expands under normalizeCheckedOutput (TABs to up to 8 spaces, neutralizeMixedDirection wrapping each alternating LTR/RTL run in LRI/RLI+PDI), is emitted at/above cap via finalize/rewrite paths, and bookTelescoped charges spendBudget on the expanded emitted text. capNow() then lowers the cap for all subsequent results via capFor(budget.handle.tier(), DEFAULT_CAP), while each new attacker result re-expands proportionally, so context flood and accelerated tier drain persist at every tier and legitimate results are progressively truncated.\n\nChain: 1) Attacker controls a tool result/file above cap containing many TABs and short alternating LTR/RTL runs. 2) preCapRaw bounds raw input to 8*max(cap,DEFAULT_CAP), then normalizeCheckedOutput/neutralizeMixedDirection expands TABs and isolate-wraps runs so normalized text exceeds cap. 3) shrinkToolText/headTail cuts to cap but balanceDirectionalIsolates re-opens/fabricates isolates and finalizeNormalized/finalizeAlreadyNormalized re-balances with +64 slack, emitting oversize text. 4) bookTelescoped/compressRecord/normalizeRecord call trySpendBudget/spendBudget(emittedText), charging the expanded size. 5) capNow()=capFor(budget.handle.tier(),DEFAULT_CAP) drops the base cap for all later traffic, but expansion is proportional to the new cap, so oversize emission and faster drain repeat indefinitely.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.ts preCapRaw/normalize expansion before shrink combined with bookTelescoped spendBudget(emittedText) and capNow() deriving cap from budget.handle.tier() in the same diff - emitted-size charging closes the loop back into the cap\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797432624416,
-    "signature": "d2be5893ecd0820315546ff3a3c34fbd3ceda8628c1152f50bab231c15011dad"
+    "synthesisAt": 1797436006159,
+    "signature": "daa3190ea9e7011c32578776c3e0098d534ef0de3a3b1f729f745cc37cc19a15"
   },
   "panelScore": {
     "score": 4,
@@ -207,7 +207,7 @@
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 2,
-    "openMinors": 4,
+    "openMinors": 6,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -232,21 +232,23 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Finalize/pre-cap expansion and budget-tier feedback loop: attacker text that expands under normalize (TABs, mixed-direct"
+      "plugins/omp-token-opt/src/core.ts|security|Expansion-to-budget feedback loop in core.ts: attacker-controlled tool text expands under normalizeCheckedOutput (TABs t"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/compress.ts|correctness|balanceInfo maxLen trim picks the longest prefix with pos+depth<=maxLen but boundPos/boundDepth are recorded per copied ",
-      "plugins/omp-token-opt/src/core.ts|correctness|bookTelescoped double-books on retry: when hasNormalize and hasCompress are both true, record(normalize) runs, then comp",
-      "plugins/omp-token-opt/src/core.ts|correctness|rewrite() applies finalizeNormalized to alreadyNormalized main/rtk/skim output, which re-runs neutralizeMixedDirection a",
-      "plugins/omp-token-opt/src/core.ts|security|Residual partial-booking re-entry: bookTelescoped's normalize+compress path records the normalize point directly, then c",
-      "plugins/omp-token-opt/src/core.ts|security|preCapRaw head path: graphemeSafeSlice(text, headLen) may end inside an escape sequence (grapheme-safe != escape-safe); ",
-      "plugins/omp-token-opt/src/normalize.ts|correctness|charWidth keycap/FE0F handling uses nextCp/nextNextCp passed from normalizeCheckedOutput via nextSignificantCp, but the "
+      "plugins/omp-token-opt/src/compress.ts|correctness|balanceInfo maxLen trim is incorrect: it picks the longest prefix with boundPos+boundDepth<=maxLen, but boundPos/boundDe",
+      "plugins/omp-token-opt/src/core.ts|correctness|bookTelescoped double-books on retry in the normalize+compress path: it records the normalize point directly, then compr",
+      "plugins/omp-token-opt/src/core.ts|correctness|preCapRaw head path: graphemeSafeSlice(text, headLen) may end inside an escape sequence because grapheme-safe is not esc",
+      "plugins/omp-token-opt/src/core.ts|security|Expansion-then-charge loop: TAB expansion (up to 8x) and mixed-direction isolate wrapping happen before shrink, emitted ",
+      "plugins/omp-token-opt/src/core.ts|security|finalizeNormalized/finalizeAlreadyNormalized and the rewrite gate can emit oversize text and trigger a budget-tier feedb",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|charWidth keycap/FE0F handling uses nextCp/nextNextCp from nextSignificantCp, but nextSignificantCp skips marks and drop",
+      "plugins/omp-token-opt/src/normalize.ts|security|neutralizeMixedDirection's isStrongRtl range list omits several strong RTL scripts (Hanifi Rohingya U+10D00-U+10D3F, Yez",
+      "plugins/omp-token-opt/src/normalize.ts|security|preCapRaw bounds raw input to 8*max(cap,DEFAULT_CAP) claiming to keep normalize work constant-size, but normalizeChecked"
     ]
   },
   "perLens": [
@@ -287,7 +289,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-478fe96d3df9",
+    "runId": "ci-swcstudiospace/ultrathink-530-78ac9cd89bc7",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
