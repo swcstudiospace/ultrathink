@@ -39,8 +39,16 @@ export {
 	type HeuristicInput,
 	type HeuristicResult,
 } from "./heuristics.ts";
-export { routeTurn, routeTurnWithClassifier, type RouteMeta } from "./router.ts";
 export {
+	hasIssuedWonderTrace,
+	restoreIssuedWonderTraces,
+	routeTurn,
+	routeTurnWithClassifier,
+	type RouteMeta,
+} from "./router.ts";
+export { validateCorpusCases, type CorpusCase } from "./corpus.ts";
+export {
+	isRouterTier,
 	ROUTER_TIERS,
 	type ClassifierOutcome,
 	type DecidingClassifier,

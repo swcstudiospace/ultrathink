@@ -23,6 +23,10 @@ export type RouterPhase = "planning" | "implementation" | "lightweight";
 
 export const ROUTER_TIERS: readonly RouterTier[] = ["low", "medium", "high"];
 
+/** Shared tier-vocabulary guard (one definition for router/classifier/accounting). */
+export const isRouterTier = (value: unknown): value is RouterTier =>
+	value === "high" || value === "medium" || value === "low";
+
 /**
  * Which signal decided the turn. The token set is the verification corpus's
  * vocabulary (programmes/pi-model-router/CORPUS.md): every routed turn names

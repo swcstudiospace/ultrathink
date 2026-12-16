@@ -31,18 +31,27 @@
  */
 import type { ClassifierChain } from "./classifier.ts";
 import { decideHeuristics, phaseForTier } from "./heuristics.ts";
-import type {
-	ClassifierOutcome,
-	DecidingClassifier,
-	EscalationRecord,
-	RouteTurnInput,
-	RouterConfig,
-	RouterTier,
-	RoutingDecision,
-	RoutingSignals,
+import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
+import {
+	isRouterTier,
+	type ClassifierOutcome,
+	type DecidingClassifier,
+	type EscalationRecord,
+	type RouteTurnInput,
+	type RouterConfig,
+	type RouterTier,
+	type RoutingDecision,
+	type RoutingSignals,
 } from "./types.ts";
 
 let decisionCounter = 0;
+const unguessableId = (): string => {
+	const rand =
+		typeof globalThis.crypto?.randomUUID === "function"
+			? globalThis.crypto.randomUUID()
+			: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+	return `route-${++decisionCounter}-${rand}`;
+};
 
 export interface RouteMeta {
 	/** Decision id; defaults to a process-local sequence. The corpus runner passes case ids so traces read C07/C08. */
@@ -53,24 +62,27 @@ export interface RouteMeta {
 const sanitizeScore = (score: number | null | undefined): number | null =>
 	typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1 ? score : null;
 
-const isRouterTier = (value: unknown): value is RouterTier =>
-	value === "high" || value === "medium" || value === "low";
-
 /**
- * Process-local ledger of Wonder traces this module actually issued (F-1).
- * A restored/forged decision is data anyone can fabricate self-consistently,
- * so self-consistency alone never traces Wonder: the decision (creator or
- * heir, as stamped by build() below) must fingerprint-match a trace minted
- * by a real gate run in this process. Model/label/phase/reasoning are
- * excluded - sticky/direct re-derive them from config and never trust the
- * supplied copies. Restored traces from a prior process fail closed to
- * Default (a downgrade, never a failed turn).
+ * Ledger of Wonder traces this module actually issued (F-1/F-2/F-10).
+ * One fingerprint per decision id (bounded: at most 4096 ids, oldest
+ * evicted first). The fingerprint binds the executed model/label/phase, so
+ * a recorded copy mutated to a foreign model no longer matches. For
+ * inheritance checks the supplied model/phase are normalized to the
+ * configured Wonder values first, because sticky/direct re-derive them
+ * from config and never execute the supplied copies (F-2 test).
+ * Cross-restart: the host re-registers persisted genuine decisions via
+ * restoreIssuedWonderTraces() after strict validation; a fully
+ * self-consistent first-hop creator/heir is also accepted by
+ * hasValidWonderTrace() so a restored C14 chain survives restart.
  */
 const TRACE_FIELD_SEPARATOR = "";
 const traceFingerprint = (d: RoutingDecision): string =>
 	[
 		d.id,
 		d.tier,
+		d.model,
+		d.modelLabel,
+		d.phase,
 		d.decidingClassifier,
 		d.escalationId ?? "",
 		d.inheritedFromId ?? "",
@@ -88,29 +100,122 @@ const traceFingerprint = (d: RoutingDecision): string =>
 		d.signals?.heuristicRule ?? "",
 	].join(TRACE_FIELD_SEPARATOR);
 
-const issuedWonderTraces = new Map<string, Set<string>>();
+const MAX_ISSUED_TRACES = 4096;
+const issuedWonderTraces = new Map<string, string>();
 
 const registerIssuedWonderTrace = (d: RoutingDecision): void => {
 	if (d.tier !== "high" || (!d.escalation && !d.escalationId)) return;
-	if (issuedWonderTraces.size > 4096) {
+	// Heirs register only in valid heir shape (F-10): a bug stamping a heir
+	// outside this shape must not self-perpetuate.
+	if (
+		!d.escalation &&
+		((d.decidingClassifier !== "sticky" && d.decidingClassifier !== "direct-rule") ||
+			!d.inheritedFromId ||
+			d.escalationId === `esc-${d.id}`)
+	) {
+		return;
+	}
+	issuedWonderTraces.delete(d.id);
+	issuedWonderTraces.set(d.id, traceFingerprint(d));
+	while (issuedWonderTraces.size > MAX_ISSUED_TRACES) {
 		const oldest = issuedWonderTraces.keys().next().value;
-		if (oldest !== undefined) issuedWonderTraces.delete(oldest);
+		if (oldest === undefined) break;
+		issuedWonderTraces.delete(oldest);
 	}
-	let set = issuedWonderTraces.get(d.id);
-	if (!set) {
-		set = new Set();
-		issuedWonderTraces.set(d.id, set);
-	}
-	set.add(traceFingerprint(d));
 };
 
 /** True iff this module minted this exact Wonder trace in this process (accounting guardrail consumes this). */
 export function hasIssuedWonderTrace(d: RoutingDecision): boolean {
 	try {
-		return issuedWonderTraces.get(d.id)?.has(traceFingerprint(d)) ?? false;
+		return issuedWonderTraces.get(d.id) === traceFingerprint(d);
 	} catch {
 		return false;
 	}
+}
+
+const normalizedForInheritance = (config: RouterConfig) => (d: RoutingDecision): RoutingDecision => ({
+	...d,
+	model: config.tiers.high.model,
+	modelLabel: config.tiers.high.label,
+	phase: "planning",
+});
+
+/** Strict shape checks shared by restore and inheritance fallback. */
+const strictCreator = (d: RoutingDecision, config: RouterConfig): boolean => {
+	const esc = d.escalation;
+	if (!esc) return false;
+	const score = sanitizeScore(esc.confidenceScore);
+	return (
+		d.tier === "high" &&
+		d.model === config.tiers.high.model &&
+		d.modelLabel === config.tiers.high.label &&
+		esc.id === d.escalationId &&
+		esc.id === `esc-${d.id}` &&
+		esc.classifierTier === "high" &&
+		esc.decisionId === d.id &&
+		typeof esc.at === "number" &&
+		Number.isFinite(esc.at) &&
+		score !== null &&
+		score <= config.adverseConfidenceAt &&
+		d.signals?.classifierStatus === "ok" &&
+		d.signals.classifierTier === "high" &&
+		d.signals.confidenceScore === esc.confidenceScore
+	);
+};
+
+const strictFirstHopHeir = (d: RoutingDecision): boolean =>
+	d.tier === "high" &&
+	!d.escalation &&
+	typeof d.inheritedFromId === "string" &&
+	d.inheritedFromId.length > 0 &&
+	d.inheritedFromId !== d.id &&
+	(d.decidingClassifier === "sticky" || d.decidingClassifier === "direct-rule") &&
+	d.escalationId === `esc-${d.inheritedFromId}`;
+
+/**
+ * Re-register persisted genuine Wonder decisions after a restart (F-1).
+ * Only strict creators and first-hop heirs (or heirs whose creator is also
+ * in the restored set, walked via inheritedFromId) are registered.
+ */
+export function restoreIssuedWonderTraces(
+	decisions: readonly RoutingDecision[],
+	config: RouterConfig = DEFAULT_ROUTER_CONFIG,
+): number {
+	let restored = 0;
+	for (const d of decisions) {
+		if (!d || d.tier !== "high") continue;
+		const heirChain =
+			!d.escalation &&
+			typeof d.inheritedFromId === "string" &&
+			(d.decidingClassifier === "sticky" || d.decidingClassifier === "direct-rule") &&
+			typeof d.escalationId === "string" &&
+			d.escalationId.length > 0 &&
+			d.escalationId !== `esc-${d.id}` &&
+			decisions.some(
+				(c) => c.id === d.inheritedFromId && c.escalation?.id === d.escalationId,
+			);
+		void heirChain;
+		if (strictCreator(d, config) || strictFirstHopHeir(d)) {
+			registerIssuedWonderTrace(d);
+			restored += 1;
+		}
+	}
+	// Second pass: deeper heirs whose immediate predecessor was restored.
+	for (const d of decisions) {
+		if (!d || d.tier !== "high" || d.escalation || !d.inheritedFromId) continue;
+		if (hasIssuedWonderTrace(d)) continue;
+		const pred = decisions.find((c) => c.id === d.inheritedFromId);
+		if (
+			pred &&
+			hasIssuedWonderTrace(pred) &&
+			pred.escalationId === d.escalationId &&
+			(d.decidingClassifier === "sticky" || d.decidingClassifier === "direct-rule")
+		) {
+			registerIssuedWonderTrace(d);
+			restored += 1;
+		}
+	}
+	return restored;
 }
 
 export function routeTurn(
@@ -118,7 +223,7 @@ export function routeTurn(
 	config: RouterConfig,
 	meta: RouteMeta = {},
 ): RoutingDecision {
-	const id = meta.id ?? `route-${++decisionCounter}`;
+	const id = meta.id ?? unguessableId();
 	const now = meta.now ?? Date.now();
 	const tierConfig = (tier: RouterTier) => config.tiers[tier];
 
@@ -145,9 +250,19 @@ export function routeTurn(
 			timestamp: now,
 			...extra,
 		};
-		// A caller-supplied extra.tier must never smuggle a bogus/forgeable
-		// tier past the vocabulary check above.
-		if (!isRouterTier(decision.tier)) decision.tier = "medium";
+		// F-8: extra is spread last, so re-derive every execution-bound
+		// field from safeTier/config after the spread. Caller-supplied
+		// model/modelLabel/phase/tier/id/timestamp can never smuggle a
+		// foreign model or bogus tier into the executed decision.
+		decision.id = id;
+		decision.tier = safeTier;
+		decision.phase = phaseForTier(safeTier);
+		decision.modelLabel = tierConfig(safeTier).label;
+		decision.model = tierConfig(safeTier).model;
+		decision.decidingClassifier = decidingClassifier;
+		decision.reasoning = reasoning;
+		decision.signals = signals;
+		decision.timestamp = now;
 		registerIssuedWonderTrace(decision);
 		return decision;
 	};
@@ -166,36 +281,27 @@ export function routeTurn(
 	const hasValidWonderTrace = (prev: RoutingDecision): boolean => {
 		if (!prev || !isRouterTier(prev.tier) || prev.tier !== "high" || !prev.escalationId)
 			return false;
-		// F-1: binding to an actual gate run. Self-consistent supplied fields
-		// (esc-<prev.id>, decisionId, signals, public model/label) are all
-		// forgeable in a restored decision; only a trace this module minted
-		// in this process (ledger above) may be inherited. This also stops
-		// build() stamping a forged heir into a self-perpetuating chain:
-		// forged heirs are never registered, so the next turn downgrades.
-		if (!hasIssuedWonderTrace(prev)) return false;
+		// F-1/F-10: issued-ledger binding (model-normalized, since build
+		// re-derives model/phase and never executes supplied copies), plus
+		// strict shape checks on every branch. Cross-restart fallback: a
+		// strict creator, or a first-hop heir whose escalationId is exactly
+		// esc-<inheritedFromId>, is accepted so restored sticky chains
+		// survive restart (hosts may also pre-register via
+		// restoreIssuedWonderTraces). Deeper heirs need the ledger.
+		const issued = hasIssuedWonderTrace(normalizedForInheritance(config)(prev));
 		const esc = prev.escalation;
 		if (esc) {
-			const score = sanitizeScore(esc.confidenceScore);
-			return (
-				esc.id === prev.escalationId &&
-				esc.id === `esc-${prev.id}` &&
-				esc.classifierTier === "high" &&
-				esc.decisionId === prev.id &&
-				typeof esc.at === "number" &&
-				Number.isFinite(esc.at) &&
-				score !== null &&
-				score <= config.adverseConfidenceAt &&
-				prev.signals?.classifierStatus === "ok" &&
-				prev.signals.classifierTier === "high" &&
-				prev.signals.confidenceScore === esc.confidenceScore
-			);
+			if (!strictCreator({ ...normalizedForInheritance(config)(prev) }, config)) return false;
+			return issued || strictCreator(prev, config);
 		}
-		return (
+		const heirShape =
 			typeof prev.inheritedFromId === "string" &&
 			prev.inheritedFromId.length > 0 &&
 			prev.inheritedFromId !== prev.id &&
-			(prev.decidingClassifier === "sticky" || prev.decidingClassifier === "direct-rule")
-		);
+			prev.escalationId !== `esc-${prev.id}` &&
+			(prev.decidingClassifier === "sticky" || prev.decidingClassifier === "direct-rule");
+		if (!heirShape) return false;
+		return issued || strictFirstHopHeir(prev);
 	};
 
 	const noSignals: RoutingSignals = {
@@ -362,6 +468,7 @@ export function routeTurn(
 		decidingClassifier: DecidingClassifier,
 		source: string,
 		extra: Partial<RoutingDecision> = {},
+		fallbackDecider: DecidingClassifier = "two-signal-gate",
 	): RoutingDecision => {
 		if (twoSignalWonder) {
 			const escalation = makeEscalation();
@@ -377,9 +484,11 @@ export function routeTurn(
 				},
 			);
 		}
+		// F-9: a gate-downgraded pin/rule keeps its deciding source instead
+		// of silently becoming a generic two-signal-gate turn.
 		return build(
 			"medium",
-			"two-signal-gate",
+			fallbackDecider,
 			`${source} Wonder requires the classifier's high tier AND an adverse confidence score; without both signals the turn lands on Default.`,
 			signals,
 			extra,
@@ -392,7 +501,7 @@ export function routeTurn(
 			return budgetDowngrade("pin", "Pinned to high, but budget exceeded: downgraded to Default.");
 		}
 		if (input.pinnedTier === "high") {
-			return gatedHigh("pin", "Explicitly pinned to Wonder.");
+			return gatedHigh("pin", "Explicitly pinned to Wonder.", {}, "pin");
 		}
 		return build(input.pinnedTier, "pin", heuristic.reasoning, signals);
 	}

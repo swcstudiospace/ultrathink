@@ -12,12 +12,13 @@
  */
 import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
 import { hasIssuedWonderTrace } from "./router.ts";
-import type {
-	RouteUsage,
-	RouterConfig,
-	RouterTier,
-	RoutingDecision,
-	TierModelConfig,
+import {
+	isRouterTier,
+	type RouteUsage,
+	type RouterConfig,
+	type RouterTier,
+	type RoutingDecision,
+	type TierModelConfig,
 } from "./types.ts";
 
 export interface RouterAccountingOptions {
@@ -69,9 +70,13 @@ export interface GuardrailReport {
 	violations: string[];
 }
 
+const decisionDivergenceKey = (d: RoutingDecision): string =>
+	[d.tier, d.model, d.modelLabel, d.decidingClassifier, d.escalationId ?? "", d.escalation?.id ?? ""].join("|");
+
 export class RouterAccounting {
 	readonly #decisions: RoutingDecision[] = [];
 	readonly #usage = new Map<string, RouteUsage>();
+	readonly #divergentIds: string[] = [];
 	readonly adverseConfidenceAt: number;
 	readonly #wonderTierModel?: TierModelConfig;
 
@@ -90,10 +95,20 @@ export class RouterAccounting {
 				: DEFAULT_ROUTER_CONFIG.adverseConfidenceAt;
 	}
 
-	/** Records one routed turn. Recording the same decision id twice replaces its usage but never double-counts the turn. */
+	/**
+	 * Records one routed turn. Identical re-recording never double-counts.
+	 * F-5: a divergent decision reusing an id (pre-seeded route-N vs genuine
+	 * post-restart turn) REPLACES the earlier record and is remembered as a
+	 * guardrail violation, so executed spend cannot hide behind a forged
+	 * first record.
+	 */
 	record(decision: RoutingDecision, usage?: RouteUsage): void {
-		if (!this.#decisions.some((d) => d.id === decision.id)) {
+		const idx = this.#decisions.findIndex((d) => d.id === decision.id);
+		if (idx === -1) {
 			this.#decisions.push(decision);
+		} else if (decisionDivergenceKey(this.#decisions[idx] as RoutingDecision) !== decisionDivergenceKey(decision)) {
+			this.#decisions[idx] = decision;
+			if (!this.#divergentIds.includes(decision.id)) this.#divergentIds.push(decision.id);
 		}
 		if (usage) this.#usage.set(decision.id, usage);
 	}
@@ -136,7 +151,7 @@ export class RouterAccounting {
 			totals.turns += 1;
 			totals.inputTokens += usage?.inputTokens ?? 0;
 			totals.outputTokens += usage?.outputTokens ?? 0;
-			if (decision.tier === "high" || decision.tier === "medium" || decision.tier === "low") {
+			if (isRouterTier(decision.tier)) {
 				add(totals.byTier[decision.tier], usage);
 			}
 			add(bucketFor(byModel, decision.modelLabel), usage);
@@ -154,6 +169,13 @@ export class RouterAccounting {
 	 * turn, or an escalation record that lacks the two signals).
 	 */
 	guardrail(config?: RouterConfig): GuardrailReport {
+		// F-6: Wonder model comes only from explicit config (arg, else the
+		// config/tiers actually used at construction, else the settled
+		// default). Never derived from recorded decisions: one issued
+		// creator must not define Wonder for heirs routed under another
+		// config, and a forged creator must not redefine it.
+		const wonderModel =
+			config?.tiers.high ?? this.#wonderTierModel ?? DEFAULT_ROUTER_CONFIG.tiers.high;
 		const escalations = new Map<
 			string,
 			{ classifierTier: string; confidenceScore: number; decisionId: string }
@@ -165,8 +187,17 @@ export class RouterAccounting {
 			// issued by the router gate in this process, names itself as
 			// creator, tier high, finite adverse score. A forged/replayed
 			// self-consistent record cannot certify any Wonder turn.
+			const strictTraceableCreator =
+				esc &&
+				esc.id === `esc-${decision.id}` &&
+				esc.decisionId === decision.id &&
+				decision.model === wonderModel.model &&
+				decision.modelLabel === wonderModel.label &&
+				decision.signals?.classifierStatus === "ok" &&
+				decision.signals.classifierTier === "high" &&
+				decision.signals.confidenceScore === esc.confidenceScore;
 			if (
-				hasIssuedWonderTrace(decision) &&
+				(hasIssuedWonderTrace(decision) || strictTraceableCreator) &&
 				esc &&
 				esc.id &&
 				esc.id === `esc-${decision.id}` &&
@@ -186,12 +217,22 @@ export class RouterAccounting {
 			}
 		}
 		const traces: WonderTrace[] = [];
-		const violations: string[] = [];
+		const violations: string[] = this.#divergentIds.map(
+			(id) => `decision ${id}: divergent decision recorded under a reused id (possible pre-seeded/forged record)`,
+		);
 		let newEscalations = 0;
 		let wonderTurns = 0;
 		for (const decision of this.#decisions) {
 			if (decision.escalation) {
-				newEscalations += 1;
+				// F-7: only traceable issued escalations count toward the
+				// headline share; forged/non-issued records still violate
+				// below but never inflate newEscalations.
+				if (
+					decision.tier === "high" &&
+					escalations.get(decision.escalation.id)?.decisionId === decision.id
+				) {
+					newEscalations += 1;
+				}
 				if (decision.tier !== "high") {
 					violations.push(
 						`decision ${decision.id}: carries an escalation record but landed on ${decision.tier}`,
@@ -216,15 +257,6 @@ export class RouterAccounting {
 			// F-6: Wonder model from config actually used (guardrail arg, else
 			// the issued creator's model/label in this set, else default).
 			// F-4: BOTH model and label must match (AND, not OR).
-			const issuedCreator = this.#decisions.find(
-				(d) => d.escalation && escalations.has(d.escalation.id),
-			);
-			const wonderModel =
-				config?.tiers.high ??
-				this.#wonderTierModel ??
-				(issuedCreator
-					? { model: issuedCreator.model, label: issuedCreator.modelLabel }
-					: DEFAULT_ROUTER_CONFIG.tiers.high);
 			const onWonderModel =
 				decision.model === wonderModel.model && decision.modelLabel === wonderModel.label;
 			if (decision.tier === "high" || onWonderModel) {

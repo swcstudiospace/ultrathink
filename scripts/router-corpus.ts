@@ -7,11 +7,21 @@
  * Usage: bun scripts/router-corpus.ts [report-path]
  */
 import { writeFileSync } from "node:fs";
+import { resolve, sep } from "node:path";
 import { buildGuardrailReport, RouterAccounting } from "../src/router/accounting.ts";
 import corpusCases from "../src/router/corpus-cases.json";
-import { buildCorpusReport, runCorpus, type CorpusCase } from "../src/router/corpus.ts";
+import { buildCorpusReport, runCorpus, validateCorpusCases } from "../src/router/corpus.ts";
 
-const cases = corpusCases as unknown as CorpusCase[];
+const cases = validateCorpusCases(corpusCases);
+
+/** F-12: report path must resolve inside the working tree to a .md/.txt file. */
+function validatedOutPath(arg: string): string {
+	const cwd = process.cwd();
+	const out = resolve(cwd, arg);
+	if (out !== cwd && !out.startsWith(cwd + sep)) throw new Error(`report path escapes work tree: ${arg}`);
+	if (!/\.(md|markdown|txt)$/i.test(out)) throw new Error(`report path must be .md/.txt: ${arg}`);
+	return out;
+}
 const decisions = runCorpus(cases);
 const accounting = new RouterAccounting();
 for (const decision of decisions.values()) accounting.record(decision);
@@ -22,8 +32,9 @@ const report = buildCorpusReport(
 );
 const out = process.argv[2];
 if (out) {
-	writeFileSync(out, report);
-	console.log(`corpus report written to ${out}`);
+	const dest = validatedOutPath(out);
+	writeFileSync(dest, report);
+	console.log(`corpus report written to ${dest}`);
 } else {
 	console.log(report);
 }

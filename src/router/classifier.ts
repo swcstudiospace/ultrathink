@@ -15,7 +15,7 @@
  * failed → "failed" (the router degrades the turn to Default; a classifier
  * failure never fails the turn and never escalates it).
  */
-import type { ClassifierOutcome, RouterPhase, RouterTier } from "./types.ts";
+import { isRouterTier, type ClassifierOutcome, type RouterPhase, type RouterTier } from "./types.ts";
 
 export interface ClassifierInput {
 	prompt: string;
@@ -26,6 +26,13 @@ export interface ClassifierInput {
 /** One classifier provider in the chain. Implementations must not throw; the chain also guards against those that do. */
 export interface TierClassifier {
 	readonly name: string;
+	/**
+	 * Provenance of the underlying implementation/model. Two providers with
+	 * the same non-empty sourceId are the same signal source: the chain never
+	 * grafts a confidence score from one onto the other's tier (independence
+	 * is a provenance check, not object identity or convention alone).
+	 */
+	readonly sourceId?: string;
 	classify(input: ClassifierInput): Promise<ClassifierOutcome>;
 }
 
@@ -43,23 +50,32 @@ export class ClassifierChain {
 	async classify(input: ClassifierInput): Promise<ClassifierOutcome> {
 		if (this.#providers.length === 0) return { status: "unavailable" };
 		let tierOutcome: Extract<ClassifierOutcome, { status: "ok" }> | undefined;
+		let tierProvider: TierClassifier | undefined;
 		for (const provider of this.#providers) {
 			try {
-				const outcome = await provider.classify(input);
+				// Fresh copy per provider: one provider cannot mutate the
+				// shared input another provider then reads.
+				const outcome = await provider.classify({ ...input });
 				if (outcome.status !== "ok") continue;
 				if (!tierOutcome) {
 					tierOutcome = outcome;
+					tierProvider = provider;
 					if (outcome.confidenceScore != null) return outcome;
 					// Tier signal only: keep looking for a confidence score from
-					// a *different* provider so one response cannot supply both
-					// Wonder signals (F-3). No donor → score stays null.
+					// an independent provider so one response cannot supply
+					// both Wonder signals (F-3). No donor -> score stays null.
 					continue;
 				}
-				// F-2: graft only from a donor that agrees on tier. A low
-				// donor's adverse score must never mint Wonder on a high
-				// tierOutcome (nor any cross-tier graft); keep looking for
-				// an agreeing donor, else the score stays null.
+				// F-2/F-3: graft only from a donor that (a) is a different
+				// provider object, (b) does not declare the same sourceId as
+				// the tier provider, and (c) agrees on tier.
+				const sameSource =
+					provider === tierProvider ||
+					(provider.sourceId !== undefined &&
+						provider.sourceId !== "" &&
+						provider.sourceId === tierProvider?.sourceId);
 				if (
+					!sameSource &&
 					tierOutcome.confidenceScore == null &&
 					outcome.confidenceScore != null &&
 					outcome.tier === tierOutcome.tier
@@ -105,20 +121,34 @@ export function redactSecrets(text: string): string {
 				/\b(sk-[A-Za-z0-9_-]{8,}|sk_live_[A-Za-z0-9_-]{8,}|rk_live_[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|gho_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|glpat-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{10,})\b/g,
 				"[REDACTED]",
 			)
-			// Credential-bearing URLs: scheme://token@host or scheme://user:pass@host
-			.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, "$1[REDACTED]@")
+			// Query-string secrets (incl. URL-encoded keys): ?token=..&access_token=..
 			.replace(
-				/((?:["']?[\w.-]*?(?:api[_-]?key|apikey|secret|password|passwd|token|authorization|private[_-]?key|access[_-]?key|credential|client[_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
+				/([?&][\w.%+-]*?(?:api[_-]?key|apikey|secret|password|passwd|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|credential)[\w.%+-]*=)[^&\s]+/gi,
 				"$1[REDACTED]",
 			)
-			// Keyword + whitespace value form (no := assignment), e.g. "token abc123..."
+			// Credential-bearing URLs: scheme://user:pass@host, //user:pass@host,
+			// or bare user:pass@host. A bare user@host (email-like) has no
+			// password colon and is left alone.
+			.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, "$1[REDACTED]@")
+			.replace(/(\/\/)[^\s/@:]+:[^\s/@]+@/gi, "$1[REDACTED]@")
+			.replace(/\b[\w.%+-]+:[^\s/@]{2,}@/g, "[REDACTED]@")
 			.replace(
-				/\b(api[_-]?key|apikey|secret|password|passwd|token|access[_-]?key|private[_-]?key|authorization|credentials?|client[_-]?secret)\b\s+(?:is\s+)?["']?[^\s,;}\]"']{4,}/gi,
+				/((?:["']?[\w.-]*?(?:api[_-]?key|apikey|secret|password|passwd|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|authorization|private[_-]?key|access[_-]?key|credential|client[_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
+				"$1[REDACTED]",
+			)
+			// Keyword + whitespace value form (no := assignment), quoted or bare,
+			// short values included: "password is x", token 'abc'.
+			.replace(
+				/\b(api[_-]?key|apikey|secret|password|passwd|access[_-]?token|refresh[_-]?token|token|auth|signature|session|cookie|access[_-]?key|private[_-]?key|authorization|credentials?|client[_-]?secret)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\s,;}\]"']{1,})/gi,
 				"$1 [REDACTED]",
 			)
-			// Bare opaque secrets with no keyword at all: long mixed letter+digit tokens.
+			// UUID-shaped keys and long hex tokens.
+			.replace(/\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g, "[REDACTED]")
+			.replace(/\b(?=[0-9a-fA-F]*[a-fA-F])(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{20,}\b/g, "[REDACTED]")
+			// Bare opaque secrets: mixed letter+digit tokens, incl. base64
+			// bodies ending in +/= padding at a boundary.
 			.replace(
-				/\b(?=[A-Za-z0-9_\-+/=]{24,}\b)(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_\-+/=]{24,}\b/g,
+				/\b(?=[A-Za-z0-9_\-+/=]{20,}(?![A-Za-z0-9_\-+/=]))(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_\-+/=]{20,}/g,
 				"[REDACTED]",
 			)
 	);
@@ -137,8 +167,16 @@ const TIER_CRITERIA: Record<RouterTier, string> = {
 	low: "Summaries, changelogs, formatting, quick explanations, small bounded transforms, or simple read-only lookups",
 };
 
-const isRouterTier = (value: unknown): value is RouterTier =>
-	value === "high" || value === "medium" || value === "low";
+const safeEmit = (
+	onEvent: ((event: JevAdapterEvent) => void) | undefined,
+	event: JevAdapterEvent,
+): void => {
+	try {
+		onEvent?.(event);
+	} catch {
+		// An event sink must never fail the classification.
+	}
+};
 
 /**
  * Builds the Jev tier classifier, or returns undefined when Jev is not
@@ -166,11 +204,11 @@ export function createJevTierClassifier(options: {
 	return {
 		name: "jev",
 		async classify(input: ClassifierInput): Promise<ClassifierOutcome> {
-			if (!canSendToJev?.(input)) {
-				onEvent?.({ kind: "failed", error: "jev egress not consented for this turn" });
-				return { status: "failed" };
-			}
 			try {
+				if (!canSendToJev?.(input)) {
+					safeEmit(onEvent, { kind: "failed", error: "jev egress not consented for this turn" });
+					return { status: "failed" };
+				}
 				const result = await decide({
 					state: {
 						prompt: redact(input.prompt).slice(0, 16_000),
@@ -191,17 +229,17 @@ export function createJevTierClassifier(options: {
 				});
 				const tier = result.answers.tier?.choice;
 				if (!isRouterTier(tier)) {
-					onEvent?.({ kind: "failed", error: "jev answer carried no usable tier choice" });
+					safeEmit(onEvent, { kind: "failed", error: "jev answer carried no usable tier choice" });
 					return { status: "failed" };
 				}
 				// F-3: Jev supplies ONLY the tier signal. The confidence signal
 				// must come from an independent provider (chain merge) - a
 				// single Jev response can never satisfy both Wonder signals.
 				const confidenceScore = null;
-				onEvent?.({ kind: "classified", tier, confidenceScore });
+				safeEmit(onEvent, { kind: "classified", tier, confidenceScore });
 				return { status: "ok", tier, confidenceScore };
 			} catch (error) {
-				onEvent?.({
+				safeEmit(onEvent, {
 					kind: "failed",
 					error: error instanceof Error ? error.message : String(error),
 				});

@@ -32,6 +32,33 @@ export interface CorpusCase {
 	expectedModel: string;
 	expectedDecidingClassifier: DecidingClassifier;
 	rationale: string;
+	/** Data-driven scenario links (F-13): previous case to continue, or phase of a synthetic previous decision. */
+	previousCaseId?: string;
+	previousPhase?: "planning" | "implementation" | "lightweight";
+}
+
+const isTier = (v: unknown): v is RouterTier => v === "high" || v === "medium" || v === "low";
+
+/** Runtime validation for corpus JSON (F-12): malformed cases fail loudly, never silently mis-route. */
+export function validateCorpusCases(value: unknown): CorpusCase[] {
+	if (!Array.isArray(value)) throw new TypeError("corpus cases must be an array");
+	for (let i = 0; i < value.length; i++) {
+		const c = value[i] as Record<string, unknown>;
+		const bad = (f: string): never => {
+			throw new TypeError(`corpus case[${i}] (${String(c?.id ?? "?")}): invalid ${f}`);
+		};
+		if (!c || typeof c !== "object") bad("case");
+		if (typeof c.id !== "string" || !c.id) bad("id");
+		if (typeof c.kind !== "string" || typeof c.prompt !== "string" || typeof c.rationale !== "string") bad("kind/prompt/rationale");
+		if (!(c.classifierTier === null || c.classifierTier === "FAIL" || isTier(c.classifierTier))) bad("classifierTier");
+		if (!(c.confidenceScore === null || (typeof c.confidenceScore === "number" && Number.isFinite(c.confidenceScore) && c.confidenceScore >= 0 && c.confidenceScore <= 1))) bad("confidenceScore");
+		if (typeof c.budgetExceeded !== "boolean" || typeof c.isContinuation !== "boolean") bad("budgetExceeded/isContinuation");
+		if (!isTier(c.expectedTier)) bad("expectedTier");
+		if (typeof c.expectedModel !== "string" || typeof c.expectedDecidingClassifier !== "string") bad("expectedModel/expectedDecidingClassifier");
+		if (c.previousCaseId !== undefined && typeof c.previousCaseId !== "string") bad("previousCaseId");
+		if (c.previousPhase !== undefined && !["planning", "implementation", "lightweight"].includes(c.previousPhase as string)) bad("previousPhase");
+	}
+	return value as CorpusCase[];
 }
 
 const outcomeFor = (c: CorpusCase): ClassifierOutcome => {
@@ -49,18 +76,30 @@ export function runCorpus(
 	cases: readonly CorpusCase[],
 	config: RouterConfig = DEFAULT_ROUTER_CONFIG,
 ): Map<string, RoutingDecision> {
+	validateCorpusCases(cases);
 	const decisions = new Map<string, RoutingDecision>();
 	for (const c of cases) {
 		let previousDecision: RoutingDecision | undefined;
-		if (c.id === "C14") previousDecision = decisions.get("C07");
-		if (c.id === "C15") previousDecision = decisions.get("C04");
-		if (c.id === "C23" || c.id === "C26") {
-			const seed = routeTurn(
-				{ prompt: "Continue the work.", classifier: { status: "unavailable" } },
-				config,
-				{ id: `${c.id}-prev`, now: 1 },
-			);
-			previousDecision = { ...seed, phase: c.id === "C23" ? "planning" : "implementation" };
+		// F-13: scenario links are data (previousCaseId/previousPhase in
+		// corpus-cases.json), never hardcoded case ids. The synthetic seed
+		// is a plain object: no routeTurn call, so no issued-trace ledger
+		// pollution across cases/tests.
+		if (c.previousCaseId) previousDecision = decisions.get(c.previousCaseId);
+		if (c.previousPhase) {
+			const tier: RouterTier =
+				c.previousPhase === "planning" ? "high" : c.previousPhase === "implementation" ? "medium" : "low";
+			previousDecision = {
+				id: `${c.id}-prev`,
+				tier,
+				phase: c.previousPhase,
+				modelLabel: config.tiers[tier].label,
+				model: config.tiers[tier].model,
+				decidingClassifier: "heuristics",
+				reasoning: "Synthetic corpus seed previous decision.",
+				signals: { heuristicTier: null, heuristicRule: null, classifierTier: null, classifierStatus: "unavailable", confidenceScore: null },
+				stickinessOverride: false,
+				timestamp: 1,
+			};
 		}
 		decisions.set(
 			c.id,

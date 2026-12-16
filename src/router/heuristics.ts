@@ -64,13 +64,16 @@ export const resolveAvailableTier = (
 export const countWords = (text: string): number => text.split(/\s+/).filter(Boolean).length;
 
 const hasMinLines = (text: string, minLines: number): boolean => {
+	if (text.length === 0) return false;
 	let newlines = 0;
 	let pos = 0;
 	while ((pos = text.indexOf("\n", pos)) !== -1) {
-		if (++newlines >= minLines - 1) return true;
-		pos++;
+		newlines += 1;
+		pos += 1;
 	}
-	return false;
+	// A trailing newline terminates the last line; it does not add one.
+	const lines = newlines + (text.endsWith("\n") ? 0 : 1);
+	return lines >= minLines;
 };
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -80,9 +83,17 @@ const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\
  * punctuated keywords match as substrings; single words must appear as whole
  * words, so "writes" does not fire the "write" implementation keyword.
  */
+const keywordPatternCache = new Map<string, RegExp>();
+
 export const containsKeyword = (text: string, keyword: string): boolean => {
 	if (/^[a-z0-9]+$/.test(keyword)) {
-		return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(keyword)}(?:[^a-z0-9]|$)`).test(text);
+		let pattern = keywordPatternCache.get(keyword);
+		if (!pattern) {
+			pattern = new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(keyword)}(?:[^a-z0-9]|$)`);
+			if (keywordPatternCache.size >= 512) keywordPatternCache.clear();
+			keywordPatternCache.set(keyword, pattern);
+		}
+		return pattern.test(text);
 	}
 	return text.includes(keyword);
 };

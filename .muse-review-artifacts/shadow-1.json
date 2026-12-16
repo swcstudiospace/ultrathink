@@ -1,16 +1,16 @@
 {
-  "briefHash": "c5d939ca6df28a7da513ba733cfc6e4863cb54b8040b8ee29e423e3186af8a4c",
+  "briefHash": "f9fc97c4319f8a9620da83015dd19f844bb4cab61609832c84e457fb58777b53",
   "verdict": {
-    "briefHash": "c5d939ca6df28a7da513ba733cfc6e4863cb54b8040b8ee29e423e3186af8a4c",
+    "briefHash": "f9fc97c4319f8a9620da83015dd19f844bb4cab61609832c84e457fb58777b53",
     "repo": "swcstudiospace/ultrathink",
     "pr": 536,
-    "headSha": "cd86031a9eccd823dc5de9c593129061ae040ac2",
+    "headSha": "d12f0a53f0f943e4e4775fd7d7ed95ab7a84c584",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 6,
+      "openMajors": 5,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "cd86031a9eccd823dc5de9c593129061ae040ac2",
+        "headSha": "d12f0a53f0f943e4e4775fd7d7ed95ab7a84c584",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/router.ts hasValidWonderTrace() inheritor branch: a restored tier=high decision with decidingClassifier sticky/direct-rule, Wonder model+label, inheritedFromId='x' and escalationId='esc-x' ",
-        "body": "src/router/router.ts hasValidWonderTrace() inheritor branch: a restored tier=high decision with decidingClassifier sticky/direct-rule, Wonder model+label, inheritedFromId='x' and escalationId='esc-x' passes with no creator escalation record or ledger binding; build() then stamps heirs with inheritedFromId=previous.id and the same escalationId, so a forged heir self-perpetuates Wonder indefinitely (budgetExceeded aside).",
+        "title": "src/router/router.ts mints predictable route-<n> ids (counter resets per process) and src/router/accounting.ts record() is first-wins per id: restored/forged low records pre-seeded with route-1, route",
+        "body": "src/router/router.ts mints predictable route-<n> ids (counter resets per process) and src/router/accounting.ts record() is first-wins per id: restored/forged low records pre-seeded with route-1, route-2, ... suppress genuine post-restart decisions with those ids, so genuine Wonder escalations never reach totals()/guardrail() (genuine usage still overwrites the forged record's usage).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "cd86031a9eccd823dc5de9c593129061ae040ac2",
+        "headSha": "d12f0a53f0f943e4e4775fd7d7ed95ab7a84c584",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/router.ts hasValidWonderTrace() creator branch and src/router/accounting.ts guardrail(): both accept a fully self-consistent forged creator (escalation id esc-<own id>, decisionId=self, cla",
-        "body": "src/router/router.ts hasValidWonderTrace() creator branch and src/router/accounting.ts guardrail(): both accept a fully self-consistent forged creator (escalation id esc-<own id>, decisionId=self, classifierTier high, adverse finite score, signals ok/high/same score, Wonder model/label) with no proof a gate ever ran; recording that creator makes guardrail() register its escalation id as traceable and certify its heirs with zero violations.",
+        "title": "src/router/router.ts registerIssuedWonderTrace() evicts the oldest issued-trace id once more than 4096 distinct ids are registered (one entry per sticky/direct heir): legitimate early Wonder creators/",
+        "body": "src/router/router.ts registerIssuedWonderTrace() evicts the oldest issued-trace id once more than 4096 distinct ids are registered (one entry per sticky/direct heir): legitimate early Wonder creators/heirs then lose hasIssuedWonderTrace(), guardrail() cannot register their escalation and reports the whole chain untraceable, and restores referencing evicted decisions downgrade to Default.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "cd86031a9eccd823dc5de9c593129061ae040ac2",
+        "headSha": "d12f0a53f0f943e4e4775fd7d7ed95ab7a84c584",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/router.ts routeTurn() direct/sticky branches via build(): previous.tier from a restored decision is used as config.tiers[tier].label/model in build() without ROUTER_TIERS vocabulary validat",
-        "body": "src/router/router.ts routeTurn() direct/sticky branches via build(): previous.tier from a restored decision is used as config.tiers[tier].label/model in build() without ROUTER_TIERS vocabulary validation, so a malformed tier such as 'enormous' throws TypeError instead of the stated fail-closed downgrade to Default and fails the turn.",
+        "title": "src/router/router.ts traceFingerprint() excludes model/modelLabel, but src/router/accounting.ts guardrail() derives wonderModel from the first issued creator's recorded model/modelLabel when no config",
+        "body": "src/router/router.ts traceFingerprint() excludes model/modelLabel, but src/router/accounting.ts guardrail() derives wonderModel from the first issued creator's recorded model/modelLabel when no config is supplied: rewriting those fields on recorded decisions keeps hasIssuedWonderTrace() true while totals()/guardrail() attribute Wonder turns to the rewritten model with no mismatch; with no issued creator in the set it instead falls back to DEFAULT_ROUTER_CONFIG.tiers.high and misses a custom-config Wonder model running on a medium/low decision.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "cd86031a9eccd823dc5de9c593129061ae040ac2",
+        "headSha": "d12f0a53f0f943e4e4775fd7d7ed95ab7a84c584",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/classifier.ts ClassifierChain.classify(): when the first ok outcome has confidenceScore null it grafts confidenceScore from a later provider regardless of that provider's tier (test expects",
-        "body": "src/router/classifier.ts ClassifierChain.classify(): when the first ok outcome has confidenceScore null it grafts confidenceScore from a later provider regardless of that provider's tier (test expects high/null + low/0.1 to merge to high/0.1), manufacturing classifier-high plus adverse-confidence agreement neither provider asserted and satisfying twoSignalWonder in router.ts; all providers also receive identical input, so signal independence/provenance is not established.",
+        "title": "src/router/classifier.ts createJevTierClassifier(): canSendToJev is checked outside the try block, so a throwing consent gate (or a throwing onEvent on the no-consent path) rejects classify() instead ",
+        "body": "src/router/classifier.ts createJevTierClassifier(): canSendToJev is checked outside the try block, so a throwing consent gate (or a throwing onEvent on the no-consent path) rejects classify() instead of returning {status: 'failed'}; ClassifierChain masks this, direct adapter callers do not.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "cd86031a9eccd823dc5de9c593129061ae040ac2",
+        "headSha": "d12f0a53f0f943e4e4775fd7d7ed95ab7a84c584",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/accounting.ts guardrail(): Wonder-model detection hardcodes DEFAULT_ROUTER_CONFIG.tiers.high instead of the RouterConfig used to route the recorded decisions, so with a custom tier configur",
-        "body": "src/router/accounting.ts guardrail(): Wonder-model detection hardcodes DEFAULT_ROUTER_CONFIG.tiers.high instead of the RouterConfig used to route the recorded decisions, so with a custom tier configuration a medium/low decision actually running the configured Wonder selector is not counted or traced as a Wonder turn.",
+        "title": "src/router/classifier.ts redactSecrets(): the URL-userinfo pattern requires scheme://, so schemeless/protocol-relative credentials such as user:hunter2@db.internal or //user:hunter2@db.internal pass u",
+        "body": "src/router/classifier.ts redactSecrets(): the URL-userinfo pattern requires scheme://, so schemeless/protocol-relative credentials such as user:hunter2@db.internal or //user:hunter2@db.internal pass unredacted to Jev on consented turns, despite the fail-closed comment claiming unknown credential shapes are redacted.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "cd86031a9eccd823dc5de9c593129061ae040ac2",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/router/classifier.ts redactSecrets(): there is no pattern for bare JWTs (eyJ...) or URL userinfo credentials (https://user:password@host); when jevEnabled is on and per-turn consent is given, thos",
-        "body": "src/router/classifier.ts redactSecrets(): there is no pattern for bare JWTs (eyJ...) or URL userinfo credentials (https://user:password@host); when jevEnabled is on and per-turn consent is given, those shapes in prompt/recentConversation egress unredacted to Jev/Decisions, as the existing patterns cover only PEM blocks, Bearer/Basic, known key prefixes, and keyword assignments.",
+        "headSha": "d12f0a53f0f943e4e4775fd7d7ed95ab7a84c584",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/router/accounting.ts"
+        },
+        "title": "Predictable restart-reset decision ids combined with first-wins ledger recording let a pre-seeded restored record suppress the genuine post-restart decision from accounting: the turn executes on Wonde",
+        "body": "Predictable restart-reset decision ids combined with first-wins ledger recording let a pre-seeded restored record suppress the genuine post-restart decision from accounting: the turn executes on Wonder while totals() and guardrail() only ever see the forged low-tier record.\n\nChain: 1. Attacker-influenced restored state is replayed into a fresh RouterAccounting and contains a benign record with id=route-1 (tier low, Spark model, no escalation), positioned before any genuine turn. 2. The host process restarts, resetting the process-local decisionCounter, and the first genuine turn is minted as route-1; if it legitimately earns Wonder, routeTurn returns a high/Wonder decision and the host executes it. 3. The host calls accounting.record(genuineWonder, usage): record() finds route-1 already present, discards the genuine decision from #decisions, and only overwrites the usage entry. 4. totals() buckets the turn under the forged record's low tier/model and guardrail() sees no Wonder turn and no violation. 5. Repeating for route-2, route-3, ..., every pre-claimed post-restart Wonder turn executes and spends while the ledger and guardrail report only the forged low-tier history.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/router.ts mints default ids from a process-local decisionCounter (route-<n>) that resets on restart, and src/router/accounting.ts RouterAccounting.record() keeps the first decision per id while replacing only its usage\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,16 +131,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "cd86031a9eccd823dc5de9c593129061ae040ac2",
+        "headSha": "d12f0a53f0f943e4e4775fd7d7ed95ab7a84c584",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/router/router.ts"
+          "path": "src/router/classifier.ts"
         },
-        "title": "hasValidWonderTrace validates only internal self-consistency of a restored previousDecision: a creator needs esc.id===esc-<id>, decisionId===id, classifierTier high, an adverse score, matching signals",
-        "body": "hasValidWonderTrace validates only internal self-consistency of a restored previousDecision: a creator needs esc.id===esc-<id>, decisionId===id, classifierTier high, an adverse score, matching signals.classifierTier/confidenceScore, and the configured Wonder model/label; an inheritor needs only escalationId===esc-<inheritedFromId>, a sticky/direct-rule decider, and the Wonder model/label. Every checked value is attacker-suppliable in restored RoutingDecision JSON and the expected model/label strings are public defaults. RouterAccounting.guardrail registers an escalation from the same self-asserted fields (esc.id===esc-<decision.id>, decisionId===id, high, finite adverse score) with no binding to a gate run or external ledger, so a forged creator+heir pair both executes and audits as legitimate.\n\nChain: 1. Attacker-controlled persisted/restored session state (branch/compaction restore) supplies a forged creator decision: id=C, tier=high, model/label exactly the default Wonder selector, signals={classifierStatus:ok, classifierTier:high, confidenceScore:0.1}, escalation={id:esc-C, decisionId:C, classifierTier:high, confidenceScore:0.1}, escalationId=esc-C. No classifier ever ran. 2. A tool-result continuation, retry, or direct compaction turn arrives; routeTurnWithClassifier skips the classifier and hasValidWonderTrace returns true on the creator branch because every field agrees with every other field. 3. build() stamps a genuine heir (inheritedFromId=C, escalationId=esc-C, decidingClassifier=sticky) and the host executes it on Muse Wonder; each heir passes the inheritor branch (escalationId===esc-<inheritedFromId>), so Wonder perpetuates across sticky-of-sticky turns, including turns whose tool output was never reclassified, with no per-escalation cap except a host budget flag. 4. When the restored records are replayed into RouterAccounting.record(), guardrail() registers esc-C from the forged creator alone, traces the creator as via=escalation and every heir as via=sticky, and reports zero violations: unauthorised Wonder execution and spend certified as compliant.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/accounting.ts guardrail() populates its traceable-escalation map solely from recorded decision.escalation fields gated on esc.id===esc-<decision.id> self-consistency, the same values the forged creator satisfies\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The two-signal Wonder gate's independence assumption fails when both classifier providers read the same untrusted input: a single prompt/tool-result injection can manufacture both the tier signal and ",
+        "body": "The two-signal Wonder gate's independence assumption fails when both classifier providers read the same untrusted input: a single prompt/tool-result injection can manufacture both the tier signal and the grafted confidence signal, mint a genuine issued escalation trace, and then perpetuate Wonder through sticky continuations that never reclassify, all certified clean by the guardrail.\n\nChain: 1. ClassifierChain.classify() passes the identical input object (prompt plus recentConversation/recentText, which can carry untrusted tool output) to every provider. 2. Injected text in that input steers the first provider (e.g. the tier-only Jev adapter, which always returns confidenceScore null) to high/null and steers a second provider reading the same injection to high/0.1. 3. The chain grafts the second provider's adverse score onto the first provider's tier because the graft rule only requires same-tier agreement, not independent inputs, producing classifier-high plus adverse-confidence agreement that neither the router nor the guardrail can distinguish from two genuinely independent signals. 4. routeTurn() mints a real escalation record and registers an issued Wonder trace; subsequent tool-result continuations take the sticky branch, skip the classifier entirely, and inherit Wonder turn after turn. 5. RouterAccounting.guardrail() traces every such turn to the issued creator with zero violations, so injected Wonder execution and spend audit as compliant.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/classifier.ts ClassifierChain.classify passes identical input to all providers and grafts same-tier confidence from a later provider, and src/router/router.ts sticky/direct branches inherit Wonder without re-running the classifier\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -148,37 +152,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "cd86031a9eccd823dc5de9c593129061ae040ac2",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/router/accounting.ts"
-        },
-        "title": "Default decision ids are a predictable process-local sequence (route-1, route-2, ...) that resets on restart, while RouterAccounting.record() is first-wins per id: a second record() with an existing i",
-        "body": "Default decision ids are a predictable process-local sequence (route-1, route-2, ...) that resets on restart, while RouterAccounting.record() is first-wins per id: a second record() with an existing id never replaces the stored decision (only usage is overwritten). A restored ledger containing pre-seeded low-tier records using the ids the restarted process will mint therefore suppresses the genuine decisions minted after restart, including genuine Wonder escalations, from totals() and guardrail() entirely.\n\nChain: 1. Attacker-influenced restored state is replayed into a fresh RouterAccounting on session restore and contains a benign record with id=route-1, tier=low, Spark model, no escalation, positioned before any genuine turn. 2. The host process restarts (counter resets to 0) and the first genuine no-explicit-id turn is minted as route-1; if that turn earns Wonder legitimately (e.g. injected text steers the classifier chain), routeTurn returns a high/Wonder decision and the host executes it. 3. The host calls accounting.record(genuineWonder, usage): record() sees route-1 already present, discards the genuine decision from #decisions, and only overwrites the usage entry. 4. totals() buckets the turn under the forged record's low tier/model and counts it once; guardrail() sees no Wonder turn, no escalation, and no violation. 5. Repeated for route-2, route-3, ..., every post-restart Wonder turn the attacker pre-claimed executes and spends on Wonder while the ledger and guardrail report show only the forged low-tier history: executed-cost invisibility that neither the id scheme nor the dedupe rule shows alone.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/router.ts mints default ids from a process-local decisionCounter (route-<n>) with no uniqueness across restarts, and accounting.ts record() keeps the first decision per id while replacing only its usage\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 536,
-        "headSha": "cd86031a9eccd823dc5de9c593129061ae040ac2",
+        "headSha": "d12f0a53f0f943e4e4775fd7d7ed95ab7a84c584",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/router/router.ts"
         },
-        "title": "build() dereferences config.tiers[tier].label/model with no vocabulary validation, and both the sticky branch (build(previous.tier)) and the direct branch (build(previous.tier ?? medium)) feed it the ",
-        "body": "build() dereferences config.tiers[tier].label/model with no vocabulary validation, and both the sticky branch (build(previous.tier)) and the direct branch (build(previous.tier ?? medium)) feed it the restored tier verbatim. Accounting.totals() explicitly validates the tier vocabulary because restored decisions carry attacker-influenced keys, but the routing path does not; a malformed tier throws a TypeError from inside routeTurn instead of the documented fail-closed downgrade to Default. The direct/compaction path, which would normally be the way to recover a session, shares the same dereference, so the poisoned previousDecision bricks continuations, retries, and compaction summaries alike.\n\nChain: 1. Restored RoutingDecision JSON carries tier=enormous (or any non-vocabulary string) as previousDecision, e.g. planted in persisted session state or a branched session. 2. The next tool-result continuation or retry reaches the sticky branch; tier is not high so no Wonder-trace downgrade fires, and build(previous.tier) evaluates config.tiers[enormous].label on undefined, throwing TypeError out of routeTurn instead of downgrading to Default. 3. The host retries the turn from the same restored state and hits the identical throw. 4. The user/host attempts recovery via a direct compaction request: the direct branch computes tier=previous.tier (enormous, not high, so no trace check) and calls build(tier), throwing the same TypeError before any summary is produced. 5. Every continuation, retry, and compaction attempt against the poisoned state crashes the turn until the stored decision is manually discarded: a single malformed restored field becomes a persistent, self-blocking session denial of service across all recovery paths.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/accounting.ts totals() validates decision.tier against high/medium/low before bucketing with a comment that restored decisions carry attacker-influenced keys, while router.ts build() and both inheritance branches perform no equivalent validation\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The F-1 remediation ledger binds Wonder inheritance only to a deterministic fingerprint of public decision fields, with no secret, MAC, or session binding: anyone who obtains one genuine Wonder decisi",
+        "body": "The F-1 remediation ledger binds Wonder inheritance only to a deterministic fingerprint of public decision fields, with no secret, MAC, or session binding: anyone who obtains one genuine Wonder decision record within the same host process can replay it as previousDecision in another branched/imported session, inherit Wonder indefinitely, and have the chain certified by the guardrail.\n\nChain: 1. A genuine Wonder decision record is persisted by the host as a router-decision entry and becomes available to an attacker via a branched session, shared/compaction restore state, or logs (all fields needed for the fingerprint are in the record itself). 2. The attacker supplies that exact record as previousDecision for a tool-result continuation or direct request in a different session of the same long-lived host process. 3. hasValidWonderTrace() passes because traceFingerprint() is a join of public copied fields (id, tier, decider, escalationId, inheritedFromId, timestamp, escalation and signal fields) matching the minted trace; model/phase are excluded and there is no session or secret binding to replay. 4. build() stamps a new heir with inheritedFromId and the same escalationId and registers it as issued, so sticky-of-sticky turns in the attacker's session perpetuate Wonder with no per-escalation cap beyond a host budget flag. 5. When the replayed creator and heirs are recorded, guardrail() chain-walks inheritedFromId to the creator's registered escalation and reports the replayed Wonder turns as legitimately traced with zero violations.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"src/router/router.ts issuedWonderTraces fingerprint is a deterministic join of public RoutingDecision fields with no secret or session binding, and src/router/accounting.ts guardrail() certifies heirs by walking inheritedFromId back to the recorded creator\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -196,7 +179,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.85"
+        "detail": "score 3 confidence 0.78"
       },
       {
         "stage": "claude",
@@ -325,14 +308,14 @@
         }
       ]
     },
-    "synthesisAt": 1797456272039,
-    "signature": "3b9a9d10e698b49b451533db8ed8743b24f59ee5e2cb08aa8cf88ae1f926da62"
+    "synthesisAt": 1797456733508,
+    "signature": "d5b577b9a7388a48b8a923e9c0751d7d322e73399a88243e625c469030de773f"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
+    "openMajors": 5,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -347,9 +330,9 @@
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 6,
-    "openMinors": 3,
-    "openNits": 0,
-    "minorDeduction": 1.5,
+    "openMinors": 11,
+    "openNits": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -372,32 +355,40 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/router/accounting.ts|security|Default decision ids are a predictable process-local sequence (route-1, route-2, ...) that resets on restart, while Rout",
-      "src/router/router.ts|security|build() dereferences config.tiers[tier].label/model with no vocabulary validation, and both the sticky branch (build(pre",
-      "src/router/router.ts|security|hasValidWonderTrace validates only internal self-consistency of a restored previousDecision: a creator needs esc.id===es",
-      "|correctness|src/router/accounting.ts guardrail(): Wonder-model detection hardcodes DEFAULT_ROUTER_CONFIG.tiers.high instead of the R",
-      "|correctness|src/router/classifier.ts ClassifierChain.classify(): when the first ok outcome has confidenceScore null it grafts confid",
-      "|correctness|src/router/classifier.ts redactSecrets(): there is no pattern for bare JWTs (eyJ...) or URL userinfo credentials (https:",
-      "|correctness|src/router/router.ts hasValidWonderTrace() creator branch and src/router/accounting.ts guardrail(): both accept a fully ",
-      "|correctness|src/router/router.ts hasValidWonderTrace() inheritor branch: a restored tier=high decision with decidingClassifier stick",
-      "|correctness|src/router/router.ts routeTurn() direct/sticky branches via build(): previous.tier from a restored decision is used as c"
+      "src/router/accounting.ts|security|Predictable restart-reset decision ids combined with first-wins ledger recording let a pre-seeded restored record suppre",
+      "src/router/classifier.ts|security|The two-signal Wonder gate's independence assumption fails when both classifier providers read the same untrusted input:",
+      "src/router/router.ts|security|The F-1 remediation ledger binds Wonder inheritance only to a deterministic fingerprint of public decision fields, with ",
+      "|correctness|src/router/classifier.ts createJevTierClassifier(): canSendToJev is checked outside the try block, so a throwing consent",
+      "|correctness|src/router/classifier.ts redactSecrets(): the URL-userinfo pattern requires scheme://, so schemeless/protocol-relative c",
+      "|correctness|src/router/router.ts mints predictable route-<n> ids (counter resets per process) and src/router/accounting.ts record() ",
+      "|correctness|src/router/router.ts registerIssuedWonderTrace() evicts the oldest issued-trace id once more than 4096 distinct ids are ",
+      "|correctness|src/router/router.ts traceFingerprint() excludes model/modelLabel, but src/router/accounting.ts guardrail() derives wond"
     ],
     "incumbentOnly": [
-      "src/router/accounting.ts|correctness|guardrail() determines Wonder model from DEFAULT_ROUTER_CONFIG.tiers.high instead of the config actually used to route, ",
-      "src/router/accounting.ts|security|guardrail() builds traceable-escalation map solely from recorded decisions' self-consistent escalation objects and trace",
-      "src/router/classifier.ts|correctness|ClassifierChain.classify grafts confidence from a later provider onto first provider's tier regardless of donor tier (te",
-      "src/router/classifier.ts|security|ClassifierChain grafts a confidence score from a later provider onto an earlier provider's tier-only outcome regardless ",
-      "src/router/classifier.ts|security|redactSecrets misses common credential shapes that egress to Jev after per-turn consent: credential-bearing URLs (https:",
-      "src/router/router.ts|correctness|Malformed restored previous.tier is not vocabulary-validated: direct branch sets tier=previous?.tier and sticky branch c",
-      "src/router/router.ts|security|The direct and sticky branches pass previous.tier from a restored decision straight into build()'s config.tiers[tier].la",
-      "src/router/router.ts|security|hasValidWonderTrace accepts a fully self-consistent forged creator (esc-<id> naming itself, high/adverse signals matchin",
-      "src/router/router.ts|security|hasValidWonderTrace creator branch only checks self-consistency of supplied fields (esc-<prev.id>, decisionId, high sign"
+      "scripts/check-deslop.ts|pattern-consistency|check-deslop.ts allowlists .muse-review-artifacts/shadow-1.json wholesale, disabling prose/deslop scanning for a generat",
+      "scripts/router-corpus.ts|security|scripts/router-corpus.ts writes report to argv[2] via writeFileSync without path validation — CI/local invocation with a",
+      "src/router/accounting.ts|correctness|guardrail() counts newEscalations from any decision.escalation presence, even forged/non-issued records, inflating share",
+      "src/router/accounting.ts|correctness|guardrail() wonder-model resolution falls back to issuedCreator model/label derived from recorded decisions when no conf",
+      "src/router/accounting.ts|security|Default decision ids remain predictable process-local route-N sequence resetting on restart, and RouterAccounting.record",
+      "src/router/accounting.ts|security|Executed Wonder spend can be made invisible to RouterAccounting by pre-claiming the predictable default decision ids aft",
+      "src/router/accounting.ts|security|The F-1 issued-trace fingerprint deliberately excludes model, modelLabel, phase and reasoning, while accounting.guardrai",
+      "src/router/classifier.ts|correctness|ClassifierChain.classify() returns the first ok outcome immediately if it has a score, without consulting later provider",
+      "src/router/classifier.ts|security|ClassifierChain.classify passes the identical ClassifierInput (prompt plus recentConversation) to every provider, then g",
+      "src/router/classifier.ts|security|redactSecrets bare opaque token regex requires >=24 chars with letter+digit and word boundary; many real secrets (short ",
+      "src/router/corpus.ts|test-quality|corpus runner hardcodes scenario previous decisions by case id (C14->C07, C23/C26 seeds) instead of data-driven fields i",
+      "src/router/heuristics.ts|optimisation|heuristics containsKeyword builds a new RegExp per keyword per call and decideHeuristics scans many keyword lists on eve",
+      "src/router/router.ts|correctness|issuedWonderTraces ledger is process-local only: hasValidWonderTrace() and guardrail() now require hasIssuedWonderTrace(",
+      "src/router/router.ts|correctness|routeTurnWithClassifier skips classifier when pinnedTier !== 'high', including pinnedTier undefined? No: check is pinned",
+      "src/router/router.ts|security|The issuance registry is a capped in-process Map (oldest id evicted past 4096 entries), but accounting.guardrail() consu",
+      "src/router/router.ts|security|build() safeTier fallback to medium then post-hoc if(!isRouterTier(decision.tier)) decision.tier='medium' does not fix m",
+      "src/router/router.ts|security|hasValidWonderTrace inheritor branch after issued-trace check no longer verifies escalationId === esc-<inheritedFromId> ",
+      "src/router/router.ts|security|traceFingerprint includes timestamp and escalation.at but issued traces are keyed by decision id with unbounded Set grow"
     ]
   },
   "perLens": [
@@ -410,7 +401,7 @@
     },
     {
       "lens": "ember",
-      "raised": 6,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -438,7 +429,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-536-cd86031a9ecc",
+    "runId": "ci-swcstudiospace/ultrathink-536-d12f0a53f0f9",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
