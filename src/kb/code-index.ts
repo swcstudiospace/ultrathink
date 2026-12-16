@@ -1004,7 +1004,10 @@ export function walkRepoSource(
 		// work (nested aliases would multiply visits combinatorially).
 		if (ancestors.includes(dirKey)) return;
 		if (visitedDirs.has(dirKey)) return;
-		visitedDirs.add(dirKey);
+		// A root `kb` alias visit suppresses every file via the logical kb
+		// guard below, so it must not mark the canonical target visited:
+		// the later canonical visit is the only one that can report it.
+		if (!(logicalRel[0] === "kb" && logicalRel.length > 0)) visitedDirs.add(dirKey);
 		const childAncestors = [...ancestors, dirKey];
 		const entries = readdirSync(dir, { withFileTypes: true })
 			.slice()
@@ -1849,6 +1852,13 @@ export interface BuildUnifiedIndexDeps {
 	 */
 	pinnedHeadPaths?: ReadonlySet<string>;
 	pinnedHeadText?: (relPath: string) => string | null;
+	/**
+	 * Recorded gitlink paths in the pin. A gitlink path legitimately has no
+	 * walked file or HEAD blob text (even when its uninitialized placeholder
+	 * directory is absent), unlike an oversize blob whose text is also null:
+	 * only gitlink directories/absences stay exempt from pinned coverage.
+	 */
+	pinnedGitlinkPaths?: ReadonlySet<string>;
 	/** Overrides the clock (tests plant a fixed time). */
 	now?: () => Date;
 	/** Lock-holder label, defaulting to `process.pid`. */
@@ -2017,21 +2027,42 @@ export async function buildUnifiedIndex(
 							`${path} is ${probeSize} bytes (maxFileBytes=${budgets.maxFileBytes})`,
 						);
 					if (probeSize === null) {
+						const gitlinks = deps.pinnedGitlinkPaths;
+						// Recorded gitlink: legitimately un-walked whether its
+						// placeholder dir is present, empty, or absent entirely.
+						if (gitlinks?.has(path)) continue;
 						let exempt = false;
+						let isDirectory = false;
 						try {
-							const st = lstatSync(rawRepoJoin(rootReal, repoRelSegs(path)));
-							if (st.isDirectory()) exempt = true;
-							else if (st.isSymbolicLink()) {
+							const rawPath = rawRepoJoin(rootReal, repoRelSegs(path));
+							const st = lstatSync(rawPath);
+							if (st.isDirectory()) {
+								isDirectory = true;
+								// Legacy pin (no gitlink set): only an initialized
+								// submodule dir (its own .git) counts as a gitlink.
+								exempt = gitlinks === undefined && existsSync(join(rawPath, ".git"));
+							} else if (st.isSymbolicLink()) {
 								try {
-									repoRealpathSync(rawRepoJoin(rootReal, repoRelSegs(path)));
+									repoRealpathSync(rawPath);
 								} catch {
 									exempt = true; // dangling symlink: no HEAD blob text
 								}
 							}
 						} catch {
-							exempt = false; // missing: fail closed below
+							// Missing entry: a legacy pin (no gitlink set) treats a
+							// null-text absence as an absent gitlink placeholder;
+							// with a gitlink set, a missing non-gitlink fails closed.
+							exempt = gitlinks === undefined;
 						}
 						if (exempt) continue;
+						// Null text at a non-gitlink directory is an oversize HEAD
+						// blob swapped to a directory: refuse as over-budget (as
+						// generations.ts coverage does), never silently omit it.
+						if (isDirectory)
+							throw new OverBudgetError(
+								"file-too-large",
+								`${path} pinned HEAD blob exceeds maxFileBytes=${budgets.maxFileBytes} (path is now a directory)`,
+							);
 					}
 					throw new Error(
 						`file ${path} is in the HEAD pin but was not walked/read for indexing; refusing to silently omit it under the build head`,

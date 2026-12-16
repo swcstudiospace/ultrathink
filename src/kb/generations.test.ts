@@ -1312,6 +1312,66 @@ PRAGMA user_version = 1;
 		expect(manifest.generation).toBe(0);
 	});
 
+	test("round2: root kb symlink alias does not hide the canonical tree from the walk", () => {
+		const root = mkdtempSync(join(tmpdir(), "kb-gen-kbsym-"));
+		mkdirSync(join(root, "knowledge"), { recursive: true });
+		writeFileSync(join(root, "knowledge", "a.ts"), "export const a = 1;\n");
+		symlinkSync(join(root, "knowledge"), join(root, "kb"));
+		const walked = walkRepoSource(root).map((f) => f.path);
+		expect(walked).toContain("knowledge/a.ts");
+		expect(walked.some((p) => p.startsWith("kb/"))).toBe(false);
+	});
+
+	test("round2: absent uninitialized submodule placeholder does not refuse bootstrap", async () => {
+		const { root } = makeSubmoduleRepo();
+		git(root, "submodule", "deinit", "-f", "-q", "vendor/sub");
+		rmSync(join(root, "vendor", "sub"), { recursive: true, force: true });
+		const manifest = await bootstrapGenerations(kbDir(), root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		});
+		expect(manifest.generation).toBe(0);
+	});
+
+	test("round2: credentialed origin never leaks into the recorded repo slug", async () => {
+		const first = makeRepo({ "src/app.ts": APP_V1 });
+		git(first.root, "remote", "add", "origin", "https://user:passw0rd@git.example.com:8443/org/repo.git");
+		const manifest = await bootstrapGenerations(kbDir(), first.root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		});
+		expect(manifest.repo).toBe("org/repo");
+		expect(JSON.stringify(manifest)).not.toContain("passw0rd");
+		const second = makeRepo({ "src/app.ts": APP_V1 });
+		git(second.root, "remote", "add", "origin", "https://TOKEN@git.example.com/repo.git");
+		const manifest2 = await bootstrapGenerations(kbDir(), second.root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		});
+		expect(manifest2.repo).toBe(basename(second.root));
+		expect(JSON.stringify(manifest2)).not.toContain("TOKEN");
+	});
+
+	test("round2: oversize pinned blob swapped to a directory refuses as over-budget", async () => {
+		const { buildUnifiedIndex } = await import("./code-index.ts");
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		mkdirSync(join(root, "src", "blob.ts"), { recursive: true });
+		const error = await buildUnifiedIndex({
+			repoRoot: root,
+			dbPath: join(kbDir(), "index.db"),
+			embed: fakeEmbed(),
+			pinnedHeadPaths: new Set(["src/app.ts", "src/blob.ts"]),
+			pinnedHeadText: (p) => (p === "src/blob.ts" ? null : APP_V1),
+			pinnedGitlinkPaths: new Set(),
+			now: () => NOW,
+		}).then(
+			() => undefined,
+			(e: unknown) => e,
+		);
+		expect(error).toBeInstanceOf(OverBudgetError);
+		expect((error as OverBudgetError).reason).toBe("file-too-large");
+	});
+
 	test("F-16: gitlink rename does not delete a regular file reusing the old path", async () => {
 		const sub = makeRepo({ "src/sub.ts": "export const sub = 1;\n" });
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });

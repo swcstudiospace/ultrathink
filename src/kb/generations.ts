@@ -87,6 +87,8 @@ interface HeadTreeEntry {
 /** HEAD pin for a generation build/apply: tracked paths + blob text by path. */
 interface HeadPin {
 	paths: ReadonlySet<string>;
+	/** Recorded gitlink paths: no blob text and legitimately un-walked. */
+	gitlinks: ReadonlySet<string>;
 	text: (relPath: string) => string | null;
 }
 
@@ -509,6 +511,7 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		return best;
 	};
 	const paths = new Set<string>();
+	const gitlinks = new Set<string>();
 	// F-16: ancestor guard like walkRepoSource: a symlink expansion that
 	// re-enters this same (physical repo root, commit) under a longer alias
 	// prefix (e.g. a submodule-internal `loop -> ../` containing the gitlink
@@ -541,6 +544,7 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 				// Record the gitlink path itself (F-18): a remote doc colliding
 				// with it has no HEAD blob text and must fail closed at pin time.
 				paths.add(full);
+				gitlinks.add(full);
 				const subRoot = join(repoRoot, ...p.split("/"));
 				if (existsSync(join(subRoot, ".git"))) collect(subRoot, entry.oid, full);
 			} else paths.add(full);
@@ -693,7 +697,7 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		collectStack.pop();
 	};
 	collect(rootAbs, headSha, "");
-	return { paths, text: (relPath) => resolveInTree(rootAbs, headSha, relPath, new Set()) };
+	return { paths, gitlinks, text: (relPath) => resolveInTree(rootAbs, headSha, relPath, new Set()) };
 }
 /** Default oversize threshold: a changed set over this fraction of indexed files escalates. */
 const DEFAULT_OVERSIZE_FRACTION = 0.35;
@@ -1892,14 +1896,37 @@ function assertBundleFolded(bundlePath: string): void {
 
 /** Best-effort `org/name` from the repo's origin remote; "" when unavailable. */
 function deriveRepoSlug(repoRoot: string): string {
+	const fallback = basename(resolve(repoRoot));
 	try {
 		const url = gitOut(repoRoot, ["remote", "get-url", "origin"]).trim();
-		const match = /([^/:]+)\/([^/]+?)(?:\.git)?$/.exec(url);
-		if (match) return `${match[1]}/${match[2]}`;
+		let pathPart: string | null = null;
+		const scpLike = /^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:(.+)$/.exec(url);
+		if (scpLike) {
+			pathPart = scpLike[1] as string;
+		} else if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(url)) {
+			// URL parsing drops scheme, userinfo (credentials) and port, so a
+			// credentialed authority can never leak into the recorded slug.
+			pathPart = new URL(url).pathname;
+		} else if (url !== "" && !url.includes("@")) {
+			pathPart = url; // plain local path remote
+		}
+		if (pathPart !== null) {
+			const segments = pathPart
+				.replace(/\/+$/, "")
+				.replace(/\.git$/, "")
+				.split("/")
+				.filter((s) => s !== "" && s !== "." && s !== "..");
+			if (segments.length >= 2) {
+				const slug = `${segments[segments.length - 2]}/${segments[segments.length - 1]}`;
+				// Validate before recording: anything credential/host-shaped
+				// (e.g. containing @ or :) falls back to the directory name.
+				if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(slug)) return slug;
+			}
+		}
 	} catch {
-		// No remote: fall through to the directory name.
+		// No usable remote: fall through to the directory name.
 	}
-	return basename(resolve(repoRoot));
+	return fallback;
 }
 
 /**
@@ -2832,6 +2859,7 @@ export async function bootstrapGenerations(
 				batchSize: deps.batchSize,
 				pinnedHeadPaths: bootstrapPin.paths,
 				pinnedHeadText: bootstrapPin.text,
+				pinnedGitlinkPaths: bootstrapPin.gitlinks,
 				now,
 				pid,
 			});
@@ -3309,6 +3337,7 @@ export async function applyGeneration(
 					gitHead: opts.headSha,
 					pinnedHeadPaths: escalatedPin.paths,
 					pinnedHeadText: escalatedPin.text,
+					pinnedGitlinkPaths: escalatedPin.gitlinks,
 					now,
 					pid,
 				});
