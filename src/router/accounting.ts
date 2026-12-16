@@ -11,11 +11,22 @@
  * is a guardrail violation, whatever tier the run reported for it.
  */
 import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
-import type { RouteUsage, RouterConfig, RouterTier, RoutingDecision } from "./types.ts";
+import { hasIssuedWonderTrace } from "./router.ts";
+import type {
+	RouteUsage,
+	RouterConfig,
+	RouterTier,
+	RoutingDecision,
+	TierModelConfig,
+} from "./types.ts";
 
 export interface RouterAccountingOptions {
 	/** Adverse line: an escalation score must be finite and at or below this to trace a Wonder turn. */
 	adverseConfidenceAt?: number;
+	/** F-6: config actually used to route; its tiers.high defines the Wonder model for the guardrail. */
+	config?: RouterConfig;
+	/** F-6: tier models actually used to route (takes precedence over config/default). */
+	tiers?: Record<RouterTier, TierModelConfig>;
 }
 
 export interface BucketTotals {
@@ -62,10 +73,16 @@ export class RouterAccounting {
 	readonly #decisions: RoutingDecision[] = [];
 	readonly #usage = new Map<string, RouteUsage>();
 	readonly adverseConfidenceAt: number;
+	readonly #wonderTierModel?: TierModelConfig;
 
 	constructor(
 		options?: RouterAccountingOptions | Pick<RouterConfig, "adverseConfidenceAt"> | number,
 	) {
+		if (typeof options !== "number" && options && "config" in options && options.config) {
+			this.#wonderTierModel = options.config.tiers.high;
+		} else if (typeof options !== "number" && options && "tiers" in options && options.tiers) {
+			this.#wonderTierModel = options.tiers.high;
+		}
 		const threshold = typeof options === "number" ? options : options?.adverseConfidenceAt;
 		this.adverseConfidenceAt =
 			typeof threshold === "number" && Number.isFinite(threshold)
@@ -136,15 +153,20 @@ export class RouterAccounting {
 	 * escalation record, and lists every violation (an untraceable Wonder
 	 * turn, or an escalation record that lacks the two signals).
 	 */
-	guardrail(): GuardrailReport {
-		const escalations = new Map<string, { classifierTier: string; confidenceScore: number }>();
+	guardrail(config?: RouterConfig): GuardrailReport {
+		const escalations = new Map<
+			string,
+			{ classifierTier: string; confidenceScore: number; decisionId: string }
+		>();
+		const byId = new Map(this.#decisions.map((d) => [d.id, d]));
 		for (const decision of this.#decisions) {
 			const esc = decision.escalation;
-			// Only a genuine creator record registers as traceable (F-1): the
-			// decision must name itself as creator and carry tier high with a
-			// finite adverse score. A forged/self-traced record cannot trace
-			// its own (or any) Wonder turn.
+			// Only a genuine creator record registers as traceable (F-1/F-4):
+			// issued by the router gate in this process, names itself as
+			// creator, tier high, finite adverse score. A forged/replayed
+			// self-consistent record cannot certify any Wonder turn.
 			if (
+				hasIssuedWonderTrace(decision) &&
 				esc &&
 				esc.id &&
 				esc.id === `esc-${decision.id}` &&
@@ -159,6 +181,7 @@ export class RouterAccounting {
 				escalations.set(esc.id, {
 					classifierTier: esc.classifierTier,
 					confidenceScore: esc.confidenceScore,
+					decisionId: decision.id,
 				});
 			}
 		}
@@ -190,13 +213,57 @@ export class RouterAccounting {
 			// model/modelLabel is the configured Wonder selector counts as a
 			// Wonder turn and must trace like any other; a traced turn whose
 			// tier and model disagree is a mismatch violation.
-			const wonderModel = DEFAULT_ROUTER_CONFIG.tiers.high;
+			// F-6: Wonder model from config actually used (guardrail arg, else
+			// the issued creator's model/label in this set, else default).
+			// F-4: BOTH model and label must match (AND, not OR).
+			const issuedCreator = this.#decisions.find(
+				(d) => d.escalation && escalations.has(d.escalation.id),
+			);
+			const wonderModel =
+				config?.tiers.high ??
+				this.#wonderTierModel ??
+				(issuedCreator
+					? { model: issuedCreator.model, label: issuedCreator.modelLabel }
+					: DEFAULT_ROUTER_CONFIG.tiers.high);
 			const onWonderModel =
-				decision.model === wonderModel.model || decision.modelLabel === wonderModel.label;
+				decision.model === wonderModel.model && decision.modelLabel === wonderModel.label;
 			if (decision.tier === "high" || onWonderModel) {
 				wonderTurns += 1;
 				const escalationId = decision.escalationId;
-				if (!escalationId || !escalations.has(escalationId)) {
+				const record0 = escalationId ? escalations.get(escalationId) : undefined;
+				// F-4 linkage: creators trace to themselves; heirs must be
+				// issued sticky/direct traces whose inheritedFromId chain
+				// (through recorded decisions) reaches the creator.
+				let traceable = false;
+				if (escalationId && record0) {
+					if (decision.escalation) {
+						traceable =
+							decision.escalation.id === escalationId &&
+							record0.decisionId === decision.id &&
+							hasIssuedWonderTrace(decision);
+					} else if (
+						(decision.decidingClassifier === "sticky" ||
+							decision.decidingClassifier === "direct-rule") &&
+						typeof decision.inheritedFromId === "string" &&
+						decision.inheritedFromId.length > 0 &&
+						hasIssuedWonderTrace(decision)
+					) {
+						let curId: string | undefined = decision.inheritedFromId;
+						const seen = new Set<string>();
+						while (curId && !seen.has(curId) && seen.size <= byId.size) {
+							seen.add(curId);
+							const cur = byId.get(curId);
+							if (!cur) break;
+							if (cur.id === record0.decisionId && cur.escalation?.id === escalationId) {
+								traceable = true;
+								break;
+							}
+							if (cur.escalation) break;
+							curId = cur.inheritedFromId;
+						}
+					}
+				}
+				if (!escalationId || !record0 || !traceable) {
 					violations.push(
 						`decision ${decision.id}: landed on Wonder with no traceable escalation record`,
 					);

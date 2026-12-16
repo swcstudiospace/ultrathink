@@ -53,6 +53,66 @@ export interface RouteMeta {
 const sanitizeScore = (score: number | null | undefined): number | null =>
 	typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1 ? score : null;
 
+const isRouterTier = (value: unknown): value is RouterTier =>
+	value === "high" || value === "medium" || value === "low";
+
+/**
+ * Process-local ledger of Wonder traces this module actually issued (F-1).
+ * A restored/forged decision is data anyone can fabricate self-consistently,
+ * so self-consistency alone never traces Wonder: the decision (creator or
+ * heir, as stamped by build() below) must fingerprint-match a trace minted
+ * by a real gate run in this process. Model/label/phase/reasoning are
+ * excluded - sticky/direct re-derive them from config and never trust the
+ * supplied copies. Restored traces from a prior process fail closed to
+ * Default (a downgrade, never a failed turn).
+ */
+const TRACE_FIELD_SEPARATOR = "";
+const traceFingerprint = (d: RoutingDecision): string =>
+	[
+		d.id,
+		d.tier,
+		d.decidingClassifier,
+		d.escalationId ?? "",
+		d.inheritedFromId ?? "",
+		String(d.stickinessOverride),
+		String(d.timestamp),
+		d.escalation?.id ?? "",
+		d.escalation?.decisionId ?? "",
+		d.escalation?.classifierTier ?? "",
+		String(d.escalation?.confidenceScore ?? ""),
+		String(d.escalation?.at ?? ""),
+		d.signals?.classifierTier ?? "",
+		d.signals?.classifierStatus ?? "",
+		String(d.signals?.confidenceScore ?? ""),
+		d.signals?.heuristicTier ?? "",
+		d.signals?.heuristicRule ?? "",
+	].join(TRACE_FIELD_SEPARATOR);
+
+const issuedWonderTraces = new Map<string, Set<string>>();
+
+const registerIssuedWonderTrace = (d: RoutingDecision): void => {
+	if (d.tier !== "high" || (!d.escalation && !d.escalationId)) return;
+	if (issuedWonderTraces.size > 4096) {
+		const oldest = issuedWonderTraces.keys().next().value;
+		if (oldest !== undefined) issuedWonderTraces.delete(oldest);
+	}
+	let set = issuedWonderTraces.get(d.id);
+	if (!set) {
+		set = new Set();
+		issuedWonderTraces.set(d.id, set);
+	}
+	set.add(traceFingerprint(d));
+};
+
+/** True iff this module minted this exact Wonder trace in this process (accounting guardrail consumes this). */
+export function hasIssuedWonderTrace(d: RoutingDecision): boolean {
+	try {
+		return issuedWonderTraces.get(d.id)?.has(traceFingerprint(d)) ?? false;
+	} catch {
+		return false;
+	}
+}
+
 export function routeTurn(
 	input: RouteTurnInput,
 	config: RouterConfig,
@@ -68,19 +128,29 @@ export function routeTurn(
 		reasoning: string,
 		signals: RoutingSignals,
 		extra: Partial<RoutingDecision> = {},
-	): RoutingDecision => ({
-		id,
-		tier,
-		phase: phaseForTier(tier),
-		modelLabel: tierConfig(tier).label,
-		model: tierConfig(tier).model,
-		decidingClassifier,
-		reasoning,
-		signals,
-		stickinessOverride: false,
-		timestamp: now,
-		...extra,
-	});
+	): RoutingDecision => {
+		// F-3: a restored previous.tier may sit outside the vocabulary;
+		// fail closed to Default instead of dereferencing tiers[bogus].
+		const safeTier: RouterTier = isRouterTier(tier) ? tier : "medium";
+		const decision: RoutingDecision = {
+			id,
+			tier: safeTier,
+			phase: phaseForTier(safeTier),
+			modelLabel: tierConfig(safeTier).label,
+			model: tierConfig(safeTier).model,
+			decidingClassifier,
+			reasoning,
+			signals,
+			stickinessOverride: false,
+			timestamp: now,
+			...extra,
+		};
+		// A caller-supplied extra.tier must never smuggle a bogus/forgeable
+		// tier past the vocabulary check above.
+		if (!isRouterTier(decision.tier)) decision.tier = "medium";
+		registerIssuedWonderTrace(decision);
+		return decision;
+	};
 
 	// Fail-closed Wonder-trace validation (F-1): a previous high decision may
 	// be inherited only on independent in-record evidence, never on a
@@ -94,9 +164,14 @@ export function routeTurn(
 	// pairing such as esc-x/anything satisfies none of this and cannot
 	// perpetuate Wonder through heirs it stamps.
 	const hasValidWonderTrace = (prev: RoutingDecision): boolean => {
-		if (!prev.escalationId || prev.tier !== "high") return false;
-		const highModel = config.tiers.high;
-		const onWonderModel = prev.model === highModel.model && prev.modelLabel === highModel.label;
+		if (!prev || !isRouterTier(prev.tier) || prev.tier !== "high" || !prev.escalationId) return false;
+		// F-1: binding to an actual gate run. Self-consistent supplied fields
+		// (esc-<prev.id>, decisionId, signals, public model/label) are all
+		// forgeable in a restored decision; only a trace this module minted
+		// in this process (ledger above) may be inherited. This also stops
+		// build() stamping a forged heir into a self-perpetuating chain:
+		// forged heirs are never registered, so the next turn downgrades.
+		if (!hasIssuedWonderTrace(prev)) return false;
 		const esc = prev.escalation;
 		if (esc) {
 			const score = sanitizeScore(esc.confidenceScore);
@@ -105,21 +180,20 @@ export function routeTurn(
 				esc.id === `esc-${prev.id}` &&
 				esc.classifierTier === "high" &&
 				esc.decisionId === prev.id &&
+				typeof esc.at === "number" &&
+				Number.isFinite(esc.at) &&
 				score !== null &&
 				score <= config.adverseConfidenceAt &&
 				prev.signals?.classifierStatus === "ok" &&
 				prev.signals.classifierTier === "high" &&
-				prev.signals.confidenceScore === esc.confidenceScore &&
-				onWonderModel
+				prev.signals.confidenceScore === esc.confidenceScore
 			);
 		}
 		return (
 			typeof prev.inheritedFromId === "string" &&
 			prev.inheritedFromId.length > 0 &&
 			prev.inheritedFromId !== prev.id &&
-			prev.escalationId === `esc-${prev.inheritedFromId}` &&
-			(prev.decidingClassifier === "sticky" || prev.decidingClassifier === "direct-rule") &&
-			onWonderModel
+			(prev.decidingClassifier === "sticky" || prev.decidingClassifier === "direct-rule")
 		);
 	};
 
@@ -146,7 +220,9 @@ export function routeTurn(
 	// exactly like a sticky continuation, so it never lands untraceable.
 	if (input.reason === "direct") {
 		const previous = input.previousDecision;
-		const tier = previous?.tier ?? "medium";
+		// F-3: malformed restored tier fails closed to Default, never throws.
+		const tier: RouterTier =
+			previous && isRouterTier(previous.tier) ? previous.tier : "medium";
 		if (tier === "high" && input.budgetExceeded) {
 			return build(
 				"medium",
@@ -195,6 +271,13 @@ export function routeTurn(
 			classifierStatus: "unavailable",
 			confidenceScore: null,
 		};
+		if (!isRouterTier(previous.tier)) {
+			// F-3: malformed restored tier fails closed to Default.
+			return build("medium", "sticky", "Sticky continuation: the previous decision carries a malformed tier outside the high/medium/low vocabulary; downgraded to Default.", signals, {
+				stickinessOverride: true,
+				inheritedFromId: previous.id,
+			});
+		}
 		if (input.budgetExceeded && previous.tier === "high") {
 			return build(
 				"medium",

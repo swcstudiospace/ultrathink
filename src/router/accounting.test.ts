@@ -104,12 +104,30 @@ describe("guardrail", () => {
 
 	test("the adverse threshold is configurable on the accounting", () => {
 		const accounting = new RouterAccounting({ adverseConfidenceAt: 0.95 });
-		const base = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, cfg, { id: "ok95" });
-		accounting.record({
-			...base,
-			escalation: base.escalation ? { ...base.escalation, confidenceScore: 0.9 } : base.escalation,
-		});
+		const wideCfg = { ...cfg, adverseConfidenceAt: 0.95 };
+		accounting.record(routeTurn({ prompt: "hard", classifier: ok("high", 0.9) }, wideCfg, { id: "ok95" }));
 		expect(accounting.guardrail().violations).toEqual([]);
+	});
+
+	test("F-5/F-6: custom Wonder config traces clean; forged heir without linkage violates", () => {
+		const custom = {
+			...cfg,
+			tiers: { ...cfg.tiers, high: { label: "Custom Wonder", model: "custom/wonder-1" } },
+		};
+		const accounting = new RouterAccounting({ config: custom });
+		const wonder = routeTurn({ prompt: "hard", classifier: ok("high", 0.1) }, custom, { id: "cw1" });
+		const sticky = routeTurn(
+			{ prompt: "log", trailingToolResult: true, previousDecision: wonder, classifier: { status: "unavailable" } },
+			custom,
+			{ id: "cw2" },
+		);
+		accounting.record(wonder);
+		accounting.record(sticky);
+		expect(accounting.guardrail().violations).toEqual([]);
+		expect(accounting.guardrail(custom).violations).toEqual([]);
+		const forged = new RouterAccounting({ config: custom });
+		forged.record({ ...sticky, inheritedFromId: "ghost" });
+		expect(forged.guardrail().violations.length).toBeGreaterThan(0);
 	});
 
 	test("a Wonder turn with no escalation record is a violation", () => {

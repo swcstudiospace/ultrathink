@@ -39,12 +39,22 @@ describe("classifier chain", () => {
 		});
 	});
 
-	test("F-3: a tier-only outcome merges confidence only from a different provider", async () => {
-		const chain = new ClassifierChain([
+	test("F-2/F-3: confidence grafts only from a different provider agreeing on tier", async () => {
+		const disagree = new ClassifierChain([
 			stub({ status: "ok", tier: "high", confidenceScore: null }),
 			stub({ status: "ok", tier: "low", confidenceScore: 0.1 }),
 		]);
-		expect(await chain.classify({ prompt: "x" })).toEqual({
+		expect(await disagree.classify({ prompt: "x" })).toEqual({
+			status: "ok",
+			tier: "high",
+			confidenceScore: null,
+		});
+		const agree = new ClassifierChain([
+			stub({ status: "ok", tier: "high", confidenceScore: null }),
+			stub({ status: "ok", tier: "low", confidenceScore: 0.1 }),
+			stub({ status: "ok", tier: "high", confidenceScore: 0.1 }),
+		]);
+		expect(await agree.classify({ prompt: "x" })).toEqual({
 			status: "ok",
 			tier: "high",
 			confidenceScore: 0.1,
