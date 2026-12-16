@@ -1383,17 +1383,46 @@ export function sanitizeInstalledGraph<
 	const copies = nodes.map((n) => ({ ...n }));
 	const segImp = (s: string) => PAIR_IMP_ING.test(pairNorm(s));
 	const segOm = (s: string) => PAIR_OMIT.test(pairNorm(s));
+	// F-28 (round 7): memoise per-segment classification and per-node imp/om flags once; pair loops read flags O(1) instead of re-segmenting/re-normalising every pair, and dropFrom runs at most twice per node.
+	const segCache = new Map<string, { imp: boolean; om: boolean }>();
+	const segFlags = (s: string): { imp: boolean; om: boolean } => {
+		let f = segCache.get(s);
+		if (!f) {
+			f = { imp: segImp(s), om: segOm(s) };
+			segCache.set(s, f);
+		}
+		return f;
+	};
 	const FIELDS = ["title", "question", "thinking", "conclusion"] as const;
-	const has = (node: T, pred: (s: string) => boolean) =>
-		FIELDS.some((f) => typeof node[f] === "string" && pairSegments(node[f] as string).some(pred));
-	const dropFrom = (node: T, pred: (s: string) => boolean) => {
+	const nodeFlags = copies.map((node) => {
+		const flags = { imp: false, om: false };
+		for (const f of FIELDS) {
+			const v = node[f];
+			if (typeof v !== "string") continue;
+			for (const s of pairSegments(v)) {
+				const sf = segFlags(s);
+				if (sf.imp) flags.imp = true;
+				if (sf.om) flags.om = true;
+			}
+		}
+		return flags;
+	});
+	const dropped = new Set<string>();
+	const dropFrom = (idx: number, pred: "imp" | "om") => {
+		const key = `${idx}:${pred}`;
+		if (dropped.has(key)) return;
+		dropped.add(key);
+		const node = copies[idx]!;
 		for (const f of FIELDS) {
 			const v = node[f];
 			if (typeof v !== "string" || !v) continue;
 			const segs = pairSegments(v);
-			if (segs.some(pred))
-				(node as Record<string, unknown>)[f] = segs.filter((s) => !pred(s)).join("\n");
+			if (segs.some((s) => segFlags(s)[pred]))
+				(node as Record<string, unknown>)[f] = segs
+					.filter((s) => !segFlags(s)[pred])
+					.join("\n");
 		}
+		nodeFlags[idx]![pred] = false;
 	};
 	const pairs = new Set<string>();
 	const indexById = new Map<string, number>();
@@ -1410,32 +1439,33 @@ export function sanitizeInstalledGraph<
 	});
 	for (const key of pairs) {
 		const [pi, ni] = key.split(":").map(Number) as [number, number];
-		const prev = copies[pi]!,
-			next = copies[ni]!;
-		if (has(prev, segImp) && has(next, segOm)) {
-			dropFrom(prev, segImp);
-			dropFrom(next, segOm);
-		} else if (has(prev, segOm) && has(next, segImp)) {
-			dropFrom(prev, segOm);
-			dropFrom(next, segImp);
+		if (nodeFlags[pi]!.imp && nodeFlags[ni]!.om) {
+			dropFrom(pi, "imp");
+			dropFrom(ni, "om");
+		} else if (nodeFlags[pi]!.om && nodeFlags[ni]!.imp) {
+			dropFrom(pi, "om");
+			dropFrom(ni, "imp");
 		}
 	}
 	// F-26/F-27: graph-wide (finalXml/predecessor rendering concatenates every
 	// node/field): any imp-ing half anywhere paired with any omission half
 	// anywhere else drops both, across title/question/thinking/conclusion.
-	const extraImp = (extraTexts ?? []).some(
-		(t) => typeof t === "string" && pairSegments(t).some(segImp),
-	);
-	const extraOm = (extraTexts ?? []).some(
-		(t) => typeof t === "string" && pairSegments(t).some(segOm),
-	);
+	const extraFlags = { imp: false, om: false };
+	for (const t of extraTexts ?? []) {
+		if (typeof t !== "string") continue;
+		for (const s of pairSegments(t)) {
+			const sf = segFlags(s);
+			if (sf.imp) extraFlags.imp = true;
+			if (sf.om) extraFlags.om = true;
+		}
+	}
 	if (
-		(copies.some((n) => has(n, segImp)) || extraImp) &&
-		(copies.some((n) => has(n, segOm)) || extraOm)
+		(nodeFlags.some((f) => f.imp) || extraFlags.imp) &&
+		(nodeFlags.some((f) => f.om) || extraFlags.om)
 	) {
-		for (const n of copies) {
-			dropFrom(n, segImp);
-			dropFrom(n, segOm);
+		for (let i = 0; i < copies.length; i++) {
+			dropFrom(i, "imp");
+			dropFrom(i, "om");
 		}
 	}
 	return copies;

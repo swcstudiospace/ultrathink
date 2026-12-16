@@ -802,8 +802,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				[
 					renderedField(cleanNode.title),
 					renderedField(cleanNode.question),
-					renderedField(cleanNode.thinking),
-					renderedField(cleanNode.conclusion),
+					// F-26 (round 7): degraded nodes render blank thinking/conclusion in both views, so the oracle blanks them too -- degraded persisted text must not validate a NODE section carrying it.
+					node.degraded ? "" : renderedField(cleanNode.thinking),
+					node.degraded ? "" : renderedField(cleanNode.conclusion),
 					// F-26: dependsOn is NOT oracle text (views render only sanitised/derived edges).
 					renderedField(isNodeKind(node.kind) ? node.kind : "critique"),
 				].join(" "),
@@ -827,6 +828,63 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				.split(/(?<=[.!?])\s+/)
 				.some((sent) => sent.trim().split(/\s+/).filter(Boolean).length > 1 && !fields.includes(sent.trim()));
 		});
+	})();
+	// F-27 (round 7): text outside NODE sections needs an oracle too -- GOAL content must match the rendered goal, and any terminal-punctuated multi-word sentence in outside text/attributes must appear in rendered view texts, else a forged <GOAL> directive validates verbatim.
+	const xmlOutsideNodeTextMismatch = ((): boolean => {
+		if (typeof record.result?.xml !== "string") return false;
+		const norm2 = (s: string): string =>
+			xmlDecodedText(s).normalize("NFC").replace(/\s+/g, " ").trim();
+		const renderedGoal =
+			typeof graph?.goal === "string" &&
+			!(jointSplitPair && hasPairHalfTexts([graph.goal]))
+				? sanitizeInstalledText(selectorCandidateText(graph.goal))
+				: "";
+		const goalOracle = norm2(renderedGoal);
+		const globalOracle = norm2(
+			[
+				renderedGoal,
+				...nodes.flatMap((n) => [n.title, n.conclusion ?? "", ...n.steps.map((s) => s.title)]),
+				...clarifications.flatMap((c) => [c.question, c.answer ?? "", c.recommended ?? ""]),
+			].join(" "),
+		);
+		const sentenceMismatch = (text: string, oracle: string): boolean =>
+			text
+				.split(/(?<=[.!?])\s+/)
+				.some((sent) => {
+					const t = sent.trim();
+					return (
+						/[.!?]$/.test(t) &&
+						t.split(/\s+/).filter(Boolean).length > 1 &&
+						!oracle.includes(t)
+					);
+				});
+		const outside = record.result.xml.replace(
+			/<NODE\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/NODE\s*>/g,
+			" ",
+		);
+		const goalMismatch = [
+			...outside.matchAll(/<GOAL\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/GOAL\s*>/g),
+		].some((m) =>
+			norm2(m[1] ?? "")
+				.split(/(?<=[.!?])\s+/)
+				.some((sent) => {
+					const t = sent.trim();
+					return t.split(/\s+/).filter(Boolean).length > 1 && !goalOracle.includes(t);
+				}),
+		);
+		if (goalMismatch) return true;
+		const outsideText = norm2(outside.replace(/<[^>]*>/g, " "));
+		if (sentenceMismatch(outsideText, globalOracle)) return true;
+		const attrText = norm2(
+			[...outside.matchAll(/<[^>]*>/g)]
+				.flatMap((tag) =>
+					[...tag[0].matchAll(/=\s*(?:"([^"]*)"|'([^']*)')/g)].map(
+						(a) => a[1] ?? a[2] ?? "",
+					),
+				)
+				.join(" "),
+		);
+		return sentenceMismatch(attrText, globalOracle);
 	})();
 	// F-27: benign bare-index fragments ("One.", "Two three", "four") are dropped
 	// by selectorCandidateText's short idx/filler rule but carry no steering;
@@ -935,6 +993,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		!hasDroppedRawNodes &&
 		!hasPhantomXmlNodes &&
 		!xmlNodeTextMismatch &&
+		!xmlOutsideNodeTextMismatch &&
 		!xmlSanitizedDrops &&
 		!jointSplitPair &&
 		!hasSplitPairTexts([

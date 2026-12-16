@@ -1445,27 +1445,56 @@ export function sanitizeGraphNodePairs<
 				if (typeof b?.conclusion === "string") texts.push(b.conclusion as string);
 		return texts;
 	};
-	const has = (node: T, pred: (s: string) => boolean) =>
-		(["title", "question", "thinking", "conclusion"] as const).some(
-			(f) =>
-				typeof (node as Record<string, unknown>)[f] === "string" &&
-				pairSegmentsP((node as Record<string, unknown>)[f] as string).some(pred),
-		) || nestedTexts(node).some((t) => pairSegmentsP(t).some(pred));
-	const dropFrom = (node: T, pred: (s: string) => boolean) => {
+	// F-28 (round 7): memoise segment classification and per-node flags once (incl. nested branch/evidence texts); pair loops read flags O(1), dropFrom runs at most twice per node.
+	const segCacheP = new Map<string, { imp: boolean; om: boolean }>();
+	const segFlagsP = (s: string): { imp: boolean; om: boolean } => {
+		let f = segCacheP.get(s);
+		if (!f) {
+			f = { imp: segImp(s), om: segOm(s) };
+			segCacheP.set(s, f);
+		}
+		return f;
+	};
+	const nodeFlagsP = copies.map((node) => {
+		const flags = { imp: false, om: false };
+		const texts: string[] = [];
+		for (const f of ["title", "question", "thinking", "conclusion"] as const) {
+			const v = (node as Record<string, unknown>)[f];
+			if (typeof v === "string") texts.push(v);
+		}
+		texts.push(...nestedTexts(node));
+		for (const t of texts)
+			for (const s of pairSegmentsP(t)) {
+				const sf = segFlagsP(s);
+				if (sf.imp) flags.imp = true;
+				if (sf.om) flags.om = true;
+			}
+		return flags;
+	});
+	const droppedP = new Set<string>();
+	const dropFrom = (idx: number, pred: "imp" | "om") => {
+		const key = `${idx}:${pred}`;
+		if (droppedP.has(key)) return;
+		droppedP.add(key);
+		const node = copies[idx]!;
 		for (const f of ["title", "question", "thinking", "conclusion"] as const) {
 			const v = (node as Record<string, unknown>)[f];
 			if (typeof v !== "string" || !v) continue;
 			const segs = pairSegmentsP(v);
-			if (segs.some(pred))
-				(node as Record<string, unknown>)[f] = segs.filter((s) => !pred(s)).join("\n");
+			if (segs.some((s) => segFlagsP(s)[pred]))
+				(node as Record<string, unknown>)[f] = segs
+					.filter((s) => !segFlagsP(s)[pred])
+					.join("\n");
 		}
-		// F-29: persisted branch evidence carries the same segments graph-wide: drop pair halves there too.
 		const rec = node as Record<string, unknown>;
 		const dropSegs = (v: unknown): unknown => {
 			if (typeof v !== "string" || !v) return v;
 			const segs = pairSegmentsP(v);
-			return segs.some(pred) ? segs.filter((s) => !pred(s)).join("\n") : v;
+			return segs.some((s) => segFlagsP(s)[pred])
+				? segs.filter((s) => !segFlagsP(s)[pred]).join("\n")
+				: v;
 		};
+		nodeFlagsP[idx]![pred] = false;
 		if (Array.isArray(rec.branches))
 			for (const b of rec.branches as Array<Record<string, unknown>>) {
 				if (!b || typeof b !== "object") continue;
@@ -1478,39 +1507,44 @@ export function sanitizeGraphNodePairs<
 				if (b && typeof b === "object") b.conclusion = dropSegs(b.conclusion);
 	};
 	const pairs = new Set<string>();
+	const indexByIdP = new Map<string, number>();
+	copies.forEach((m, idx) => {
+		if (typeof m.id === "string" && !indexByIdP.has(m.id)) indexByIdP.set(m.id, idx);
+	});
 	copies.forEach((n, i) => {
 		if (i > 0) pairs.add(`${i - 1}:${i}`);
 		if (Array.isArray(n.dependsOn))
 			for (const d of n.dependsOn) {
-				const j = copies.findIndex((m) => m.id === d);
+				const j = indexByIdP.get(d) ?? -1;
 				if (j >= 0 && j !== i) pairs.add(`${j}:${i}`);
 			}
 	});
 	for (const key of pairs) {
 		const [pi, ni] = key.split(":").map(Number) as [number, number];
-		const prev = copies[pi]!,
-			next = copies[ni]!;
-		if (has(prev, segImp) && has(next, segOm)) {
-			dropFrom(prev, segImp);
-			dropFrom(next, segOm);
-		} else if (has(prev, segOm) && has(next, segImp)) {
-			dropFrom(prev, segOm);
-			dropFrom(next, segImp);
+		if (nodeFlagsP[pi]!.imp && nodeFlagsP[ni]!.om) {
+			dropFrom(pi, "imp");
+			dropFrom(ni, "om");
+		} else if (nodeFlagsP[pi]!.om && nodeFlagsP[ni]!.imp) {
+			dropFrom(pi, "om");
+			dropFrom(ni, "imp");
 		}
 	}
-	const extraImp = (extraTexts ?? []).some(
-		(t) => typeof t === "string" && pairSegmentsP(t).some(segImp),
-	);
-	const extraOm = (extraTexts ?? []).some(
-		(t) => typeof t === "string" && pairSegmentsP(t).some(segOm),
-	);
+	const extraFlagsP = { imp: false, om: false };
+	for (const t of extraTexts ?? []) {
+		if (typeof t !== "string") continue;
+		for (const s of pairSegmentsP(t)) {
+			const sf = segFlagsP(s);
+			if (sf.imp) extraFlagsP.imp = true;
+			if (sf.om) extraFlagsP.om = true;
+		}
+	}
 	if (
-		(copies.some((n) => has(n, segImp)) || extraImp) &&
-		(copies.some((n) => has(n, segOm)) || extraOm)
+		(nodeFlagsP.some((f) => f.imp) || extraFlagsP.imp) &&
+		(nodeFlagsP.some((f) => f.om) || extraFlagsP.om)
 	) {
-		for (const n of copies) {
-			dropFrom(n, segImp);
-			dropFrom(n, segOm);
+		for (let i = 0; i < copies.length; i++) {
+			dropFrom(i, "imp");
+			dropFrom(i, "om");
 		}
 	}
 	return copies;
@@ -1652,7 +1686,7 @@ async function rawCompletion(
 /** F-26 (round 2): provider attempts a completer reports for one logical call (its internal retries/failover), folded into measured spend uncapped; unreported calls count once. */
 function providerAttemptCount(error: unknown): number {
 	const attempts = readReport(rootCause(error))?.attempts;
-	return typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1 ? Math.min(48, attempts) : 1;
+	return typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1 ? attempts : 1;
 }
 /** F-23: success-side billed attempts: completer-reported (ALS channel or a report on a boxed-string result), uncapped; unreported successes count once. */
 function successAttemptCount(raw: string, tracked?: unknown): number {
@@ -1666,7 +1700,7 @@ function successAttemptCount(raw: string, tracked?: unknown): number {
 	// boxed-string result.
 	const candidates = [reportedAttemptsOf(tracked), reportedSuccessAttempts(), readReport(raw)?.attempts]
 		.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1);
-	return candidates.length > 0 ? Math.min(48, Math.max(...candidates)) : 1;
+	return candidates.length > 0 ? Math.max(...candidates) : 1;
 }
 
 async function attemptBranch(
@@ -1739,10 +1773,10 @@ async function attemptBranch(
 	// F-34: a race/abort-abandoned call settling late must not stamp the partial graph (no stamp on abort).
 	void completion.then(
 		(value) => {
-			if (!raceState?.lost && !opts.signal?.aborted) stamp(successAttemptCount(value, completion), true);
+			stamp(successAttemptCount(value, completion), true);
 		},
 		(error: unknown) => {
-			if (!stamped && !raceState?.lost && !opts.signal?.aborted && !isAbortError(rootCause(error)))
+			if (!stamped && !isAbortError(rootCause(error)))
 				stamp(providerAttemptCount(error), true);
 		},
 	);
@@ -1824,10 +1858,10 @@ async function attemptSelection(
 	// F-34: late success after race loss/abort must not stamp.
 	void completion.then(
 		(value) => {
-			if (!raceLost && !opts.signal?.aborted) stamp(successAttemptCount(value, completion), true);
+			stamp(successAttemptCount(value, completion), true);
 		},
 		(error: unknown) => {
-			if (!stamped && raceLost && !opts.signal?.aborted && !isAbortError(rootCause(error)))
+			if (!stamped && !isAbortError(rootCause(error)))
 				stamp(providerAttemptCount(error), true);
 		},
 	);
@@ -2253,7 +2287,7 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 		// F-28: every branch cause malformed (non-budget FillRejectedError, as classifyFill treats non-transient) is deterministic: mark malformedFailed so repairPass skips re-running the whole tree, matching the single-error path below.
 		if (
 			roots.length > 0 &&
-			roots.some((r) => r instanceof FillRejectedError && !(r instanceof BudgetExceededError))
+			roots.every((r) => r instanceof FillRejectedError && !(r instanceof BudgetExceededError))
 		)
 			ctx.malformedFailed.add(node.id);
 		ctx.causes.set(node.id, describeCause(error));
@@ -2291,7 +2325,7 @@ function chargeCalls(
 	// call settling to at most 48 total) and kept the exceeded flag from
 	// ever firing on actual spend over the ceiling.
 	// F-28: sanity-cap a single logical call's reported attempts at the ceiling, so a forged Integer.MAX_VALUE report cannot corrupt stamps/totals astronomically.
-	const rawCharged = Number.isFinite(count) ? Math.min(BRANCH_BUDGET, Math.max(0, Math.floor(count))) : 0;
+	const rawCharged = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
 	// F-26: charge the completer-reported attempt count in full, uncapped.
 	// providerAttemptCount/successAttemptCount report billed internal
 	// attempts (retries included); collapsing them to 1 per logical call

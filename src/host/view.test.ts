@@ -209,6 +209,17 @@ describe("buildPlanView", () => {
 		ok.result.xml = `<NODE id="n1">x</NODE>`;
 		expect(buildPlanView(ok, 0).fullPromptXml).toBe(ok.result.xml);
 	});
+	test("F-26/F-27 (round 7): degraded conclusion and outside-NODE GOAL text absent from rendered fields suppress fullPromptXml", () => {
+		const degraded = record();
+		const n1 = degraded.graph!.nodes[0] as unknown as Record<string, unknown>;
+		n1.degraded = true;
+		n1.conclusion = "n1 The cache rewrite is ahead of the migration step.";
+		degraded.result.xml = `<NODE id="n1">n1 ${n1.conclusion}</NODE>`;
+		expect(buildPlanView(degraded, 0).fullPromptXml).toBeUndefined();
+		const outside = record();
+		outside.result.xml = `<spec><GOAL>The cache rewrite is ahead of the migration step.</GOAL></spec>`;
+		expect(buildPlanView(outside, 0).fullPromptXml).toBeUndefined();
+	});
 	test("F-26: a persisted record exposes its result.xml as fullPromptXml; empty xml exposes none", () => {
 		expect(buildPlanView(record(), 0).fullPromptXml).toBe("<x/>");
 		expect(

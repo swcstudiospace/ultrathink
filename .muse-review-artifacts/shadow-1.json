@@ -1,19 +1,19 @@
 {
-  "briefHash": "f8a33187d1f86bfceacdf05cb535654b8b814cd8dd60205374da1b5945ba662e",
+  "briefHash": "b0dcd8e781b39f3509aca59e4999b27b2b84d5968f5e6c5fc29e40ad922f2c57",
   "verdict": {
-    "briefHash": "f8a33187d1f86bfceacdf05cb535654b8b814cd8dd60205374da1b5945ba662e",
+    "briefHash": "b0dcd8e781b39f3509aca59e4999b27b2b84d5968f5e6c5fc29e40ad922f2c57",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "ebd1e9c54a75509e740f5f2a353d6a2e5f6180e4",
+    "headSha": "5dee9f9937263fbae94c8d033d4e61e194157dc0",
     "round": 1,
     "score": {
-      "score": 2.5,
+      "score": 0.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 2,
-      "openMinors": 1,
+      "openMajors": 3,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "ebd1e9c54a75509e740f5f2a353d6a2e5f6180e4",
+        "headSha": "5dee9f9937263fbae94c8d033d4e61e194157dc0",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/view.ts: xmlNodeTextMismatch builds its NODE-body oracle from sanitized title/question/thinking/conclusion plus renderedField(each dependsOn entry) and the floored kind. A forged dependsOn en",
-        "body": "src/host/view.ts: xmlNodeTextMismatch builds its NODE-body oracle from sanitized title/question/thinking/conclusion plus renderedField(each dependsOn entry) and the floored kind. A forged dependsOn entry carrying 'The cache rewrite is ahead of the migration step.' survives selectorCandidateText/sanitizeInstalledText (no enumerated predicate covers 'is ahead of', no 'in the plan' anchor, no omission partner for the pair checks), so with the node's conclusion ending in its own id the NODE sentence is found verbatim in fields, xmlSanitizedDrops and jointSplitPair pass, and buildPlanView exposes result.xml verbatim as fullPromptXml, while services/ultrathink/engine/graph-view.ts drops the unresolved dependsOn entry and renders no trace of the sentence.",
+        "title": "src/host/view.ts buildPlanView xmlNodeTextMismatch builds its oracle from renderedField(cleanNode.title/question/thinking/conclusion) with no degraded blanking, while PlanView blanks degraded thinking",
+        "body": "src/host/view.ts buildPlanView xmlNodeTextMismatch builds its oracle from renderedField(cleanNode.title/question/thinking/conclusion) with no degraded blanking, while PlanView blanks degraded thinking/conclusion and GraphView does the same. A forged degraded node with conclusion 'n1 The cache rewrite is ahead of the migration step.' survives selectorCandidateText/sanitizeInstalledText (no enumerated predicate covers 'is ahead of', no pair half), validates the <NODE id=\"n1\"> body (attribute supplies the n1 prefix in norm text), passes xmlSanitizedDrops/jointSplitPair/phantom gates, and buildPlanView exposes result.xml verbatim as fullPromptXml carrying steering neither view renders.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "ebd1e9c54a75509e740f5f2a353d6a2e5f6180e4",
+        "headSha": "5dee9f9937263fbae94c8d033d4e61e194157dc0",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/think/graph.ts: sanitizeInstalledGraph, called by buildPlanView and buildGraphView on persisted records, enumerates adjacent plus dependency pairs (up to ~65k at the 256-node cap with dense depend",
-        "body": "src/think/graph.ts: sanitizeInstalledGraph, called by buildPlanView and buildGraphView on persisted records, enumerates adjacent plus dependency pairs (up to ~65k at the 256-node cap with dense dependsOn) and re-runs has()/pairSegments()/pairNorm() over both nodes' title/question/thinking/conclusion for every pair with no memoization. A forged dense record with multi-KB benign fields makes rendering quadratic and hangs the viewer, defeating the linear-work intent of the dependencyLevels rewrite and the 256-node caps.",
+        "title": "src/think/graph.ts sanitizeInstalledGraph enumerates adjacent plus dependency pairs (up to ~65k pairs at the 256-node persisted-record cap, dependsOn sliced at 2048) and per pair re-runs has()/pairSeg",
+        "body": "src/think/graph.ts sanitizeInstalledGraph enumerates adjacent plus dependency pairs (up to ~65k pairs at the 256-node persisted-record cap, dependsOn sliced at 2048) and per pair re-runs has()/pairSegments()/pairNorm() over both nodes' title/question/thinking/conclusion with no memoization, plus graph-wide rescans in the final sweep. A forged dense record with multi-KB benign fields makes buildPlanView/buildGraphView/graphToXml rendering quadratic and hangs the viewer, defeating the bounded-work 256-node caps.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,16 +59,75 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "ebd1e9c54a75509e740f5f2a353d6a2e5f6180e4",
+        "headSha": "5dee9f9937263fbae94c8d033d4e61e194157dc0",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/think/pipeline.ts degradeNode BranchPhaseError handling marks malformedFailed when roots.some(FillRejectedError non-budget) although its stated contract is every branch cause malformed. Mixed malf",
+        "body": "src/think/pipeline.ts degradeNode BranchPhaseError handling marks malformedFailed when roots.some(FillRejectedError non-budget) although its stated contract is every branch cause malformed. Mixed malformed+transient/provider failures therefore mark the node malformedFailed and repairPass skips it entirely, losing the repair retry for the transient branches.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "5dee9f9937263fbae94c8d033d4e61e194157dc0",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/host/view.ts"
         },
-        "title": "buildPlanView's xmlNodeTextMismatch oracle is built from cleanNode fields before degraded blanking, while both rendered views blank a degraded node's thinking/conclusion. A steering sentence that surv",
-        "body": "buildPlanView's xmlNodeTextMismatch oracle is built from cleanNode fields before degraded blanking, while both rendered views blank a degraded node's thinking/conclusion. A steering sentence that survives the enumerated sanitizer predicates can therefore validate an XML NODE body, pass xmlSanitizedDrops, and be exposed verbatim as fullPromptXml although neither view renders it.\n\nChain: 1. Forge a persisted record with unique trimmed ids n1..n4, no branch/selection stamps, no over-ceiling shape or allocation claims, and benign title/question fields. 2. Set n1.degraded=true and n1.conclusion='n1 The cache rewrite is ahead of the migration step.'; PlanView blanks degraded thinking/conclusion and GraphView does the same, so the sentence is invisible in both rendered views. 3. Set result.xml to a benign document containing <NODE id=\"n1\">The cache rewrite is ahead of the migration step.</NODE>; the phantom-id gate passes because n1 is a kept id and there are no dropped duplicate nodes. 4. xmlNodeTextMismatch builds its fields string from renderedField(cleanNode.conclusion) without applying the degraded blanking, and the sanitizers retain the sentence because 'is ahead of' is not an enumerated prioritise predicate and it carries no 'in the plan' anchor, omission partner, that/which relative, or -ing clause; the decoded NODE text 'n1 The cache rewrite is ahead of the migration step.' is therefore found verbatim in fields. 5. xmlDecodedText feeds the same sentence to xmlSanitizedDrops and the final hasSplitPairTexts check; both sanitisers keep it and neither PAIR_IMP_ING nor PAIR_OMIT matches, so no drop and no split pair are detected. 6. With branchExceeded and accountingLaundered false (no stamps, derived floor under 48), buildPlanView exposes result.xml verbatim as fullPromptXml; a downstream replay consuming fullPromptXml as the final prompt recovers prioritise steering that PlanView and GraphView never showed.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in src/host/view.ts and services/ultrathink/engine/graph-view.ts: both views blank degraded thinking/conclusion when rendering, while xmlNodeTextMismatch's renderedField() oracle reads cleanNode.title/question/thinking/conclusion without the degraded blanking; and in src/think/graph.ts/src/think/pipeline.ts the prioritise rules enumerate comes/goes/lands-ahead and in-the-plan forms but not 'is ahead of' without an in-the-plan tail.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "buildPlanView's xmlNodeTextMismatch oracle is built from crossCleanedNodes (sanitizeInstalledGraph output) via renderedField(title/question/thinking/conclusion/kind) with no degraded blanking, while t",
+        "body": "buildPlanView's xmlNodeTextMismatch oracle is built from crossCleanedNodes (sanitizeInstalledGraph output) via renderedField(title/question/thinking/conclusion/kind) with no degraded blanking, while the rendered PlanView nodes blank degraded thinking/conclusion (sanitizedThinking/sanitizedConclusion = [\"\",\"\"] when node.degraded) and GraphView likewise blanks source.degraded thinking/conclusion. A declarative prioritise sentence the enumerated sanitizers do not cover (e.g. 'The cache rewrite is ahead of the migration step.' — 'is ahead of' matches no PAIR_IMP_ING/sanitizeInstalledText predicate: the ahead-of rule requires comes/goes/placed/ranks/sits/stands/belongs + before/ahead-of/above + the, and no in-the-plan anchor) therefore validates a NODE body in result.xml and is exposed verbatim as fullPromptXml although no rendered view shows it.\n\nChain: 1. Forge a persisted record with trimmed unique ids n1..n4, no branch/selection stamps, no over-ceiling shape/accounting claims, benign title/question. 2. Set n1.degraded=true and n1.conclusion='n1 The cache rewrite is ahead of the migration step.'; both views blank degraded conclusion, so the sentence is invisible in PlanView and GraphView. 3. Set result.xml to a benign document containing <NODE id=\"n1\">The cache rewrite is ahead of the migration step.</NODE>; phantom-id gate passes (n1 is kept, no duplicates/dropped raw nodes). 4. xmlNodeTextMismatch builds fields from renderedField(cleanNode.conclusion) without degraded blanking, and selectorCandidateText/sanitizeInstalledText retain the sentence (no enumerated predicate covers 'is ahead of', no that/which relative, no -ing clause, no in-the-plan tail), so the decoded NODE text is found verbatim in fields. 5. xmlSanitizedDrops and the final hasSplitPairTexts check feed the same sentence through the same sanitizers/pair regexes; neither PAIR_IMP_ING nor PAIR_OMIT matches, so no drop/split-pair is detected. 6. branchExceeded/accountingLaundered are false (no stamps, derived floor under 48), so buildPlanView exposes result.xml verbatim as fullPromptXml; a downstream replay consuming fullPromptXml as the final prompt executes prioritise steering that neither rendered view ever showed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in services/ultrathink/engine/graph-view.ts: buildGraphView also blanks degraded thinking/conclusion (source.degraded ? \"\" : str(source.thinking), conclusion = source.degraded || nodeJoint ? \"\" : sanConclusion), while src/host/view.ts renderedField(cleanNode.*) in xmlNodeTextMismatch has no degraded/nodePair blanking; and in src/think/graph.ts the ahead-of prioritise predicates enumerate comes/goes/lands/placed/ranks/belongs but not copular 'is ahead of'.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "5dee9f9937263fbae94c8d033d4e61e194157dc0",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/think/graph.ts"
+        },
+        "title": "sanitizeInstalledGraph enumerates adjacent plus dependency pairs (up to ~65k directed pairs at the 256-node cap with dense dependsOn, each dependsOn sliced at 2048) and for every pair re-runs has()/pa",
+        "body": "sanitizeInstalledGraph enumerates adjacent plus dependency pairs (up to ~65k directed pairs at the 256-node cap with dense dependsOn, each dependsOn sliced at 2048) and for every pair re-runs has()/pairSegments()/pairNorm() over both nodes' title/question/thinking/conclusion with no memoization, then rescans all nodes/extraTexts graph-wide. pairSegments caps a single scan at 262144 chars but that cap is per-call, so total work is O(pairs x fields x text) on a forged persisted record, defeating the linear-work intent of the dependencyLevels rewrite and the 256-node caps. buildPlanView (crossCleanedNodes) and buildGraphView (cleanRead) both invoke it on the same record.\n\nChain: 1. Attacker supplies a persisted session record (shared/exported workspace state) with 256 trimmed unique nodes, each dependsOn listing most other nodes, and multi-KB benign multi-sentence title/question/thinking/conclusion fields containing no pair half (so has() .some() scans every segment instead of exiting early). 2. Victim opens the plan/graph view. 3. buildPlanView slices to 256 nodes (bounded, as intended) then sanitizeInstalledGraph builds ~65k pair keys. 4. For each pair, has(prev) and has(next) each re-split and re-normalize (NFKD, confusable folding, regex replaces per word) all 4 fields of both nodes; identical fields are re-judged for every partner node. 5. Graph-wide some() checks and hasSplitPairTexts(jointTexts) rescan the same texts again. 6. Rendering hangs the viewer/host process for minutes-to-never on text that is well under every stated cap; repeating in buildGraphView doubles it. A record the caps were meant to fail closed on in bounded time instead wedges whoever views it.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in src/think/pipeline.ts: sanitizeGraphNodePairs repeats the same pair enumeration with copies.findIndex (O(n) per dependsOn entry) inside the loop, and src/host/view.ts additionally runs hasSplitPairTexts over jointTexts plus per-node sanitizeNodePair/hasPairHalfTexts over the same fields in the same buildPlanView call — three separate unmemoized rescans of identical text.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "5dee9f9937263fbae94c8d033d4e61e194157dc0",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/completion-report.ts"
+        },
+        "title": "Completer-reported internal attempts are capped at 48 at every attestation layer despite comments claiming uncapped charging: reportSuccessAttempts stores Math.min(48, ...), reportedAttemptsOf returns",
+        "body": "Completer-reported internal attempts are capped at 48 at every attestation layer despite comments claiming uncapped charging: reportSuccessAttempts stores Math.min(48, ...), reportedAttemptsOf returns Math.min(48, snapshot), providerAttemptCount/successAttemptCount in pipeline.ts return Math.min(48, ...), and chargeCalls computes rawCharged = Math.min(BRANCH_BUDGET, ...) before adding to ctx.branchCalls/selectionCalls. A single logical call whose completer internally retries/fails over many times (real billed spend) is therefore attested as at most 48, so shape used, promptAccounting and the branch_budget_exceeded flag (>48) can all report compliant under-ceiling spend for spend that far exceeded the ceiling.\n\nChain: 1. A completer/provider (untrusted model endpoint or buggy failover wrapper) makes one logical branch call that internally attempts the provider e.g. 200 times before succeeding — 200 billed calls. 2. reportSuccessAttempts caps the ALS store at 48; the settlement snapshot reportedAttemptsOf caps again at 48. 3. successAttemptCount takes Math.max of channels then Math.min(48, ...); chargeCalls caps rawCharged at BRANCH_BUDGET (48) and adds only 48 to ctx.branchCalls and the node stamp. 4. reportedBranchAttempts increments by 1 per logical call, so no channel retains the true 200. 5. buildShapeBlock sets used = ctx.branchCalls (48), computeShapeFlags and recordedBranchSpendExceeded test >48 (false), and promptAccounting attests 48 branches. 6. Downstream audit/replay trusting the record's under-ceiling attestation treats a 200-call spend as a compliant 48-call plan — budget-ceiling evidence laundered by composition of three individually-plausible caps, while the launch gate (settled+in-flight >= 48) only stops later launches after the excess is already billed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in src/think/pipeline.ts: providerAttemptCount and successAttemptCount each independently Math.min(48, ...) and chargeCalls re-caps with Math.min(BRANCH_BUDGET, Math.max(0, Math.floor(count))) even though its own comment states 'charge the reported count in full, uncapped' — the caps in completion-report.ts (store + snapshot) and pipeline.ts (count + charge) compose to destroy the excess at four separate points.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -86,7 +145,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 4 confidence 0.7"
+        "detail": "score 2 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -96,7 +155,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -111,7 +170,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -215,17 +274,17 @@
         }
       ]
     },
-    "synthesisAt": 1797398013864,
-    "signature": "89b9a087667327f5c022716da30e32e1db869a77ec755daefd3d0bb081463b5e"
+    "synthesisAt": 1797398602787,
+    "signature": "2fa76f911b76670c11e7afacf872ed1da1a654470187d06a552884012fb3e39b"
   },
   "panelScore": {
-    "score": 2.5,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 1,
+    "openMajors": 3,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -236,10 +295,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 6,
+    "openMajors": 6,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -262,28 +321,28 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/view.ts|security|buildPlanView's xmlNodeTextMismatch oracle is built from cleanNode fields before degraded blanking, while both rendered ",
-      "|correctness|src/host/view.ts: xmlNodeTextMismatch builds its NODE-body oracle from sanitized title/question/thinking/conclusion plus",
-      "|correctness|src/think/graph.ts: sanitizeInstalledGraph, called by buildPlanView and buildGraphView on persisted records, enumerates "
+      "src/completion-report.ts|security|Completer-reported internal attempts are capped at 48 at every attestation layer despite comments claiming uncapped char",
+      "src/host/view.ts|security|buildPlanView's xmlNodeTextMismatch oracle is built from crossCleanedNodes (sanitizeInstalledGraph output) via renderedF",
+      "src/think/graph.ts|security|sanitizeInstalledGraph enumerates adjacent plus dependency pairs (up to ~65k directed pairs at the 256-node cap with den",
+      "|correctness|src/host/view.ts buildPlanView xmlNodeTextMismatch builds its oracle from renderedField(cleanNode.title/question/thinkin",
+      "|correctness|src/think/graph.ts sanitizeInstalledGraph enumerates adjacent plus dependency pairs (up to ~65k pairs at the 256-node pe",
+      "|correctness|src/think/pipeline.ts degradeNode BranchPhaseError handling marks malformedFailed when roots.some(FillRejectedError non-"
     ],
     "incumbentOnly": [
-      "services/ultrathink/engine/graph-view.ts|correctness|In buildGraphView, stampedLine returns undefined only on duplicate/id/kind/invalid/mismatch, but when record.promptAccou",
-      "src/completion-report.ts|correctness|reportedAttemptsOf re-reads the live ALS store and takes Math.max(snapshot,live) on every call, and successAttemptCount ",
-      "src/host/grokbot.ts|correctness|validateBranchSelection without a request now accepts selected 1..MAX_BRANCHES (8) and, with a request, accepts any pres",
-      "src/host/view.ts|security|In src/host/view.ts buildPlanView, xmlNodeTextMismatch builds its oracle fields from cleanNode title/question/thinking/c",
-      "src/host/view.ts|security|xmlDecodedText token regex /<![CDATA[...]]>|<!--...-->|<[^>]*>/g treats any '<...>' as a tag and extracts attribute valu",
-      "src/host/view.ts|security|xmlNodeTextMismatch builds its oracle from renderedField() for title/question/thinking/conclusion and floored kind, but ",
-      "src/think/double-uplift.ts|correctness|promptAccounting's degraded-node branch logic: `safeNum(branchAttempts) ?? (degraded && !hasPresentFill ? 0 : undefined)",
-      "src/think/graph.ts|correctness|dependencyLevels new Kahn+Kosaraju implementation caps nodes at 2048 via slice but depsOf caps per-node deps at 2048 and",
-      "src/think/graph.ts|security|sanitizeInstalledText and selectorCandidateText both split sentences with a demonstrative-continuation lookahead (?!(?:T",
-      "src/think/pipeline.ts|correctness|attemptBranch/attemptSelection stamp via late handler `void completion.then(value=>stamp(successAttemptCount(...),true),",
-      "src/think/pipeline.ts|correctness|chargeCalls accesses ctx.budgetOverflow but FillContext in pipeline defines it under a different shape in the committed "
+      "src/host/view.ts|security|Text outside NODE sections has no oracle check: fullPromptXml is gated only by xmlSanitizedDrops, phantom/mismatch NODE ",
+      "src/host/view.ts|security|src/host/view.ts xmlNodeTextMismatch oracle is built from crossCleanedNodes (sanitizeInstalledGraph output) title/questi",
+      "src/host/view.ts|security|xmlNodeTextMismatch builds its oracle from crossCleanedNodes title/question/thinking/conclusion via renderedField withou",
+      "src/think/graph.ts|runtime|sanitizeInstalledGraph enumerates adjacent plus dependency pairs (up to ~65k pairs for 256 densely-linked nodes) and for",
+      "src/think/graph.ts|security|src/think/graph.ts sanitizeInstalledGraph enumerates adjacent plus every dependency pair (up to ~65k pairs at the 256-no",
+      "src/think/pipeline.ts|correctness|In attemptSelection the late-settlement success handler stamps only when !raceLost && !signal.aborted, while the late er",
+      "src/think/pipeline.ts|correctness|Per-call attempt counts are capped at 48 in providerAttemptCount/successAttemptCount (pipeline.ts) and reportedAttemptsO",
+      "src/think/pipeline.ts|correctness|degradeNode's BranchPhaseError handling marks malformedFailed (permanently repair-skipped) when roots.some(...) finds an"
     ]
   },
   "perLens": [
@@ -296,7 +355,7 @@
     },
     {
       "lens": "ember",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -310,7 +369,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -324,7 +383,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-ebd1e9c54a75",
+    "runId": "ci-swcstudiospace/ultrathink-505-5dee9f993726",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

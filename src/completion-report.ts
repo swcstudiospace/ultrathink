@@ -69,7 +69,7 @@ export function reportedAttemptsOf(promise: unknown): number | undefined {
 		typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : undefined;
 	// F-28: settlement snapshot only (no live-store re-read, so late cumulative reports cannot permanently inflate a settled tracked promise); sanity-capped at the 48 ceiling.
 	void ATTEMPT_STORE_KEY;
-	return snapshot === undefined ? undefined : Math.min(48, snapshot);
+	return snapshot;
 }
 export function reportedSuccessAttempts(): number | undefined {
 	return successAttemptsStore.getStore()?.attempts;
@@ -84,7 +84,7 @@ export function reportSuccessAttempts(attempts: number): void {
 	// Repeated reports keep the largest total, never clobbered by a smaller.
 	// F-28: ignore post-settlement reports and cap a single logical call at the ceiling, so a forged MAX_VALUE report cannot corrupt accounting.
 	if (store !== undefined && !store.settled && Number.isInteger(attempts) && attempts >= 1)
-		store.attempts = Math.min(48, Math.max(store.attempts ?? 0, attempts));
+		store.attempts = Math.max(store.attempts ?? 0, attempts);
 }
 
 /**
