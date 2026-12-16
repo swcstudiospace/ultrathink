@@ -743,8 +743,8 @@ describe("grok-bot validators", () => {
 				gappedMismatched,
 			).ok,
 		).toBe(true);
-		// F-30: a count stamp alone bounds contiguously 1..count (legacy
-		// contract), index-less payload or not.
+		// F-27: a count stamp alone never bounds contiguously 1..count for
+		// index-less payloads -- positional replies cannot map over allocated indexes.
 		const indexlessCountOnly = {
 			user: `<candidates><candidate>x</candidate><candidate>y</candidate><candidate>z</candidate></candidates>`,
 			candidateCount: 3,
@@ -754,7 +754,7 @@ describe("grok-bot validators", () => {
 				"<selection><selected>2</selected><reason>ok</reason></selection>",
 				indexlessCountOnly,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		expect(
 			validateBranchSelection(
 				"<selection><selected>4</selected><reason>ok</reason></selection>",

@@ -598,7 +598,8 @@ export function validateBranchSelection(
 									return contiguousFromOne ? [] : parsed;
 								}
 								if (openings > 0) return [];
-								return Array.from({ length: request.candidateCount }, (_, i) => i + 1);
+								// F-27: index-less/count-only payloads fail closed -- a positional 1..count reply cannot be mapped over allocated indexes (e.g. [2,5,7]) by the resumed parseSelectionReply without installing the wrong branch.
+								return [];
 							})()
 						: []
 					: (() => {

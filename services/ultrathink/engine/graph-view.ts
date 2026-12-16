@@ -271,19 +271,8 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// entries, non-iterable) cannot throw and needs no evidence omission.
 
 	// F-27: align with buildPlanView, which additionally pair-judges clarification answers/recommended and step titles against node texts and blanks the node half -- judge those extra texts against the node fields here too (including a sanitiser-dropped extra half paired with any pair half in the nodes), so the same record never attests a conclusion in GraphView that PlanView blanks.
-	const nodeFieldTexts = read.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]);
-	const extraPairTexts = jointTexts.slice(1 + nodeFieldTexts.length);
-	const extraDropsPairHalf = extraPairTexts.some(
-		(t) =>
-			typeof t === "string" &&
-			t.trim() !== "" &&
-			sanitizeInstalledText(t).replace(/\s+/g, " ").trim() !== t.replace(/\s+/g, " ").trim(),
-	);
-	const goalJoint =
-		hasSplitPairTexts(jointTexts) ||
-		hasSplitPairTexts([...extraPairTexts, ...nodeFieldTexts]) ||
-		(extraDropsPairHalf &&
-			nodeFieldTexts.some((t) => typeof t === "string" && hasPairHalfTexts([t])));
+	// F-26: mirror buildPlanView exactly -- blank only a node carrying a pair half itself (nodePair) when a split pair exists in the joint raw texts; never blank innocent siblings on extra-text evidence alone.
+	const jointSplitPair = hasSplitPairTexts(jointTexts);
 	const built = new Map<string, GraphViewNode>();
 	for (const id of position.keys()) {
 		const source = sourceById.get(id)!;
@@ -296,7 +285,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		// Persisted thinking/conclusion are unauthenticated record text:
 		// render only after the independent installed-text sanitisation.
 		const nodeJoint =
-			goalJoint &&
+			jointSplitPair &&
 			hasPairHalfTexts([str(source.title), str(source.question), str(source.thinking), str(source.conclusion)]);
 		const [sanThinking, sanConclusion] = sanitizeNodePair(thinking, block(source.conclusion));
 		thinking = nodeJoint ? "" : sanThinking;
@@ -334,7 +323,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	const view: GraphView = {
 		version: 1,
 		goal: bound(
-			goalJoint && hasPairHalfTexts([flat(graph.goal)])
+			jointSplitPair && hasPairHalfTexts([flat(graph.goal)])
 				? ""
 				: sanitizeInstalledText(selectorCandidateText(flat(graph.goal))),
 			GOAL_MAX,
