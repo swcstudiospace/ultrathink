@@ -661,6 +661,14 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// fail closed by dropping them instead of crashing on node.id below.
 	const seenNodeIds = new Set<string>();
 	// F-28/F-29 (round 2): cap the persisted node array before dependencyLevels (mirroring GraphView's NODES_READ_MAX slice) so a forged record with thousands of cyclic nodes fails closed instead of hanging the viewer; dedupe and render by TRIMMED id (matching buildGraphView's str(id).trim()), so a padded id such as ' n1 ' can never pass phantom gates by exact match while GraphView presents it under a different identity -- its trimmed copy is kept, and a padded XML id matches no kept id.
+	// F-30: cumulative cap budget across all node fields (see capField uses in the map below).
+	let fieldBudget = 4 * 1024 * 1024;
+	const capField = <T>(v: T): T => {
+		if (typeof v !== "string") return v;
+		const take = Math.min(v.length, 262144, Math.max(0, fieldBudget));
+		fieldBudget -= take;
+		return (v.length === take ? v : v.slice(0, take)) as T;
+	};
 	const graphNodes = (Array.isArray(graph?.nodes) ? graph.nodes : [])
 		.slice(0, 256)
 		.filter((n): n is ThoughtNode => {
@@ -672,12 +680,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		})
 		.map((n) => ({
 			...n,
-			// F-31: cap node text fields at source so every downstream sanitiser (sanitizeInstalledGraph/sanitizeNodePair/renderedField/selectorCandidateText) sees bounded input, not only jointTexts copies.
-			title: typeof n.title === "string" ? n.title.slice(0, 262144) : n.title,
-			question: typeof n.question === "string" ? n.question.slice(0, 262144) : n.question,
-			thinking: typeof n.thinking === "string" ? n.thinking.slice(0, 262144) : n.thinking,
-			conclusion:
-				typeof n.conclusion === "string" ? n.conclusion.slice(0, 262144) : n.conclusion,
+			// F-30: cumulative field budget (mirroring graph-view) bounds total materialised capped text across all 256 nodes before any sanitiser pass -- per-field 262144 caps alone allow 256MiB of copies on a forged record. Past the budget fields fail closed to "".
+			title: capField(n.title),
+			question: capField(n.question),
+			thinking: capField(n.thinking),
+			conclusion: capField(n.conclusion),
 			id: n.id.trim(),
 			// F-28/F-29: trim and cap dependsOn so padded ids resolve to the same trimmed node identity GraphView uses, in bounded work.
 			dependsOn: (Array.isArray(n.dependsOn) ? n.dependsOn : [])
@@ -768,8 +775,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		(Array.isArray(plan?.subIssues) && plan.subIssues.length > 4096)
 	)
 		jointTruncated = true;
-	const crossCleanedNodes = sanitizeInstalledGraph(graphNodes, jointTexts);
+	// F-30: compute the jointSplitPair suppression gate BEFORE the eager graph sanitiser; when it fires (pair/truncation in jointTexts) skip sanitizeInstalledGraph entirely -- per-node nodePair blanking below handles carrier nodes on the raw capped fields, so a near-cap forged record forces no multi-MiB sanitiser copies before suppression.
 	const jointSplitPair = hasSplitPairTexts(jointTexts) || jointTruncated;
+	const crossCleanedNodes = jointSplitPair ? graphNodes : sanitizeInstalledGraph(graphNodes, jointTexts);
 	const nodes: PlanView["nodes"] = graphNodes.map((node, nodeIndex) => {
 		const issue = tracking?.linear?.nodes?.[node.id];
 		// F-28: render only the same slice(0,4096) subIssues judged in
@@ -1009,7 +1017,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			// this node); when plan steps render instead, invisible thinking/
 			// question must not launder a forged QUESTION/RATIONALE body.
 			// F-26 (round 2): graphToXml always emits QUESTION/RATIONALE/CONCLUSION, so the sanitised fields are always in the oracle (sanitiser-dropped steering stays out); excluding them for plan-step/degraded nodes false-mismatched genuine sections.
-			const questionOracle = renderedField(cleanNode.question);
+			// F-27: seed the question only when PlanView actually renders it -- as a derived step title (no plan steps for this node and the thinking/conclusion fallback reached the question). When plan steps (or thinking-derived steps) render instead, the question is invisible in this view and must not validate an identical forged NODE QUESTION body in fullPromptXml.
+			const renderedQuestion = renderedField(cleanNode.question);
+			const questionRendered =
+				renderedQuestion !== "" &&
+				(nodes[nodeIndex]?.steps ?? []).some((s) => norm(s.title).includes(norm(renderedQuestion)));
+			const questionOracle = questionRendered ? renderedQuestion : "";
 			// F-27: corr must never self-validate from the XML under test. Oracle is the record's stamped correlation id when valid, else a valid-format corr token from the tag (single opaque token, carries no sentence); a sentence-valued corr is excluded so its fragment mismatches.
 			const corrFromXml = attrVal("corr");
 			const corrOracle = isCorrelationId(record.correlationId)
@@ -1062,10 +1075,27 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					if (!fieldBigrams.has(`${toks[i]} ${toks[i + 1]}`)) return true;
 				return false;
 			};
-			return text
+			const sentences = text
 				.split(/(?<=[.!?])\s+/)
-				.some((sent) => sent.trim() !== "" && /[\p{L}]/u.test(sent) && sentenceMismatch(sent.trim())) ||
-				(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((tok) => !fieldTokens.has(tok));
+				.map((sent) => sent.trim())
+				.filter(Boolean);
+			// F-28: consecutive one-word fragments ("Cache. Rewrite. Ship. …") carry no in-sentence bigram and pass token-set membership when each token is seeded in some rendered field -- judge adjacent cross-fragment token pairs against the oracle bigrams so reassembled fragments cannot validate.
+			const sentToks = sentences.map(
+				(sent) => sent.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [],
+			);
+			const crossFragmentMismatch = sentToks.some(
+				(toks, i) =>
+					toks.length === 1 &&
+					sentToks[i + 1]?.length === 1 &&
+					!fieldBigrams.has(`${toks[0]} ${sentToks[i + 1]![0]}`),
+			);
+			return (
+				sentences.some(
+					(sent) => /[\p{L}]/u.test(sent) && sentenceMismatch(sent),
+				) ||
+				crossFragmentMismatch ||
+				(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((tok) => !fieldTokens.has(tok))
+			);
 		});
 	})();
 	// F-27 (round 7): text outside NODE sections needs an oracle too -- GOAL content must match the rendered goal, and any terminal-punctuated multi-word sentence in outside text/attributes must appear in rendered view texts, else a forged <GOAL> directive validates verbatim.
@@ -1156,21 +1186,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			outsideLast = sec.end;
 		}
 		outsideParts.push(safeXml.slice(outsideLast));
-		// F-27 (round 2): genuine uplift boilerplate sections (SYSTEM_ROLE/CONTEXT/APP_CONTEXT/SCOPE/CONSTRAINTS/ACCEPTANCE_CRITERIA/OUT_OF_SCOPE) are generated outside the graph and seeded in no rendered field -- exempt them; every other outside element (GOAL handled above, WORKFLOW, unknown elements, ORIGINAL) stays judged.
 		const outsideRaw = outsideParts.join("");
-		// F-27: boilerplate sections are exempt from the oracle only when they
-		// carry no pair-half steering -- a forged directive in <SCOPE> (the-
-		// anchored patterns miss article-less placement) must mismatch here
-		// rather than be replaced away verbatim in fullPromptXml.
-		for (const m of outsideRaw.matchAll(
-			/<(SYSTEM_ROLE|CONTEXT|APP_CONTEXT|SCOPE|CONSTRAINTS|ACCEPTANCE_CRITERIA|OUT_OF_SCOPE)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi,
-		)) {
-			if (hasPairHalfTexts([norm2(m[2] ?? "")])) return true;
-		}
-		const outside = outsideRaw.replace(
-			/<(SYSTEM_ROLE|CONTEXT|APP_CONTEXT|SCOPE|CONSTRAINTS|ACCEPTANCE_CRITERIA|OUT_OF_SCOPE)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
-			" ",
-		);
+		// F-26: no blanket boilerplate exemption -- sections are stripped before this oracle and only pair-half prose was rejected, so a forged directive in <SCOPE> phrased without a PAIR_* anchor ('Ship the cache rewrite first.') survived sanitisers/pair gates and reached fullPromptXml verbatim although it appears in no rendered field. Judge boilerplate text/attributes through the same segment/assembled oracle as every other outside element below (fail closed: unseeded boilerplate suppresses fullPromptXml).
+		const outside = outsideRaw;
 		const goalTexts = xmlNamedSections(outside, "GOAL").map((s) => s.body);
 		const goalMismatch = goalTexts.some((body) =>
 			norm2(body)

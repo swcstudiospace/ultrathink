@@ -2342,8 +2342,8 @@ function chargeCalls(
 	// a call reported >1. The ceiling bounds launches (reservations), never
 	// settlement of spend already incurred; overflow surfaces via the
 	// stamps/shape flag instead of being capped away.
-	// F-28/F-33: sanity-cap one logical call at the ceiling so a forged huge report cannot corrupt stamps astronomically (real excess still breaches via many calls).
-	const charged = Math.min(rawCharged, BRANCH_BUDGET);
+	// F-29: charge the reported count uncapped -- capping one logical call at the ceiling stamps a >48 single-call breach as exactly at the ceiling in stamps, shape used and promptAccounting.
+	const charged = rawCharged;
 	if (kind === "branch") {
 		ctx.branchCalls += charged;
 		// F-31: reported attempts count logical calls only; branchCalls already

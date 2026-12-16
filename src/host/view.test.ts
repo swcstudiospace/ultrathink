@@ -6,6 +6,7 @@ import type { ModelResolution } from "./engine.ts";
 import type { ProgressEvent } from "./progress.ts";
 import { planPrompt } from "./plan.ts";
 import { buildPlanView, projectResolution } from "./view.ts";
+import { reportedAttemptsOf, reportSuccessAttempts, runWithAttemptReporting } from "../completion-report.ts";
 
 const ref = (identifier: string) => ({
 	id: identifier,
@@ -288,6 +289,31 @@ describe("buildPlanView", () => {
 		const scope = record();
 		scope.result.xml = `<spec><SCOPE>Cache goes before migration. Migration follows afterwards.</SCOPE></spec>`;
 		expect(buildPlanView(scope, 0).fullPromptXml).toBeUndefined();
+	});
+	test("F-26/F-27/F-28/F-29: SCOPE directive without pair anchor, invisible-question seeding, one-word NODE fragments, and uncapped >48 attempt reports", async () => {
+		const scope = record();
+		scope.result.xml = `<spec><SCOPE>Ship the cache rewrite first.</SCOPE></spec>`;
+		expect(buildPlanView(scope, 0).fullPromptXml).toBeUndefined();
+		// F-27: n1 has plan steps, so its question is never rendered; seeding the directive only there must not validate an identical NODE QUESTION.
+		const q = record();
+		const n1 = q.graph!.nodes[0] as unknown as Record<string, unknown>;
+		n1.question = "Ship the cache rewrite first.";
+		q.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>Ship the cache rewrite first.</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE>`;
+		expect(buildPlanView(q, 0).fullPromptXml).toBeUndefined();
+		// F-28: one-word fragments whose tokens are each seeded in rendered fields (title/conclusion/steps) scattered across fields must not reassemble.
+		const frag = record();
+		const f1 = frag.graph!.nodes[0] as unknown as Record<string, unknown>;
+		f1.title = "Cache rewrite plan";
+		f1.conclusion = "Ship first migration later";
+		frag.result.xml = `<NODE id="n1" kind="understand" title="Cache rewrite plan"><QUESTION></QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>Cache. Rewrite. Ship. First. Migration. Later.</CONCLUSION></NODE>`;
+		expect(buildPlanView(frag, 0).fullPromptXml).toBeUndefined();
+		// F-29: a single logical call reporting >48 attempts attests the full count.
+		const tracked = runWithAttemptReporting(async () => {
+			reportSuccessAttempts(100);
+			return "ok";
+		});
+		await tracked;
+		expect(reportedAttemptsOf(tracked)).toBe(100);
 	});
 });
 

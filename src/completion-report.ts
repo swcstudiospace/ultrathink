@@ -66,8 +66,8 @@ export function reportedAttemptsOf(promise: unknown): number | undefined {
 	if (typeof promise !== "object" || promise === null) return undefined;
 	const value = (promise as { reportedAttempts?: unknown }).reportedAttempts;
 	const snapshot =
-		typeof value === "number" && Number.isInteger(value) && value >= 1 ? Math.min(value, 48) : undefined;
-	// F-28: settlement snapshot only (no live-store re-read, so late cumulative reports cannot permanently inflate a settled tracked promise); sanity-capped at the 48 ceiling.
+		typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : undefined;
+	// F-29: settlement snapshot only (no live-store re-read, so late cumulative reports cannot permanently inflate a settled tracked promise); uncapped -- a single logical call reporting >48 billed attempts must attest the full count, never stamped as exactly at the ceiling.
 	void ATTEMPT_STORE_KEY;
 	return snapshot;
 }
@@ -82,10 +82,9 @@ export function reportSuccessAttempts(attempts: number): void {
 	// CompletionReport.attempts), not a per-attempt delta: a completer
 	// reporting cumulative totals (1, 2, 3) must settle at 3, not sum to 6.
 	// Repeated reports keep the largest total, never clobbered by a smaller.
-	// F-28: ignore post-settlement reports and cap a single logical call at the ceiling, so a forged MAX_VALUE report cannot corrupt accounting.
+	// F-29: ignore post-settlement reports; store uncapped so a >48 single-call report attests the real breach (the 48 ceiling then blocks new launches at settlement, it never rewrites incurred spend).
 	if (store !== undefined && !store.settled && Number.isInteger(attempts) && attempts >= 1)
-		// F-33: cap one logical call at the 48 ceiling so a forged huge report cannot corrupt accounting astronomically.
-		store.attempts = Math.max(store.attempts ?? 0, Math.min(attempts, 48));
+		store.attempts = Math.max(store.attempts ?? 0, attempts);
 }
 
 /**
