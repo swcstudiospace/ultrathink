@@ -1985,6 +1985,10 @@ export async function runPromptSubmit(
 		}
 
 		let graph: ThoughtGraph | undefined;
+		// F-23: runThink's measured accounting line (ctx.branchCalls/selectionCalls,
+		// graph-failure skips included as zero) -- persisted verbatim instead of a
+		// node derivation that counts allocated branches never actually called.
+		let measuredPromptAccounting: string | undefined;
 		let thinkDegraded: string[] = [];
 		/** Redacted, bounded cause per degraded token ("graph", "fill:<id>", "clarify", "think", "state"); shown in the notice and stage details. */
 		const degradedCauses: Record<string, string> = {};
@@ -2034,6 +2038,7 @@ export async function runPromptSubmit(
 				throwIfCancelled(cancellation);
 				result = thought;
 				graph = thought.graph;
+				measuredPromptAccounting = thought.promptAccounting;
 				thinkDegraded = [
 					...(thought.degraded.graph ? ["graph"] : []),
 					...thought.degraded.fills.map((id) => `fill:${id}`),
@@ -2508,7 +2513,10 @@ export async function runPromptSubmit(
 							secondUpliftXml: second.xml,
 							finalXml: result.xml,
 						}),
-						promptAccounting: doubleUpliftAccounting(graph.nodes.length),
+						// F-23: persist runThink's measured totals when present (zero-spend
+						// graph-failure skips included); derive from nodes only for seams
+						// that hand back no measured line.
+						promptAccounting: measuredPromptAccounting ?? doubleUpliftAccounting(graph.nodes),
 						dispatchGate: {
 							specialistsBeforeFinal: gate.specialists_before_final,
 							finalPromptLanded: gate.final_prompt_landed,
@@ -2526,7 +2534,7 @@ export async function runPromptSubmit(
 				record = {
 					...record,
 					stageMetrics: buildStageMetrics({ graph, upliftXml: result.xml, finalXml: result.xml }),
-					promptAccounting: doubleUpliftAccounting(graph.nodes.length),
+					promptAccounting: measuredPromptAccounting ?? doubleUpliftAccounting(graph.nodes),
 					dispatchGate: {
 						specialistsBeforeFinal: gate.specialists_before_final,
 						finalPromptLanded: gate.final_prompt_landed,

@@ -34,7 +34,6 @@ import {
 	extractJsonObject,
 	isFallbackGraph,
 	normalizeGraph,
-	parseBranchSelection,
 	readNodeText,
 } from "../think/graph.ts";
 import {
@@ -43,11 +42,11 @@ import {
 	TOT_SELECTOR_SYSTEM_PROMPT,
 } from "../think/prompts.ts";
 import {
+	MAX_BRANCHES,
 	MAX_NODES,
 	MAX_STEPS,
 	MIN_NODES,
 	MIN_STEPS,
-	TOT_BRANCHES,
 	type ThoughtNode,
 } from "../think/types.ts";
 import { nodeStepTitles, splitRationaleSteps } from "../track/plan.ts";
@@ -114,6 +113,10 @@ export interface PendingRequest {
 	nodeId?: string;
 	nodeKind?: string;
 	nodeTitle?: string;
+	/** Structured candidate count for tot-select requests, stamped at journal time (F-27). */
+	candidateCount?: number;
+	/** Presented candidate index attributes (allocated branch indexes, gaps allowed), stamped at journal time (F-23). */
+	candidateIndices?: number[];
 	system: string;
 	user: string;
 	createdAt: number;
@@ -197,6 +200,10 @@ function describeRequest(system: string, user: string, now = Date.now()): Pendin
 			request.nodeKind = match[2];
 			request.nodeTitle = match[3];
 		}
+	}
+	if (stage === "tot-select") {
+		request.candidateIndices = presentedCandidateIndices(user);
+		request.candidateCount = request.candidateIndices.length;
 	}
 	return request;
 }
@@ -501,16 +508,181 @@ export function validateClarify(raw: string, maxQuestions = 4): Validation {
 	return { ok: errors.length === 0, errors, info: { questions: questions.length } };
 }
 
-export function validateBranchSelection(raw: string): Validation {
-	const selected = parseBranchSelection(raw, TOT_BRANCHES);
-	return selected === undefined
+/**
+ * Structured presented-candidate count from a selector payload (F-27): only
+ * the `<candidates>…</candidates>` section counts, and only sequential
+ * `<candidate index="k">` openings, gaps allowed (F-23; branch conclusions
+ * are XML-escaped there, so a literal `<candidate` inside one cannot match).
+ * Legacy/index-less candidates never count (F-23): without a structured
+ * index a regex count is attacker-influenceable, so record zero presented
+ * candidates and fail closed. Text outside the section never counts.
+ */
+/** F-26: the `<candidates>…</candidates>` section (first close after open), or "" when absent. */
+function candidateSection(user: string): string {
+	const open = user.indexOf("<candidates>");
+	const close = user.indexOf("</candidates>", open);
+	if (open === -1 || close === -1 || close < open) return "";
+	return user.slice(open + "<candidates>".length, close);
+}
+
+function presentedCandidateIndices(user: string): number[] {
+	const open = user.indexOf("<candidates>");
+	// F-31: first close after open, never lastIndexOf -- a nested
+	// </candidates> inside candidate text must not extend the section.
+	const close = user.indexOf("</candidates>", open);
+	if (open === -1 || close === -1 || close < open) return [];
+	const section = user.slice(open + "<candidates>".length, close);
+	const indices = [...section.matchAll(/<candidate index="(\d+)"/g)].map((m) => Number(m[1]));
+	// F-23: gaps are legitimate (survivors by allocated branch index after
+	// failures), so the presented index attributes themselves are the allowed
+	// set -- selection is a membership test, not a count bound. Duplicates/zero
+	// fail closed (empty set presented).
+	if (
+		indices.length > 0 &&
+		indices.every((k) => Number.isInteger(k) && k >= 1 && k <= MAX_BRANCHES) &&
+		new Set(indices).size === indices.length
+	)
+		return indices;
+	// F-29: any duplicate or out-of-range index fails closed (empty set) --
+	// sanitising [2,2,5] into [2,5] would validate a selection the strict
+	// allocated-index parse rejects. Never dedupe/filter into validity.
+	// F-32: indexed-but-all-invalid (e.g. only index 9 over MAX_BRANCHES) fails
+	// closed with no presented candidates -- never invent a contiguous 1..n
+	// candidate that was never presented.
+	// F-31: index-less (positional) payloads fail closed -- without allocated
+	// index attributes the positional reply cannot be mapped by the resumed
+	// pipeline's parseSelectionReply over allocated indexes without laundering.
+	return [];
+}
+
+export function validateBranchSelection(
+	raw: string,
+	request?: Pick<PendingRequest, "user" | "candidateCount" | "candidateIndices">,
+): Validation {
+	// F-23: membership in the presented index attributes governs, not a count
+	// bound -- with gapped indexes (2,5,7) replying 7 is correct and 3 is not
+	// presented. Prefer indices stamped at journal time; a legacy
+	// candidateCount alone (no recoverable indexes) means contiguous 1..count.
+	// F-27: structured journal stamps (candidateIndices, then candidateCount)
+	// govern over the heuristic parse of untrusted user text -- injected
+	// `<candidate` markup in conclusions must never shrink or shift the bound.
+	// The text parse is only a legacy fallback for unstamped payloads.
+	const presentedIndices: readonly number[] =
+		request === undefined
+			? []
+			: request.candidateIndices !== undefined
+				? Array.isArray(request.candidateIndices) &&
+					request.candidateIndices.every(
+						(k) => Number.isInteger(k) && k >= 1 && k <= MAX_BRANCHES,
+					) &&
+					new Set(request.candidateIndices).size === request.candidateIndices.length
+					? request.candidateIndices
+					: []
+				: request.candidateCount !== undefined
+					? Number.isInteger(request.candidateCount) &&
+						request.candidateCount >= 0 &&
+						request.candidateCount <= MAX_BRANCHES
+						? // F-26/F-27: the structured stamp governs uniformly. A fully
+							// indexed payload presents recoverable allocated indices, so
+							// those govern whatever the stamp count (gapped survivors
+							// 2,5,7: reply 1 was never presented and must reprompt here,
+							// not degrade downstream; reply 7 is correct) -- including a
+							// contiguous 1..n payload, which presents exactly 1..n.
+							// Every other payload (partially indexed/injected openings,
+							// index-less, or no recoverable openings in the section) has
+							// no recoverable allocated indices, so the stamp's contiguous
+							// 1..count bound is the contract, never inflated past it.
+							(() => {
+								const parsed = presentedCandidateIndices(request.user ?? "");
+								const section = candidateSection(request.user ?? "");
+								const openings = section ? (section.match(/<candidate(?=[\s>])/g)?.length ?? 0) : 0;
+								const indexed = section
+									? (section.match(/<candidate index="\d+"/g)?.length ?? 0)
+									: 0;
+								if (parsed.length > 0 && openings === indexed && indexed === parsed.length)
+									return parsed;
+								// F-26/F-29: partially indexed payloads (injected/partial
+								// openings) have no recoverable allocated set -- fail closed
+								// instead of inventing contiguous 1..count, which the
+								// pipeline's allocated-index parse would disagree with.
+								if (indexed > 0) return [];
+								// F-32: index-less count-stamped payloads fail closed like
+								// the unstamped path -- a positional reply cannot be mapped
+								// over allocated indices (e.g. [2,5,7]) by indexOf, so
+								// inventing contiguous 1..count installs the wrong branch.
+								return [];
+							})()
+						: []
+					: (() => {
+							// F-31: legacy unstamped payloads use parsed presented indices
+							// as the membership set whenever present (gapped survivors);
+							// only genuinely index-less payloads count raw openings.
+							const user = request.user ?? "";
+							// F-30: structured parsed indices govern when present (gapped
+							// survivors); count fallback only for index-less payloads.
+							const parsed = presentedCandidateIndices(user);
+							// F-26: an unstamped contiguous 1..n set is positional
+							// presentation, indistinguishable from allocated 1..n --
+							// the resumed pipeline parses over allocated indexes
+							// (e.g. [2,5,7]), so a positional reply would install the
+							// wrong branch under its reason. Fail closed; gapped
+							// parsed sets (starting above 1) remain governable.
+							if (parsed.length > 0 && parsed.every((k, i) => k === i + 1)) return [];
+							if (parsed.length > 0) return parsed;
+							// F-31: unstamped index-less payloads fail closed (see
+							// presentedCandidateIndices) -- never positional 1..n here.
+							return [];
+						})();
+	const presented = presentedIndices.length;
+	// F-28: a payload spanning several nodes (wave-style) cannot bound a
+	// per-node selection -- the presented count would be the sum across nodes.
+	// Fail closed; production selector payloads carry exactly one current_node.
+	if (request !== undefined && ((request.user ?? "").match(/<current_node id="/g)?.length ?? 0) > 1)
+		return {
+			ok: false,
+			errors: ["selector payload spans multiple nodes; per-node selection required"],
+		};
+	// F-16: a supplied request presenting zero candidates fails closed -- an
+	// empty/truncated payload must never validate against the global ceiling.
+	if (request !== undefined && presented === 0)
+		return {
+			ok: false,
+			errors: ["selector payload presents no candidates to select from"],
+		};
+	// F-29: with no request (legacy direct callers that took only raw), bound
+	// to 1..MAX_BRANCHES (8), matching what the pipeline actually presents
+	// (allocations run to 8 by kind); the old 1..TOT_BRANCHES (5) bound
+	// rejected valid selections of branches 6-8.
+	const allowed: readonly number[] =
+		request !== undefined
+			? presentedIndices.filter((k) => k >= 1 && k <= MAX_BRANCHES)
+			: Array.from({ length: MAX_BRANCHES }, (_, i) => i + 1);
+	// F-27: same whole-reply shape as pipeline parseSelectionReply -- the
+	// entire reply must be one <selection> block with a non-empty <reason>,
+	// so a reply the journal accepts cannot be rejected (and degrade the
+	// node) downstream instead of being reprompted here as invalid.
+	const match = raw
+		.trim()
+		.match(
+			/^<selection>\s*<selected>(\d+)<\/selected>\s*<reason>([\s\S]*?)<\/reason>\s*<\/selection>$/,
+		);
+	const chosen =
+		match && match[2]!.trim() !== "" && /^\d+$/.test(match[1]!.trim())
+			? Number(match[1]!.trim())
+			: undefined;
+	// F-27: one strict whole-reply contract with or without a request -- a
+	// bare/prose-surrounded <selected> or a missing/empty <reason> is rejected
+	// here exactly as parseSelectionReply rejects it downstream, never
+	// accepted here only to degrade the node later.
+	const looseChosen = chosen;
+	return looseChosen === undefined || !allowed.includes(looseChosen)
 		? {
 				ok: false,
 				errors: [
-					`answer must be <selection><selected>k</selected><reason>…</reason></selection> with k between 1 and ${TOT_BRANCHES}`,
+					`answer must be <selection><selected>k</selected><reason>…</reason></selection> with k one of ${allowed.join(", ") || "(none presented)"}`,
 				],
 			}
-		: { ok: true, errors: [], info: { selected: selected + 1 } };
+		: { ok: true, errors: [], info: { selected: looseChosen } };
 }
 
 function validateDistill(raw: string): Validation {
@@ -537,7 +709,7 @@ function validateAnswer(
 		case "tot":
 			return validateNodeFill(raw, request.nodeKind);
 		case "tot-select":
-			return validateBranchSelection(raw);
+			return validateBranchSelection(raw, request);
 		case "clarify":
 			return validateClarify(raw);
 		case "distill":
@@ -877,9 +1049,9 @@ export async function runGrokbotPlan(input: GrokbotPlanInput): Promise<GrokbotPl
 					// itself, not provider flights. Declaring the limiter here stops the think stage building its
 					// 3-slot provider throttle, whose queue would debounce-abort queued branch requests before they
 					// reach the journal, splitting one dependency level's collection across passes. Pipeline fan-out
-					// stays bounded by fill concurrency x TOT_BRANCHES, and MAX_NODES x TOT_BRANCHES bounds any legal
+					// stays bounded by fill concurrency x MAX_BRANCHES, and MAX_NODES x MAX_BRANCHES bounds any legal
 					// graph's branch fan-out if a consumer ever acquires it.
-					throttle: new FlightThrottle({ max: MAX_NODES * TOT_BRANCHES }),
+					throttle: new FlightThrottle({ max: MAX_NODES * MAX_BRANCHES }),
 					resolution,
 				}),
 				createTracker: () => undefined,
