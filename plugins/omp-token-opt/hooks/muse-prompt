@@ -164,6 +164,10 @@ _hash256() {
 	done
 	return 1
 }
+# F-6: a non-root-owned bun (e.g. user-owned Homebrew) is same-user replaceable, so ownership/mode alone never suffices: require a hash pin for it.
+_bu=$("$statbin" -c %u "$bun" 2>/dev/null); case "$_bu" in ''|*[!0-9]*) _bu=$("$statbin" -f %u "$bun" 2>/dev/null) ;; esac
+case "$_bu" in ''|*[!0-9]*) exit 0 ;; esac
+if [ "$_bu" != 0 ] && [ -z "${TOKEN_OPT_BUN_SHA256:-}" ]; then exit 0; fi
 if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
 	_pin=$(printf '%s' "$TOKEN_OPT_BUN_SHA256" | tr 'A-Z' 'a-z')
 	_got=$(_hash256 "$bun") || exit 0
@@ -171,15 +175,17 @@ if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
 fi
 # Fail closed when the pin file is missing/empty or carries no entry: an empty manifest must never pass vacuously.
 [ -s "$root/hooks/integrity.sha256" ] || exit 0
-_seen=0
+_seen=0; _r1=0; _r2=0; _r3=0; _r4=0; _r5=0
 while read -r _h _p _r; do
 	case "$_h" in ''|'#'*) continue ;; esac
 	case "$_p" in ''|/*|*../*|../*|*/..) exit 0 ;; esac
 	_seen=1
+	case "$_p" in hooks/muse-pre-tool) _r1=1 ;; hooks/muse-prompt) _r2=1 ;; .muse-plugin/plugin.json) _r3=1 ;; src/core.ts) _r4=1 ;; src/host/muse-cli.ts) _r5=1 ;; esac
 	_got=$(_hash256 "$root/$_p") || exit 0
 	[ "$_got" = "$_h" ] || exit 0
 done < "$root/hooks/integrity.sha256"
-[ "$_seen" = 1 ] || exit 0
+# F-1/F-6: a forged file with a single self-pin must not pass: every required file must be pinned.
+[ "$_seen" = 1 ] && [ "$_r1" = 1 ] && [ "$_r2" = 1 ] && [ "$_r3" = 1 ] && [ "$_r4" = 1 ] && [ "$_r5" = 1 ] || exit 0
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
 # Never forward arbitrary bun stdout verbatim: only an empty reply or a hookSpecificOutput object is protocol output.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) exit 0 ;; esac

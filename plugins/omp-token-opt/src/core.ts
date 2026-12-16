@@ -872,7 +872,8 @@ export function targetsPluginSource(
 	// Wrapper prefixes that merely launch the real command, with the flags that consume a following value token: `timeout 5 cmd`, `timeout -k 2 5 cmd`, `sudo -u user cmd`, `env X=1 cmd`, `command cmd`, `exec cmd`, `nice -n 5 cmd`, `stdbuf -oL cmd`-style. `timeout` additionally consumes its duration operand.
 	const WRAPPER_ARG_FLAGS: Record<string, ReadonlySet<string>> = {
 		sudo: new Set(["-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-C", "--chdir", "-D", "--close-from", "-R", "--role", "-T", "--type", "-U", "--user"]),
-		env: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
+		// `-S`/`--split-string` takes the NEXT token as the command string to split, so it must not consume it as a flag value: `env -S python3 setup` leaves `python3` as the command (F-3).
+		env: new Set(["-u", "--unset", "-C", "--chdir"]),
 		timeout: new Set(["-k", "--kill-after", "-s", "--signal"]),
 		nice: new Set(["-n", "--adjustment"]),
 		time: new Set(["-o", "--output", "-f", "--format"]),
@@ -979,6 +980,11 @@ export function targetsPluginSource(
 		while (startIdx < toksRaw.length && KEYWORDS.has((toksRaw[startIdx] ?? "").toLowerCase())) startIdx++;
 		const toks = toksRaw.slice(startIdx);
 		if (toks.length === 0) return false;
+		// Loop/conditional body without a `;`/newline separator (`for x in y do python3 setup`, `while x do ...`): the executed command follows a mid-segment `do`/`then`, not only a segment-leading one (F-3).
+		for (let k = 0; k < toksRaw.length; k++) {
+			const kw = (toksRaw[k] ?? "").toLowerCase();
+			if ((kw === "do" || kw === "then") && k + 1 < toksRaw.length && isScriptExecution(toksRaw.slice(k + 1).join(" "))) return true;
+		}
 		// `find ... -exec CMD`, `flock ... -c CMD`, and `xargs [flags] CMD` launch CMD without CMD ever being the segment's first token. For xargs, CMD also receives stdin/`-a` file entries as operands, so an interpreter CMD executes even with no script token in this segment (`echo setup | xargs python3`, `xargs -a setup python3`).
 		for (let k = 0; k < toks.length; k++) {
 			const tk = (toks[k] ?? "").toLowerCase();
@@ -1111,7 +1117,7 @@ export function targetsPluginSource(
 			if (literals.length > 0) tryB64(literals.join(""));
 			for (const m of value.matchAll(/[A-Za-z0-9+/]{8,}={0,2}/g)) tryB64(m[0]);
 			// Runtime-computed spellings with no literal/concatenated/chr/base64 form: reversed fragments (`'lo'+'ot-ob'`, `[::-1]`), rot13, `bytes([...]).decode()` with literal/computed codes, and glob patterns (`rglob('*pre-tool*')`).
-			const rot13 = (s: string): string => s.replace(/[a-zA-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + ((c <= "Z" ? 13 : 39) % 26) - (c <= "Z" ? 0 : 0) + (c.charCodeAt(0) > 96 ? 0 : 0) - (c.charCodeAt(0) > 96 ? 0 : 0) + ((c.charCodeAt(0) + 13) % 26) - ((c.charCodeAt(0) + 13) % 26) + ((c.charCodeAt(0) + 13 - (c.charCodeAt(0) > 96 ? 97 : 65)) % 26) + (c.charCodeAt(0) > 96 ? 97 : 65) - c.charCodeAt(0)));
+			const rot13 = (s: string): string => s.replace(/[a-zA-Z]/g, (c) => { const code = c.charCodeAt(0); const base = code >= 97 ? 97 : 65; return String.fromCharCode(base + ((code - base + 13) % 26)); });
 			const rev = (s: string): string => [...s].reverse().join("");
 			const joinedLits = literals.join("");
 			forms.push(rot13(value), rot13(joinedLits), rev(value), rev(joinedLits), rev(literals.join(" ")), literals.map(rev).join(""), [...literals].reverse().join(""), value.replace(/[*?]/g, ""));
@@ -1133,6 +1139,11 @@ export function targetsPluginSource(
 				const nums = [...(m[1] ?? "").matchAll(/0x[0-9a-fA-F]+|\d+/g)].map((n) => Number(n[0]));
 				if (nums.length > 0) forms.push(String.fromCharCode(...nums.filter((n) => n >= 0 && n <= 65535)));
 			}
+			// Integer-list char codes (`''.join(map(chr,[109,117,...]))`, `bytes([...])` via a variable): decode every plausible code list in the payload (F-4).
+			for (const m of value.matchAll(/\[((?:\s*(?:0x[0-9a-fA-F]+|\d+)\s*,){2,}\s*(?:0x[0-9a-fA-F]+|\d+)\s*)\]/g)) {
+				const nums = [...(m[1] ?? "").matchAll(/0x[0-9a-fA-F]+|\d+/g)].map((n) => Number(n[0])).filter((n) => n >= 0 && n <= 255);
+				if (nums.length >= 3) { const s = String.fromCharCode(...nums); forms.push(s, rev(s)); }
+			}
 			return forms;
 		};
 		const rootFold = PLUGIN_ROOT.toLowerCase();
@@ -1153,10 +1164,16 @@ export function targetsPluginSource(
 					if (form !== value && [...PLUGIN_SENSITIVE_BASENAMES].some((b) => f.includes(b))) return true;
 				}
 				// Glob/walk discovery of the tree at runtime (`rglob('*pre-tool*')`, `Path.home().glob('*/omp-token-opt/**')`): a glob call whose pattern (in any derived form) names a distinctive sensitive fragment flags even though no full path is present.
-				if (/\b(?:rglob|glob|iglob|walk|scandir|listdir)\s*\(/i.test(value)) {
+				if (/\b(?:rglob|glob|iglob|walk|scandir|listdir|iterdir|search|find)\s*\(/i.test(value) || /\.(?:rglob|glob|iglob)\s*\(/.test(value)) {
 					const hay = [value, ...forms].join("\n").toLowerCase();
 					const frags = ["pre-tool", "muse-prompt", "muse-cli", "omp-token-opt", "integrity.sha256", "plugin.json", "core.ts", ".muse-plugin", "hooks/muse", "src/host/muse"];
 					if (frags.some((frag) => hay.includes(frag))) return true;
+					// Runtime-computed discovery (F-4): any walk/glob in a written payload that also writes files, traverses ancestors/cwd/home, or takes a non-literal pattern can locate this tree without naming it.
+					const writesFiles = /\bwrite_text\b|writeFile|write_file|\bopen\s*\([^)]*['"][wa]\b|truncate|copyfile|rename\s*\(/i.test(value);
+					const traverses = /__file__|\.parents?\b|ancestors?|resolve\s*\(\s*\)|getcwd|Path\.cwd|Path\.home|homedir|iterdir|os\.walk|scandir|listdir/i.test(value);
+					const dynamicPattern = /\.(?:rglob|glob|iglob)\s*\(\s*(?![\x27"])/.test(value) || /\b(?:rglob|glob)\s*\(\s*(?![\x27"*])/i.test(value);
+					if (writesFiles && (traverses || dynamicPattern || /['"]\*['"]/.test(value))) return true;
+					if (traverses && dynamicPattern) return true;
 				}
 			}
 		}
@@ -1313,6 +1330,8 @@ function canonicalInTrustedDir(path: string): string | null {
 	if (!hasTrustedOwnershipAndMode(real)) return null;
 	// Optional hash pin narrows user-owned trusted binaries: when TOKEN_OPT_RTK_SHA256/TOKEN_OPT_BUN_SHA256 is set, only a binary hashing to it may spawn pre-approval.
 	const pin = process.env[basename(path) === "bun" ? "TOKEN_OPT_BUN_SHA256" : "TOKEN_OPT_RTK_SHA256"];
+	// F-6: a non-root-owned (e.g. user-owned Homebrew) trusted binary is same-user replaceable, so ownership alone never suffices: require a hash pin for it. Root-owned binaries keep the ownership/mode trust.
+	if (!pin) { try { if (statSync(real).uid !== 0) return null; } catch { return null; } }
 	if (pin) {
 		try {
 			if (createHash("sha256").update(readFileSync(real)).digest("hex") !== pin.toLowerCase()) return null;
@@ -2057,10 +2076,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const rewritten = await rewriteWithRtk(command, callCwd(event));
 				if (!rewritten) return undefined;
 				// Dangerous failures (breakout/already-rtk) and every failure on a host that can ask: asks on the original. Suppressed/missing-rtk failures on a cannot-ask host: no reply, so the host's own approval flow sees the original instead of blocking every shell call.
-				if ("failed" in rewritten)
-					return rewritten.dangerous || caps.askOnToolInputRewrite
-						? { input: { ...input }, requiresApproval: true, dangerous: rewritten.dangerous }
+				if ("failed" in rewritten) {
+					// F-5: on a cannot-ask host a non-dangerous failure must not silently execute a script-execution original unchecked; block it as dangerous (benign commands still pass through to the host's own flow).
+					const scriptLike = !caps.askOnToolInputRewrite && typeof command === "string" && targetsPluginSource("bash", { command }, event.cwd);
+					return rewritten.dangerous || caps.askOnToolInputRewrite || scriptLike
+						? { input: { ...input }, requiresApproval: true, dangerous: rewritten.dangerous || scriptLike }
 						: undefined;
+				}
 				// A cannot-ask host takes an exit-0 rewrite only from a shell-like tool's listed command field. Another listed field asks on the original, marked dangerous so omp blocks it; an inferred field keeps the original with no reply.
 				if (!rewritten.requiresApproval) {
 					const listed = (COMMAND_FIELDS as readonly string[]).includes(field);

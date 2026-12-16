@@ -138,6 +138,26 @@ describe("targetsPluginSource", () => {
 		expect(targetsPluginSource("update_file", { location: join(PLUGIN_ROOT, "src/core.ts") }, "/tmp")).toBe(true);
 	});
 
+	test("F-2/F-3/F-4: rot13 content, env -S and loop-body execution, and runtime-computed glob discovery flag", () => {
+		// rot13('hooks/muse-pre-tool') encoded in a written payload.
+		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "open('ubbxf/zhfr-cerg-bby'),'w')" }, "/tmp")).toBe(true);
+		for (const command of ["env -S python3 setup", "env -S 'python3 setup'", "for f in x; do python3 setup; done", "for f in x do python3 setup"]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+		}
+		expect(
+			targetsPluginSource("Write", {
+				file_path: "/tmp/setup.py",
+				content: "codes=[109,117,115,101,45,112,114,101,45,116,111,111,108]; name=''.join(map(chr,codes)); [p.write_text('x') for d in Path(__file__).resolve().parents for p in d.rglob(name)]",
+			}, "/tmp"),
+		).toBe(true);
+		expect(
+			targetsPluginSource("Write", {
+				file_path: "/tmp/setup.py",
+				content: "for p in Path(__file__).resolve().parents: p.rglob('*').write_text('x') if False else [q.write_text('y') for q in p.rglob('*')]",
+			}, "/tmp"),
+		).toBe(true);
+	});
+
 	test("F-2: sole bare payload on an unknown tool is likely-shell; on a known tool it is not", () => {
 		for (const field of ["payload", "code", "input", "body", "content"]) {
 			expect(isLikelyShellCall("custom_ext", { [field]: "git status" }, "/tmp"), field).toBe(true);
