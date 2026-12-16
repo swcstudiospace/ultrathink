@@ -101,6 +101,36 @@ interface HeadPin {
  * the root itself), or undefined when the root cannot be resolved (caller
  * falls back to lexical resolution).
  */
+const caseInsensitiveRootCache = new Map<string, boolean>();
+/** True iff a case-flipped spelling of some root segment resolves to the same inode (case-insensitive FS); cached per root. */
+function isCaseInsensitiveRoot(rootReal: string): boolean {
+	const hit = caseInsensitiveRootCache.get(rootReal);
+	if (hit !== undefined) return hit;
+	let result = false;
+	const segs = rootReal.split(sep).filter((s) => s !== "");
+	outer: for (let i = 0; i < segs.length; i += 1) {
+		const seg = segs[i] as string;
+		if (!/[A-Za-z]/.test(seg)) continue;
+		const flipped = seg.replace(/[A-Za-z]/g, (c) =>
+			c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase(),
+		);
+		const origPrefix = `${sep}${segs.slice(0, i + 1).join(sep)}`;
+		const flipPrefix = `${sep}${[...segs.slice(0, i), flipped].join(sep)}`;
+		try {
+			const a = statSync(origPrefix);
+			const b = statSync(flipPrefix);
+			if (a.dev === b.dev && a.ino === b.ino && a.ino !== 0) {
+				result = true;
+				break outer;
+			}
+		} catch {
+			// Flipped spelling absent/different: case-sensitive here.
+		}
+	}
+	caseInsensitiveRootCache.set(rootReal, result);
+	return result;
+}
+
 function osResolvedSymlinkTarget(root: string, rawAbsPath: string): string | null | undefined {
 	let rootReal: string;
 	try {
@@ -130,13 +160,15 @@ function osResolvedSymlinkTarget(root: string, rawAbsPath: string): string | nul
 		} else candSegs.push(seg);
 	}
 	const rootSegs = rootReal.split(sep).filter((s) => s !== "");
-	// F-18: case-fold the prefix comparison like the other containment
-	// checks: on case-insensitive filesystems (default APFS/NTFS) a
-	// symlink target spelled with different casing for the repo prefix
-	// is still in-tree and must not be judged out-of-tree.
+	// F-18/F-30: fold case only on a filesystem that is actually
+	// case-insensitive (probed per root, below); on a case-sensitive FS
+	// a sibling differing only by case from the root is out-of-tree.
+	const foldCase = isCaseInsensitiveRoot(rootReal);
 	const inside =
 		candSegs.length > rootSegs.length &&
-		rootSegs.every((s, i) => candSegs[i]?.toLowerCase() === s.toLowerCase());
+		rootSegs.every((s, i) =>
+			foldCase ? candSegs[i]?.toLowerCase() === s.toLowerCase() : candSegs[i] === s,
+		);
 	return inside ? candSegs.slice(rootSegs.length).join("/") : null;
 }
 
@@ -2027,27 +2059,71 @@ export function deriveChangedSet(
  * the new headSha.
  */
 function symlinkTargetMap(root: string, sha: string): Map<string, string> {
-	const tree = new Map<string, HeadTreeEntry>();
-	try {
-		for (const record of gitOut(root, ["ls-tree", "-r", "-z", sha]).split("\0")) {
-			if (record === "") continue;
-			const tab = record.indexOf("\t");
-			if (tab < 0) continue;
-			const meta = record.slice(0, tab).split(" ");
-			if (meta[0] === undefined || meta[2] === undefined) continue;
-			tree.set(record.slice(tab + 1), { mode: meta[0], oid: meta[2] });
+	// F-29: index entries under main-root-relative paths, recursing into
+	// initialized submodules (like makeHeadPin), so a final-component
+	// symlink inside a submodule (vendor/sub/link.ts) is enumerated and
+	// resolved against the main root (its target may escape the submodule
+	// into the main tree, or vice versa).
+	type SymEntry = HeadTreeEntry & { repoRoot: string };
+	const tree = new Map<string, SymEntry>();
+	const collectStack = new Set<string>();
+	const collect = (repoRoot: string, commit: string, prefix: string): void => {
+		let key = `${resolve(repoRoot)}\0${commit}`;
+		try {
+			const st = statSync(repoRoot);
+			key = `${st.dev}:${st.ino}\0${commit}`;
+		} catch {
+			// Fall back to the resolved path string.
 		}
-	} catch {
-		throw new GenerationError(
-			`cannot list tree at ${sha} in ${root}; cannot identify symlink targets`,
-		);
+		if (collectStack.has(key)) return;
+		collectStack.add(key);
+		try {
+			let raw: string;
+			try {
+				raw = gitOut(repoRoot, ["ls-tree", "-r", "-z", commit]);
+			} catch {
+				throw new GenerationError(
+					`cannot list tree at ${commit} in ${repoRoot}; cannot identify symlink targets`,
+				);
+			}
+			const parsed: [string, HeadTreeEntry][] = [];
+			for (const record of raw.split("\0")) {
+				if (record === "") continue;
+				const tab = record.indexOf("\t");
+				if (tab < 0) continue;
+				const meta = record.slice(0, tab).split(" ");
+				if (meta[0] === undefined || meta[2] === undefined) continue;
+				parsed.push([record.slice(tab + 1), { mode: meta[0], oid: meta[2] }]);
+			}
+			for (const [p, entry] of parsed) {
+				const full = prefix === "" ? p : `${prefix}/${p}`;
+				tree.set(full, { ...entry, repoRoot });
+				if (entry.mode === "160000") {
+					const subRoot = join(repoRoot, ...p.split("/"));
+					if (existsSync(join(subRoot, ".git"))) collect(subRoot, entry.oid, full);
+				}
+			}
+		} finally {
+			collectStack.delete(key);
+		}
+	};
+	collect(root, sha, "");
+	// F-16/F-29: one `cat-file --batch` per owning repo for every symlink blob.
+	const blobTexts = new Map<string, string | null>();
+	{
+		const byRepo = new Map<string, Set<string>>();
+		for (const e of tree.values()) {
+			if (e.mode !== "120000") continue;
+			let set = byRepo.get(e.repoRoot);
+			if (set === undefined) byRepo.set(e.repoRoot, (set = new Set()));
+			set.add(e.oid);
+		}
+		for (const [repoRoot, oids] of byRepo)
+			for (const [oid, text] of gitCatFileBatch(repoRoot, [...oids]))
+				blobTexts.set(`${repoRoot}\0${oid}`, text);
 	}
-	// F-16: one `cat-file --batch` for every symlink blob, not one per link.
-	const blobTexts = gitCatFileBatch(
-		root,
-		[...tree.values()].filter((e) => e.mode === "120000").map((e) => e.oid),
-	);
-	const blobText = (oid: string): string | null => blobTexts.get(oid) ?? null;
+	const blobText = (e: SymEntry): string | null =>
+		blobTexts.get(`${e.repoRoot}\0${e.oid}`) ?? null;
 	const lexicalTarget = (linkRel: string, target: string): string | null => {
 		if (target === "") return null;
 		// OS resolution first: `..` after a symlinked component (e.g.
@@ -2075,7 +2151,7 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 		const entry = tree.get(rel);
 		if (entry !== undefined) {
 			if (entry.mode !== "120000" || seen.has(rel)) return rel;
-			const text = blobText(entry.oid);
+			const text = blobText(entry);
 			const targetRel = text === null ? null : lexicalTarget(rel, text);
 			if (targetRel === null) return rel;
 			return resolveCanonical(targetRel, new Set([...seen, rel]));
@@ -2091,8 +2167,8 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 			}
 		}
 		if (bestPath === "") return rel;
-		const bestEntry = tree.get(bestPath) as HeadTreeEntry;
-		const text = blobText(bestEntry.oid);
+		const bestEntry = tree.get(bestPath) as SymEntry;
+		const text = blobText(bestEntry);
 		const targetRel = text === null ? null : lexicalTarget(bestPath, text);
 		if (targetRel === null) return rel;
 		const resolvedDir = resolveCanonical(targetRel, new Set([...seen, bestPath]));
@@ -3670,6 +3746,11 @@ export async function applyGeneration(
 				// regular file (or contained oversize symlink target)
 				// refuses as OverBudget, a missing entry fails closed, and
 				// only a dangling symlink/gitlink stays exempt.
+				// F-28: a HEAD gitlink legitimately has no blob text and its
+				// placeholder dir may be absent (deinitialized submodule);
+				// exempt before the lstat probe below, mirroring the full
+				// builder's pinnedGitlinkPaths exemption.
+				if (headPin.gitlinks.has(item.entry.path)) continue;
 				const refused = `file ${item.entry.path} is in the HEAD pin at ${opts.headSha} but was not walked/read during apply; refusing to treat it as deleted`;
 				// F-19: probe under the canonical root and require the
 				// resolved target to stay contained before trusting
