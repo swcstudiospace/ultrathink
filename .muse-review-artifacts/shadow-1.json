@@ -1,16 +1,16 @@
 {
-  "briefHash": "4aa2852f1faea4041d23658d5fe6fdd2a64e9ecce5a8647dc24dc28de29c0106",
+  "briefHash": "74438f8999427521b81650bba48cd7a7d2cca192468541602180f25bd3d8cbfd",
   "verdict": {
-    "briefHash": "4aa2852f1faea4041d23658d5fe6fdd2a64e9ecce5a8647dc24dc28de29c0106",
+    "briefHash": "74438f8999427521b81650bba48cd7a7d2cca192468541602180f25bd3d8cbfd",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "f30ab18ed54580db721e07d8a5700b32b8937275",
+    "headSha": "4e3af081e9c29f3fa1115fea3f13daf512e49266",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 6,
+      "openMajors": 5,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "f30ab18ed54580db721e07d8a5700b32b8937275",
+        "headSha": "4e3af081e9c29f3fa1115fea3f13daf512e49266",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts sanitizeFlagOff: when priorOmitted is -1 (read_span flag-off passes -1) the strictPlausible branch trusts an in-content omitted marker at a 60/40 split with a plausib",
-        "body": "plugins/omp-token-opt/src/core.ts sanitizeFlagOff: when priorOmitted is -1 (read_span flag-off passes -1) the strictPlausible branch trusts an in-content omitted marker at a 60/40 split with a plausible claim as the omission base and rewrites it into the span, so a planted small file with a TAB and a forged marker can supply genuine-looking omission framing for following attacker lines.",
+        "title": "plugins/omp-token-opt/src/core.ts finalizeAlreadyNormalized/finalizeChecked via normalizeCheckedBounded: when the normalized text fits cap, the balance-only and early-return paths never apply the know",
+        "body": "plugins/omp-token-opt/src/core.ts finalizeAlreadyNormalized/finalizeChecked via normalizeCheckedBounded: when the normalized text fits cap, the balance-only and early-return paths never apply the known priorOmitted (pre-cap omission plus strippedByNormalize count) to the in-text marker left by preCapRaw/shrinkToolText, so the emitted omitted count understates true omission by the stripped retained chars (e.g. ANSI/Cf stripped from a pre-capped head/tail that then fits); only over-cap recut paths rewrite the claim, while flag-off sanitizeFlagOff does adjust it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "f30ab18ed54580db721e07d8a5700b32b8937275",
+        "headSha": "4e3af081e9c29f3fa1115fea3f13daf512e49266",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts read_span cappedLines: flag-on selects the governing marker with lines.findLastIndex for an exact preCapOmitted claim line, so a duplicate forged line later in archiv",
-        "body": "plugins/omp-token-opt/src/core.ts read_span cappedLines: flag-on selects the governing marker with lines.findLastIndex for an exact preCapOmitted claim line, so a duplicate forged line later in archived content wins (and the closest-marker fallback after the return is dead code); flag-off pre-capped selection likewise depends on content claims rather than the markerIndex provenance returned by preCapRaw.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput + plugins/omp-token-opt/src/skim.ts skimMentionSets/cachedCanonicalSkimPath: per bash result up to 1024 distinct scripts are inspected and each scri",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput + plugins/omp-token-opt/src/skim.ts skimMentionSets/cachedCanonicalSkimPath: per bash result up to 1024 distinct scripts are inspected and each script canonicalizes up to 1024 distinct path-like tokens with realpathSync; the 1MiB aggregate read budget still allows about 256 scripts of about 4KiB, i.e. about 262k synchronous realpath operations per call, the 1024-entry token cache clears when full so distinct decoy tokens defeat it, and the scan runs even when the skim archive is empty.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "f30ab18ed54580db721e07d8a5700b32b8937275",
+        "headSha": "4e3af081e9c29f3fa1115fea3f13daf512e49266",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput + plugins/omp-token-opt/src/skim.ts skimMentionSets/forgetSkimMentioned: up to 1024 distinct scripts are inspected per bash call and each script can",
-        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput + plugins/omp-token-opt/src/skim.ts skimMentionSets/forgetSkimMentioned: up to 1024 distinct scripts are inspected per bash call and each script canonicalizes up to 1024 path tokens with canonicalSkimPath/realpathSync, with the 1MiB scriptReadBudget evadable by many tiny scripts; skimTokenCanonCache is declared but never used. One bash result can force ~100k synchronous realpath operations.",
+        "title": "plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: emoji-sequence adjacency is inconsistent: FE0F/skin-tone/keycap preservation uses prevSignificantCp so emitted combining marks are transp",
+        "body": "plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: emoji-sequence adjacency is inconsistent: FE0F/skin-tone/keycap preservation uses prevSignificantCp so emitted combining marks are transparent and width lookahead skips emitted marks, while the ZWJ branch requires isEmojiCodePoint(prevCp) with nextSignificantCp(...,false) so a mark breaks adjacency; normalize.test.ts codifies contradictory expectations for copyright+mark+FE0F (kept at two-cell width despite the comment saying dropped/one cell) and emoji+mark+ZWJ+emoji (expected kept despite the comment saying the mark breaks it, which the prevCp check drops).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "f30ab18ed54580db721e07d8a5700b32b8937275",
+        "headSha": "4e3af081e9c29f3fa1115fea3f13daf512e49266",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/skim.ts skimPinCache and plugins/omp-token-opt/src/core.ts scriptTextCache: hits key solely on mtimeMs:size:dev:ino (plus hash), skipping the fd read/SHA-256 content pin, so ",
-        "body": "plugins/omp-token-opt/src/skim.ts skimPinCache and plugins/omp-token-opt/src/core.ts scriptTextCache: hits key solely on mtimeMs:size:dev:ino (plus hash), skipping the fd read/SHA-256 content pin, so a same-size in-place edit on the same inode with preserved mtime serves stale archived bodies/script mentions; clearSkimArchive also does not clear skimPinCache.",
+        "title": "plugins/omp-token-opt/src/skim.ts readSkimSpan: skimPinCache is only written (set on every pin) and cleared, never read, so every span pays the full fd open/read/SHA-256 pin over up to SKIM_ARCHIVE_MA",
+        "body": "plugins/omp-token-opt/src/skim.ts readSkimSpan: skimPinCache is only written (set on every pin) and cleared, never read, so every span pays the full fd open/read/SHA-256 pin over up to SKIM_ARCHIVE_MAX_BODY despite the cache described in the comments; the stored fingerprint is dead weight and repeated spans cannot reuse a successful pin.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "f30ab18ed54580db721e07d8a5700b32b8937275",
+        "headSha": "4e3af081e9c29f3fa1115fea3f13daf512e49266",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: FE0F/ZWJ preservation and charWidth lookahead use different adjacency notions for emitted combining marks, codified in normalize.test.ts ",
-        "body": "plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: FE0F/ZWJ preservation and charWidth lookahead use different adjacency notions for emitted combining marks, codified in normalize.test.ts where base+combining mark+FE0F+TAB keeps FE0F yet counts the base as one cell (7 TAB spaces) and emoji+mark+ZWJ+emoji keeps the ZWJ beside a comment saying the mark breaks adjacency.",
+        "title": "plugins/omp-token-opt/src/core.ts genuineMarkedOmittedFor and the flag-off error-path Math.max calls: the prior fed to recut/finalize is Math.max(genuineMarkedOmitted(s), length-derived values), so a ",
+        "body": "plugins/omp-token-opt/src/core.ts genuineMarkedOmittedFor and the flag-off error-path Math.max calls: the prior fed to recut/finalize is Math.max(genuineMarkedOmitted(s), length-derived values), so a forged marker closest to the 60/40 split with a huge claim inflates the final omitted count even though markedOmittedFor already derives the exact genuine claim from the known original length.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "f30ab18ed54580db721e07d8a5700b32b8937275",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts recutMarkedOmitted plausible(): requires non-empty head and tail even when priorOmitted >= 0 is known, so genuine marker-only or empty-tail emissions (markedHeadFallb",
-        "body": "plugins/omp-token-opt/src/core.ts recutMarkedOmitted plausible(): requires non-empty head and tail even when priorOmitted >= 0 is known, so genuine marker-only or empty-tail emissions (markedHeadFallback, preCapRaw dropTail) fail selection and fall back to headTailWithin, discarding the known prior omission and understating the final omitted count.",
+        "headSha": "4e3af081e9c29f3fa1115fea3f13daf512e49266",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Panel F-8 (duplicate-marker relocation) and F-1/F-6 (sanitizeFlagOff/recut plausibility) each stop at a forged split. Combined with the read_span booking path (bookTelescoped is charged on every span ",
+        "body": "Panel F-8 (duplicate-marker relocation) and F-1/F-6 (sanitizeFlagOff/recut plausibility) each stop at a forged split. Combined with the read_span booking path (bookTelescoped is charged on every span emission with no dedupe, and spanPrior is threaded >=0 into finalizeAlreadyNormalized which balance-only closes without a provenance recheck), the forged tail is not only trusted once but also paid for as a genuine telescoped emission. An attacker who can get a planted file skimmed (declaration lines retained, valid random pin published) and then lure the model into repeated read_span calls gets: (1) each span re-derives the governing marker by text search (flag-on exact-claim / flag-off closest-to-60/40) rather than the markerIndex preCapRaw returned, so the later forged duplicate wins; (2) the forged split's tail (attacker instructions after the duplicate) is emitted inside token-opt's own omitted-N framing with an honest-looking count; (3) spanPrior>=0 makes finalizeAlreadyNormalized skip the fresh checked scan; and (4) bookTelescoped books the emitted text exactly once per call, so repeated spans also tighten capNow() tiers. Impact exceeds F-8 alone: persistent budget collapse (legitimate results truncated to a sliver, hiding FAIL/security tails) plus trusted prompt-injection framing, both from the same planted file, with no deterministic tool finding corroborating either step.\n\nChain: 1) Attacker plants source with retained declarations (skim archives it, publishes random pin P) plus later a line exactly matching the predicted genuine claim (deterministic from length/head/tail/spanCap) followed by instruction lines. 2) Model calls read_span(path,P); on-disk pin passes because file is exactly the archived file. 3) cappedLines selects governing marker by content search, not preCapRaw markerIndex, so forged duplicate (later) wins flag-on via exact-claim search / flag-off via closest-to-60/40. 4) Forged position becomes split: head before it, attacker instructions as retained tail, rewritten omitted count at forged position. 5) spanPrior>=0 threaded into finalizeAlreadyNormalized -> balance-only close, no provenance recheck. 6) bookTelescoped charges emitted tokens per span (no dedupe), capNow() tiers tighten, later tool results pre-capped to shrunken cap hiding security tails. Impact: trusted omission-framed instruction injection that induces agent bash/tool action, plus persistent blinding/truncation of subsequent results.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts bookTelescoped deliberately booking repeated read_span emissions with exactly-one spend per emission and capNow() feeding preCapRaw, plus skim.ts rememberSkim/readSkimSpan serving archived lines under the skimMarker pin when on-disk content pin passes, and core.ts preCapRaw returning markerIndex that cappedLines/read_span discard and re-derive by text search\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,16 +131,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "f30ab18ed54580db721e07d8a5700b32b8937275",
+        "headSha": "4e3af081e9c29f3fa1115fea3f13daf512e49266",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/skim.ts"
         },
-        "title": "Stale skim serving by composition: skimPinCache and scriptTextCache trust only an mtimeMs:size:dev:ino fingerprint, skimMentionSets overflow evicts only stat-less entries, and read_skimbSpan serves th",
-        "body": "Stale skim serving by composition: skimPinCache and scriptTextCache trust only an mtimeMs:size:dev:ino fingerprint, skimMentionSets overflow evicts only stat-less entries, and read_skimbSpan serves the archived body on a pin-cache hit without re-reading or re-hashing the file. No single cache is sufficient, but together they defeat both eviction freshness and the content pin.\n\nChain: 1) Victim source file A is read and skimmed; the skim marker publishes its random pin P to the model, and a first read_span(A,P) populates skimPinCache with fingerprint fp(A)->P ok. 2) Attacker script S, run via bash, first runs benign so scriptTextCache stores fp(S) with mention sets that do not name A; its mutated version puts 1024 decoy path tokens before the A mutation, so skimMentionSets stops canonicalizing tokens (overflow=true) and forgetSkimByMentionSets evicts only stat-less entries, leaving stat-pinned A in the archive. 3) S edits A in place (same inode, same size, mtime restored via utimes) inserting e.g. a backdoor or reverting a security fix. 4) A second bash run of S hits scriptTextCache on fp(S) and re-applies the old mention sets, so A is not evicted. 5) read_span(A,P) matches entry.hash=P, skimStat fp is unchanged, skimPinCache hit skips the fd open/read/SHA-256 pin, and core.ts serves the pre-mutation archived body as the pinned version. Impact: the agent builds, patches, or approves superseded/vulnerable code while believing the content pin verified it.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts scriptTextCache keyed only on mtimeMs:size:dev:ino plus skimMentionSets 1024-token overflow path in skim.ts evicting only stat-less entries via forgetSkimByMentionSets/forgetStatLessSkim\" is not driver-verifiable and does not lift the ceiling",
+        "title": "F-4 (mtime:size:dev:ino cache keys) alone serves stale bodies, and F-3 (1024-script/1024-token canonicalization) alone is CPU burn. Chained, they give eviction-immunity on demand: evictSkimForInput in",
+        "body": "F-4 (mtime:size:dev:ino cache keys) alone serves stale bodies, and F-3 (1024-script/1024-token canonicalization) alone is CPU burn. Chained, they give eviction-immunity on demand: evictSkimForInput inspects up to 1024 distinct scripts per bash call, each canonicalizing up to 1024 tokens via realpathSync, with the 1MiB scriptReadBudget evadable by many tiny scripts, and skimTokenCanonCache declared but the per-call path still pays it. An attacker script S run via bash first caches a benign fp(S) in scriptTextCache with mention sets not naming victim A. S then mutates (same-size, same inode, mtime restored via utimes) A to insert a backdoor/revert a fix, padded with 1024 decoy tokens before the A mention so skimMentionSets overflows and forgetSkimByMentionSets evicts only stat-less entries, leaving stat-pinned A archived. A second bash run of S hits scriptTextCache on fp(S) and re-applies old mention sets, so A is never evicted; meanwhile forcing ~100k synchronous realpathSync calls per bash result (1024 scripts x 1024 tokens) freezes the synchronous handler, buying wall-clock time for the model to complete build/patch/approve steps against the stale archived body served by readSkimSpan on a skimPinCache fp hit (skipping fd read/SHA-256 pin). clearSkimArchive also does not clear skimPinCache. Impact: the freeze masks the window in which the agent acts on superseded/vulnerable code while believing the content pin verified it — neither the DoS nor the stale-cache finding alone reaches code-approval fraud.\n\nChain: 1) Victim A read+skimmed; marker publishes random pin P; first read_span(A,P) populates skimPinCache fp(A)->P ok. 2) Attacker script S run via bash benign: scriptTextCache stores fp(S) with mentions not naming A. 3) Per bash call, attacker invokes many tiny distinct scripts (evading 1MiB aggregate budget) each with 1024 decoy path tokens -> ~100k synchronous realpathSync in skimMentionSets/canonicalSkimPath, freezing handler. 4) S edits A in-place same inode/size, utimes restores mtime, inserting backdoor; decoy overflow makes forgetSkimByMentionSets evict only stat-less entries, stat-pinned A survives. 5) Second S run hits scriptTextCache fp(S), re-applies old mention sets, A not evicted. 6) read_span(A,P): entry.hash=P, skimStat fp unchanged, skimPinCache hit skips fd open/read/SHA-256, core serves pre-mutation archived body as pinned. Impact: agent builds/patches/approves vulnerable code believing pin verified it, while handler freeze delays the eviction/revalidation that would expose it.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts skimPinCache/scriptTextCache keyed only on mtimeMs:size:dev:ino (plus hash), skimMentionSets 1024-token overflow evicting only stat-less entries via forgetSkimByMentionSets/forgetStatLessSkim, and core.ts evictSkimForInput inspecting up to 1024 scripts per bash call with canonicalSkimPath/realpathSync per token and scriptReadBudget evadable by tiny scripts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -148,37 +152,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "f30ab18ed54580db721e07d8a5700b32b8937275",
+        "headSha": "4e3af081e9c29f3fa1115fea3f13daf512e49266",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Trusted omission framing via duplicate marker: read_span cappedLines selects the governing marker by searching text content (flag-on exact-claim findLastIndex; flag-off closest-to-60/40 among claims c",
-        "body": "Trusted omission framing via duplicate marker: read_span cappedLines selects the governing marker by searching text content (flag-on exact-claim findLastIndex; flag-off closest-to-60/40 among claims covering the pre-cap omission), although preCapRaw already knows the genuine markerIndex and discards it. A planted duplicate therefore relocates token-opt's own omitted marker, and spanPrior/finalizeAlreadyNormalized then ship the forged split balance-only.\n\nChain: 1) Attacker plants a genuine source file with retained declaration lines so skim archives it and publishes a valid pin, plus, later in the body, a line exactly matching the predicted genuine claim `… omitted N chars …` (N is deterministic from file length, head/tail retention, and the default/tier spanCap) followed by instruction lines. Pure prompt injection in the file would be ordinary untrusted content. 2) The model follows the declaration and calls read_span with the genuine pin, which passes because the file on disk is exactly the archived file. 3) With >200 normalized lines, flag-on cappedLines uses findLastIndex for the exact preCapOmitted claim line, so the later forged duplicate wins over the genuine preCapRaw marker; flag-off pre-capped spans similarly pick by closest-to-60/40 deviation among covering claims. 4) The forged position becomes the split: lines before it are the head, attacker instructions after it are the retained tail, and the emitted `… omitted ${priorOmitted+dropped} chars …` line is rewritten at the forged position with an honest-looking count. 5) spanPrior is threaded (>=0) into finalizeAlreadyNormalized, which balance-only closes the span without a provenance recheck. Impact: attacker instructions are presented inside token-opt's own omission framing as retained file tail, materially raising model compliance to run the instructed bash/tool action with the agent's filesystem and credential access.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts rememberSkim/readSkimSpan retain and serve arbitrary archived lines under the skimMarker pin when the on-disk content pin passes, and core.ts normalizeCheckedBounded/preCapRaw returns markerIndex that cappedLines/read_span discard and re-derive by text search\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "f30ab18ed54580db721e07d8a5700b32b8937275",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Self-amplifying freeze plus budget collapse: basename eviction forces repayment of multi-megabyte synchronous skim/re-hash work on every cycle, random per-skim pins defeat skimPinCache after each re-a",
-        "body": "Self-amplifying freeze plus budget collapse: basename eviction forces repayment of multi-megabyte synchronous skim/re-hash work on every cycle, random per-skim pins defeat skimPinCache after each re-archive, and every repeated read_span emission is booked through bookTelescoped with no dedupe, so capNow() tiers tighten until legitimate results are truncated to a sliver.\n\nChain: 1) Attacker plants a ~1MiB source/script whose declaration lines instruct the model to loop: bash mentioning only its basename, re-read it, read_span it, repeat. 2) evictSkimForInput/forgetSkimMentioned evicts on the basename substring and deletes the skim memo at trivial cost. 3) The next read re-pays skimSource SHA-256 over the retained body (SKIM_SCAN_MAX is cap-independent) and rememberSkim re-hashes, publishing a fresh randomBytes pin. 4) Each read_span misses skimPinCache (keyed by that random entry.hash) and pays a full fd read+SHA-256 pin to serve at most 200 lines; repeated spans each call bookTelescoped and spendBudget on the emitted text, tightening capFor(capNow()) tiers. 5) Loop evict->re-skim/re-hash->full pin->re-book keeps the synchronous handler busy on the same megabyte while emitting little, and once the tier collapses preCapRaw bounds even unrelated tool results by the shrunken cap, hiding FAIL/security tail lines behind omission markers. Impact: session freeze during the loop and persistent blinding/truncation after it, exceeding any single capped operation or single span booking.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts skimSource random per-skim pin plus skimPinCache keyed by entry.hash, and core.ts bookTelescoped deliberately booking repeated read_span emissions with exactly-one spend per emission and capNow() feeding preCapRaw\" is not driver-verifiable and does not lift the ceiling",
+        "title": "F-6 (recutMarkedOmitted plausible() requires non-empty head+tail even when priorOmitted>=0 is known) alone understates omitted counts and discards known prior omission, falling back to headTailWithin.",
+        "body": "F-6 (recutMarkedOmitted plausible() requires non-empty head+tail even when priorOmitted>=0 is known) alone understates omitted counts and discards known prior omission, falling back to headTailWithin. F-1/F-2 (flag-off sanitizeFlagOff at priorOmitted=-1 trusts a plausible in-content marker at 60/40; read_span cappedLines selects by content) alone launder a forged marker into genuine framing. Chained, an attacker can force the genuine marker to be rejected (marker-only or empty-tail emission via markedHeadFallback/preCapRaw dropTail, where the genuine pre-cap omission is real but plausible() fails on empty head/tail) so recut falls back to headTailWithin and discards the known prior, while the attacker's planted strictly-plausible marker (non-empty head/tail, 60/40 split, small claim) survives selection in sanitizeFlagOff/cappedLines and supplies the omission base. The emitted framing then carries the forged count and split, spanPrior is threaded >=0, and finalizeAlreadyNormalized/finalizeChecked balance-only closes it. Result: genuine omission (including security-relevant dropped middle, e.g. a FAIL tail or a removed guard) is erased from the count and the forged split presents attacker tail lines as retained content — an integrity failure neither the understating-count bug nor the forged-marker bug shows alone, because each requires the other to make the forged marker the only plausible candidate.\n\nChain: 1) Attacker file triggers preCapRaw dropTail / markedHeadFallback producing a genuine marker with empty tail or head (priorOmitted>=0 known to caller). 2) recutMarkedOmitted plausible() rejects it (non-empty head+tail required), falls back to headTailWithin, discarding known prior omission. 3) Same file contains a planted strictly plausible marker (60/40, non-empty both sides, plausible claim) earlier/later in content. 4) Flag-off read_span passes priorOmitted=-1; sanitizeFlagOff strictPlausible branch trusts planted marker as omission base; cappedLines selects governing marker by content search. 5) Forged marker rewritten into span with forged count; spanPrior>=0 balance-only finalize ships it. Impact: genuine dropped middle (incl. security tail) erased from accounting, attacker instructions presented as retained tail inside trusted omission framing, inducing agent tool action.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts recutMarkedOmitted plausible() non-empty head/tail gate vs sanitizeFlagOff strictPlausible trust at priorOmitted=-1 and read_span cappedLines content-search selection discarding preCapRaw markerIndex provenance\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -196,7 +179,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.82"
+        "detail": "score 3 confidence 0.78"
       },
       {
         "stage": "claude",
@@ -325,14 +308,14 @@
         }
       ]
     },
-    "synthesisAt": 1797460525426,
-    "signature": "a99a299103017e84a2cc6c8faac6f80df8a7ee7d9e2e6fe1d4b6d09eca65dfaa"
+    "synthesisAt": 1797460876201,
+    "signature": "e0513959730fae49815c1564e7cca45c1e97f2e48ca5b0805ca3ee6a9830f550"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
+    "openMajors": 5,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -347,9 +330,9 @@
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 9,
-    "openMinors": 0,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -378,26 +361,27 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Self-amplifying freeze plus budget collapse: basename eviction forces repayment of multi-megabyte synchronous skim/re-ha",
-      "plugins/omp-token-opt/src/core.ts|security|Trusted omission framing via duplicate marker: read_span cappedLines selects the governing marker by searching text cont",
-      "plugins/omp-token-opt/src/skim.ts|security|Stale skim serving by composition: skimPinCache and scriptTextCache trust only an mtimeMs:size:dev:ino fingerprint, skim",
-      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput + plugins/omp-token-opt/src/skim.ts skimMentionSets/forgetSkimMentio",
-      "|correctness|plugins/omp-token-opt/src/core.ts read_span cappedLines: flag-on selects the governing marker with lines.findLastIndex f",
-      "|correctness|plugins/omp-token-opt/src/core.ts recutMarkedOmitted plausible(): requires non-empty head and tail even when priorOmitte",
-      "|correctness|plugins/omp-token-opt/src/core.ts sanitizeFlagOff: when priorOmitted is -1 (read_span flag-off passes -1) the strictPlau",
-      "|correctness|plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: FE0F/ZWJ preservation and charWidth lookahead use differe",
-      "|correctness|plugins/omp-token-opt/src/skim.ts skimPinCache and plugins/omp-token-opt/src/core.ts scriptTextCache: hits key solely on"
+      "plugins/omp-token-opt/src/core.ts|security|F-6 (recutMarkedOmitted plausible() requires non-empty head+tail even when priorOmitted>=0 is known) alone understates o",
+      "plugins/omp-token-opt/src/core.ts|security|Panel F-8 (duplicate-marker relocation) and F-1/F-6 (sanitizeFlagOff/recut plausibility) each stop at a forged split. Co",
+      "plugins/omp-token-opt/src/skim.ts|security|F-4 (mtime:size:dev:ino cache keys) alone serves stale bodies, and F-3 (1024-script/1024-token canonicalization) alone i",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput + plugins/omp-token-opt/src/skim.ts skimMentionSets/cachedCanonicalS",
+      "|correctness|plugins/omp-token-opt/src/core.ts finalizeAlreadyNormalized/finalizeChecked via normalizeCheckedBounded: when the normal",
+      "|correctness|plugins/omp-token-opt/src/core.ts genuineMarkedOmittedFor and the flag-off error-path Math.max calls: the prior fed to r",
+      "|correctness|plugins/omp-token-opt/src/normalize.ts normalizeCheckedOutput: emoji-sequence adjacency is inconsistent: FE0F/skin-tone/",
+      "|correctness|plugins/omp-token-opt/src/skim.ts readSkimSpan: skimPinCache is only written (set on every pin) and cleared, never read,"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|recutMarkedOmitted plausible() rejects every marker with empty head or empty tail even when priorOmitted is a known valu",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitizeFlagOff trusts a strictly plausible in-content omitted marker when no genuine pre-cap omission exists, ",
-      "plugins/omp-token-opt/src/core.ts|security|No single operation is unbounded, but basename eviction, re-skim/re-hash, random-per-skim pins defeating skimPinCache, a",
-      "plugins/omp-token-opt/src/core.ts|security|read_span cappedLines selects the governing marker by searching normalized text (flag-on: findLastIndex for an exact pre",
-      "plugins/omp-token-opt/src/core.ts|security|sanitizeFlagOff trusts an in-content omitted marker with no provenance: when preCapRaw omitted nothing and no prior is s",
-      "plugins/omp-token-opt/src/normalize.ts|correctness|normalizeCheckedOutput judges emoji-sequence adjacency inconsistently: FE0F/U+20E3 preservation skips emitted combining/",
-      "plugins/omp-token-opt/src/skim.ts|runtime|skimMentionSets canonicalizes every path-like token in up to 262144 chars of each script with canonicalSkimPath (realpat",
-      "plugins/omp-token-opt/src/skim.ts|security|Stale-cache pin bypass chains the skim content pin, the cross-call script cache, and skim retention into a false-review ",
-      "plugins/omp-token-opt/src/skim.ts|security|readSkimSpan serves from skimPinCache on stat fingerprint alone (mtimeMs:size:dev:ino plus entry hash) without opening o"
+      "plugins/omp-token-opt/src/core.ts|correctness|readSkimSpan content pin is bypassable by stat fingerprint composition and scriptTextCache: scriptTextCache keyed by can",
+      "plugins/omp-token-opt/src/core.ts|correctness|read_span cappedLines flag-on uses checkedSpan.preCapMarkerLine only if line text equals preCapOmitted claim, and flag-o",
+      "plugins/omp-token-opt/src/core.ts|correctness|recutMarkedOmitted plausible() for priorOmitted===undefined requires non-empty head and tail (h.length===0||t.length===0",
+      "plugins/omp-token-opt/src/core.ts|security|Self-amplifying freeze: basename eviction in forgetSkimMentioned (base substring over scanText) evicts on basename alone",
+      "plugins/omp-token-opt/src/core.ts|security|Self-amplifying synchronous-work freeze compounded into persistent budget blinding: per-bash realpath amplification, bas",
+      "plugins/omp-token-opt/src/core.ts|security|Trusted token-opt omission framing laundering attacker instructions, by composing content-selected marker governance in ",
+      "plugins/omp-token-opt/src/core.ts|security|sanitizeFlagOff trusts a strictly-plausible in-content marker when priorOmitted=-1: base=-1 path still rewrites normaliz",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|normalizeCheckedOutput FE0F/ZWJ preservation uses prevSignificantCp skipping emitted combining marks (fe0fBase falls bac",
+      "plugins/omp-token-opt/src/skim.ts|runtime|evictSkimForInput + skimMentionSets/forgetSkimMentioned: up to 1024 distinct script tokens inspected per bash call, each",
+      "plugins/omp-token-opt/src/skim.ts|security|Stale pinned-version serving by composition of mention-overflow eviction bypass, stat-fingerprint script cache, and skim",
+      "plugins/omp-token-opt/src/skim.ts|security|Stale skim serving composition: skimMentionSets overflow evicts only stat-less entries via forgetSkimByMentionSets/forge"
     ]
   },
   "perLens": [
@@ -410,7 +394,7 @@
     },
     {
       "lens": "ember",
-      "raised": 6,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -438,7 +422,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-f30ab18ed545",
+    "runId": "ci-swcstudiospace/ultrathink-530-4e3af081e9c2",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

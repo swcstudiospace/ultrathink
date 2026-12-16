@@ -34,16 +34,18 @@ interface SkimEntry {
 const skimArchive = new Map<string, SkimEntry>();
 /** Last skim result per path keyed by body hash (F-5): a re-read of the same oversize body reuses it after one hash pass instead of repaying the line scan. */
 const skimMemo = new Map<string, { hash: string; result: string }>();
-/** Successful/failed content-pin results by canonical key (F-2): repeated spans for an unchanged stat fingerprint skip the full read+hash. Keyed also by entry hash so a re-archived version never inherits a stale pin. */
-const skimPinCache = new Map<string, { fp: string; hash: string; ok: boolean }>();
-/** Token -> canonical path cache for mention scans (F-3), bounded by clearing when full. */
+/** Successful/failed content-pin results by canonical key (F-2): repeated spans for an unchanged stat fingerprint skip the full read+hash. Keyed by the deterministic retained-body contentHash (not the random per-skim hash pin) so a re-archived identical body still hits, while a changed body misses (F-8). */
+const skimPinCache = new Map<string, { fp: string; contentHash: string; ok: boolean }>();
+/** Token -> canonical path cache for mention scans (F-3), bounded by evicting the oldest entry when full (never a clear-all that re-pays realpath for every token). */
 const skimTokenCanonCache = new Map<string, string>();
+/** Cross-call script-inspection cache (F-3/F-4): canonical script path -> stat fingerprint + inspected text. Lives here so clearSkimArchive/forgetSkim can invalidate it with the archive it serves; a stale entry must never re-apply old mention sets to a newly archived body. */
+export const scriptTextCache = new Map<string, { fp: string; text: string; canonical: Set<string>; basenames: Set<string>; overflow: boolean }>();
 
-function cachedCanonicalSkimPath(token: string): string {
+export function cachedCanonicalSkimPath(token: string): string {
 	const hit = skimTokenCanonCache.get(token);
 	if (hit !== undefined) return hit;
 	const c = canonicalSkimPath(token);
-	if (skimTokenCanonCache.size >= 1024) skimTokenCanonCache.clear();
+	if (skimTokenCanonCache.size >= 1024) skimTokenCanonCache.delete(skimTokenCanonCache.keys().next().value as string);
 	skimTokenCanonCache.set(token, c);
 	return c;
 }
@@ -93,6 +95,13 @@ export function clearSkimArchive(): void {
 	skimArchive.clear();
 	skimMemo.clear();
 	skimPinCache.clear();
+	scriptTextCache.clear();
+}
+
+/** Deterministic retained-body hash for an archived path (F-8), or null when unarchived: stable across re-archives of the same body, unlike the random skim hash pin. */
+export function skimContentHashOf(path: string): string | null {
+	const e = skimArchive.get(canonicalSkimPath(path));
+	return e !== undefined ? e.contentHash : null;
 }
 
 export function skimArchiveSize(): number {
@@ -174,6 +183,7 @@ export function forgetSkim(path: string): void {
 	skimArchive.delete(key);
 	skimMemo.delete(key);
 	skimPinCache.delete(key);
+	scriptTextCache.delete(key);
 }
 
 /** Evict only the archived body, keeping the skim memo (F-9): a non-shortening re-read supersedes the archive entry but must not force a memo re-scan. */
@@ -194,27 +204,29 @@ export function forgetSkimMentioned(text: string): void {
 	let scanOverflow = text.length > 262_144;
 	const seenTokens = new Set<string>();
 	const canonical = new Set<string>();
+	const tokenBasenames = new Set<string>();
+	// F-3: cap distinct canonicalizations per scan well below the old 1024; overflow fails closed below instead of paying a realpath per attacker token.
 	for (const t of scanText.split(/[\s"'`;<>()[\]{}|&]+/)) {
 		if (t.length > 1024) scanOverflow = true;
-		if (t.length === 0 || t.length > 1024 || seenTokens.size >= 1024) { if (seenTokens.size >= 1024) scanOverflow = true; continue; }
+		if (t.length === 0 || t.length > 1024 || seenTokens.size >= 256) { if (seenTokens.size >= 256) scanOverflow = true; continue; }
 		if (!t.includes("/") && !t.includes("\\") && !t.includes(".")) continue;
 		if (seenTokens.has(t)) continue;
 		seenTokens.add(t);
 		canonical.add(cachedCanonicalSkimPath(t));
+		tokenBasenames.add(t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1));
 	}
 	for (const p of [...skimArchive.keys()]) {
-		// F-3: basename substring over the FULL text catches relative/non-canonical
-		// spellings past the bounded token scan (or in an over-long token, or after
-		// the distinct-token cap); a false-positive eviction fails closed.
+		// F-8: basename eviction matches a delimited token's basename (set lookup), never a bare substring over the scan text, so mentioning a basename inside an unrelated word cannot cheaply force a re-archive/re-hash cycle.
 		const base = p.slice(p.lastIndexOf("/") + 1);
 		// F-2: substring checks run only over the bounded scanText, never the unbounded caller text (joined bash input); overflow past the bound fails closed for stat-less entries below.
 		if (
 			scanText.includes(p) ||
 			canonical.has(p) ||
-			(base.length > 0 && scanText.includes(base))
+			(base.length > 0 && tokenBasenames.has(base))
 		) {
 			skimArchive.delete(p);
 			skimMemo.delete(p);
+			skimPinCache.delete(p);
 		}
 	}
 	for (const p of [...skimMemo.keys()]) {
@@ -234,7 +246,8 @@ export function skimMentionSets(text: string): { canonical: Set<string>; basenam
 	const seen = new Set<string>();
 	for (const t of scanText.split(/[\s"'`;<>()[\]{}|&]+/)) {
 		if (t.length > 1024) overflow = true;
-		if (t.length === 0 || t.length > 1024 || seen.size >= 1024) { if (seen.size >= 1024) overflow = true; continue; }
+		// F-3: 256 distinct canonicalizations per script scan (was 1024); overflow fails closed in forgetSkimByMentionSets.
+		if (t.length === 0 || t.length > 1024 || seen.size >= 256) { if (seen.size >= 256) overflow = true; continue; }
 		if (!t.includes("/") && !t.includes("\\") && !t.includes(".")) continue;
 		if (seen.has(t)) continue;
 		seen.add(t);
@@ -248,15 +261,17 @@ export function skimMentionSets(text: string): { canonical: Set<string>; basenam
 
 /** Evict archive/memo entries named by a cached mention-set scan (F-2): set lookups only, no text rescan. Stat-less entries survive only when the scan did not overflow (callers that ran a script still evict them separately). */
 export function forgetSkimByMentionSets(canonical: Set<string>, basenames: Set<string>, overflow: boolean): void {
+	// F-7: an overflowed script scan cannot prove any entry fresh — decoy tokens ahead of a victim path must not let a stat-pinned entry survive to be re-served after a same-size/mtime-preserved edit. Fail closed with a full clear (archive, memo, pins, script cache).
+	if (overflow) { clearSkimArchive(); return; }
 	for (const p of [...skimArchive.keys()]) {
 		const base = p.slice(p.lastIndexOf("/") + 1);
 		if (canonical.has(p) || (base.length > 0 && basenames.has(base))) {
 			skimArchive.delete(p);
 			skimMemo.delete(p);
+			skimPinCache.delete(p);
 		}
 	}
 	for (const p of [...skimMemo.keys()]) if (canonical.has(p)) skimMemo.delete(p);
-	if (overflow) forgetStatLessSkim();
 }
 
 /** Inclusive 1-based lines from the archive, or null if this session never skimmed the path (or the archived version no longer matches `expectedHash`). */
@@ -307,7 +322,11 @@ export function readSkimSpan(
 		// Without O_NONBLOCK a FIFO swapped in at the canonical path would block
 		// openSync forever (F-3): fail closed instead of opening by pathname.
 		const pinFp = `${now.mtimeMs}:${now.size}:${now.dev}:${now.ino}`;
-		{
+		// F-8: a cached successful pin for this exact fingerprint + retained-body contentHash skips the per-span fd read+SHA-256; the cache is cleared with the archive and on any eviction of this entry, and a changed body (new contentHash) always misses to the fd hash below.
+		const pinHit = skimPinCache.get(key);
+		if (pinHit !== undefined && pinHit.ok && pinHit.fp === pinFp && pinHit.contentHash === entry.contentHash) {
+			// fall through to serving the archived body below
+		} else {
 			if (constants.O_NONBLOCK === undefined) return null;
 			try {
 				const fd = openSync(
@@ -331,7 +350,7 @@ export function readSkimSpan(
 					}
 					const content = buf.subarray(0, filled).toString("utf8");
 					const ok = filled === toRead && (entry.truncated ? skimHash(content.slice(0, entry.body.length)) === entry.prefixHash : skimHash(content) === entry.contentHash);
-					skimPinCache.set(key, { fp: pinFp, hash: entry.hash, ok });
+					skimPinCache.set(key, { fp: pinFp, contentHash: entry.contentHash, ok });
 					if (skimPinCache.size > 64) skimPinCache.delete(skimPinCache.keys().next().value as string);
 					if (!ok) {
 						return null;

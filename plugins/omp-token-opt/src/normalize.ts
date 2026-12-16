@@ -846,12 +846,12 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			// F-5: significant predecessor (skipping emitted marks) matches width
 			// lookahead, so '1'+mark+FE0F+20E3 preserves FE0F as the keycap does.
 			// Emitted adjacency (F-6): FE0F is preserved only directly after its emoji/keycap base (prevCp, the last emitted point). A mark between base and FE0F breaks the sequence, exactly as a terminal renders it; lookahead likewise skips only dropped points (false), not emitted marks.
-			const fe0fBase =
-				prevCp > 0 && (hasProperty(MARK_RE, prevCp) || hasProperty(SPACE_MARK_RE, prevCp)) ? prevSignificantCp : prevCp;
+			// F-5: emitted adjacency only — an emitted mark before FE0F breaks the sequence (fe0fBase is prevCp, never the mark-skipping prevSignificantCp), matching the width lookahead's nextSignificantCp(false) below.
+			const fe0fBase = prevCp;
 			const keycapFe0f =
 				code === 0xfe0f &&
 				isKeycapBase(fe0fBase) &&
-				nextSignificantCp(text, i + 1)?.cp === 0x20e3;
+				nextSignificantCp(text, i + 1, false)?.cp === 0x20e3;
 			if (!(code === 0xfe0f && (isEmojiCodePoint(fe0fBase) || keycapFe0f))) {
 				sanitized = true;
 				i += 1;
@@ -944,8 +944,9 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			// shifting every later argument) so a skin tone after an intervening
 			// mark zero-widths exactly as hasSkinBase preserves it; F-5: lookahead
 			// skips emitted marks so keycap/emoji FE0F width matches preservation.
-			const nextSig = nextSignificantCp(text, i + len);
-			const nextNextSig = nextSig === null ? null : nextSignificantCp(text, nextSig.end);
+			// F-5: width lookahead uses the same emitted adjacency as preservation (false: only dropped points are skipped, an emitted mark breaks FE0F/keycap adjacency exactly as it breaks preservation).
+			const nextSig = nextSignificantCp(text, i + len, false);
+			const nextNextSig = nextSig === null ? null : nextSignificantCp(text, nextSig.end, false);
 			col += charWidth(
 				cp,
 				prevCp,
@@ -1091,12 +1092,12 @@ export function countStrippedUnits(text: string): number {
 			i += 1;
 			continue;
 		} else if (code >= 0xfe00 && code <= 0xfe0f) {
-			const fe0fBase =
-				prevCp > 0 && (hasProperty(MARK_RE, prevCp) || hasProperty(SPACE_MARK_RE, prevCp)) ? prevSignificantCp : prevCp;
+			// F-5: mirror the scanner's emitted adjacency (prevCp base, lookahead skips only dropped points).
+			const fe0fBase = prevCp;
 			const keycapFe0f =
 				code === 0xfe0f &&
 				isKeycapBase(fe0fBase) &&
-				nextSignificantCp(text, i + 1)?.cp === 0x20e3;
+				nextSignificantCp(text, i + 1, false)?.cp === 0x20e3;
 			if (!(code === 0xfe0f && (isEmojiCodePoint(fe0fBase) || keycapFe0f))) {
 				drops += 1;
 				i += 1;

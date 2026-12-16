@@ -36,9 +36,11 @@ import {
 	skimArchiveSize,
 	skimSource,
 	canonicalSkimPath,
+	cachedCanonicalSkimPath,
+	scriptTextCache,
+	skimContentHashOf,
 } from "./skim.ts";
-/** Cross-call script-inspection cache (F-3): canonical script path -> stat fingerprint + inspected text, so alias spellings and repeated bash calls do not re-open/re-read/re-scan an unchanged script. Bounded to 8 scripts. */
-const scriptTextCache = new Map<string, { fp: string; text: string; canonical: Set<string>; basenames: Set<string>; overflow: boolean }>();
+// scriptTextCache lives in skim.ts (F-4) so clearSkimArchive/forgetSkim invalidate it with the archive; bounded to 8 scripts by the eviction loop in evictSkimForInput.
 import { runGraphify } from "./graph.ts";
 import type {
 	Host,
@@ -437,15 +439,17 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 			let tokMatch: RegExpExecArray | null;
 			while ((tokMatch = tokRe.exec(s)) !== null) {
 				const tok = tokMatch[0];
-				if (++tokensScanned > 4096) { clearSkimArchive(); break outer; }
+				// F-3: 1024 tokens examined per bash call at most (was 4096); overflow fails closed.
+				if (++tokensScanned > 1024) { clearSkimArchive(); break outer; }
 				if (scriptTokOverflow) break outer;
 				if (!/\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(tok)) continue;
 				if (tok.length > 1024) { clearSkimArchive(); continue; }
 				// Bound synchronous script reads (F-5): dedupe tokens and cap distinct script opens like forgetSkimMentioned's 1024-token bound; overflow fails closed.
 				// F-3: dedupe by canonical path, not raw spelling, so aliases (x.sh, ./x.sh, /abs/x.sh, a/../x.sh) open/read/scan once per call; the cross-call cache below covers later bash calls.
-				const canonTok = canonicalSkimPath(tok);
+				// F-3: canonicalize through the bounded token cache (never a fresh realpath per distinct token) and inspect at most 8 distinct scripts per bash call (the cross-call cache size); beyond that fails closed instead of paying per-token canonicalization + reads.
+				const canonTok = cachedCanonicalSkimPath(tok);
 				if (seenScriptToks.has(canonTok)) continue;
-				if (seenScriptToks.size >= 1024) { scriptTokOverflow = true; clearSkimArchive(); break; }
+				if (seenScriptToks.size >= 8) { scriptTokOverflow = true; clearSkimArchive(); break; }
 				seenScriptToks.add(canonTok);
 				try {
 					// Bounded fd read (F-1/F-4), mirroring readSkimSpan: O_NONBLOCK+fstat reject FIFO/device names instead of blocking; the buffer is capped before any read (never a whole-file read sliced afterwards), and a script larger than the scan bound fails closed (a target mentioned past the bound cannot be inspected).
@@ -469,8 +473,9 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 							}
 							scriptReadBudget -= filled;
 							const scriptText = buf.subarray(0, filled).toString("utf8");
+							// F-4: a cached scan is reused only on an exact fingerprint AND text match; a same-size/same-mtime edit (fp collision) still falls through to a fresh scan via the text comparison, and a changed fingerprint rescans even if the read text were equal.
 							const mentions =
-								cachedScript && cachedScript.text === scriptText
+								cachedScript && cachedScript.fp === scriptFp && cachedScript.text === scriptText
 									? { canonical: cachedScript.canonical, basenames: cachedScript.basenames, overflow: cachedScript.overflow }
 									: skimMentionSets(scriptText);
 							scriptTextCache.set(canonTok, { fp: scriptFp, text: scriptText, canonical: mentions.canonical, basenames: mentions.basenames, overflow: mentions.overflow });
@@ -1382,7 +1387,8 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number): s
 		// and its claim must not be trusted as an add-back count.
 		if (claimed > 100_000_000) return false;
 		if (h.length + t.length + m[0].length > Math.max(cap, DEFAULT_CAP) * 8 + 1024) return false;
-		if (h.length === 0 || t.length === 0) return false;
+		// F-6: a genuine internal emission may be marker-only or carry an empty tail (markedHeadFallback, preCapRaw dropTail); with no explicit prior the claim/size gates above already bound trust, so an empty head/tail is selectable instead of discarding the known omission.
+		if (h.length === 0 || t.length === 0) return priorOmitted === undefined;
 		const total = h.length + t.length;
 		const slack = Math.max(256, total * 0.25);
 		return Math.abs(h.length - total * 0.6) <= slack && Math.abs(t.length - total * 0.4) <= slack;
@@ -1565,6 +1571,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	let turnStartedAt: number | null = null;
 	let lastMessageEndAt: number | null = null;
 	let budget: BudgetState | null = null;
+	// F-8: last capped span per path/start/end/body-content-hash; a repeat span returns the same emission without re-booking spend (which only tightened capNow tiers in a loop). Keyed by deterministic contentHash, not the random skim pin.
+	const spanDedupe = new Map<string, string>();
 	let rtkBaseline: number | null = null;
 	let rtkEpoch = 0;
 	let rtkBaselineRead: Promise<void> = Promise.resolve();
@@ -1994,6 +2002,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		priorOmitted: number;
 		preCapOmitted: number;
 		preCapMarkerLine: number;
+		preCapMarkerIndex: number;
 	} {
 		const boundedInfo = preCapRaw(text, cap);
 		const bounded = boundedInfo.text;
@@ -2039,7 +2048,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						return result.text.slice(0, pos).split("\n").length - 1;
 					})()
 				: -1;
-		return { text: result.text, sanitized: result.sanitized, preCapped: preCapped || priorOmitted > 0, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0, preCapOmitted: (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted, preCapMarkerLine };
+		// F-2: char index of the genuine pre-cap marker in the normalized text, derived from preCapRaw.markerIndex provenance (never by searching normalized text for a claim), so read_span can locate it even when a forged duplicate marker with the same claim appears later.
+		const preCapMarkerIndex =
+			boundedInfo.omitted > 0 && boundedInfo.markerIndex >= 0
+				? ((): number => {
+						const headSeg = bounded.slice(0, boundedInfo.markerIndex);
+						return normalizeCheckedOutput(headSeg).text.length + (headSeg.endsWith("\r") ? 0 : 1);
+					})()
+				: -1;
+		return { text: result.text, sanitized: result.sanitized, preCapped: preCapped || priorOmitted > 0, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0, preCapOmitted: (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted, preCapMarkerLine, preCapMarkerIndex };
 	}
 
 	function normalizeBounded(text: string, cap: number): string {
@@ -2209,8 +2226,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		const boundedInfo = preCapRaw(text, cap);
 		const preNorm = boundedInfo.text;
 		let normalized = normalizeCheckedOutput(preNorm).text;
-		// F-2: chars normalize strips from retained head/tail (balanced isolates included) were counted retained by shrink/emission; add them to the genuine marker (closest to the 60/40 split, as recutMarkedOmitted selects) even when the stripped text then fits cap.
+		// F-2: chars normalize strips from retained head/tail (balanced isolates included) were counted retained by shrink/emission; add them to the genuine marker even when the stripped text then fits cap.
 		let adjustedOmitted: number | undefined;
+		let untrustedMarker = false;
 		{
 			const markerRe = /\n… omitted (\d+) chars …\n/g;
 			const genuine = (s: string): RegExpExecArray | null => {
@@ -2226,8 +2244,28 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				}
 				return best;
 			};
-			const preM = genuine(preNorm);
-			const postM = genuine(normalized);
+			// F-2: when preCapRaw truncated, the genuine marker is at boundedInfo.markerIndex by construction — take it by provenance, never by closest-to-60/40 search over attacker content (a forged marker near the split must not win). The normalized counterpart is anchored at the normalized head length derived from that index.
+			let preM = genuine(preNorm);
+			if (boundedInfo.omitted > 0 && boundedInfo.markerIndex >= 0) {
+				markerRe.lastIndex = boundedInfo.markerIndex;
+				const atIdx = markerRe.exec(preNorm);
+				if (atIdx !== null && atIdx.index === boundedInfo.markerIndex) preM = atIdx;
+				markerRe.lastIndex = 0;
+			}
+			let postM = genuine(normalized);
+			if (preM !== null && boundedInfo.omitted > 0) {
+				const headSeg = preNorm.slice(0, preM.index);
+				const expected = normalizeCheckedOutput(headSeg).text.length + (headSeg.endsWith("\r") ? 0 : 1);
+				let best: RegExpExecArray | null = null;
+				let bestDev = Infinity;
+				markerRe.lastIndex = 0;
+				let mm2: RegExpExecArray | null;
+				while ((mm2 = markerRe.exec(normalized)) !== null) {
+					const dev = Math.abs(mm2.index - expected);
+					if (dev < bestDev) { bestDev = dev; best = mm2; }
+				}
+				if (best !== null) postM = best;
+			}
 			if (preM !== null && postM !== null) {
 				const known = priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted : 0;
 				// F-1: never trust the in-text claim when prior is undefined (raw/non-truncated text): a forged marker must not supply the omission base. Only a preCapRaw-generated marker (boundedInfo.omitted>0) or an explicit prior>0 is trusted.
@@ -2245,8 +2283,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					adjustedOmitted = base + stripped;
 					normalized = normalized.slice(0, postM.index) + `\n… omitted ${adjustedOmitted} chars …\n` + normalized.slice(postM.index + postM[0].length);
 				} else {
-					// F-4: untrusted prior with an implausible in-text marker: never rewrite its claim to stripped+markerLength (that launders a genuine omission behind a forged small marker, and a recombined payload suffix could ship beside it). Leave the marker as content; carry only the true stripped+preCap omission as the defined prior for finalize/recut.
+					// F-1/F-4: no trusted marker (base=-1, e.g. read_span flag-off with prior -1): a strictly plausible in-content marker must never supply the omission framing or locate the recut — that lets a planted file frame following attacker lines as a genuine tail. Neutralize every marker-shaped line (trailing space breaks the framing pattern) so downstream recut/finalize sees content only, and carry only the true stripped+preCap omission.
+					untrustedMarker = true;
 					adjustedOmitted = stripped + boundedInfo.omitted + (priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted : 0);
+					normalized = normalized.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n");
 				}
 			}
 		}
@@ -2294,6 +2334,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					add = strippedByNormalize(preNorm, false, boundedInfo.omitted > 0 ? boundedInfo.headAppendedPdi : syntheticTrailingPdi(preNorm)) + boundedInfo.omitted + (priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted : 0);
 				}
 				// else: adjustedOmitted already carried into finalizeChecked above (F-4), so the final claim already includes it; adding it again would double-count.
+				// F-1: with an untrusted marker neutralized above, finalize's headTail claim excludes adjustedOmitted (no genuine marker carried it in), so add it back exactly once.
+				if (untrustedMarker) add = adjustedOmitted ?? add;
 				if (add > 0)
 					return finalized.slice(0, fm.index) + `\n… omitted ${Number(fm[1]) + add} chars …\n` + finalized.slice(fm.index + fm[0].length);
 			}
@@ -2433,11 +2475,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					if (lines.length <= 200) return normalized;
 					// F-2: flag-off sanitizeFlagOff may itself have pre-capped (inserting/adjusting a genuine marker) even though checkedSpan is null; only then is its marker genuine (preCapRaw on the raw span proves truncation). Otherwise any marker is content.
 					const flagOffPreCapped = flagOffPreOmitted > 0;
+					// F-2: locate the genuine marker by preCapRaw provenance (preCapMarkerIndex in normalized text), verifying only that the line there is marker-shaped — never by searching for a claim-equal line, so a forged duplicate later in the content cannot win.
 					const markerIdx = checkedSpan?.preCapped
-						? checkedSpan.preCapMarkerLine >= 0 &&
-								lines[checkedSpan.preCapMarkerLine]?.trim() === `… omitted ${checkedSpan.preCapOmitted} chars …`
-							? checkedSpan.preCapMarkerLine
-							: -1
+						? checkedSpan.preCapMarkerIndex >= 0
+							? ((): number => {
+									const idx = normalized.slice(0, checkedSpan.preCapMarkerIndex).split("\n").length - 1;
+									return idx >= 0 && /^… omitted \d+ chars …$/.test((lines[idx] ?? "").trim()) ? idx : -1;
+								})()
+							: checkedSpan.preCapMarkerLine >= 0 &&
+									lines[checkedSpan.preCapMarkerLine]?.trim() === `… omitted ${checkedSpan.preCapOmitted} chars …`
+								? checkedSpan.preCapMarkerLine
+								: -1
 						: flagOffPreCapped
 							? ((): number => {
 									const headSeg = (flagOffPreInfo as NonNullable<typeof flagOffPreInfo>).text.slice(
@@ -2505,6 +2553,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					spanCap,
 					spanPrior,
 				);
+				// F-8: an identical repeat span (same path/range/body) returns the already-booked emission without spending again; a tightened tier (cached text over the current cap) misses and re-cuts.
+				const spanKey = `${path}|${start}|${end}|${skimContentHashOf(path) ?? ""}`;
+				const spanHit = spanDedupe.get(spanKey);
+				if (spanHit !== undefined && spanHit.length <= spanCap) {
+					return { content: [{ type: "text", text: spanHit }] };
+				}
+				spanDedupe.set(spanKey, capped);
+				while (spanDedupe.size > 8) spanDedupe.delete(spanDedupe.keys().next().value as string);
 				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
 				// telescoping contract as tool results, so capNow() tiers actually tighten.
 				try {
