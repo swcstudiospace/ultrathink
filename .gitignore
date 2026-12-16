@@ -30,3 +30,7 @@ kb/**/node_modules/
 kb/**/TestResults/
 kb/**/.vs/
 .ultrathink/kb/
+
+# Reviewer shadow artifacts (bot-written): all ignored, including
+# shadow-1.json - it is a generated artifact, not a tracked baseline.
+.muse-review-artifacts/*

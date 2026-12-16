@@ -564,7 +564,7 @@ describe("syncKb", () => {
 		expect(result.changedDocs).toEqual([]);
 		expect(result.removedDocs).toEqual([]);
 
-		docs["overview"] = "# Overview\n\nChanged upstream.\n";
+		docs.overview = "# Overview\n\nChanged upstream.\n";
 		const third = mutableFetch(docs, { hashes: true });
 		const changed = await syncKb(syncDeps(dir, third.fetch));
 		const docUrls = third.urls.filter((url) => url.includes("/doc/"));
@@ -582,7 +582,7 @@ describe("syncKb", () => {
 		await syncKb(syncDeps(dir, mutableFetch(docs).fetch));
 		const before = snapshot(dir);
 
-		docs["overview"] = "# Overview\n\nChanged upstream.\n";
+		docs.overview = "# Overview\n\nChanged upstream.\n";
 		await expect(
 			syncKb(syncDeps(dir, mutableFetch(docs, { failPath: "overview" }).fetch)),
 		).rejects.toBeInstanceOf(KbFetchError);
@@ -1001,5 +1001,54 @@ describe("syncAllKb", () => {
 		});
 		expect(existsSync(join(dir, "acme--gadgets"))).toBe(false);
 		expect(readFileSync(join(dir, "index.md"), "utf8")).not.toContain("acme/gadgets");
+	});
+
+	test("an unparseable prior repo slug is skipped without aborting later repos", async () => {
+		const dir = tmpKbDir();
+		await syncAllKb({
+			fetch: fakeFetch().fetch,
+			run: fakeRun(),
+			dir,
+			baseUrl: "http://localhost:5265/",
+			env: {},
+			now: () => BUILT_AT,
+			repos: [{ repo: "acme/widgets" }, { repo: "acme/gadgets", branch: "release" }],
+		});
+		// Seed an unparseable slug first in the prior registry: it must be
+		// skipped (retained + orphan loops), not abort syncAllKb.
+		writeFileSync(
+			join(dir, "kb-state.json"),
+			`${JSON.stringify(
+				{
+					docCount: 13,
+					repos: [
+						{ repo: "bogus", branch: "main", headSha: SHA, docCount: 9 },
+						{ repo: "acme/widgets", branch: "main", headSha: SHA, docCount: 2 },
+						{ repo: "acme/gadgets", branch: "release", headSha: SHA, docCount: 2 },
+					],
+				},
+				null,
+				"\t",
+			)}\n`,
+			"utf8",
+		);
+		const result = await syncAllKb({
+			fetch: fakeFetch().fetch,
+			run: fakeRun(),
+			dir,
+			baseUrl: "http://localhost:5265/",
+			env: {},
+			now: () => BUILT_AT,
+			repos: [{ repo: "bogus" }, { repo: "acme/widgets" }],
+		});
+		expect(result.failed.map((entry) => entry.repo)).toEqual(["bogus"]);
+		expect(result.synced.map((entry) => entry.repo)).toEqual(["acme/widgets"]);
+		expect(result.docCount).toBe(2);
+		expect(existsSync(join(dir, "acme--widgets", "overview.md"))).toBe(true);
+		expect(existsSync(join(dir, "acme--gadgets"))).toBe(false);
+		const rootState = JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8")) as {
+			repos: { repo: string }[];
+		};
+		expect(rootState.repos.map((entry) => entry.repo)).toEqual(["acme/widgets"]);
 	});
 });

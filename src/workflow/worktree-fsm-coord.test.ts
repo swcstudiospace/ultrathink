@@ -420,7 +420,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 		return promise;
 	};
 
-	test("busy hold keeps ownership past 5x staleMs; rivals never double-own", async () => {
+	test("busy hold keeps ownership past the stale bound; rivals never double-own", async () => {
 		const a = scratchWorktree();
 		const b = scratchWorktree();
 		const reg = scratchRegistry();
@@ -433,44 +433,85 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			let now = 1_000_000;
 			const clock = () => now;
 			const base = { registryPath: reg.path, staleMs: 400, heartbeatMs: 50, now: clock };
+			const releaseOwner = Promise.withResolvers<void>();
 			const done = withFsmOwnership(
 				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
 				async () => {
-					await sleep(2_600);
+					await releaseOwner.promise;
 					return "done";
 				},
 				base,
 			);
 			const attempts: string[] = [];
 			// 2_400ms of rival pressure while the owner is busy (>5x staleMs total hold).
-			for (let elapsed = 0; elapsed < 2_400; elapsed += 200) {
-				now += 200;
-				await sleep(200);
-				attempts.push(
-					registerSession(
-						{
-							worktreeDir: a.dir,
-							stateDir: join(a.dir, "s-a2"),
-							runtimeId: "run-1",
-							owner: "owner-b",
-						},
-						base,
-					).status,
-				);
-				attempts.push(
-					(
-						await withFsmOwnership(
+			// F-34: resolve the owner on any assertion throw below so `done`
+			// can never hang the test instead of failing fast.
+			try {
+				for (let elapsed = 0; elapsed < 2_400; elapsed += 100) {
+					// F-32: sync fake-clock advances to a real heartbeat landing
+					// instead of advancing blindly: wait (bounded) for lastBeat to
+					// change after each advance so a lagging real timer on a loaded
+					// runner cannot make fake time race ahead of the beat.
+					// F-22: lock file may be mid-rewrite/deleted transiently; retry
+					// reads instead of failing spuriously on readFileSync throw.
+					const tryReadBeat = (): number | null => {
+						try {
+							return JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat;
+						} catch {
+							return null;
+						}
+					};
+					let beatBefore = tryReadBeat();
+					for (let waited = 0; waited < 8 && beatBefore === null; waited += 1) {
+						await sleep(10);
+						beatBefore = tryReadBeat();
+					}
+					now += 100;
+					await sleep(100);
+					let beatLanded = false;
+					for (let waited = 0; waited < 8; waited += 1) {
+						const beatNow = tryReadBeat();
+						if (beatNow !== null && beatNow !== beatBefore) {
+							beatLanded = true;
+							break;
+						}
+						await sleep(10);
+					}
+					// F-34: fail (not fall through) when the beat never landed.
+					expect(beatLanded).toBe(true);
+					attempts.push(
+						registerSession(
 							{
-								worktreeDir: b.dir,
-								stateDir: join(b.dir, "s-b"),
+								worktreeDir: a.dir,
+								stateDir: join(a.dir, "s-a2"),
 								runtimeId: "run-1",
 								owner: "owner-b",
 							},
-							() => "should-not-run",
 							base,
-						)
-					).status,
-				);
+						).status,
+					);
+					attempts.push(
+						(
+							await withFsmOwnership(
+								{
+									worktreeDir: b.dir,
+									stateDir: join(b.dir, "s-b"),
+									runtimeId: "run-1",
+									owner: "owner-b",
+								},
+								() => "should-not-run",
+								base,
+							)
+						).status,
+					);
+				}
+				releaseOwner.resolve();
+			} catch (error) {
+				releaseOwner.resolve();
+				// Never leave `done` hanging the runner if the owner never
+				// started its callback; the original error is the failure.
+				void done.catch(() => undefined);
+				throw error;
 			}
 			expect(attempts.length).toBeGreaterThan(0);
 			expect(attempts.every((status) => status === "parked")).toBe(true);
@@ -487,6 +528,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			expect(probe.status).toBe("parked");
 			if (probe.status !== "parked") throw new Error("unreachable");
 			expect(probe.holder.owner).toBe("owner-a");
+			releaseOwner.resolve();
 			const finished = await done;
 			expect(finished.status).toBe("completed");
 			// After release the slot is free for the next owner.
