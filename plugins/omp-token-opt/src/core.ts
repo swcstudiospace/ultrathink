@@ -1184,7 +1184,7 @@ export function targetsPluginSource(
 	]);
 	// Fail-closed marker for the depth/budget guards: when recursion stops, flag only when the unexamined remainder still carries an interpreter/dispatcher/script marker (incl. sh, make, awk, tar, xargs, find), never silently pass it.
 	const SCRIPT_MARKER =
-		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\$\()/;
+		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\$\()/;
 	const isScriptExecution = (
 		text: string,
 		depth = 0,
@@ -1485,7 +1485,29 @@ export function targetsPluginSource(
 		{
 			const dispIdx = stripWrappers(toks);
 			const dispBase = tokenBase((toks[dispIdx] ?? "").toLowerCase());
-			if (dispBase === "make" || dispBase === "gmake") {
+			if (dispBase === "crontab" || dispBase === "at") {
+				// Scheduling dispatchers execute a file/stdin job later without the command ever being an interpreter/script token: `crontab /tmp/p.cron` installs that file as a cron table, `at -f /tmp/p.sh now` schedules it. Flag a file operand (`-f` for at, a positional/`-` for crontab) or an at timespec (stdin job); read-only `-l`/list and `--version`/`--help` probes stay benign.
+				const rest = toks.slice(dispIdx + 1);
+				const restLow = rest.map((t) => (t ?? "").toLowerCase());
+				if (
+					!restLow.some(
+						(l) => l === "--version" || l === "--help" || l === "-v" || l === "-V",
+					)
+				) {
+					for (let j = 0; j < rest.length; j++) {
+						const l = restLow[j] ?? "";
+						if (dispBase === "at" && (l === "-f" || l === "--file" || l.startsWith("--file=") || (l.startsWith("-f") && l.length > 2 && !l.startsWith("--"))))
+							return true;
+						if (l === "-u" || l === "--user" || l === "-t" || l === "-q" || l === "-d") {
+							j++;
+							continue;
+						}
+						if (l.length > 1 && l.startsWith("-")) continue;
+						if (l === "-l" || l === "-r" || l === "-e") continue;
+						if (l.length > 0) return true;
+					}
+				}
+			} else if (dispBase === "make" || dispBase === "gmake") {
 				const rest = toks.slice(dispIdx + 1);
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
 				if (
@@ -2255,14 +2277,8 @@ export function targetsPluginSource(
 							if (!f.includes(b)) continue;
 							// Unique plugin basenames flag on a write context alone. Generic basenames (`index.ts`, `types.ts`, `muse.ts`, `core.ts`, ... — any project has them) flag only when the decoded form AS WRITTEN names this tree's layout (`src/…`, `hooks/…`, `.muse-plugin/…` before the basename): a bare decoded fragment has no destination prefix, so cwd-resolving it (or any write context anywhere in the value) would flag a benign `open('/tmp/'+decoded,'w')`. An absolute decoded form outside this root is an explicit external destination.
 							if (UNIQUE_PLUGIN_BASENAMES.has(b)) {
-								if (
-									writesHay ||
-									shellTokens(form).some(
-										(tok) => isPathLikeToken(tok) && resolvesUnderPluginRoot(tok, base),
-									)
-								)
-									return true;
-								continue;
+								// A decoded (obfuscated) form naming a uniquely-plugin basename is a sensitive target on its own: the bare decoded `muse-pre-tool` from a chr()/map(chr,...) join carries no write context or path-like token in the same value, yet exists essentially only in this plugin.
+								return true;
 							}
 							if (!writesHay) continue;
 							const before = f.slice(0, f.indexOf(b)).replace(/[\\/]+$/, "");

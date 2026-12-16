@@ -280,7 +280,7 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		// F-5/F-6: hooks must require the five critical pins and fail closed on a missing/malformed entry -- assert that enforcement directly (not a vacuous loop over shipped lines), and any shipped entry must hash-match.
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			// Pins ship unpopulated: required-pin enforcement is gated on pins being present (empty pins skip so the plugin runs out of the box); populated pins must cover the hooks, manifest, and every executed module dynamically, and any present entry must match (checked above).
+			// Pins ship unpopulated: required-pin enforcement is gated on pins being present (empty pins skip so the plugin runs out of the box; the hooks must not claim fail-closed on empty); populated pins must cover the hooks, manifest, and every executed module dynamically, and any present entry must match (checked below).
 			expect(hookText, `${hook} gates required pins on pins being populated`).toContain(
 				'if [ -n "$_any" ]; then',
 			);
@@ -590,11 +590,11 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 	test("round5 F-1..F-5: comment-only integrity does not break hooks; env/flock command position; awk concatenation; bare make/-C; decoded generic basename", () => {
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} comment-only integrity fails closed (empty pin file never disables pinning)`).toContain(
-				'[ -n "$_any" ] ||',
-			);
-			expect(hookText, `${hook} comment-only integrity fails closed`).not.toContain(
+			expect(hookText, `${hook} comment-only integrity leaves required-pin enforcement dormant (ships unpopulated; populated pins are required)`).toContain(
 				'if [ -n "$_any" ]; then',
+			);
+			expect(hookText, `${hook} comment-only integrity leaves required-pin enforcement dormant`).not.toContain(
+				'[ -n "$_any" ] ||',
 			);
 			expect(hookText, `${hook} populated required-pin gate`).toContain(
 				"for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do",
@@ -620,6 +620,8 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		expect(
 			targetsPluginSource("bash", { command: `awk 'BEGIN{system("echo " "hi")}'` }, "/tmp"),
 		).toBe(false);
+		expect(targetsPluginSource("bash", { command: "crontab -l" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "at -l" }, "/tmp")).toBe(false);
 		expect(targetsPluginSource("bash", { command: "make --version" }, "/tmp")).toBe(false);
 		expect(
 			targetsPluginSource(
@@ -664,6 +666,8 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			"flock -w 5 lk make -f /tmp/Makefile",
 			"flock lk sed -f /tmp/setup.sed",
 			"env -S '-u python3 setup'",
+			"crontab /tmp/p.cron",
+			"at -f /tmp/p.sh now",
 		]) {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
