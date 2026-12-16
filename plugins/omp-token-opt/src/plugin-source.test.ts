@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTokenOpt, isLikelyShellCall, isShellLikeTool, targetsPluginSource } from "./core.ts";
@@ -224,7 +224,9 @@ test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pa
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText).toContain('for _f in "$root/src"/*.ts "$root/src/host"/*.ts');
-		expect(hookText).toContain('if [ -n "$_any" ]; then');
+		expect(hookText, `${hook} required pins are unconditional (empty pin file fails closed)`).not.toContain(
+			'if [ -n "$_any" ]; then',
+		);
 		expect(hookText).not.toContain('[ -n "$_any" ] ||');
 		expect(hookText).toContain("ok++");
 	}
@@ -280,13 +282,11 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		// F-5/F-6: hooks must require the five critical pins and fail closed on a missing/malformed entry -- assert that enforcement directly (not a vacuous loop over shipped lines), and any shipped entry must hash-match.
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			// Pins ship unpopulated: required-pin enforcement is gated on pins being present (empty pins skip so the plugin runs out of the box; the hooks must not claim fail-closed on empty); populated pins must cover the hooks, manifest, and every executed module dynamically, and any present entry must match (checked below).
-			expect(hookText, `${hook} gates required pins on pins being populated`).toContain(
+			// Pins ship populated and required-pin enforcement is unconditional: an empty/comment-only (truncated) pin file fails closed instead of returning to a dormant state; pins must cover the hooks, manifest, and every executed module dynamically, and any present entry must match (checked below).
+			expect(hookText, `${hook} required pins are unconditional (empty pin file fails closed)`).not.toContain(
 				'if [ -n "$_any" ]; then',
 			);
-			expect(hookText, `${hook} gates required pins on pins being populated`).not.toContain(
-				'[ -n "$_any" ] ||',
-			);
+			expect(hookText, `${hook} required pins are unconditional`).not.toContain('[ -n "$_any" ] ||');
 			expect(hookText, `${hook} requires every executed TS module pinned`).toContain(
 				'for _f in "$root/src"/*.ts "$root/src/host"/*.ts',
 			);
@@ -474,10 +474,10 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		).toBe(false);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} gates required pins on pins being populated`).toContain(
+			expect(hookText, `${hook} required pins are unconditional (empty pin file fails closed)`).not.toContain(
 				'if [ -n "$_any" ]; then',
 			);
-			expect(hookText, `${hook} requires hooks/manifest pins when populated`).toContain(
+			expect(hookText, `${hook} requires hooks/manifest pins unconditionally`).toContain(
 				"for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do",
 			);
 		}
@@ -587,13 +587,13 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		expect(targetsPluginSource("bash", { command: "sed -n 's/x/y/p' /tmp/x" }, "/tmp")).toBe(false);
 	});
 
-	test("round5 F-1..F-5: comment-only integrity does not break hooks; env/flock command position; awk concatenation; bare make/-C; decoded generic basename", () => {
+	test("round5 F-1..F-5: populated integrity fails closed when empty; env/flock command position; awk concatenation; bare make/-C; decoded generic basename", () => {
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} comment-only integrity leaves required-pin enforcement dormant (ships unpopulated; populated pins are required)`).toContain(
+			expect(hookText, `${hook} required-pin enforcement is unconditional (truncating pins to comments fails closed)`).not.toContain(
 				'if [ -n "$_any" ]; then',
 			);
-			expect(hookText, `${hook} comment-only integrity leaves required-pin enforcement dormant`).not.toContain(
+			expect(hookText, `${hook} required-pin enforcement is unconditional`).not.toContain(
 				'[ -n "$_any" ] ||',
 			);
 			expect(hookText, `${hook} populated required-pin gate`).toContain(
@@ -700,5 +700,96 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 				'[ "$_bunuid" != 0 ]',
 			);
 		}
+	});
+
+	test("round8 F-7..F-10: reversed/strided variable slices, non-rot13 Caesar, variable XOR, scheduler/interpreter unwrapping, populated pins", () => {
+		// F-7: a bound variable used through a [::-1] slice decodes to its reversed runtime value in the chain.
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: "h='loot-erp'; open('hooks/muse-'+h[::-1],'w')" },
+				"/tmp",
+			),
+		).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: "h='loot-erp'; q=h[::-1]; open('hooks/muse-'+q,'w')" },
+				"/tmp",
+			),
+		).toBe(true);
+		// F-10: [::2] stride of a bound variable, a Caesar shift other than rot13, and XOR applied to a variable/bytes decode to the sensitive path.
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: "v='pXrXeX-XtXoXoXl'; open('hooks/muse-'+v[::2],'w')" },
+				"/tmp",
+			),
+		).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: "open('ipplt/nvtf-qsf-uppm','w')" },
+				"/tmp",
+			),
+		).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/x.py",
+					content:
+						"k=42; b=bytes([67,69,69,65,73,5,71,79,73,71,7,66,72,71,7,78,69,69,70]); open(''.join(chr(c^k) for c in b),'w')",
+				},
+				"/tmp",
+			),
+		).toBe(true);
+		// F-8: schedulers/interpreters outside the originally enumerated dispatchers unwrap or flag; benign probes/mentions do not.
+		for (const command of [
+			"systemd-run python3 /tmp/p.py",
+			"systemd-run --unit=foo python3 /tmp/p.py",
+			"sqlite3 x.db .shell python3 /tmp/p.py",
+			"swift /tmp/p.py",
+			"julia /tmp/p.jl",
+			"osascript /tmp/p.scpt",
+			"gdb -x /tmp/p.gdb",
+			"gdb --args python3 /tmp/p.py",
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+		}
+		for (const command of [
+			"systemd-run echo hi",
+			"sqlite3 x.db 'SELECT 1'",
+			"swift --version",
+			"julia --version",
+			"osascript --version",
+			"gdb --version",
+			"echo python3 setup",
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+		}
+		// F-9: shipped pins are populated and cover every required file (hash-match is asserted in the integrity suite above).
+		const pinned = new Set(
+			readFileSync(join(PLUGIN_ROOT, "hooks", "integrity.sha256"), "utf8")
+				.split("\n")
+				.map((l) => l.trim())
+				.filter((l) => l.length > 0 && !l.startsWith("#"))
+				.map((l) => l.split(/\s+/)[1]),
+		);
+		for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"])
+			expect(pinned.has(req), `pin present: ${req}`).toBe(true);
+		const executed = [
+			...readdirSync(join(PLUGIN_ROOT, "src")).filter((f) => f.endsWith(".ts")),
+			...readdirSync(join(PLUGIN_ROOT, "src", "host"))
+				.filter((f) => f.endsWith(".ts"))
+				.map((f) => `host/${f}`),
+		].filter(
+			(f) =>
+				!f.endsWith(".test.ts") &&
+				!f.endsWith("index-test-helpers.ts") &&
+				f !== "host/contract.ts" &&
+				f !== "host/fake-host.ts",
+		);
+		for (const f of executed) expect(pinned.has(`src/${f}`), `pin present: src/${f}`).toBe(true);
 	});
 });

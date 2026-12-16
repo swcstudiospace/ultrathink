@@ -991,7 +991,8 @@ export function targetsPluginSource(
 			].includes(t),
 		);
 	// Interpreter/direct execution of a script file: the script's contents were written earlier (free text in a Write) and are not in this command, so executing it can target the plugin tree at runtime even when no command token mentions it.
-	const SCRIPT_EXT = /\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua)$/i;
+	const SCRIPT_EXT =
+		/\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua|swift|jl|scpt|applescript|ps1|psm1|bat|cmd|groovy|kts|scala|gdb|r)$/i;
 	const INTERPRETERS: ReadonlySet<string> = new Set([
 		"python",
 		"python3",
@@ -1007,6 +1008,12 @@ export function targetsPluginSource(
 		"php",
 		"lua",
 		"source",
+		"swift",
+		"julia",
+		"osascript",
+		"gdb",
+		"groovy",
+		"rscript",
 	]);
 	const tokenBase = (t: string): string => t.toLowerCase().split("/").pop() ?? "";
 	// Runtimes whose first bare word can be a built-in subcommand rather than a script file: `bun test src` / `deno test` run the runtime's own test runner, never a cwd file named `test`, so that word is not script execution (a following script-shaped operand still is).
@@ -1059,10 +1066,11 @@ export function targetsPluginSource(
 			"bench",
 			"serve",
 		]),
+		swift: new Set(["run", "build", "test", "repl", "init", "package"]),
 	};
 	const isInterpreterBase = (base: string): boolean =>
 		INTERPRETERS.has(base) ||
-		/^(?:python|pypy|micropython|ipython|ruby|perl|php|lua|node|nodejs|bun|deno|dash|ash|ksh|mksh|tclsh|sh|bash|zsh)\d*(?:\.\d+)*(?:-config)?$/.test(
+		/^(?:python|pypy|micropython|ipython|ruby|perl|php|lua|node|nodejs|bun|deno|dash|ash|ksh|mksh|tclsh|sh|bash|zsh|swift|julia|osascript|gdb|groovy|rscript|pwsh|powershell)\d*(?:\.\d+)*(?:-config)?$/.test(
 			base,
 		);
 	// Wrapper prefixes that merely launch the real command, with the flags that consume a following value token: `timeout 5 cmd`, `timeout -k 2 5 cmd`, `sudo -u user cmd`, `env X=1 cmd`, `command cmd`, `exec cmd`, `nice -n 5 cmd`, `stdbuf -oL cmd`-style. `timeout` also consumes its duration operand.
@@ -1104,6 +1112,26 @@ export function targetsPluginSource(
 		ionice: new Set(["-c", "-n", "-p", "-u", "-t", "--class", "--classdata", "--priority"]),
 		flock: new Set(["-w", "--timeout", "-E", "--conflict-exit-code", "-c", "--command"]),
 		xargs: new Set(["-I", "-L", "-P", "-s", "-a", "-E", "-d", "-n"]),
+		// systemd-run launches its command operand under a transient unit (`systemd-run [UNIT-OPTS] CMD`): treat it as a wrapper like sudo/env so the launched command is inspected in command position, including repeated -p/--property and timer/unit flags that consume the next token.
+		"systemd-run": new Set([
+			"-u",
+			"--unit",
+			"--description",
+			"-p",
+			"--property",
+			"--slice",
+			"--on-calendar",
+			"--on-active-sec",
+			"--on-boot-sec",
+			"--on-startup-sec",
+			"--on-unit-active-sec",
+			"--on-unit-inactive-sec",
+			"--on-failure-sec",
+			"--timer-property",
+			"-E",
+			"--environment",
+			"--working-directory",
+		]),
 	};
 	const WRAPPERS: ReadonlySet<string> = new Set(Object.keys(WRAPPER_ARG_FLAGS));
 	const isAssignment = (t: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(t);
@@ -1174,6 +1202,10 @@ export function targetsPluginSource(
 		bash: new Set(["-o", "+o", "-O"]),
 		sh: new Set(["-o", "+o", "-O"]),
 		zsh: new Set(["-o", "+o", "-O"]),
+		osascript: new Set(["-l", "--language"]),
+		julia: new Set(["--project", "-p", "--startup-file", "--load-path", "-L", "-t", "--threads"]),
+		swift: new Set(["--package-path"]),
+		gdb: new Set(["-ex", "--eval-command", "-x", "--command"]),
 	};
 	const GENERIC_INTERP_ARG_FLAGS: ReadonlySet<string> = new Set([
 		"-W",
@@ -1184,7 +1216,7 @@ export function targetsPluginSource(
 	]);
 	// Fail-closed marker for the depth/budget guards: when recursion stops, flag only when the unexamined remainder still carries an interpreter/dispatcher/script marker (incl. sh, make, awk, tar, xargs, find), never silently pass it.
 	const SCRIPT_MARKER =
-		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\$\()/;
+		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bswift\b|\bjulia\b|\bosascript\b|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\$\()/;
 	const isScriptExecution = (
 		text: string,
 		depth = 0,
@@ -1485,6 +1517,13 @@ export function targetsPluginSource(
 		{
 			const dispIdx = stripWrappers(toks);
 			const dispBase = tokenBase((toks[dispIdx] ?? "").toLowerCase());
+			// systemd-run -p ExecStart=CMD (or --property=ExecStart=CMD): the property value is the launched command, consumed as a wrapper flag value above, so unwrap it explicitly.
+			for (let k = 0; k < toks.length; k++) {
+				const em = /execstart=(\S+)/i.exec(toks[k] ?? "");
+				if (!em) continue;
+				const cand = [em[1] ?? "", ...toks.slice(k + 1)].join(" ").trim();
+				if (cand.length > 0 && isScriptExecution(cand, depth + 1, budget)) return true;
+			}
 			if (dispBase === "crontab" || dispBase === "at") {
 				// Scheduling dispatchers execute a file/stdin job later without the command ever being an interpreter/script token: `crontab /tmp/p.cron` installs that file as a cron table, `at -f /tmp/p.sh now` schedules it. Flag a file operand (`-f` for at, a positional/`-` for crontab) or an at timespec (stdin job); read-only `-l`/list and `--version`/`--help` probes stay benign.
 				const rest = toks.slice(dispIdx + 1);
@@ -1558,6 +1597,41 @@ export function targetsPluginSource(
 				if (hasDir) return true;
 				if (!hasTarget && !restLow.some((l) => l === "--version" || l === "--help" || l === "-v"))
 					return true;
+			} else if (dispBase === "sqlite3") {
+				// sqlite3 dot-commands .shell/.system run the following words as a shell command (`sqlite3 x.db .shell python3 /tmp/p.py`), never the first token: unwrap the suffix after the dot-command and recurse.
+				for (let k = dispIdx + 1; k < toks.length; k++) {
+					const dt = (toks[k] ?? "").toLowerCase();
+					if (dt !== ".shell" && dt !== ".system") continue;
+					const suffix = toks.slice(k + 1).join(" ").trim();
+					if (suffix.length > 0 && isScriptExecution(suffix, depth + 1, budget)) return true;
+				}
+			} else if (dispBase === "gdb") {
+				// gdb launches a program without it being a plain interpreter positional: `--args CMD` runs CMD, `-x/--command FILE` runs a gdb command file (may itself shell out), and `-ex/--eval-command VALUE` runs VALUE (incl. gdb `shell CMD` / `python ...`). Unwrap each and recurse on the launched words.
+				const rest = toks.slice(dispIdx + 1);
+				const argsAt = rest.findIndex((t) => (t ?? "").toLowerCase() === "--args");
+				if (argsAt >= 0) {
+					const suffix = rest.slice(argsAt + 1).join(" ").trim();
+					if (suffix.length > 0 && isScriptExecution(suffix, depth + 1, budget)) return true;
+				}
+				for (let k = 0; k < rest.length; k++) {
+					const low = (rest[k] ?? "").toLowerCase();
+					if (low === "-x" || low === "--command") {
+						if ((rest[k + 1] ?? "").length > 0) return true;
+					} else if (low.startsWith("--command=") || (low.startsWith("-x") && low.length > 2 && !low.startsWith("--"))) {
+						return true;
+					} else if (low === "-ex" || low === "--eval-command") {
+						const joined = rest.slice(k + 1).join(" ").trim();
+						const unwrapped = joined
+							.replace(/^(?:shell|system)\s+/i, "")
+							.replace(/^python3?\s+/i, "");
+						if (unwrapped.length > 0 && isScriptExecution(unwrapped, depth + 1, budget)) return true;
+						if (unwrapped.length > 0 && isScriptExecution(joined, depth + 1, budget)) return true;
+					} else if (low.startsWith("--eval-command=") || (low.startsWith("-ex") && low.length > 3 && !low.startsWith("--"))) {
+						const joined = (rest[k] ?? "").slice((rest[k] ?? "").indexOf("=") >= 0 ? (rest[k] ?? "").indexOf("=") + 1 : 3);
+						const unwrapped = joined.replace(/^(?:shell|system)\s+/i, "").replace(/^python3?\s+/i, "");
+						if (unwrapped.length > 0 && isScriptExecution(unwrapped, depth + 1, budget)) return true;
+					}
+				}
 			} else if (
 				dispBase === "awk" ||
 				dispBase === "gawk" ||
@@ -2081,9 +2155,58 @@ export function targetsPluginSource(
 					else t = decodeEscapes(m[4] ?? m[5] ?? "");
 					if (t.length > 0) varFragments.set(m[1] ?? "", (varFragments.get(m[1] ?? "") ?? "") + t);
 				}
+				// Python slice/index semantics for bound fragments (`h[::-1]`, `v[::2]`, `s[-4:]`, `p[0]`): a slice spec (any `:` form) or negative index transforms the bound text, so a reversed/strided fragment joins its chain as its runtime value instead of its unreversed source.
+				const applySliceSpec = (text: string, specRaw: string): string => {
+					const spec = specRaw.trim();
+					if (!spec.includes(":")) {
+						const v = evalIntExpr(spec);
+						if (v === null) return text;
+						const idx = v < 0 ? text.length + v : v;
+						return idx >= 0 && idx < text.length ? (text[idx] ?? "") : "";
+					}
+					const parts = spec.split(":");
+					if (parts.length > 3) return text;
+					const vals = parts.map((p) => (p.trim() === "" ? null : evalIntExpr(p.trim())));
+					if (vals.some((v, i) => (parts[i] ?? "").trim() !== "" && v === null)) return text;
+					const startV = vals[0] ?? null;
+					const stopV = vals[1] ?? null;
+					const step = vals[2] ?? 1;
+					if (step === 0) return "";
+					const len = text.length;
+					let out = "";
+					if (step > 0) {
+						const s = startV === null ? 0 : startV < 0 ? Math.max(len + startV, 0) : Math.min(startV, len);
+						const e = stopV === null ? len : stopV < 0 ? Math.max(len + stopV, 0) : Math.min(stopV, len);
+						for (let i = s; i < e; i += step) out += text[i] ?? "";
+					} else {
+						const s = startV === null ? len - 1 : startV < 0 ? Math.max(len + startV, 0) : Math.min(startV, len - 1);
+						const e = stopV === null ? -1 : stopV < 0 ? Math.max(len + stopV, 0) : Math.min(stopV, len - 1);
+						for (let i = s; i > e; i += step) out += text[i] ?? "";
+					}
+					return out;
+				};
+				const applyBrackets = (text: string, brackets: string): string => {
+					let t = text;
+					for (const bm of brackets.matchAll(/\[([^\]]*)\]/g)) t = applySliceSpec(t, bm[1] ?? "");
+					return t;
+				};
+				// Slice/reversed assignments (`q=h[::-1]`, `q='lit'[::2]`, `q=''.join(reversed(h))`, `q=reversed(h)`): bind the transformed text so later uses of q join chains as their runtime value.
+				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[A-Za-z_$][A-Za-z0-9_$]*)\s*((?:\[[^\]]*\])+)/g)) {
+					const src = m[2] ?? "";
+					const srcText = src.startsWith("'") || src.startsWith('"') ? decodeEscapes(src.slice(1, -1)) : varFragments.get(src);
+					if (srcText !== undefined) varFragments.set(m[1] ?? "", applyBrackets(srcText, m[3] ?? ""));
+				}
+				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*(?:''|"")\s*\.\s*join\s*\(\s*reversed\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\)/g)) {
+					const base = varFragments.get(m[2] ?? "");
+					if (base !== undefined) varFragments.set(m[1] ?? "", rev(base));
+				}
+				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*reversed\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)/g)) {
+					const base = varFragments.get(m[2] ?? "");
+					if (base !== undefined) varFragments.set(m[1] ?? "", rev(base));
+				}
 				if (false) varFragments.set("", "");
 				const fragRe =
-					/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`|chr\(\s*([^()]+?)\s*\)|fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)|(?:bytes|bytearray)\s*\(\s*\[([^\]]+)\]\s*\)(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?)*|Buffer\s*\.\s*from\s*\(\s*\[([^\]]+)\](?:\s*,\s*[^)]*)?\)|(?:bytes|bytearray)\s*\.\s*fromhex\(\s*['"]([0-9a-fA-F\s]+)['"]\s*\)(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?)*|([A-Za-z_$][A-Za-z0-9_$]*)\s*\[\s*(\d+)\s*\]|([A-Za-z_$][A-Za-z0-9_$]*)/g;
+					/'((?:\\.|[^'\\])*)'(?!\s*\[)|"((?:\\.|[^"\\])*)"(?!\s*\[)|`((?:\\.|[^`\\])*)`(?!\s*\[)|chr\(\s*([^()]+?)\s*\)|fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)|(?:bytes|bytearray)\s*\(\s*\[([^\]]+)\]\s*\)(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?)*|Buffer\s*\.\s*from\s*\(\s*\[([^\]]+)\](?:\s*,\s*[^)]*)?\)|(?:bytes|bytearray)\s*\.\s*fromhex\(\s*['"]([0-9a-fA-F\s]+)['"]\s*\)(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?)*|([A-Za-z_$][A-Za-z0-9_$]*)\s*\[\s*([^\]]*?)\s*\]|([A-Za-z_$][A-Za-z0-9_$]*)(?!\s*\[)|('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)((?:\s*\[[^\]]*\])+)/g;
 				const frags: { at: number; end: number; text: string }[] = [];
 				for (const m of value.matchAll(fragRe)) {
 					const at = m.index ?? 0;
@@ -2108,8 +2231,24 @@ export function targetsPluginSource(
 							if (s.length > 0) frags.push({ at, end: at + m[0].length, text: s });
 						} catch { /* not hex */ }
 					} else if (m[9] !== undefined) {
-						const bound = varFragments.get(`${m[9] ?? ""}[${m[10] ?? ""}]`);
-						if (bound !== undefined) frags.push({ at, end: at + m[0].length, text: bound });
+						const nm = m[9] ?? "";
+						const spec = (m[10] ?? "").trim();
+						let txt: string | undefined;
+						if (!spec.includes(":")) {
+							const iv = evalIntExpr(spec);
+							if (iv !== null && iv >= 0) txt = varFragments.get(`${nm}[${iv}]`);
+							if (txt === undefined) {
+								const whole = varFragments.get(nm);
+								if (whole !== undefined) txt = applySliceSpec(whole, spec);
+							}
+						} else {
+							const whole = varFragments.get(nm);
+							if (whole !== undefined) txt = applySliceSpec(whole, spec);
+						}
+						if (txt !== undefined) frags.push({ at, end: at + m[0].length, text: txt });
+					} else if (m[12] !== undefined) {
+						const base = decodeEscapes((m[12] ?? "").slice(1, -1));
+						frags.push({ at, end: at + m[0].length, text: applyBrackets(base, m[13] ?? "") });
 					} else if (m[11] !== undefined) {
 						const bound = varFragments.get(m[11] ?? "");
 						if (bound !== undefined) frags.push({ at, end: at + m[0].length, text: bound });
@@ -2133,7 +2272,7 @@ export function targetsPluginSource(
 					if (
 						chain.length > 0 &&
 						prevEnd >= 0 &&
-						/^(?:[\s+,()\[\]]|\[\d+\]|(?:str|bytes|bytearray|chr)\s*\(|\.\s*(?:decode|toString)\s*\((?:[^()]|\([^()]*\))*\)|\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\([^()]*\))*$/.test(
+						/^(?:[\s+,()\[\]]|\[[^\]]*\]|(?:str|bytes|bytearray|chr)\s*\(|\.\s*(?:decode|toString)\s*\((?:[^()]|\([^()]*\))*\)|\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\([^()]*\))*$/.test(
 							value.slice(prevEnd, f.at),
 						)
 					)
@@ -2230,6 +2369,40 @@ export function targetsPluginSource(
 				if (parts.length >= 3 && parts.every((n) => n !== null && n >= 0 && n <= 255)) {
 					const s = String.fromCharCode(...(parts as number[]));
 					forms.push(s, rev(s));
+				}
+			}
+			// Caesar shifts other than rot13 and XOR-applied-to-a-variable decodings: try every Caesar shift of each derived form, and XOR with every key the payload itself spells (`^42`, `^0x2a`, `^(40+2)`, `^k` with `k=<int>` bound). A runtime decode of a sensitive path must spell its shift/key somewhere (or iterate the source literal/variable), so these transforms of the source forms recover it without enumerating payload-specific spellings.
+			{
+				const bases = [...new Set(forms)];
+				const shiftStr = (s: string, sh: number): string =>
+					s.replace(/[a-zA-Z]/g, (c) => {
+						const code = c.charCodeAt(0);
+						const b = code >= 97 ? 97 : 65;
+						return String.fromCharCode(b + ((((code - b + sh) % 26) + 26) % 26));
+					});
+				for (const s of bases) {
+					if (s.length < 4 || s.length > 512) continue;
+					for (let sh = 1; sh < 26; sh++) forms.push(shiftStr(s, sh));
+				}
+				const intVars = new Map<string, number>();
+				for (const m of value.matchAll(/\b([A-Za-z_$][\w$]*)\s*=(?!=)\s*(0x[0-9a-fA-F]+|\d+)\b/g)) {
+					const v = evalIntExpr(m[2] ?? "");
+					if (v !== null) intVars.set(m[1] ?? "", v & 0xff);
+				}
+				const xorKeys = new Set<number>();
+				for (const m of value.matchAll(/\^\s*(\([^()]*\)|0x[0-9a-fA-F]+|\d+|[A-Za-z_$][\w$]*)/g)) {
+					const tok = m[1] ?? "";
+					const v = /^[A-Za-z_$]/.test(tok) ? (intVars.get(tok) ?? null) : evalIntExpr(tok);
+					if (v !== null && v >= 0) xorKeys.add(v & 0xff);
+				}
+				for (const s of bases) {
+					if (s.length < 4 || s.length > 96) continue;
+					for (const k of xorKeys) {
+						if (k === 0) continue;
+						let out = "";
+						for (let i = 0; i < s.length; i++) out += String.fromCharCode((s.charCodeAt(i) ^ k) & 0xff);
+						forms.push(out);
+					}
 				}
 			}
 			return { forms, decodedFrom };
