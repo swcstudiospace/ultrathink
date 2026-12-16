@@ -12,8 +12,13 @@ import {
 	skimSource,
 } from "./skim.ts";
 
-/** Stat-less entries serve only under an exact pin while unresolved; src/ span tests archive bodies backed by real files under a temp directory (created here, removed in afterAll) to also exercise the stat + content-pin path without touching the working tree. */
+/** src/ span tests archive bodies backed by real files under a temp directory (created here, removed in afterAll): the wrapper translates src/ paths to the backing file's absolute path (the archive key) so entries are stat-pinned and reads exercise the real stat + content-pin path without touching the working tree or auto-pinning stat-less entries. */
 let skimBackingDir: string | null = null;
+function skimBackingPath(path: string): string | null {
+	if (!(path.startsWith("src/") || path.startsWith("./src/"))) return null;
+	skimBackingDir ??= mkdtempSync(join(tmpdir(), "token-opt-skim-backing-"));
+	return join(skimBackingDir, path.replace(/^\.\//, ""));
+}
 function rememberSkim(
 	path: string,
 	original: string,
@@ -21,16 +26,12 @@ function rememberSkim(
 	precomputedHash?: string,
 	fullLength?: number,
 ): void {
-	if (
-		typeof original === "string" &&
-		(path.startsWith("src/") || path.startsWith("./src/"))
-	) {
-		try {
-			skimBackingDir ??= mkdtempSync(join(tmpdir(), "token-opt-skim-backing-"));
-			const file = join(skimBackingDir, path.replace(/^\.\//, ""));
-			mkdirSync(dirname(file), { recursive: true });
-			writeFileSync(file, original);
-		} catch {}
+	const backed = skimBackingPath(path);
+	if (backed !== null && typeof original === "string") {
+		mkdirSync(dirname(backed), { recursive: true });
+		writeFileSync(backed, original);
+		rawRememberSkim(backed, original, maxBody, precomputedHash, fullLength);
+		return;
 	}
 	rawRememberSkim(path, original, maxBody, precomputedHash, fullLength);
 }
@@ -46,7 +47,7 @@ const readSkimSpan = (
 	start: number,
 	end: number,
 	expectedHash?: string,
-): string | null => rawReadSkimSpan(path, start, end, expectedHash ?? skimHashOf(path) ?? undefined);
+): string | null => rawReadSkimSpan(skimBackingPath(path) ?? path, start, end, expectedHash);
 
 describe("skimSource", () => {
 	test("keeps an export line and drops a long body", () => {

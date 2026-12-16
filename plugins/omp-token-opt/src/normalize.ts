@@ -985,3 +985,168 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 export function normalizeOutput(text: string): string {
 	return normalizeCheckedOutput(text).text;
 }
+
+/** Code units normalizeCheckedOutput drops from `text` judged in `text` coordinates (F-1): mirrors the scanner above branch-for-branch using its own helpers and state updates (prevCp/prevSignificantCp update only for emitted points, FE00-FE0E/E0100-E01EF decided before the generic mark branch, skin-tone/keycap bases from the significant predecessor via nextSignificantCp(false)), so the count equals the scanner's actual drops from this exact segment. Folds (CR/CRLF/line separators) and TAB expansion are transforms, not drops, except the LF of a CRLF pair which the scanner consumes without emitting. */
+export function countStrippedUnits(text: string): number {
+	let drops = 0;
+	let prevCp = 0;
+	let prevSignificantCp = 0;
+	let afterZwj = false;
+	const hasMarkBase = (): boolean => {
+		const b = prevCp === 0x200d ? prevSignificantCp : prevCp;
+		return (
+			b > 0 &&
+			(hasProperty(LETTER_RE, b) ||
+				hasProperty(DIGIT_RE, b) ||
+				hasProperty(MARK_RE, b) ||
+				hasProperty(SPACE_MARK_RE, b) ||
+				isEmojiCodePoint(b) ||
+				isKeycapBase(b))
+		);
+	};
+	const hasSkinBase = (): boolean => {
+		const b =
+			prevCp === 0x200d ||
+			(prevCp >= 0xfe00 && prevCp <= 0xfe0f) ||
+			(prevCp >= 0xe0100 && prevCp <= 0xe01ef) ||
+			(prevCp > 0 && (hasProperty(MARK_RE, prevCp) || hasProperty(SPACE_MARK_RE, prevCp)))
+				? prevSignificantCp
+				: prevCp;
+		return b > 0 && !(b >= 0x1f3fb && b <= 0x1f3ff) && isEmojiCodePoint(b);
+	};
+	const emit = (cp: number): void => {
+		const isMarkOrSelector =
+			cp === 0x200d ||
+			(cp >= 0xfe00 && cp <= 0xfe0f) ||
+			isSupplementaryVariationSelector(cp) ||
+			hasProperty(MARK_RE, cp) ||
+			hasProperty(SPACE_MARK_RE, cp);
+		prevCp = cp;
+		afterZwj = cp === 0x200d;
+		if (!isMarkOrSelector) prevSignificantCp = cp;
+	};
+	for (let i = 0; i < text.length; ) {
+		const code = text.charCodeAt(i);
+		if (code === ESC || code === 0x9b || code === 0x9d || code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f) {
+			const end = Math.max(escapeSequenceEndAt(text, i), i + 1);
+			drops += end - i;
+			i = end;
+			continue;
+		}
+		if (code === CR || code === 0x2028 || code === 0x2029 || code === 0x85 || code === 0x0b || code === 0x0c) {
+			const crlf = code === CR && i + 1 < text.length && text.charCodeAt(i + 1) === LF;
+			if (crlf) drops += 1;
+			prevCp = code;
+			prevSignificantCp = code;
+			afterZwj = false;
+			i += crlf ? 2 : 1;
+			continue;
+		}
+		if (code === TAB) {
+			prevCp = TAB;
+			prevSignificantCp = TAB;
+			afterZwj = false;
+			i += 1;
+			continue;
+		}
+		if (code >= 0xd800 && code <= 0xdbff) {
+			const decoded = codePointAt(text, i);
+			if (
+				decoded !== null &&
+				decoded.len === 2 &&
+				(isFormatCodePoint(decoded.cp) ||
+					isSupplementaryVariationSelector(decoded.cp) ||
+					((decoded.cp >= 0x1f3fb && decoded.cp <= 0x1f3ff) && !hasSkinBase()) ||
+					((hasProperty(MARK_RE, decoded.cp) || hasProperty(SPACE_MARK_RE, decoded.cp)) &&
+						!hasMarkBase()))
+			) {
+				drops += 2;
+				i += 2;
+				continue;
+			}
+			if (!decoded || decoded.len === 1) {
+				drops += 1;
+				i += 1;
+				continue;
+			}
+			emit(decoded.cp);
+			i += 2;
+			continue;
+		}
+		if (code === 0x200d) {
+			const next = nextSignificantCp(text, i + 1, false);
+			const preserved =
+				!afterZwj &&
+				isEmojiCodePoint(prevSignificantCp) &&
+				next !== null &&
+				isEmojiCodePoint(next.cp);
+			if (!preserved) {
+				drops += 1;
+				i += 1;
+				continue;
+			}
+			emit(code);
+			i += 1;
+			continue;
+		} else if (code >= 0xfe00 && code <= 0xfe0f) {
+			const fe0fBase = prevSignificantCp;
+			const keycapFe0f =
+				code === 0xfe0f &&
+				isKeycapBase(fe0fBase) &&
+				nextSignificantCp(text, i + 1, false)?.cp === 0x20e3;
+			if (!(code === 0xfe0f && (isEmojiCodePoint(fe0fBase) || keycapFe0f))) {
+				drops += 1;
+				i += 1;
+				continue;
+			}
+			emit(code);
+			i += 1;
+			continue;
+		} else if (code === 0x20e3) {
+			if (!isKeycapBase(prevSignificantCp)) {
+				drops += 1;
+				i += 1;
+				continue;
+			}
+			emit(code);
+			i += 1;
+			continue;
+		} else if (code >= 0x20d0 && code <= 0x20ff) {
+			drops += 1;
+			i += 1;
+			continue;
+		} else if (
+			(hasProperty(MARK_RE, code) || hasProperty(SPACE_MARK_RE, code)) &&
+			!hasMarkBase()
+		) {
+			drops += 1;
+			i += 1;
+			continue;
+		} else if (isFormatCodePoint(code)) {
+			drops += 1;
+			i += 1;
+			continue;
+		}
+		if (isBidiControl(code) || isC1(code) || code === 0x7f || (code < 0x20 && code !== TAB && code !== LF)) {
+			drops += 1;
+			i += 1;
+			continue;
+		}
+		if (code >= 0xdc00 && code <= 0xdfff) {
+			// A low surrogate whose high half was emitted above is consumed with it (i advanced by 2); any low surrogate reaching here is lone.
+			drops += 1;
+			i += 1;
+			continue;
+		}
+		if (code === LF) {
+			prevCp = code;
+			prevSignificantCp = code;
+			afterZwj = false;
+			i += 1;
+			continue;
+		}
+		emit(code);
+		i += 1;
+	}
+	return drops;
+}
