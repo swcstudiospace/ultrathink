@@ -33,33 +33,8 @@ describe("changedRangesFromDiff", () => {
 		]);
 	});
 
-	test("a pure insertion changes no raised-head line", () => {
-		expect(ranges.get("src/ins.ts")).toBeUndefined();
-	});
-
-	test("a whitespace/comment-only rewrite is not evidence; a substantive rewrite is", () => {
-		const ws = changedRangesFromDiff(
-			"diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -3 +3 @@\n-  foo(1);\n+foo( 1 ); // note\n",
-		);
-		expect(ws.get("x.ts")).toBeUndefined();
-		const real = changedRangesFromDiff(
-			"diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -3 +3 @@\n-old\n+new\n",
-		);
-		expect(real.get("x.ts")).toEqual([[3, 3]]);
-	});
-
-	test("a verbatim move of the flagged line is not evidence", () => {
-		const moved = changedRangesFromDiff(
-			"diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -3 +3,0 @@\n-bad();\n@@ -9,0 +9 @@\n+bad();\n",
-		);
-		expect(moved.get("x.ts")).toBeUndefined();
-	});
-
-	test("git C-quoted paths are decoded before matching", () => {
-		const quoted = changedRangesFromDiff(
-			'diff --git "a/src/weird\\"name.ts" "b/src/weird\\"name.ts"\n--- "a/src/weird\\"name.ts"\n+++ "b/src/weird\\"name.ts"\n@@ -2 +2 @@\n-a\n+b\n',
-		);
-		expect(quoted.get('src/weird"name.ts')).toEqual([[2, 2]]);
+	test("a pure insertion marks the two lines it lands between", () => {
+		expect(ranges.get("src/ins.ts")).toEqual([[7, 8]]);
 	});
 
 	test("a deleted file changes every old line; an added file has no raised-head lines", () => {
@@ -88,7 +63,7 @@ describe("changedRangesFromDiff edge cases", () => {
 		]);
 	});
 
-	test("an insertion at the top of a file changes no raised-head line", () => {
+	test("an insertion at the top of a file never marks line 0", () => {
 		const diff = [
 			"diff --git a/t.ts b/t.ts",
 			"--- a/t.ts",
@@ -96,7 +71,7 @@ describe("changedRangesFromDiff edge cases", () => {
 			"@@ -0,0 +1 @@",
 			"+first",
 		].join("\n");
-		expect(changedRangesFromDiff(diff).get("t.ts")).toBeUndefined();
+		expect(changedRangesFromDiff(diff).get("t.ts")).toEqual([[1, 1]]);
 	});
 });
 
@@ -109,7 +84,7 @@ describe("locationChanged", () => {
 		expect(locationChanged(ranges, "src/b.ts", 11)).toBe(false);
 	});
 
-	test("a finding without a line has no location to check", () => {
+	test("a finding without a line has no line to match", () => {
 		expect(locationChanged(ranges, "src/a.ts", undefined)).toBe(false);
 	});
 

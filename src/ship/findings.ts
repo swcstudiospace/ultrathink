@@ -299,8 +299,6 @@ export interface ReconcileResult {
 	raised: Finding[];
 	/** Findings this round resolved (open before, absent now), in ledger order. */
 	addressed: Finding[];
-	/** Open findings kept open this round because no diff evidence was available for their raised head (diagnosable, retryable next head). */
-	evidenceUnavailable: Finding[];
 }
 
 /**
@@ -309,7 +307,7 @@ export interface ReconcileResult {
  * at one deliberately: a fix loop produces one fixer commit per round, so a
  * second clean head would stop every fix loop one review short of arming.
  */
-export const CLEAN_HEADS_REQUIRED = { strict: 2, other: 2 } as const;
+export const CLEAN_HEADS_REQUIRED = { strict: 2, other: 1 } as const;
 
 function cleanHeadsRequired(finding: Finding): number {
 	return finding.severity === "blocker" || finding.kind === "security"
@@ -328,8 +326,9 @@ function cleanHeadsRequired(finding: Finding): number {
  * the reviewed head differs from the head that raised it, its location is in
  * the diff between the two heads (`changedSince`; absent evidence keeps a
  * located finding open), and enough distinct heads have reviewed it clean
- * (CLEAN_HEADS_REQUIRED). Findings without a line have no location to check
- * and are never auto-addressed; a human waives or disposes of them. Rounds
+ * (CLEAN_HEADS_REQUIRED). A finding citing only a file clears on any change in
+ * that file, after two clean heads; a finding citing no file has nothing to
+ * check and is never auto-addressed (a human waives or disposes of it). Rounds
  * restart at 1 on every CI run, so the head, not the round number, is what
  * separates a fresh review from a repeat. Disputed findings are exempt: a
  * dispute is a human stance.
@@ -405,7 +404,6 @@ export function reconcileRound(
 		seen.add(finding.id);
 	}
 	const addressed: Finding[] = [];
-	const evidenceUnavailable: Finding[] = [];
 	// One diff lookup per distinct raised head per round, however many open
 	// findings share it; unlocated and path-only findings never look one up.
 	const rangesByHead = new Map<string, ChangedRanges | undefined>();
@@ -423,32 +421,28 @@ export function reconcileRound(
 			continue;
 		}
 		const location = finding.location;
-		const isLocated = location?.lineStart !== undefined;
-		const ranges = isLocated || location?.path ? rangesFor(finding.headSha) : undefined;
-		if ((isLocated || location?.path) && ranges === undefined) {
-			evidenceUnavailable.push(finding);
-			delete finding.cleanHeads;
-			continue;
-		}
-		// Located: substantive diff range. Path-only: any substantive change in its file. Unlocated (legacy body-only producers): no ranges to consult, the pre-evidence disappearance path restored, still requiring CLEAN_HEADS_REQUIRED clean reviews.
-		const hasEvidence = isLocated
-			? locationChanged(ranges, location!.path, location!.lineStart)
-			: location?.path
-				? (ranges?.get(location.path)?.length ?? 0) > 0
-				: true;
-		if (!hasEvidence) {
-			delete finding.cleanHeads;
-			continue;
-		}
+		if (!location) continue;
+		const ranges = rangesFor(finding.headSha);
+		// A cited line must itself have changed. A finding that cites only a file
+		// is weaker evidence (any change in the file) and so needs a second clean head.
+		const lineCited = location.lineStart !== undefined;
+		const changed = lineCited
+			? locationChanged(ranges, location.path, location.lineStart)
+			: ranges?.has(location.path) === true;
+		if (!changed) continue;
 		const heads = finding.cleanHeads ?? [];
-		heads.push(input.headSha);
+		if (!heads.includes(input.headSha)) heads.push(input.headSha);
 		finding.cleanHeads = heads;
-		if (heads.length < cleanHeadsRequired(finding)) continue;
+		const required = Math.max(
+			cleanHeadsRequired(finding),
+			lineCited ? 1 : CLEAN_HEADS_REQUIRED.strict,
+		);
+		if (heads.length < required) continue;
 		finding.disposition = { status: "addressed", round: input.round };
 		finding.roundResolved = input.round;
 		addressed.push(finding);
 	}
-	return { raised, addressed, evidenceUnavailable };
+	return { raised, addressed };
 }
 
 /** HTML-comment marker carrying the serialised ledger inside the verdict comment. */

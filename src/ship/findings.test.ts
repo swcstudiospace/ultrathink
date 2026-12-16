@@ -248,6 +248,28 @@ describe("reconcileRound", () => {
 		expect(ledger.findings[0]?.disposition.status).toBe("open");
 	});
 
+	test("a finding citing only a file clears on any change in it, after two clean heads; one citing no file never clears", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[
+				{ ...raw({ body: "file-level issue", severity: "minor" }), line: undefined },
+				{
+					...raw({ body: "no location issue", severity: "minor" }),
+					path: undefined,
+					line: undefined,
+				},
+			],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		const evidence = { changedSince: () => changed("src/a.ts", 500, 500) };
+		const first = reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40), ...evidence });
+		expect(first.addressed).toEqual([]);
+		const second = reconcileRound(ledger, [], { round: 1, headSha: "c".repeat(40), ...evidence });
+		expect(second.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(ledger.findings[1]?.disposition.status).toBe("open");
+	});
+
 	test("a repeat review of the same head is not a fresh review", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({ severity: "minor" })], { round: 1, headSha: "a".repeat(40) });
