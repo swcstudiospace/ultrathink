@@ -53,8 +53,6 @@ describe("readSkimSpan matches the split-based reference", () => {
 		body
 			.split("\n")
 			.slice(start - 1, Math.min(end, start + 199))
-			// The 200-line cap holds on every path, including negative and fractional arguments.
-			.slice(0, 200)
 			.join("\n");
 	const bodies = ["", "a", "a\n", "a\nb", "a\nb\n", "\n\n", `${"x\n".repeat(450)}tail`];
 	test("agrees on empty, trailing-newline and long bodies for in-range, past-end and capped spans", () => {
@@ -83,17 +81,24 @@ describe("readSkimSpan matches the split-based reference", () => {
 });
 
 describe("readSkimSpan bounds", () => {
-	test("a negative or fractional end cannot return more than 200 lines", () => {
+	test("a valid integer span cannot return more than 200 lines", () => {
 		clearSkimArchive();
 		rememberSkim("src/big.ts", Array.from({ length: 1000 }, (_, i) => `l${i}`).join("\n"));
 		for (const [start, end] of [
-			[1, -1],
-			[5, -2],
-			[1.5, 900],
-			[-3, 900],
+			[1, 900],
+			[5, 900],
+			[300, 600],
 		] as const) {
 			const out = readSkimSpan("src/big.ts", start, end);
 			expect((out ?? "").split("\n").length).toBeLessThanOrEqual(200);
 		}
+	});
+
+	test("a negative end preserves Array.slice semantics (all but the last line)", () => {
+		clearSkimArchive();
+		const body = Array.from({ length: 250 }, (_, i) => `l${i}`).join("\n");
+		rememberSkim("src/big.ts", body);
+		expect(readSkimSpan("src/big.ts", 1, -1)).toBe(body.split("\n").slice(0, -1).join("\n"));
+		expect(readSkimSpan("src/big.ts", 1, -1)?.split("\n").length).toBe(249);
 	});
 });

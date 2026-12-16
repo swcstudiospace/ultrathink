@@ -4,7 +4,7 @@ const SKIM_LINE =
 const SKIM_MIN_CHARS = 12_000;
 const SKIM_MAX_LINES = 80;
 const SKIM_ARCHIVE_CAP = 8;
-/** A span never returns more lines than this, whatever the arguments. */
+/** Cap applied via the end bound for in-contract spans; the fallback preserves slice semantics. */
 const SPAN_MAX_LINES = 200;
 const skimArchive = new Map<string, string>();
 
@@ -39,7 +39,7 @@ export function readSkimSpan(path: string, start: number, end: number): string |
 	// integer ranges; anything else (fractional, negative-end, non-finite)
 	// keeps the original whole-body slice semantics.
 	if (!Number.isInteger(start) || !Number.isInteger(end) || from < 0 || to < 0)
-		return body.split("\n").slice(from, to).slice(0, SPAN_MAX_LINES).join("\n");
+		return body.split("\n").slice(from, to).join("\n");
 	let pos = 0;
 	for (let skipped = 0; skipped < from; skipped += 1) {
 		const nl = body.indexOf("\n", pos);
