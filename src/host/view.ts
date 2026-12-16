@@ -460,9 +460,11 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 		selections += Number(raw.selectionAttempts ?? 0);
 	}
 	if (!stamped) return undefined;
-	// F-26/F-27: over-ceiling stamp sums still render (marked derived, flag
-	// via recordedBranchSpendExceeded) when they pass floor/mismatch checks
-	// below -- both views agree instead of PlanView deriving 47 away.
+	// F-26: over-ceiling (>48) stamp sums are never honoured verbatim or as
+	// measured -- fall back to the trim-aware derived line (47 for the
+	// 80-branch record) with branchBudgetExceeded flagged, matching
+	// buildGraphView, so both views agree.
+	if (branches > 48) return undefined;
 	// F-28: stamp sums below the trim-aware derived floor are laundered low spend.
 	const floorM = ACCOUNTING_RE.exec(derivedPromptAccounting(record));
 	if (floorM && branches < Number(floorM[2])) return undefined;
@@ -1112,10 +1114,24 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			const frags = text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
 			// F-30/F-31: judge token order via oracle bigrams (O(1)), not substring scans -- rearranged seeded words and split directives fail, genuine substrings pass.
 			const bigrams = oracleBigrams(oracle);
-			return frags.some((t) => {
+			return frags.some((t, idx, arr) => {
 				if (!/[\p{L}]/u.test(t)) return false;
 				const ft = t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-				if (ft.length < 2) return false;
+				if (ft.length < 2) {
+					// F-29: a run of consecutive one-word period-terminated
+					// fragments reassembles into a directive no rendered
+					// field contains as a sentence -- judge adjacent pairs
+					// across the fragment boundaries (tokens seeded
+					// individually elsewhere do not legitimise the pair).
+					if (ft.length !== 1) return false;
+					const neighbour = (f?: string): string[] =>
+						f && /[\p{L}]/u.test(f) ? (f.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) : [];
+					const next = neighbour(arr[idx + 1]);
+					if (next.length === 1 && !bigrams.has(`${ft[0]} ${next[0]}`)) return true;
+					const prev = neighbour(arr[idx - 1]);
+					if (prev.length === 1 && !bigrams.has(`${prev[0]} ${ft[0]}`)) return true;
+					return false;
+				}
 				for (let i = 0; i + 1 < ft.length; i++)
 					if (!bigrams.has(`${ft[i]} ${ft[i + 1]}`)) return true;
 				return false;
@@ -1193,10 +1209,23 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			.split(/(?<=[.!?])\s+/)
 			.map((s) => s.trim())
 			.filter(Boolean)
-			.some((t) => {
+			.some((t, idx, arr) => {
 				if (!/[\p{L}]/u.test(t)) return false;
 				const ft = t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-				if (ft.length < 2) return false;
+				if (ft.length < 2) {
+					// F-29: as segmentMismatch -- consecutive one-word
+					// fragments split across outside text/attribute values
+					// reassemble into a directive; judge their adjacent
+					// pairs against the oracle bigrams.
+					if (ft.length !== 1) return false;
+					const neighbour = (f?: string): string[] =>
+						f && /[\p{L}]/u.test(f) ? (f.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) : [];
+					const next = neighbour(arr[idx + 1]);
+					if (next.length === 1 && !assembledBigrams.has(`${ft[0]} ${next[0]}`)) return true;
+					const prev = neighbour(arr[idx - 1]);
+					if (prev.length === 1 && !assembledBigrams.has(`${prev[0]} ${ft[0]}`)) return true;
+					return false;
+				}
 				for (let i = 0; i + 1 < ft.length; i++)
 					if (!assembledBigrams.has(`${ft[i]} ${ft[i + 1]}`)) return true;
 				return false;

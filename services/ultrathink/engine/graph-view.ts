@@ -352,62 +352,71 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			typeof item.conclusion === "string" ? item.conclusion.slice(0, 262144) : item.conclusion,
 	}));
 	// F-26: cross-node split halves are dropped graph-wide before per-node rendering, so they cannot rejoin in steps/conclusions.
-	const jointTexts: string[] = [
-		flat(cappedGoalText),
-		// F-26: a forged record may carry non-string node fields ({} / number / array);
-		// coerce through str() so hasSplitPairTexts never reaches text.split on them.
-		...cappedRead.flatMap((n) => [
-			str(n.title).slice(0, 262144),
-			str(n.question).slice(0, 262144),
-			str(n.thinking).slice(0, 262144),
-			str(n.conclusion).slice(0, 262144),
-		]),
-		...(Array.isArray(record.clarifications)
-			? record.clarifications
-					.slice(0, 256)
-					.filter((c) => typeof c === "object" && c !== null && !Array.isArray(c))
-					.flatMap((c) => [
-						typeof c.question === "string" ? c.question.slice(0, 262144) : "",
-						typeof c.answer === "string" ? c.answer.slice(0, 262144) : "",
-						typeof c.default === "string" ? c.default.slice(0, 262144) : "",
-					])
-			: []),
-		...(Array.isArray(record.plan?.subIssues)
-			? record.plan.subIssues
-					.slice(0, 4096)
-					.flatMap((row) =>
-						typeof row?.item === "string"
-							? [row.item.slice(0, 262144).replace(/^\[[^\]]*\]\s*/, "")]
-							: [],
-					)
-			: []),
-		// F-30: cap before decoding (mirroring buildPlanView's safeXml gate) so oversize xml is never decoded.
-		typeof record.result?.xml === "string" && record.result.xml.length <= 262144
-			? xmlDecodedText(record.result.xml.slice(0, 262144)).slice(0, 262144)
-			: "",
-	];
+	// F-30: build jointTexts incrementally against the 1MiB joint budget --
+	// check each field's capped length before slicing/copying it, so a forged
+	// record's near-cap fields (4096 subIssues x 262144 alone) are never fully
+	// materialised before truncation. Node fields reuse cappedRead strings.
+	const jointTexts: string[] = [];
 	let jointTruncated = false;
 	{
 		const JOINT_BUDGET = 1048576;
-		let used = 0;
-		let keep = jointTexts.length;
-		for (let i = 0; i < jointTexts.length; i++) {
-			const t = jointTexts[i]!;
-			if (used + t.length > JOINT_BUDGET) {
-				jointTruncated = true;
-				keep = i;
-				if (used < JOINT_BUDGET) {
-					jointTexts[i] = t.slice(0, JOINT_BUDGET - used);
-					keep = i + 1;
-				}
-				break;
+		let jointRemaining = JOINT_BUDGET;
+		const pushJoint = (source: string): void => {
+			const cappedLen = source.length > 262144 ? 262144 : source.length;
+			if (cappedLen === 0) {
+				jointTexts.push("");
+				return;
 			}
-			used += t.length;
+			if (cappedLen <= jointRemaining) {
+				jointTexts.push(source.length === cappedLen ? source : source.slice(0, cappedLen));
+				jointRemaining -= cappedLen;
+			} else {
+				jointTruncated = true;
+				if (jointRemaining > 0) {
+					jointTexts.push(source.slice(0, jointRemaining));
+					jointRemaining = 0;
+				} else jointTexts.push("");
+			}
+		};
+		pushJoint(flat(cappedGoalText));
+		// F-26: a forged record may carry non-string node fields ({} / number / array);
+		// coerce through str() so hasSplitPairTexts never reaches text.split on them.
+		for (const n of cappedRead) {
+			pushJoint(str(n.title));
+			pushJoint(str(n.question));
+			pushJoint(str(n.thinking));
+			pushJoint(str(n.conclusion));
 		}
-		if (jointTruncated) {
-			jointTexts.length = keep;
-			ctx.truncated = true;
+		if (Array.isArray(record.clarifications)) {
+			for (const c of record.clarifications
+				.slice(0, 256)
+				.filter((c) => typeof c === "object" && c !== null && !Array.isArray(c))) {
+				pushJoint(typeof c.question === "string" ? c.question : "");
+				pushJoint(typeof c.answer === "string" ? c.answer : "");
+				pushJoint(typeof c.default === "string" ? c.default : "");
+			}
 		}
+		if (Array.isArray(record.plan?.subIssues)) {
+			for (const row of record.plan.subIssues.slice(0, 4096)) {
+				if (typeof row?.item !== "string") continue;
+				if (jointRemaining <= 0 && row.item.length > 0) {
+					jointTruncated = true;
+					continue;
+				}
+				const take = Math.min(row.item.length, 262144, jointRemaining);
+				const stripped = row.item.slice(0, take).replace(/^\[[^\]]*\]\s*/, "");
+				jointTexts.push(stripped);
+				jointRemaining -= stripped.length;
+				if (row.item.length > take) jointTruncated = true;
+			}
+		}
+		// F-30: cap before decoding (mirroring buildPlanView's safeXml gate) so oversize xml is never decoded.
+		pushJoint(
+			typeof record.result?.xml === "string" && record.result.xml.length <= 262144
+				? xmlDecodedText(record.result.xml.slice(0, 262144))
+				: "",
+		);
+		if (jointTruncated) ctx.truncated = true;
 	}
 	if (
 		(Array.isArray(record.clarifications) && record.clarifications.length > 256) ||
@@ -582,7 +591,10 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			selections += item.selectionAttempts ?? 0;
 		}
 		if (!stampedAny) return undefined;
-		// F-26/F-27: over-ceiling sums render like host/view (flagged below), not rejected, so both views agree.
+		// F-27: over-ceiling (>48) stamp sums are rejected like host/view
+		// measuredPromptAccounting -- fall back to the derived line (no
+		// '80 branches') with branchBudgetExceeded flagged, so both views agree.
+		if (branches > 48) return undefined;
 		// F-28: stamp sums below the trim-aware derived floor are laundered low spend -- enforced against derivedLine below (a flat 5/node floor rejected genuine partial-stamp records).
 		// F-28: a recorded line mismatching the stamp sums is unauthenticated,
 		// exactly as host/view measuredPromptAccounting treats it: fall back
