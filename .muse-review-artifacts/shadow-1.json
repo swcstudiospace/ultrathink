@@ -1,10 +1,10 @@
 {
-  "briefHash": "0d557311c48286c41678c05c95110632e1b4b8cb527d3e5ea2310d2303e88af9",
+  "briefHash": "3bd541e7fd4ff214e58bca52a48d17df3f67dc727797b4f867420d8e594e10a5",
   "verdict": {
-    "briefHash": "0d557311c48286c41678c05c95110632e1b4b8cb527d3e5ea2310d2303e88af9",
+    "briefHash": "3bd541e7fd4ff214e58bca52a48d17df3f67dc727797b4f867420d8e594e10a5",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "1360a7d726f41ea2bae50329d8300812adac02eb",
+    "headSha": "1c3a576a13563e88c8bf5fcdd8cee7f4c43b2555",
     "round": 1,
     "score": {
       "score": 4,
@@ -27,16 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1360a7d726f41ea2bae50329d8300812adac02eb",
+        "headSha": "1c3a576a13563e88c8bf5fcdd8cee7f4c43b2555",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/normalize.ts"
         },
-        "title": "normalizeOutput preserves Unicode bidirectional controls (U+202A-U+202E, U+2066-U+2069) and line/paragraph separators (U+2028/U+2029): normalize.ts only drops ESC/C1/C0-other-than-TAB/LF and folds CR,",
-        "body": "normalizeOutput preserves Unicode bidirectional controls (U+202A-U+202E, U+2066-U+2069) and line/paragraph separators (U+2028/U+2029): normalize.ts only drops ESC/C1/C0-other-than-TAB/LF and folds CR, copying every other code unit verbatim, and core.ts rewrite() returns that normalized text as sanitized for bash. An attacker who controls bash/test output can therefore embed bidi overrides/reordering controls around FAIL/PASS text; they survive stripping (unlike ESC/CR), reach the transcript/terminal or log renderer with the plugin's escape-free guarantee, and visually reorder/overlay genuine failure output as attacker-chosen PASS text in renderers honoring the Unicode bidi algorithm. This is display spoofing no single ESC/CR finding shows: the ESC strip succeeds yet a second, preserved control class still controls presentation.\n\nChain: 1. Malicious repo test/build script prints output containing U+202E/U+2066-U+2069 (and/or U+2028/U+2029) bracketing FAIL vs PASS strings, with no ESC needed. 2. With TOKEN_OPT_FF_NORMALIZE_OUTPUT=on, core.ts main/rtk paths compute normalizeOutput(joined); the scanner copies bidi/separator code points unchanged while stripping ESC/C1/CR, and the sanitized rewrite returns them (rewrite(normalizeOutput(text)) is idempotent for these). 3. The text is stored in the session transcript and rendered by the host terminal/log viewer, which applies the bidi algorithm/line separation. 4. Genuine failure text is visually reordered/hidden and attacker text presented as PASS, spoofing the displayed result despite the output being nominally escape-free.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: normalize.ts copies all code units >=0x20 except C1/DEL verbatim (no U+202A-U+202E/U+2066-U+2069/U+2028/U+2029 handling or tests), while core.ts comment/gate treats bash normalizeOutput output as safe to rewrite unconditionally; no deterministic D-ref this round so capped at minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "normalizeOutput preserves Unicode bidirectional controls (U+202A-U+202E, U+2066-U+2069, U+200E/U+200F) and TAB, and core.ts treats a normalize-noop result as safe to emit verbatim: the main path retur",
+        "body": "normalizeOutput preserves Unicode bidirectional controls (U+202A-U+202E, U+2066-U+2069, U+200E/U+200F) and TAB, and core.ts treats a normalize-noop result as safe to emit verbatim: the main path returns undefined when !sanitized and there is no shrink saving, and the rtk path returns undefined when normalization differs only by CRLF. A bidi/TAB-only payload therefore bypasses the central rewrite gate entirely (or survives it unchanged when a rewrite does occur) and reaches the transcript with TOKEN_OPT_FF_NORMALIZE_OUTPUT on, despite ESC/C1/CR stripping succeeding.\n\nChain: 1. Attacker-controlled file/test output read via grep/read/bash contains only bidi overrides/isolates and TAB bracketing FAIL vs PASS text, with no ESC, C1 or CR. 2. With the normalize flag on, normalizeOutput copies those code points verbatim; in core.ts main path sanitized=false (or the rtk CRLF-only check passes), and below cap with no shrink saving the handler returns undefined so the host emits the original joined text untouched, while rewrite(normalizeOutput(x)) likewise preserves the controls when it does fire. 3. The transcript terminal/log renderer applies the Unicode bidi algorithm and tab expansion. 4. Genuine failure text is visually reordered or hidden and attacker-chosen PASS text is presented, spoofing the displayed result despite the output being nominally escape-free.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: core.ts main path (current >= baseline && !sanitized -> return undefined) and rtk path (CRLF-only difference -> return undefined) treat normalizeOutput-noop output as safe verbatim, while rewrite() claims central sanitization for every tool; no deterministic D-ref this round so capped at minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -49,7 +49,7 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 10 files"
+        "detail": "2 parts across 11 files"
       },
       {
         "stage": "ember",
@@ -74,7 +74,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (11 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797426117710,
-    "signature": "7470939c5d89e77b8d59505846c845cf93cc6888ae36297fed09e18a1b402d2b"
+    "synthesisAt": 1797426410531,
+    "signature": "818988e716635777a0f8b0d144ce78196740caa3b86e40dd23cf28b546c2dde4"
   },
   "panelScore": {
     "score": 4,
@@ -203,13 +203,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3,
+    "score": 2.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 1,
-    "openMinors": 2,
-    "openNits": 1,
-    "minorDeduction": 1,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -227,7 +227,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (11 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -238,13 +238,13 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput preserves Unicode bidirectional controls (U+202A-U+202E, U+2066-U+2069) and line/paragraph separators (U"
+      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput preserves Unicode bidirectional controls (U+202A-U+202E, U+2066-U+2069, U+200E/U+200F) and TAB, and core"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|Early-return pruning paths before the rtk/main normalization still return rewrite(pointer) where pointer embeds joined.l",
-      "plugins/omp-token-opt/src/core.ts|security|The read/grep early return and the empty/dedupe/slim revrites still return text built from joined without normalizeOutpu",
-      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput folds bare CR to LF but preserves TAB and LF, and scanString/scanCsi abort on TAB/LF/CR/CAN/SUB leaving ",
-      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput in plugins/omp-token-opt/src/normalize.ts strips only ESC, C0 (except TAB/LF), DEL and C1 (0x80-0x9f), a"
+      "plugins/omp-token-opt/src/core.ts|correctness|The dedupe pointer applies the bash-only pre-normalization only to the subject slice-then-estimate, but the final emitte",
+      "plugins/omp-token-opt/src/core.ts|correctness|When sanitized text is not shortened by shrinkToolText, the code records a separate 'normalize' point (baseline->normali",
+      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput copies every code unit >=0x20 except DEL/C1 verbatim, so Unicode bidi controls U+202A-U+202E/U+2066-U+20",
+      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput leaves Unicode bidirectional controls intact while core.ts presents its output as sanitized/escape-free "
     ]
   },
   "perLens": [
@@ -285,7 +285,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-1360a7d726f4",
+    "runId": "ci-swcstudiospace/ultrathink-530-1c3a576a1356",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

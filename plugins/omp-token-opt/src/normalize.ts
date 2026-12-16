@@ -17,6 +17,17 @@ function isC1(code: number): boolean {
 	return code >= 0x80 && code <= 0x9f;
 }
 
+/** Unicode bidi controls: embeddings/overrides/isolates and directional marks can visually reorder surrounding text. */
+function isBidiControl(code: number): boolean {
+	return (
+		(code >= 0x202a && code <= 0x202e) ||
+		(code >= 0x2066 && code <= 0x2069) ||
+		code === 0x200e ||
+		code === 0x200f ||
+		code === 0x061c
+	);
+}
+
 // CSI body after ESC[ or U+009B: parameter bytes (0x30-0x3F), intermediates (0x20-0x2F), one final byte (0x40-0x7E).
 // A parameter byte after intermediates is malformed: consume the printable payload to the next abort (ESC, C1, a C0/DEL
 // control, or EOF) so payload bytes never leak as text. Any other non-final byte aborts the sequence unconsumed.
@@ -112,7 +123,7 @@ export function normalizeOutput(text: string): string {
 			i += code === CR && i + 1 < text.length && text.charCodeAt(i + 1) === LF ? 2 : 1;
 			continue;
 		}
-		if (isC1(code) || code === 0x7f || (code < 0x20 && code !== TAB && code !== LF)) {
+		if (isBidiControl(code) || isC1(code) || code === 0x7f || (code < 0x20 && code !== TAB && code !== LF)) {
 			i += 1;
 			continue;
 		}

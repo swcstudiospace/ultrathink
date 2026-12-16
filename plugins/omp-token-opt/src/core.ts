@@ -454,6 +454,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		spendBudget(text);
 	}
 
+	/** Single booking contract for a normalized-but-unshrunk result: ledger point and budget spend, exactly once. */
+	function normalizeRecord(baseline: number, current: number, text: string): void {
+		record({ at: Date.now(), source: "normalize", baseline, current, saved: baseline - current });
+		spendBudget(text);
+	}
+
 	function activeSession(): string {
 		return ledger.snapshot()?.sessionId ?? "default";
 	}
@@ -766,10 +772,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 							? normalizeOutput(rawSubject)
 							: rawSubject;
 					const pointer = `token-opt: repeated ${toolName} result omitted (${joined.length} chars)${subject.length > 0 ? ` for ${subject.slice(0, 80)}` : ""}`;
+					const gated = rewrite(pointer);
 					const baseline = estimateTokens(joined);
-					const current = estimateTokens(pointer);
-					compressRecord(baseline, current, pointer);
-					return rewrite(pointer);
+					const current = estimateTokens(gated.text);
+					compressRecord(baseline, current, gated.text);
+					return gated;
 				}
 				seen.add(hash);
 			}
@@ -843,16 +850,19 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// Book normalization and compression as separate points, so the compress saving stays
 			// shrunk.baseline/current (relative to the normalized text) and never absorbs the strip saving.
 			const normalized = estimateTokens(text);
-			if (normalized < baseline) {
-				record({
-					at: Date.now(),
-					source: "normalize",
-					baseline,
-					current: normalized,
-					saved: baseline - normalized,
-				});
-			}
-			if (shrunk.saved > 0) compressRecord(shrunk.baseline, shrunk.current, out);
+			if (shrunk.saved > 0) {
+				// Ledger-only normalize point here: compressRecord below owns the single budget spend on `out`.
+				if (normalized < baseline) {
+					record({
+						at: Date.now(),
+						source: "normalize",
+						baseline,
+						current: normalized,
+						saved: baseline - normalized,
+					});
+				}
+				compressRecord(shrunk.baseline, shrunk.current, out);
+			} else if (normalized < baseline) normalizeRecord(baseline, normalized, out);
 			else spendBudget(out);
 			return rewrite(out);
 		} catch {
