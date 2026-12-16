@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import { ClassifierChain, type TierClassifier } from "./classifier.ts";
+import { DEFAULT_ROUTER_CONFIG, DEFAULT_TIER_MODELS } from "./config.ts";
+import { routeTurn, routeTurnWithClassifier } from "./router.ts";
+import {
+	ROUTER_TIERS,
+	type ClassifierOutcome,
+	type RouteRequestClass,
+	type RouteTurnInput,
+} from "./types.ts";
+
+const cfg = DEFAULT_ROUTER_CONFIG;
+const unavailable: ClassifierOutcome = { status: "unavailable" };
+const ok = (
+	tier: "high" | "medium" | "low",
+	confidenceScore: number | null,
+): ClassifierOutcome => ({
+	status: "ok",
+	tier,
+	confidenceScore,
+});
+const turn = (input: Partial<RouteTurnInput> & { prompt: string }, id = "t1") =>
+	routeTurn({ classifier: unavailable, ...input }, cfg, { id, now: 42 });
+
+describe("two-signal Wonder rule", () => {
+	test("classifier high + adverse confidence → Wonder, with an escalation record", () => {
+		const d = turn({ prompt: "hard", classifier: ok("high", 0.2) });
+		expect(d.tier).toBe("high");
+		expect(d.modelLabel).toBe("Muse Wonder");
+		expect(d.decidingClassifier).toBe("classifier+confidence");
+		expect(d.escalation?.classifierTier).toBe("high");
+		expect(d.escalation?.confidenceScore).toBe(0.2);
+		expect(d.escalationId).toBe(d.escalation?.id);
+	});
+
+	test("classifier high + NO confidence score → Default (no score, no Wonder)", () => {
+		const d = turn({ prompt: "hard", classifier: ok("high", null) });
+		expect(d.tier).toBe("medium");
+		expect(d.decidingClassifier).toBe("two-signal-gate");
+		expect(d.escalation).toBeUndefined();
+	});
+
+	test("classifier high + favourable confidence → Default (disagreement)", () => {
+		const d = turn({ prompt: "hard", classifier: ok("high", 0.9) });
+		expect(d.tier).toBe("medium");
+		expect(d.decidingClassifier).toBe("two-signal-gate");
+	});
+
+	test("heuristic high alone (classifier unavailable) → Default via the gate", () => {
+		const d = turn({ prompt: "Design the architecture and migration strategy" });
+		expect(d.tier).toBe("medium");
+		expect(d.decidingClassifier).toBe("two-signal-gate");
+	});
+
+	test("adverse confidence alone (classifier medium) never escalates", () => {
+		const d = turn({ prompt: "Implement pagination", classifier: ok("medium", 0.1) });
+		expect(d.tier).toBe("medium");
+		expect(d.decidingClassifier).toBe("two-signal-gate");
+	});
+
+	test("escalation is per-turn: the next fresh turn does not inherit Wonder", () => {
+		const first = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "t-first");
+		const second = turn(
+			{ prompt: "What port does it listen on?", previousDecision: first },
+			"t-second",
+		);
+		expect(first.tier).toBe("high");
+		expect(second.tier).toBe("low");
+	});
+
+	test("an out-of-range confidence score is treated as no score", () => {
+		const d = turn({ prompt: "hard", classifier: ok("high", 1.7) });
+		expect(d.tier).toBe("medium");
+		expect(d.signals.confidenceScore).toBeNull();
+	});
+});
+
+describe("stickiness", () => {
+	test("a tool-result continuation re-uses the previous decision verbatim, signals unconsulted", () => {
+		const previous = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "prev");
+		const d = turn(
+			{
+				prompt: "tool output",
+				trailingToolResult: true,
+				previousDecision: previous,
+				classifier: ok("low", 0.99),
+			},
+			"cont",
+		);
+		expect(d.tier).toBe("high");
+		expect(d.model).toBe(previous.model);
+		expect(d.decidingClassifier).toBe("sticky");
+		expect(d.stickinessOverride).toBe(true);
+		expect(d.inheritedFromId).toBe("prev");
+		expect(d.escalation).toBeUndefined();
+		expect(d.escalationId).toBe(previous.escalationId);
+	});
+
+	test("a changed pin breaks stickiness", () => {
+		const previous = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "prev");
+		const d = turn(
+			{
+				prompt: "tool output",
+				trailingToolResult: true,
+				previousDecision: previous,
+				pinnedTier: "low",
+			},
+			"cont",
+		);
+		expect(d.tier).toBe("low");
+		expect(d.decidingClassifier).toBe("pin");
+	});
+
+	test("budget-exceeded downgrades even a sticky Wonder continuation", () => {
+		const previous = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "prev");
+		const d = turn(
+			{
+				prompt: "tool output",
+				trailingToolResult: true,
+				previousDecision: previous,
+				budgetExceeded: true,
+			},
+			"cont",
+		);
+		expect(d.tier).toBe("medium");
+		expect(d.isBudgetForced).toBe(true);
+		expect(d.escalationId).toBeUndefined();
+	});
+});
+
+describe("spawns, direct requests, pins, rules, failure", () => {
+	test("a subagent spawn enters at Budget even with two-signal-looking inputs", () => {
+		const d = turn({
+			prompt: "hard research",
+			requestClass: "subagent",
+			classifier: ok("high", 0.1),
+		});
+		expect(d.tier).toBe("low");
+		expect(d.modelLabel).toBe("Muse Spark 1.3");
+		expect(d.decidingClassifier).toBe("spawn-rule");
+	});
+
+	test("a direct request pins to medium with no classifier run", () => {
+		const d = turn({ prompt: "summary", reason: "direct", classifier: ok("high", 0.1) });
+		expect(d.tier).toBe("medium");
+		expect(d.decidingClassifier).toBe("direct-rule");
+	});
+
+	test("total classifier failure degrades to Default, whatever the prompt", () => {
+		const easy = turn({ prompt: "What is TEI?", classifier: { status: "failed" } }, "f1");
+		const hard = turn(
+			{ prompt: "Prove the queue cannot double-execute", classifier: { status: "failed" } },
+			"f2",
+		);
+		expect(easy.tier).toBe("medium");
+		expect(hard.tier).toBe("medium");
+		expect(easy.decidingClassifier).toBe("fallback");
+	});
+
+	test("budget beats an agreed escalation and creates no escalation record", () => {
+		const d = turn({ prompt: "hard", classifier: ok("high", 0.15), budgetExceeded: true });
+		expect(d.tier).toBe("medium");
+		expect(d.decidingClassifier).toBe("classifier");
+		expect(d.isBudgetForced).toBe(true);
+		expect(d.escalation).toBeUndefined();
+	});
+
+	test("a matched rule stands and is recorded", () => {
+		const d = turn({ prompt: "deploy the release", rules: [{ matches: "deploy", tier: "low" }] });
+		expect(d.tier).toBe("low");
+		expect(d.decidingClassifier).toBe("rule");
+		expect(d.isRuleMatched).toBe(true);
+	});
+});
+
+describe("routeTurnWithClassifier", () => {
+	test("consults the chain for ordinary turns and skips it for sticky ones", async () => {
+		let calls = 0;
+		const provider: TierClassifier = {
+			name: "stub",
+			async classify() {
+				calls += 1;
+				return { status: "ok", tier: "high", confidenceScore: 0.2 };
+			},
+		};
+		const chain = new ClassifierChain([provider]);
+		const first = await routeTurnWithClassifier({ prompt: "hard" }, chain, cfg, { id: "a1" });
+		expect(first.tier).toBe("high");
+		expect(calls).toBe(1);
+		const sticky = await routeTurnWithClassifier(
+			{ prompt: "log", trailingToolResult: true, previousDecision: first },
+			chain,
+			cfg,
+			{ id: "a2" },
+		);
+		expect(sticky.decidingClassifier).toBe("sticky");
+		expect(calls).toBe(1);
+		const spawnClass: RouteRequestClass = "subagent";
+		const spawn = await routeTurnWithClassifier(
+			{ prompt: "hard", requestClass: spawnClass },
+			chain,
+			cfg,
+			{ id: "a3" },
+		);
+		expect(spawn.tier).toBe("low");
+		expect(calls).toBe(1);
+	});
+
+	test("an empty chain leaves heuristics as the live path", async () => {
+		const d = await routeTurnWithClassifier(
+			{ prompt: "What port does it listen on?" },
+			new ClassifierChain([]),
+			cfg,
+			{ id: "a4" },
+		);
+		expect(d.tier).toBe("low");
+		expect(d.decidingClassifier).toBe("heuristics");
+	});
+});
+
+describe("tier config", () => {
+	test("the tier vocabulary is exactly low/medium/high and the defaults are the settled models", () => {
+		expect(ROUTER_TIERS).toEqual(["low", "medium", "high"]);
+		expect(DEFAULT_TIER_MODELS.high.label).toBe("Muse Wonder");
+		expect(DEFAULT_TIER_MODELS.medium.label).toBe("Muse Ember 1.1");
+		expect(DEFAULT_TIER_MODELS.low.label).toBe("Muse Spark 1.3");
+	});
+
+	test("tiers map to the settled Muse models", () => {
+		expect(turn({ prompt: "x", requestClass: "subagent" }).model).toBe(
+			"muse-code/muse-spark-1.3-contributor",
+		);
+		expect(turn({ prompt: "x", reason: "direct" }).model).toBe("muse-code/muse-ember-1.1");
+		expect(turn({ prompt: "x", classifier: ok("high", 0.1) }).model).toBe(
+			"muse-code/muse-wonder-full-1.0-contributor",
+		);
+	});
+});

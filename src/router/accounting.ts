@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * Per-route accounting and the Wonder-share guardrail (SPE-48896).
+ *
+ * Upstream pi-model-router kept only a single in-memory session-cost scalar;
+ * this ledger is the new build the forensic required: turns and tokens per
+ * tier, per model and per deciding classifier, plus the guardrail — every
+ * Wonder turn must trace to an escalation record showing classifier tier
+ * high AND an adverse confidence score. A Wonder turn that cannot be traced
+ * is a guardrail violation, whatever tier the run reported for it.
+ */
+import type { RouteUsage, RouterTier, RoutingDecision } from "./types.ts";
+
+export interface BucketTotals {
+	turns: number;
+	inputTokens: number;
+	outputTokens: number;
+}
+
+const emptyBucket = (): BucketTotals => ({ turns: 0, inputTokens: 0, outputTokens: 0 });
+
+export interface AccountingTotals {
+	turns: number;
+	inputTokens: number;
+	outputTokens: number;
+	byTier: Record<RouterTier, BucketTotals>;
+	byModel: Record<string, BucketTotals>;
+	byClassifier: Record<string, BucketTotals>;
+}
+
+export interface WonderTrace {
+	decisionId: string;
+	/** "escalation" = this turn created the record; "sticky" = it inherited one from the decision it continues. */
+	via: "escalation" | "sticky";
+	escalationId: string;
+	classifierTier: string | null;
+	confidenceScore: number | null;
+}
+
+export interface GuardrailReport {
+	decisions: number;
+	/** Turns that created a new escalation record (state decided-Pro). */
+	newEscalations: number;
+	/** All turns that landed on Wonder, sticky continuations included. */
+	wonderTurns: number;
+	/** newEscalations / decisions — the guardrail's headline share. */
+	newEscalationShare: number;
+	/** wonderTurns / decisions. */
+	wonderTurnShare: number;
+	traces: WonderTrace[];
+	violations: string[];
+}
+
+export class RouterAccounting {
+	readonly #decisions: RoutingDecision[] = [];
+	readonly #usage = new Map<string, RouteUsage>();
+
+	/** Records one routed turn. Recording the same decision id twice replaces its usage but never double-counts the turn. */
+	record(decision: RoutingDecision, usage?: RouteUsage): void {
+		if (!this.#decisions.some((d) => d.id === decision.id)) {
+			this.#decisions.push(decision);
+		}
+		if (usage) this.#usage.set(decision.id, usage);
+	}
+
+	get decisions(): readonly RoutingDecision[] {
+		return this.#decisions;
+	}
+
+	totals(): AccountingTotals {
+		const totals: AccountingTotals = {
+			turns: 0,
+			inputTokens: 0,
+			outputTokens: 0,
+			byTier: { high: emptyBucket(), medium: emptyBucket(), low: emptyBucket() },
+			byModel: {},
+			byClassifier: {},
+		};
+		const add = (bucket: BucketTotals, usage?: RouteUsage) => {
+			bucket.turns += 1;
+			bucket.inputTokens += usage?.inputTokens ?? 0;
+			bucket.outputTokens += usage?.outputTokens ?? 0;
+		};
+		for (const decision of this.#decisions) {
+			const usage = this.#usage.get(decision.id);
+			totals.turns += 1;
+			totals.inputTokens += usage?.inputTokens ?? 0;
+			totals.outputTokens += usage?.outputTokens ?? 0;
+			add(totals.byTier[decision.tier], usage);
+			add((totals.byModel[decision.modelLabel] ??= emptyBucket()), usage);
+			add((totals.byClassifier[decision.decidingClassifier] ??= emptyBucket()), usage);
+		}
+		return totals;
+	}
+
+	/**
+	 * The guardrail, computed from the recorded decisions alone: counts new
+	 * escalations and Wonder turns, traces every Wonder turn to its
+	 * escalation record, and lists every violation (an untraceable Wonder
+	 * turn, or an escalation record that lacks the two signals).
+	 */
+	guardrail(): GuardrailReport {
+		const escalations = new Map<string, { classifierTier: string; confidenceScore: number }>();
+		for (const decision of this.#decisions) {
+			if (decision.escalation) {
+				escalations.set(decision.escalation.id, {
+					classifierTier: decision.escalation.classifierTier,
+					confidenceScore: decision.escalation.confidenceScore,
+				});
+			}
+		}
+		const traces: WonderTrace[] = [];
+		const violations: string[] = [];
+		let newEscalations = 0;
+		let wonderTurns = 0;
+		for (const decision of this.#decisions) {
+			if (decision.escalation) {
+				newEscalations += 1;
+				if (decision.tier !== "high") {
+					violations.push(
+						`decision ${decision.id}: carries an escalation record but landed on ${decision.tier}`,
+					);
+				}
+				if (
+					decision.escalation.classifierTier !== "high" ||
+					typeof decision.escalation.confidenceScore !== "number"
+				) {
+					violations.push(
+						`decision ${decision.id}: escalation record lacks classifier tier high or a confidence score`,
+					);
+				}
+			}
+			if (decision.tier === "high") {
+				wonderTurns += 1;
+				const escalationId = decision.escalationId;
+				if (!escalationId || !escalations.has(escalationId)) {
+					violations.push(
+						`decision ${decision.id}: landed on Wonder with no traceable escalation record`,
+					);
+					continue;
+				}
+				const record = escalations.get(escalationId);
+				traces.push({
+					decisionId: decision.id,
+					via: decision.escalation ? "escalation" : "sticky",
+					escalationId,
+					classifierTier: record?.classifierTier ?? null,
+					confidenceScore: record?.confidenceScore ?? null,
+				});
+			}
+		}
+		const decisions = this.#decisions.length;
+		return {
+			decisions,
+			newEscalations,
+			wonderTurns,
+			newEscalationShare: decisions === 0 ? 0 : newEscalations / decisions,
+			wonderTurnShare: decisions === 0 ? 0 : wonderTurns / decisions,
+			traces,
+			violations,
+		};
+	}
+}
+
+const pct = (share: number): string => `${(share * 100).toFixed(1)}%`;
+
+/** Renders the guardrail report as markdown: headline shares, the per-Wonder-turn trace, and any violations. */
+export function buildGuardrailReport(accounting: RouterAccounting, title: string): string {
+	const report = accounting.guardrail();
+	const totals = accounting.totals();
+	const lines: string[] = [
+		`# ${title}`,
+		"",
+		`- Decisions recorded: ${report.decisions}`,
+		`- New Wonder escalations: ${report.newEscalations} (${pct(report.newEscalationShare)} of decisions)`,
+		`- Turns landing on Wonder: ${report.wonderTurns} (${pct(report.wonderTurnShare)} of decisions)`,
+		`- Turns by tier: high ${totals.byTier.high.turns} · medium ${totals.byTier.medium.turns} · low ${totals.byTier.low.turns}`,
+		"",
+		"## Wonder trace",
+		"",
+	];
+	if (report.traces.length === 0) {
+		lines.push("No turn landed on Wonder.");
+	} else {
+		lines.push("| Decision | Via | Escalation record | Classifier tier | Confidence score |");
+		lines.push("|---|---|---|---|---|");
+		for (const trace of report.traces) {
+			lines.push(
+				`| ${trace.decisionId} | ${trace.via} | ${trace.escalationId} | ${trace.classifierTier ?? "—"} | ${trace.confidenceScore ?? "—"} |`,
+			);
+		}
+	}
+	lines.push("", "## Violations", "");
+	if (report.violations.length === 0) {
+		lines.push(
+			"None: every Wonder turn traces to an escalation record with classifier tier high and an adverse confidence score.",
+		);
+	} else {
+		for (const violation of report.violations) lines.push(`- ${violation}`);
+	}
+	lines.push("");
+	return lines.join("\n");
+}

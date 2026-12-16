@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import {
+	buildGuardrailReport,
+	RouterAccounting,
+	type BucketTotals,
+	type WonderTrace,
+} from "./accounting.ts";
+import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
+import { routeTurn } from "./router.ts";
+import type { ClassifierOutcome } from "./types.ts";
+
+const cfg = DEFAULT_ROUTER_CONFIG;
+const ok = (
+	tier: "high" | "medium" | "low",
+	confidenceScore: number | null,
+): ClassifierOutcome => ({
+	status: "ok",
+	tier,
+	confidenceScore,
+});
+
+describe("accounting", () => {
+	test("turns and tokens accumulate per tier, model and deciding classifier", () => {
+		const accounting = new RouterAccounting();
+		accounting.record(routeTurn({ prompt: "a", classifier: ok("high", 0.1) }, cfg, { id: "a" }), {
+			inputTokens: 100,
+			outputTokens: 50,
+		});
+		accounting.record(
+			routeTurn({ prompt: "b", classifier: { status: "unavailable" } }, cfg, { id: "b" }),
+			{ inputTokens: 10, outputTokens: 5 },
+		);
+		const totals = accounting.totals();
+		const highBucket: BucketTotals = totals.byTier.high;
+		expect(totals.turns).toBe(2);
+		expect(highBucket.turns).toBe(1);
+		expect(totals.byTier.high.inputTokens).toBe(100);
+		expect(totals.byModel["Muse Wonder"]?.turns).toBe(1);
+		expect(totals.byClassifier["classifier+confidence"]?.turns).toBe(1);
+	});
+
+	test("recording the same decision twice does not double-count the turn", () => {
+		const accounting = new RouterAccounting();
+		const d = routeTurn({ prompt: "a", classifier: { status: "unavailable" } }, cfg, { id: "a" });
+		accounting.record(d);
+		accounting.record(d, { inputTokens: 7 });
+		expect(accounting.totals().turns).toBe(1);
+		expect(accounting.totals().inputTokens).toBe(7);
+	});
+});
+
+describe("guardrail", () => {
+	test("every Wonder turn traces to its escalation record; shares are computed", () => {
+		const accounting = new RouterAccounting();
+		const wonder = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, cfg, { id: "w1" });
+		const sticky = routeTurn(
+			{
+				prompt: "log",
+				trailingToolResult: true,
+				previousDecision: wonder,
+				classifier: { status: "unavailable" },
+			},
+			cfg,
+			{ id: "w2" },
+		);
+		const plain = routeTurn(
+			{ prompt: "What is TEI?", classifier: { status: "unavailable" } },
+			cfg,
+			{ id: "p1" },
+		);
+		for (const d of [wonder, sticky, plain]) accounting.record(d);
+		const report = accounting.guardrail();
+		expect(report.newEscalations).toBe(1);
+		expect(report.wonderTurns).toBe(2);
+		expect(report.newEscalationShare).toBeCloseTo(1 / 3, 10);
+		expect(report.violations).toEqual([]);
+		const vias: WonderTrace["via"][] = report.traces.map((t) => t.via);
+		expect(vias).toEqual(["escalation", "sticky"]);
+		const markdown = buildGuardrailReport(accounting, "Guardrail");
+		expect(markdown).toContain("w1");
+		expect(markdown).toContain("esc-w1");
+	});
+
+	test("a Wonder turn with no escalation record is a violation", () => {
+		const accounting = new RouterAccounting();
+		const rogue = {
+			...routeTurn({ prompt: "x", classifier: { status: "unavailable" } }, cfg, { id: "rogue" }),
+			tier: "high" as const,
+			escalationId: undefined,
+		};
+		accounting.record(rogue);
+		const report = accounting.guardrail();
+		expect(report.wonderTurns).toBe(1);
+		expect(report.violations.length).toBe(1);
+		expect(report.violations[0]).toContain("rogue");
+	});
+});
