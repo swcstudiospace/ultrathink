@@ -164,7 +164,8 @@ export function routeTurn(
 	// pairing such as esc-x/anything satisfies none of this and cannot
 	// perpetuate Wonder through heirs it stamps.
 	const hasValidWonderTrace = (prev: RoutingDecision): boolean => {
-		if (!prev || !isRouterTier(prev.tier) || prev.tier !== "high" || !prev.escalationId) return false;
+		if (!prev || !isRouterTier(prev.tier) || prev.tier !== "high" || !prev.escalationId)
+			return false;
 		// F-1: binding to an actual gate run. Self-consistent supplied fields
 		// (esc-<prev.id>, decisionId, signals, public model/label) are all
 		// forgeable in a restored decision; only a trace this module minted
@@ -221,8 +222,7 @@ export function routeTurn(
 	if (input.reason === "direct") {
 		const previous = input.previousDecision;
 		// F-3: malformed restored tier fails closed to Default, never throws.
-		const tier: RouterTier =
-			previous && isRouterTier(previous.tier) ? previous.tier : "medium";
+		const tier: RouterTier = previous && isRouterTier(previous.tier) ? previous.tier : "medium";
 		if (tier === "high" && input.budgetExceeded) {
 			return build(
 				"medium",
@@ -273,10 +273,16 @@ export function routeTurn(
 		};
 		if (!isRouterTier(previous.tier)) {
 			// F-3: malformed restored tier fails closed to Default.
-			return build("medium", "sticky", "Sticky continuation: the previous decision carries a malformed tier outside the high/medium/low vocabulary; downgraded to Default.", signals, {
-				stickinessOverride: true,
-				inheritedFromId: previous.id,
-			});
+			return build(
+				"medium",
+				"sticky",
+				"Sticky continuation: the previous decision carries a malformed tier outside the high/medium/low vocabulary; downgraded to Default.",
+				signals,
+				{
+					stickinessOverride: true,
+					inheritedFromId: previous.id,
+				},
+			);
 		}
 		if (input.budgetExceeded && previous.tier === "high") {
 			return build(

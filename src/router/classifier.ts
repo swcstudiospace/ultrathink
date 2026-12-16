@@ -96,27 +96,32 @@ export interface JevDecideResult {
 
 /** Best-effort secret redaction applied before any egress to Jev (F-4/F-5). Fail-closed: unknown credential shapes are redacted, not passed through. */
 export function redactSecrets(text: string): string {
-	return text
-		.replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, "[REDACTED]")
-		.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[REDACTED]")
-		.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [REDACTED]")
-		.replace(
-			/\b(sk-[A-Za-z0-9_-]{8,}|sk_live_[A-Za-z0-9_-]{8,}|rk_live_[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|gho_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|glpat-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{10,})\b/g,
-			"[REDACTED]",
-		)
-		// Credential-bearing URLs: scheme://token@host or scheme://user:pass@host
-		.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, "$1[REDACTED]@")
-		.replace(
-			/((?:["']?[\w.-]*?(?:api[_-]?key|apikey|secret|password|passwd|token|authorization|private[_-]?key|access[_-]?key|credential|client[_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
-			"$1[REDACTED]",
-		)
-		// Keyword + whitespace value form (no := assignment), e.g. "token abc123..."
-		.replace(
-			/\b(api[_-]?key|apikey|secret|password|passwd|token|access[_-]?key|private[_-]?key|authorization|credentials?|client[_-]?secret)\b\s+(?:is\s+)?["']?[^\s,;}\]"']{4,}/gi,
-			"$1 [REDACTED]",
-		)
-		// Bare opaque secrets with no keyword at all: long mixed letter+digit tokens.
-		.replace(/\b(?=[A-Za-z0-9_\-+/=]{24,}\b)(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_\-+/=]{24,}\b/g, "[REDACTED]");
+	return (
+		text
+			.replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, "[REDACTED]")
+			.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[REDACTED]")
+			.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [REDACTED]")
+			.replace(
+				/\b(sk-[A-Za-z0-9_-]{8,}|sk_live_[A-Za-z0-9_-]{8,}|rk_live_[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|gho_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|glpat-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{10,})\b/g,
+				"[REDACTED]",
+			)
+			// Credential-bearing URLs: scheme://token@host or scheme://user:pass@host
+			.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, "$1[REDACTED]@")
+			.replace(
+				/((?:["']?[\w.-]*?(?:api[_-]?key|apikey|secret|password|passwd|token|authorization|private[_-]?key|access[_-]?key|credential|client[_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
+				"$1[REDACTED]",
+			)
+			// Keyword + whitespace value form (no := assignment), e.g. "token abc123..."
+			.replace(
+				/\b(api[_-]?key|apikey|secret|password|passwd|token|access[_-]?key|private[_-]?key|authorization|credentials?|client[_-]?secret)\b\s+(?:is\s+)?["']?[^\s,;}\]"']{4,}/gi,
+				"$1 [REDACTED]",
+			)
+			// Bare opaque secrets with no keyword at all: long mixed letter+digit tokens.
+			.replace(
+				/\b(?=[A-Za-z0-9_\-+/=]{24,}\b)(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_\-+/=]{24,}\b/g,
+				"[REDACTED]",
+			)
+	);
 }
 
 export type JevDecide = (request: JevDecideRequest) => Promise<JevDecideResult>;

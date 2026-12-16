@@ -105,7 +105,9 @@ describe("guardrail", () => {
 	test("the adverse threshold is configurable on the accounting", () => {
 		const accounting = new RouterAccounting({ adverseConfidenceAt: 0.95 });
 		const wideCfg = { ...cfg, adverseConfidenceAt: 0.95 };
-		accounting.record(routeTurn({ prompt: "hard", classifier: ok("high", 0.9) }, wideCfg, { id: "ok95" }));
+		accounting.record(
+			routeTurn({ prompt: "hard", classifier: ok("high", 0.9) }, wideCfg, { id: "ok95" }),
+		);
 		expect(accounting.guardrail().violations).toEqual([]);
 	});
 
@@ -115,9 +117,16 @@ describe("guardrail", () => {
 			tiers: { ...cfg.tiers, high: { label: "Custom Wonder", model: "custom/wonder-1" } },
 		};
 		const accounting = new RouterAccounting({ config: custom });
-		const wonder = routeTurn({ prompt: "hard", classifier: ok("high", 0.1) }, custom, { id: "cw1" });
+		const wonder = routeTurn({ prompt: "hard", classifier: ok("high", 0.1) }, custom, {
+			id: "cw1",
+		});
 		const sticky = routeTurn(
-			{ prompt: "log", trailingToolResult: true, previousDecision: wonder, classifier: { status: "unavailable" } },
+			{
+				prompt: "log",
+				trailingToolResult: true,
+				previousDecision: wonder,
+				classifier: { status: "unavailable" },
+			},
 			custom,
 			{ id: "cw2" },
 		);
