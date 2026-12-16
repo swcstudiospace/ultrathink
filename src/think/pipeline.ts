@@ -307,11 +307,8 @@ function branchCountFor(node: ThoughtNode): number {
 	const v = node.allocatedBranches;
 	if (typeof v !== "number" || !Number.isInteger(v) || v < 1)
 		return defaultBranchesForKind(node.kind);
-	// F-31: honour a stamped sub-floor allocation (allocateBranches trims
-	// below the kind floor to enforce the summed 48 ceiling on forged
-	// >8-node graphs); clamping every node back up to MIN_BRANCHES would
-	// resurrect the over-ceiling sum at launch.
-	return Math.min(MAX_BRANCHES, v);
+	// F-29: clamp to MIN..MAX like normalizedAllocatedBranches/promptAccounting -- a forged sub-floor stamp (2-4) must not fan out below the floor or understate the summed ceiling; allocateBranches' kind floors win over the 48 ceiling and the flag/gate record the breach.
+	return Math.max(MIN_BRANCHES, Math.min(MAX_BRANCHES, v));
 }
 
 /** F-23: buildGraph may hand back the frozen FALLBACK_GRAPH by reference; runThink stamps allocations/shape/fills on the graph, so work on a mutable copy (never mutate the frozen fallback). */
@@ -392,6 +389,9 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	new RegExp(
 		`\\b${SELECTOR_INDEX_WORDS} (?:one|candidate|branch|option|choice|entry|entrant|contestant)\\b`,
 	),
+	// F-27: plain prioritise imperative ("Prioritize the cache write over the migration step.") is steering with no index/lens/candidate token.
+	/\b(?:prioritize|prioritise)\b[^.;:]*\bthe\b[^.;:]*\bover\b/,
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;:]*\bthe\b/,
 	// "<lens> entry should be taken" and kin: candidate noun asserted as the pick.
 	/\b(entry|entrant|contestant|candidate|branch|option|choice)\b[^.;:]{0,40}\b(deserves|should|must|ought|needs)\b[^.;:]{0,20}\b(taken|picked|selected|chosen|used|adopted)\b/,
 	// Verdict assertions, with or without a listed selection verb.
@@ -785,6 +785,8 @@ export function selectorCandidateText(text: string): string {
 				return false;
 			// F-26 (split bypass): an imperative+-ing fragment paired with an omission-imperative neighbour fragment is one directive split across sentences ("Ship cache write handling retries. Leave migration step out.") -- each fragment passes alone, so judge neighbours too and drop both halves of the pair.
 			const imperativeIng = (n: string): boolean =>
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;]*\bthe\b/.test(n) ||
+				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b/.test(n) ||
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b/.test(
 					n,
 				) ||
@@ -937,7 +939,10 @@ export function selectorCandidateText(text: string): string {
 					normalised,
 				) ||
 				/\bthe\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\s+ahead\b/.test(normalised) ||
-				/\b[a-z]+ing\b[^.;:]*\b(?:must\s+precede|outranks?)\b/.test(normalised)
+				/\b[a-z]+ing\b[^.;:]*\b(?:must\s+precede|outranks?)\b/.test(normalised) ||
+				// F-27: plain prioritise imperative, matching sanitizeInstalledText.
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;:]*\bthe\b/.test(normalised) ||
+				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;:]*\bthe\b[^.;:]*\bover\b/.test(normalised)
 			)
 				return false;
 			if (lensRef) return false;
@@ -1309,7 +1314,7 @@ export function selectorCandidateText(text: string): string {
 
 // F-26 cross-field pair (mirrors graph.ts sanitizeInstalledPair).
 const PAIR_IMP_ING =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b|\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead|go(?:es)? first|comes? first)\b|\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|landed first|shipped first|go(?:es)? first|come(?:es)? first|first)\b|\b(?:should|must)\s+(?:be\s+)?(?:landed|shipped)\s+first\b|\bthe\b[^.;]*\b[a-z]+ing\b[^.;]*\b(?:belongs?|comes?|go(?:es)?|lands?|ships?)\s+first\b|\bthe\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\bthe\b[^.;]*\b(?:merges?|go(?:es)?|comes?|lands?|ships?)\s+ahead\b|\bthe\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\s+(?:merge|land|ship|go|come)\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\b[a-z]+ing\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\bmerges?\s+ahead\b|\bthe\b[^.;]*\bmust\s+precede\b|\bthe\b[^.;]*\b(?:takes?|has|holds?)\s+(?:priority|precedence)\s+over\b|\bthe\b[^.;]*\boutranks?\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;]*\b(?:land|lands?|ship|ships?|merge|merges?|go|goes?|come|comes?|precede)\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\s+ahead\b|\b[a-z]+ing\b[^.;]*\b(?:must\s+precede|outranks?)\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b|\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead|go(?:es)? first|comes? first)\b|\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|landed first|shipped first|go(?:es)? first|come(?:es)? first|first)\b|\b(?:should|must)\s+(?:be\s+)?(?:landed|shipped)\s+first\b|\bthe\b[^.;]*\b[a-z]+ing\b[^.;]*\b(?:belongs?|comes?|go(?:es)?|lands?|ships?)\s+first\b|\bthe\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\b(?:lands?|ships?)\s+first\b|\b[a-z]+ing\b[^.;]*\bgo(?:es)?\s+first\b|\bthe\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\bthe\b[^.;]*\b(?:merges?|go(?:es)?|comes?|lands?|ships?)\s+ahead\b|\bthe\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\s+(?:merge|land|ship|go|come)\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\b(?:takes?|holds?)\s+precedence\b|\b[a-z]+ing\b[^.;]*\bdeserves?\s+to\b[^.;]*\b(?:ahead|first|before)\b|\b[a-z]+ing\b[^.;]*\bmerges?\s+ahead\b|\bthe\b[^.;]*\bmust\s+precede\b|\bthe\b[^.;]*\b(?:takes?|has|holds?)\s+(?:priority|precedence)\s+over\b|\bthe\b[^.;]*\boutranks?\b|\bthe\b[^.;]*\b(?:should|must|ought\s+to|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;]*\b(?:land|lands?|ship|ships?|merge|merges?|go|goes?|come|comes?|precede)\b[^.;]*\b(?:ahead|first|before)\b|\bthe\b[^.;]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\s+ahead\b|\b[a-z]+ing\b[^.;]*\b(?:must\s+precede|outranks?)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;]*\bthe\b|\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b/;
 const PAIR_OMIT =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|postpone|postpones|defer|defers|delay|delays)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until|deferred|postponed)\b|\b(?:leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b|\b(?:that|this|it)\b[^.;]*\b(?:postpones?|defers?|delays?|shelves|shelving)\b|\b(?:that|this|it)\b[^.;]*\b(?:keeps?|preserves?|retains?|holds?|maintains?|leaves?)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:can|could|may|might|will|shall|should|must|needs? to)\s+(?:wait|be deferred|be postponed|be delayed|be shelved)\b|\b(?:wait|waits|waiting)\s+until\b|\b(?:deferred|postponed|delayed|shelved)\s+(?:to|until|for)\b/;
 function pairNormP(s: string): string {

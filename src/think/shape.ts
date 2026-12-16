@@ -181,26 +181,7 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 		if (!node) break;
 		node.allocatedBranches = (node.allocatedBranches ?? defaultBranchesForKind(node.kind)) - 1;
 	}
-	// F-29: the 48 ceiling is hard, not advisory: when the kind floors alone
-	// still exceed it (e.g. 10 critique nodes at floor 6 = 60), decrement the
-	// largest allocations below their floors (never below 1) until the sum
-	// fits. branchCountFor honours these sub-floor stamps, and the launch
-	// reservation gate in the pipeline blocks anything past 48 regardless.
-	while (total() > BRANCH_BUDGET) {
-		const node = [...nodes]
-			.filter(
-				(item) =>
-					!Object.isFrozen(item) &&
-					(item.allocatedBranches ?? defaultBranchesForKind(item.kind)) > 1,
-			)
-			.sort(
-				(a, b) =>
-					(b.allocatedBranches ?? defaultBranchesForKind(b.kind)) -
-					(a.allocatedBranches ?? defaultBranchesForKind(a.kind)),
-			)[0];
-		if (!node) break;
-		node.allocatedBranches = (node.allocatedBranches ?? defaultBranchesForKind(node.kind)) - 1;
-	}
+	// F-29: kind floors win over the ceiling (never stamp sub-floor allocations a forged record could mimic to understate `used`); when floors alone exceed 48 the sum stays over budget and computeShapeFlags flags branch_budget_exceeded.
 	return total();
 }
 
@@ -304,10 +285,7 @@ function normalizedAllocatedBranches(node: ThoughtNode): number {
 	const v = node.allocatedBranches;
 	if (typeof v !== "number" || !Number.isFinite(v) || !Number.isInteger(v) || v < 0)
 		return defaultBranchesForKind(node.kind);
-	// F-29: honour sub-floor stamps (allocateBranches' hard trim below the
-	// kind floor) instead of clamping back up to MIN_BRANCHES, which would
-	// resurrect an over-ceiling sum in `used` for a graph trimmed to 48.
-	return Math.min(MAX_BRANCHES, v);
+	return Math.max(MIN_BRANCHES, Math.min(MAX_BRANCHES, v));
 }
 
 function computeShapeFlags(

@@ -15,6 +15,7 @@ import {
 	normalizeGraph,
 	parseBranchSelection,
 	parseNodeFill,
+	sanitizeInstalledText,
 	topoSort,
 	validateGraphEdges,
 	validateThoughtGraphEdges,
@@ -662,6 +663,30 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		});
 		expect(xml).not.toContain("lands first");
 		expect(xml).not.toContain("can wait");
+	});
+	test("F-26/F-28: plain prioritise imperative drops lone and paired; lone outranks conclusion renders sanitised", () => {
+		expect(sanitizeInstalledText("Prioritize the cache write over the migration step.")).toBe("");
+		expect(sanitizeInstalledText("Prioritise the cache write over the migration step.")).toBe("");
+		expect(
+			hasSplitPairTexts([
+				"Prioritize the cache write over the migration step.",
+				"The migration step can wait until later.",
+			]),
+		).toBe(true);
+		const xml = graphToXml({
+			goal: "g",
+			nodes: [
+				{
+					id: "n1",
+					title: "T1",
+					kind: "understand",
+					question: "q1",
+					dependsOn: [],
+					conclusion: "The store.ts cache write handling retries outranks the migration step.",
+				},
+			],
+		});
+		expect(xml).not.toContain("outranks the migration step");
 	});
 	test("F-31 innocuous demonstrative sentences are not PAIR_OMIT halves", () => {
 		expect(
