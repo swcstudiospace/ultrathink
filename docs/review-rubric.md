@@ -43,8 +43,10 @@ clear), and enough distinct heads reviewed it clean - one, or two for a
 blocker or a security finding (`CLEAN_HEADS_REQUIRED` in
 `src/ship/findings.ts`). A finding that cites only a file clears on any
 change in that file, after two clean heads; one that cites no file is never
-auto-addressed (a human waives or disposes of it). Whitespace-only edits
-count as no change; comment-only edits are not distinguished. Re-raising a finding resets the count. Identity
+auto-addressed (a human waives or disposes of it). The evidence is necessary,
+not sufficient: a whitespace-only or comment-only edit on the flagged line
+counts as a change (no language-aware filtering), so a clear still depends on
+the review dropping the finding on enough clean heads. Re-raising a finding resets the count. Identity
 across rounds is
 path + kind + the finding's opening text (the line number is not part of
 identity; fixes move lines). A disputed finding is not auto-addressed by

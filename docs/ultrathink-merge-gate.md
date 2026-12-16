@@ -25,7 +25,8 @@ Greptile review is skipped by explicit policy, never silently.
 
 A PR labelled `muse:no-fix` is reviewed and gated as usual but gets no
 automated fix commits (the operator fixes it by hand); remove the label to
-resume the loop.
+resume the loop. If the label lookup fails (gh outage) the loop stays on, as
+it is by default.
 
 1. Review posts the score plus blocking findings on the PR.
 2. The driver pushes fix commits to the same branch (bot identity,

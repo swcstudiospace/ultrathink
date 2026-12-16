@@ -471,18 +471,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// The most recent round's five-suite record, for the verdict's
 	// shadow section. Empty until a round reconciles.
 	let lastCiSuitesInfo: CiSuitesVerdictInfo | undefined;
-	// Folds one completed round into the ledger: assigns finding ids, stamps
-	// them back onto the round's comments (the fix loop binds to the ids),
-	// and computes the round's driver score from the ledger's open findings.
-	// The driver score is recorded on the round and rendered on the verdict;
-	// since the Wave 2 flip (SPE-47511) the gate path reads it by default
-	// (see `gatingScore` in merge.ts) - shadow mode
-	// (`MUSE_DRIVER_SCORE_SHADOW=on` or `ship.driverScoreGate: "shadow"`)
-	// is the one-release rollback that gates on the self-assessed score.
 	// Raised-head line ranges a later head changed (finding-evidence.ts), one
-	// local `git diff` per pair. Missing commits or a failed diff yield no
-	// evidence: findings raised on that head stay open rather than clear.
+	// local `git diff` per pair. A raised head missing locally gets one fetch;
+	// a head that is not a full SHA, a missing commit or a failed diff yields no
+	// evidence, so findings raised on that head stay open rather than clear.
+	// Whitespace-only and comment-only edits are NOT filtered: the evidence is
+	// necessary, not sufficient, and a clear still needs the review to drop the
+	// finding on enough clean heads. (muse-review.yml checks out full history.)
 	const changedCache = new Map<string, ChangedRanges | undefined>();
+	const FULL_SHA = /^[0-9a-f]{40}$/;
 	const changedSince = (raisedHead: string, reviewedHead: string): ChangedRanges | undefined => {
 		if (raisedHead === reviewedHead) return new Map();
 		// Failures are cached per pair only: a later reviewed head from the
@@ -490,23 +487,28 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// (unavailable head, timeout) cannot poison every later pair.
 		const key = `${raisedHead}..${reviewedHead}`;
 		if (changedCache.has(key)) return changedCache.get(key);
-		const diff = run(
-			[
-				"git",
-				"-c",
-				"core.quotePath=false",
-				"diff",
-				"-U0",
-				// Whitespace-only edits are not a fix: they produce no hunk.
-				"-w",
-				"--ignore-blank-lines",
-				"--no-renames",
-				raisedHead,
-				reviewedHead,
-			],
-			{ cwd: input.cwd, timeoutMs },
-		);
-		const ranges = diff.exitCode === 0 ? changedRangesFromDiff(diff.stdout) : undefined;
+		// Heads come from model output and a persisted ledger: never let one reach
+		// git as anything but a full SHA, and end the revision list explicitly.
+		const diffArgv = [
+			"git",
+			"-c",
+			"core.quotePath=false",
+			"diff",
+			"-U0",
+			"--no-renames",
+			raisedHead,
+			reviewedHead,
+			"--",
+		];
+		let diff: ReturnType<Run> | undefined;
+		if (FULL_SHA.test(raisedHead) && FULL_SHA.test(reviewedHead)) {
+			diff = run(diffArgv, { cwd: input.cwd, timeoutMs });
+			if (diff.exitCode !== 0) {
+				run(["git", "fetch", "--no-tags", "origin", raisedHead], { cwd: input.cwd, timeoutMs });
+				diff = run(diffArgv, { cwd: input.cwd, timeoutMs });
+			}
+		}
+		const ranges = diff?.exitCode === 0 ? changedRangesFromDiff(diff.stdout) : undefined;
 		if (!ranges) {
 			console.error(
 				`muse-ci: no diff ${raisedHead.slice(0, 12)}..${reviewedHead.slice(0, 12)}; findings raised on ${raisedHead.slice(0, 12)} stay open`,
@@ -515,6 +517,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		changedCache.set(key, ranges);
 		return ranges;
 	};
+	// Folds one completed round into the ledger: assigns finding ids, stamps
+	// them back onto the round's comments (the fix loop binds to the ids),
+	// and computes the round's driver score from the ledger's open findings.
+	// The driver score is recorded on the round and rendered on the verdict;
+	// since the Wave 2 flip (SPE-47511) the gate path reads it by default
+	// (see `gatingScore` in merge.ts) - shadow mode
+	// (`MUSE_DRIVER_SCORE_SHADOW=on` or `ship.driverScoreGate: "shadow"`)
+	// is the one-release rollback that gates on the self-assessed score.
 	const reconcile = async (result: ReviewResult, round: number): Promise<void> => {
 		if (result.status !== "completed") return;
 		const raws: RawFinding[] = result.comments.map((comment) => ({
