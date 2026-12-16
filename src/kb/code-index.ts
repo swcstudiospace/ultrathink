@@ -489,11 +489,15 @@ export function repoRealpathSync(path: string): string {
 			throw err;
 		}
 		const link = readlinkSync(cand);
-		if (link.startsWith("/")) stack.unshift(...link.split("/"));
-		else stack.unshift(...resolved, ...link.split("/"));
-		// The re-pushed components are re-resolved from scratch, so the
-		// consumed prefix must be dropped: keeping it duplicates it.
-		resolved.length = 0;
+		if (link.startsWith("/")) {
+			resolved.length = 0;
+			stack.unshift(...link.split("/"));
+		} else {
+			// Relative targets resolve against the physical parent (`resolved`),
+			// which stays in place: do not re-push/re-walk it, or every nested
+			// expansion would recount prefix symlinks against the ELOOP cap.
+			stack.unshift(...link.split("/"));
+		}
 	}
 	return resolved.length > 0 ? `/${resolved.join("/")}` : "/";
 }

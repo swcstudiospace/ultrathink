@@ -814,6 +814,21 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 	) {
 		throw corrupt("generations pointer has missing or malformed top-level fields");
 	}
+	// F-17: fixed pointer contract: no unknown top-level/entry fields, and
+	// `pruned` (when present) must be a boolean.
+	const TOP_LEVEL_FIELDS = new Set(["repo", "currentGeneration", "headSha", "updatedAt", "generations"]);
+	const ENTRY_FIELDS = new Set(["generation", "headSha", "bundleFile", "sha256", "manifestFile", "pruned"]);
+	if (Object.keys(parsed).some((k) => !TOP_LEVEL_FIELDS.has(k)))
+		throw corrupt("generations pointer has unknown top-level fields");
+	for (const entry of parsed.generations) {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			Object.keys(entry).some((k) => !ENTRY_FIELDS.has(k)) ||
+			(entry.pruned !== undefined && typeof entry.pruned !== "boolean")
+		)
+			throw corrupt("generations pointer has unknown entry fields or non-boolean pruned");
+	}
 	// F-16: every headSha (top-level and each entry, pruned or not) must
 	// share one length: HEX_LOWER alone would accept a pointer mixing a
 	// 40-hex sha1 history with a 64-hex sha256 head, which no write path
@@ -850,7 +865,22 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 	) {
 		throw corrupt("current generation is not the newest entry or its headSha mismatches");
 	}
-	return parsed;
+	// F-17: return a normalized copy with only the fixed-contract fields, so
+	// callers (e.g. `gen status --json`) never echo unvalidated extras.
+	return {
+		repo: parsed.repo,
+		currentGeneration: parsed.currentGeneration,
+		headSha: parsed.headSha,
+		updatedAt: parsed.updatedAt,
+		generations: parsed.generations.map((e) => ({
+			generation: e.generation,
+			headSha: e.headSha,
+			bundleFile: e.bundleFile,
+			sha256: e.sha256,
+			manifestFile: e.manifestFile,
+			...(e.pruned !== undefined ? { pruned: e.pruned } : {}),
+		})),
+	};
 }
 
 const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -3423,6 +3453,15 @@ export async function applyGeneration(
 				// F-31: docCount = kb_files inventory count (incl. zero-chunk
 				// files), matching the full builder and manifest filesAfter.
 				setMeta(db, "docCount", String(countChunkFiles(db)));
+				// F-19: track the server-returned embed model in meta so a later
+				// apply's storedModel check compares config against the model
+				// actually used for changed rows (not a stale parent value that
+				// would let vector spaces mix without model-change escalation).
+				{
+					let effectiveModel = "";
+					for (const item of prepared) if (item.indexed?.model) effectiveModel = item.indexed.model;
+					if (effectiveModel) setMeta(db, "model", effectiveModel);
+				}
 				// Integrity, inside the transaction: totals must reconcile with the
 				// per-file inventory, and every changed file must be in its
 				// expected state. Any mismatch throws and rolls everything back.

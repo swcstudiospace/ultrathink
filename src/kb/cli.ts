@@ -457,8 +457,34 @@ function resolveRepo(deps: KbCliDeps, repoFlag: string | undefined): string | nu
 	}
 }
 
-/** F-19: config harvested for error scrubbing is loaded once per cwd per process, not re-read on every error line. */
+/** F-19: config harvested for error scrubbing is loaded once per cwd per process, not re-read on every error line. F-20: bounded (oldest evicted) so distinct cwds/rotations cannot leak entries forever on a long-lived daemon. */
 const configCredCache = new Map<string, ReturnType<typeof loadConfig>>();
+const CONFIG_CRED_CACHE_MAX = 16;
+/** Identity for one config source without blocking on non-regular files: O_NONBLOCK fd-bound fstat + bounded read/hash for regular files; non-regular (FIFO/device) is reported blocked so loadConfig is skipped rather than risking a hang on the error path. */
+function configSourceIdentity(p: string): { id: string; blocked: boolean } {
+	let fd: number | undefined;
+	try {
+		fd = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+		const st = fstatSync(fd);
+		if (!st.isFile()) return { id: `${p}:not-regular`, blocked: true };
+		if (st.size > 1024 * 1024)
+			return { id: `${p}:large:${st.size}:${st.mtimeMs}:${st.ino}`, blocked: false };
+		const buf = Buffer.alloc(st.size);
+		let total = 0;
+		while (total < st.size) {
+			const n = readSync(fd, buf, total, st.size - total, null);
+			if (n <= 0) break;
+			total += n;
+		}
+		return { id: `${p}:${createHash("sha256").update(buf.subarray(0, total)).digest("hex")}`, blocked: false };
+	} catch {
+		return { id: `${p}:missing`, blocked: false };
+	} finally {
+		if (fd !== undefined) {
+			try { closeSync(fd); } catch { /* already closed */ }
+		}
+	}
+}
 
 /** One error line: whitespace collapsed, bearer token (if configured) scrubbed. */
 function errorLine(deps: KbCliDeps, error: unknown): string {
@@ -700,7 +726,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// Getter-backed fields are simply not harvested.
 	const walkCred = (root: unknown): void => {
 		const seen = new Set<object>();
-		const walk = (o: unknown, depth: number, cred: boolean, thisArg?: unknown): void => {
+		const walk = (o: unknown, depth: number, cred: boolean): void => {
 			if (depth > 4 || typeof o !== "object" || o === null) return;
 			if (seen.has(o)) return;
 			seen.add(o);
@@ -737,18 +763,14 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 					cred ||
 					/token|secret|pass|credential|api[_-]?key|_key$/i.test(k) ||
 					(/auth/i.test(k) && !hasAuthorPart);
-				// F-20: harvest credential-named/context getters too (only
-				// those, invoked with the owning instance as `this`, try/caught):
-				// a getter is how a #private credential is exposed.
+				// F-16: data-only harvesting: never invoke getters (desc.get) on
+				// the injected client/config - a getter can hang or run side
+				// effects/mutate on this read-only error path with no timeout.
+				// Getter-backed credential fields are simply not harvested;
+				// header-shape scrubs below still apply.
 				let v: unknown;
 				if ("value" in desc) v = desc.value;
-				else if (desc.get !== undefined && isCred) {
-					try {
-						v = desc.get.call(thisArg ?? o);
-					} catch {
-						continue;
-					}
-				} else continue;
+				else continue;
 				if (typeof v === "string") {
 					if (isCred && harvestable(v)) pushHarvested(v);
 				} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
@@ -761,9 +783,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			let proto =
 				typeof root === "object" && root !== null ? Object.getPrototypeOf(root) : null;
 			while (proto !== null && proto !== Object.prototype) {
-				// Getters on the prototype run with the instance as `this`
-				// (so #private fields resolve), not with the prototype object.
-				walk(proto, 0, false, root);
+				walk(proto, 0, false);
 				proto = Object.getPrototypeOf(proto);
 			}
 		} catch {
@@ -842,25 +862,22 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			// different HOME/XDG/CLAUDE_CONFIG_DIR or after a config
 			// rotation never reuses the first config's harvested secrets.
 			const configSources = claudeConfigPaths(cwdKey, envAll);
-			const cacheKey = [
-				cwdKey,
-				...configSources.map((src) => {
-					const p = typeof src === "string" ? src : src.path;
-					try {
-						// F-19: content hash, not mtime+size: a same-size
-						// rotation with restored mtime must not hit the cache.
-						return `${p}:${createHash("sha256").update(readFileSync(p)).digest("hex")}`;
-					} catch {
-						return `${p}:missing`;
-					}
-				}),
-			].join("\0");
+			// F-20: fd-bound non-blocking identity (no readFileSync on a possible FIFO/device).
+			const identities = configSources.map((src) =>
+				configSourceIdentity(typeof src === "string" ? src : src.path),
+			);
+			const cacheKey = [cwdKey, ...identities.map((i) => i.id)].join("\0");
 			let cfg = configCredCache.get(cacheKey);
-			if (cfg === undefined) {
+			if (cfg === undefined && !identities.some((i) => i.blocked)) {
 				cfg = loadConfig(configSources);
 				configCredCache.set(cacheKey, cfg);
+				while (configCredCache.size > CONFIG_CRED_CACHE_MAX) {
+					const oldest = configCredCache.keys().next().value;
+					if (oldest === undefined) break;
+					configCredCache.delete(oldest);
+				}
 			}
-			walkCred(cfg);
+			if (cfg !== undefined) walkCred(cfg);
 		} catch {
 			// Unreadable config: nothing to harvest.
 		}
@@ -1333,7 +1350,27 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			return 1;
 		}
 		if (args.json) {
-			deps.stdout(`${JSON.stringify(pointer)}\n`);
+			// F-17: emit only the fixed pointer contract, never the parsed object verbatim.
+			deps.stdout(
+				`${JSON.stringify(
+					pointer === null
+						? null
+						: {
+								repo: pointer.repo,
+								currentGeneration: pointer.currentGeneration,
+								headSha: pointer.headSha,
+								updatedAt: pointer.updatedAt,
+								generations: pointer.generations.map((e) => ({
+									generation: e.generation,
+									headSha: e.headSha,
+									bundleFile: e.bundleFile,
+									sha256: e.sha256,
+									manifestFile: e.manifestFile,
+									...(e.pruned !== undefined ? { pruned: e.pruned } : {}),
+								})),
+							},
+				)}\n`,
+			);
 			return 0;
 		}
 		if (pointer === null) {
