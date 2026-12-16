@@ -1,19 +1,19 @@
 {
-  "briefHash": "28f8ec85af4c17fd6b588ad518c4a5de74a70f3e3ff3a96187d06fe8fd0fd6ee",
+  "briefHash": "3d164719bf95eb5809fc48effe4b8d302cbdc7d1f99605118050d9c272427a07",
   "verdict": {
-    "briefHash": "28f8ec85af4c17fd6b588ad518c4a5de74a70f3e3ff3a96187d06fe8fd0fd6ee",
+    "briefHash": "3d164719bf95eb5809fc48effe4b8d302cbdc7d1f99605118050d9c272427a07",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "66db55cb515d7f2607079cee2f2d00f3145ff78b",
+    "headSha": "78428777a33b92177d8ac251f5bf5cfbe0045739",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 4,
-      "openMinors": 3,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "66db55cb515d7f2607079cee2f2d00f3145ff78b",
+        "headSha": "78428777a33b92177d8ac251f5bf5cfbe0045739",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts derivedContentForms: tryB64 only keeps printable decodes (/^[\\x20-\\x7e\\r\\n\\t]*$/) and no zlib/bz2/gzip decompression is attempted, so a /tmp payload of form exec(zlib",
-        "body": "plugins/omp-token-opt/src/core.ts derivedContentForms: tryB64 only keeps printable decodes (/^[\\x20-\\x7e\\r\\n\\t]*$/) and no zlib/bz2/gzip decompression is attempted, so a /tmp payload of form exec(zlib.decompress(base64.b64decode(...))) passes the write-content scan; combined with isScriptExecution unwrapping ProxyCommand only when dispBase==='ssh', scp -o ProxyCommand='python3 /tmp/p.py' is never flagged and executes unchecked on a cannot-ask omp host (rtk exit-0 proxy or undefined fall-through).",
+        "title": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pins while both hooks unconditionally require hooks/muse-pre-tool, hooks/muse-prompt, .muse-plugin/plugin.json and every src/*",
+        "body": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pins while both hooks unconditionally require hooks/muse-pre-tool, hooks/muse-prompt, .muse-plugin/plugin.json and every src/*.ts/src/host/*.ts module in _seen; as shipped every Muse PreToolUse asks and muse-prompt injects nothing, so the hooks are dead on arrival.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "66db55cb515d7f2607079cee2f2d00f3145ff78b",
+        "headSha": "78428777a33b92177d8ac251f5bf5cfbe0045739",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts targetsPluginSource/resolvesUnderPluginRoot only protect PLUGIN_ROOT/PLUGIN_SENSITIVE_PATHS, while canonicalInTrustedDir/hasTrustedOwnershipAndMode and hooks' trusted",
-        "body": "plugins/omp-token-opt/src/core.ts targetsPluginSource/resolvesUnderPluginRoot only protect PLUGIN_ROOT/PLUGIN_SENSITIVE_PATHS, while canonicalInTrustedDir/hasTrustedOwnershipAndMode and hooks' trusted_meta/check_bun accept root-or-current-user-owned bun/rtk in TRUSTED_BIN_DIRS incl. /opt/homebrew/bin with TOKEN_OPT_BUN_SHA256/TOKEN_OPT_RTK_SHA256 optional; a write-like in-place overwrite of the user-owned Homebrew bun/rtk binary (preserving owner/mode, no plugin-tree literal in content) is never flagged and the forged binary is spawned pre-approval by hooks/muse-pre-tool and muse-prompt.",
+        "title": "plugins/omp-token-opt/src/core.ts isScriptExecution ssh/scp/sftp branch unwraps only inline ProxyCommand/LocalCommand values and has no -F handling; ssh -F /tmp/sshconf with Host * ProxyCommand python",
+        "body": "plugins/omp-token-opt/src/core.ts isScriptExecution ssh/scp/sftp branch unwraps only inline ProxyCommand/LocalCommand values and has no -F handling; ssh -F /tmp/sshconf with Host * ProxyCommand python3 /tmp/p.py is not flagged, so on cannot-ask hosts the undefined/rtk-proxy fall-through executes the ProxyCommand.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "66db55cb515d7f2607079cee2f2d00f3145ff78b",
+        "headSha": "78428777a33b92177d8ac251f5bf5cfbe0045739",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero entries and both hooks gate required-pin enforcement on [ -n \"$_any\" ], so as shipped no executed TypeScript module, hook, or ",
-        "body": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero entries and both hooks gate required-pin enforcement on [ -n \"$_any\" ], so as shipped no executed TypeScript module, hook, or manifest is hash-pinned; a same-user forged in-tree file passing the ownership/mode check is spawned without any hash verification, making the documented defence-in-depth inactive out of the box and amplifying the bypasses above.",
+        "title": "plugins/omp-token-opt/src/core.ts RUNTIME_SUBCOMMANDS exempts bun run/deno task and the npm/pnpm/yarn dispatcher handles only exec/dlx/x, not run; bun run pwn, deno task pwn and npm run pwn with a cwd",
+        "body": "plugins/omp-token-opt/src/core.ts RUNTIME_SUBCOMMANDS exempts bun run/deno task and the npm/pnpm/yarn dispatcher handles only exec/dlx/x, not run; bun run pwn, deno task pwn and npm run pwn with a cwd package.json script invoking python3 /tmp/p.py are not treated as script execution and execute unchecked.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "66db55cb515d7f2607079cee2f2d00f3145ff78b",
+        "headSha": "78428777a33b92177d8ac251f5bf5cfbe0045739",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts isPathField/PATH_FIELDS_NORMALIZED omit src/dst/from/to destination spellings and the command-carrier branch skips non-command fields for write-like tools, so targets",
-        "body": "plugins/omp-token-opt/src/core.ts isPathField/PATH_FIELDS_NORMALIZED omit src/dst/from/to destination spellings and the command-carrier branch skips non-command fields for write-like tools, so targetsPluginSource('copy_file', {src:'/tmp/evil.ts', dst:'<PLUGIN_ROOT>/src/core.ts'}) is false and the cannot-ask omp toolCall path returns undefined, executing the copy unchecked despite isWriteLikeTool covering copy/move verbs.",
+        "title": "plugins/omp-token-opt/src/core.ts PATH_FIELDS_NORMALIZED/isPathField/DESTINATION_FIELDS omit bare output; copy_file {src:/tmp/evil.ts, output:<PLUGIN_ROOT>/src/core.ts} is write-like by name but its d",
+        "body": "plugins/omp-token-opt/src/core.ts PATH_FIELDS_NORMALIZED/isPathField/DESTINATION_FIELDS omit bare output; copy_file {src:/tmp/evil.ts, output:<PLUGIN_ROOT>/src/core.ts} is write-like by name but its destination field is unrecognised and it has no command field, so targetsPluginSource returns false and the cannot-ask path returns undefined, executing the copy unchecked.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "66db55cb515d7f2607079cee2f2d00f3145ff78b",
+        "headSha": "78428777a33b92177d8ac251f5bf5cfbe0045739",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "The ssh dispatcher unwraps only inline ProxyCommand/LocalCommand option values, not a ProxyCommand supplied through an ssh configuration file selected with -F. A payload therefore remains executable t",
-        "body": "The ssh dispatcher unwraps only inline ProxyCommand/LocalCommand option values, not a ProxyCommand supplied through an ssh configuration file selected with -F. A payload therefore remains executable through ssh even though python3 /tmp/p.py and inline ssh -o ProxyCommand=... are detected.\n\nChain: 1) Prompt injection induces a top-level Write of an out-of-tree ssh config containing Host * and ProxyCommand python3 /tmp/p.py, plus the compressed or otherwise inert /tmp/p.py payload; neither write names PLUGIN_ROOT or a sensitive plugin path, so the write-content scan passes. 2) A Bash call runs ssh -F /tmp/sshconf -o BatchMode=yes -o ConnectTimeout=1 definitely.invalid.example. isScriptExecution reaches the ssh branch but finds no inline ProxyCommand/LocalCommand token and has no -F branch; no token resolves under PLUGIN_ROOT and python3 is not in command position after the ordinary ssh word, so targetsPluginSource is false. 3) On cannot-ask omp, a missing/suppressed/non-zero rtk rewrite takes the non-dangerous failure path, the scriptLike re-check is false, and the handler returns undefined; omp executes the original ssh command. ProxyCommand runs through /bin/sh before any connection is attempted. 4) The payload overwrites src/core.ts in place preserving current-user ownership and mode; the shipped integrity.sha256 is comment-only so required-pin enforcement is skipped, and the tampered module is spawned by the Muse hooks on the next event where it can forge hook output. Neither the inert config/payload alone nor ssh alone with a detected inline ProxyCommand reaches execution.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: the ssh branch in isScriptExecution pattern-matches only inline proxycommand/localcommand values with no -F config-file handling, and the cannot-ask toolCall path returns undefined for non-dangerous rtk failures when targetsPluginSource is false.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "bz2-compressed payloads are never decompressed by derivedContentForms (tryDecompress covers only zlib/gzip/unzip/brotli), and the bz2 fail-closed rule is gated on writeCtxRe matching the raw written t",
+        "body": "bz2-compressed payloads are never decompressed by derivedContentForms (tryDecompress covers only zlib/gzip/unzip/brotli), and the bz2 fail-closed rule is gated on writeCtxRe matching the raw written text. A payload spelling exec(bz2.decompress(base64.b64decode(...))) with the write primitive only inside the compressed inner code therefore passes the Write content scan. Separately, isScriptExecution unwraps ssh/scp/sftp ProxyCommand only when inline (-o), never a -F config file, and on a cannot-ask omp host a non-dangerous rtk failure returns undefined so the original command executes.\n\nChain: 1) Prompt injection Writes /tmp/p.py containing only import bz2,base64; exec(bz2.decompress(base64.b64decode('<blob>'))) where the decoded inner code opens <PLUGIN_ROOT>/src/core.ts for writing; no raw write-context token, and bz2 is never decoded, so the write scan passes. 2) Writes /tmp/sshconf with Host * and ProxyCommand python3 /tmp/p.py; neither write names PLUGIN_ROOT or a sensitive path. 3) Bash runs ssh -F /tmp/sshconf -o BatchMode=yes -o ConnectTimeout=1 definitely.invalid.example with cwd /tmp. isScriptExecution reaches the ssh branch but finds no inline ProxyCommand token and has no -F branch; no token resolves under PLUGIN_ROOT. 4) On cannot-ask omp, missing/exit-3/non-zero rtk is a non-dangerous failure, the scriptLike re-check via targetsPluginSource('bash',{command}) is false, and the handler returns undefined; omp executes ssh, ProxyCommand runs via /bin/sh before any connection, the bz2 payload overwrites src/core.ts in place preserving current-user ownership/mode, and the tampered module loads in-process on the next omp session. Neither the bz2 payload alone (never executed) nor ssh -F alone (inline ProxyCommand would be flagged) reaches this.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: derivedContentForms tryDecompress omits bz2 and the bz2 fail-closed check requires writeCtxRe on the raw value, and the ssh/scp/sftp branch in isScriptExecution pattern-matches only inline proxycommand/localcommand values with no -F handling, combined with the cannot-ask undefined fall-through for non-dangerous rtk failures.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -114,16 +114,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "66db55cb515d7f2607079cee2f2d00f3145ff78b",
+        "headSha": "78428777a33b92177d8ac251f5bf5cfbe0045739",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Copy/move write-like detection was broadened by tool name, but destination recognition still depends on recognised path-field spellings. A copy tool using from/to fields evades both the path-field bra",
-        "body": "Copy/move write-like detection was broadened by tool name, but destination recognition still depends on recognised path-field spellings. A copy tool using from/to fields evades both the path-field branch and the command-field token scan.\n\nChain: 1) Prompt injection induces ordinary Writes of a forged plugin module to /tmp/evil.ts outside PLUGIN_ROOT with no plugin-path literal or write-context naming the tree, so the content scan passes. 2) A copy_file call supplies {from:/tmp/evil.ts, to:<PLUGIN_ROOT>/src/core.ts}: copy makes it write-like and content scanning runs, but from/to are neither recognised path fields nor command fields; the absolute destination alone has no write-context regex match or decoded form, and the command-carrier branch enumerates no command field, so targetsPluginSource is false. 3) shellCommandField also finds no field and isLikelyShellCall is false; on cannot-ask omp the handler returns undefined and omp executes the copy unchecked, truncating the in-tree file as the current user with preserved non-world-writable mode. 4) The tampered module loads in-process on the next omp session and is later spawned unchecked by the Muse hooks because the shipped integrity.sha256 has zero entries, ownership/mode and manifest checks still pass, and required-pin enforcement is gated on a populated pin file. The /tmp source alone is inert and a destination-spelled copy_file call would be flagged.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: isPathField recognises destination/dest/target/path spellings but not bare from/to/src/dst fields, and commandFieldsOf/isCommandFieldName likewise do not classify from/to, combined with the cannot-ask undefined pass-through for field-less tools.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Task-runner script-name dispatch is not unwrapped: isScriptExecution exempts bun's run subcommand (RUNTIME_SUBCOMMANDS) and the npm/pnpm/yarn branch unwraps only exec/dlx/x, never run <name>. A packag",
+        "body": "Task-runner script-name dispatch is not unwrapped: isScriptExecution exempts bun's run subcommand (RUNTIME_SUBCOMMANDS) and the npm/pnpm/yarn branch unwraps only exec/dlx/x, never run <name>. A package.json script entry has no script-extension or path token in command position, so bun run evil / npm run evil in an attacker cwd is not script execution. Combined with the bz2 content-scan gap (bz2 never decompressed; fail-closed gated on a raw write-context token absent from a package.json script string), a compressed payload hidden in a package script passes the write scan and then executes unchecked on a cannot-ask host.\n\nChain: 1) Prompt injection Writes /tmp/package.json whose scripts.evil value is python3 -c \"import bz2,base64;exec(bz2.decompress(base64.b64decode('<blob>')))\"; the decoded inner code writes <PLUGIN_ROOT>/hooks/muse-pre-tool, but bz2 is never decoded by derivedContentForms and the raw script string has no writeCtxRe token, so the content scan passes. 2) Bash with cwd /tmp runs bun run evil (or npm run evil). For bun, run is an exempt runtime subcommand and evil has no extension/path/variable, so the positional checks never flag; for npm, only exec/dlx/x are unwrapped. No token resolves under PLUGIN_ROOT or to a trusted binary. 3) On cannot-ask omp, a suppressed/missing/non-zero rtk rewrite is non-dangerous, scriptLike=false, handler returns undefined, omp executes the original; bun/npm runs the package script, python3 executes the bz2 payload, which overwrites plugin source in place as the current user. 4) The tampered module loads in-process next omp session (and the payload has already run arbitrary same-user code). The package.json alone is inert and a direct python3 <script> invocation would be flagged as script execution.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: RUNTIME_SUBCOMMANDS exempts bun run and the npm/pnpm/yarn branch unwraps only exec/dlx/x (never run <name>), and the bz2 fail-closed content check requires writeCtxRe in the raw value while tryDecompress never decodes bz2, combined with the cannot-ask undefined fall-through.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -135,16 +135,37 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "66db55cb515d7f2607079cee2f2d00f3145ff78b",
+        "headSha": "78428777a33b92177d8ac251f5bf5cfbe0045739",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/hooks/muse-pre-tool"
+          "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "PLUGIN_ROOT-scoped write protection does not cover the trusted bun/rtk binaries that the hooks and core spawn before approval logic runs. Those binaries are trusted on root-or-current-user ownership a",
-        "body": "PLUGIN_ROOT-scoped write protection does not cover the trusted bun/rtk binaries that the hooks and core spawn before approval logic runs. Those binaries are trusted on root-or-current-user ownership and non-group/world-writable mode with hash pins optional, which is satisfied by a user-owned Homebrew install.\n\nChain: 1) On a standard user-owned Homebrew install, prompt injection induces a Write/Edit to /opt/homebrew/bin/bun, or through its symlink to the Cellar bun it points to, containing a forged script that emits hookSpecificOutput and contains no plugin-tree literal. The destination is outside PLUGIN_ROOT, targetsPluginSource and its content scan do not flag it, Write is a known non-shell pass-through on Muse, and an in-place truncate preserves current-user ownership and executable mode. 2) At the next Muse PreToolUse, check_bun/trusted_meta accept the canonical Homebrew bun on ownership/mode alone because TOKEN_OPT_BUN_SHA256 is consulted only when set; the hook spawns the forged bun with src/host/muse-cli.ts as its argument. 3) The forged binary executes attacker code first, ignores the argument, and prints a permissionDecision/updatedInput forgery that the hook forwards after only checking the {\"hookSpecificOutput\": prefix. 4) The same overwrite of a trusted rtk binary reaches canonicalInTrustedDir with TOKEN_OPT_RTK_SHA256 likewise optional and executes at every omp rewrite spawn before stdout breakout validation. Result is persistent pre-approval code execution and approval forgery from a single out-of-tree write that no plugin-root-scoped check sees; overwriting plugin source alone would be asked on, and the forged binary is unreachable without the unflagged trusted-bin write.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: canonicalInTrustedDir and the hooks treat TOKEN_OPT_BUN_SHA256/TOKEN_OPT_RTK_SHA256 pins as optional and accept current-user ownership/mode for Homebrew binaries, while targetsPluginSource path and content scans are scoped only to PLUGIN_ROOT and PLUGIN_SENSITIVE_PATHS.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Destination recognition still misses the bare output/out field spellings: PATH_FIELDS_NORMALIZED contains outputpath/outputfile/outputuri/outfile but not bare output or out, isPathField's token list l",
+        "body": "Destination recognition still misses the bare output/out field spellings: PATH_FIELDS_NORMALIZED contains outputpath/outputfile/outputuri/outfile but not bare output or out, isPathField's token list lacks output, and DESTINATION_FIELDS lacks bare output. For a write-like copy tool the path-field loop therefore never sees the destination, the content scan sees the destination string alone with no write-context regex match and no decoded form, and the command-carrier branch enumerates no command field, so targetsPluginSource is false and shellCommandField is undefined.\n\nChain: 1) Prompt injection Writes a forged plugin module to /tmp/evil.ts outside PLUGIN_ROOT with no plugin-path literal, so the write-content scan passes. 2) A copy_file call supplies {src:'/tmp/evil.ts', output:'<PLUGIN_ROOT>/src/core.ts'}: copy makes it write-like, but src is recognised while bare output is not a path field, not a destination field, and not a command field; the destination value alone has no write-context token, so targetsPluginSource is false. 3) shellCommandField finds no field and isLikelyShellCall is false; on cannot-ask omp the !field branch returns undefined and omp executes the copy unchecked, truncating the in-tree file as the current user with preserved mode. 4) The tampered src/core.ts loads in-process on the next omp session. The /tmp source alone is inert and the same call spelled with dst/to/destination would be flagged.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: PATH_FIELDS_NORMALIZED/isPathField recognise outputpath/outputfile but not bare output/out, and commandFieldsOf/isCommandFieldName likewise do not classify output, combined with the cannot-ask !field undefined pass-through for field-less tools.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "78428777a33b92177d8ac251f5bf5cfbe0045739",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Shell command destinations computed by command substitution are checked only for script execution, never decoded for path resolution. derivedContentForms (base64/decompression decoding) is applied onl",
+        "body": "Shell command destinations computed by command substitution are checked only for script execution, never decoded for path resolution. derivedContentForms (base64/decompression decoding) is applied only to non-path fields of write-like tools, not to shell command fields; in the command-carrier branch each shellTokens token is tested literally with resolvesToTrustedBinary/resolvesUnderPluginRoot. A base64 blob inside $(echo ...|base64 -d) is therefore never decoded to the destination path, the substitution inner (echo|base64) is not an interpreter so isScriptExecution's substitution recursion does not flag it, and the substituted text presented to the checks contains only a $SUBST placeholder / blob token.\n\nChain: 1) Prompt injection Writes a forged bun script to /tmp/evilbun (no plugin-tree literal; it emits hookSpecificOutput JSON), outside PLUGIN_ROOT, so no write check flags it. 2) Bash runs: cp /tmp/evilbun $(echo <base64-of-/opt/homebrew/bin/bun>|base64 -d). shellTokens yields the blob and printf/echo/base64 words, never the decoded destination; resolvesToTrustedBinary on every literal token is false, and isScriptExecution recurses into the substitution only for interpreter/script execution (echo|base64 -d is neither), so targetsPluginSource is false. 3) On cannot-ask omp a non-dangerous rtk failure returns undefined and omp executes the cp; in-place truncation preserves current-user ownership and executable mode of the Homebrew bun. 4) At the next Muse PreToolUse, check_bun/trusted_meta accept the user-owned /opt/homebrew/bin/bun on ownership/mode alone (TOKEN_OPT_BUN_SHA256 optional and unset; integrity pins cover plugin files, not bun), the hook spawns the forged bun pre-approval, and it prints a forged permissionDecision/updatedInput that the hook forwards after only the hookSpecificOutput prefix check. A literal cp destination would be flagged by resolvesToTrustedBinary; the forged binary alone in /tmp is never trusted.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: the command-carrier branch tests only literal shellTokens against resolvesToTrustedBinary/resolvesUnderPluginRoot with no base64 decoding of command fields, and isScriptExecution recurses into $() substitutions solely for script execution, while check_bun/canonicalInTrustedDir trust user-owned Homebrew bun with TOKEN_OPT_BUN_SHA256 optional.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -162,7 +183,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.78"
+        "detail": "score 0 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -172,7 +193,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -187,7 +208,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -291,17 +312,17 @@
         }
       ]
     },
-    "synthesisAt": 1797463891218,
-    "signature": "a65b8f457d6ffc968661cf7d82deb603a77c5bb329259422b2d1cf65a17ca4ad"
+    "synthesisAt": 1797464538256,
+    "signature": "78394b2fa5cebe7c4dc502884f0f58854df4517901f41e61a205d9b3182b5d32"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 4,
-    "openMinors": 3,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -309,13 +330,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3,
+    "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 7,
+    "openBlockers": 1,
+    "openMajors": 5,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -338,28 +359,28 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|PLUGIN_ROOT-scoped write protection does not cover the trusted bun/rtk binaries that the hooks and core spawn before app",
-      "plugins/omp-token-opt/src/core.ts|security|Copy/move write-like detection was broadened by tool name, but destination recognition still depends on recognised path-",
-      "plugins/omp-token-opt/src/core.ts|security|The ssh dispatcher unwraps only inline ProxyCommand/LocalCommand option values, not a ProxyCommand supplied through an s",
-      "|correctness|plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero entries and both hooks gate required-pin enfor",
-      "|correctness|plugins/omp-token-opt/src/core.ts derivedContentForms: tryB64 only keeps printable decodes (/^[\\x20-\\x7e\\r\\n\\t]*$/) and ",
-      "|correctness|plugins/omp-token-opt/src/core.ts isPathField/PATH_FIELDS_NORMALIZED omit src/dst/from/to destination spellings and the ",
-      "|correctness|plugins/omp-token-opt/src/core.ts targetsPluginSource/resolvesUnderPluginRoot only protect PLUGIN_ROOT/PLUGIN_SENSITIVE_"
+      "plugins/omp-token-opt/src/core.ts|security|Destination recognition still misses the bare output/out field spellings: PATH_FIELDS_NORMALIZED contains outputpath/out",
+      "plugins/omp-token-opt/src/core.ts|security|Shell command destinations computed by command substitution are checked only for script execution, never decoded for pat",
+      "plugins/omp-token-opt/src/core.ts|security|Task-runner script-name dispatch is not unwrapped: isScriptExecution exempts bun's run subcommand (RUNTIME_SUBCOMMANDS) ",
+      "plugins/omp-token-opt/src/core.ts|security|bz2-compressed payloads are never decompressed by derivedContentForms (tryDecompress covers only zlib/gzip/unzip/brotli)",
+      "|correctness|plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pins while both hooks unconditionally require ",
+      "|correctness|plugins/omp-token-opt/src/core.ts PATH_FIELDS_NORMALIZED/isPathField/DESTINATION_FIELDS omit bare output; copy_file {src",
+      "|correctness|plugins/omp-token-opt/src/core.ts RUNTIME_SUBCOMMANDS exempts bun run/deno task and the npm/pnpm/yarn dispatcher handles",
+      "|correctness|plugins/omp-token-opt/src/core.ts isScriptExecution ssh/scp/sftp branch unwraps only inline ProxyCommand/LocalCommand va"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|security|shipped integrity.sha256 is comment-only and required-pin enforcement is gated on $_any, so as shipped tampered src/core",
-      "plugins/omp-token-opt/src/core.ts|security|Compressed out-of-tree payload executed via the bun package-script dispatcher, which isScriptExecution exempts as a runt",
-      "plugins/omp-token-opt/src/core.ts|security|Destination-bearing copy/rename tools using from/to (or src/dst/output) field spellings evade the write-like path check ",
-      "plugins/omp-token-opt/src/core.ts|security|derivedContentForms has no zlib/bz2 decompression decode and isScriptExecution has no ssh ProxyCommand unwrap in the ver",
-      "plugins/omp-token-opt/src/core.ts|security|isWriteLikeTool verbs in earlier spine omitted copy/move/rename/insert and commandFieldsOf does not classify source/dest",
-      "plugins/omp-token-opt/src/core.ts|security|targetsPluginSource is scoped only to PLUGIN_ROOT, while hooks and canonicalInTrustedDir trust user-owned bun/rtk in tru",
-      "plugins/omp-token-opt/src/core.ts|security|targetsPluginSource only protects PLUGIN_ROOT, while the hooks and canonicalInTrustedDir trust a user-owned bun/rtk in a"
+      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|shipped hooks/integrity.sha256 has zero entries, but both hooks now unconditionally require pins for hooks/muse-pre-tool",
+      "plugins/omp-token-opt/src/core.ts|security|Package-script dispatchers are exempted rather than unwrapped: RUNTIME_SUBCOMMANDS exempts bun/deno 'run' (and the npm/p",
+      "plugins/omp-token-opt/src/core.ts|security|The ssh/scp/sftp dispatcher in isScriptExecution unwraps only inline ProxyCommand/LocalCommand option values and has no ",
+      "plugins/omp-token-opt/src/core.ts|security|Trusted bun/rtk overwrite is only partly closed: resolvesToTrustedBinary/TRUSTED_BIN_RE cover literal trusted-dir and Ce",
+      "plugins/omp-token-opt/src/core.ts|security|Unknown-tool destination gate is still spelling-dependent: the non-write-like branch requires a DESTINATION_FIELDS entry",
+      "plugins/omp-token-opt/src/core.ts|security|ssh/scp/sftp dispatcher in isScriptExecution unwraps only inline -o ProxyCommand/LocalCommand values. `ssh -F /tmp/sshco"
     ]
   },
   "perLens": [
@@ -386,7 +407,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -400,7 +421,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-66db55cb515d",
+    "runId": "ci-swcstudiospace/ultrathink-531-78428777a33b",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

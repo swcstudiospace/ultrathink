@@ -244,6 +244,29 @@ describe("targetsPluginSource", () => {
 	});
 });
 
+test("round10 F-7..F-10: ssh -F config flags (-F none benign); unknown-tool output/path destinations and trusted-binary spellings flag regardless of field name", () => {
+	for (const command of [
+		"ssh -F /tmp/sshconf example.com",
+		"scp -F /tmp/sshconf local.txt example.com:/tmp/",
+		"sftp -F /tmp/sshconf example.com",
+		"ssh -F/tmp/sshconf example.com",
+	]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+	}
+	expect(targetsPluginSource("bash", { command: "ssh -F none example.com" }, "/tmp")).toBe(false);
+	expect(targetsPluginSource("bash", { command: "ssh example.com" }, "/tmp")).toBe(false);
+	const target = join(PLUGIN_ROOT, "src/core.ts");
+	for (const name of ["custom_copy_tool", "unknown_ext"]) {
+		expect(targetsPluginSource(name, { output: target }, "/tmp"), name).toBe(true);
+		expect(targetsPluginSource(name, { path: target }, "/tmp"), name).toBe(true);
+		expect(targetsPluginSource(name, { output: "/opt/homebrew/bin/bun" }, "/tmp"), name).toBe(true);
+		expect(targetsPluginSource(name, { output: "/usr/local/bin/rtk" }, "/tmp"), name).toBe(true);
+		expect(targetsPluginSource(name, { output: "/tmp/elsewhere.ts" }, "/tmp"), name).toBe(false);
+	}
+	expect(targetsPluginSource("Write", { output: target }, "/tmp")).toBe(true);
+	expect(targetsPluginSource("Write", { output: "/opt/homebrew/bin/bun" }, "/tmp")).toBe(true);
+});
+
 test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pass; populated pins require every executed module", () => {
 	const abs = join(PLUGIN_ROOT, "src/core.ts");
 	for (const command of [

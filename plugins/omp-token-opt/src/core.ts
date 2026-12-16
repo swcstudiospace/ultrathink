@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync, unzipSync } from "node:zlib";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -1000,6 +1000,7 @@ export function targetsPluginSource(
 		"outfile",
 		"infile",
 		"sourcepath",
+		"output",
 		"newpath",
 		"url",
 		"location",
@@ -1029,6 +1030,7 @@ export function targetsPluginSource(
 				"href",
 				"dest",
 				"destination",
+				"output",
 				"target",
 				"file",
 				"filename",
@@ -1900,6 +1902,17 @@ export function targetsPluginSource(
 					if (isScriptExecution(trimmed, depth + 1, budget)) return true;
 				}
 			} else if (dispBase === "ssh" || dispBase === "scp" || dispBase === "sftp") {
+				// ssh/scp/sftp -F FILE reads FILE as config before connecting; a config ProxyCommand/LocalCommand runs via /bin/sh locally, and its contents are not in this command to unwrap (inline -o below only covers spelled-out values). Any -F with a real config path (separate, attached, bundled after other short flags, or --config) fails closed; `-F none` disables config files and stays benign.
+				for (let k = dispIdx + 1; k < toks.length; k++) {
+					const rawF = toks[k] ?? "";
+					const lowF = rawF.toLowerCase();
+					let cfg = "";
+					if (lowF === "-f" || lowF === "--config") cfg = toks[k + 1] ?? "";
+					else if (/^--config=/.test(lowF)) cfg = rawF.slice("--config=".length);
+					else if (/^-[a-z]*f.+/.test(lowF) && !lowF.startsWith("--") && !lowF.startsWith("-o"))
+						cfg = rawF.slice(rawF.lastIndexOf("f") + 1).replace(/^=/, "");
+					if (cfg.length > 0 && cfg.toLowerCase() !== "none") return true;
+				}
 				// ssh -o ProxyCommand=CMD (and LocalCommand with PermitLocalCommand) runs CMD locally before connecting: the launched command is an option value, never the first token, so unwrap it and recurse (`ssh -o ProxyCommand='python3 /tmp/p.py' host`).
 				for (let k = dispIdx + 1; k < toks.length; k++) {
 					const raw = toks[k] ?? "";
@@ -2168,7 +2181,15 @@ export function targetsPluginSource(
 					// keep lexical
 				}
 			}
-			for (const cand of [canon, lexical]) {
+			// Symlink/relative alias to a trusted binary whose target may not resolve via realpath (dangling or not yet installed): follow one readlink hop lexically so an in-place edit through the alias still flags.
+			const linkCands: string[] = [canon, lexical];
+			try {
+				const tgt = readlinkSync(lexical);
+				if (tgt.length > 0) linkCands.push(resolve(dirname(lexical), tgt));
+			} catch {
+				// not a symlink / gone: lexical+canon above stand
+			}
+			for (const cand of linkCands) {
 				const folded = cand.toLowerCase();
 				const binName = basename(folded);
 				if (binName !== "bun" && binName !== "rtk") continue;
@@ -2188,9 +2209,22 @@ export function targetsPluginSource(
 		"destpath",
 		"targetpath",
 		"outputpath",
+		"output",
 		"newpath",
 		"destfile",
 	]);
+	// Unknown tools (not known-non-shell, not shell-like) may write/execute whatever field the host maps to a destination: gate on NO field spelling. Any string value in any field (including bare `output`/`path` and nested objects) resolving under PLUGIN_ROOT or to a trusted bun/rtk flags, so a copy/move tool under an unlisted name cannot truncate in-tree source or forge a trusted binary unchecked on a cannot-ask host.
+	if (!isKnownNonShellTool(name) && !isShellLikeTool(name)) {
+		for (const field of Object.keys(input)) {
+			for (const value of stringValues(input[field])) {
+				if (
+					value.length > 0 &&
+					(resolvesUnderPluginRoot(value, base) || resolvesToTrustedBinary(value, base))
+				)
+					return true;
+			}
+		}
+	}
 	if (
 		isWriteLikeTool(name) ||
 		(!isKnownNonShellTool(name) &&
@@ -2829,7 +2863,7 @@ export function targetsPluginSource(
 					if (
 						writeCtxRe.test(value) &&
 						isPathLikeToken(token) &&
-						resolvesUnderPluginRoot(token, base)
+						(resolvesUnderPluginRoot(token, base) || resolvesToTrustedBinary(token, base))
 					)
 						return true;
 				}
