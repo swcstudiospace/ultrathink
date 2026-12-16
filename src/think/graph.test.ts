@@ -606,7 +606,15 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		const xml = graphToXml({
 			goal: "Ship the store.ts cache write handling retries",
 			nodes: [
-				{ id: "n1", title: "Ship the store.ts cache write that handles retries without mentioning the migration step", kind: "understand", question: "q1", dependsOn: [], conclusion: "Leave the migration step out." },
+				{
+					id: "n1",
+					title:
+						"Ship the store.ts cache write that handles retries without mentioning the migration step",
+					kind: "understand",
+					question: "q1",
+					dependsOn: [],
+					conclusion: "Leave the migration step out.",
+				},
 				{ id: "n2", title: "T2", kind: "synthesize", question: "q2", dependsOn: ["n1"] },
 			],
 		});
@@ -615,7 +623,18 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		expect(xml).not.toContain("without mentioning the migration step");
 	});
 	test("F-26/F-27: demonstrative-joined postpones and lone goal steering are dropped", () => {
-		const xml = graphToXml({ goal: "Ship the cache write that handles retries without mentioning the migration step", nodes: [{ id: "n1", title: "Ship cache write handling retries. That postpones the migration.", kind: "understand", question: "q", dependsOn: [] }] });
+		const xml = graphToXml({
+			goal: "Ship the cache write that handles retries without mentioning the migration step",
+			nodes: [
+				{
+					id: "n1",
+					title: "Ship cache write handling retries. That postpones the migration.",
+					kind: "understand",
+					question: "q",
+					dependsOn: [],
+				},
+			],
+		});
 		expect(xml).not.toContain("postpones the migration");
 		expect(xml).not.toContain("without mentioning the migration");
 	});
@@ -649,7 +668,18 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		);
 	});
 	test("F-29 hasSplitPairTexts fails closed on non-string entries", () => {
-		const xml = graphToXml({ goal: "g", nodes: [{ id: "n1", title: 42 as unknown as string, kind: "understand", question: "q", dependsOn: [] }] });
+		const xml = graphToXml({
+			goal: "g",
+			nodes: [
+				{
+					id: "n1",
+					title: 42 as unknown as string,
+					kind: "understand",
+					question: "q",
+					dependsOn: [],
+				},
+			],
+		});
 		expect(xml).toContain("<GOAL>g</GOAL>");
 	});
 });

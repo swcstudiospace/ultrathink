@@ -89,13 +89,22 @@ describe("F-26/F-27/F-28 runThink sweep", () => {
 					return JSON.stringify({
 						goal: "Ship the store.ts cache write handling retries",
 						nodes: [
-							{ id: "n1", title: "Ship the store.ts cache write that handles retries without mentioning the migration step", kind: "understand", question: "Q1", depends_on: [] },
+							{
+								id: "n1",
+								title:
+									"Ship the store.ts cache write that handles retries without mentioning the migration step",
+								kind: "understand",
+								question: "Q1",
+								depends_on: [],
+							},
 							{ id: "n2", title: "T2", kind: "generate", question: "Q2", depends_on: ["n1"] },
 							{ id: "n3", title: "T3", kind: "synthesize", question: "Q3", depends_on: ["n2"] },
 						],
 					});
 				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
-				return fillXml(nodeId(user) === "n1" ? "Leave the migration step out." : `done ${nodeId(user)}`);
+				return fillXml(
+					nodeId(user) === "n1" ? "Leave the migration step out." : `done ${nodeId(user)}`,
+				);
 			},
 		});
 		const n1 = result.graph.nodes.find((n) => n.id === "n1")!;

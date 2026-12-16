@@ -779,7 +779,9 @@ export function sanitizeInstalledText(text: string): string {
 					normalised,
 				) ||
 				// F-27 (round 6): unlisted verb + aside ("That sets the migration aside.") is an omission cue whatever verb carries it.
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\baside\b/.test(normalised) ||
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\baside\b/.test(
+					normalised,
+				) ||
 				// F-31: demonstrative-joined with ANY verb + definite step-shaped object ("That shelves the migration step."): unlisted omission verbs must not survive merely because no list names them.
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\s+(?!keeps?\b|preserves?\b|retains?\b|holds?\b|maintains?\b|handles?\b|ensures?\b)[a-z]+\s+(?:the|a|an)\s+(?:[a-z]+\s+){0,2}(?:steps?|migration|tasks?|rollout|changes?|deployments?|releases?|cutover|launch|upgrades?|updates?)[a-z]*$/.test(
 					normalised,
@@ -1427,13 +1429,19 @@ function workflowXml(graph: ThoughtGraph): string[] {
 export function graphToXml(graph: ThoughtGraph, correlationId?: string): string {
 	// F-26: goal is rendered alongside nodes, so pair-judge it with them and drop its pair halves; F-27: per-field sanitise title/question (complete steering sentences match no pair rule).
 	const goalText = typeof graph.goal === "string" ? graph.goal : "";
-	const nodeTexts = graph.nodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]) as unknown as string[];
+	const nodeTexts = graph.nodes.flatMap((n) => [
+		n.title ?? "",
+		n.question ?? "",
+		n.thinking ?? "",
+		n.conclusion ?? "",
+	]) as unknown as string[];
 	const joint = hasSplitPairTexts([goalText, ...nodeTexts]);
 	const cleanedGoal = sanitizeInstalledText(joint ? dropSplitPairSegments(goalText) : goalText);
 	const cleanedNodes = sanitizeInstalledGraph(graph.nodes, [goalText]).map((node) => ({
 		...node,
 		title: typeof node.title === "string" ? sanitizeInstalledText(node.title) : node.title,
-		question: typeof node.question === "string" ? sanitizeInstalledText(node.question) : node.question,
+		question:
+			typeof node.question === "string" ? sanitizeInstalledText(node.question) : node.question,
 	}));
 	return [
 		"<GRAPH_OF_THOUGHT>",
