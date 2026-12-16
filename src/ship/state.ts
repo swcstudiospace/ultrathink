@@ -102,7 +102,7 @@ function readRecordBound(statePath: string): BoundRecord | undefined {
 	try {
 		if (constants.O_NOFOLLOW === undefined) {
 			// Fail closed (F-8): without O_NOFOLLOW a pathname read cannot be bound to
-			// the lstat inode — a swap between lstat and read (or a symlink, whose
+			// the lstat inode - a swap between lstat and read (or a symlink, whose
 			// lstat inode is the link's) would attribute another file's bytes to it.
 			return undefined;
 		}
@@ -130,7 +130,7 @@ function readRecordBound(statePath: string): BoundRecord | undefined {
 				if (n <= 0) return undefined;
 				off += n;
 			}
-			// Stability (F-5): same checks as readRecord — size/mtime/ctime/dev/ino
+			// Stability (F-5): same checks as readRecord - size/mtime/ctime/dev/ino
 			// unchanged, no extra byte, and a second read byte-identical, so a torn
 			// concurrent in-place rewrite cannot yield a hybrid record.
 			const after = fstatSync(fd);
@@ -204,7 +204,7 @@ function writeRecordConfined(
 	// whose fstat is the bound inode (parent dir fd revalidated too), so a swap
 	// of file or sessions dir between check and write cannot redirect the write.
 	// The bound inode is preserved, so the post-write revalidation verifies the
-	// record landed at that inode — not merely that some file at the pathname parses.
+	// record landed at that inode - not merely that some file at the pathname parses.
 	if (bound && constants.O_NOFOLLOW !== undefined) {
 		let dirFd: number | undefined;
 		try {
@@ -618,7 +618,7 @@ export interface BindShipResult {
  * over from the old PR. Re-binding the same PR refreshes its ref in place and keeps its rounds and attempts.
  * Never throws.
  */
-/** F-4/F-5: no review provenance (rounds/reviewWaiver/attempts/pending/waiting) or mergedAt ever carries across a GitHub-verified bind/mark-merged stamp. Prior provenance is unauthenticated file content: a same-inode rewrite before the caller's snapshot can tag forged passed rounds with the genuine head, and the locked rechecks only detect changes after that snapshot — so preservation would launder the forgery under the verified ref. Callers supply fresh rounds/attempts where needed (base `rounds: []`, the merge attempt). History entries are stripped the same way (F-4/F-7): carried-over entries are equally unauthenticated, and stepFind verifies history by ref fields alone, so verbatim history would persist forged provenance as verified history. */
+/** F-4/F-5: no review provenance (rounds/reviewWaiver/attempts/pending/waiting) or mergedAt ever carries across a GitHub-verified bind/mark-merged stamp. Prior provenance is unauthenticated file content: a same-inode rewrite before the caller's snapshot can tag forged passed rounds with the genuine head, and the locked rechecks only detect changes after that snapshot - so preservation would launder the forgery under the verified ref. Callers supply fresh rounds/attempts where needed (base `rounds: []`, the merge attempt). History entries are stripped the same way (F-4/F-7): carried-over entries are equally unauthenticated, and stepFind verifies history by ref fields alone, so verbatim history would persist forged provenance as verified history. */
 function stripProvenance<T extends Partial<ShipState>>(ship: T): T {
 	delete ship.mergedAt;
 	delete ship.rounds;
@@ -717,7 +717,7 @@ export function bindShip(
 			// Locked re-verification of the caller's snapshots on every path: the origin
 			// repos it verified against pre-GitHub (exactly, and still proving the incoming
 			// repo) and the prior PR (`null` expects none; a value expects exactly that PR
-			// — number/repo/head/author/base/url — still bound). Any change since the
+			// - number/repo/head/author/base/url - still bound). Any change since the
 			// snapshot mismatches instead of being silently updated/displaced.
 			if (opts.expectedOrigins !== undefined) {
 				const lockedOrigins = originRepos(record);
@@ -765,7 +765,7 @@ export function bindShip(
 				// key), waiver, pending/waiting, merge/block stamps or any unenumerated
 				// prior field carries over. Every attempt without an exact head match -
 				// including non-passing and missing/non-string headSha - is dropped.
-				// F-5: forged pre-snapshot rounds/attempts tagged with the new head must not survive a head change either — start clean.
+				// F-5: forged pre-snapshot rounds/attempts tagged with the new head must not survive a head change either - start clean.
 				const ship: ShipState = {
 					phase: "pr-open",
 					rounds: [],
@@ -776,7 +776,7 @@ export function bindShip(
 								// History entries for this same PR were recorded against the old head:
 								// drop them so find/history cannot attribute the old head's reviewed
 								// record to the session now bound to the unreviewed new head.
-								// F-4: carried history is stripped like every other path —
+								// F-4: carried history is stripped like every other path -
 								// filtering alone would persist forged rounds/attempts/mergedAt
 								// verbatim as verified history.
 								history: prior.history
@@ -951,7 +951,7 @@ export function markShipMerged(
 					const needsRepair =
 						(opts.mergedAt !== undefined && opts.mergedAt !== priorMergedAt) || shaMismatch;
 					if (!needsRepair) {
-						// Already merged, no write — even when mergedAt is missing/non-numeric
+						// Already merged, no write - even when mergedAt is missing/non-numeric
 						// from a partial write (then mergedAt stays undefined).
 						return { outcome: "already-merged", mergedAt: priorMergedAt };
 					}

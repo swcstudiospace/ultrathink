@@ -4284,7 +4284,7 @@ describe("session↔PR binding commands", () => {
 			},
 			updatedAt: 1,
 		});
-		// F-6: a recreated sessions dir (new inode) no longer re-anchors automatically — the seedSession-written anchor above names it, so first prove mismatch fails closed by corrupting to the old inode, then reset recovers.
+		// F-6: a recreated sessions dir (new inode) no longer re-anchors automatically - the seedSession-written anchor above names it, so first prove mismatch fails closed by corrupting to the old inode, then reset recovers.
 		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
 			ok: true,
 			done: true,
@@ -4452,8 +4452,8 @@ describe("session↔PR binding commands", () => {
 			});
 			rmSync(join(bindStateDir, ".sessions-anchor.json"));
 			// F-6: the surfaced failure burned the reset for this process (a later
-			// mirror swap cannot re-anchor); a fresh operator action — env unset,
-			// then set again — re-arms it in the same process.
+			// mirror swap cannot re-anchor); a fresh operator action - env unset,
+			// then set again - re-arms it in the same process.
 			delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
 			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
 				ok: false,

@@ -347,7 +347,7 @@ function sessionOriginRepos(record: ShipRecord | undefined): string[] {
 /**
  * Fail-closed origin gate: true unless `repo` (case-insensitive) is one of the repos the
  * session record itself proves it worked in. A session proving no origins (no `workRepos`,
- * no labelled plan repo — e.g. recorded before `workRepos` existed) mismatches every repo,
+ * no labelled plan repo - e.g. recorded before `workRepos` existed) mismatches every repo,
  * so bind/mark-merged refuse it even when GitHub verifies the PR.
  */
 /** Distinct diagnostic when the record carries origin proof but every entry is invalid (vs no proof at all). */
@@ -2024,7 +2024,7 @@ async function stepRun(ctx: Ctx): Promise<Output> {
 // Pinned on first successful resolution per lexical path (realpath + dev/ino via an
 // open fd) and never re-derived from the candidate pathname: a whole-call rename
 // swap of the sessions dir fails the inode check until the real dir is restored.
-// A pinned dir that was deleted (not renamed — /proc fd link shows "(deleted)")
+// A pinned dir that was deleted (not renamed - /proc fd link shows "(deleted)")
 // may be legitimately recreated and re-pinned.
 interface SessionsPin {
 	real: string;
@@ -2174,7 +2174,7 @@ function closeSessionsPins(): void {
 		lastSessionsPins.delete(lexical);
 		lastPinAtBoundary.delete(lexical);
 	}
-	// F-6: also close pins dropped mid-invocation into lastSessionsPins (missing/inode-changed pathname) — they are no longer in sessionsPins, so without this their fds leak past the invocation boundary, one per distinct lexical path.
+	// F-6: also close pins dropped mid-invocation into lastSessionsPins (missing/inode-changed pathname) - they are no longer in sessionsPins, so without this their fds leak past the invocation boundary, one per distinct lexical path.
 	for (const pin of lastSessionsPins.values()) {
 		try {
 			closeSync(pin.fd);
@@ -2188,7 +2188,7 @@ function closeSessionsPins(): void {
 	poisonedPins.clear();
 	// F-6: clear stale anchor-failure so a later symlink failure cannot surface it.
 	sessionsPinFailure = undefined;
-	// F-8: do NOT clear anchorResetConsumed here — the one-shot reset stays consumed
+	// F-8: do NOT clear anchorResetConsumed here - the one-shot reset stays consumed
 	// for the process while the env var remains set; runShip clears it only when the
 	// env var is no longer "1" at invocation start (fresh operator action in a new process).
 }
@@ -2215,7 +2215,7 @@ function sessionsFailureOutput(reason: string): Output {
 	// Consume the failure so a later unrelated refusal in the same invocation cannot surface it (F-6).
 	const failure = sessionsPinFailure;
 	sessionsPinFailure = undefined;
-	// F-6: surfacing a failure burns the one-shot reset for this process —
+	// F-6: surfacing a failure burns the one-shot reset for this process -
 	// otherwise it stays armed until a successful pin and a later attacker
 	// mirror (anchor deleted, dir swapped) could re-anchor and stick.
 	// Recovery needs a fresh operator action (env unset, then set again).
@@ -2224,7 +2224,7 @@ function sessionsFailureOutput(reason: string): Output {
 		? { ok: false, done: false, reason: `${reason}: ${failure}`, next: failure }
 		: { ok: false, done: false, reason };
 }
-/** Anchors (dev/ino) this process proved deleted via its fd; only boundary-proven deletions (boundary=true, recorded at an invocation end) may replace the persistent anchor — a deletion proven mid-invocation from an active pin never does (F-4). */
+/** Anchors (dev/ino) this process proved deleted via its fd; only boundary-proven deletions (boundary=true, recorded at an invocation end) may replace the persistent anchor - a deletion proven mid-invocation from an active pin never does (F-4). */
 const provenDeletedPins = new Map<string, { dev: number; ino: number; boundary: boolean }>();
 function anchorPath(lexical: string): string {
 	return join(dirname(lexical), ".sessions-anchor.json");
@@ -2266,7 +2266,7 @@ function readAnchor(lexical: string): SessionsAnchor | null | undefined {
 }
 function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean): boolean {
 	// F-11: never write the anchor without O_NOFOLLOW (a pathname atomic write could follow a swapped-in symlink).
-	// F-7: atomic temp+rename/link with full-write verification — never ftruncate the live anchor,
+	// F-7: atomic temp+rename/link with full-write verification - never ftruncate the live anchor,
 	// so a partial write or crash cannot leave a truncated anchor and concurrent readers never see one.
 	if (constants.O_NOFOLLOW === undefined) return false;
 	const dir = dirname(lexical);
@@ -2375,7 +2375,7 @@ function sessionsPin(): SessionsPin | undefined {
 	const lexical = resolve(join(defaultStateDir(), "sessions"));
 	let cached = sessionsPins.get(lexical);
 	// F-7: a pin proven deleted mid-invocation latches for the rest of the invocation
-	// even when the operator reset is armed — falling through to re-anchor whatever now
+	// even when the operator reset is armed - falling through to re-anchor whatever now
 	// sits at the pathname is exactly the mid-call mirror swap the latch exists to stop.
 	// The reset recovers at the next invocation boundary (poisonedPins cleared there).
 	if (poisonedPins.has(lexical)) return undefined;
@@ -2390,7 +2390,7 @@ function sessionsPin(): SessionsPin | undefined {
 		}
 		sessionsPins.delete(lexical);
 		cached = undefined;
-		// F-7: latched above — never fall through to re-pin/re-anchor in this invocation.
+		// F-7: latched above - never fall through to re-pin/re-anchor in this invocation.
 		return undefined;
 	}
 	let lst: ReturnType<typeof lstatSync>;
@@ -2421,7 +2421,7 @@ function sessionsPin(): SessionsPin | undefined {
 			if (sessionsAnchorReset()) anchorResetConsumed = true;
 			return cached;
 		}
-		// F-9: pathname inode changed — drop the stale pin (fd closed, F-10) and
+		// F-9: pathname inode changed - drop the stale pin (fd closed, F-10) and
 		// remember it for anchor replacement; do not pin the old inode forever.
 		if (pinWasDeleted(cached))
 			provenDeletedPins.set(lexical, { dev: cached.dev, ino: cached.ino, boundary: false });
@@ -2434,7 +2434,7 @@ function sessionsPin(): SessionsPin | undefined {
 		burnAnchorReset();
 		return undefined;
 	}
-	// F-6: no symlink component (except exact OS links) anywhere, ancestors included —
+	// F-6: no symlink component (except exact OS links) anywhere, ancestors included -
 	// a pre-planted ancestor symlink makes lexical/real/anchor all resolve to the attacker dir.
 	// A symlink refusal is not an anchor failure: clear any reason explicitly (F-6).
 	if (hasSymlinkComponent(lexical)) {
@@ -2519,7 +2519,7 @@ function sessionsPin(): SessionsPin | undefined {
 				anchorResetConsumed = true;
 			}
 			// F-5: a missing anchor is never bootstrapped from whatever dir sits at the
-			// pathname (empty or not) — only the operator reset re-anchors (F-6);
+			// pathname (empty or not) - only the operator reset re-anchors (F-6);
 			// deleting the anchor + installing an empty mirror cannot self-anchor.
 		} else if (
 			!sessionsAnchorReset() ||
@@ -3070,12 +3070,12 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					prRepo(validatedEntry)?.toLowerCase() === repo.toLowerCase()
 				);
 			});
-		// F-8: never report a match from snapshot bytes alone — the named PR must
+		// F-8: never report a match from snapshot bytes alone - the named PR must
 		// verify on GitHub (head + url repo) when a GitHub client is available.
 		let liveOk = false;
 		let historyOk = false;
 		if ((liveMatches || historyMatches) && github) {
-			// F-9: verify the matched entry's own head — the live PR's head when
+			// F-9: verify the matched entry's own head - the live PR's head when
 			// the live slot matches, else every matching history entry's head.
 			// A null/different live PR must neither skip nor spuriously fail it.
 			const { status, authUser } = cachedVerify();
@@ -3094,7 +3094,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					)
 						historyEntries.push({ entry: entry as Record<string, unknown>, pr: validatedEntry });
 				}
-			// F-8: verify the reported entry like bind/mark-merged — head, author
+			// F-8: verify the reported entry like bind/mark-merged - head, author
 			// continuity, authenticated user, non-fork, and record-proven origin.
 			// F-4: GitHub only reports the current head, so with several archived binds of this PR ([A,B]) at least one matching entry must verify (some, not every); the live slot is verified on its own so a verified history entry never launders an unverified live claim (and vice versa below).
 			// F-6: verify against GitHub's authoritative full head with the legacy
@@ -3111,9 +3111,9 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				// like mark-merged, head/url + status.author === authenticated user verifies it.
 				(entry.author === undefined || status.author.toLowerCase() === entry.author.toLowerCase());
 			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive) : false;
-			// F-9: verify the live slot and history independently — a live slot naming this PR but failing verification (stale/author-less) must not suppress a history entry that verifies; report whichever slot verified.
+			// F-9: verify the live slot and history independently - a live slot naming this PR but failing verification (stale/author-less) must not suppress a history entry that verifies; report whichever slot verified.
 			// F-5: a finished history entry's recorded merge provenance must match GitHub
-			// when present — a forged mergedAt/merge attempt copying a genuine PR ref
+			// when present - a forged mergedAt/merge attempt copying a genuine PR ref
 			// must not verify on ref fields (incl. public author) alone.
 			const verifyHistory = (h: { entry: Record<string, unknown>; pr: PrRef }): boolean => {
 				if (!verifyEntry(h.pr)) return false;
@@ -3370,7 +3370,7 @@ async function runShipInner(
 	const present = (value: string | undefined): value is string =>
 		value !== undefined && value.trim() !== "";
 	// F-9: a value flag with a missing/empty value, or one that swallowed the
-	// next flag as its value, is a usage error — never a silent default.
+	// next flag as its value, is a usage error - never a silent default.
 	for (const [flag, value] of [
 		["--state", state],
 		["--cwd", cwd === process.cwd() ? undefined : cwd],
