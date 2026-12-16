@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { defaultStateDir, type SessionRecord } from "../claude/state.ts";
 import { createDecisions } from "../decisions/gate.ts";
 import { DEFAULT_DECISIONS_CONFIG } from "../decisions/types.ts";
@@ -3196,10 +3196,19 @@ describe("session↔PR binding commands", () => {
 		process.env.ULTRATHINK_STATE_DIR = bindStateDir;
 	});
 	afterEach(() => {
+		// F-4: the anchor key lives in the state dir's parent (hashed name);
+		// remove it before restoring the env so it does not leak into $HOME.
+		try { rmSync(anchorKeyPathForTest(), { force: true }); } catch { /* already gone */ }
 		if (prevStateDir === undefined) delete process.env.ULTRATHINK_STATE_DIR;
 		else process.env.ULTRATHINK_STATE_DIR = prevStateDir;
 		rmSync(bindStateDir, { recursive: true, force: true });
 	});
+	/** Mirrors production anchorKeyPath(): hashed key in dirname(dirname(sessions)). */
+	function anchorKeyPathForTest(): string {
+		const lexical = resolve(join(defaultStateDir(), "sessions"));
+		const tag = createHash("sha256").update(lexical).digest("hex").slice(0, 16);
+		return join(dirname(dirname(lexical)), `.sessions-anchor-${tag}.key`);
+	}
 	const sessionsDir = () => join(defaultStateDir(), "sessions");
 	const bindPath = () => join(sessionsDir(), "s.json");
 	function seedSession(shipSection?: Record<string, unknown>): void {
@@ -3230,7 +3239,7 @@ describe("session↔PR binding commands", () => {
 		const sdir = sessionsDir();
 		const dstat = lstatSync(sdir);
 		const pstat = lstatSync(bindStateDir);
-		const keyPath = join(bindStateDir, ".sessions-anchor.key");
+		const keyPath = anchorKeyPathForTest();
 		let keyHex: string;
 		try { keyHex = readFileSync(keyPath, "utf8").trim(); } catch {
 			keyHex = randomBytes(32).toString("hex");
@@ -4193,11 +4202,9 @@ describe("session↔PR binding commands", () => {
 			// F-5/F-6: env alone never re-anchors over a present corrupt anchor; the operator removes it first, then the reset re-anchors the missing-anchor case.
 			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
 			rmSync(join(bindStateDir, ".sessions-anchor.json"));
-			// F-7: the failed attempt above latches the one-shot reset consumed for this process — deleting the corrupt anchor afterwards must not re-anchor in the same process; a fresh process (env unset, then set) recovers.
-			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
-			delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
-			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
-			process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
+			// F-7: merely surfacing the earlier failure must not burn the
+			// one-shot reset — deleting the corrupt anchor afterwards
+			// re-anchors in the same process under the reset env.
 			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true, pr: { number: 7 } });
 		} finally { delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET; }
 		const recovered = JSON.parse(readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8"));

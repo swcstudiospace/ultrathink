@@ -238,8 +238,27 @@ function writeRecordConfined(
 				const lstPre = lstatSync(statePath);
 				if (lstPre.isSymbolicLink() || !lstPre.isFile() || lstPre.dev !== bound.dev || lstPre.ino !== bound.ino)
 					throw new Error("record inode changed");
+				// F-11: Node has no fd-relative renameat, so the lexical rename
+				// is not bound by dirFd; revalidate confinement via the held
+				// dirFd and the bound parent/temp inodes after the rename and
+				// roll back (unlink the landed destination) on mismatch.
 				renameSync(tmp, statePath);
 				landed = true;
+				{
+					if (dirFd !== undefined && bound.dirDev !== undefined && bound.dirIno !== undefined) {
+						const dst = fstatSync(dirFd);
+						if (!dst.isDirectory() || dst.dev !== bound.dirDev || dst.ino !== bound.dirIno)
+							throw new Error("record parent changed after rename");
+					}
+					if (bound.dirDev !== undefined && bound.dirIno !== undefined) {
+						const dlst = lstatSync(dir);
+						if (dlst.isSymbolicLink() || !dlst.isDirectory() || dlst.dev !== bound.dirDev || dlst.ino !== bound.dirIno)
+							throw new Error("record parent changed after rename");
+					}
+					const post = lstatSync(statePath);
+					if (post.isSymbolicLink() || !post.isFile() || post.dev !== tst.dev || post.ino !== tst.ino)
+						throw new Error("record destination changed after rename");
+				}
 				// Fsync the already-validated O_NOFOLLOW dir fd when held; never reopen the pathname,
 				// which a swapped-in symlink dir would follow (F-8).
 				try {
@@ -248,7 +267,10 @@ function writeRecordConfined(
 				} catch { /* best effort */ }
 				return true;
 			} catch {
-				if (!landed) { try { unlinkSync(tmp); } catch { /* temp already gone */ } }
+				// F-11: a landed-but-misdirected rename is rolled back at the
+				// destination pathname; otherwise only the temp name remains.
+				if (landed) { try { unlinkSync(statePath); } catch { /* destination already gone */ } landed = false; }
+				else { try { unlinkSync(tmp); } catch { /* temp already gone */ } }
 				return false;
 			} finally {
 				if (tmpFd !== undefined) closeSync(tmpFd);

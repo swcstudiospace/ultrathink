@@ -2121,8 +2121,10 @@ function sessionsFailureOutput(reason: string): Output {
 	// Consume the failure so a later unrelated refusal in the same invocation cannot surface it (F-6).
 	const failure = sessionsPinFailure;
 	sessionsPinFailure = undefined;
-	// F-7: an anchor failure surfacing while the reset env is present latches the one-shot reset consumed for this process, so a later call (after e.g. the corrupt anchor is deleted) cannot re-anchor whatever then sits at the pathname; runShip re-arms only once the env var is absent.
-	if (failure !== undefined && process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET === "1") anchorResetConsumed = true;
+	// F-7: surfacing a failure does not consume the one-shot reset — only a
+	// successful re-anchor in sessionsPin() does (anchorResetConsumed = true
+	// there). Latching here would burn the reset on an unrelated corrupt-anchor
+	// failure and block a later legitimate recovery in a long-lived importer.
 	return failure
 		? { ok: false, done: false, reason: `${reason}: ${failure}`, next: failure }
 		: { ok: false, done: false, reason };
@@ -2204,7 +2206,15 @@ function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean):
 					existing.real === anchor.real && existing.pdev === anchor.pdev && existing.pino === anchor.pino
 				);
 			}
-			try { unlinkSync(tmp); } catch { /* linked; temp name now redundant */ }
+			// F-5: the linked temp name is redundant but must not be left behind;
+			// retry the unlink and, if it still exists, report failure (landed
+			// stays false so the finally block retries cleanup).
+			let cleaned = false;
+			for (let attempt = 0; attempt < 3 && !cleaned; attempt++) {
+				try { unlinkSync(tmp); cleaned = true; }
+				catch (error) { if ((error as { code?: string })?.code === "ENOENT") cleaned = true; }
+			}
+			if (!cleaned) { landed = false; return false; }
 		}
 		try { const dfd = openSync(dir, constants.O_RDONLY ?? 0); try { fsyncSync(dfd); } catch { /* best effort */ } closeSync(dfd); } catch { /* best effort */ }
 		return true;
@@ -2695,7 +2705,14 @@ function stepBound(ctx: Ctx): Output {
 	// continuity + session origin) before reporting it, so a trusted-looking mirror
 	// record cannot launder a format-valid forged PR through `bound`.
 	const pr = validatedPrRef(record.ship?.pr);
-	if (!pr) return { ok: true, done: true, pr: null };
+	if (!pr) {
+		// F-10: a present-but-invalid stored PR is not "no PR bound" — fail so
+		// callers probing `bound` can detect a corrupt/forged binding.
+		const rawPr = record.ship?.pr;
+		if (rawPr !== undefined && rawPr !== null)
+			return { ok: false, done: false, reason: "PR not verified on GitHub" };
+		return { ok: true, done: true, pr: null };
+	}
 	const repo = prRepo(pr);
 	const github = ctx.deps.github(ctx.cwd);
 	const authUser = authenticatedGhUser(github);
@@ -2740,6 +2757,16 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 	}
 	const matches: { session: string; where: "current" | "history" }[] = [];
 	let skipped = 0;
+	// F-8: verify GitHub once per find (status + authenticated user are pure
+	// functions of repo/prNumber for this run), not once per matching file.
+	let verifyCache: { status: PrStatus | undefined; authUser: string | undefined } | undefined;
+	const cachedVerify = () => {
+		if (!verifyCache)
+			verifyCache = github
+				? { status: github.prStatus(prNumber, repo), authUser: authenticatedGhUser(github) }
+				: { status: undefined, authUser: undefined };
+		return verifyCache;
+	};
 	for (const name of names) {
 		if (!name.endsWith(".json")) continue;
 		let preSt: ReturnType<typeof lstatSync>;
@@ -2815,8 +2842,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			// F-9: verify the matched entry's own head — the live PR's head when
 			// the live slot matches, else every matching history entry's head.
 			// A null/different live PR must neither skip nor spuriously fail it.
-			const status = github.prStatus(prNumber, repo);
-			const authUser = authenticatedGhUser(github);
+			const { status, authUser } = cachedVerify();
 			const historyEntries: PrRef[] = [];
 			if (Array.isArray(ship?.history))
 				for (const entry of ship.history) {
@@ -2863,9 +2889,13 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				continue;
 			}
 		}
+		// F-6: with no GitHub client, report snapshot matches symmetrically:
+		// a live match is "current" (not silently dropped), a history match "history".
+		const effectiveLive = github ? liveOk : liveMatches;
+		const effectiveHistory = github ? historyOk : historyMatches;
 		// A finished live PR (merged/blocked, not yet archived by a rebind) is history, not the active binding.
-		if (liveOk && !isFinished(ship)) matches.push({ session, where: "current" });
-		else if (liveOk || (github ? historyOk : historyMatches)) matches.push({ session, where: "history" });
+		if (effectiveLive && !isFinished(ship)) matches.push({ session, where: "current" });
+		else if (effectiveLive || effectiveHistory) matches.push({ session, where: "history" });
 	}
 	return { ok: true, done: true, matches, ...(skipped > 0 ? { skipped } : {}) };
 }
@@ -3032,8 +3062,8 @@ async function runShipInner(
 	let mergeSha: string | undefined;
 	for (let i = 0; i < rest.length; i++) {
 		const arg = rest[i];
-		if (arg === "--state") state = rest[++i];
-		else if (arg === "--cwd") cwd = rest[++i] ?? cwd;
+		if (arg === "--state") state = rest[++i] ?? "";
+		else if (arg === "--cwd") cwd = rest[++i] ?? "";
 		else if (arg === "--ignore-gsd") ignoreGsd = true;
 		else if (arg === "--approve") approve = true;
 		else if (arg === "--strict-preflight") strictPreflight = true;
@@ -3062,6 +3092,19 @@ async function runShipInner(
 	});
 	const present = (value: string | undefined): value is string =>
 		value !== undefined && value.trim() !== "";
+	// F-9: a value flag with a missing/empty value, or one that swallowed the
+	// next flag as its value, is a usage error — never a silent default.
+	for (const [flag, value] of [
+		["--state", state], ["--cwd", cwd === process.cwd() ? undefined : cwd],
+		["--owner", owner], ["--evidence", evidence], ["--owner-override", overrideReason],
+		["--phase", repairPhase], ["--session", repairSession], ["--reason", repairReason],
+		["--repo", repo], ["--pr", prNumber], ["--head", head], ["--base", base],
+		["--url", url], ["--sessions-dir", sessionsDir], ["--merged-at", mergedAt],
+		["--merge-sha", mergeSha],
+	] as [string, string | undefined][]) {
+		if (value === "" || value?.startsWith("--"))
+			return usageError(`${flag} needs a value`);
+	}
 	if (command === "phase") {
 		if (subcommand === "verify") {
 			if (!present(repairSession)) return usageError("phase verify needs --session <sessionId>");
