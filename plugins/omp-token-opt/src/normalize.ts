@@ -48,7 +48,7 @@ const EMOJI_PRESENTATION_RE = unicodeRegExp("\\p{Emoji_Presentation}");
 const WIDE_RE = unicodeRegExp("\\p{East_Asian_Width=Wide}|\\p{East_Asian_Width=Fullwidth}");
 
 function hasProperty(re: RegExp | null, cp: number): boolean {
-	if (re === null || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return false;
+	if (re === null || cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return false;
 	return re.test(String.fromCodePoint(cp));
 }
 

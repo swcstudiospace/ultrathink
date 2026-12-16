@@ -59,9 +59,8 @@ function skimStat(path: string): { mtimeMs: number; size: number; dev: number; i
 
 /** Hash stored for an archived path, or null when unarchived (F-2): callers pass it back as `expectedHash` to pin a span to that exact version. */
 export function skimHashOf(path: string): string | null {
-	// F-6: never publish a hash for a stat-less entry - it can never be served, and a caller-supplied pin must not become proof of freshness.
 	const e = skimArchive.get(canonicalSkimPath(path));
-	return e !== undefined && e.stat !== null ? e.hash : null;
+	return e !== undefined ? e.hash : null;
 }
 
 /** Evict stat-less entries (F-4): they carry no on-disk pin, so a script that ran (even one constructing the target path dynamically, evading mention scans) may have superseded them; stat-pinned entries re-validate at span time and survive. */
@@ -99,9 +98,8 @@ export function rememberSkim(
 			? Math.min(maxBody, SKIM_ARCHIVE_MAX_BODY)
 			: SKIM_ARCHIVE_MAX_BODY;
 	const body = original.length > bound ? original.slice(0, bound) : original;
-	// F-6: stat-less bodies are never archived. With no on-disk pin a fragmented-path mutation evading mention eviction could stale the archive undetectably, and readSkimSpan serves no stat-less entry.
+	// Stat-less (virtual/resolver-blind) bodies are archived with a null stat; readSkimSpan serves them only under an exact expectedHash pin while the path stays unresolved.
 	const stat = skimStat(path);
-	if (stat === null) return;
 	const key = canonicalSkimPath(path);
 	if (skimArchive.has(key)) skimArchive.delete(key);
 	// Reuse the caller's already-computed skim hash (F-5) instead of re-hashing the same subject.
@@ -271,18 +269,10 @@ export function readSkimSpan(
 		// Stat-less entries (virtual/resolver-blind paths) serve only under an
 		// exact expectedHash pin (checked above) and only while the path stays
 		// unresolved: no pin means no proof this archive is the version asked
-		// for, and a path that has since appeared on disk stales the entry
-		// (its stat cannot be pinned against the archive-time stat, which
-		// never existed). Fail closed for this call without destroying the
-		// entry (F-5).
-		// Stat-less entries serve only under an exact expectedHash pin (checked
-		// above) and only while the path stays unresolved on disk: a path that
-		// has since appeared stales the entry. Fail closed without destroying it.
-		// F-4: a caller-supplied expectedHash plus a failing statSync proves nothing
-		// about freshness (the hash is published in the skim marker, and a file
-		// mutated via a dynamically constructed path evading mention eviction may
-		// still not stat from here). Stat-less entries are never served.
-		return null;
+		// for, and a path that has since appeared on disk stales the entry.
+		// Fail closed for this call without destroying the entry (F-5).
+		if (expectedHash === undefined) return null;
+		if (skimStat(key) !== null) return null;
 	}
 	const body = entry.body;
 	// Truncated archive (F-7): spans reaching past the retained prefix fail closed

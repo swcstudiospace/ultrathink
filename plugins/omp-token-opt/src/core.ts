@@ -2192,9 +2192,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 									isKeycapBase(prevCp) ||
 									(prevCp === 0xfe0f &&
 										prev2Cp >= 0 &&
-										LETTER_LIKE_RE.test(String.fromCodePoint(prev2Cp)) ||
-										isEmojiCodePoint(prev2Cp) ||
-										isKeycapBase(prev2Cp)));
+										(LETTER_LIKE_RE.test(String.fromCodePoint(prev2Cp)) ||
+											isEmojiCodePoint(prev2Cp) ||
+											isKeycapBase(prev2Cp))));
 							const afterZwjLetter =
 								prevCp === 0x200d &&
 								prev2Cp >= 0 &&
@@ -2481,20 +2481,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 							? cappedClaim
 							: lineCapDropped
 						: flagOffPreOmitted > 0
-							? ((): number => {
-									const mre = /\n… omitted (\d+) chars …\n/g;
-									let best: RegExpExecArray | null = null;
-									let bestDev = Infinity;
-									let mm2: RegExpExecArray | null;
-									while ((mm2 = mre.exec(normalized)) !== null) {
-										const h = mm2.index;
-										const t = normalized.length - mm2.index - mm2[0].length;
-										const dev = Math.abs(h - (h + t) * 0.6) + Math.abs(t - (h + t) * 0.4);
-										if (dev < bestDev) { bestDev = dev; best = mm2; }
-									}
-									const claimed = best ? Number(best[1]) : NaN;
-									return Number.isSafeInteger(claimed) && claimed >= flagOffPreOmitted ? claimed : flagOffPreOmitted;
-								})()
+							? flagOffPreOmitted
 							: -1;
 				const shrunkSpan =
 					cappedLines.length > spanCap ? recutMarkedOmitted(cappedLines, spanCap, spanPrior) : cappedLines;
@@ -2750,10 +2737,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						// Flag-off oversize errors book like every other emission (F-6): repeated
 						// oversize errors spend emitted tokens instead of bypassing the budget.
 						// F-4: an intact ESC/C1/CR payload in the head/tail is sanitized, not shipped.
+						const errEmissionOff = b.truncated ? emissionInfoFromBounded(b, cap) : null;
+						const errTextOff = errEmissionOff ? errEmissionOff.text : headTailWithin(b.text, cap);
 						const emitted = sanitizeFlagOff(
-							b.truncated ? emissionInfoFromBounded(b, cap).text : headTailWithin(b.text, cap),
+							errTextOff,
 							cap,
-							b.truncated ? emissionInfoFromBounded(b, cap).omitted : undefined,
+							errEmissionOff ? errEmissionOff.omitted : genuineMarkedOmitted(errTextOff),
 						);
 						const errBaseline = Math.ceil(b.length / 4);
 						bookTelescoped(errBaseline, errBaseline, emitted);
@@ -2776,10 +2765,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const ets = event.texts;
 						if (ets.length > 0 && ets.every((t) => typeof t === "string")) {
 							const be = boundedJoined(ets as string[], capE, capE);
+							const errEmissionE = be.truncated ? emissionInfoFromBounded(be, capE) : null;
+							const errTextE = errEmissionE ? errEmissionE.text : headTailWithin(be.text, capE);
 							const emittedE = sanitizeFlagOff(
-								be.truncated ? emissionInfoFromBounded(be, capE).text : headTailWithin(be.text, capE),
+								errTextE,
 								capE,
-								be.truncated ? emissionInfoFromBounded(be, capE).omitted : undefined,
+								errEmissionE ? errEmissionE.omitted : genuineMarkedOmitted(errTextE),
 							);
 							const beBaseline = Math.ceil(be.length / 4);
 							bookTelescoped(beBaseline, beBaseline, emittedE);
@@ -3141,10 +3132,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						: null;
 				if (rb) {
 					// Flag-off fail-closed retry books its emission too (F-6), like the error branch.
+					const rbEmission = rb.truncated ? emissionInfoFromBounded(rb, cap) : null;
+					const rbText = rbEmission ? rbEmission.text : headTailWithin(rb.text, cap);
 					const emitted = sanitizeFlagOff(
-						rb.truncated ? emissionInfoFromBounded(rb, cap).text : headTailWithin(rb.text, cap),
+						rbText,
 						cap,
-						rb.truncated ? emissionInfoFromBounded(rb, cap).omitted : -1,
+						rbEmission ? rbEmission.omitted : genuineMarkedOmitted(rbText),
 					);
 					const rbBaseline = Math.ceil(rb.length / 4);
 					bookTelescoped(rbBaseline, rbBaseline, emitted);
