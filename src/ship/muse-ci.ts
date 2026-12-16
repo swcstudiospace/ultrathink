@@ -236,21 +236,40 @@ function parseLocalDiffNames(stdout: string): string[] {
 	return stdout.split("\n").filter((p) => p.length > 0);
 }
 
-/** F-10: line spans (covering old- and new-side) of each hunk in a unified patch. */
-function touchedRangesFromPatch(patch: string): { lineStart: number; lineEnd: number }[] {
+/**
+ * F-8/F-10: one single-line range per +/- changed line of each hunk, in
+ * that line's own coordinate system ('-' = old side, '+' = new side).
+ * Context lines emit nothing, and old/new spans are never merged into
+ * one interval spanning the gap between coordinate systems. Added-file
+ * hunks (@@ -0,0 +1,N @@) yield '+' ranges from line 1 and deletions
+ * (@@ -N,M +0,0 @@) yield '-' ranges from their old lines, so neither
+ * collapses to lineStart 0.
+ */
+export function touchedRangesFromPatch(patch: string): { lineStart: number; lineEnd: number }[] {
 	const out: { lineStart: number; lineEnd: number }[] = [];
+	let oldLine = 0;
+	let newLine = 0;
+	let inHunk = false;
 	for (const line of patch.split("\n")) {
-		const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
-		if (!m) continue;
-		const oldStart = Number(m[1]);
-		const oldCount = m[2] === undefined ? 1 : Number(m[2]);
-		const newStart = Number(m[3]);
-		const newCount = m[4] === undefined ? 1 : Number(m[4]);
-		const lineStart = Math.min(oldStart, newStart);
-		out.push({
-			lineStart,
-			lineEnd: Math.max(lineStart, oldStart + oldCount - 1, newStart + newCount - 1),
-		});
+		const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+		if (m) {
+			oldLine = Number(m[1]);
+			newLine = Number(m[2]);
+			inHunk = true;
+			continue;
+		}
+		if (!inHunk || line.length === 0) continue;
+		if (line.startsWith("+")) {
+			if (newLine >= 1) out.push({ lineStart: newLine, lineEnd: newLine });
+			newLine++;
+		} else if (line.startsWith("-")) {
+			if (oldLine >= 1) out.push({ lineStart: oldLine, lineEnd: oldLine });
+			oldLine++;
+		} else if (line.startsWith(" ")) {
+			oldLine++;
+			newLine++;
+		}
+		// "\\ No newline at end of file" markers touch no line.
 	}
 	return out;
 }
@@ -316,7 +335,16 @@ function armAutoMergeWithGh(input: {
 		{ cwd: input.cwd, timeoutMs: input.timeoutMs },
 	);
 	if (arm.exitCode !== 0) {
-		return { ok: false, error: short(`gh pr merge --auto failed: ${arm.stderr || arm.stdout}`) };
+		// F-12: classify on the RAW stderr before short() collapses it
+		// (collapsing would forge a first-line gh:/JSON auth shape out
+		// of an echoed later line); report the canonical shape only on
+		// a genuine credential rejection so armAndReport's remint fires.
+		return {
+			ok: false,
+			error: isCheckAuthFailure(arm.stderr)
+				? "gh: Bad credentials (HTTP 401)"
+				: short(`gh pr merge --auto failed: ${arm.stderr || arm.stdout}`),
+		};
 	}
 	const view = input.run(
 		["gh", "pr", "view", String(input.prNumber), "--json", "state,autoMergeRequest"],
@@ -779,9 +807,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// of silently contributing no evidence and latching the finding.
 			if ((!listing || listing.exitCode !== 0) && input.bot) {
 				// F-10: scan both streams (gh may put the JSON body on either).
+				// F-12: classify on stderr only - stdout carries the
+				// @json filename listing (PR-controlled names must never
+				// drive a token remint/replay via an echoed phrase).
 				const authFailure =
-					listing !== undefined &&
-					isCheckAuthFailure(`${listing.stderr}\n${listing.stdout}`);
+					listing !== undefined && isCheckAuthFailure(listing.stderr);
 				// F-13/F-9: refresh only on auth failure, near-expiry, or
 				// unknown expiry; replay the compare ONLY when a refresh
 				// actually landed. A known-fresh non-auth failure is not
@@ -1198,7 +1228,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					if (armedOid && armedOid.toLowerCase() !== finalHead.toLowerCase()) {
 						const disabled = disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 						return {
-							status: "blocked",
+							// F-11: a failed disable is NOT a safe hold - report
+							// "failed" so callers never treat a possibly-armed
+							// unreviewed head as blocked/safe.
+							status: disabled ? "blocked" : "failed",
 							headSha: finalHead,
 							rounds,
 							reason: disabled
@@ -1221,7 +1254,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					? true
 					: disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 				return {
-					status: "blocked",
+					// F-11: failed disable => "failed", never the safe-hold status.
+					status: disabled ? "blocked" : "failed",
 					headSha: finalHead,
 					rounds,
 					reason: disabled
@@ -1495,7 +1529,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// The same hour-lapse that kills the verdict post would strand a
 			// fix commit whose push is rejected mid-loop: refresh once and
 			// retry before reporting the round as failed.
-			if (push.exitCode !== 0 && isGitAuthFailure(`${push.stderr}\n${push.stdout}`)) {
+			// F-12: git reports credential failures on stderr; stdout is
+			// not git's own anchored error stream.
+			if (push.exitCode !== 0 && isGitAuthFailure(push.stderr)) {
 				console.error(
 					`muse-ci: credential rejected pushing fix round ${round}; re-minting and retrying`,
 				);

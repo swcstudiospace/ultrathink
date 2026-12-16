@@ -61,9 +61,10 @@ export type MuseCheckResult = { ok: true } | { ok: false; error: string; authFai
  * can mint a fresh token and retry, and so the orchestrator can tell a
  * re-runnable posting loss from a genuine review failure.
  */
-// F-12: narrowed to gh's exact credential-rejection shape. Broad
-// "401 … unauthorized" shapes matched echoed/PR-controlled bodies.
-const AUTH_FAILURE_PATTERN = /\bbad credentials\b(?:\s*\(http\s*401\))?/i;
+// F-12: narrowed to gh's exact credential-rejection shapes only (see
+// isCheckAuthFailure). Broad "401 … unauthorized" shapes, and the phrase
+// appearing anywhere later in a line/body, matched echoed/PR-controlled
+// bodies and forced token remints/replays.
 
 /** First non-empty line, for display and for auth classification. */
 function firstLine(text: string): string {
@@ -83,9 +84,27 @@ function firstLine(text: string): string {
 export function isCheckAuthFailure(text: string): boolean {
 	return text.split("\n").some((line) => {
 		const trimmed = line.trim();
-		if (/^(?:gh|GraphQL):/i.test(trimmed) && AUTH_FAILURE_PATTERN.test(trimmed)) return true;
-		if (/"message"\s*:\s*"[^"]*\bbad credentials\b/i.test(line)) return true;
-		if (trimmed.startsWith("{") && AUTH_FAILURE_PATTERN.test(trimmed)) return true;
+		// F-12: exact shapes only - the phrase anywhere later in a
+		// gh:/GraphQL: line, or inside a longer JSON message value, is
+		// echoed/PR-controlled content and must not force a remint/replay.
+		if (/^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i.test(trimmed))
+			return true;
+		if (/^"message"\s*:\s*"Bad credentials"\s*,?$/.test(trimmed)) return true;
+		if (trimmed.startsWith("{")) {
+			try {
+				const parsed: unknown = JSON.parse(trimmed);
+				if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+					const msg = (parsed as { message?: unknown }).message;
+					if (
+						typeof msg === "string" &&
+						/^Bad credentials\s*(?:\(HTTP\s*401\))?\.?$/i.test(msg.trim())
+					)
+						return true;
+				}
+			} catch {
+				// Not a JSON object line: no auth evidence.
+			}
+		}
 		return false;
 	});
 }

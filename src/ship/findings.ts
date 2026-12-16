@@ -477,7 +477,10 @@ export function reconcileRound(
 		if (valid.length === 0) return false;
 		const fStart = finding.location?.lineStart ?? finding.location?.lineEnd;
 		const fEnd = finding.location?.lineEnd ?? finding.location?.lineStart;
-		if (fStart === undefined || fEnd === undefined) return true; // path-only: any hunk in file
+		// F-9: path-only findings have no flagged line for a hunk to overlap,
+		// so a ranges channel can never clear them (same-file membership is
+		// not touched flagged lines/hunks, per docs/review-rubric.md).
+		if (fStart === undefined || fEnd === undefined) return false;
 		return valid.some((r) => r.lineStart <= fEnd && fStart <= r.lineEnd);
 	};
 	for (const finding of ledger.findings) {
