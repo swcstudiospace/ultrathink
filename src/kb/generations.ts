@@ -648,6 +648,8 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 					if (skip) continue;
 					paths.add(`${full}/${q.slice(targetMainRel.length + 1)}`);
 					const qe = mainTree.get(q) as HeadTreeEntry;
+					if (qe.mode === "120000") symlinks.add(`${full}/${q.slice(targetMainRel.length + 1)}`);
+					if (qe.mode === "160000") gitlinks.add(`${full}/${q.slice(targetMainRel.length + 1)}`);
 					if (qe.mode === "160000") {
 						const nestedFull = `${full}/${q.slice(targetMainRel.length + 1)}`;
 						const nestedRoot = join(rootAbs, ...q.split("/"));
@@ -692,6 +694,8 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 					for (const q of keysUnder(subTree, `${suffix}/`)) {
 						paths.add(`${full}/${q.slice(suffix.length + 1)}`);
 						const qe = subTree.get(q) as HeadTreeEntry;
+						if (qe.mode === "120000") symlinks.add(`${full}/${q.slice(suffix.length + 1)}`);
+						if (qe.mode === "160000") gitlinks.add(`${full}/${q.slice(suffix.length + 1)}`);
 						if (qe.mode === "160000") {
 							const nestedFull = `${full}/${q.slice(suffix.length + 1)}`;
 							const nestedRoot = join(subRoot, ...q.split("/"));
@@ -726,6 +730,8 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 				if (skip) continue;
 				paths.add(`${full}/${q.slice(targetRel.length + 1)}`);
 				const qe = tree.get(q) as HeadTreeEntry;
+				if (qe.mode === "120000") symlinks.add(`${full}/${q.slice(targetRel.length + 1)}`);
+				if (qe.mode === "160000") gitlinks.add(`${full}/${q.slice(targetRel.length + 1)}`);
 				if (qe.mode === "160000" && isInit(q)) {
 					const nestedFull = `${full}/${q.slice(targetRel.length + 1)}`;
 					collect(join(repoRoot, ...q.split("/")), qe.oid, nestedFull);
@@ -1673,7 +1679,7 @@ function gitStatusPorcelain(repoRoot: string): string {
 							for (let i = 0; i < list.length; i += 200)
 								execFileSync(
 									"git",
-									["--git-dir", statusGitDir, "update-index", flag, "--", ...list.slice(i, i + 200)],
+									["--git-dir", statusGitDir, "--literal-pathspecs", "update-index", flag, "--", ...list.slice(i, i + 200)],
 									{ env: statusEnv, maxBuffer: GIT_MAX_BUFFER },
 								);
 						}
