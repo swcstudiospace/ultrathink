@@ -74,16 +74,36 @@ describe("targetsPluginSource", () => {
 		const target = join(PLUGIN_ROOT, "src/core.ts");
 		for (const name of ["write_file", "file_edit", "WriteFile"]) {
 			expect(targetsPluginSource(name, { target_path: target }, "/tmp"), name).toBe(true);
-			expect(targetsPluginSource(name, { output_path: target, content: "x" }, "/tmp"), name).toBe(true);
+			expect(targetsPluginSource(name, { output_path: target, content: "x" }, "/tmp"), name).toBe(
+				true,
+			);
 			expect(targetsPluginSource(name, { "file-path": target }, "/tmp"), name).toBe(true);
 		}
 		// Written content naming the tree flags even when the destination is outside it.
 		expect(
-			targetsPluginSource("Write", { file_path: "/tmp/payload.py", content: `open("${join(PLUGIN_ROOT, "hooks/muse-pre-tool")}", "w")` }, "/tmp"),
+			targetsPluginSource(
+				"Write",
+				{
+					file_path: "/tmp/payload.py",
+					content: `open("${join(PLUGIN_ROOT, "hooks/muse-pre-tool")}", "w")`,
+				},
+				"/tmp",
+			),
 		).toBe(true);
-		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: "open('hooks/muse-pre-tool','w')" }, "/tmp")).toBe(true);
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.py", content: "open('hooks/muse-pre-tool','w')" },
+				"/tmp",
+			),
+		).toBe(true);
 		// Executing a script whose contents were written earlier flags from any cwd.
-		for (const command of ["python3 /tmp/payload.py", "bash ./setup.sh", "node /tmp/x.js", "./setup.sh"]) {
+		for (const command of [
+			"python3 /tmp/payload.py",
+			"bash ./setup.sh",
+			"node /tmp/x.js",
+			"./setup.sh",
+		]) {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
 		expect(targetsPluginSource("bash", { command: "python3 --version" }, "/tmp")).toBe(false);

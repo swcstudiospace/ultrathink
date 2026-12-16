@@ -515,7 +515,9 @@ function isWriteLikeTool(name: string): boolean {
 	const tokens = nameTokens(name);
 	const joined = tokens.join("");
 	if (WRITE_LIKE_TOOLS.has(joined) || WRITE_LIKE_TOOLS.has(name.toLowerCase())) return true;
-	if (tokens.some((t) => t === "write" || t === "edit" || t === "multiedit" || t === "notebookedit"))
+	if (
+		tokens.some((t) => t === "write" || t === "edit" || t === "multiedit" || t === "notebookedit")
+	)
 		return true;
 	// Single-token compounds with no separator to tokenise.
 	return (
@@ -639,8 +641,7 @@ export function targetsPluginSource(
 		"newpath",
 	]);
 	const isPathField = (field: string): boolean =>
-		PATH_FIELDS_NORMALIZED.has(normalizedFieldName(field)) ||
-		nameTokens(field).includes("path");
+		PATH_FIELDS_NORMALIZED.has(normalizedFieldName(field)) || nameTokens(field).includes("path");
 	// Interpreter/direct execution of a script file: the script's contents were written earlier (free text in a Write) and are not in this command, so executing it can target the plugin tree at runtime even when no command token mentions it.
 	const SCRIPT_EXT = /\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua)$/i;
 	const INTERPRETERS: ReadonlySet<string> = new Set([
@@ -663,7 +664,12 @@ export function targetsPluginSource(
 		const toks = shellTokens(text);
 		let i = 0;
 		while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(toks[i] ?? "")) i++;
-		while (["sudo", "env", "time", "nice", "nohup"].includes((toks[i] ?? "").toLowerCase().split("/").pop() ?? "")) i++;
+		while (
+			["sudo", "env", "time", "nice", "nohup"].includes(
+				(toks[i] ?? "").toLowerCase().split("/").pop() ?? "",
+			)
+		)
+			i++;
 		const first = (toks[i] ?? "").toLowerCase();
 		const firstBase = first.split("/").pop() ?? "";
 		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return true;
@@ -806,15 +812,6 @@ function sanitizedEnv(): Record<string, string> {
 }
 
 /** Canonical (realpath) form of `path` when it resolves into a trusted location; a lexical dirname check accepts traversal/symlink escapes to workspace binaries. Homebrew `bin` entries are symlinks into `<prefix>/Cellar/<pkg>/<version>/bin/`, so a Cellar bin reached from a trusted-dir entry is trusted too - never on the Cellar-shaped canonical path alone, whose prefixes (`/Cellar`, a user-writable Homebrew prefix) are attacker-creatable. */
-/** Current uid from the process/passwd entry, or null when unavailable (then only root ownership is trusted). */
-function currentUid(): number | null {
-	try {
-		const uid = typeof process.getuid === "function" ? process.getuid() : userInfo().uid;
-		return typeof uid === "number" && Number.isSafeInteger(uid) && uid >= 0 ? uid : null;
-	} catch {
-		return null;
-	}
-}
 
 /** The canonical target must not be group/world-writable, must be owned by root or the current user, and no ancestor up to the trusted/Cellar root may be group/world-writable or owned by anyone else. Root-or-current-user (never a third party) is what makes a standard Homebrew install reachable: `/opt/homebrew`, its `bin`, and Cellar bun/rtk files are owned by the installing user by design, so root-only ownership would reject every normal macOS Homebrew install and silently disable the rewrite. A prompt-injected same-user overwrite is instead closed by targetsPluginSource (write-like tools aimed at this plugin's own source ask) plus the hooks' source-tree ownership/mode check. */
 function hasTrustedOwnershipAndMode(real: string): boolean {
