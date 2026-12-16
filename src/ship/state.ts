@@ -545,15 +545,22 @@ export interface BindShipResult {
  * over from the old PR. Re-binding the same PR refreshes its ref in place and keeps its rounds and attempts.
  * Never throws.
  */
-/** F-4/F-5: no review provenance (rounds/reviewWaiver/attempts/pending/waiting) or mergedAt ever carries across a GitHub-verified bind/mark-merged stamp. Prior provenance is unauthenticated file content: a same-inode rewrite before the caller's snapshot can tag forged passed rounds with the genuine head, and the locked rechecks only detect changes after that snapshot — so preservation would launder the forgery under the verified ref. Callers supply fresh rounds/attempts where needed (base `rounds: []`, the merge attempt). */
+/** F-4/F-5: no review provenance (rounds/reviewWaiver/attempts/pending/waiting) or mergedAt ever carries across a GitHub-verified bind/mark-merged stamp. Prior provenance is unauthenticated file content: a same-inode rewrite before the caller's snapshot can tag forged passed rounds with the genuine head, and the locked rechecks only detect changes after that snapshot — so preservation would launder the forgery under the verified ref. Callers supply fresh rounds/attempts where needed (base `rounds: []`, the merge attempt). History entries are stripped the same way (F-4/F-7): carried-over entries are equally unauthenticated, and stepFind verifies history by ref fields alone, so verbatim history would persist forged provenance as verified history. */
+function stripProvenance<T extends Partial<ShipState>>(ship: T): T {
+	delete ship.mergedAt;
+	delete ship.rounds;
+	delete ship.reviewWaiver;
+	delete ship.attempts;
+	delete ship.pending;
+	delete ship.waiting;
+	return ship;
+}
+
 function priorForHead(prior: Partial<ShipState>, _head: string, _ref?: PrRef): Partial<ShipState> {
 	const kept: Partial<ShipState> = { ...prior };
-	delete kept.mergedAt;
-	delete kept.rounds;
-	delete kept.reviewWaiver;
-	delete kept.attempts;
-	delete kept.pending;
-	delete kept.waiting;
+	stripProvenance(kept);
+	if (Array.isArray(kept.history))
+		kept.history = kept.history.map((entry) => ({ ...stripProvenance({ ...entry }), rounds: [] }));
 	return kept;
 }
 
@@ -679,11 +686,17 @@ export function bindShip(
 					reason: `session already bound to PR #${priorPr.number}${priorPr.repo ? ` in ${priorPr.repo}` : ""}, still in flight`,
 				};
 			}
-			const priorHistory = Array.isArray(prior.history) ? prior.history : [];
+			// F-4: the archived finished ship is stripped like every other GitHub-verified
+			// stamp: the locked rechecks only prove the ref fields against the caller's
+			// pre-GitHub snapshot, so verbatim rounds/attempts/mergedAt from that snapshot
+			// would be laundered into verified history (stepFind checks refs alone).
+			const priorHistory = Array.isArray(prior.history)
+				? prior.history.map((entry) => ({ ...stripProvenance({ ...entry }), rounds: [] }))
+				: [];
 			let history = priorHistory;
 			let displaced: PrRef | undefined;
 			if (priorPr) {
-				const finished = { ...(prior as ShipState) };
+				const finished = { ...priorForHead(prior, priorPr.head, priorPr), rounds: [] } as ShipState;
 				delete finished.history;
 				history = [...priorHistory, finished].slice(-MAX_SHIP_HISTORY);
 				if (!isFinished(prior)) displaced = priorPr;
@@ -820,23 +833,23 @@ export function markShipMerged(
 						return { outcome: "already-merged", mergedAt: priorMergedAt };
 					}
 					const mergedAt = opts.mergedAt ?? priorMergedAt;
-					const priorAttempts = Array.isArray(prior.attempts) ? prior.attempts : [];
-					const recordedIdx = priorAttempts.findLastIndex(
-						(a) =>
-							a?.step === "merge" &&
-							a?.outcome === "passed" &&
-							typeof a.headSha === "string" &&
-							a.headSha !== "" &&
-							headsCompatible(a.headSha, pr.head),
-					);
-					const attempts = priorAttempts.map((a, i) =>
-						i === recordedIdx && opts.mergeSha !== undefined
-							? {
-									...a,
-									detail: `merge ${opts.mergeSha}`.replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL),
-								}
-							: a,
-					);
+					// F-7: a corrective stamp records only the fresh single merge attempt,
+					// exactly like the non-corrective path: preserving prior attempts would
+					// carry attacker-invented passed review/merge attempts (and, via
+					// priorForHead, history) under the GitHub-verified merged stamp.
+					const effectiveSha =
+						opts.mergeSha ?? (recordedSha && isValidHead(recordedSha) ? recordedSha : undefined);
+					const attempts: ShipAttempt[] = [
+						{
+							at: now,
+							step: "merge",
+							headSha: pr.head,
+							outcome: "passed",
+							...(effectiveSha
+								? { detail: `merge ${effectiveSha}`.replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL) }
+								: {}),
+						},
+					];
 					const ship: ShipState = {
 						phase: "not-done",
 						rounds: [],
@@ -846,6 +859,7 @@ export function markShipMerged(
 						updatedAt: now,
 					};
 					ship.phase = "merged";
+					delete ship.blockedReason;
 					return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 						? { outcome: "already-merged", mergedAt, ship }
 						: { outcome: "unavailable" };

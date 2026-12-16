@@ -2026,7 +2026,8 @@ function readAnchorKeyFile(lexical: string): Buffer | null | undefined {
 	try {
 		fd = openSync(anchorKeyPath(lexical), (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
 		const st = fstatSync(fd);
-		if (!st.isFile() || (st.size !== 64 && st.size !== 65) || (st.mode & 0o077) !== 0) return undefined;
+		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+		if (!st.isFile() || st.nlink !== 1 || (euid !== undefined && st.uid !== euid) || (st.size !== 64 && st.size !== 65) || (st.mode & 0o077) !== 0) return undefined;
 		const buf = Buffer.alloc(st.size);
 		let off = 0;
 		while (off < st.size) {
@@ -2042,12 +2043,12 @@ function readAnchorKeyFile(lexical: string): Buffer | null | undefined {
 		if (fd !== undefined) closeSync(fd);
 	}
 }
-/** Loads the anchor key, creating it (0600, exclusive) when absent; a corrupt key is recreated only on an operator reset. */
+/** Loads the anchor key, creating it (0600, exclusive) when absent. On an operator reset (replaceCorrupt) any pre-existing key is ROTATED, never trusted (F-6): a well-formed key planted at the predictable path before first genuine anchoring is attacker-known, so trusting it would let the planter forge anchors later with only state-dir write access. A create race fails closed instead of trusting a racer's key. */
 function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | undefined {
 	const existing = readAnchorKeyFile(lexical);
-	if (existing) return existing;
+	if (existing && !replaceCorrupt) return existing;
 	if (existing === undefined && !replaceCorrupt) return undefined;
-	if (existing === undefined) { try { unlinkSync(anchorKeyPath(lexical)); } catch { /* already gone */ } }
+	try { unlinkSync(anchorKeyPath(lexical)); } catch { /* already gone */ }
 	const key = randomBytes(32);
 	let fd: number | undefined;
 	try {
@@ -2062,7 +2063,7 @@ function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | und
 		fsyncSync(fd);
 		return key;
 	} catch {
-		return readAnchorKeyFile(lexical) ?? undefined;
+		return undefined;
 	} finally {
 		if (fd !== undefined) closeSync(fd);
 	}
@@ -2266,8 +2267,11 @@ function sessionsPin(): SessionsPin | undefined {
 		return undefined;
 	}
 	if (cached) {
-		if (!lst.isSymbolicLink() && lst.isDirectory() && lst.dev === cached.dev && lst.ino === cached.ino)
+		if (!lst.isSymbolicLink() && lst.isDirectory() && lst.dev === cached.dev && lst.ino === cached.ino) {
+			// F-5: any successful pin consumes an armed reset, so it cannot stay armed indefinitely in a long-lived importer.
+			if (sessionsAnchorReset()) anchorResetConsumed = true;
 			return cached;
+		}
 		// F-9: pathname inode changed — drop the stale pin (fd closed, F-10) and
 		// remember it for anchor replacement; do not pin the old inode forever.
 		if (pinWasDeleted(cached)) provenDeletedPins.set(lexical, { dev: cached.dev, ino: cached.ino, boundary: false });
@@ -2317,6 +2321,9 @@ function sessionsPin(): SessionsPin | undefined {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd); fd = undefined; return undefined;
 				}
+				anchorResetConsumed = true;
+			} else if (sessionsAnchorReset()) {
+				// F-5: a plain anchor match also consumes the one-shot reset; otherwise a long-lived importer that never needed recovery keeps it armed for a later attacker-proven deletion to abuse.
 				anchorResetConsumed = true;
 			}
 			// F-5: a missing anchor is never bootstrapped from whatever dir sits at the
@@ -2733,6 +2740,11 @@ function stepBound(ctx: Ctx): Output {
 		status.author.toLowerCase() !== pr.author.toLowerCase()
 	)
 		return { ok: false, done: false, reason: "PR not verified on GitHub" };
+	// F-5: recheck confinement after the GitHub call: a sessions dir deleted/replaced
+	// mid-call must surface here (poisoning the pin mid-invocation), not be recorded
+	// later at closeSessionsPins as a boundary-proven deletion licensing re-anchor.
+	if (!inSessionsDir(ctx.statePath))
+		return sessionsFailureOutput("state path is not in a sessions directory");
 	return { ok: true, done: true, pr };
 }
 

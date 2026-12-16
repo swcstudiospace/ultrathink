@@ -264,10 +264,17 @@ describe("bindShip", () => {
 		seed({
 			ship: {
 				phase: "merged",
-				rounds: [],
+				rounds: [{ source: "cli", status: "completed", score: 5, comments: [], headSha: PR7.head, at: 1 }],
 				pr: PR7,
 				mergedAt: 9,
+				reviewWaiver: { reviewer: "none", headSha: PR7.head, at: 1, reason: "forged" },
+				attempts: [{ at: 1, step: "review", headSha: PR7.head, outcome: "passed" }],
+				pending: { headSha: PR7.head, source: "pr", since: 1 },
+				waiting: { headSha: PR7.head, since: 1 },
 				blockedReason: "stale",
+				history: [
+					{ phase: "merged", rounds: [{ source: "cli", status: "completed", score: 5, comments: [], headSha: PR7.head, at: 1 }], pr: PR7, mergedAt: 3, attempts: [{ at: 1, step: "merge", headSha: PR7.head, outcome: "passed" }], updatedAt: 2 },
+				],
 				updatedAt: 5,
 			},
 		});
@@ -275,12 +282,14 @@ describe("bindShip", () => {
 		expect(result.outcome).toBe("bound");
 		expect(result.archivedPr).toEqual(PR7);
 		expect(result.displaced).toBeUndefined();
+		// F-4: archived entries carry no unauthenticated review provenance (rounds reset, attempts/waiver/pending/waiting/mergedAt stripped).
 		expect(result.ship).toEqual({
 			phase: "pr-open",
 			rounds: [],
 			pr: PR8,
 			history: [
-				{ phase: "merged", rounds: [], pr: PR7, mergedAt: 9, blockedReason: "stale", updatedAt: 5 },
+				{ phase: "merged", rounds: [], pr: PR7, updatedAt: 2 },
+				{ phase: "merged", rounds: [], pr: PR7, blockedReason: "stale", updatedAt: 5 },
 			],
 			updatedAt: 100,
 		});
@@ -700,11 +709,15 @@ describe("markShipMerged", () => {
 		seed({
 			ship: {
 				phase: "merged",
-				rounds: [],
+				rounds: [{ source: "cli", status: "completed", score: 5, comments: [], headSha: PR7.head, at: 1 }],
 				pr: PR7,
 				mergedAt: 999,
 				attempts: [
+					{ at: 8, step: "review", headSha: PR7.head, outcome: "passed" },
 					{ at: 9, step: "merge", headSha: PR7.head, outcome: "passed", detail: `merge ${"e".repeat(40)}` },
+				],
+				history: [
+					{ phase: "merged", rounds: [{ source: "cli", status: "completed", score: 5, comments: [], headSha: PR7.head, at: 1 }], pr: PR7, mergedAt: 3, attempts: [{ at: 1, step: "merge", headSha: PR7.head, outcome: "passed" }], updatedAt: 2 },
 				],
 				updatedAt: 5,
 			},
@@ -715,8 +728,12 @@ describe("markShipMerged", () => {
 		const ship = readShip(statePath);
 		expect(ship?.mergedAt).toBe(42);
 		expect(ship?.updatedAt).toBe(300);
-		expect(ship?.attempts).toHaveLength(1);
-		expect(ship?.attempts?.[0]?.detail).toBe(`merge ${"d".repeat(40)}`);
+		// F-7: only the fresh single merge attempt survives a corrective stamp; forged prior attempts/history provenance is stripped.
+		expect(ship?.attempts).toEqual([
+			{ at: 300, step: "merge", headSha: PR7.head, outcome: "passed", detail: `merge ${"d".repeat(40)}` },
+		]);
+		expect(ship?.rounds).toEqual([]);
+		expect(ship?.history).toEqual([{ phase: "merged", rounds: [], pr: PR7, updatedAt: 2 }]);
 		const again = markShipMerged(statePath, { mergedAt: 42, mergeSha: "d".repeat(40) }, 400);
 		expect(again.outcome).toBe("already-merged");
 		expect(readShip(statePath)?.updatedAt).toBe(300);
