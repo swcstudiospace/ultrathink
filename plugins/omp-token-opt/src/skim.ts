@@ -24,7 +24,7 @@ interface SkimEntry {
 	/** Hash of the retained body (full body when not truncated): content pin for truncated entries, whose `hash` may declare the full length. */
 	prefixHash: string;
 	/** On-disk stat at archive time when the path resolves to a real file (F-2): an external edit changes mtime/size and stales the entry. Null for virtual/unresolvable paths, which stat cannot judge. */
-	stat: { mtimeMs: number; size: number } | null;
+	stat: { mtimeMs: number; size: number; dev?: number; ino?: number } | null;
 }
 const skimArchive = new Map<string, SkimEntry>();
 /** Last skim result per path keyed by body hash (F-5): a re-read of the same oversize body reuses it after one hash pass instead of repaying the line scan. */
@@ -45,10 +45,10 @@ export function canonicalSkimPath(path: string): string {
 	}
 }
 
-function skimStat(path: string): { mtimeMs: number; size: number } | null {
+function skimStat(path: string): { mtimeMs: number; size: number; dev: number; ino: number } | null {
 	try {
 		const st = statSync(canonicalSkimPath(path));
-		return st.isFile() ? { mtimeMs: st.mtimeMs, size: st.size } : null;
+		return st.isFile() ? { mtimeMs: st.mtimeMs, size: st.size, dev: st.dev, ino: st.ino } : null;
 	} catch {
 		return null;
 	}
@@ -140,24 +140,26 @@ export function forgetSkimMentioned(text: string): void {
 	// F-6: bound the scan and canonicalize each plausible path token at most
 	// once (a set lookup per archive key), instead of a resolve+realpath per
 	// token per key over an unbounded attacker-controlled command.
-	const scanText = text.slice(0, 65_536);
+	// Full-text substring check for canonical keys first (F-4): a mention past the
+	// bounded token scan still evicts. The token scan below handles relative spellings.
+	const scanText = text.slice(0, 262_144);
 	const seenTokens = new Set<string>();
 	const canonical = new Set<string>();
 	for (const t of scanText.split(/[\s"'`;<>()[\]{}|&]+/)) {
-		if (t.length === 0 || t.length > 1024 || seenTokens.size >= 256) continue;
+		if (t.length === 0 || t.length > 1024 || seenTokens.size >= 1024) continue;
 		if (!t.includes("/") && !t.includes("\\") && !t.includes(".")) continue;
 		if (seenTokens.has(t)) continue;
 		seenTokens.add(t);
 		canonical.add(canonicalSkimPath(t));
 	}
 	for (const p of [...skimArchive.keys()]) {
-		if (scanText.includes(p) || canonical.has(p)) {
+		if (text.includes(p) || scanText.includes(p) || canonical.has(p)) {
 			skimArchive.delete(p);
 			skimMemo.delete(p);
 		}
 	}
 	for (const p of [...skimMemo.keys()]) {
-		if (scanText.includes(p) || canonical.has(p)) skimMemo.delete(p);
+		if (text.includes(p) || scanText.includes(p) || canonical.has(p)) skimMemo.delete(p);
 	}
 }
 
@@ -174,10 +176,11 @@ export function readSkimSpan(
 	if (expectedHash !== undefined && entry.hash !== expectedHash) return null;
 	// External edits between archive and span (F-2): a real file whose stat moved (or vanished) stales the entry.
 	if (entry.stat !== null) {
-		const now = skimStat(path);
+		const now = skimStat(key);
+		// Fail closed for this call only (F-5): never destroy the archive/memo on a
+		// stat mismatch, pin failure, or out-of-range request - a later legitimate
+		// span for the retained prefix must still be servable.
 		if (now === null || now.mtimeMs !== entry.stat.mtimeMs || now.size !== entry.stat.size) {
-			skimArchive.delete(key);
-			skimMemo.delete(key);
 			return null;
 		}
 		// Content pin (F-8): stat alone is forgeable (same size, preserved mtime), so the
@@ -189,19 +192,20 @@ export function readSkimSpan(
 		// F-1/F-7: open once by fd (no pathname re-resolution), fstat the fd, reject
 		// non-regular/oversize, and read/hash from that fd. Truncated entries pin
 		// their retained prefix (bounded read), non-truncated the whole body.
+		// Without O_NONBLOCK a FIFO swapped in at the canonical path would block
+		// openSync forever (F-3): fail closed instead of opening by pathname.
+		if (constants.O_NONBLOCK === undefined) return null;
 		try {
 			const fd = openSync(
 				key,
-				constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+				constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | constants.O_NONBLOCK,
 			);
 			try {
 				const st = fstatSync(fd);
 				const bodyBytes = Buffer.byteLength(entry.body);
 				const toRead = entry.truncated ? bodyBytes : st.size;
 				const bound = Math.max(SKIM_ARCHIVE_MAX_BODY, bodyBytes);
-				if (!st.isFile() || st.mtimeMs !== entry.stat.mtimeMs || st.size !== entry.stat.size || toRead > bound || st.size < toRead) {
-					skimArchive.delete(key);
-					skimMemo.delete(key);
+				if (!st.isFile() || st.mtimeMs !== entry.stat.mtimeMs || st.size !== entry.stat.size || (entry.stat.ino !== undefined && st.ino !== entry.stat.ino) || (entry.stat.dev !== undefined && st.dev !== entry.stat.dev) || toRead > bound || st.size < toRead) {
 					return null;
 				}
 				const buf = Buffer.alloc(toRead);
@@ -214,29 +218,19 @@ export function readSkimSpan(
 				const content = buf.subarray(0, filled).toString("utf8");
 				const ok = filled === toRead && (entry.truncated ? skimHash(content.slice(0, entry.body.length)) === entry.prefixHash : skimHash(content) === entry.hash);
 				if (!ok) {
-					skimArchive.delete(key);
-					skimMemo.delete(key);
 					return null;
 				}
 			} finally {
 				closeSync(fd);
 			}
 		} catch {
-			skimArchive.delete(key);
-			skimMemo.delete(key);
 			return null;
 		}
-	} else if (skimStat(path) !== null) {
-		// Stat-less at archive time (F-4): the path now resolves to a real file, so the archived
-		// body can no longer be proven current. Stale the entry instead of serving it.
-		skimArchive.delete(key);
-		skimMemo.delete(key);
-		return null;
-	} else if (expectedHash === undefined) {
-		// Stat-less and still unresolvable (F-2): nothing can prove the archived body current,
-		// and the common unpinned read_span call supplied no hash to pin it. Fail closed
-		// for this call without destroying the entry (F-7): a later pinned call carrying
-		// the skim marker hash may still fetch that exact archived version.
+	} else {
+		// Stat-less entry (F-4): expectedHash is disclosed in the skim marker, so it is
+		// not a content pin; with no stat/content pin against disk the archived body
+		// cannot be proven current (eviction is bypassable by indirection). Fail closed
+		// for this call without destroying the entry (F-5).
 		return null;
 	}
 	const body = entry.body;

@@ -67,7 +67,29 @@ const MARK_CF_RE = (() => {
 const ESCAPE_INTRO_RE = /[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/g;
 /** Payloads that must never ship raw even with normalizeOutput off (F-4): ESC, C1 controls, Unicode line separators, and a bare CR (CRLF is benign line folding). */
 const FLAG_OFF_CONTROL_RE =
-	/[\x1b\u000b\u000c\u0080-\u009f\u00ad\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2\u180e\u200b\u200c\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{110bd}\u{110cd}\u{13430}-\u{13438}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0001}\u{e0020}-\u{e007f}]|\r(?!\n)/u;
+	/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0080-\u009f\u00ad\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2\u180e\u200b\u200c\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{110bd}\u{110cd}\u{13430}-\u{13438}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0001}\u{e0020}-\u{e007f}]|\r(?!\n)/u;
+const FLAG_OFF_CF_RE: RegExp | null = (() => {
+	try {
+		return /\p{Cf}/gu;
+	} catch {
+		return null;
+	}
+})();
+/** Full flag-off gate (F-2/F-6): listed controls plus any other Cf format/bidi point normalize would strip (except ZWJ, which normalize preserves between emoji). */
+function hasFlagOffControl(text: string): boolean {
+	if (FLAG_OFF_CONTROL_RE.test(text)) return true;
+	if (FLAG_OFF_CF_RE === null) return false;
+	FLAG_OFF_CF_RE.lastIndex = 0;
+	let m: RegExpExecArray | null;
+	while ((m = FLAG_OFF_CF_RE.exec(text)) !== null) {
+		if (m[0] !== "\u200d") {
+			FLAG_OFF_CF_RE.lastIndex = 0;
+			return true;
+		}
+	}
+	FLAG_OFF_CF_RE.lastIndex = 0;
+	return false;
+}
 
 /** Advance `pos` in `text` past leading extend orphans, ZWJ-joined RIs, and a lone second RI of a split flag pair, loop-until-stable with a full RI-parity recount in original coordinates on every iteration (F-7). */
 function advanceTailPastOrphans(text: string, pos: number): number {
@@ -925,13 +947,22 @@ function recutMarkedOmitted(text: string, cap: number): string {
 	const markerRe = /\n… omitted (\d+) chars …\n/g;
 	let lastM: RegExpExecArray | null = null;
 	let mm: RegExpExecArray | null;
-	while ((mm = markerRe.exec(text)) !== null) lastM = mm;
+	let markerCount = 0;
+	while ((mm = markerRe.exec(text)) !== null) {
+		lastM = mm;
+		markerCount += 1;
+	}
 	if (!lastM) return headTailWithin(text, cap);
+	// A genuine emission carries exactly one marker; multiple marker-like lines mean
+	// attacker content forged one, so recompute omission from this text instead of
+	// trusting any claimed count (F-7).
+	if (markerCount !== 1) return headTailWithin(text, cap);
 	const head = text.slice(0, lastM.index);
 	const tail = text.slice(lastM.index + lastM[0].length);
 	const oldOmitted = Number(lastM[1]);
 	if (!Number.isSafeInteger(oldOmitted) || oldOmitted < 0) return headTailWithin(text, cap);
 	if (head.length > Math.max(1024, tail.length * 2 + 64)) return headTailWithin(text, cap);
+	if (head.length > Math.floor((head.length + tail.length) * 0.7) + 64) return headTailWithin(text, cap);
 	// F-5: copied-input coverage of the emitted segments (excludes appended PDIs
 	// and, for the tail, synthesized re-openers) is the increment baseline.
 	const headOrigCopied = copiedPrefixCoverage(head, balanceInfo(head).retainedOut.length);
@@ -1528,6 +1559,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function finalizeAlreadyNormalized(text: string, cap: number): string {
 		// F-4/F-9: balance-only closure is sound only for genuinely escape-free text. Any live introducer (recombined by a shrink/emission cut of raw archived text, e.g. read_span flag-off) closes through the checked normalize loop instead of shipping a payload suffix as trusted plain text.
 		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap);
+		// Flag-off: the full control set (bare CR, VT/FF, NEL, U+2028/U+2029, bidi/format)
+		// must also escalate - balance-only closure would ship it raw (F-1/F-6). Flag-on
+		// already-normalized text legitimately carries balanced isolates, so it keeps
+		// the introducer-only gate above.
+		if (!flags.normalizeOutput && hasFlagOffControl(text)) return finalizeChecked(text, cap);
 		// F-2: balance does not repair RI parity/ZWJ/lone surrogates from shrink cuts.
 		const repaired0 = repairGraphemeBoundaries(text);
 		if (repaired0 !== text || hasLoneSurrogateIn(text)) return finalizeChecked(repaired0, cap);
@@ -1550,7 +1586,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 
 	/** F-4: with normalizeOutput off, ESC/C1/bare-CR payloads still never ship raw - a controlled emission is closed through the checked normalize loop instead of the host emitting the original. Clean text is returned unchanged. */
 	function sanitizeFlagOff(text: string, cap: number): string {
-		if (flags.normalizeOutput || !FLAG_OFF_CONTROL_RE.test(text)) return text;
+		if (flags.normalizeOutput || !hasFlagOffControl(text)) return text;
 		return finalizeChecked(normalizeCheckedOutput(text).text, cap);
 	}
 
@@ -1663,11 +1699,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// normalization, so capping raw \n lines first could emit far more than 200 lines.
 				const spanCap = capNow();
 				const checkedSpan = flags.normalizeOutput ? normalizeCheckedBounded(text, spanCap) : null;
-				const normalized = checkedSpan
-					? checkedSpan.text
-					: FLAG_OFF_CONTROL_RE.test(text)
-						? sanitizeFlagOff(text, spanCap)
-						: text;
+				// Flag-off always routes through sanitizeFlagOff (it no-ops on clean
+				// text) so no control class bypasses it via a narrower pre-check (F-1).
+				const normalized = checkedSpan ? checkedSpan.text : sanitizeFlagOff(text, spanCap);
 				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
 				const shrunkSpan =
 					cappedLines.length > spanCap
@@ -1869,6 +1903,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// tools (or bash-mentioned paths) above apply (F-2).
 			}
 			if (event.isError) {
+				// A mutating tool may have partially written before erroring (F-4): evict its path (and bash-mentioned paths) even on error.
+				if (!READONLY_SKIM_TOOLS.has(event.toolName ?? "") && (event.toolName ?? "") !== "read_span") {
+					if (typeof event.input?.path === "string") forgetSkim(event.input.path);
+					if (event.toolName === "bash" && typeof event.input?.command === "string")
+						forgetSkimMentioned(event.input.command);
+				}
 				// No replacement may be returned (or booked) when the host cannot apply one (F-6).
 				if (!caps.rewriteToolResult) return undefined;
 				// Flag-on errors go through the same normalize/cap closure as successes (F-1): never
@@ -1959,7 +1999,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Under-cap flag-off error (F-8): charge the original the host emits;
 				// when it carries ESC/C1/CR payloads, return a booked rewrite of the
 				// bounded text instead of leaving it raw and unspent indefinitely.
-				if (FLAG_OFF_CONTROL_RE.test(b.text)) {
+				if (hasFlagOffControl(b.text)) {
 					// F-4: never return the raw controlled text; emit the sanitized rewrite.
 					const emitted = sanitizeFlagOff(b.text, capNow());
 					const errBaseline = Math.ceil(b.length / 4);
@@ -1995,7 +2035,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						// normalize feature is off (F-4); clean oversize text is still
 						// capped, and already-normalized marked text re-cuts
 						// preserving true omission (F-2).
-						FLAG_OFF_CONTROL_RE.test(text)
+						hasFlagOffControl(text) || FLAG_OFF_CONTROL_RE.test(text)
 							? sanitizeFlagOff(text, capNow())
 							: text.length > capNow()
 								? alreadyNormalized
@@ -2197,7 +2237,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (
 				!sanitized &&
 				!preCapped &&
-				!FLAG_OFF_CONTROL_RE.test(text) &&
+				!hasFlagOffControl(text) &&
 				shrunk.saved === 0 &&
 				!bounded?.truncated &&
 				text.length <= capNow() &&
