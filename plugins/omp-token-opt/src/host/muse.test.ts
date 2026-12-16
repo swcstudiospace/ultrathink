@@ -233,15 +233,17 @@ describe("muse binding", () => {
 				hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: tool_input, permissionDecision: "ask" },
 			});
 		}
-		// The manifest launches hooks via an absolute interpreter, never a PATH `sh` an attacker-controlled dir can shadow. No `/usr/bin/env -u ...` scrub in argv: env's own loader consumes LD_PRELOAD/DYLD vars when env starts, before env could unset them for its child, so that placed the scrub on the exposed process itself. The hooks' in-script unset still scrubs every child they spawn (bun, canonical tools); it cannot scrub the host-spawned /bin/sh's own loader, and the manifest does not claim otherwise.
+		// The manifest launches hooks via absolute /usr/bin/env scrubbing loader/interpreter vars before /bin/sh starts, so sh and every child it spawns (bun, canonical tools) never resolve tainted. env is the first process and its loader still sees the vars, but it runs no hook logic, output, or approval decision; the hooks additionally fail closed if taint reaches them directly (see the taint test below).
 		const manifest = (await Bun.file(
 			fileURLToPath(new URL("../../.muse-plugin/plugin.json", import.meta.url)),
 		).json()) as { capabilities: { hooks: { command: string[] }[] } };
 		for (const hook of manifest.capabilities.hooks) {
-			expect(hook.command[0]).toBe("/bin/sh");
-			expect(hook.command).not.toContain("/usr/bin/env");
-			expect(hook.command).not.toContain("LD_PRELOAD");
-			expect(hook.command[1]?.startsWith("hooks/muse-")).toBe(true);
+			expect(hook.command[0]).toBe("/usr/bin/env");
+			for (const v of ["LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH", "DYLD_IMAGE_SUFFIX", "BUN_OPTIONS", "NODE_OPTIONS"]) {
+				expect(hook.command).toContain(v);
+			}
+			expect(hook.command).toContain("/bin/sh");
+			expect(hook.command.at(-1)?.startsWith("hooks/muse-")).toBe(true);
 		}
 		// Unquoted brace expansion changes argv before rtk runs; quoted/escaped braces do not.
 		expect(hasShellBreakout("rtk echo {a,b}")).toBe(true);
@@ -308,6 +310,26 @@ describe("muse binding", () => {
 			expect(run.status).toBe(0);
 			expect(run.stdout).not.toContain("askOnOriginal");
 		}
+	});
+
+	test("a loader-tainted hook spawn fails closed: PreToolUse asks (never a clean empty pass-through, even for a known non-shell tool) and the prompt hook injects nothing", () => {
+		const hookPath = (h: string) => fileURLToPath(new URL(`../../hooks/${h}`, import.meta.url));
+		for (const extra of [{ LD_PRELOAD: "/nonexistent/evil.so" }, { DYLD_INSERT_LIBRARIES: "/nonexistent/evil.dylib" }]) {
+			const pre = spawnSync("sh", [hookPath("muse-pre-tool")], {
+				encoding: "utf8",
+				input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { path: "a.ts" } }),
+				env: { ...process.env, ...extra },
+			});
+			expect(pre.status).toBe(0);
+			expect(pre.stdout).toContain('"permissionDecision":"ask"');
+		}
+		const prompt = spawnSync("sh", [hookPath("muse-prompt")], {
+			encoding: "utf8",
+			input: JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "hi" }),
+			env: { ...process.env, LD_PRELOAD: "/nonexistent/evil.so" },
+		});
+		expect(prompt.status).toBe(0);
+		expect(prompt.stdout).toBe("");
 	});
 
 	test("a fake bun planted on PATH is never executed by either hook script", () => {
