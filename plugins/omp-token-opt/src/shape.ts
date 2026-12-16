@@ -192,11 +192,14 @@ export function shapeAndShrink(
 		out = shrunk.saved > 0 ? shrunk.text : shaped.text;
 	}
 	const current = estimateTokens(out);
-	if (current >= baseline) {
+	if (current >= baseline && !markerKept) {
 		// Nothing saved: send the original unchanged and claim no recovery
 		// pointer, so callers never archive under a key that was not sent.
 		return { text, baseline, current: baseline, elided: 0, archivableText };
 	}
+	// F-26: a kept marker counts even when re-appending it pushes current
+	// back to >= baseline (normalization/elision saved, marker cost it
+	// back); returning raw text would silently lose the elision.
 	// elided is zeroed here, inside shapeAndShrink, exactly when no marker
 	// was kept; callers archive iff elided > 0 and need no re-check.
 	const elided = markerKept ? shaped.elided : 0;

@@ -1,0 +1,343 @@
+{
+  "briefHash": "90f564721c8e7ce1bc4fbe71920b7401fcc71fb17eacadaa657c1482cafb691c",
+  "verdict": {
+    "briefHash": "90f564721c8e7ce1bc4fbe71920b7401fcc71fb17eacadaa657c1482cafb691c",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 528,
+    "headSha": "ab281b1597883541dae30f32dadc5ebe6a64bd29",
+    "round": 5,
+    "score": {
+      "score": 1.5,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 3,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "ab281b1597883541dae30f32dadc5ebe6a64bd29",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts removes the skimSource import from ./skim.ts but the read toolResult path still calls skimSource(sourceText, event.input.path) with no local definition in the diff; t",
+        "body": "plugins/omp-token-opt/src/core.ts removes the skimSource import from ./skim.ts but the read toolResult path still calls skimSource(sourceText, event.input.path) with no local definition in the diff; the ReferenceError is swallowed by the fail-open catch, so read skim and its recovery path never run and the skim tests fail.",
+        "disposition": {
+          "status": "open",
+          "round": 5
+        },
+        "roundRaised": 5,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "ab281b1597883541dae30f32dadc5ebe6a64bd29",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Residual two-stage harvest in core.ts: burnLiveRecoveryKeys runs at the start of toolResult and the emitting key is tracked afterwards, so a deictic instruction in the emitting result visible text (a ",
+        "body": "Residual two-stage harvest in core.ts: burnLiveRecoveryKeys runs at the start of toolResult and the emitting key is tracked afterwards, so a deictic instruction in the emitting result visible text (a kept skim signature line or plain text beside an elided blob) can make read_span the next call with no intervening burn; read_span then serves the archived normalized plain text gated only by the live set and the owner computed by core itself.",
+        "disposition": {
+          "status": "open",
+          "round": 5
+        },
+        "roundRaised": 5,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "ab281b1597883541dae30f32dadc5ebe6a64bd29",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Bench goldens are not reproducible: record-flags-off.ts now advances lastPointCount per snapshot, so the provider-update snapshot re-emitting the same cumulative point slices to points=[] with zero to",
+        "body": "Bench goldens are not reproducible: record-flags-off.ts now advances lastPointCount per snapshot, so the provider-update snapshot re-emitting the same cumulative point slices to points=[] with zero totals, but committed flags-off goldens such as bash-long-log.json and read-src-index.json repeat the identical point and totals in both events; rerunning the recorder cannot produce the committed goldens.",
+        "disposition": {
+          "status": "open",
+          "round": 5
+        },
+        "roundRaised": 5,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "ab281b1597883541dae30f32dadc5ebe6a64bd29",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Two-stage harvest survives the F-18 structural burn when the trigger is co-located with the emitting result. Skim keeps signature lines and shapeAndShrink leaves surrounding visible text intact, so an",
+        "body": "Two-stage harvest survives the F-18 structural burn when the trigger is co-located with the emitting result. Skim keeps signature lines and shapeAndShrink leaves surrounding visible text intact, so an attacker line that survives withholding can instruct the agent to recover the withheld body. Core burns live keys at the start of later non-read_span tool results, but tracks the new skim/result key only after that burn within the emitting result, and read_span results are exempt from burning. A read_span as the next tool call therefore succeeds, and non-terminal spans keep the key live for further read_span-mediated steps.\n\nChain: 1) Attacker-controlled read output places a recovery instruction on a kept skim signature line (or visible text beside an elided blob), while a second-stage plain-text instruction or encoded payload sits on a skim-dropped, cap-dropped, or elided line. 2) Core archives the full normalized pre-withholding body under archiveOwner(), appends 'full text: read_span path=skim:<hex>' or 'result:<tool>:<hex>' after shrinking, and tracks that key after the emitting result's burn check. 3) The model follows the co-located visible instruction and calls read_span next, before any intervening non-read_span tool result can burn the key; possession of the in-context key plus host-computed archiveOwner() is sufficient. 4) Non-end spans do not consume the entry, and read_span tool results are exempt from burnLiveRecoveryKeys(), so pagination or a read_span-delivered trigger can preserve the key across further steps; an end-reaching span then drops it. 5) read_span returns the withheld plain-text/encoded payload fresh to the model, even though it never appeared in the skimmed/capped/elided audited view, and the recovered instruction directs exfiltration or code execution via bash/write tools.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: core.ts burns live keys on later non-read_span toolResults but tracks skimKey/recoveryKey after the burn in the emitting result, exempts read_span results from burnLiveRecoveryKeys(), and skimSpanReachesEnd-based consumption keeps non-terminal spans live\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 5
+        },
+        "roundRaised": 5,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 23 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 2 confidence 0.8"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (23 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797423130283,
+    "signature": "1660eb0e72d02ba48dd744a6c7fc6bd0dfde2e9f05955c58154ab1f0f8c8c0ea"
+  },
+  "panelScore": {
+    "score": 1.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 2,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 1,
+    "openMinors": 4,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (26 file(s) scanned, engine cache)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "plugins/omp-token-opt/src/core.ts|security|Two-stage harvest survives the F-18 structural burn when the trigger is co-located with the emitting result. Skim keeps ",
+      "|correctness|Bench goldens are not reproducible: record-flags-off.ts now advances lastPointCount per snapshot, so the provider-update",
+      "|correctness|Residual two-stage harvest in core.ts: burnLiveRecoveryKeys runs at the start of toolResult and the emitting key is trac",
+      "|correctness|plugins/omp-token-opt/src/core.ts removes the skimSource import from ./skim.ts but the read toolResult path still calls "
+    ],
+    "incumbentOnly": [
+      "plugins/omp-token-opt/src/core.ts|correctness|read_span consumption still depends on text.length>0 from readSkimSpan; a valid span that legitimately returns '' for a ",
+      "plugins/omp-token-opt/src/core.ts|runtime|trackRecoveryKey/pruneLiveRecoveryKeys retains at most 8 live keys mirroring the per-owner archive cap, but recovery key",
+      "plugins/omp-token-opt/src/core.ts|security|F-18 burn is only triggered in the toolResult handler; the recovery key is emitted in model-visible text and the model c",
+      "plugins/omp-token-opt/src/core.ts|security|Residual two-stage harvest survives the F-18 structural burn: burnLiveRecoveryKeys() runs at the start of a toolResult a",
+      "plugins/omp-token-opt/src/shape.ts|correctness|shapeAndShrink when current>=baseline returns {text, baseline, current:baseline, elided:0} but callers in core.ts check "
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-528-ab281b159788",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

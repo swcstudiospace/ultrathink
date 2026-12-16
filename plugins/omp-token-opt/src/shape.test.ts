@@ -142,5 +142,18 @@ describe("shapeToolText and shapeAndShrink", () => {
 		expect(hasElisionMarker(tailHeavy.text, "k2")).toBe(true);
 		const none = shapeAndShrink("short", { normalizeOutput: false, blobElision: true }, 1200, "k");
 		expect(none).toMatchObject({ text: "short", elided: 0 });
+		// F-26: a long key makes the marker push current back over baseline;
+		// the kept elision must not be discarded for the raw blob.
+		const longKey = "k".repeat(500);
+		const over = shapeAndShrink(
+			b64(400),
+			{ normalizeOutput: false, blobElision: true },
+			12000,
+			longKey,
+		);
+		expect(over.current).toBeGreaterThanOrEqual(over.baseline);
+		expect(over.elided).toBe(1);
+		expect(over.text).toContain("[base64 400 chars elided]");
+		expect(hasElisionMarker(over.text, longKey)).toBe(true);
 	});
 });

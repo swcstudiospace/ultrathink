@@ -494,6 +494,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	/** Track a just-archived key, bounded to the archive's per-owner cap. */
 	function trackRecoveryKey(key: string): void {
 		pruneLiveRecoveryKeys();
+		// F-25: rememberSkim may have evicted its own just-added entry (global
+		// or per-owner cap); never track a key with no archive entry.
+		if (!liveSkimKeys(archiveOwner()).includes(key)) return;
 		liveRecoveryKeys.delete(key);
 		liveRecoveryKeys.set(key, Date.now() + LIVE_RECOVERY_TTL_MS);
 		while (liveRecoveryKeys.size > LIVE_RECOVERY_MAX) {
@@ -621,7 +624,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Consume only on a valid, non-empty span that reaches the end of
 				// the archived body (F-19): empty/malformed spans never consume,
 				// and earlier pagination windows keep the entry live.
-				if (text.length > 0 && skimSpanReachesEnd(path, start, end, archiveOwner())) {
+				if (skimSpanReachesEnd(path, start, end, archiveOwner())) {
 					dropSkimEntry(path, archiveOwner());
 					liveRecoveryKeys.delete(path);
 				}
@@ -757,9 +760,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	// Compaction drops earlier results from the model's context, so "repeated result omitted" would point at content it no longer has.
 	host.on("sessionCompact", () => {
 		seenResults.clear();
+		burnLiveRecoveryKeys();
 	});
 
 	host.on("turnStart", () => {
+		// F-24: a new turn (user/injected message) burns live keys; recovery
+		// is only valid as the next tool call within the emitting turn.
+		burnLiveRecoveryKeys();
 		try {
 			const now = Date.now();
 			if (lastMessageEndAt !== null) {
@@ -778,6 +785,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	if (caps.rewriteToolInput && caps.inProcess) {
 		host.on("toolCall", async (event) => {
 			try {
+				// F-24: any tool call other than read_span itself burns live keys.
+				if (event.toolName !== "read_span") burnLiveRecoveryKeys();
 				if (event.toolName !== "bash") return undefined;
 				const command = event.input?.command;
 				if (typeof command !== "string") return undefined;
@@ -897,17 +906,20 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const recoveryKey = `result:${safeToolName}:${randomBytes(16).toString("hex")}`;
 			const cap = budget ? capFor(budget.handle.tier(), DEFAULT_CAP) : DEFAULT_CAP;
 			const shaped = shapeAndShrink(joined, flags, cap, recoveryKey);
-			if (shaped.current >= shaped.baseline) {
+			if (shaped.current >= shaped.baseline && shaped.elided === 0) {
 				spendBudget(joined);
 				return undefined;
 			}
 			// shapeAndShrink zeroes elided when no marker survived; that is the
-			// single archive gate (no redundant re-check here).
+			// single archive gate (no redundant re-check here). F-26: a kept
+			// marker is honoured even when it pushes current back to baseline.
 			if (shaped.elided > 0) {
 				rememberSkim(recoveryKey, shaped.archivableText, archiveOwner());
 				trackRecoveryKey(recoveryKey);
 			}
-			compressRecord(shaped.baseline, shaped.current, shaped.text);
+			if (shaped.baseline > shaped.current)
+				compressRecord(shaped.baseline, shaped.current, shaped.text);
+			else spendBudget(shaped.text);
 			return rewrite(shaped.text);
 		} catch {
 			return undefined;
@@ -917,6 +929,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	host.on("messageEnd", (event) => {
 		try {
 			const message = event.message;
+			// F-24: a user/injected (non-assistant) message burns live keys.
+			if (message && typeof message.role === "string" && message.role !== "assistant")
+				burnLiveRecoveryKeys();
 			if (!message || message.role !== "assistant") return;
 			lastMessageEndAt = Date.now();
 			// Assistant messages carry `responseId` (the provider's id, may be absent) but no `id`.

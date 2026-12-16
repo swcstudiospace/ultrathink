@@ -298,6 +298,16 @@ describe("tokenOpt", () => {
 			?.execute("1", { path: skimKey, start: 1, end: 1 });
 		expect(span?.content[0]?.text).toContain("export function kept()");
 		expect(span?.content[0]?.text).not.toContain("x".repeat(100));
+		// F-23: a valid span on the trailing blank line returns "" but still
+		// consumes the key when it reaches the end of the archived body.
+		const blank = await tools
+			.get("read_span")
+			?.execute("3", { path: skimKey, start: 4, end: 4 });
+		expect(blank?.isError).toBeUndefined();
+		const replay = await tools
+			.get("read_span")
+			?.execute("4", { path: skimKey, start: 4, end: 4 });
+		expect(replay?.isError).toBe(true);
 		const root = tempDir("token-opt-span-");
 		const secret = "SECRET_FILE_BODY_SHOULD_NOT_LEAK";
 		writeFileSync(join(root, "kept.ts"), `${secret}\n`);
@@ -306,6 +316,23 @@ describe("tokenOpt", () => {
 			?.execute("2", { path: join(root, "kept.ts"), start: 1, end: 1 });
 		expect(miss?.content[0]?.text).not.toContain(secret);
 	});
+});
+
+test("F-24: a new turn burns a live recovery key before read_span", async () => {
+	useHome();
+	const { handlers, tools } = mount();
+	handlers.get("session_start")?.({ sessionId: "sess-burn" }, {});
+	const body = `export function burned() {\n${"y".repeat(13_000)}\n}\n`;
+	const reply = handlers.get("tool_result")?.({
+		toolName: "read",
+		input: { path: "src/burned.ts" },
+		content: [{ type: "text", text: body }],
+	}) as { content?: Array<{ text?: string }> };
+	const key = /read_span path=(\S+)/.exec(reply?.content?.[0]?.text ?? "")?.[1];
+	expect(key).toBeDefined();
+	handlers.get("turn_start")?.({});
+	const after = await tools.get("read_span")?.execute("1", { path: key, start: 1, end: 1 });
+	expect(after?.isError).toBe(true);
 });
 
 describe("tokenOpt compact command", () => {
