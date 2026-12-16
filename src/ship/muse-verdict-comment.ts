@@ -50,13 +50,25 @@ function outcomeLine(outcome: VerdictOutcome): string {
 	}
 }
 
+/**
+ * Strips disposition-marker lines from rendered text: a finding/evidence
+ * body quoting `muse-disposition: …` must never re-enter a bot comment as
+ * an honourable marker. Lines are dropped before any whitespace collapse.
+ */
+function stripDispositionMarkerLines(text: string): string {
+	return text
+		.split("\n")
+		.filter((l) => !/^\s*muse-disposition:\s+F-\d+\s+(false-positive|waived|disputed)\b/.test(l))
+		.join("\n");
+}
+
 /** One outstanding finding's summary line in the ledger rendering: id, severity, kind, location, title. */
 function ledgerFindingLine(finding: Finding): string {
 	const where = finding.location?.path
 		? ` · \`${finding.location.path}${finding.location.lineStart ? `:${finding.location.lineStart}` : ""}\``
 		: "";
 	const disputed = finding.disposition.status === "disputed" ? " (disputed)" : "";
-	return `- **[${finding.id}]** ${finding.severity} · ${finding.kind}${where} - ${finding.title}${disputed}`;
+	return `- **[${finding.id}]** ${finding.severity} · ${finding.kind}${where} - ${stripDispositionMarkerLines(finding.title)}${disputed}`;
 }
 
 /**
@@ -175,7 +187,7 @@ function ciSuitesLines(info: CiSuitesVerdictInfo): string[] {
 	if (info.trex.evidence && info.trex.evidence.length > 0) {
 		lines.push("", "**TREX evidence (shadow):**");
 		for (const body of info.trex.evidence.slice(0, 3)) {
-			lines.push(body.replace(/\s+/g, " ").trim().slice(0, 500));
+			lines.push(stripDispositionMarkerLines(body).replace(/\s+/g, " ").trim().slice(0, 500));
 		}
 		if (info.trex.evidence.length > 3) {
 			lines.push(
@@ -301,7 +313,7 @@ export function buildVerdictComment(input: {
 	if (input.readjudicated && input.readjudicated.length > 0) {
 		lines.push("", "Re-adjudicated this run:");
 		for (const finding of input.readjudicated) {
-			const evidence = (finding.disposition.evidence ?? finding.title)
+			const evidence = stripDispositionMarkerLines(finding.disposition.evidence ?? finding.title)
 				.replace(/\s+/g, " ")
 				.trim()
 				.slice(0, 500);
@@ -338,7 +350,7 @@ export function buildVerdictComment(input: {
 			const where = finding.path
 				? `\`${finding.path}${finding.line ? `:${finding.line}` : ""}\` - `
 				: "";
-			const firstLine = finding.body.replace(/\s+/g, " ").trim().slice(0, 140);
+			const firstLine = stripDispositionMarkerLines(finding.body).replace(/\s+/g, " ").trim().slice(0, 140);
 			lines.push(`- ${where}${firstLine}`);
 		}
 	}

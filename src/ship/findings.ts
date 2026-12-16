@@ -433,11 +433,24 @@ export function reconcileRound(
 	return { raised, addressed };
 }
 
-/** Canonical repo-relative path: forward slashes, no leading `./` (reviewer paths may use either). */
+/**
+ * Canonical repo-relative path: forward slashes, no leading `/` or `./`,
+ * no empty or `.` segments, `..` resolved against prior segments
+ * (reviewer paths may use any of these variants; git tree paths use none).
+ * Case is preserved here; case-insensitive matching is done by callers.
+ */
 export function normaliseFindingPath(path: string): string {
-	let out = path.replace(/\\/g, "/").trim();
-	while (out.startsWith("./")) out = out.slice(2);
-	return out;
+	const parts: string[] = [];
+	for (const seg of path.replace(/\\/g, "/").trim().split("/")) {
+		if (seg === "" || seg === ".") continue;
+		if (seg === "..") {
+			if (parts.length > 0 && parts[parts.length - 1] !== "..") parts.pop();
+			else parts.push(seg);
+			continue;
+		}
+		parts.push(seg);
+	}
+	return parts.join("/");
 }
 
 /** A reviewer-supplied token safe to embed in evidence/verdict markdown: single line, no markdown/HTML metacharacters. */
@@ -487,13 +500,21 @@ export function readjudicateLedger(
 	const closed: Finding[] = [];
 	if (!snapshot.treeFiles) return { closed };
 	const headToken = evidenceToken(input.headSha);
+	// Canonical tree/deleted paths are exact-case, but reviewer paths may
+	// differ in case: index by lowercase and match case-insensitively,
+	// keeping the canonical (tree) spelling for any retarget.
 	const treeNorm = new Set([...snapshot.treeFiles].map(normaliseFindingPath));
-	const changed = new Set(snapshot.changedFiles.map(normaliseFindingPath));
-	const deletedNorm = snapshot.deletedFiles
-		? new Set(snapshot.deletedFiles.map(normaliseFindingPath))
+	const treeByLower = new Map([...treeNorm].map((p) => [p.toLowerCase(), p]));
+	const deletedByLower = snapshot.deletedFiles
+		? new Set(snapshot.deletedFiles.map((p) => normaliseFindingPath(p).toLowerCase()))
 		: undefined;
-	const renamesNorm = snapshot.renames
-		? new Map([...snapshot.renames].map(([from, to]) => [normaliseFindingPath(from), normaliseFindingPath(to)]))
+	const renamesByLower = snapshot.renames
+		? new Map(
+				[...snapshot.renames].map(([from, to]) => [
+					normaliseFindingPath(from).toLowerCase(),
+					normaliseFindingPath(to),
+				]),
+			)
 		: undefined;
 	for (const finding of ledger.findings) {
 		if (finding.disposition.status !== "open") continue;
@@ -501,16 +522,18 @@ export function readjudicateLedger(
 		if (!rawPath) continue;
 		const path = normaliseFindingPath(rawPath);
 		const shownPath = evidenceToken(path);
-		if (!treeNorm.has(path)) {
+		if (!treeByLower.has(path.toLowerCase())) {
 			// Absence alone never supersedes: the code may have moved/renamed.
 			// A confirmed rename retargets the finding (stays open/scored);
-			// only a confirmed deletion in the diff closes it.
-			const renameTarget = renamesNorm?.get(path);
+			// only a confirmed deletion in the diff closes it. No
+			// changedFiles fallback: a PR-touched path absent from the head
+			// tree may have been renamed/moved rather than deleted.
+			const renameTarget = renamesByLower?.get(path.toLowerCase());
 			if (renameTarget) {
 				if (finding.location) finding.location = { ...finding.location, path: renameTarget };
 				continue;
 			}
-			const confirmedDeleted = deletedNorm ? deletedNorm.has(path) : changed.has(path);
+			const confirmedDeleted = deletedByLower?.has(path.toLowerCase()) ?? false;
 			if (!confirmedDeleted) continue;
 			finding.disposition = {
 				status: "superseded",
@@ -583,19 +606,44 @@ export function applyDispositionMarkers(
 	const appliedIds = new Set(ledger.appliedDispositionCommentIds);
 	for (const comment of comments) {
 		if (appliedIds.has(comment.id)) continue;
+		// One-shot semantics: every comment carrying a marker line is
+		// recorded seen below whether honoured or ignored, so an ignored
+		// marker (unknown id, author/reason gate, already resolved) is
+		// never replayed on a later run once its finding exists.
+		const recordSeen = () => {
+			if (!appliedIds.has(comment.id)) {
+				appliedIds.add(comment.id);
+				ledger.appliedDispositionCommentIds?.push(comment.id);
+			}
+		};
+		const hasMarkerLine = comment.body.split("\n").some((l) => MARKER_PATTERN.test(l.trim()));
 		// The bot's own verdict comments render finding text verbatim; a
 		// marker-shaped line inside one is quoted evidence, not a disposition.
-		if (verdictMarker && comment.body.includes(verdictMarker)) continue;
+		// Anchored to a whole line (a quoted substring does not exempt a
+		// comment), and both the default and any caller-supplied marker
+		// count, so a mismatched marker cannot slip a verdict past.
+		const verdictMarkers = [VERDICT_COMMENT_MARKER, verdictMarker].filter(Boolean);
+		const isVerdictComment = comment.body
+			.split("\n")
+			.some((l) => verdictMarkers.some((marker) => l.trim() === marker || l.trim().startsWith(marker)));
+		if (isVerdictComment) {
+			if (hasMarkerLine) recordSeen();
+			continue;
+		}
 		// Bot dispositions, when used at all, must be standalone: a marker
 		// buried in bot prose/quotes is not honoured.
 		const authorLower = comment.author.trim().toLowerCase();
-		if (authorLower === "muse-code-review[bot]") {
+		if (authorLower === "muse-code-review[bot]" || authorLower === "github-actions[bot]") {
 			const nonEmpty = comment.body.split("\n").filter((l) => l.trim().length > 0);
-			if (nonEmpty.length !== 1) continue;
+			if (nonEmpty.length !== 1) {
+				if (hasMarkerLine) recordSeen();
+				continue;
+			}
 		}
 		for (const line of comment.body.split("\n")) {
 			const m = MARKER_PATTERN.exec(line.trim());
 			if (!m) continue;
+			recordSeen();
 			const findingId = m[1] as string;
 			const status = m[2] as "false-positive" | "waived" | "disputed";
 			const reason = (m[3] ?? "").trim();

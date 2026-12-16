@@ -598,6 +598,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	} catch {
 		prAuthor = undefined;
 	}
+	// Fail closed on an unreadable PR author: gh failure must not let an
+	// owner-authored PR self-waive. Conservatively treat the repo owner
+	// (the allowlisted login) as the PR author until the view succeeds.
+	if (!prAuthor) {
+		prAuthor = repoOwner || "__unknown_pr_author__";
+		console.error("muse-ci: could not read PR author; blocking owner disposition markers (fail-closed)");
+	}
 	let ignoredMarkers: IgnoredMarker[] = [];
 	try {
 		const comments = (
@@ -675,7 +682,60 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 		return prFilesCache;
 	};
-	const priorHeads = new Set<string>();
+	// Heads fetchable on a listing/diff miss: every head this PR's ledger
+	// was raised on (seeded before the first round, so startRound
+	// re-adjudication can fetch a prior run's head) plus the current head.
+	const priorHeads = new Set<string>([
+		...ledger.findings.map((f) => f.headSha).filter((s) => typeof s === "string" && s.length > 0),
+		head,
+	]);
+	// Confirmed deletions/renames from the PR file list (status +
+	// previous_filename), so §3.1 closes only on a confirmed deletion and
+	// renames retarget. Any failure yields empty sets: no §3.1 closures.
+	let prDiffCache: { deletedFiles: string[]; renames: Map<string, string> } | undefined;
+	const getPrDiffDetails = (): { deletedFiles: string[]; renames: Map<string, string> } => {
+		if (prDiffCache) return prDiffCache;
+		const empty = { deletedFiles: [] as string[], renames: new Map<string, string>() };
+		try {
+			const listed = run(
+				[
+					"gh",
+					"api",
+					`repos/${input.repo}/pulls/${input.prNumber}/files`,
+					"--paginate",
+					"--jq",
+					".[] | {status, filename, previous_filename} | @json",
+				],
+				{ cwd: input.cwd, timeoutMs },
+			);
+			if (listed.exitCode !== 0) {
+				prDiffCache = empty;
+				return prDiffCache;
+			}
+			const deletedFiles: string[] = [];
+			const renames = new Map<string, string>();
+			for (const line of listed.stdout.split("\n")) {
+				if (!line.trim()) continue;
+				const row = JSON.parse(line) as {
+					status?: unknown;
+					filename?: unknown;
+					previous_filename?: unknown;
+				};
+				if (typeof row.filename !== "string") continue;
+				if (row.status === "removed") deletedFiles.push(row.filename);
+				else if (
+					row.status === "renamed" &&
+					typeof row.previous_filename === "string" &&
+					row.previous_filename.length > 0
+				)
+					renames.set(row.previous_filename, row.filename);
+			}
+			prDiffCache = { deletedFiles, renames };
+		} catch {
+			prDiffCache = empty;
+		}
+		return prDiffCache;
+	};
 	const FULL_SHA = /^[0-9a-f]{40}$/;
 	// Re-adjudication snapshot (DESIGN §3): built from the REVIEWED head commit
 	// (git ls-tree/git show <headSha>), never the ambient cwd HEAD/worktree -
@@ -706,15 +766,23 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					});
 				}
 				if (listed.exitCode !== 0) return undefined;
-				const parts = listed.stdout.includes("\0") ? listed.stdout.split("\0") : listed.stdout.split("\n");
-				return new Set(parts.map((l) => l.trim()).filter((l) => l.length > 0));
+				// -z output is NUL-terminated and never C-quoted: split on NUL
+				// only, never trim (filenames may carry significant spaces).
+				// Non-empty output without NUL is a malformed listing: fail
+				// open (undefined) rather than guess at newline parsing.
+				if (listed.stdout.length === 0) return new Set<string>();
+				if (!listed.stdout.includes("\0")) return undefined;
+				return new Set(listed.stdout.split("\0").filter((l) => l.length > 0));
 			} catch {
 				return undefined;
 			}
 		};
 		const treeFiles = listTree();
+		const diffDetails = getPrDiffDetails();
 		return {
 			changedFiles: getPrFiles(),
+			deletedFiles: diffDetails.deletedFiles,
+			renames: diffDetails.renames,
 			...(treeFiles ? { treeFiles } : {}),
 			fileContent: (path: string) => {
 				const normalised = normaliseFindingPath(path);

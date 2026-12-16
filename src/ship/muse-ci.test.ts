@@ -59,7 +59,7 @@ function fixRun(diff = FIX_TOUCHES_F3): { run: Run; calls: string[][] } {
 		if (argv[0] === "git" && argv[1] === "ls-tree")
 			return {
 				exitCode: 0,
-				stdout: "src/f.ts\nsrc/c.ts\nsrc/d.ts\nsrc/e.ts\nsrc/a.ts\nsrc/ship/c.ts\n",
+				stdout: "src/f.ts\0src/c.ts\0src/d.ts\0src/e.ts\0src/a.ts\0src/ship/c.ts\0",
 				stderr: "",
 			};
 		if (argv[0] === "git" && argv[1] === "show")
@@ -468,7 +468,7 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 	function cleanTreeRun(files: string[] = []): Run {
 		return (argv) => {
 			if (argv[0] === "git" && argv[1] === "ls-tree")
-				return { exitCode: 0, stdout: "src/f.ts\n", stderr: "" };
+				return { exitCode: 0, stdout: "src/f.ts\0", stderr: "" };
 			if (argv[0] === "git" && argv[1] === "show")
 				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
 			if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/files")) {
@@ -548,7 +548,7 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 		let commits = 0;
 		const run: Run = (argv) => {
 			if (argv[0] === "git" && argv[1] === "ls-tree")
-				return { exitCode: 0, stdout: "src/f.ts\n", stderr: "" };
+				return { exitCode: 0, stdout: "src/f.ts\0", stderr: "" };
 			if (argv[0] === "git" && argv[1] === "show")
 				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
 			if (argv[0] === "git" && argv[1] === "status") {
@@ -1336,6 +1336,7 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 			readDispositionComments: () => [],
 			readjudicationSnapshot: () => ({
 				changedFiles: ["src/f.ts", ".muse-review-artifacts/shadow-1.json"],
+				deletedFiles: [".muse-review-artifacts/shadow-1.json"],
 				treeFiles: new Set(["src/f.ts"]),
 			}),
 		});
@@ -1367,7 +1368,7 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		const run: Run = (argv) => {
 			calls.push(argv);
 			if (argv[0] === "git" && argv[1] === "ls-tree")
-				return { exitCode: 0, stdout: "src/c.ts\n", stderr: "" };
+				return { exitCode: 0, stdout: "src/c.ts\0src/weird name.ts\0", stderr: "" };
 			if (argv[0] === "git" && argv[1] === "show")
 				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
 			if (argv[0] === "git" && argv.includes("diff"))
@@ -1407,9 +1408,11 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		const page2 = JSON.stringify({ id: 402, author: "acme", body: "unrelated follow-up" });
 		const run: Run = (argv) => {
 			if (argv[0] === "git" && argv[1] === "ls-tree")
-				return { exitCode: 0, stdout: "src/c.ts\n", stderr: "" };
+				return { exitCode: 0, stdout: "src/c.ts\0", stderr: "" };
 			if (argv[0] === "git" && argv[1] === "show")
 				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
+			if (argv[0] === "gh" && argv[1] === "pr")
+				return { exitCode: 0, stdout: "pr-author\n", stderr: "" };
 			if (argv[0] === "gh" && argv[2]?.includes("/issues/7/comments"))
 				return { exitCode: 0, stdout: `${page1}\nnot-json-line\n${page2}\n`, stderr: "" };
 			if (argv[0] === "gh" && argv[2]?.includes("/files"))

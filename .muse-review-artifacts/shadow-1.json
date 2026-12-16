@@ -1,19 +1,19 @@
 {
-  "briefHash": "5d3517996e20854503e7d082da061fe1bd982031e89b1d047f839e510eca4e22",
+  "briefHash": "a3154ba982efc3efa82b0885c346a15afc7fedfc9df7951154bf81b744578f83",
   "verdict": {
-    "briefHash": "5d3517996e20854503e7d082da061fe1bd982031e89b1d047f839e510eca4e22",
+    "briefHash": "a3154ba982efc3efa82b0885c346a15afc7fedfc9df7951154bf81b744578f83",
     "repo": "swcstudiospace/ultrathink",
     "pr": 538,
-    "headSha": "3834d9bc0ce85250cf21ffe301f6e81c93d6e313",
+    "headSha": "e69bd95be49c8fa3e729cc20ff618e1ca8abd3cb",
     "round": 1,
     "score": {
-      "score": 0.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
-      "openMinors": 1,
+      "openMajors": 5,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 538,
-        "headSha": "3834d9bc0ce85250cf21ffe301f6e81c93d6e313",
+        "headSha": "e69bd95be49c8fa3e729cc20ff618e1ca8abd3cb",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/findings.ts readjudicateLedger sections 3.1/3.2: deleting or renaming the cited file, or shrinking it below the cited lineEnd, marks a finding superseded and isOpenForScoring excludes it from",
-        "body": "src/ship/findings.ts readjudicateLedger sections 3.1/3.2: deleting or renaming the cited file, or shrinking it below the cited lineEnd, marks a finding superseded and isOpenForScoring excludes it from the score, with no check that the defect was removed rather than moved to another path or merely shifted by deleting lines.",
+        "title": "src/ship/muse-ci.ts buildSnapshot never supplies deletedFiles or renames, so the rename-retargeting branch in src/ship/findings.ts readjudicateLedger is unreachable in production and section 3.1 falls",
+        "body": "src/ship/muse-ci.ts buildSnapshot never supplies deletedFiles or renames, so the rename-retargeting branch in src/ship/findings.ts readjudicateLedger is unreachable in production and section 3.1 falls back to changedFiles membership: a renamed/moved cited file is not retargeted (stays open, or if its old path is listed as changed is superseded as deleted) even though the defect moved with the file.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 538,
-        "headSha": "3834d9bc0ce85250cf21ffe301f6e81c93d6e313",
+        "headSha": "e69bd95be49c8fa3e729cc20ff618e1ca8abd3cb",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/findings.ts normaliseFindingPath only strips a leading ./ and converts backslashes; variants such as src/./a.ts, src//a.ts, /src/a.ts, or differently-cased paths do not match canonical git ls",
-        "body": "src/ship/findings.ts normaliseFindingPath only strips a leading ./ and converts backslashes; variants such as src/./a.ts, src//a.ts, /src/a.ts, or differently-cased paths do not match canonical git ls-tree paths and are falsely superseded under section 3.1.",
+        "title": "src/ship/findings.ts applyDispositionMarkers records a comment id in appliedDispositionCommentIds only on successful application, so ignored markers (unknown finding id, already resolved, addressed/su",
+        "body": "src/ship/findings.ts applyDispositionMarkers records a comment id in appliedDispositionCommentIds only on successful application, so ignored markers (unknown finding id, already resolved, addressed/superseded) are replayed every run: a marker posted before its F-n exists is ignored this run and applied next run once that id is raised, while a multi-marker comment that applies one marker causes its remaining lines to be skipped forever by the per-comment id check.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 538,
-        "headSha": "3834d9bc0ce85250cf21ffe301f6e81c93d6e313",
+        "headSha": "e69bd95be49c8fa3e729cc20ff618e1ca8abd3cb",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts derives allowedMarkerAuthors solely from the repo slug owner plus muse-code-review[bot], with no PR-author distinction and any non-empty reason accepted; an owner-authored PR can t",
-        "body": "src/ship/muse-ci.ts derives allowedMarkerAuthors solely from the repo slug owner plus muse-code-review[bot], with no PR-author distinction and any non-empty reason accepted; an owner-authored PR can therefore self-waive a major finding, and per-line scanning of bot comments honours marker text quoted inside bot output.",
+        "title": "src/ship/muse-ci.ts derives prAuthor from gh pr view but fails open: on a non-zero exit, empty output, or exception prAuthor stays undefined, and because allowedMarkerAuthors contains the repo slug ow",
+        "body": "src/ship/muse-ci.ts derives prAuthor from gh pr view but fails open: on a non-zero exit, empty output, or exception prAuthor stays undefined, and because allowedMarkerAuthors contains the repo slug owner, an owner-authored PR can then self-waive findings subject only to the reason-length gate.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 538,
-        "headSha": "3834d9bc0ce85250cf21ffe301f6e81c93d6e313",
+        "headSha": "e69bd95be49c8fa3e729cc20ff618e1ca8abd3cb",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/findings.ts applyDispositionMarkers does not record ignored markers in appliedDispositionCommentIds, so a marker naming a not-yet-raised finding id is replayed on a later run and applied to t",
-        "body": "src/ship/findings.ts applyDispositionMarkers does not record ignored markers in appliedDispositionCommentIds, so a marker naming a not-yet-raised finding id is replayed on a later run and applied to that finding once it exists.",
+        "title": "src/ship/findings.ts normaliseFindingPath only strips leading ./ segments and converts backslashes, so reviewer paths such as src/./a.ts, src//a.ts, /src/a.ts, or differently-cased paths never match t",
+        "body": "src/ship/findings.ts normaliseFindingPath only strips leading ./ segments and converts backslashes, so reviewer paths such as src/./a.ts, src//a.ts, /src/a.ts, or differently-cased paths never match the canonical git ls-tree/deleted sets in readjudicateLedger and can neither be retargeted nor superseded on a genuine deletion.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,18 +93,81 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 538,
-        "headSha": "3834d9bc0ce85250cf21ffe301f6e81c93d6e313",
+        "headSha": "e69bd95be49c8fa3e729cc20ff618e1ca8abd3cb",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/findings.ts applyDispositionMarkers trusts muse-code-review[bot] as a marker author and scans every trimmed line of allowlisted non-bot comments (only bot comments get the verdict-marker and ",
+        "body": "src/ship/findings.ts applyDispositionMarkers trusts muse-code-review[bot] as a marker author and scans every trimmed line of allowlisted non-bot comments (only bot comments get the verdict-marker and standalone protections), so a marker-shaped line inside a quoted or code-fenced block in an allowlisted comment is honoured as a real disposition.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 538,
+        "headSha": "e69bd95be49c8fa3e729cc20ff618e1ca8abd3cb",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/muse-ci.ts",
-          "lineStart": 585,
+          "path": "src/ship/findings.ts",
+          "lineStart": 560,
           "side": "RIGHT"
         },
-        "title": "Bot-identity marker trust combines with unsanitised verdict rendering to allow PR-author self-waiver: the verdict comment is posted by muse-code-review[bot] and is itself an issue comment read back ne",
-        "body": "Bot-identity marker trust combines with unsanitised verdict rendering to allow PR-author self-waiver: the verdict comment is posted by muse-code-review[bot] and is itself an issue comment read back next run, and applyDispositionMarkers scans every line of every allowlisted comment including the bot's own. A marker line echoed into the bot's verdict (via a reviewer-quoted attacker string in a finding/evidence field rendered multi-line) is therefore honoured on the next run as if the bot had deliberately waived the finding.\n\nChain: 1) Attacker-controlled PR content (code/comment/string) contains a line 'muse-disposition: F-1 waived <reason>'. 2) The LLM reviewer, quoting the vulnerable snippet, copies that line into a finding body/title/evidence that buildVerdictComment renders into the bot-posted verdict issue comment (readjudicated/open-finding lines are not stripped of muse-disposition: lines). 3) The verdict is posted by muse-code-review[bot], which is in allowedMarkerAuthors ([repoOwner, 'muse-code-review[bot]']). 4) Next run readDispositionCommentsWithGh fetches all issue comments including that verdict, applyDispositionMarkers splits on \\n, trims each line and matches MARKER_PATTERN, author gate passes (bot), reason gate passes on attacker's suffix. 5) F-1 becomes waived/false-positive, roundResolved set, isOpenForScoring=false even if the finding was disputed/open, score can reach 5 and the gate arms for merge - self-waiver by the untrusted PR author through the trusted bot's own mouth, requiring no owner action and no prompt-injection of the bot's intent, only quoting of attacker text.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: allowedMarkerAuthors includes the bot login in src/ship/muse-ci.ts buildVerdictComment renders reviewer/attacker-derived finding text into that same bot issue comment in src/ship/muse-verdict-comment.ts, and readDispositionCommentsWithGh reads issue comments back with no exclusion for the verdict comment or quoted/code-fenced lines\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Pre-planted disposition markers for not-yet-existing findings are never recorded as consumed, and the PR-author exclusion fails open when the `gh pr view` lookup fails, combining into a durable self-w",
+        "body": "Pre-planted disposition markers for not-yet-existing findings are never recorded as consumed, and the PR-author exclusion fails open when the `gh pr view` lookup fails, combining into a durable self-waiver. In applyDispositionMarkers the unknown-id, not-allowlisted, no-reason, reason-too-short, PR-author and already-resolved branches `continue` without adding comment.id to appliedDispositionCommentIds (only the applied branch records it), so the same comment is re-scanned every run. In muse-ci.ts prAuthor is only set when `gh pr view --json author` succeeds; on any failure it stays undefined and applyDispositionMarkers is called without prAuthor, removing the self-waiver guard for an owner-authored PR. Sequential application then resolves the guard: a marker posted before its F-id exists (or while prAuthor lookup is failing) is ignored-but-retained, and on a later run once the finding is raised — or the lookup again fails — it is applied as if freshly authorised.\n\nChain: 1) Attacker opens owner-authored (or owner-colluding) PR raising a future major finding, or a runner where `gh pr view` intermittently fails. 2) Attacker/owner posts `muse-disposition: F-2 waived accepted risk after review` before F-2 exists or during lookup failure; applyDispositionMarkers logs unknown-id/PR-author ignored but does not persist comment id. 3) Next run re-reads all issue comments via readDispositionCommentsWithGh, re-scans the same comment, F-2 now exists and prAuthor is again undefined on lookup failure, author+reason gates pass. 4) F-2 set waived, roundResolved set, isOpenForScoring=false, driver score reaches 5 and gate arms for merge despite the finding never receiving a contemporaneous human waiver.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: muse-ci.ts prAuthor lookup is fail-open (undefined on exit!=0/catch) while findings.ts only records appliedDispositionCommentIds in the applied branch, leaving ignored/unknown-id markers replayable across runs\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 538,
+        "headSha": "e69bd95be49c8fa3e729cc20ff618e1ca8abd3cb",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts",
+          "lineStart": 470,
+          "side": "RIGHT"
+        },
+        "title": "Confirmed-deletion supersession plus rename retargeting and weak path normalisation chain to erase a live finding by moving code. readjudicateLedger §3.1 now correctly requires confirmedDeleted, but c",
+        "body": "Confirmed-deletion supersession plus rename retargeting and weak path normalisation chain to erase a live finding by moving code. readjudicateLedger §3.1 now correctly requires confirmedDeleted, but confirmedDeleted is satisfied by mere presence in changedFiles when deletedFiles is absent (fallback), and normaliseFindingPath only trims, converts backslashes and strips leading ./ — it does not collapse src/./a.ts, src//a.ts, /src/a.ts, .. segments or case variants against git ls-tree canonical paths. Combined with the default snapshot in muse-ci.ts building changedFiles from getPrFiles() and deletedFiles/renames only from the injected snapshot (default snapshot supplies neither deletedFiles nor renames), a PR that deletes src/a.ts and re-adds its vulnerable content at src/./b.ts, /src/b.ts or a case-variant path, or simply renames without the rename map being populated, is treated as confirmed deletion of the original path.\n\nChain: 1) Reviewer raises major F-1 at src/a.ts:12. 2) Attacker PR deletes src/a.ts and adds identical vulnerable code at a non-canonical or new path (e.g. src//a.ts content moved, or src/b.ts via rename not surfaced in default snapshot renames map). 3) ls-tree treeNorm (normalised only ./ and backslash) does not contain normalised src/a.ts, renamesNorm is undefined in default snapshot, confirmedDeleted falls back to changed.has(path) which is true because src/a.ts is in PR files list. 4) readjudicateLedger marks F-1 superseded with absent-from-head-tree evidence, isOpenForScoring=false, score can reach 5 and gate arms, while vulnerable code lives on under new path and is never re-raised at the retargeted location in that round.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: muse-ci.ts default buildSnapshot returns changedFiles/treeFiles/fileContent but no deletedFiles or renames, forcing the changed.has(path) fallback in readjudicateLedger, and normaliseFindingPath lacks ./ // leading-slash and case canonicalisation versus ls-tree\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 538,
+        "headSha": "e69bd95be49c8fa3e729cc20ff618e1ca8abd3cb",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts",
+          "lineStart": 540,
+          "side": "RIGHT"
+        },
+        "title": "Bot standalone-marker exception chains with verdict/ledger re-publication to mint a trusted waiver from quoted attacker text. applyDispositionMarkers skips comments containing the verdict marker and r",
+        "body": "Bot standalone-marker exception chains with verdict/ledger re-publication to mint a trusted waiver from quoted attacker text. applyDispositionMarkers skips comments containing the verdict marker and requires bot comments to have exactly one non-empty line, but allowedMarkerAuthors still includes muse-code-review[bot] and any single-line bot comment is honoured. The bot also posts finding line comments and other issue comments (not only the verdict comment carrying the marker). Attacker-controlled code/PR text containing a single-line `muse-disposition: F-1 waived ...` that is quoted verbatim by the LLM reviewer into a finding, then rendered by a non-verdict bot surface or by a finding-line comment that is later read as an issue comment, satisfies the standalone-bot test on the next run.\n\nChain: 1) Attacker's PR file/comment contains line `muse-disposition: F-1 waived accepted risk after review`. 2) LLM reviewer quotes that line into finding body/title/evidence; bot publishes it in a bot-authored comment that is not the verdict comment (single non-empty line after trimming in the rendered surface, or the verdict-marker check is bypassed via a different bot comment type). 3) Next run readDispositionCommentsWithGh fetches it, author muse-code-review[bot] is allowlisted, nonEmpty.length==1 passes, verdictMarker absent passes, reason >=10 chars/2 words passes. 4) F-1 waived, excluded from scoring, gate arms — PR author self-waives through the bot's republication, requiring no owner action.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: allowedMarkerAuthors in muse-ci.ts unconditionally includes muse-code-review[bot], and the only bot guards are verdict-marker substring and single-line count in findings.ts, with no provenance check that the bot independently authored the waiver intent versus quoting reviewed diff text\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -122,7 +185,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.72"
+        "detail": "score 3 confidence 0.74"
       },
       {
         "stage": "claude",
@@ -132,7 +195,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -147,7 +210,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -251,17 +314,17 @@
         }
       ]
     },
-    "synthesisAt": 1797463909028,
-    "signature": "331e87860384ff406a61f2ecde526c36da275ccbbaa5f57a6692ba62e50617ac"
+    "synthesisAt": 1797464405065,
+    "signature": "917047eb3a71b57da3d2cb899736620a14840b230da1a6ef631bbd200077b519"
   },
   "panelScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 1,
+    "openMajors": 5,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -269,11 +332,11 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 8,
+    "openMajors": 3,
+    "openMinors": 5,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -298,27 +361,30 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-ci.ts|security|Bot-identity marker trust combines with unsanitised verdict rendering to allow PR-author self-waiver: the verdict commen",
-      "|correctness|src/ship/findings.ts applyDispositionMarkers does not record ignored markers in appliedDispositionCommentIds, so a marke",
-      "|correctness|src/ship/findings.ts normaliseFindingPath only strips a leading ./ and converts backslashes; variants such as src/./a.ts",
-      "|correctness|src/ship/findings.ts readjudicateLedger sections 3.1/3.2: deleting or renaming the cited file, or shrinking it below the",
-      "|correctness|src/ship/muse-ci.ts derives allowedMarkerAuthors solely from the repo slug owner plus muse-code-review[bot], with no PR-"
+      "src/ship/findings.ts|security|Bot standalone-marker exception chains with verdict/ledger re-publication to mint a trusted waiver from quoted attacker ",
+      "src/ship/findings.ts|security|Confirmed-deletion supersession plus rename retargeting and weak path normalisation chain to erase a live finding by mov",
+      "src/ship/findings.ts|security|Pre-planted disposition markers for not-yet-existing findings are never recorded as consumed, and the PR-author exclusio",
+      "|correctness|src/ship/findings.ts applyDispositionMarkers records a comment id in appliedDispositionCommentIds only on successful app",
+      "|correctness|src/ship/findings.ts applyDispositionMarkers trusts muse-code-review[bot] as a marker author and scans every trimmed lin",
+      "|correctness|src/ship/findings.ts normaliseFindingPath only strips leading ./ segments and converts backslashes, so reviewer paths su",
+      "|correctness|src/ship/muse-ci.ts buildSnapshot never supplies deletedFiles or renames, so the rename-retargeting branch in src/ship/f",
+      "|correctness|src/ship/muse-ci.ts derives prAuthor from gh pr view but fails open: on a non-zero exit, empty output, or exception prAu"
     ],
     "incumbentOnly": [
-      "src/ship/findings.ts|security|Chained gate bypass: path-absence supersession (§3.1) and line-shrink supersession (§3.2) both close a finding solely on",
-      "src/ship/findings.ts|security|Section 3.1 supersedes any open finding whose normalised path is absent from the head tree, with no check whether the co",
-      "src/ship/findings.ts|security|Section 3.2 supersedes based only on length: cited lineEnd greater than the current line count. Compacting the file by r",
-      "src/ship/muse-ci.ts|correctness|The default snapshot lists the head tree with git ls-tree --name-only and parses stdout by splitting on newline and trim",
-      "src/ship/muse-ci.ts|security|Bot self-injection chain amplifies the marker bypass: because muse-code-review[bot] is an allowed marker author and ever",
-      "src/ship/muse-ci.ts|security|Chained path-traversal closure manipulation: fileContent/tree lookups trust reviewer-supplied finding.location.path and ",
-      "src/ship/muse-ci.ts|security|Chained self-waiver: disposition-marker trust derives solely from repo-slug owner plus hardcoded muse-code-review[bot] l",
-      "src/ship/muse-ci.ts|security|Disposition trust is derived solely from the repo slug owner or the muse-code-review[bot] login, with no check that the "
+      "src/ship/findings.ts|correctness|applyDispositionMarkers does not record ignored markers in appliedDispositionCommentIds: unknown-finding, author-gate, r",
+      "src/ship/findings.ts|correctness|normaliseFindingPath only strips leading ./ and converts backslashes. Variants such as src/./a.ts, src//a.ts, /src/a.ts ",
+      "src/ship/findings.ts|correctness|readjudicateLedger still supersedes on path-absence alone when the default snapshot is used: muse-ci.ts buildSnapshot ne",
+      "src/ship/findings.ts|security|applyDispositionMarkers records a comment id in appliedDispositionCommentIds only on successful application. Markers ign",
+      "src/ship/muse-ci.ts|correctness|Default tree listing parses git ls-tree -z output by split('\\n') fallback and trim(), and test doubles in muse-ci.test.t",
+      "src/ship/muse-ci.ts|security|Bot verdict-comment exclusion relies on applyDispositionMarkers skipping comments containing VERDICT_COMMENT_MARKER and ",
+      "src/ship/muse-ci.ts|security|Default re-adjudication snapshot omits deletedFiles/renames, so the rename-retarget and confirmed-deletion safeguards in",
+      "src/ship/muse-ci.ts|security|The no-self-waive guard depends on a best-effort gh pr view lookup: on any failure (non-zero exit, exception, empty logi"
     ]
   },
   "perLens": [
@@ -331,7 +397,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -345,7 +411,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -359,7 +425,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-538-3834d9bc0ce8",
+    "runId": "ci-swcstudiospace/ultrathink-538-e69bd95be49c",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

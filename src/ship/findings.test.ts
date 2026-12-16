@@ -417,7 +417,11 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		const ledger = seeded();
 		const { closed } = readjudicateLedger(
 			ledger,
-			{ changedFiles: ["src/other.ts", "src/a.ts"], treeFiles: new Set(["src/other.ts"]) },
+			{
+				changedFiles: ["src/other.ts", "src/a.ts"],
+				deletedFiles: ["src/a.ts"],
+				treeFiles: new Set(["src/other.ts"]),
+			},
 			{ round: 2, headSha: HEAD_B },
 		);
 		expect(closed.map((f) => f.id)).toEqual(["F-1"]);
@@ -475,7 +479,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		const ledger = seeded();
 		readjudicateLedger(
 			ledger,
-			{ changedFiles: ["src/a.ts"], treeFiles: new Set(["x.ts"]) },
+			{ changedFiles: ["src/a.ts"], deletedFiles: ["src/a.ts"], treeFiles: new Set(["x.ts"]) },
 			{ round: 5, headSha: HEAD_B },
 		);
 		ledger.lastRound = 5;
@@ -568,7 +572,11 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 	// §8.9 / task (9)
 	test("case9: idempotence on a fixed head", () => {
 		const ledger = seeded();
-		const snap = { changedFiles: ["src/a.ts"], treeFiles: new Set(["x.ts"]) };
+		const snap = {
+			changedFiles: ["src/a.ts"],
+			deletedFiles: ["src/a.ts"],
+			treeFiles: new Set(["x.ts"]),
+		};
 		readjudicateLedger(ledger, snap, { round: 2, headSha: HEAD_B });
 		const once = serialiseLedger(ledger);
 		readjudicateLedger(ledger, snap, { round: 2, headSha: HEAD_B });
@@ -583,7 +591,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		expect(ledger.findings[0]?.disposition.status).toBe("open");
 	});
 	test("normalisation: ./ and backslash paths present in tree are not superseded; hostile paths are sanitised in evidence", () => {
-		for (const p of ["./src/a.ts", "src\\a.ts"]) {
+		for (const p of ["./src/a.ts", "src\\a.ts", "src/./a.ts", "src//a.ts", "/src/a.ts", "SRC/A.TS", "src/x/../a.ts"]) {
 			const ledger = seeded({ location: { path: p, lineStart: 12, side: "RIGHT" } });
 			const { closed } = readjudicateLedger(
 				ledger,
@@ -598,7 +606,11 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		});
 		readjudicateLedger(
 			ledgerSafe(hostile),
-			{ changedFiles: ["src/a`ts\n# injected"], treeFiles: new Set(["src/a.ts"]) },
+			{
+			changedFiles: ["src/a`ts\n# injected"],
+			deletedFiles: ["src/a`ts\n# injected"],
+			treeFiles: new Set(["src/a.ts"]),
+		},
 			{ round: 2, headSha: HEAD_B },
 		);
 		const ev = hostile.findings[0]?.disposition.evidence ?? "";
@@ -627,7 +639,11 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		expect(readjudicateLedger(lastLine, snap, { round: 2, headSha: HEAD_B }).closed).toEqual([]);
 		const emptyTree = mkLedger(12);
 		expect(
-			readjudicateLedger(emptyTree, { changedFiles: ["src/a.ts"], treeFiles: new Set<string>() }, { round: 2, headSha: HEAD_B }).closed,
+			readjudicateLedger(
+				emptyTree,
+				{ changedFiles: ["src/a.ts"], deletedFiles: ["src/a.ts"], treeFiles: new Set<string>() },
+				{ round: 2, headSha: HEAD_B },
+			).closed,
 		).toHaveLength(1);
 	});
 	test("markers: author gate is case-insensitive; replaying an applied comment does not rewrite its round", () => {
@@ -732,5 +748,46 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		);
 		expect(reopen.applied).toEqual([]);
 		expect(termLedger.findings[0]?.disposition.status).toBe("waived");
+	});
+	test("F-3 one-shot: ignored markers (unknown id, author gate) are recorded and never replayed", () => {
+		const ledger = seeded();
+		const unknown = [
+			{ id: 910, author: "acme", body: "muse-disposition: F-2 waived accepted risk after review" },
+		];
+		const first = applyDispositionMarkers(ledger, unknown, {
+			round: 2,
+			headSha: HEAD_B,
+			allowedAuthors: ["acme"],
+		});
+		expect(first.applied).toEqual([]);
+		expect(first.ignored[0]?.reason).toBe("unknown finding id");
+		expect(ledger.appliedDispositionCommentIds).toContain(910);
+		// F-2 now exists; replaying the same comment must not apply it.
+		reconcileRound(ledger, [raw({ body: "second issue", path: "src/b.ts" })], {
+			round: 3,
+			headSha: HEAD_B,
+		});
+		const replay = applyDispositionMarkers(ledger, unknown, {
+			round: 4,
+			headSha: HEAD_B,
+			allowedAuthors: ["acme"],
+		});
+		expect(replay.applied).toEqual([]);
+		expect(ledger.findings.find((f) => f.id === "F-2")?.disposition.status).toBe("open");
+		// Author-gated ignores are likewise one-shot.
+		const gated = seeded();
+		applyDispositionMarkers(
+			gated,
+			[{ id: 911, author: "stranger", body: "muse-disposition: F-1 waived accepted risk after review" }],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(gated.appliedDispositionCommentIds).toContain(911);
+		const gatedReplay = applyDispositionMarkers(
+			gated,
+			[{ id: 911, author: "stranger", body: "muse-disposition: F-1 waived accepted risk after review" }],
+			{ round: 3, headSha: HEAD_B, allowedAuthors: ["stranger"] },
+		);
+		expect(gatedReplay.applied).toEqual([]);
+		expect(gated.findings[0]?.disposition.status).toBe("open");
 	});
 });
