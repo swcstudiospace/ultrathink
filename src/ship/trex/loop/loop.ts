@@ -472,6 +472,13 @@ function trexQuarantineGitFilePath(cwd: string): string {
 	return join(cwd, ".git", `ultrathink-trextend-quarantine-${trexQuarantineCwdHash(cwd)}.json`);
 }
 /** F-50: extra anchor outside the state/tmp/cache/.git/journal/config set a fixer helper sweeps -- deleting all of those no longer clears quarantine. */
+/** F-47: data-home anchor, outside the state/tmp/cache/config/.git/journal set a fixer helper sweeps. */
+function trexQuarantineDataPath(cwd: string): string {
+	const base = process.env.XDG_DATA_HOME?.trim()
+		? join(process.env.XDG_DATA_HOME.trim(), "ultrathink", "trex-loop-quarantine")
+		: join(homedir(), ".local", "share", "ultrathink", "trex-loop-quarantine");
+	return join(base, `${trexQuarantineCwdHash(cwd)}.json`);
+}
 function trexQuarantineConfigPath(cwd: string): string {
 	return join(homedir(), ".config", "ultrathink", "trex-loop-quarantine", `${trexQuarantineCwdHash(cwd)}.json`);
 }
@@ -657,6 +664,12 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 		} catch {
 			/* best-effort config anchor */
 		}
+		try {
+			mkdirSync(dirname(trexQuarantineDataPath(cwd)), { mode: 0o700 });
+			writeFileNoFollow(trexQuarantineDataPath(cwd), content);
+		} catch {
+			/* best-effort data anchor (F-47) */
+		}
 		// F-50: additional anchors outside the three known marker locations
 		// (parent-of-state-dir journal + .git/config entry). Deleting the
 		// state/mirror/.git-pointer markers and same-uid secrets alone no
@@ -797,7 +810,7 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 			if (m && fresh(Date.parse(m[1] as string))) return true;
 		}
 	} catch { /* absent */ }
-	for (const p of [trexQuarantineCachePath(cwd), trexQuarantineGitFilePath(cwd), trexQuarantineConfigPath(cwd)])
+	for (const p of [trexQuarantineCachePath(cwd), trexQuarantineGitFilePath(cwd), trexQuarantineConfigPath(cwd), trexQuarantineDataPath(cwd)])
 		if (freshFile(p)) return true;
 	return false;
 }
@@ -832,43 +845,44 @@ function isOwnDescendant(pid: number): boolean {
 	}
 	return false;
 }
-function killFixerSpawnedProcesses(before: Set<number>): void {
-	if (before.size === 0) return;
+function killFixerSpawnedProcesses(before: Set<number>): boolean {
+	if (before.size === 0) return false;
 	const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
-	// F-47: repeat sweeps -- a helper forking during the kill loop creates
-	// a pid absent from the first enumeration; later passes catch it.
-	// Kill criterion: spawned inside the fixer window (not in the ORIGINAL
-	// before-set) or our own descendant, same uid -- reparented/setsid
-	// helpers (ppid chain broken) are therefore still killed.
-	for (let pass = 0; pass < 4; pass += 1) {
-		let victims = 0;
-		for (const pid of snapshotLivePids()) {
-			if (pid === process.pid) continue;
-			// F-47: only proven descendants of this process are fixer-owned.
-			// A same-uid pid merely absent from the before-set may be an
-			// unrelated session started during the window -- never kill it.
-			// Own descendants are killed even when pre-existing (in
-			// `before`), so a daemon cannot earn a forever exemption.
-			if (!isOwnDescendant(pid)) continue;
-			void before;
-			try {
-				const status = readFileSync(`/proc/${pid}/status`, "utf8");
-				const m = /^Uid:\s+(\d+)/m.exec(status);
-				if (euid !== undefined && m && Number(m[1]) !== euid) continue;
-			} catch {
-				continue;
-			}
-			victims += 1;
-			// F-47: kill only the proven descendant pid, never its process
-			// group (a group could contain unrelated same-uid members).
-			try {
-				process.kill(pid, "SIGKILL");
-			} catch {
-				/* already gone */
-			}
-		}
-		if (victims === 0) break;
+	// F-48: ancestors of this process must never be victims.
+	const ancestors = new Set<number>();
+	for (let cur = process.pid, d = 0; d < 64; d += 1) {
+		try {
+			const stat = readFileSync(`/proc/${cur}/stat`, "utf8");
+			const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(/\s+/)[1]);
+			if (!Number.isInteger(ppid) || ppid <= 0) break;
+			ancestors.add(ppid);
+			cur = ppid;
+		} catch { break; }
 	}
+	const isVictim = (pid: number): boolean => {
+		if (pid === process.pid || ancestors.has(pid)) return false;
+		// F-48: own descendants, plus any same-uid pid spawned in the fixer
+		// window (absent from the original before-set) -- this catches
+		// orphans/setsid helpers whose ppid chain is broken.
+		if (!isOwnDescendant(pid) && before.has(pid)) return false;
+		try {
+			const status = readFileSync(`/proc/${pid}/status`, "utf8");
+			const m = /^Uid:\s+(\d+)/m.exec(status);
+			if (euid !== undefined && m && Number(m[1]) !== euid) return false;
+		} catch { return false; }
+		return true;
+	};
+	// F-48: freeze (SIGSTOP) before SIGKILL so a forking helper cannot
+	// spawn past the enumeration; repeat until a sweep finds no victims.
+	for (let pass = 0; pass < 25; pass += 1) {
+		const victims = [...snapshotLivePids()].filter(isVictim);
+		if (victims.length === 0) return false;
+		for (const pid of victims) { try { process.kill(pid, "SIGSTOP"); } catch { /* gone */ } }
+		for (const pid of victims) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+		try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); } catch { /* no-wait */ }
+	}
+	// F-48: survivors remain -- caller must fail closed (quarantine).
+	return [...snapshotLivePids()].some(isVictim);
 }
 function pinSpoolDir(dir: string): void {
 	spoolDirPins.set(dir, (spoolDirPins.get(dir) ?? 0) + 1);
@@ -1543,7 +1557,16 @@ async function restorePaths(
 			// path (frontier shift can make it look changed; no bytes are
 			// captured to restore it). Sparing + unrestored quarantine is
 			// the fail-closed direction.
-			void seenAbs;
+			// F-47: a forbidden beyond-frontier edit cannot be byte-restored;
+			// delete it (same symlink guards as creations) so a laundered
+			// edit cannot survive to be re-baselined/collected, still
+			// reported unrestored so the run quarantines.
+			if (isForbiddenFixerFile(path) || path.startsWith(".github/") || path.startsWith(".git/")) {
+				try {
+					if (!hasSymlinkAncestor(seenAbs) || resolveContained(seenAbs) || baselineLinksUnchanged(seenAbs))
+						removePathNoFollow(seenAbs);
+				} catch { /* verified by quarantine below */ }
+			}
 			unrestored.push(path);
 			fingerprintCache.delete(seenAbs);
 			continue;
@@ -3021,9 +3044,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	// (a fresh set would exempt helpers spawned in an earlier window).
 	let firstFixerPidsBefore: Set<number> | undefined;
 	const finish = (outcome: TrexLoopOutcome, unresolved: readonly TrexError[]): TrexLoopArtefact => {
+		let killSurvivors = false;
 		if (firstFixerPidsBefore) {
-			try { killFixerSpawnedProcesses(firstFixerPidsBefore); } catch { /* best-effort */ }
+			// F-48: last kill inside the loop, after every audit/restore --
+			// no fixer descendant may outlive artefact resolution into the
+			// caller's redact/write gap; survivors quarantine fail-closed.
+			try { killSurvivors = killFixerSpawnedProcesses(firstFixerPidsBefore); } catch { killSurvivors = true; }
 		}
+		if (killSurvivors) unrestoredRestoreRoots.add(input.cwd);
 		const runHasUnrestored =
 			unrestoredRestoreRoots.delete(input.cwd) ||
 			(() => {

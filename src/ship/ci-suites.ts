@@ -389,7 +389,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			if (s.length < 2) return false;
 			// F-49: oversized artefacts skip the expensive tiling (exact and
 			// decoded checks still run) -- never withheld wholesale.
-			if (scanTooLarge(parts)) return false;
+			// F-46: oversized artefacts fail closed (presumed leak -> withhold).
+			if (scanTooLarge(parts)) return true;
 			const dp = new Array<number>(s.length + 1).fill(Number.POSITIVE_INFINITY);
 			dp[0] = 0;
 			let partIdx = 0;
@@ -398,7 +399,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				if (partIdx % 16 === 0) {
 					if (Date.now() > redactDeadline) {
 						scanBudgetExceeded = true;
-						return false; // F-49: skip remaining tilings, keep the artefact.
+						return true; // F-46: timeout fails closed, withhold.
 					}
 					await yieldToLoop();
 				}
@@ -526,13 +527,14 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// upper length bound: a long credential (PEM/long token) rotated
 			// contiguously or in labelled fragments must still be detected.
 			// F-49: oversized artefacts skip rotation tilings (exact checks still run).
-			if (scanTooLarge(parts)) return false;
+			// F-46: oversized artefacts fail closed (presumed leak -> withhold).
+			if (scanTooLarge(parts)) return true;
 			if (s.length < 2) return false;
 			const joinedParts = parts.join("");
 			for (let k = 1; k < s.length; k += 1) {
 				if (k % 16 === 0 && Date.now() > redactDeadline) {
 					scanBudgetExceeded = true;
-					return false; // F-49: skip remaining rotation tilings.
+					return true; // F-46: timeout fails closed, withhold.
 				}
 				if (k % 16 === 0) await yieldToLoop(); // F-50: heartbeat-friendly yield.
 				const rot = s.slice(k) + s.slice(0, k);
@@ -607,7 +609,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			if ((await isSplitLeak(s)) || (await transformedLeak(s)) || (await encodedLeak(s)))
 				leakFound = true;
 		}
-		if (leakFound) return failClosed();
+		// F-46: a budget-exceeded scan withheld even if no leak was confirmed.
+		if (leakFound || scanBudgetExceeded) return failClosed();
 		return parsed;
 	} catch {
 		// F-51: never publish the first-pass value on parse failure.

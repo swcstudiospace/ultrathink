@@ -118,7 +118,7 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 	});
 
 	test("F-45/F-46: credential env names and forbidden required artifacts are rejected", () => {
-		for (const n of ["GH_TOKEN", "MUSE_OAUTH_TOKEN", "AWS_SECRET_ACCESS_KEY", "MY_API_KEY"]) {
+		for (const n of ["GH_TOKEN", "MUSE_OAUTH_TOKEN", "AWS_SECRET_ACCESS_KEY", "MY_API_KEY", "OTEL_EXPORTER_OTLP_HEADERS", "APP_URL", "SERVICE_URI", "DB__URL", "FOO--URI"]) {
 			const bad = structuredClone(fixture) as { sandbox: { envAllowlist: string[] } };
 			bad.sandbox.envAllowlist = ["PATH", n];
 			expect(() => resolveTrexLoopConfig(bad)).toThrow(/credential/);

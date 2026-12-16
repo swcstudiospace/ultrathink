@@ -1,19 +1,19 @@
 {
-  "briefHash": "22eedca0dc4e15f28d74ef6690f92f7f2652b017ef89f68bf2327190c663ce0d",
+  "briefHash": "f794b43bfdb6c215ac0e52892a10783d17c253005c12cb2d969405ac9dec897c",
   "verdict": {
-    "briefHash": "22eedca0dc4e15f28d74ef6690f92f7f2652b017ef89f68bf2327190c663ce0d",
+    "briefHash": "f794b43bfdb6c215ac0e52892a10783d17c253005c12cb2d969405ac9dec897c",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "ddbbb14fb2d06a25ac2d331d4e3653303c5e5d69",
+    "headSha": "b1784870bd19386863a87d314c2375f1bf836f8c",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 3,
+      "openMajors": 3,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,16 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "ddbbb14fb2d06a25ac2d331d4e3653303c5e5d69",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/loop/config.ts"
-        },
-        "title": "Credential-shaped env names that isCredentialEnvName() misses (e.g. SENTRY_DSN, DB__URL, PROXY_AUTH, OTEL_EXPORTER_OTLP_HEADERS, other *_DSN/*_URL/*_AUTH/header names) are accepted by resolveTrexLoopC",
-        "body": "Credential-shaped env names that isCredentialEnvName() misses (e.g. SENTRY_DSN, DB__URL, PROXY_AUTH, OTEL_EXPORTER_OTLP_HEADERS, other *_DSN/*_URL/*_AUTH/header names) are accepted by resolveTrexLoopConfig() and copied by buildSandboxEnv(), which reuses the same predicate. Sandboxed PR code has no network (--unshare-net), but it can print the value as labelled fragments into its output; loop traces quote that output into the artefact, and redactArtefact() skips its fragment-tiling checks once total artefact strings exceed 1MiB (or the 10s deadline fires), so a secret split into non-adjacent fragments across many trace strings is published reconstructable in trex-loop-<round>.json / the comment body.\n\nChain: 1. A trex-loop config names a credential-bearing variable the predicate misses (SENTRY_DSN, DB__URL, PROXY_AUTH, OTEL_EXPORTER_OTLP_HEADERS) in sandbox.envAllowlist; isCredentialEnvName() returns false (exact-name list covers only bare DSN and listed services, *_DSN/*_AUTH/generic *_URL and *_HEADERS are uncovered, double separators defeat the single-separator URL patterns). 2. sandbox.ts buildSandboxEnv() applies the identical predicate, so the host value is copied into the bubblewrap env for PR test code. 3. PR code cannot egress over the network, so it prints the value split into labelled fragments (distinct trace lines, filler between fragments, never whole or adjacent across string boundaries) across many distinct error lines; outputOf()/buildTracesFor() quote those lines into traces and comment.body on the artefact. 4. With hundreds of traces the artefact's strings total >1MiB (or the tiling DP hits the 10s deadline and sets scanBudgetExceeded), so fragmentCoverLeak()/rotatedFragmentLeak() return false without tiling; crossesBoundary/concatenated/joined checks miss non-adjacent fragments and exact-secret redaction misses fragments. 5. redactArtefact() returns the parsed artefact and ci-suites writeArtifact() publishes it, disclosing a host credential to artefact/comment readers that neither the env allowlist check nor network isolation alone reveals.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: src/ship/trex/loop/sandbox.ts buildSandboxEnv() re-checks only the same isCredentialEnvName() predicate, and src/ship/ci-suites.ts scanTooLarge()/fragmentCoverLeak() return false (skip) above 1048576 chars or at the redact deadline, with smallFromAnyPart=false for padded sub-4-char fragments.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "b1784870bd19386863a87d314c2375f1bf836f8c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/loop/config.ts isCredentialEnvName() still misses credential-shaped names such as OTEL_EXPORTER_OTLP_HEADERS, DB__URL and generic service URLs (e.g. CACHE_URL, SENTRY_URL, CELERY_BROKER_",
+        "body": "src/ship/trex/loop/config.ts isCredentialEnvName() still misses credential-shaped names such as OTEL_EXPORTER_OTLP_HEADERS, DB__URL and generic service URLs (e.g. CACHE_URL, SENTRY_URL, CELERY_BROKER_URL); resolveTrexLoopConfig() and sandbox.ts buildSandboxEnv() apply only this predicate, so an allowlisted missed name copies the host value into the sandbox. In src/ship/ci-suites.ts redactArtefact(), fragmentCoverLeak()/rotatedFragmentLeak() return false when scanTooLarge() (total strings over 1048576 or the 10s deadline sets scanBudgetExceeded), so a secret split into non-adjacent fragments across trace strings is missed by the split checks and can be published in trex-loop-<round>.json/comment traces (exact-string checks do not match fragments).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "ddbbb14fb2d06a25ac2d331d4e3653303c5e5d69",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/loop/loop.ts"
-        },
-        "title": "A beyond-frontier forbidden edit (seenPaths-listed but never fingerprinted under a >200k-entry flood) cannot be byte-restored, so cross-process protection depends entirely on quarantine marker files. ",
-        "body": "A beyond-frontier forbidden edit (seenPaths-listed but never fingerprinted under a >200k-entry flood) cannot be byte-restored, so cross-process protection depends entirely on quarantine marker files. Every anchor (state-dir marker/secret/per-cwd secret, tmpdir mirror/secret, XDG cache, ~/.config copy, .git pointer/file, parent journal, .git/config section) is a predictable same-uid path derivable from sha256(realpath(cwd)); a same-uid host fixer helper can delete all of them after finish(), after which trexQuarantineMarkerExists() fails open and the next process re-baselines the polluted tree as pristine.\n\nChain: 1. PR-induced host fixer floods the checkout with >200000 entries (under the 1M enumeration cap) so .github/workflows/pwn.yml is enumerated in seenPaths but never fingerprinted in before/after snapshots, then edits its bytes. 2. changedSince() marks it changed, restoreSet() includes it, but restorePaths() spares seen-but-unfingerprinted paths (no captured bytes to restore from) and reports them unrestored; finish()/ci-suites write quarantine anchors and block that round. 3. The host-side fixer (unsandboxed; the sandbox fresh tmpfs/synthetic HOME does not constrain it) deletes every anchor after finish(): state-dir marker and .host-secret-*, tmpdir mirror and mirrored secret, cache copy, config copy, .git pointer and .git file anchors, the parent-of-state journal line, and the trex-quarantine-<cwdHash> section in .git/config. 4. In the next process the in-memory unrestored sets are gone, trexQuarantineMarkerIsValid() finds no MAC-valid copy, and trexQuarantineMarkerExists() returns false when no anchor survives. 5. runTrexLoop()'s prior-unrestored gate passes, the edited workflow is snapshotted as the pristine baseline, ci-suites does not block, and outer patch collection merges the laundered CI workflow, which executes with repository credentials on the next push.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: restorePaths() spares seen-but-unfingerprinted paths with no captured bytes (unrestored only), and trexQuarantineMarkerExists() is existence-of-anchor based across processes while unrestoredTrexCwds protection in loop.ts/ci-suites.ts is in-memory per process.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "b1784870bd19386863a87d314c2375f1bf836f8c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/loop/loop.ts restorePaths() spares seen-but-unfingerprinted paths (reported unrestored, no byte restore), so a forbidden edit beyond the 200000-entry fingerprint frontier but within the ",
+        "body": "src/ship/trex/loop/loop.ts restorePaths() spares seen-but-unfingerprinted paths (reported unrestored, no byte restore), so a forbidden edit beyond the 200000-entry fingerprint frontier but within the 1000000-entry enumeration seenPaths stays in the tree; cross-process protection then depends on quarantine anchors (state-dir marker/per-cwd secret, tmpdir mirror/secret, cache copy, ~/.config copy, .git pointer/file, parent journal, .git/config section) that are all predictable same-uid paths derived from sha256(realpath(cwd)). A same-uid host fixer helper can delete every anchor after finish(), trexQuarantineMarkerExists() then returns false, and the next process re-baselines the polluted tree as pristine.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +59,96 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "ddbbb14fb2d06a25ac2d331d4e3653303c5e5d69",
+        "headSha": "b1784870bd19386863a87d314c2375f1bf836f8c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/loop/loop.ts killFixerSpawnedProcesses() kills only pids passing isOwnDescendant() in 4 enumeration passes, so a double-forked/setsid helper reparented to init (ppid chain never reaches ",
+        "body": "src/ship/trex/loop/loop.ts killFixerSpawnedProcesses() kills only pids passing isOwnDescendant() in 4 enumeration passes, so a double-forked/setsid helper reparented to init (ppid chain never reaches process.pid) is skipped in every pass; finish() performs its last kill before returning the artefact and src/ship/ci-suites.ts then awaits redactArtefact()/writeArtifact() with no later kill or stability audit before the caller collects the shared-cwd patch, so such an orphan can edit a forbidden path in that gap after the final in-loop audit.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "b1784870bd19386863a87d314c2375f1bf836f8c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "killFixerSpawnedProcesses() only kills pids enumerated in its finite sweeps (4 passes, skipping before-set non-descendants and other uids), and finish() performs its last kill before the artefact retu",
-        "body": "killFixerSpawnedProcesses() only kills pids enumerated in its finite sweeps (4 passes, skipping before-set non-descendants and other uids), and finish() performs its last kill before the artefact returns. A fixer helper that forks continuously during the sweeps (or respawns via a before-set service manager) leaves an orphaned child created after the final enumeration; that child survives the clean-recheck stability snapshot, waits out the async redactArtefact()/writeArtifact gap in ci-suites, and edits a forbidden path before outer patch collection.\n\nChain: 1. During the fixer session (host-side, prompt-injectable via repo files it reads), a helper is planted that continuously forks short-lived sleeper children and orphans them (double-fork/setsid), or registers a same-uid service-manager respawn. 2. The fixer makes a legitimate fix; kill sweeps at settle, on the clean-recheck path, and in finish() kill only pids present in each snapshotLivePids() enumeration (before-set non-descendants are skipped entirely), so a child forked after the last pass enumeration, or respawned by the exempt service manager after finish()'s kill, is never enumerated or killed. 3. The recheck is clean and the final stability audit (kill, stableSnap, changedSince) passes while the surviving child is dormant; finish() returns RESOLVED with no later snapshot or kill inside loop.ts. 4. ci-suites awaits redactArtefact() (async yields, up to the 10s deadline) and writes the artefact before returning to the outer driver that collects the shared-cwd diff. 5. The surviving child wakes in that gap and edits a forbidden path (e.g. .github/workflows/pwn.yml, which the audit would have restored if made during the fixer session); the collected patch merges it and it executes with repository credentials on the next push.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: killFixerSpawnedProcesses() skips before.has(pid) non-descendants and runs at most 4 enumeration passes, finish() kills only at artefact construction, and ci-suites redactArtefact()/writeArtifact() is an async gap after finish() with no post-resolution audit before the caller collects the patch.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The fixer is a host-side agent that must reproduce failures by running PR-controlled code/output in its own context, yet the loop only audits which paths the fixer edits, never the content of allowed ",
+        "body": "The fixer is a host-side agent that must reproduce failures by running PR-controlled code/output in its own context, yet the loop only audits which paths the fixer edits, never the content of allowed edits, and ci-suites redaction applies only to the published artefact copy, not to the shared-cwd patch the outer driver collects.\n\nChain: 1. A malicious PR embeds instructions in test output/repo files the fixer reads while reproducing (the prompt omits trace text, but the fixer's own reproduction tool output is PR-controlled). 2. The manipulated host fixer, running same-uid outside bubblewrap, reads a host credential from its environment/files. 3. It encodes the credential into an allowed, non-forbidden source file edit (or its summary). 4. loop.ts diff-audits only forbidden paths (harness/CI/credential paths), so the edit passes, recheck is clean, and the loop finishes RESOLVED. 5. ci-suites redactArtefact() can withhold/redact the trex-loop artefact, but the outer driver still collects the shared-cwd diff unstripped, merging the credential into the committed patch.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: prompt-injection posture in fixer.ts relies on the fixer obeying a warning not to run reproduction on the host, while loop.ts permits any non-forbidden fixer edit without content scanning and ci-suites.ts applies redactArtefact only to writeArtifact, before returning a non-blocked verdict for outer patch collection.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "b1784870bd19386863a87d314c2375f1bf836f8c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/loop.ts"
+        },
+        "title": "isForbiddenFixerFile() is an enumerated denylist of executable-on-merge wiring and misses whole classes that execute on the next CI/install/build after merge, e.g. build.sbt (sbt build definitions exe",
+        "body": "isForbiddenFixerFile() is an enumerated denylist of executable-on-merge wiring and misses whole classes that execute on the next CI/install/build after merge, e.g. build.sbt (sbt build definitions execute arbitrary Scala/code during sbt tasks), .gitmodules (submodule URLs fetched on recursive checkout), .cargo/config.toml (build runner/rustflags), pnpm-workspace.yaml and patch files under patches/ applied by pnpm patchedDependencies, and registry config such as .npmrc/.yarnrc.yml.\n\nChain: 1. A prompt-injected or malicious fixer edits one allowed wiring file, e.g. adds a command-executing task to build.sbt, repoints a .gitmodules submodule to an attacker repository, or sets a pnpm patchedDependency/patch file. 2. isForbiddenFixerFile() returns false for the path (no segment/basename/regex match), so the diff audit does not restore it. 3. The sandboxed recheck (bun test) does not exercise that wiring and passes, finishing RESOLVED. 4. Outer patch collection merges the edit. 5. The next CI checkout/install/build executes the attacker wiring with repository credentials.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: the same denylist enumerates Maven/Gradle/CMake/Bazel/Meson/Ninja/sbt-adjacent build files and .github/.git paths in FORBIDDEN_FIXER_BASENAMES and regexes, demonstrating the executable-wiring class it intends to cover while leaving the named files unmatched by any segment, basename, or regex.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "b1784870bd19386863a87d314c2375f1bf836f8c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/sandbox.ts"
+        },
+        "title": "createSandboxRunner calls the fully synchronous discoverShadowPaths() twice per run with no yields, unlike snapshotTree/redactArtefact which explicitly yield to protect the worktree-ownership heartbea",
+        "body": "createSandboxRunner calls the fully synchronous discoverShadowPaths() twice per run with no yields, unlike snapshotTree/redactArtefact which explicitly yield to protect the worktree-ownership heartbeat; a large PR checkout can therefore block the event loop past the stale window and let a rival session reclaim the same worktree/cwd.\n\nChain: 1. A PR tree with tens of thousands of entries (up to the 50k shadow-discovery budget) is checked out in the owned worktree. 2. Each sandbox run synchronously walks the tree twice in discoverShadowPaths() (readdir/readlink/realpath/stat per entry, no awaits), starving this process's heartbeat timer beyond staleMs. 3. A rival driver process reclaims the worktree ownership and starts its own round in the same cwd. 4. The rival snapshots while the first session's fixer/sandbox writes are in flight, baselining a forbidden edit (e.g. .github/workflows/pwn.yml) as pristine, while the first session later restores against its own baseline. 5. The rival's changedSince() sees no diff for the laundered edit, does not quarantine/restore, returns non-blocked, and outer patch collection merges the CI workflow edit.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: loop.ts snapshot/restore and ci-suites.ts redactArtefact contain repeated yield-to-loop protections explicitly to avoid heartbeat starvation and rival double-ownership, while sandbox.ts discoverShadowPaths() is a synchronous recursive walk invoked twice before spawn with only an entry-count budget and no time/yield bound.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "b1784870bd19386863a87d314c2375f1bf836f8c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/config.ts"
+        },
+        "title": "The trex config is checkout-supplied, and isCredentialEnvName() still admits generic credential-bearing names such as OTEL_EXPORTER_OTLP_HEADERS, WEBHOOK_URL, SMTP_URL, and ELASTICSEARCH_URL (no guara",
+        "body": "The trex config is checkout-supplied, and isCredentialEnvName() still admits generic credential-bearing names such as OTEL_EXPORTER_OTLP_HEADERS, WEBHOOK_URL, SMTP_URL, and ELASTICSEARCH_URL (no guaranteed token/secret/password substring and no listed URL suffix), while buildSandboxEnv() reuses the same predicate; the copied host value also need not be in ci-suites' curated secrets list passed to redactArtefact(), so fragment-tiling checks never run for it at any artefact size.\n\nChain: 1. A PR edits the checkout trex-loop config to add OTEL_EXPORTER_OTLP_HEADERS or a generic *_URL to sandbox.envAllowlist; isCredentialEnvName() returns false. 2. buildSandboxEnv() applies the identical predicate and copies the host CI value into the bubblewrap env. 3. Sandboxed PR test code has no network, so it prints the value as labelled 2-3 char fragments across many distinct error lines, which outputOf()/buildTracesFor() quote into traces and comment.body. 4. ci-suites redactArtefact() only fragment-tiles secrets in its supplied secrets list; a merely allowlisted host env value is not necessarily registered there, and exact-pattern redaction misses fragments. 5. The published trex-loop-<round>.json/comment discloses the credential reconstructable from fragments to artefact readers.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: config.ts isCredentialEnvName() covers only listed URL bases and exact names, sandbox.ts buildSandboxEnv() re-checks only that predicate, and ci-suites.ts redactArtefact() derives leakSecrets solely from its secrets parameter rather than from the sandbox env actually copied.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,8 +165,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review: ember review headSha does not match the reviewed commit"
+        "status": "ran",
+        "detail": "score 3 confidence 0.7"
       },
       {
         "stage": "claude",
@@ -104,7 +176,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -119,7 +191,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -223,17 +295,17 @@
         }
       ]
     },
-    "synthesisAt": 1797395179965,
-    "signature": "d8cdea9bc2023a9dde27e877d58e0ff8df35700240f2f06a7cbc3af60c8cb4ee"
+    "synthesisAt": 1797395754569,
+    "signature": "cb24019b3070d089dd1f086fb0bc7d07a3d33d1a4040ff8705d2f74840330e97"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 3,
+    "openMajors": 3,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -244,7 +316,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 8,
+    "openMajors": 6,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -270,26 +342,28 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/loop/config.ts|security|Credential-shaped env names that isCredentialEnvName() misses (e.g. SENTRY_DSN, DB__URL, PROXY_AUTH, OTEL_EXPORTER_OTLP_",
-      "src/ship/trex/loop/loop.ts|security|A beyond-frontier forbidden edit (seenPaths-listed but never fingerprinted under a >200k-entry flood) cannot be byte-res",
-      "src/ship/trex/loop/loop.ts|security|killFixerSpawnedProcesses() only kills pids enumerated in its finite sweeps (4 passes, skipping before-set non-descendan"
+      "src/ship/trex/loop/config.ts|security|The trex config is checkout-supplied, and isCredentialEnvName() still admits generic credential-bearing names such as OT",
+      "src/ship/trex/loop/loop.ts|security|The fixer is a host-side agent that must reproduce failures by running PR-controlled code/output in its own context, yet",
+      "src/ship/trex/loop/loop.ts|security|isForbiddenFixerFile() is an enumerated denylist of executable-on-merge wiring and misses whole classes that execute on ",
+      "src/ship/trex/loop/sandbox.ts|security|createSandboxRunner calls the fully synchronous discoverShadowPaths() twice per run with no yields, unlike snapshotTree/",
+      "|correctness|src/ship/trex/loop/config.ts isCredentialEnvName() still misses credential-shaped names such as OTEL_EXPORTER_OTLP_HEADE",
+      "|correctness|src/ship/trex/loop/loop.ts killFixerSpawnedProcesses() kills only pids passing isOwnDescendant() in 4 enumeration passes",
+      "|correctness|src/ship/trex/loop/loop.ts restorePaths() spares seen-but-unfingerprinted paths (reported unrestored, no byte restore), "
     ],
     "incumbentOnly": [
-      "src/ship/ci-suites.ts|security|fragmentCoverLeak hardcodes smallFromAnyPart=false and ignores <4-char fragments from parts trimmed length > len+24, con",
-      "src/ship/trex/loop/config.ts|security|Two incomplete defenses combine into PR-only host-credential disclosure: isCredentialEnvName still misses URL/DSN-shaped",
-      "src/ship/trex/loop/config.ts|security|isCredentialEnvName() is a denylist with enumerable gaps: names such as MYSQL_ROOT_PASSWORD_SUFFIX variant coverage asid",
-      "src/ship/trex/loop/loop.ts|correctness|classify() derives expectedDir from the after fingerprint itself: fp ? fp.startsWith('d:') : name/slash inference. A non",
-      "src/ship/trex/loop/loop.ts|correctness|killFixerSpawnedProcesses kills any same-uid pid not in the original before-set (pid===process stopped, before.has && !i",
-      "src/ship/trex/loop/loop.ts|correctness|snapshotTree abort path: when signal aborts during fingerprint walk, enumerationTruncated is set (if truncated && aborte",
-      "src/ship/trex/loop/loop.ts|correctness|writeTrexQuarantineMarker primary path: trexQuarantineDirSafe(create=true) now repairs same-uid mode, but if dir owned b",
-      "src/ship/trex/loop/loop.ts|security|All trex quarantine anchors are same-uid deletable by the host-side fixer (state dir marker+.host-secret+per-cwd secret,",
-      "src/ship/trex/loop/loop.ts|security|Three individually-contained weaknesses chain into cross-process laundering of a forbidden CI edit into the collected pa"
+      "src/ship/ci-suites.ts|security|redactArtefact() fails open on large artefacts: scanTooLarge() makes fragmentCoverLeak() and rotatedFragmentLeak() retur",
+      "src/ship/trex/loop/config.ts|security|Credential-shaped env names missed by isCredentialEnvName() (e.g. SENTRY_DSN, DB__URL, PROXY_AUTH, OTEL_EXPORTER_OTLP_HE",
+      "src/ship/trex/loop/config.ts|security|isCredentialEnvName() misses credential-bearing names such as OTEL_EXPORTER_OTLP_HEADERS, generic *_URL/*_URI values tha",
+      "src/ship/trex/loop/loop.ts|security|A beyond-frontier forbidden edit listed in seenPaths but never fingerprinted under a >200k-entry flood cannot be byte-re",
+      "src/ship/trex/loop/loop.ts|security|Cross-process quarantine depends entirely on same-uid-deletable marker anchors, while a beyond-frontier forbidden edit (",
+      "src/ship/trex/loop/loop.ts|security|killFixerSpawnedProcesses() kills only pids that are proven current descendants within 4 finite enumeration passes, skip",
+      "src/ship/trex/loop/loop.ts|security|killFixerSpawnedProcesses() only kills pids enumerated in its finite sweeps (4 passes, and only proven ppid-chain descen"
     ]
   },
   "perLens": [
@@ -302,9 +376,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 3,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -316,7 +390,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -330,7 +404,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-ddbbb14fb2d0",
+    "runId": "ci-swcstudiospace/ultrathink-507-b1784870bd19",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -326,6 +326,12 @@ export function isCredentialEnvName(name: string): boolean {
 		// carry secrets without any token/secret/password substring.
 		|| /^(AUTHORIZATION|AUTHORISATION|DSN|DATABASE_URL|DATABASE_URI|DB_URL|DB_URI|CONNECTION_STRING|CONNECTION_URL|CONNECTION_URI|REDIS_URL|REDIS_URI|MONGO_URL|MONGO_URI|MONGODB_URL|MONGODB_URI|MYSQL_URL|POSTGRES_URL|POSTGRESQL_URL|AMQP_URL|JDBC_URL)$/i.test(n)
 		|| /(database|datasource|db|redis|postgres(?:ql)?|mysql|mongo(?:db)?|amqp|ldap|jdbc)[_-]?(url|uri|dsn)$/i.test(n)
+		// F-45: generic *_URL/*_URI (any prefix, multi-char separators such
+		// as DB__URL) can embed user:password@ credentials; header-shaped
+		// names (OTEL_EXPORTER_OTLP_HEADERS) carry api-key headers.
+		|| /(^|[_-]+)(url|uri)([_-]+|$)/i.test(n)
+		|| /(^|[_-])headers?([_-]|$)/i.test(n)
+		|| /(^|[_-])otel([_-]|$)/i.test(n)
 		|| /(^|[_-])connection[_-]?string([_-]|$)/i.test(n)
 		|| /(^|[_-])(authorization|authorisation|bearer|cookie|passphrase|pwd|pass)([_-]|$)/i.test(n)
 		|| /basic[_-]?auth/i.test(n)
