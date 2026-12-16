@@ -592,4 +592,39 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			),
 		).toBe(false);
 	});
+
+	test("round6 F-7..F-14: hex/variable/fromhex decoded chains, flock dispatcher, awk/sed -f, decoded basename gate, optional bun pin", () => {
+		for (const command of [
+			"flock lk make -f /tmp/Makefile",
+			"flock lk awk -f /tmp/setup.awk",
+			"flock lk /tmp/setup.sh",
+			"awk -f /tmp/setup.awk",
+			"sed -f /tmp/setup.sed",
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+		}
+		for (const content of [
+			"open(String.fromCharCode(0x68,0x6f,0x6f,0x6b,0x73,0x2f,0x6d,0x75,0x73,0x65,0x2d,0x70,0x72,0x65,0x2d,0x74,0x6f,0x6f,0x6c),'w')",
+			"x=chr(111); y=chr(116); open('ho'+x+'ks/muse-pre-'+y+'tool','w')",
+			"open('ho'+bytes.fromhex('6f').decode()+'ks/muse-pre-'+bytes.fromhex('74').decode()+'ool','w')",
+		]) {
+			expect(
+				targetsPluginSource("Write", { file_path: "/tmp/x.py", content }, "/tmp"),
+				content,
+			).toBe(true);
+		}
+		expect(
+			targetsPluginSource(
+				"Write",
+				{ file_path: "/tmp/x.ts", content: "const f=String.fromCharCode(99,111,114,101,46,116,115); import(f)" },
+				"/tmp",
+			),
+		).toBe(false);
+		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
+			expect(hookText, `${hook} must not require a bun pin for user-owned bun`).not.toContain(
+				'[ "$_bunuid" != 0 ]',
+			);
+		}
+	});
 });

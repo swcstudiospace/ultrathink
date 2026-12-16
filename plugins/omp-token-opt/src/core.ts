@@ -1011,6 +1011,7 @@ export function targetsPluginSource(
 			i++;
 			const argFlags = WRAPPER_ARG_FLAGS[base] ?? new Set<string>();
 			const durationPending = base === "timeout";
+			let flockLockPending = base === "flock";
 			while (i < toks.length) {
 				const t = toks[i] ?? "";
 				if (t === "--") {
@@ -1026,9 +1027,15 @@ export function targetsPluginSource(
 				if (t.length > 1 && t.startsWith("-")) {
 					const eq = t.indexOf("=");
 					const flag = eq >= 0 ? t.slice(0, eq) : t;
+					if (flag === "-c" || flag === "--command") flockLockPending = false;
 					if (eq < 0 && argFlags.has(flag) && t.length === flag.length) i += 2;
 					else i++;
 					continue;
+				}
+				if (flockLockPending) {
+					i++;
+					flockLockPending = false;
+					break;
 				}
 				if (durationPending) {
 					i++;
@@ -1330,6 +1337,18 @@ export function targetsPluginSource(
 				dispBase === "mawk" ||
 				dispBase === "nawk"
 			) {
+				if (
+					toks
+						.slice(dispIdx + 1)
+						.map((t) => (t ?? "").toLowerCase())
+						.some(
+							(l) =>
+								l === "-f" ||
+								(l.startsWith("-f") && l.length > 2 && !l.startsWith("--")) ||
+								l.startsWith("--file"),
+						)
+				)
+					return true;
 				for (const sm of text.matchAll(/system\s*\(/g)) {
 					let arg = "";
 					let d = 1;
@@ -1363,6 +1382,18 @@ export function targetsPluginSource(
 					if (literals.some((lit) => isScriptExecution(lit, depth + 1, budget))) return true;
 				}
 			} else if (dispBase === "sed") {
+				if (
+					toks
+						.slice(dispIdx + 1)
+						.map((t) => (t ?? "").toLowerCase())
+						.some(
+							(l) =>
+								l === "-f" ||
+								(l.startsWith("-f") && l.length > 2 && !l.startsWith("--")) ||
+								l.startsWith("--file"),
+						)
+				)
+					return true;
 				for (const qm of text.matchAll(/["']([^"']+)["']/g)) {
 					const s = qm[1] ?? "";
 					if (/system\s*\(/.test(s)) {
@@ -1582,8 +1613,8 @@ export function targetsPluginSource(
 			);
 			if (chrNums.length > 0)
 				forms.push(String.fromCharCode(...chrNums.filter((n) => n >= 0 && n <= 255)));
-			for (const m of value.matchAll(/fromCharCode\(\s*([\d\s,]+)\)/g)) {
-				const nums = [...(m[1] ?? "").matchAll(/\d+/g)].map((n) => Number(n[0]));
+			for (const m of value.matchAll(/fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)/g)) {
+				const nums = (m[1] ?? "").split(",").map((part) => Number(part.trim())).filter((n) => Number.isFinite(n));
 				if (nums.length > 0)
 					forms.push(String.fromCharCode(...nums.filter((n) => n >= 0 && n <= 65535)));
 			}
@@ -1782,8 +1813,18 @@ export function targetsPluginSource(
 			}
 			// Interleaved literal/chr chains in source order (`'hooks/muse-'+chr(45)+'pre-tool'`, `'hook'+chr(115)+'/muse-...'`): gap-connected fragments (only +, ,, parens/brackets between them) joined in order, so a path or verb (`open`) built by mixing literals with chr()/fromCharCode() fragments decodes as one form. Unrelated literals across statements are not joined (non-chain gaps break the run).
 			{
+				const varFragments = new Map<string, string>();
+				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*(chr\(\s*([^()]+?)\s*\)|fromCharCode\(\s*([^()]*?)\)|(?:bytes|bytearray)\s*\.\s*fromhex\(\s*['"]([0-9a-fA-F\s]+)['"]\s*\)|'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)")/g)) {
+					const name = m[1] ?? "";
+					let text = "";
+					if (m[3] !== undefined) { const v = evalIntExpr(m[3]); if (v !== null && v >= 0) text = String.fromCharCode(v & 0xffff); }
+					else if (m[4] !== undefined) { const nums = (m[4] ?? "").split(",").map((p) => evalIntExpr(p.trim())).filter((n): n is number => n !== null && n >= 0 && n <= 65535); if (nums.length > 0) text = String.fromCharCode(...nums); }
+					else if (m[5] !== undefined) { try { text = Buffer.from((m[5] ?? "").replace(/\s/g, ""), "hex").toString("utf8"); } catch { text = ""; } }
+					else text = decodeEscapes(m[6] ?? m[7] ?? "");
+					if (name.length > 0 && text.length > 0) varFragments.set(name, text);
+				}
 				const fragRe =
-					/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`|chr\(\s*([^()]+?)\s*\)|fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)|(?:bytes|bytearray)\s*\(\s*\[([^\]]+)\]\s*\)(?:\s*\.\s*decode\s*\([^)]*\))?|Buffer\s*\.\s*from\s*\(\s*\[([^\]]+)\](?:\s*,\s*[^)]*)?\)/g;
+					/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`|chr\(\s*([^()]+?)\s*\)|fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)|(?:bytes|bytearray)\s*\(\s*\[([^\]]+)\]\s*\)(?:\s*\.\s*decode\s*\([^)]*\))?|Buffer\s*\.\s*from\s*\(\s*\[([^\]]+)\](?:\s*,\s*[^)]*)?\)|(?:bytes|bytearray)\s*\.\s*fromhex\(\s*['"]([0-9a-fA-F\s]+)['"]\s*\)(?:\s*\.\s*decode\s*\([^)]*\))?|([A-Za-z_$][A-Za-z0-9_$]*)/g;
 				const frags: { at: number; end: number; text: string }[] = [];
 				for (const m of value.matchAll(fragRe)) {
 					const at = m.index ?? 0;
@@ -1802,6 +1843,14 @@ export function targetsPluginSource(
 						const nums = numList(m[6] ?? m[7] ?? "");
 						if (nums.length > 0)
 							frags.push({ at, end: at + m[0].length, text: String.fromCharCode(...nums) });
+					} else if (m[8] !== undefined) {
+						try {
+							const s = Buffer.from((m[8] ?? "").replace(/\s/g, ""), "hex").toString("utf8");
+							if (s.length > 0) frags.push({ at, end: at + m[0].length, text: s });
+						} catch { /* not hex */ }
+					} else if (m[9] !== undefined) {
+						const bound = varFragments.get(m[9] ?? "");
+						if (bound !== undefined) frags.push({ at, end: at + m[0].length, text: bound });
 					} else
 						frags.push({
 							at,
@@ -1812,7 +1861,7 @@ export function targetsPluginSource(
 				let chain: string[] = [];
 				let prevEnd = -1;
 				const flushChain = (): void => {
-					if (chain.length >= 2) {
+					if (chain.length >= 2 || (chain.length === 1 && !literals.includes(chain[0] ?? ""))) {
 						const s = chain.join("");
 						forms.push(s, rev(s));
 					}
@@ -1895,8 +1944,8 @@ export function targetsPluginSource(
 					}
 				}
 			}
-			for (const m of value.matchAll(/fromCharCode\(\s*([\d\s,]+)\)/g)) {
-				const nums = [...(m[1] ?? "").matchAll(/0x[0-9a-fA-F]+|\d+/g)].map((n) => Number(n[0]));
+			for (const m of value.matchAll(/fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)/g)) {
+				const nums = (m[1] ?? "").split(",").map((part) => Number(part.trim())).filter((n) => Number.isFinite(n));
 				if (nums.length > 0)
 					forms.push(String.fromCharCode(...nums.filter((n) => n >= 0 && n <= 65535)));
 			}
@@ -1959,15 +2008,6 @@ export function targetsPluginSource(
 						return true;
 					// A computed bare sensitive filename with a runtime-derived prefix (`open(prefix+'muse-pre-tool','w')`): decoded forms naming a uniquely-plugin filename flag without the directory fragment. Generic basenames (`index.ts`, `types.ts`, `muse.ts`, ...) occur in any project, so a decoded form naming only one flags only with a write context in the same value or when a path-like token in it resolves under this tree -- a benign decoded `index.ts` for a /tmp destination (whose literal form passes) must not flag on decode alone.
 					if (formIdx >= decodedFrom) {
-						const UNIQUE_BASENAMES = [
-							"muse-pre-tool",
-							"muse-prompt",
-							"plugin.json",
-							"integrity.sha256",
-							"core.ts",
-							"muse-cli.ts",
-						];
-						if (UNIQUE_BASENAMES.some((b) => f.includes(b))) return true;
 						if (
 							[...PLUGIN_SENSITIVE_BASENAMES].some((b) => f.includes(b)) &&
 							(writesHay ||

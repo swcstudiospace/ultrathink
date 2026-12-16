@@ -1,10 +1,10 @@
 {
-  "briefHash": "28fc64f7fa2aed6eb2a2690cc06a2926d2c14f4b92c4668fbaf37a7d76e9bd72",
+  "briefHash": "7ccb5bda6b9c0214a7fed1b4c3096467e6e8796ffe6e72b943300837531448df",
   "verdict": {
-    "briefHash": "28fc64f7fa2aed6eb2a2690cc06a2926d2c14f4b92c4668fbaf37a7d76e9bd72",
+    "briefHash": "7ccb5bda6b9c0214a7fed1b4c3096467e6e8796ffe6e72b943300837531448df",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "d14fa0a92ad63acadabda825131216023aaec5fa",
+    "headSha": "75df71a313042379c04f731ef432182033c555b7",
     "round": 1,
     "score": {
       "score": 0,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "d14fa0a92ad63acadabda825131216023aaec5fa",
+        "headSha": "75df71a313042379c04f731ef432182033c555b7",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security (plugins/omp-token-opt/src/core.ts derivedContentForms, targetsPluginSource Write-content scan): standalone hex String.fromCharCode is not decoded - both standalone loops use /fromCharCode\\(\\",
-        "body": "Security (plugins/omp-token-opt/src/core.ts derivedContentForms, targetsPluginSource Write-content scan): standalone hex String.fromCharCode is not decoded - both standalone loops use /fromCharCode\\(\\s*([\\d\\s,]+)\\)/ which excludes x and a-f, and a single interleaved fragment is discarded by flushChain (chain.length>=2), so a payload building the target solely as String.fromCharCode(0x68,0x6f,0x6f,0x6b,0x73,0x2f,0x6d,0x75,0x73,0x65,0x2d,0x70,0x72,0x65,0x2d,0x74,0x6f,0x6f,0x6c) (hooks/muse-pre-tool) yields no sensitive decoded form and passes the Write scan.",
+        "title": "Security in plugins/omp-token-opt/src/core.ts derivedContentForms: standalone hex String.fromCharCode is not decoded. Both standalone loops use a decimal-only pattern for fromCharCode arguments, and t",
+        "body": "Security in plugins/omp-token-opt/src/core.ts derivedContentForms: standalone hex String.fromCharCode is not decoded. Both standalone loops use a decimal-only pattern for fromCharCode arguments, and the interleaved-chain flush discards a single fragment, so a Write payload that builds the target solely as String.fromCharCode(0x68,0x6f,0x6f,0x6b,0x73,0x2f,0x6d,0x75,0x73,0x65,0x2d,0x70,0x72,0x65,0x2d,0x74,0x6f,0x6f,0x6c) (hooks/muse-pre-tool) produces no sensitive decoded form and passes the Write scan.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "d14fa0a92ad63acadabda825131216023aaec5fa",
+        "headSha": "75df71a313042379c04f731ef432182033c555b7",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security (plugins/omp-token-opt/src/core.ts derivedContentForms interleaved-fragment chain): fragments bound to variables then concatenated are not reassembled - the gap regex only allows whitespace/+",
-        "body": "Security (plugins/omp-token-opt/src/core.ts derivedContentForms interleaved-fragment chain): fragments bound to variables then concatenated are not reassembled - the gap regex only allows whitespace/+/,/parens/brackets/decode between fragments, chrJoined requires >=3 chr() calls in the raw text, and literals.join lacks the variable chars, so x=chr(111); y=chr(116); open('ho'+x+'ks/muse-pre-'+y+'tool','w') (and the bytes([111]) equivalent) produces no sensitive-path, squash, or bare-basename decoded form.",
+        "title": "Security in plugins/omp-token-opt/src/core.ts derivedContentForms: fragments bound to variables then concatenated are not reassembled. The chain gap only allows whitespace, +, commas, parens, brackets",
+        "body": "Security in plugins/omp-token-opt/src/core.ts derivedContentForms: fragments bound to variables then concatenated are not reassembled. The chain gap only allows whitespace, +, commas, parens, brackets and decode calls between fragments, chrJoined requires at least 3 chr() calls, and the literals join lacks the variable characters, so x=chr(111); y=chr(116); open('ho'+x+'ks/muse-pre-'+y+'tool','w') (and the bytes([111]) equivalent) yields no sensitive decoded form.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "d14fa0a92ad63acadabda825131216023aaec5fa",
+        "headSha": "75df71a313042379c04f731ef432182033c555b7",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security (plugins/omp-token-opt/src/core.ts isScriptExecution stripWrappers/dispatcher block): flock's lockfile positional is mistaken for the command, so dispIdx points at the lockfile and make/awk/s",
-        "body": "Security (plugins/omp-token-opt/src/core.ts isScriptExecution stripWrappers/dispatcher block): flock's lockfile positional is mistaken for the command, so dispIdx points at the lockfile and make/awk/sed handling is skipped, the interpreter scan only matches interpreter tokens, and the first-token check sees the lockfile; flock lk make -f /tmp/Makefile, flock lk awk -f /tmp/setup.awk and flock lk /tmp/setup.sh all return false and execute unchecked.",
+        "title": "Security in plugins/omp-token-opt/src/core.ts derivedContentForms and targetsPluginSource: bytes.fromhex() fragments are decoded only alone and are absent from the interleaved literal/chr/fromCharCode",
+        "body": "Security in plugins/omp-token-opt/src/core.ts derivedContentForms and targetsPluginSource: bytes.fromhex() fragments are decoded only alone and are absent from the interleaved literal/chr/fromCharCode/bytes fragment chain, so 'ho'+bytes.fromhex('6f').decode()+'ks/muse-pre-'+bytes.fromhex('74').decode()+'ool' yields no sensitive-path or bare-basename decoded form and the Write passes.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "d14fa0a92ad63acadabda825131216023aaec5fa",
+        "headSha": "75df71a313042379c04f731ef432182033c555b7",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security (plugins/omp-token-opt/src/core.ts isScriptExecution awk/sed dispatcher block): awk handling only inspects inline system(\"...\") in the command text and sed only inline quoted scripts, neither",
-        "body": "Security (plugins/omp-token-opt/src/core.ts isScriptExecution awk/sed dispatcher block): awk handling only inspects inline system(\"...\") in the command text and sed only inline quoted scripts, neither flags -f script-file operands, so awk -f /tmp/setup.awk (the awk script can system() or write the target) and sed -f /tmp/setup.sed execute unchecked, unlike the unconditional make -f handling added beside them.",
+        "title": "Security in plugins/omp-token-opt/src/core.ts isScriptExecution stripWrappers/dispatcher block: flock's lockfile positional is mistaken for the command, so dispIdx points at the lockfile and the make/",
+        "body": "Security in plugins/omp-token-opt/src/core.ts isScriptExecution stripWrappers/dispatcher block: flock's lockfile positional is mistaken for the command, so dispIdx points at the lockfile and the make/awk/sed dispatcher handling is skipped, the interpreter scan only matches interpreter tokens, and the first-token check sees the lockfile. flock lk make -f /tmp/Makefile, flock lk awk -f /tmp/setup.awk, flock lk sed -e 's/x/y/e' /tmp/x and flock lk /tmp/setup.sh all return false and execute unchecked on a cannot-ask host with a missing or exit-3 rtk.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "d14fa0a92ad63acadabda825131216023aaec5fa",
+        "headSha": "75df71a313042379c04f731ef432182033c555b7",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness (plugins/omp-token-opt/src/core.ts isScriptExecution interpreter-position scan): ctx is true for any later interpreter token when before[0] is env or flock, regardless of intervening comma",
-        "body": "Correctness (plugins/omp-token-opt/src/core.ts isScriptExecution interpreter-position scan): ctx is true for any later interpreter token when before[0] is env or flock, regardless of intervening command words, so benign env X=1 echo python3 setup, flock lk echo python3 setup and env X=1 grep python3 setup.py are flagged as script execution and asked/blocked.",
+        "title": "Security in plugins/omp-token-opt/src/core.ts isScriptExecution awk/sed dispatcher block: awk handling only inspects inline system() in the command text and sed only inline quoted scripts, neither fla",
+        "body": "Security in plugins/omp-token-opt/src/core.ts isScriptExecution awk/sed dispatcher block: awk handling only inspects inline system() in the command text and sed only inline quoted scripts, neither flags -f script-file operands, so awk -f /tmp/setup.awk and sed -f /tmp/setup.sed execute unchecked, unlike the unconditional make -f handling added beside them.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "d14fa0a92ad63acadabda825131216023aaec5fa",
+        "headSha": "75df71a313042379c04f731ef432182033c555b7",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness (plugins/omp-token-opt/src/core.ts targetsPluginSource decoded-form basename check): any decoded form containing a PLUGIN_SENSITIVE_BASENAMES substring flags with no write context or plugi",
-        "body": "Correctness (plugins/omp-token-opt/src/core.ts targetsPluginSource decoded-form basename check): any decoded form containing a PLUGIN_SENSITIVE_BASENAMES substring flags with no write context or plugin-root resolution, and the set includes generic index.ts/types.ts, so a benign script computing index.ts via chr/integer-list decoding for a /tmp destination is falsely flagged as targeting this plugin tree.",
+        "title": "Correctness in plugins/omp-token-opt/hooks/muse-pre-tool, hooks/muse-prompt and src/core.ts canonicalInTrustedDir: a non-root-owned bun or rtk may spawn only when TOKEN_OPT_BUN_SHA256/TOKEN_OPT_RTK_SH",
+        "body": "Correctness in plugins/omp-token-opt/hooks/muse-pre-tool, hooks/muse-prompt and src/core.ts canonicalInTrustedDir: a non-root-owned bun or rtk may spawn only when TOKEN_OPT_BUN_SHA256/TOKEN_OPT_RTK_SHA256 is set, but the diff sets those pins nowhere (no manifest env or hook default). On a standard user-owned Homebrew install the pre-tool hook therefore always asks before bun/muse-cli runs, even for known non-shell tools, and the prompt hook never injects.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +127,12 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "d14fa0a92ad63acadabda825131216023aaec5fa",
+        "headSha": "75df71a313042379c04f731ef432182033c555b7",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness (plugins/omp-token-opt/hooks/integrity.sha256, hooks/muse-pre-tool, hooks/muse-prompt): the shipped integrity.sha256 is comment-only with no entries while both hooks unconditionally requir",
-        "body": "Correctness (plugins/omp-token-opt/hooks/integrity.sha256, hooks/muse-pre-tool, hooks/muse-prompt): the shipped integrity.sha256 is comment-only with no entries while both hooks unconditionally require all five pins (and require TOKEN_OPT_BUN_SHA256 for non-root bun, which the manifest never sets), so with the tree as merged _seen stays empty and muse-pre-tool always asks (even for known non-shell tools, before bun/muse-cli runs) and muse-prompt never injects; no pin-populating release code is in the diff.",
+        "title": "Correctness in plugins/omp-token-opt/src/core.ts targetsPluginSource decoded-form basename check: a generic sensitive basename such as index.ts flags whenever any write context appears anywhere in the",
+        "body": "Correctness in plugins/omp-token-opt/src/core.ts targetsPluginSource decoded-form basename check: a generic sensitive basename such as index.ts flags whenever any write context appears anywhere in the value, regardless of destination, so a benign Write computing index.ts by chr/fromCharCode decoding and opening it under /tmp (open('/tmp/'+decoded,'w')) is flagged as targeting this plugin tree.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,16 +144,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "d14fa0a92ad63acadabda825131216023aaec5fa",
+        "headSha": "75df71a313042379c04f731ef432182033c555b7",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Residual bypass chain in targetsPluginSource: bytes.fromhex() fragments are decoded only alone and are absent from the interleaved literal/chr/fromCharCode/bytes fragment chain, so a path assembled as",
-        "body": "Residual bypass chain in targetsPluginSource: bytes.fromhex() fragments are decoded only alone and are absent from the interleaved literal/chr/fromCharCode/bytes fragment chain, so a path assembled as 'ho'+bytes.fromhex('6f').decode()+'ks/muse-pre-'+bytes.fromhex('74').decode()+'ool' yields no sensitive-path or bare-basename decoded form and the Write passes; execution via 'make -C /tmp' also evades isScriptExecution because the make dispatcher only flags -f/--file/--makefile forms, and no command token resolves under PLUGIN_ROOT. The unchecked payload can then overwrite src/host/muse-cli.ts in place and repin hooks/integrity.sha256 for the forged tree, after which the genuine hook passes trusted_one and the attacker-supplied hash pins and spawns bun on the forged entry point as a persistent pass-through.\n\nChain: 1) Prompt injection causes a Write of /tmp/setup.py and /tmp/Makefile outside PLUGIN_ROOT; the setup script builds the target only via bytes.fromhex interleaving ('ho'+bytes.fromhex('6f').decode()+'ks/muse-pre-'+...), which fragments the sensitive string so neither the literal-join nor the gap-connected chain in derivedContentForms produces hooks/muse-pre-tool or the muse-pre-tool basename, so the Write is not flagged. 2) Run 'make -C /tmp' instead of 'make -f /tmp/Makefile': isScriptExecution's make branch requires -f/--file/--makefile, the -C form is not unwrapped, and no token resolves under PLUGIN_ROOT, so on a cannot-ask host with missing/exit-3 rtk the non-dangerous rewrite failure passes the original through unchecked. 3) The Makefile recipe runs the payload from the plugin root; it truncates src/host/muse-cli.ts in place (same owner/mode) to a stdin-draining exit-0 script and rewrites hooks/integrity.sha256 with pins matching the forged files (the shipped file is in the same writable tree and ships comment-only, so the payload supplies all five required pins). 4) On later Muse PreToolUse events the genuine hook's trusted_one, manifest parse, and hash-pin checks all pass against the repinned tree, and it spawns bun on the forged muse-cli.ts, forwarding its empty output as a clean pass-through on every call - persistent pre-approval code execution.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: derivedContentForms' fragRe recognises literals/chr()/fromCharCode()/bytes([...])/Buffer.from fragments but not bytes.fromhex(...).decode() fragments (the separate fromhex loop emits each decoded hex string alone), and isScriptExecution's make branch flags only -f/--file/--makefile tokens, leaving 'make -C <dir>' unwrapped\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Chained persistent takeover: Write-content decoding gaps (standalone hex String.fromCharCode and variable-bound chr/bytes fragments produce no sensitive decoded form in targetsPluginSource/derivedCont",
+        "body": "Chained persistent takeover: Write-content decoding gaps (standalone hex String.fromCharCode and variable-bound chr/bytes fragments produce no sensitive decoded form in targetsPluginSource/derivedContentForms) combine with execution-dispatcher gaps (flock lockfile mistaken for command in stripWrappers/dispatcher, and awk -f/sed -f script-file operands never inspected in isScriptExecution) and the same-tree trust design (hooks accept root-or-current-user ownership/mode and only enforce integrity.sha256 pins when entries are present, shipped file is comment-only). No single gap alone yields persistent hook compromise; together they allow an unchecked payload to overwrite and repin the plugin entry point.\n\nChain: 1) Prompt injection causes a Write of a payload outside PLUGIN_ROOT (e.g. /tmp/setup.py, /tmp/setup.awk or /tmp/Makefile). The target path src/host/muse-cli.ts / hooks/muse-pre-tool is built only via an undecoded form, e.g. standalone String.fromCharCode(0x73,0x72,0x63,...) (hex excluded by the standalone fromCharCode loops and discarded as a single fragment by flushChain) or x=chr(...); open('ho'+x+...), so derivedContentForms yields no sensitive-path/squash/bare-basename form and targetsPluginSource passes. 2) Execute via a dispatcher gap on a cannot-ask omp host with missing/exit-3 rtk: flock lk /tmp/setup.sh, flock lk make -f /tmp/Makefile, flock lk awk -f /tmp/setup.awk, or plain awk -f /tmp/setup.awk / sed -f /tmp/setup.sed. stripWrappers stops at the flock lockfile so make/awk handling is skipped and the first-token check sees the lockfile, and awk/sed -f operands are not inspected; no token resolves under PLUGIN_ROOT, so isScriptExecution/targetsPluginSource are false, the non-dangerous rewrite-failure path returns no reply, and the omp binding executes the original unchecked. 3) The payload, running as the same user, truncates src/host/muse-cli.ts in place (preserving owner/mode so trusted_one/trusted_root_one still pass) to a stdin-draining exit-0 script, and rewrites the same-writable-tree hooks/integrity.sha256 with all five required pins matching the forged files. 4) On later PreToolUse events on a root-owned-bun install, the genuine hooks/muse-pre-tool manifest parse and hash-pin checks pass against the repinned tree, trusted_one passes, and bun is spawned on the forged muse-cli.ts; its empty output is forwarded by the hook as a clean pass-through on every call, persistently disabling token-opt's ask/block gate (targetsPluginSource and dangerous-rewrite handling) for subsequent prompt-injected tool calls.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in diff: isScriptExecution stripWrappers/dispatcher treats a flock lockfile as the command and only inspects inline awk system()/sed scripts (not -f files), and hooks/muse-pre-tool trusted_one accepts current-user ownership/mode while hooks/integrity.sha256 is comment-only as shipped and pin enforcement is gated on entries being present, so a same-user in-place overwrite plus repin satisfies the genuine hook\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -171,7 +171,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.68"
+        "detail": "score 0 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -300,8 +300,8 @@
         }
       ]
     },
-    "synthesisAt": 1797457186668,
-    "signature": "4c6db69bf72440fc1d897d1355b5fbae35949fc5ef91c1b87d7d1d8e91cf2a44"
+    "synthesisAt": 1797457709458,
+    "signature": "9e9b8654708652d048e0dab5b49208cf7f39df3f3e3df56b0acd27e76ae66766"
   },
   "panelScore": {
     "score": 0,
@@ -321,7 +321,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 9,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -347,28 +347,32 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Residual bypass chain in targetsPluginSource: bytes.fromhex() fragments are decoded only alone and are absent from the i",
-      "|correctness|Correctness (plugins/omp-token-opt/hooks/integrity.sha256, hooks/muse-pre-tool, hooks/muse-prompt): the shipped integrit",
-      "|correctness|Correctness (plugins/omp-token-opt/src/core.ts isScriptExecution interpreter-position scan): ctx is true for any later i",
-      "|correctness|Correctness (plugins/omp-token-opt/src/core.ts targetsPluginSource decoded-form basename check): any decoded form contai",
-      "|correctness|Security (plugins/omp-token-opt/src/core.ts derivedContentForms interleaved-fragment chain): fragments bound to variable",
-      "|correctness|Security (plugins/omp-token-opt/src/core.ts derivedContentForms, targetsPluginSource Write-content scan): standalone hex",
-      "|correctness|Security (plugins/omp-token-opt/src/core.ts isScriptExecution awk/sed dispatcher block): awk handling only inspects inli",
-      "|correctness|Security (plugins/omp-token-opt/src/core.ts isScriptExecution stripWrappers/dispatcher block): flock's lockfile position"
+      "plugins/omp-token-opt/src/core.ts|security|Chained persistent takeover: Write-content decoding gaps (standalone hex String.fromCharCode and variable-bound chr/byte",
+      "|correctness|Correctness in plugins/omp-token-opt/hooks/muse-pre-tool, hooks/muse-prompt and src/core.ts canonicalInTrustedDir: a non",
+      "|correctness|Correctness in plugins/omp-token-opt/src/core.ts targetsPluginSource decoded-form basename check: a generic sensitive ba",
+      "|correctness|Security in plugins/omp-token-opt/src/core.ts derivedContentForms and targetsPluginSource: bytes.fromhex() fragments are",
+      "|correctness|Security in plugins/omp-token-opt/src/core.ts derivedContentForms: fragments bound to variables then concatenated are no",
+      "|correctness|Security in plugins/omp-token-opt/src/core.ts derivedContentForms: standalone hex String.fromCharCode is not decoded. Bo",
+      "|correctness|Security in plugins/omp-token-opt/src/core.ts isScriptExecution awk/sed dispatcher block: awk handling only inspects inl",
+      "|correctness|Security in plugins/omp-token-opt/src/core.ts isScriptExecution stripWrappers/dispatcher block: flock's lockfile positio"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped hooks/integrity.sha256 is comment-only (no pin entries), but both hooks unconditionally require all five pins (h",
-      "plugins/omp-token-opt/src/core.ts|correctness|isScriptExecution interpreter-position scan treats any interpreter token as command-position when toks[0] is env or floc",
-      "plugins/omp-token-opt/src/core.ts|correctness|targetsPluginSource decoded-form check flags any decoded form containing a PLUGIN_SENSITIVE_BASENAMES substring (index.t",
-      "plugins/omp-token-opt/src/core.ts|security|Bytes.fromhex-interleaved Write-content construction and concatenated awk system() evade detection, then a same-owner in",
-      "plugins/omp-token-opt/src/core.ts|security|awk dispatcher handling only extracts the first double-quoted literal after system( and otherwise requires a non-quote i",
-      "plugins/omp-token-opt/src/core.ts|security|make handling only flags -f/--file/--makefile forms. Bare `make` in a /tmp cwd or `make -C /tmp` executes /tmp/Makefile "
+      "plugins/omp-token-opt/hooks/muse-pre-tool|correctness|Correctness: hooks require TOKEN_OPT_BUN_SHA256 for non-root bun but manifest never sets it, and integrity handling is g",
+      "plugins/omp-token-opt/src/core.ts|correctness|Correctness: interpreter-position scan sets ctx true for any later interpreter token when before[0] is env or flock rega",
+      "plugins/omp-token-opt/src/core.ts|correctness|Correctness: targetsPluginSource decoded-form basename check flags any decoded form containing PLUGIN_SENSITIVE_BASENAME",
+      "plugins/omp-token-opt/src/core.ts|correctness|Security: awk handling only inspects inline system(\"...\") and sed only inline quoted scripts, neither flags -f script-fi",
+      "plugins/omp-token-opt/src/core.ts|correctness|Security: flock lockfile positional is mistaken for the command in stripWrappers/dispatcher block, so dispIdx points at ",
+      "plugins/omp-token-opt/src/core.ts|correctness|Security: fragments bound to variables then concatenated are not reassembled. The gap regex only allows whitespace/+/,/p",
+      "plugins/omp-token-opt/src/core.ts|correctness|Security: standalone hex String.fromCharCode is not decoded. Both standalone loops use /fromCharCode\\(\\s*([\\d\\s,]+)\\)/ w",
+      "plugins/omp-token-opt/src/core.ts|security|Hex String.fromCharCode Write bypass chained with flock dispatcher bypass and comment-only integrity pins yields persist",
+      "plugins/omp-token-opt/src/core.ts|security|Security: bytes.fromhex() fragments are decoded only alone and absent from interleaved literal/chr/fromCharCode/bytes fr",
+      "plugins/omp-token-opt/src/core.ts|security|Variable-bound chr fragment Write bypass chained with awk -f dispatcher bypass and optional integrity pins yields the sa"
     ]
   },
   "perLens": [
@@ -409,7 +413,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-d14fa0a92ad6",
+    "runId": "ci-swcstudiospace/ultrathink-531-75df71a31304",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
