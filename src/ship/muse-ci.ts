@@ -19,7 +19,7 @@
  * in the env.
  */
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import { postFindingLineComments } from "./finding-comments.ts";
@@ -1077,7 +1077,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				try {
 					const cfg = readFileSync(join(dir, "config"), "utf8")
 						.split(/\r?\n/)
-						.filter((l) => !/extraheader/i.test(l))
+						// F-56: drop only the http.*.extraheader assignment line
+						// itself (key is extraheader, optionally http-prefixed);
+						// a credential.helper/pager/protocol line whose value
+						// merely contains "extraheader" must stay in the digest.
+						.filter((l) => !/^\s*(?:http\.)?extraheader\s*=/i.test(l))
 						.join("\n");
 					h.update(cfg);
 				} catch {
@@ -1092,6 +1096,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				}
 				for (const n of names) {
 					h.update(n);
+					// F-58: hash the mode (executable bit) too -- chmod +x on an
+					// inert hook must change the surface digest.
+					try {
+						const st = lstatSync(join(dir, "hooks", n));
+						h.update(`\0${(st.mode & 0o7777).toString(8)}${st.isSymbolicLink() ? "L" : ""}\0`);
+					} catch {
+						h.update("\0?\0");
+					}
 					try {
 						h.update(readFileSync(join(dir, "hooks", n)));
 					} catch {

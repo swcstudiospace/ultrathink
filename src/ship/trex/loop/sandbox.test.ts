@@ -257,6 +257,20 @@ describe("trex sandbox env scrub", () => {
 		expect(Object.keys(tz.env)).toEqual(["TZ"]);
 	});
 
+	test("F-60: letters-only credentials under innocuous names are stripped", () => {
+		const { env } = buildSandboxEnv(
+			{
+				PATH: "/usr/bin",
+				APP_MODE: "abc",
+				APP_X: "abcdefgh",
+				APP_Y: "letmeinpw",
+				APP_Z: "abcd-efgh",
+			},
+			["PATH", "APP_MODE", "APP_X", "APP_Y", "APP_Z"],
+		);
+		expect(Object.keys(env).sort()).toEqual(["APP_MODE", "PATH"]);
+	});
+
 	test("F-45: symbol-bearing bare credentials under innocuous names are stripped at any length", () => {
 		const { env, stripped } = buildSandboxEnv(
 			{

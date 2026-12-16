@@ -230,6 +230,11 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 	// LANG/TERM/TZ/HOSTNAME under their own names).
 	// F-65: an 8-11 char alphanumeric password (abcd1234) under an innocuous name is a credential even though <12.
 	if (/[A-Za-z]/.test(trimmed) && /\d/.test(trimmed) && trimmed.length >= 6) return true;
+	// F-60: letters-only (and letter/separator-only, no digit) bare tokens
+	// >=6 chars are credentials too -- benign short words already returned
+	// above (benignShort, LANG/TERM/TZ/HOSTNAME/PATH shapes).
+	if (/^[A-Za-z]+$/.test(trimmed) && trimmed.length >= 6) return true;
+	if (/^[A-Za-z][A-Za-z_-]*[A-Za-z]$/.test(trimmed) && trimmed.length >= 6) return true;
 	return trimmed.length >= 12;
 }
 

@@ -983,7 +983,15 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 		trexPersistentPath(cwd, "fixer-window"),
 		// F-61: clear unattributed evidence with the quarantine so a clean
 		// settle does not leave a permanent block behind.
-		trexUnattributedEvidencePath(),
+		// F-57: pass cwd -- with no argument trexQuarantineCwdHash(undefined)
+		// threw here, aborting the whole deletion list (and journal/config
+		// cleanup below). Also clear persistent mirrors so records do not
+		// resurrect from the mirror copy.
+		trexUnattributedEvidencePath(cwd),
+		trexPersistentMirrorPath(trexUnattributedEvidencePath(cwd)),
+		trexPersistentMirrorPath(trexPersistentPath(cwd, "finish-digest")),
+		trexPersistentMirrorPath(trexPersistentPath(cwd, "digest-unavailable")),
+		trexPersistentMirrorPath(trexPersistentPath(cwd, "fixer-window")),
 	]) {
 		try {
 			rmSync(p, { force: true });
@@ -1222,10 +1230,32 @@ function trexQuarantineMarkerIsValid(cwd: string): boolean {
 		}
 		// F-47: with no corroborated secret left (mirror/per-cwd copies deleted), any surviving cwd-bound anchor fails closed instead of clearing quarantine.
 		if (secretsList.length === 0) {
+			// F-59: no-secret fallback still requires a fully-shaped, fresh,
+			// cwd-bound anchor (real 0600 same-uid file, v1, reason, fresh
+			// `at`, 64-hex mac) -- a bare {cwdHash} plant, journal line, or
+			// .git/config section string must never forge quarantine.
+			const freshAt = (at: unknown): boolean => {
+				if (typeof at !== "string") return false;
+				const age = Date.now() - Date.parse(at);
+				return Number.isFinite(age) && age >= -300_000 && age <= TREX_QUARANTINE_TTL_MS;
+			};
+			const macShaped = (mac: unknown): boolean =>
+				typeof mac === "string" && /^[0-9a-f]{64}$/.test(mac);
 			const anchorForCwd = (p: string): boolean => {
 				try {
-					const o = JSON.parse(readFileSync(p, "utf8")) as { cwdHash?: unknown };
-					return o.cwdHash === cwdHash;
+					const st = lstatSync(p);
+					if (st.isSymbolicLink() || !st.isFile() || st.size > 4096) return false;
+					if ((st.mode & 0o777) !== 0o600) return false;
+					const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+					if (euid !== undefined && st.uid !== euid) return false;
+					const o = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
+					return (
+						o.v === 1 &&
+						o.reason === TREX_QUARANTINE_REASON &&
+						o.cwdHash === cwdHash &&
+						freshAt(o.at) &&
+						macShaped(o.mac)
+					);
 				} catch {
 					return false;
 				}
@@ -1233,12 +1263,20 @@ function trexQuarantineMarkerIsValid(cwd: string): boolean {
 			if (markerPaths.some(anchorForCwd)) return true;
 			try {
 				const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
+				const jst = lstatSync(journal);
+				const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
 				if (
+					!jst.isSymbolicLink() &&
+					jst.isFile() &&
+					jst.size <= 4 * 1024 * 1024 &&
+					(euid === undefined || jst.uid === euid) &&
+					(jst.mode & 0o777) === 0o600 &&
 					readFileSync(journal, "utf8")
 						.split("\n")
 						.some((l) => {
 							try {
-								return (JSON.parse(l) as { cwdHash?: unknown }).cwdHash === cwdHash;
+								const e = JSON.parse(l) as { cwdHash?: unknown; at?: unknown; mac?: unknown };
+								return e.cwdHash === cwdHash && freshAt(e.at) && macShaped(e.mac);
 							} catch {
 								return false;
 							}
@@ -1249,15 +1287,25 @@ function trexQuarantineMarkerIsValid(cwd: string): boolean {
 				/* absent */
 			}
 			try {
-				if (
-					readFileSync(join(cwd, ".git", "config"), "utf8").includes(`trex-quarantine-${cwdHash}`)
-				)
-					return true;
+				const cfg = readFileSync(join(cwd, ".git", "config"), "utf8");
+				const section = `trex-quarantine-${cwdHash}`;
+				const idx = cfg.indexOf(section);
+				if (idx >= 0) {
+					const slice = cfg.slice(idx);
+					const mAt = /\bat\s*=\s*(\S+)/.exec(slice);
+					const mMac = /\bmac\s*=\s*(\S+)/.exec(slice);
+					if (mAt && mMac && freshAt(mAt[1]) && macShaped(mMac[1])) return true;
+				}
 			} catch {
 				/* absent */
 			}
 			try {
-				if (readTrexKeyringAnchor(cwd)) return true;
+				const payload = readTrexKeyringAnchor(cwd);
+				if (payload) {
+					const sep = payload.lastIndexOf(":");
+					if (sep > 0 && freshAt(payload.slice(0, sep)) && macShaped(payload.slice(sep + 1)))
+						return true;
+				}
 			} catch {
 				/* absent */
 			}
@@ -1284,9 +1332,11 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 			if (euid !== undefined && st.uid !== euid) return false;
 			if (!fresh(st.mtimeMs)) return false;
 			const o = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
-			if (o.cwdHash !== trexQuarantineCwdHash(cwd) || o.reason !== TREX_QUARANTINE_REASON) return false;
-			if (typeof o.at === "string" && !fresh(Date.parse(o.at))) return false;
-			return typeof o.mac === "string" && o.mac.length >= 16;
+			// F-59: require v1, a fresh `at`, and a full 64-hex mac -- a
+			// mac-less/at-less plant must never count as a fresh anchor.
+			if (o.v !== 1 || o.cwdHash !== trexQuarantineCwdHash(cwd) || o.reason !== TREX_QUARANTINE_REASON) return false;
+			if (typeof o.at !== "string" || !fresh(Date.parse(o.at))) return false;
+			return typeof o.mac === "string" && /^[0-9a-f]{64}$/.test(o.mac);
 		} catch {
 			return false;
 		}
@@ -1341,13 +1391,13 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 				const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
 				if (euid !== undefined && st.uid !== euid) return false;
 				const parsed = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
-				if (parsed.cwdHash !== trexQuarantineCwdHash(cwd) || parsed.reason !== TREX_QUARANTINE_REASON) return false;
-				if (typeof parsed.mac !== "string" || parsed.mac.length < 16) return false;
-				if (typeof parsed.at === "string") {
-					const age = Date.now() - Date.parse(parsed.at);
-					if (Number.isFinite(age) && (age < -300_000 || age > TREX_QUARANTINE_TTL_MS)) return false;
-					if (!Number.isFinite(age)) return false;
-				}
+				// F-59: `at` is required and must be fresh; mac must be full
+				// 64-hex -- no-at/no-mac anchors never forge quarantine.
+				if (parsed.v !== 1 || parsed.cwdHash !== trexQuarantineCwdHash(cwd) || parsed.reason !== TREX_QUARANTINE_REASON) return false;
+				if (typeof parsed.mac !== "string" || !/^[0-9a-f]{64}$/.test(parsed.mac)) return false;
+				if (typeof parsed.at !== "string") return false;
+				const age = Date.now() - Date.parse(parsed.at);
+				if (!Number.isFinite(age) || age < -300_000 || age > TREX_QUARANTINE_TTL_MS) return false;
 				return true;
 			} catch {
 				return false;
@@ -1355,14 +1405,30 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 		};
 		if (anchors.some(anchorPresent)) return true;
 		const qHash = trexQuarantineCwdHash(cwd);
+		// F-59: journal/.git-config/keyring fallbacks likewise require a
+		// fresh `at` and a full 64-hex mac, not bare presence.
+		const freshAt2 = (at: unknown): boolean => {
+			if (typeof at !== "string") return false;
+			const age = Date.now() - Date.parse(at);
+			return Number.isFinite(age) && age >= -300_000 && age <= TREX_QUARANTINE_TTL_MS;
+		};
+		const mac64 = (m: unknown): boolean => typeof m === "string" && /^[0-9a-f]{64}$/.test(m);
 		try {
 			const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
+			const jst = lstatSync(journal);
+			const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
 			if (
+				!jst.isSymbolicLink() &&
+				jst.isFile() &&
+				jst.size <= 4 * 1024 * 1024 &&
+				(euid === undefined || jst.uid === euid) &&
+				(jst.mode & 0o777) === 0o600 &&
 				readFileSync(journal, "utf8")
 					.split("\n")
 					.some((l) => {
 						try {
-							return (JSON.parse(l) as { cwdHash?: unknown }).cwdHash === qHash;
+							const e = JSON.parse(l) as { cwdHash?: unknown; at?: unknown; mac?: unknown };
+							return e.cwdHash === qHash && freshAt2(e.at) && mac64(e.mac);
 						} catch {
 							return false;
 						}
@@ -1373,13 +1439,24 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 			/* absent */
 		}
 		try {
-			if (readFileSync(join(cwd, ".git", "config"), "utf8").includes(`trex-quarantine-${qHash}`))
-				return true;
+			const cfg = readFileSync(join(cwd, ".git", "config"), "utf8");
+			const idx = cfg.indexOf(`trex-quarantine-${qHash}`);
+			if (idx >= 0) {
+				const slice = cfg.slice(idx);
+				const mAt = /\bat\s*=\s*(\S+)/.exec(slice);
+				const mMac = /\bmac\s*=\s*(\S+)/.exec(slice);
+				if (mAt && mMac && freshAt2(mAt[1]) && mac64(mMac[1])) return true;
+			}
 		} catch {
 			/* absent */
 		}
 		try {
-			if (readTrexKeyringAnchor(cwd)) return true;
+			const payload = readTrexKeyringAnchor(cwd);
+			if (payload) {
+				const sep = payload.lastIndexOf(":");
+				if (sep > 0 && freshAt2(payload.slice(0, sep)) && mac64(payload.slice(sep + 1)))
+					return true;
+			}
 		} catch {
 			/* absent */
 		}
