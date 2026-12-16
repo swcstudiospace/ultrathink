@@ -62,6 +62,7 @@ import {
 	deleteIndexedFile,
 	indexOneFile,
 	insertIndexedFile,
+	hasUnrecordedSymlinkAncestor,
 	isContainedPath,
 	isWalkIndexablePath,
 	KB_BUILDER_VERSION,
@@ -89,6 +90,8 @@ interface HeadPin {
 	paths: ReadonlySet<string>;
 	/** Recorded gitlink paths: no blob text and legitimately un-walked. */
 	gitlinks: ReadonlySet<string>;
+	/** Recorded symlink (mode 120000) paths, submodule-prefixed where applicable. */
+	symlinks: ReadonlySet<string>;
 	text: (relPath: string) => string | null;
 }
 
@@ -544,6 +547,7 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 	};
 	const paths = new Set<string>();
 	const gitlinks = new Set<string>();
+	const symlinks = new Set<string>();
 	// F-16: ancestor guard like walkRepoSource: a symlink expansion that
 	// re-enters this same (physical repo root, commit) under a longer alias
 	// prefix (e.g. a submodule-internal `loop -> ../` containing the gitlink
@@ -570,6 +574,8 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		if (collectStack.includes(collectKey)) return;
 		collectStack.push(collectKey);
 		const tree = treeOf(repoRoot, commit);
+		for (const [p, entry] of tree)
+			if (entry.mode === "120000") symlinks.add(prefix === "" ? p : `${prefix}/${p}`);
 		for (const [p, entry] of tree) {
 			const full = prefix === "" ? p : `${prefix}/${p}`;
 			if (entry.mode === "160000") {
@@ -729,7 +735,7 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		collectStack.pop();
 	};
 	collect(rootAbs, headSha, "");
-	return { paths, gitlinks, text: (relPath) => resolveInTree(rootAbs, headSha, relPath, new Set()) };
+	return { paths, gitlinks, symlinks, text: (relPath) => resolveInTree(rootAbs, headSha, relPath, new Set()) };
 }
 /** Default oversize threshold: a changed set over this fraction of indexed files escalates. */
 const DEFAULT_OVERSIZE_FRACTION = 0.35;
@@ -3018,6 +3024,7 @@ export async function bootstrapGenerations(
 				pinnedHeadPaths: bootstrapPin.paths,
 				pinnedHeadText: bootstrapPin.text,
 				pinnedGitlinkPaths: bootstrapPin.gitlinks,
+				pinnedHeadSymlinkPaths: bootstrapPin.symlinks,
 				now,
 				pid,
 			});
@@ -3519,6 +3526,7 @@ export async function applyGeneration(
 					pinnedHeadPaths: escalatedPin.paths,
 					pinnedHeadText: escalatedPin.text,
 					pinnedGitlinkPaths: escalatedPin.gitlinks,
+					pinnedHeadSymlinkPaths: escalatedPin.symlinks,
 					now,
 					pid,
 				});
@@ -3825,6 +3833,7 @@ export async function applyGeneration(
 					// file swapped to an out-of-tree symlink is treated as
 					// legitimately unindexed and its rows deleted.
 					canonicalCovered =
+						!hasUnrecordedSymlinkAncestor(rootReal, item.entry.path, headPin.symlinks) &&
 						isContainedPath(rootReal, targetReal) &&
 						(walkedPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel));
 				} catch {

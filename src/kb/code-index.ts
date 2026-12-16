@@ -1041,7 +1041,7 @@ export function walkRepoSource(
 		let dirKey = realDir;
 		try {
 			const st = statSync(realDir);
-			dirKey = `${st.dev}:${st.ino}`;
+			dirKey = st.ino !== 0 ? `${st.dev}:${st.ino}` : realDir;
 		} catch {
 			// Fall back to the path string.
 		}
@@ -1893,6 +1893,13 @@ export interface BuildUnifiedIndexDeps {
 	 * only gitlink directories/absences stay exempt from pinned coverage.
 	 */
 	pinnedGitlinkPaths?: ReadonlySet<string>;
+	/**
+	 * Recorded symlink (mode 120000) paths in the HEAD pin. Canonical-coverage
+	 * exemption requires every on-disk symlinked ancestor of a pinned path to
+	 * be recorded here; an unrecorded (swapped-in) symlinked ancestor fails
+	 * closed instead of exempting the pinned path onto its walked target.
+	 */
+	pinnedHeadSymlinkPaths?: ReadonlySet<string>;
 	/** Overrides the clock (tests plant a fixed time). */
 	now?: () => Date;
 	/** Lock-holder label, defaulting to `process.pid`. */
@@ -1925,6 +1932,34 @@ export interface BuildUnifiedIndexResult {
  * naming the reason; embed failures propagate typed; either way the temp DB
  * is deleted and the previous index (when present) is left byte-identical.
  */
+/**
+ * True when any proper ancestor of `relPath` under `rootReal` is, on disk, a
+ * symlink that HEAD did not record as a symlink (mode 120000). HEAD-pinned
+ * coverage must not exempt a pinned path merely because a swapped-in parent
+ * symlink resolves it onto a walked in-tree file: the on-disk ancestors must
+ * match the HEAD tree modes. A missing/unreadable ancestor also returns true
+ * (fail closed: not covered). `headSymlinks` undefined fails closed on any
+ * symlinked ancestor.
+ */
+export function hasUnrecordedSymlinkAncestor(
+	rootReal: string,
+	relPath: string,
+	headSymlinks: ReadonlySet<string> | undefined,
+): boolean {
+	const segs = repoRelSegs(relPath);
+	for (let i = 1; i < segs.length; i += 1) {
+		let st: Stats;
+		try {
+			st = lstatSync(rawRepoJoin(rootReal, segs.slice(0, i)));
+		} catch {
+			return true;
+		}
+		if (st.isSymbolicLink() && !(headSymlinks?.has(segs.slice(0, i).join("/")) ?? false))
+			return true;
+	}
+	return false;
+}
+
 export async function buildUnifiedIndex(
 	deps: BuildUnifiedIndexDeps,
 ): Promise<BuildUnifiedIndexResult> {
@@ -2004,12 +2039,17 @@ export async function buildUnifiedIndex(
 						const targetReal = repoRealpathSync(join(rootReal, ...path.split("/")));
 						const canonicalRel = relative(rootReal, targetReal).split(sep).join("/");
 						// F-25: lexical path must still exist; a parent swapped to a symlink to a walked in-tree dir must not exempt a genuinely deleted pinned file.
-					lstatSync(rawRepoJoin(rootReal, repoRelSegs(path)));
+					const ancestorsOk = !hasUnrecordedSymlinkAncestor(
+						rootReal,
+						path,
+						deps.pinnedHeadSymlinkPaths,
+					);
 					// An out-of-tree canonical path (../...) is not a walk-excluded
 					// in-tree path: only a contained target may exempt via the
 					// !isWalkIndexablePath branch, else a pinned path swapped to
 					// an out-of-tree symlink silently escapes the HEAD-text check.
 					canonicalCovered =
+						ancestorsOk &&
 						isContainedPath(rootReal, targetReal) &&
 						(localPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel));
 					} catch {
@@ -2444,6 +2484,25 @@ export async function buildUnifiedIndex(
 					// readable-but-different re-read is a genuine change
 					// during the build and still refuses.
 					if (reread === null) {
+						// F-30: this file's chunks were already inserted by
+						// embedIndices above; reporting it skipped while leaving
+						// them published (and counted) contradicts the first-read
+						// skip path, which creates no chunks. Delete its rows,
+						// un-count them, and drop it from the inventory maps so
+						// the published DB matches the skipped contract.
+						for (const chunk of perFileChunks.get(path) ?? []) {
+							const idx = chunks.indexOf(chunk);
+							if (idx < 0) continue;
+							if (hitIndices.includes(idx) && !mismatchedIndices.includes(idx))
+								reusedChunks -= 1;
+							else embeddedChunks -= 1;
+						}
+						db.query(
+							`DELETE FROM lexical WHERE chunk_id IN (SELECT chunk_id FROM chunks WHERE path = ?)`,
+						).run(path);
+						db.query(`DELETE FROM chunks WHERE path = ?`).run(path);
+						perFileChunks.delete(path);
+						fileHashByPath.delete(path);
 						// Unpinned only (pinned returns/continues above): mirror
 						// the first-read path, which degrades a transient
 						// unreadable file (momentary lock/permission blip after
@@ -2583,7 +2642,7 @@ export async function buildUnifiedIndex(
 				return {
 					dbPath,
 					state,
-					chunkCount: chunks.length,
+					chunkCount: state.chunkCount,
 					docCount: state.docCount,
 					reusedChunks,
 					embeddedChunks,

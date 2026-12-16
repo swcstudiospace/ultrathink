@@ -407,6 +407,35 @@ describe("buildUnifiedIndex", () => {
 		expect(paths).not.toContain("linkdir");
 	});
 
+	test("F-28: pinned file under a swapped parent symlink is not exempt onto the walked canonical file", async () => {
+		const root = mkdtempSync(join(tmpdir(), "code-index-f28-"));
+		mkdirSync(join(root, "src"), { recursive: true });
+		mkdirSync(join(root, "real"), { recursive: true });
+		writeFileSync(join(root, "src", "app.ts"), "export const srcv = 1;\n");
+		writeFileSync(join(root, "real", "app.ts"), "export const realv = 2;\n");
+		// Swap the pinned file's parent dir for a symlink to a walked in-tree
+		// dir containing a same-named file: canonicalCovered must not exempt
+		// src/app.ts, whose HEAD blob was never read.
+		rmSync(join(root, "src"), { recursive: true, force: true });
+		symlinkSync(join(root, "real"), join(root, "src"), "dir");
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const error = await buildUnifiedIndex({
+			repoRoot: root,
+			dbPath,
+			embed: fakeEmbed(),
+			gitHead: SHA,
+			now: () => NOW,
+			pinnedHeadPaths: new Set(["src/app.ts", "real/app.ts"]),
+			pinnedHeadText: (p) =>
+				p === "src/app.ts" ? "export const srcv = 1;\n" : "export const realv = 2;\n",
+		}).then(
+			() => undefined,
+			(err: unknown) => err,
+		);
+		expect(error).toBeInstanceOf(Error);
+		expect((error as Error).message).toContain("src/app.ts");
+	});
+
 	test("embed failure propagates typed and leaves the prior index byte-identical", async () => {
 		const root = fixtureRoot();
 		const dir = mkdtempSync(join(tmpdir(), "code-index-db-"));

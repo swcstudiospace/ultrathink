@@ -1715,7 +1715,10 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		return 0;
 	}
 	const stderr = deps.stderr ?? deps.stdout;
-	const repoRoot = args.repoRoot ?? deps.cwd ?? process.cwd();
+	const repoRoot =
+		args.repoRoot !== undefined
+			? resolve(deps.cwd ?? process.cwd(), args.repoRoot)
+			: (deps.cwd ?? process.cwd());
 	// Validate cheap inputs before resolving embed config, so config/network
 	// errors never mask usage/checkout errors and no embed client is built
 	// for a doomed invocation.
