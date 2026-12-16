@@ -1,19 +1,19 @@
 {
-  "briefHash": "e2af3162a2bff721683684b0167266d47235e9107c7bb91a71571884f433fc3d",
+  "briefHash": "c68693c7ae3360e3a81ffbc767d5c1a726bb6c9dd1a35d7a0dfb3bb8ecf6a0d3",
   "verdict": {
-    "briefHash": "e2af3162a2bff721683684b0167266d47235e9107c7bb91a71571884f433fc3d",
+    "briefHash": "c68693c7ae3360e3a81ffbc767d5c1a726bb6c9dd1a35d7a0dfb3bb8ecf6a0d3",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "62b94ffcf51136375b12daf7e9c43d98c8d6b550",
+    "headSha": "380d8ea21d78ac0afc8e21482b941d9a50411594",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 1,
-      "openMinors": 0,
+      "openMajors": 0,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,41 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "62b94ffcf51136375b12daf7e9c43d98c8d6b550",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts main path: when TOKEN_OPT_FF_NORMALIZE_OUTPUT is off, normalizedText is joined unchanged, so sanitized (normalizedText !== joined.replace(/\\r\\n/g, \"\\n\")) is spuriousl",
-        "body": "plugins/omp-token-opt/src/core.ts main path: when TOKEN_OPT_FF_NORMALIZE_OUTPUT is off, normalizedText is joined unchanged, so sanitized (normalizedText !== joined.replace(/\\r\\n/g, \"\\n\")) is spuriously true for any CRLF-containing result. A below-cap CRLF result therefore bypasses the current >= baseline && !sanitized return-undefined guard and is rewritten as a single joined text block instead of being left verbatim, contrary to the stated CRLF-only intent; the off test only covers a coloured string with bare CR, not CRLF.",
+        "headSha": "380d8ea21d78ac0afc8e21482b941d9a50411594",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/normalize.ts",
+          "lineStart": 19,
+          "side": "RIGHT"
+        },
+        "title": "normalizeOutput strips explicit bidi controls only (U+202A-U+202E, U+2066-U+206F, U+200E, U+200F, U+061C) and C0/C1/DEL controls, but preserves other invisible/format codepoints (e.g. U+200B-U+200D, U",
+        "body": "normalizeOutput strips explicit bidi controls only (U+202A-U+202E, U+2066-U+206F, U+200E, U+200F, U+061C) and C0/C1/DEL controls, but preserves other invisible/format codepoints (e.g. U+200B-U+200D, U+2060-U+2064, U+FEFF, U+00AD, U+180E, U+FFF9-U+FFFB, variation selectors and other Cf) and all inherent strong RTL/LTR text. Line-oriented separators are handled inconsistently: CR and U+2028/U+2029 fold to LF, while U+0085 NEL and VT/FF are dropped, merging lines.\n\nChain: 1) Attacker-controlled repo file or tool output (read/grep/bash) contains invisible Cf interleaved in a path, identifier or status word, strong RTL/LTR runs, or PASS followed by U+0085/VT/FF before a second status. 2) With TOKEN_OPT_FF_NORMALIZE_OUTPUT on, normalizeOutput removes ESC/C1/bidi controls but preserves the Cf/strong-direction runs and drops NEL/VT/FF, merging the lines. 3) core.ts rewrite() emits the result, or the main path returns undefined when only these characters are present (sanitized check compares only against CRLF folding) so the host passes the original text through. 4) The terminal, human reviewer or model renders shaped/joined/reordered/misassociated text that differs from the logical byte order, enabling Trojan-Source-style misreading of filenames, execution order or PASS/FAIL association despite the sanitized rewrite.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Code-path corroboration in the diff: normalize.ts isBidiControl range plus the main-loop drop/copy condition, combined with core.ts rewrite gate and sanitized/CRLF-only check; no deterministic D-ref this round\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "380d8ea21d78ac0afc8e21482b941d9a50411594",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/normalize.ts",
+          "lineStart": 122,
+          "side": "RIGHT"
+        },
+        "title": "TAB expansion uses a column counter that increments by 1 for every code unit except low surrogates. Combining marks, ZWJ/ZWNJ and variation selectors therefore count as width 1 though they render at w",
+        "body": "TAB expansion uses a column counter that increments by 1 for every code unit except low surrogates. Combining marks, ZWJ/ZWNJ and variation selectors therefore count as width 1 though they render at width 0, while wide CJK and emoji (including astral characters and ZWJ sequences) count as 1 though they render at width 2 (or 2 for a whole ZWJ sequence). The computed next-8-column stop is not the terminal's 8-column stop, defeating the stated F-4 intent that expanded TABs cannot displace columns.\n\nChain: 1) Attacker-controlled tool output pads a line with combining marks, ZWJ emoji sequences or wide CJK characters before a TAB and a fake status/prompt. 2) normalizeOutput replaces the TAB with a wrong number of spaces computed from the false column count, while removing the TAB makes the output look sanitized. 3) core.ts rewrite() emits the space-expanded line to the transcript. 4) The terminal renders the following text at an attacker-chosen visual column, misaligning it against trusted column headers or previous lines so a reviewer misattributes the fake status.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Code-path corroboration in the diff: normalize.ts col increment logic in the copy branch versus the TAB expansion branch, plus normalize.test.ts F-4 cases covering only narrow ASCII; no deterministic D-ref this round\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,8 +76,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 4 confidence 0.85"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -58,7 +87,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -73,7 +102,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -177,17 +206,17 @@
         }
       ]
     },
-    "synthesisAt": 1797426781289,
-    "signature": "058e1e99cc84653db9f45b9ede6df63f1e9d70ba1d37977f7f9c1f6d465da204"
+    "synthesisAt": 1797427061933,
+    "signature": "3b7f90b9407db6afe035ee6c8444def0f869428f3893497b0089f1da17e3a933"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 0,
+    "openMajors": 0,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -195,13 +224,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1.5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 3,
-    "openNits": 0,
-    "minorDeduction": 1.5,
+    "openMajors": 0,
+    "openMinors": 2,
+    "openNits": 1,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -230,14 +259,13 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "|correctness|plugins/omp-token-opt/src/core.ts main path: when TOKEN_OPT_FF_NORMALIZE_OUTPUT is off, normalizedText is joined unchang"
+      "plugins/omp-token-opt/src/normalize.ts|security|TAB expansion uses a column counter that increments by 1 for every code unit except low surrogates. Combining marks, ZWJ",
+      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput strips explicit bidi controls only (U+202A-U+202E, U+2066-U+206F, U+200E, U+200F, U+061C) and C0/C1/DEL "
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|Dedupe pointer subject handling is inconsistent and can emit a lone surrogate: only bash subjects are pre-normalized bef",
-      "plugins/omp-token-opt/src/core.ts|correctness|Flag-off CRLF regression in the main path: when TOKEN_OPT_FF_NORMALIZE_OUTPUT is off, normalizedText===joined, so `sanit",
-      "plugins/omp-token-opt/src/normalize.ts|security|Bidi stripping is incomplete: isBidiControl covers U+202A-U+202E/U+2066-U+2069/U+200E/U+200F/U+061C but not the deprecat",
-      "plugins/omp-token-opt/src/normalize.ts|security|TAB is preserved verbatim by normalizeOutput. Combined with the now-stripped ESC/C1/CR/bidi set, a TAB-bracketed payload",
-      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput in plugins/omp-token-opt/src/normalize.ts strips explicit bidi controls (isBidiControl drops U+202A-U+20"
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off CRLF-only bypass via sanitized miscalculation lets CRLF spoofing survive even when normalization intended? Flag",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|TAB expansion in normalizeOutput is not accounted for in the CRLF-only/sanitized checks on the rtk and main paths: a res",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|normalizeOutput expands TABs based on a column counter that increments by 1 per UTF-16 code unit except low surrogates, "
     ]
   },
   "perLens": [
@@ -250,9 +278,9 @@
     },
     {
       "lens": "ember",
-      "raised": 1,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -264,9 +292,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -278,7 +306,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-62b94ffcf511",
+    "runId": "ci-swcstudiospace/ultrathink-530-380d8ea21d78",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

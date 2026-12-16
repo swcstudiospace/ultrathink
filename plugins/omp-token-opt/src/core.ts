@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
-import { normalizeOutput } from "./normalize.ts";
+import { normalizeCheckedOutput, normalizeOutput } from "./normalize.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
 import {
@@ -789,10 +789,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					.startsWith("rtk ")
 			) {
 				// rtk already rewrote the command, so no shrink here; normalize-on still strips escapes from its
-				// output. A CRLF-only difference is left verbatim, as on the main path below.
+				// output. A CRLF/TAB-only difference is left verbatim, as on the main path below.
 				if (flags.normalizeOutput) {
-					const normalized = normalizeOutput(joined);
-					if (normalized !== joined.replace(/\r\n/g, "\n")) {
+					const { text: normalized, sanitized } = normalizeCheckedOutput(joined);
+					if (sanitized) {
 						const baseline = estimateTokens(joined);
 						const current = estimateTokens(normalized);
 						if (current < baseline) {
@@ -832,12 +832,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 			// normalizeOutput applies to every tool result (F-1): read/grep file content can carry the same
 			// attacker-controlled ESC/C1/bare-CR as bash output and reaches the same transcript.
-			const normalizedText = flags.normalizeOutput ? normalizeOutput(joined) : joined;
-			// A CRLF-only difference is not an escape strip: keep the verbatim joined text (and book no normalize
-			// point) so line endings survive exactly as before normalization existed. Any other difference (ESC/C1/
-			// C0 stripped, or a bare CR folded to LF) is sanitization and rewrites unconditionally (F-3): it must
-			// not be gated on estimateTokens(out) < estimateTokens(joined), which a short escape may not cross.
-			const sanitized = flags.normalizeOutput && normalizedText !== joined.replace(/\r\n/g, "\n");
+			const checked = flags.normalizeOutput ? normalizeCheckedOutput(joined) : null;
+			const normalizedText = checked ? checked.text : joined;
+			// A CRLF-only or TAB-only difference is not an escape strip: keep the verbatim joined text (and book no
+			// normalize point) so line endings and tabs survive exactly as before normalization existed. Any other
+			// difference (ESC/C1/C0 stripped, or a bare CR folded to LF) is sanitization and rewrites
+			// unconditionally (F-3): it must not be gated on estimateTokens(out) < estimateTokens(joined), which a
+			// short escape may not cross.
+			const sanitized = checked?.sanitized ?? false;
 			const text = sanitized ? normalizedText : joined;
 			const shrunk = budget
 				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP))

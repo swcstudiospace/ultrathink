@@ -3,7 +3,7 @@ import { createTokenOpt } from "./core.ts";
 import { ALL_FLAGS_OFF } from "./flags.ts";
 import { FakeHost } from "./host/fake-host.ts";
 import { drainCleanups, useHome } from "./index-test-helpers.ts";
-import { normalizeOutput } from "./normalize.ts";
+import { normalizeCheckedOutput, normalizeOutput } from "./normalize.ts";
 
 afterEach(drainCleanups);
 
@@ -54,6 +54,21 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("a\n\tb")).toBe("a\n        b");
 		expect(normalizeOutput("a\rb\tc")).toBe("a\nb       c");
 		expect(normalizeOutput("a\tb").includes("\t")).toBe(false);
+	});
+	test("tab stops count terminal cells: wide CJK/emoji are 2, combining marks are 0 (F-2)", () => {
+		expect(normalizeOutput("中\tb")).toBe("中      b");
+		expect(normalizeOutput("😀\tb")).toBe("😀      b");
+		expect(normalizeOutput("Ａ\tb")).toBe("Ａ      b");
+		expect(normalizeOutput("123456中\tb")).toBe("123456中        b");
+		expect(normalizeOutput("e\u0301\tb")).toBe("e\u0301       b");
+		expect(normalizeOutput("👨\u200d👩\tb")).toBe("👨\u200d👩      b");
+	});
+	test("only escape/C1/CR stripping counts as sanitized; CRLF and TAB folding do not (F-1)", () => {
+		expect(normalizeCheckedOutput("a\r\nb\tc")).toEqual({ text: "a\nb       c", sanitized: false });
+		expect(normalizeCheckedOutput("a\rb")).toEqual({ text: "a\nb", sanitized: true });
+		expect(normalizeCheckedOutput("\x1b[31ma\tb")).toEqual({ text: "a       b", sanitized: true });
+		expect(normalizeCheckedOutput("a\u2028b")).toEqual({ text: "a\nb", sanitized: true });
+		expect(normalizeCheckedOutput("plain")).toEqual({ text: "plain", sanitized: false });
 	});
 	test("CSI aborted by a control drops the control but keeps following text and newlines", () => {
 		expect(normalizeOutput("\x1b[31\x07RED")).toBe("RED");
@@ -278,6 +293,32 @@ describe("normalizeOutput through the core", () => {
 			}),
 		).toBeUndefined();
 		expect(host.savings().at(-1)?.points ?? []).toEqual([]);
+	});
+
+	test("on: TAB expansion (with or without CRLF) alone is not rewritten or booked (F-1)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-tab" });
+		expect(
+			await host.emit("toolResult", { toolName: "bash", texts: ["col\tvalue\n".repeat(20)] }),
+		).toBeUndefined();
+		expect(
+			await host.emit("toolResult", { toolName: "bash", texts: ["a\tb\r\n".repeat(20)] }),
+		).toBeUndefined();
+		expect(host.savings().at(-1)?.points ?? []).toEqual([]);
+		const rtk = await host.emit("toolResult", {
+			toolName: "bash",
+			input: { command: "rtk ls" },
+			texts: ["col\tvalue\n".repeat(20)],
+		});
+		expect(rtk).toBeUndefined();
+		expect(host.savings().at(-1)?.points ?? []).toEqual([]);
+	});
+
+	test("on: escapes stripped alongside a TAB still rewrite with the TAB expanded (F-1)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-tab-sanitized" });
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: ["\x1b[31ma\tb"] });
+		expect(reply?.text).toBe("a       b");
 	});
 
 	test("on: an rtk-prefixed bash result still has escapes stripped", async () => {
