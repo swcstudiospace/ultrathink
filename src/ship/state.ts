@@ -523,23 +523,15 @@ export interface BindShipResult {
  * over from the old PR. Re-binding the same PR refreshes its ref in place and keeps its rounds and attempts.
  * Never throws.
  */
-/** F-7: review provenance preserved across a GitHub-verified stamp only for the bound head; mergedAt from prior state never carries. When `ref` is given and its author does not continue the prior ref's author (mixed author-less/authored, F-5/F-7), no provenance carries: a pre-snapshot forged rounds/waiver must not launder under a genuinely verified ref. */
-function priorForHead(prior: Partial<ShipState>, head: string, ref?: PrRef): Partial<ShipState> {
+/** F-4/F-5: no review provenance (rounds/reviewWaiver/attempts/pending/waiting) or mergedAt ever carries across a GitHub-verified bind/mark-merged stamp. Prior provenance is unauthenticated file content: a same-inode rewrite before the caller's snapshot can tag forged passed rounds with the genuine head, and the locked rechecks only detect changes after that snapshot — so preservation would launder the forgery under the verified ref. Callers supply fresh rounds/attempts where needed (base `rounds: []`, the merge attempt). */
+function priorForHead(prior: Partial<ShipState>, _head: string, _ref?: PrRef): Partial<ShipState> {
 	const kept: Partial<ShipState> = { ...prior };
 	delete kept.mergedAt;
-	if (ref && !sameAuthor(prior.pr?.author, ref.author)) {
-		kept.rounds = [];
-		delete kept.reviewWaiver;
-		delete kept.attempts;
-		delete kept.pending;
-		delete kept.waiting;
-		return kept;
-	}
-	kept.rounds = (Array.isArray(prior.rounds) ? prior.rounds : []).filter((r) => sameHead(r?.headSha, head));
-	if (Array.isArray(prior.attempts)) kept.attempts = prior.attempts.filter((a) => sameHead(a?.headSha, head));
-	if (prior.reviewWaiver && !sameHead(prior.reviewWaiver.headSha, head)) delete kept.reviewWaiver;
-	if (prior.pending && !sameHead(prior.pending.headSha, head)) delete kept.pending;
-	if (prior.waiting && !sameHead(prior.waiting.headSha, head)) delete kept.waiting;
+	delete kept.rounds;
+	delete kept.reviewWaiver;
+	delete kept.attempts;
+	delete kept.pending;
+	delete kept.waiting;
 	return kept;
 }
 
@@ -631,20 +623,11 @@ export function bindShip(
 				// key), waiver, pending/waiting, merge/block stamps or any unenumerated
 				// prior field carries over. Every attempt without an exact head match -
 				// including non-passing and missing/non-string headSha - is dropped.
+				// F-5: forged pre-snapshot rounds/attempts tagged with the new head must not survive a head change either — start clean.
 				const ship: ShipState = {
 					phase: "pr-open",
-					rounds: (Array.isArray(prior.rounds) ? prior.rounds : []).filter((round) =>
-						sameHead(round?.headSha, pr.head),
-					),
+					rounds: [],
 					pr,
-					...(Array.isArray(prior.attempts)
-						? {
-								// Only attempts for the new head survive a head change, whatever their
-								// outcome: a waiting/failed attempt for the old head must not read as
-								// an attempt for the unreviewed new one.
-								attempts: prior.attempts.filter((a) => sameHead(a?.headSha, pr.head)),
-							}
-						: {}),
 					...(Array.isArray(prior.history)
 						? {
 								// History entries for this same PR were recorded against the old head:
@@ -857,8 +840,8 @@ export function markShipMerged(
 					? { detail: `merge ${opts.mergeSha}`.replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL) }
 					: {}),
 			};
-			const priorAttempts = Array.isArray(prior.attempts) ? prior.attempts : [];
-			const attempts = [...priorAttempts, mergeAttempt].slice(-MAX_ATTEMPTS);
+			// F-5: only the GitHub-verified merge attempt is recorded; prior attempts are unauthenticated and must not carry under the verified merged stamp.
+			const attempts = [mergeAttempt];
 			const ship: ShipState = {
 				phase: "not-done",
 				rounds: [],

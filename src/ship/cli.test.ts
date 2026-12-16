@@ -4193,6 +4193,11 @@ describe("session↔PR binding commands", () => {
 			// F-5/F-6: env alone never re-anchors over a present corrupt anchor; the operator removes it first, then the reset re-anchors the missing-anchor case.
 			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
 			rmSync(join(bindStateDir, ".sessions-anchor.json"));
+			// F-7: the failed attempt above latches the one-shot reset consumed for this process — deleting the corrupt anchor afterwards must not re-anchor in the same process; a fresh process (env unset, then set) recovers.
+			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
+			delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
+			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
+			process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
 			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true, pr: { number: 7 } });
 		} finally { delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET; }
 		const recovered = JSON.parse(readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8"));

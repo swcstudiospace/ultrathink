@@ -2014,9 +2014,10 @@ interface SessionsPin { real: string; dev: number; ino: number; fd: number }
 interface SessionsAnchor { dev: number; ino: number; real: string; pdev: number; pino: number; mac?: string }
 /** Lexicals whose pin was proven deleted/replaced mid-invocation: latched failed for the rest of this invocation, never re-pinned to whatever now sits at the pathname (F-6). Cleared at the invocation boundary. */
 const poisonedPins = new Set<string>();
-/** HMAC key for the persistent anchor (F-5): stored owner-only beside the anchor; an attacker who can merely write the state dir (but not read 0600 files) cannot forge a self-consistent anchor. */
+/** HMAC key for the persistent anchor (F-5/F-4): stored owner-only OUTSIDE the writable state/sessions dirs (in the state dir's parent, named by a hash of the lexical path); a writer of the state dir alone can neither read nor replace a genuine key, so a self-consistent forged anchor+key pair placed in the state dir never validates. */
 function anchorKeyPath(lexical: string): string {
-	return join(dirname(lexical), ".sessions-anchor.key");
+	const tag = createHash("sha256").update(lexical).digest("hex").slice(0, 16);
+	return join(dirname(dirname(lexical)), `.sessions-anchor-${tag}.key`);
 }
 /** null = absent, undefined = corrupt/unreadable/wrong-mode (fail closed). */
 function readAnchorKeyFile(lexical: string): Buffer | null | undefined {
@@ -2090,6 +2091,12 @@ function closeSessionsPins(): void {
 		lastSessionsPins.delete(lexical);
 		lastPinAtBoundary.delete(lexical);
 	}
+	// F-6: also close pins dropped mid-invocation into lastSessionsPins (missing/inode-changed pathname) — they are no longer in sessionsPins, so without this their fds leak past the invocation boundary, one per distinct lexical path.
+	for (const pin of lastSessionsPins.values()) {
+		try { closeSync(pin.fd); } catch { /* already closed */ }
+	}
+	lastSessionsPins.clear();
+	lastPinAtBoundary.clear();
 	sessionsPins.clear();
 	poisonedPins.clear();
 	// F-6: clear stale anchor-failure so a later symlink failure cannot surface it.
@@ -2114,6 +2121,8 @@ function sessionsFailureOutput(reason: string): Output {
 	// Consume the failure so a later unrelated refusal in the same invocation cannot surface it (F-6).
 	const failure = sessionsPinFailure;
 	sessionsPinFailure = undefined;
+	// F-7: an anchor failure surfacing while the reset env is present latches the one-shot reset consumed for this process, so a later call (after e.g. the corrupt anchor is deleted) cannot re-anchor whatever then sits at the pathname; runShip re-arms only once the env var is absent.
+	if (failure !== undefined && process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET === "1") anchorResetConsumed = true;
 	return failure
 		? { ok: false, done: false, reason: `${reason}: ${failure}`, next: failure }
 		: { ok: false, done: false, reason };
@@ -2826,18 +2835,19 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			// F-8: verify the reported entry like bind/mark-merged — head, author
 			// continuity, authenticated user, non-fork, and record-proven origin.
 			// F-4: GitHub only reports the current head, so with several archived binds of this PR ([A,B]) at least one matching entry must verify (some, not every); the live slot is verified on its own so a verified history entry never launders an unverified live claim (and vice versa below).
+			// F-8: require the entry's exact full head (40+ hex, sameHead) — a 7-char abbreviated head must not prefix-verify a forged history entry into this PR's provenance.
 			const verifyEntry = (entry: PrRef) =>
-				headVerified(status, entry.head) &&
-				status?.author !== undefined &&
+				status !== undefined &&
+				sameHead(entry.head, status.headSha) &&
+				status.author !== undefined &&
 				authUser !== undefined &&
-				status.author?.toLowerCase() === authUser?.toLowerCase() &&
+				status.author.toLowerCase() === authUser.toLowerCase() &&
 				// F-7/F-9: an author-less entry carries no bind-time author continuity and never verifies.
 				entry.author !== undefined &&
-				status?.author?.toLowerCase() === entry.author.toLowerCase();
+				status.author.toLowerCase() === entry.author.toLowerCase();
 			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive) : false;
-			// F-9: when the live slot claims this PR number/repo, verify it on its own head only —
-			// a history entry at GitHub's current head must not report a binding the live slot contradicts.
-			historyOk = !liveMatches && historyEntries.some(verifyEntry);
+			// F-9: verify the live slot and history independently — a live slot naming this PR but failing verification (stale/author-less) must not suppress a history entry that verifies; report whichever slot verified.
+			historyOk = historyEntries.some(verifyEntry);
 			const entriesOk = liveOk || historyOk;
 			if (
 				!status ||
