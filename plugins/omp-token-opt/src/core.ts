@@ -315,7 +315,7 @@ function shellTokens(input: string): string[] | null {
 	let i = 0;
 	while (i < input.length) {
 		const c = input[i] as string;
-		if (/\s/.test(c)) {
+		if (c === " " || c === "\t") {
 			push();
 			i++;
 		} else if (";|&<>".includes(c)) {
@@ -373,15 +373,18 @@ function shellTokens(input: string): string[] | null {
  * (`a; b`, `echo $(date)`) gains no licence to substitute or append a payload segment.
  */
 function rtkRewriteCorresponds(remainder: string, command: string): boolean {
+	// Only space/tab are shell word separators here: JS \s also matches VT/FF/NBSP etc.,
+	// which the shell treats as ordinary word characters, so any such char rejects.
+	if (/[^\S \t]/.test(remainder) || /[^\S \t]/.test(command)) return false;
 	const original = command.trim();
 	if (remainder.length === 0 || original.length === 0) return false;
-	if (!/^proxy\s+/.test(remainder)) return false;
-	const rest = remainder.replace(/^proxy\s+/, "");
+	if (!/^proxy[ \t]+/.test(remainder)) return false;
+	const rest = remainder.replace(/^proxy[ \t]+/, "");
 	for (const marker of SHELL_PAYLOAD_MARKERS) {
 		const count = (s: string): number => s.split(marker).length - 1;
 		if (count(rest) !== count(original)) return false;
 	}
-	const norm = (s: string): string => s.split(/\s+/).filter((t) => t.length > 0).join(" ");
+	const norm = (s: string): string => s.split(/[ \t]+/).filter((t) => t.length > 0).join(" ");
 	if (norm(rest) !== norm(original)) return false;
 	const restTokens = shellTokens(rest);
 	const originalTokens = shellTokens(original);
