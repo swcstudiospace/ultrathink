@@ -99,9 +99,10 @@ function fixRun(): { run: Run; calls: string[][] } {
 					Array.from({ length: 50 }, () => "+new").join("\n");
 				return {
 					exitCode: 0,
-					stdout: ["f.ts", "src/c.ts", "src/d.ts", "src/ship/c.ts"]
-						.map((f) => JSON.stringify({ filename: f, patch }))
-						.join("\n") + "\n",
+					stdout:
+						["f.ts", "src/c.ts", "src/d.ts", "src/ship/c.ts"]
+							.map((f) => JSON.stringify({ filename: f, patch }))
+							.join("\n") + "\n",
 					stderr: "",
 				};
 			}
@@ -938,9 +939,11 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
 				if ((argv[4] ?? "").includes("filename"))
 					return { exitCode: 0, stdout: `${JSON.stringify("src/c.ts")}\n`, stderr: "" };
+				// LEFT ('-') ranges: RIGHT-side finding lines compare only
+				// against raised-head coordinates (F-8).
 				return {
 					exitCode: 0,
-					stdout: `${JSON.stringify({ filename: "src/c.ts", patch: "@@ -1,12 +1,12 @@\n+y\n+y\n+y\n+y\n+y\n+y\n+y\n+y\n+y\n+y\n+y\n+y\n" })}\n`,
+					stdout: `${JSON.stringify({ filename: "src/c.ts", patch: "@@ -1,12 +1,12 @@\n-old\n-old\n-old\n-old\n-old\n-old\n-old\n-old\n-old\n-old\n-old\n-old\n" })}\n`,
 					stderr: "",
 				};
 			}
@@ -1007,6 +1010,47 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		expect(out.rounds[0]?.driverScore?.score).toBe(4);
 		expect(out.status).toBe("blocked");
 		expect(h.armed).toEqual([]);
+		expect(h.verdicts[0]?.body).not.toContain("**Verification fold:**");
+	});
+
+	test("an unlocated seeded finding does not trigger the verification fold", async () => {
+		const priorLedger = createLedger("acme/app", 7);
+		reconcileRound(
+			priorLedger,
+			[
+				{
+					body: "deploy key rotates without audit",
+					severity: "major",
+					kind: "security",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4 })],
+			outcome: { status: "blocked", reason: "held" },
+			ledger: priorLedger,
+		});
+		// Unlocated findings have no file evidence to fold on: the gate
+		// fails them closed, so the fold must not run and the run stays
+		// the honest converge-stop escalation.
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			priorVerdict,
+			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
+			statuses: [status({ headSha: fixedSha })],
+		});
+		const cleanTree: Run = () => ({ exitCode: 0, stdout: "", stderr: "" });
+		const out = await runMuseCiReview({
+			...base,
+			run: cleanTree,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+		});
+		expect(out.rounds).toHaveLength(1);
+		expect(out.rounds[0]?.driverScore?.openMajors).toBe(1);
+		expect(out.status).toBe("blocked");
 		expect(h.verdicts[0]?.body).not.toContain("**Verification fold:**");
 	});
 
@@ -1436,6 +1480,15 @@ describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/
 				// F-10: the per-commit sweep's commits listing must not run
 				// when the local diff already succeeded.
 				if (argv.some((a) => a.includes(".commits"))) sweepCalls++;
+				// F-11: the patches call needs LEFT ranges on the finding line.
+				if (argv.join(" ").includes(".files[] | @json")) {
+					const patch = "@@ -1,12 +1,12 @@\n" + "-old\n".repeat(12);
+					return {
+						exitCode: 0,
+						stdout: `${JSON.stringify({ filename: "src/c.ts", patch })}\n`,
+						stderr: "",
+					};
+				}
 				return { exitCode: 0, stdout: filler, stderr: "" };
 			}
 			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/commits/"))

@@ -54,8 +54,9 @@ cross-run latch (SPE-47514) resolves through the driver's bounded
 in-run verification fold: when a fresh run's first round reproduces
 nothing the fix loop could apply, the driver re-folds that round's
 captured inputs once at the next round number: same head, same raws,
-same touched-path evidence, no extra review call. The moved head plus
-the touched evidence plus the reviewer's non-reproduction then satisfy
+same touched-path and hunk-range evidence, no extra review call. The
+moved head plus the touched evidence plus the reviewer's
+non-reproduction then satisfy
 the later-round requirement and the seeded finding addresses. A
 finding the fold re-raises stays open; a finding covered by a waived
 or false-positive disposition is not resurrected by the fold. The

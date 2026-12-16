@@ -447,8 +447,7 @@ function armAutoMergeWithGh(input: {
 			return { ok: false, error: "auto-merge armed on a different commit than reviewed" };
 		}
 		if (headOid) {
-			if (headOid.toLowerCase() === input.headSha.toLowerCase())
-				return { ok: true, merged: false };
+			if (headOid.toLowerCase() === input.headSha.toLowerCase()) return { ok: true, merged: false };
 			disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
 			return { ok: false, error: "auto-merge armed on a different commit than reviewed" };
 		}
@@ -1150,7 +1149,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// and the run would latch (self 5/5, driver <5). One single re-fold of
 	// the captured round-1 inputs at round 2 clears those findings through
 	// the laterRound clause the gate already permits: same raws, same
-	// head, same touched-path evidence, no extra model call, never a loop.
+	// head, same touched-path and hunk-range evidence, no extra model
+	// call, never a loop.
 	// Returns true when it addressed at least one finding.
 	const verificationRefold = (): boolean => {
 		const fold = firstFold;
@@ -1158,8 +1158,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const candidates = ledger.findings.filter((f) => {
 			if (f.disposition.status !== "open" || f.roundRaised !== 1) return false;
 			if (f.headSha === fold.headSha) return false;
+			// Unlocated findings have no file evidence and fail closed under
+			// the gate (the driver always supplies an evidence channel).
 			const path = f.location?.path;
-			if (path === undefined) return true;
+			if (path === undefined || path.trim().length === 0) return false;
 			return (fold.touchedPathsByHead[f.headSha] ?? []).includes(path);
 		});
 		if (candidates.length === 0) return false;

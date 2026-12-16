@@ -554,10 +554,7 @@ export function reconcileRound(
 			? evidenceSupplied
 				? // F-9: ranges are required for EVERY located severity when
 					// supplied for this head, not only high-stakes.
-					headMoved &&
-					touchedPathOk &&
-					laterRound &&
-					(!rangesSuppliedForFinding || rangesOverlap)
+					headMoved && touchedPathOk && laterRound && (!rangesSuppliedForFinding || rangesOverlap)
 				: // F-13: legacy applies only on explicit opt-in (`=== true`;
 					// absent is fail-closed) and still requires a moved head.
 					input.allowLegacyLaterRoundWithoutEvidence === true && laterRound && headMoved
