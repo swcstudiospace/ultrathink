@@ -1,19 +1,19 @@
 {
-  "briefHash": "7c0d28a42fe82782ab875ff15801bf37b7b17f1aafcee2137b48bef2e594da08",
+  "briefHash": "69f7054f415247f213439e87b969920bf7f383a847ae1424f0bdc6ec44654818",
   "verdict": {
-    "briefHash": "7c0d28a42fe82782ab875ff15801bf37b7b17f1aafcee2137b48bef2e594da08",
+    "briefHash": "69f7054f415247f213439e87b969920bf7f383a847ae1424f0bdc6ec44654818",
     "repo": "swcstudiospace/ultrathink",
     "pr": 523,
-    "headSha": "8a09a4ddc3fccc74e28d8ea5368c6dc9f3e0b959",
+    "headSha": "820f29fa88929365781eae5b30b7b1a4d3179287",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 7,
-      "openMinors": 4,
+      "openMajors": 6,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 2,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "8a09a4ddc3fccc74e28d8ea5368c6dc9f3e0b959",
+        "headSha": "820f29fa88929365781eae5b30b7b1a4d3179287",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "RepositoryBranchProcessor.ProcessBranchAsync derives changedPaths solely from the git diff and never unions pending Skipped paths (unlike IncrementalUpdateService.LoadPendingSkippedChangedPathsAsync);",
-        "body": "RepositoryBranchProcessor.ProcessBranchAsync derives changedPaths solely from the git diff and never unions pending Skipped paths (unlike IncrementalUpdateService.LoadPendingSkippedChangedPathsAsync); a capped merge whose source is reverted byte-for-byte to the withheld baseline yields an empty net diff, zero impacts, and branch.LastCommitId advances past the still-pending follow-up, permanently stranding Skipped pages (and any already-Written poisoned pages, whose ledger hash then matches the poisoned content).",
+        "title": "WikiGenerator.IncrementalUpdatePagesAsync gates the structural scout on pre-exclusion orderedImpacts.Count < MaxPagesPerIncremental; when impacts reach the cap the scout never runs on that run or capp",
+        "body": "WikiGenerator.IncrementalUpdatePagesAsync gates the structural scout on pre-exclusion orderedImpacts.Count < MaxPagesPerIncremental; when impacts reach the cap the scout never runs on that run or capped follow-ups (callers recompute the full impact set, ExcludeAlreadyWritten shrinks only pageImpacts), no scout leaves or Skipped/deferred records are created for orphan additions, and the final draining run returns NeedsFollowUp=false so IncrementalUpdateService/RepositoryBranchProcessor advance LastCommitId past the orphans permanently.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "8a09a4ddc3fccc74e28d8ea5368c6dc9f3e0b959",
+        "headSha": "820f29fa88929365781eae5b30b7b1a4d3179287",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "WikiGenerator.IncrementalUpdatePagesAsync catch path calls RestorePageContentsAsync(pageContentsBeforeRun), restoring every page including earlier pages already committed via the separate _contextFact",
-        "body": "WikiGenerator.IncrementalUpdatePagesAsync catch path calls RestorePageContentsAsync(pageContentsBeforeRun), restoring every page including earlier pages already committed via the separate _contextFactory context with Written ledger rows; those Written rows are not rolled back, so on retry ExcludeAlreadyWritten skips them and leaves the restored stale content in place with a mismatched Written hash (forcing drift/full-regen).",
+        "title": "Scout-failure retry is blocked by the scout-attempt marker: the catch path restores contents and deletes scout-retained catalogs and this run's Written rows but never deletes the Pending __structural-",
+        "body": "Scout-failure retry is blocked by the scout-attempt marker: the catch path restores contents and deletes scout-retained catalogs and this run's Written rows but never deletes the Pending __structural-scout__/scout-attempted WikiPageGenerationRecord keyed on MergeCommitSha=workspace.CommitId and PreviousCommitSha=workspace.PreviousCommitId; on retry with the withheld baseline scoutAlreadyAttempted is true, the deleted leaves are not recreated, deferredPages finds no leaf, and the caller advances the baseline losing the orphans.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "8a09a4ddc3fccc74e28d8ea5368c6dc9f3e0b959",
+        "headSha": "820f29fa88929365781eae5b30b7b1a4d3179287",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "WikiGenerator structural-scout gating requires orderedImpacts.Count < MaxPagesPerIncremental; when impacts reach the cap the scout is skipped, no scout leaves or deferred pages are created, beyondCap ",
-        "body": "WikiGenerator structural-scout gating requires orderedImpacts.Count < MaxPagesPerIncremental; when impacts reach the cap the scout is skipped, no scout leaves or deferred pages are created, beyondCap is empty so NeedsFollowUp is false, and the caller advances the baseline — orphan additions in that merge are permanently lost.",
+        "title": "WikiImpactMapper.ShouldRunStructuralScout requires orphanCount > MaxOrphanAddsBeforeScout (default 3), so 1-3 unreferenced Added paths run no scout in IncrementalUpdateService, RepositoryBranchProcess",
+        "body": "WikiImpactMapper.ShouldRunStructuralScout requires orphanCount > MaxOrphanAddsBeforeScout (default 3), so 1-3 unreferenced Added paths run no scout in IncrementalUpdateService, RepositoryBranchProcessor, or WikiGenerator, create no deferred record (hasUnhandledOrphans is hardcoded false), and advance LastCommitId; because the count is per-merge, repeated small additions are each dropped, contradicting the shipped incremental-updates doc and service comments stating any orphan count runs the scout in-run.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "8a09a4ddc3fccc74e28d8ea5368c6dc9f3e0b959",
+        "headSha": "820f29fa88929365781eae5b30b7b1a4d3179287",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "GitTool.WrapUntrustedSourceContent builds safePath by replacing only '<', CR and LF, leaving '\"' and '>' intact; a crafted repository filename containing '\">' breaks out of the path attribute and plac",
-        "body": "GitTool.WrapUntrustedSourceContent builds safePath by replacing only '<', CR and LF, leaving '\"' and '>' intact; a crafted repository filename containing '\">' breaks out of the path attribute and places attacker text outside the <untrusted_source> fence in scoped ReadFile/Grep output, defeating the F-1 fencing.",
+        "title": "Scout-created pages never join the deterministic mapping: IncrementalUpdatePagesAsync skips RepairSourceFilesAsync when Reason is OrphanAddition and beforeDocFileId is null, so Written scout pages kee",
+        "body": "Scout-created pages never join the deterministic mapping: IncrementalUpdatePagesAsync skips RepairSourceFilesAsync when Reason is OrphanAddition and beforeDocFileId is null, so Written scout pages keep empty SourceFiles and WikiImpactMapper never selects them by source; their Pending scout-review-pending record is never transitioned or deleted on Written (only same-RunId Skipped rows are soft-deleted), so the full-generation pendingReviewPaths exclusion has no designed clearing path and re-selection depends on stale Skipped rows or exact orphan-path equality, failing for descendant scout leaves on Modified changes.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "8a09a4ddc3fccc74e28d8ea5368c6dc9f3e0b959",
+        "headSha": "820f29fa88929365781eae5b30b7b1a4d3179287",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "WikiGenerator deferredPages re-adds a scout leaf only if it has a Skipped row or its catalog path exactly equals an orphan path; a scout leaf whose generation failed (Failed row, no SourceFiles, slug ",
-        "body": "WikiGenerator deferredPages re-adds a scout leaf only if it has a Skipped row or its catalog path exactly equals an orphan path; a scout leaf whose generation failed (Failed row, no SourceFiles, slug path != file path) is never re-added on retry, so the baseline advances and the ungenerated leaf is stranded.",
+        "title": "IncrementalUpdateEndpoints.RecordDriftAsync returns 404 for a missing owner/repo before AuthorizeOwnerOrAdminAsync returns 401/403, and TriggerMergePingAsync distinguishes missing repositories (404) f",
+        "body": "IncrementalUpdateEndpoints.RecordDriftAsync returns 404 for a missing owner/repo before AuthorizeOwnerOrAdminAsync returns 401/403, and TriggerMergePingAsync distinguishes missing repositories (404) from forbidden ones (403), allowing existence enumeration unlike the uniform-404 task endpoints.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "8a09a4ddc3fccc74e28d8ea5368c6dc9f3e0b959",
+        "headSha": "820f29fa88929365781eae5b30b7b1a4d3179287",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "IncrementalUpdateService.RecordRunFailureSafelyAsync sets DriftFlag after DriftEscalationFailureThreshold (default 2) induced failures, EscalateDriftToFullRegenAsync then runs unscoped full generation",
-        "body": "IncrementalUpdateService.RecordRunFailureSafelyAsync sets DriftFlag after DriftEscalationFailureThreshold (default 2) induced failures, EscalateDriftToFullRegenAsync then runs unscoped full generation (scopedChangedPaths=null, unfenced reads, full tool snapshot), and WikiPageGenerationRecordService.ClearDriftAsync hard-deletes the ledger — a contributor-triggerable failure pair can legitimize partially persisted scoped poison and erase the hash evidence.",
+        "title": "WikiGenerator.IncrementalUpdatePagesAsync calls SnapshotAllPageStatesAsync (loads and hashes every catalog DocFile) before the loop and after every page, and both incremental paths GROUP BY all Writte",
+        "body": "WikiGenerator.IncrementalUpdatePagesAsync calls SnapshotAllPageStatesAsync (loads and hashes every catalog DocFile) before the loop and after every page, and both incremental paths GROUP BY all Written ledger rows per run in DetectOutOfBandMutationAsync, so a cheap merge touching a widely referenced source pays O(cap x catalog) loads/hashes plus full ledger scans on every capped follow-up pass.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +127,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "8a09a4ddc3fccc74e28d8ea5368c6dc9f3e0b959",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "IncrementalUpdateEndpoints.RecordDriftAsync returns 404 for a missing repository before calling AuthorizeOwnerOrAdminAsync, so unauthenticated callers can enumerate existing owner/repo pairs (401 vs 4",
-        "body": "IncrementalUpdateEndpoints.RecordDriftAsync returns 404 for a missing repository before calling AuthorizeOwnerOrAdminAsync, so unauthenticated callers can enumerate existing owner/repo pairs (401 vs 404); authenticated non-owners likewise distinguish missing repositories (404) from forbidden ones (403) in TriggerMergePingAsync.",
+        "headSha": "820f29fa88929365781eae5b30b7b1a4d3179287",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs"
+        },
+        "title": "Any capped run now counts toward drift regardless of pages written (IsFollowUpStall returns needsFollowUp unconditionally), so two consecutive over-cap scoped runs set DriftFlag. The next pickup escal",
+        "body": "Any capped run now counts toward drift regardless of pages written (IsFollowUpStall returns needsFollowUp unconditionally), so two consecutive over-cap scoped runs set DriftFlag. The next pickup escalates to unscoped full regeneration and ClearDriftAsync hard-deletes the ledger except scout-review-pending rows. An ordinary contributor merge touching a source referenced by >24 pages deterministically triggers this with no induced failure, no failure-threshold pair, and no owner-only drift call.\n\nChain: 1) Contributor merges a one-line change to a widely referenced file (shared header/README) recorded in SourceFiles by >24 pages, plus plants an instruction file anywhere in the tree (even unattributed/orphan; the scout is suppressed whenever orderedImpacts.Count >= MaxPagesPerIncremental, so it is never vetted or scoped-generated). 2) Run 1 writes the first 12 pages under scoped fencing/restrictions, records the rest Skipped, withholds the baseline, enqueues a follow-up, and increments NeedsFollowUpCount to 1. 3) The follow-up writes the next 12, is still capped, and ApplyRunOutcomeToStateAsync increments to 2 and sets DriftFlag=follow-up-escalation despite steady progress. 4) The next pickup sees DriftFlag before incremental work and escalates to full generation with scopedChangedPaths=null: unrestricted reads of every repo file, unfenced bodies, full tool snapshot, branch-wide catalog/doc writers. The planted unattributed instruction file, which scoped runs could never read, is now readable and followable for every page. 5) RepositoryBranchProcessor calls ClearDriftAsync per language, deleting the WikiPageGenerationRecords hash evidence; subsequent Written rows hash the published poison, so DetectOutOfBandMutationAsync stays silent and the fabrication becomes the legitimized baseline.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: IsFollowUpStall ignoring pagesWritten in IncrementalUpdateService.cs combined with EscalateDriftToFullRegenAsync (scopedChangedPaths=null) and WikiPageGenerationRecordService.ClearDriftAsync ledger deletion called from RepositoryBranchProcessor.cs\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,79 +148,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "8a09a4ddc3fccc74e28d8ea5368c6dc9f3e0b959",
+        "headSha": "820f29fa88929365781eae5b30b7b1a4d3179287",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs"
+          "path": "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs"
         },
-        "title": "Contributor-inducible drift converts the scoped, fenced, read-restricted generation path into the unscoped full-generation path and then deletes the ledger the hash detector needs. Scoped safeguards e",
-        "body": "Contributor-inducible drift converts the scoped, fenced, read-restricted generation path into the unscoped full-generation path and then deletes the ledger the hash detector needs. Scoped safeguards exist only when scopedChangedPaths is non-null: GitTool.RestrictReadsTo fences and restricts reads, Grep fences attributed lines, WikiGenerator applies ScopedPageAllowedTools, and DocTool is pinned to the assigned page with an allowed-read set. In full generation all of those are null/absent (raw file bodies, full tool snapshot, unpinned DocTool), yet drift can be reached by an ordinary contributor merge without the owner-only drift endpoint.\n\nChain: 1) Contributor merges changes to files attributed in two branch languages (or two pages): language 1's attributed file carries natural-language instructions that survive the <untrusted_source> fence and make the scoped agent write fabricated content to its assigned page; language 2's attributed file deterministically fails generation (exhausts WriteDoc retries). 2) IncrementalUpdatePagesAsync commits each page independently (separate _contextFactory context in GenerateDocumentContentAsync, SaveChanges per page); language 1 returns success and its poison and Written ledger hash persist. Language 2 throws; WikiGenerator's RestorePageContentsAsync only rolls back language 2's pre-run snapshot, not language 1's already-returned commits, and the service catch withholds the baseline but does not roll back language 1. After the public-read cache TTL the poison is served. 3) A second induced language-2 failure makes RecordRunFailureSafelyAsync reach DriftEscalationFailureThreshold (default 2) and set DriftFlag/failure-escalation. 4) The next ping or scheduled scan checks WikiRegenerationStates before incremental work and escalates (EscalateDriftToFullRegenAsync / RepositoryBranchProcessor drift branch) to whole-branch full generation with scopedChangedPaths=null: unrestricted reads of every repo file, unfenced bodies, full tool snapshot. Attacker files still in the tree (the failing file can be cleaned up in a merge before the escalation pickup) are re-read unscoped and the fabrication is published as ordinary content for every page. 5) RepositoryBranchProcessor then calls WikiPageGenerationRecordService.ClearDriftAsync per language, which hard-deletes every WikiPageGenerationRecord for that language and nulls LastIncrementalRunId/MergeSha; later Written hashes simply hash the poisoned content, so DetectOutOfBandMutationAsync stays silent.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: RecordRunFailureSafelyAsync threshold-to-DriftFlag in IncrementalUpdateService.cs combined with scoped-only fencing/restriction in GitTool.cs/WikiGenerator.GenerateDocumentContentAsync and ledger deletion in WikiPageGenerationRecordService.ClearDriftAsync called from RepositoryBranchProcessor.cs\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 523,
-        "headSha": "8a09a4ddc3fccc74e28d8ea5368c6dc9f3e0b959",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "kb/src/OpenDeepWiki/Services/Repositories/RepositoryBranchProcessor.cs"
-        },
-        "title": "A capped run's first batch can be stranded as permanent published poison by a byte-for-byte revert merge, because the scheduled-scan processor advances the baseline on a net-empty diff without unionin",
-        "body": "A capped run's first batch can be stranded as permanent published poison by a byte-for-byte revert merge, because the scheduled-scan processor advances the baseline on a net-empty diff without unioning pending Skipped paths, unlike the incremental task service.\n\nChain: 1) Contributor merges M1 modifying source X referenced by more than MaxPagesPerIncremental (12) pages, with injection text in X. 2) The capped run writes poison for the first batch (Written rows MergeCommitSha=M1, PreviousCommitSha=withheld baseline B; ledger hash hashes the poison), records the rest Skipped, withholds B, enqueues a follow-up, and RotatePublicReadCacheAsync publishes the partial result. 3) Before the follow-up runs, contributor merges M2 reverting X exactly to its B content as a cleanup. 4) A scheduled RepositoryBranchProcessor pass runs first: changedPaths derives solely from GetChangedPathsAsync(B,M2), in which X no longer appears, impacts are zero, and Processor has no LoadPendingSkippedChangedPathsAsync union (only IncrementalUpdateService unions Skipped/Written ChangedPathsJson keyed on baseline/tip), so anyNeedsFollowUp is false and it sets branch.LastCommitId=M2. 5) The queued follow-up (MergeCommitSha=M1, PreviousCommitSha=B) now matches neither current M2 nor previous M2 in LoadPendingSkippedChangedPathsAsync and ExcludeAlreadyWritten is exact-tip only; it derives an empty diff, takes the zero-impact advance, and resets streaks. 6) Poisoned pages are never reselected (no later diff includes X), Skipped pages keep stale content despite X being reverted, and the hash detector compares latest Written hash (poison) to current content (poison) and stays silent; the cache rotation leaves the poison as final published state.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: RepositoryBranchProcessor advancing LastCommitId on !anyNeedsFollowUp without the LoadPendingSkippedChangedPathsAsync union that IncrementalUpdateService applies, combined with exact-tip ExcludeAlreadyWritten (MergeCommitSha == workspace.CommitId) in WikiGenerator.cs\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-10",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 523,
-        "headSha": "8a09a4ddc3fccc74e28d8ea5368c6dc9f3e0b959",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
-        },
-        "title": "Scout-created catalog leaves are durable catalog structure with no persisted pending-review state: corresponding leaves are retained, scoped-generated or Skipped-persisted beyond the cap, and their at",
-        "body": "Scout-created catalog leaves are durable catalog structure with no persisted pending-review state: corresponding leaves are retained, scoped-generated or Skipped-persisted beyond the cap, and their attacker files enter DocFile.SourceFiles via provenance repair, giving a one-time scout injection a permanent re-selection channel; the same leaves are later generated unscoped if drift (see failure-threshold escalation) intervenes before scoped generation completes.\n\nChain: 1) Contributor merges unreferenced Added files (any count >0 now trips the scout; also trippable by a top-level directory rename) containing plausible paths and bodies. 2) RunStructuralScoutAsync runs catalog-only with ListFiles/ListDirectory/GetDirectoryTree outputs returned raw and unfenced (only the initial prompt path lists are SanitizeUntrustedPath-processed; there is no ReadFile, but attacker filenames/structure in tree tool output are model-visible instructions), plus ReadCatalog/EditCatalog. 3) Post-scout revert deletes pre-existing-row edits and non-corresponding leaves, but corresponding leaves (ScoutLeafCorresponds exact/descendant-of-changed-path) are kept permanently in DocCatalogs with no review-pending flag anywhere in the schema; beyond-cap leaves persist as Skipped/deferred pages and baseline handling makes them ordinary catalog entries. 4) Those leaves are scoped-generated (AttributePagePaths for metadata-less leaves attributes the corresponding Added/Renamed attacker paths) and FilterReadFilesForProvenance/RepairSourceFilesAsync unions the attacker file into SourceFiles, so future edits to that file deterministically reselect the page. 5) If the attacker first fills the cap with SourceMatch pages (ordered ahead of OrphanAddition) or induces two generation failures before the follow-up drains the deferred leaves, drift escalation runs RepositoryBranchProcessor's non-incremental full path over every leaf including the never-scoped-generated scout leaves, with scopedChangedPaths=null, and ClearDriftAsync then deletes the ledger that recorded them as Skipped.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: unfenced ListFiles/ListDirectory/GetDirectoryTree tool output and corresponding-leaf retention in RunStructuralScoutAsync/ScoutLeafCorresponds, combined with provenance union in RepairSourceFilesAsync and deferred/Skipped leaf handling (deferredPages re-add, cap ordering) in IncrementalUpdatePagesAsync\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-11",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 523,
-        "headSha": "8a09a4ddc3fccc74e28d8ea5368c6dc9f3e0b959",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs"
-        },
-        "title": "One cheap contributor merge touching a widely referenced source amplifies into an unbounded chain of expensive passes, each re-deriving the full withheld-baseline diff and re-scanning the whole catalo",
-        "body": "One cheap contributor merge touching a widely referenced source amplifies into an unbounded chain of expensive passes, each re-deriving the full withheld-baseline diff and re-scanning the whole catalog and ledger, and the progress-based stall reset means drift escalation can never bound the loop; the cycle restarts with the next trivial edit to the same file.\n\nChain: 1) Contributor merges a modification to a source recorded in SourceFiles by hundreds of pages (shared header/README). 2) The first pass (reachable via the scheduled-scan RepositoryBranchProcessor path, no owner ping authorization needed) writes only MaxPagesPerIncremental pages per language, records the rest Skipped, withholds the baseline, and enqueues a follow-up. 3) Every follow-up pass re-derives the full B-to-tip diff with GetChangedPathsAsync, reloads all leaves and recomputes impacts per language, runs DetectOutOfBandMutationAsync (GROUP BY over all retained Written rows plus bulk content fetch), and in WikiGenerator SnapshotAllPageStatesAsync hashes every page's content once before the loop and again after every single page for the out-of-band check, then writes only the next cap-sized batch excluding exact-tip Written pages. 4) Because each pass writes at least one page, IsFollowUpStall(needsFollowUp, pagesWritten>0) is false and NeedsFollowUpCount resets in both IncrementalUpdateService.ApplyRunOutcomeToStateAsync and RepositoryBranchProcessor, so follow-up-escalation drift never fires for roughly pages/(12 x languages) passes. 5) Cost per pass is O(catalog + ledger) hashes/group-bys before any LLM call, plus 12 LLM page generations per language; after the baseline finally advances, another one-line contributor edit to the same widely referenced file restarts the entire cycle, sustaining worker CPU and model-capacity exhaustion across tenants.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: IsFollowUpStall progress reset in IncrementalUpdateService.cs/RepositoryBranchProcessor.cs combined with per-pass DetectOutOfBandMutationAsync full-ledger scans and per-page SnapshotAllPageStatesAsync re-hashing in WikiGenerator.IncrementalUpdatePagesAsync\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Scoped read enforcement is purely lexical: GitTool.IsReadAllowed/GetRelativePath compare the unresolved repo-relative path (OrdinalIgnoreCase, backslash/slash normalization) against the attributed set",
+        "body": "Scoped read enforcement is purely lexical: GitTool.IsReadAllowed/GetRelativePath compare the unresolved repo-relative path (OrdinalIgnoreCase, backslash/slash normalization) against the attributed set, and ReadFile then opens that path through the filesystem with no symlink resolution (no ResolveLinkTarget/realpath check). DocTool.DisallowedReadError reuses the same lexical GetReadFiles() list, so a symlinked attributed path passes both gates while the bytes actually read come from outside the repository.\n\nChain: 1) Contributor replaces an attributed regular file (e.g. a config source recorded in a page's SourceFiles) with a git symlink to an absolute or sibling target outside the workspace, such as /etc/ultrathink/kb-app.env on the KB host or another tenant's checkout under the repositories directory; checkout recreates the symlink in the workspace. 2) The next scoped generation computes allowedReadPaths from the attributed list, which lexically contains the symlink path, so RestrictReadsTo allows it; ReadFile's GetFullPath/IsReadAllowed check also passes lexically, then File.Read follows the link and returns the external secret content (fenced as <untrusted_source>, but fully model-visible). 3) A directory symlink variant (attributed dir -> external dir) makes any file under the external tree lexically 'inside' the attributed prefix. 4) The agent, believing it is documenting the attributed config/source, writes the external values into its assigned page; DocTool.DisallowedReadError passes because GetReadFiles() recorded only the allowed lexical symlink path, and provenance repair unions that path into SourceFiles, permanently re-selecting the page for future merges touching the symlink. 5) RotatePublicReadCacheAsync publishes the page to public readers, and the Written ledger hash hashes the leaked content, so the hash detector never fires.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: DocTool.DisallowedReadError in DocTool.cs validates writes against GitTool.GetReadFiles() lexical names from the same unresolved path set, combined with per-page SaveChanges/publication in IncrementalUpdatePagesAsync\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -234,7 +175,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.8"
+        "detail": "score 2 confidence 0.72"
       },
       {
         "stage": "claude",
@@ -244,7 +185,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "4 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -259,7 +200,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "4 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -363,17 +304,17 @@
         }
       ]
     },
-    "synthesisAt": 1797379135914,
-    "signature": "032ca3c7c9f5833e802edf592b0c9aae8dc7c1ae6869d67ebaed7e06acb74083"
+    "synthesisAt": 1797379570161,
+    "signature": "fdb98346f84a4a185cf79bc3888acd83af18f529dfa65513b450f1fdacab3e09"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
-    "openMinors": 4,
+    "openMajors": 6,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -383,9 +324,9 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 3,
-    "openMinors": 4,
+    "openBlockers": 0,
+    "openMajors": 8,
+    "openMinors": 8,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -410,33 +351,38 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Contributor-inducible drift converts the scoped, fenced, read-restricted generation path into the unscoped full-generati",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|One cheap contributor merge touching a widely referenced source amplifies into an unbounded chain of expensive passes, e",
-      "kb/src/OpenDeepWiki/Services/Repositories/RepositoryBranchProcessor.cs|security|A capped run's first batch can be stranded as permanent published poison by a byte-for-byte revert merge, because the sc",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Scout-created catalog leaves are durable catalog structure with no persisted pending-review state: corresponding leaves ",
-      "|correctness|GitTool.WrapUntrustedSourceContent builds safePath by replacing only '<', CR and LF, leaving '\"' and '>' intact; a craft",
-      "|correctness|IncrementalUpdateEndpoints.RecordDriftAsync returns 404 for a missing repository before calling AuthorizeOwnerOrAdminAsy",
-      "|correctness|IncrementalUpdateService.RecordRunFailureSafelyAsync sets DriftFlag after DriftEscalationFailureThreshold (default 2) in",
-      "|correctness|RepositoryBranchProcessor.ProcessBranchAsync derives changedPaths solely from the git diff and never unions pending Skip",
-      "|correctness|WikiGenerator deferredPages re-adds a scout leaf only if it has a Skipped row or its catalog path exactly equals an orph",
-      "|correctness|WikiGenerator structural-scout gating requires orderedImpacts.Count < MaxPagesPerIncremental; when impacts reach the cap",
-      "|correctness|WikiGenerator.IncrementalUpdatePagesAsync catch path calls RestorePageContentsAsync(pageContentsBeforeRun), restoring ev"
+      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|Scoped read enforcement is purely lexical: GitTool.IsReadAllowed/GetRelativePath compare the unresolved repo-relative pa",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Any capped run now counts toward drift regardless of pages written (IsFollowUpStall returns needsFollowUp unconditionall",
+      "|correctness|IncrementalUpdateEndpoints.RecordDriftAsync returns 404 for a missing owner/repo before AuthorizeOwnerOrAdminAsync retur",
+      "|correctness|Scout-created pages never join the deterministic mapping: IncrementalUpdatePagesAsync skips RepairSourceFilesAsync when ",
+      "|correctness|Scout-failure retry is blocked by the scout-attempt marker: the catch path restores contents and deletes scout-retained ",
+      "|correctness|WikiGenerator.IncrementalUpdatePagesAsync calls SnapshotAllPageStatesAsync (loads and hashes every catalog DocFile) befo",
+      "|correctness|WikiGenerator.IncrementalUpdatePagesAsync gates the structural scout on pre-exclusion orderedImpacts.Count < MaxPagesPer",
+      "|correctness|WikiImpactMapper.ShouldRunStructuralScout requires orphanCount > MaxOrphanAddsBeforeScout (default 3), so 1-3 unreferenc"
     ],
     "incumbentOnly": [
-      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|GitTool.WrapUntrustedSourceContent sanitizes the embedded path only for '<' and newlines, not for '\"'. A repository file",
-      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|Scoped reads are enforced by lexical relative-path equality, while ReadFile resolves through the filesystem, so an attri",
-      "kb/src/OpenDeepWiki/Endpoints/IncrementalUpdateEndpoints.cs|security|GetTaskStatusAsync contradicts its own F-8 contract and leaks task existence/activity: any anonymous caller who knows a ",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|A capped run touching a widely referenced source spawns a chain of follow-up passes that each re-derive the full withhel",
-      "kb/src/OpenDeepWiki/Services/Repositories/RepositoryBranchProcessor.cs|correctness|RepositoryBranchProcessor's scheduled-scan incremental path never unions pending Skipped ChangedPaths (unlike Incrementa",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Scoped generation is not atomic despite the page-failure rollback: GenerateDocumentContentAsync writes via a separate _c",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Structural-scout leaves are retained in the catalog with no persisted review-pending state. Corresponding leaves are kep",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiImpactMapper.cs|correctness|ShouldRunStructuralScout now ignores MaxOrphanAddsBeforeScout entirely (returns orphanCount>0) while appsettings, kb.env"
+      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|GitTool scoped-read enforcement is lexical: RestrictReadsTo/IsReadAllowed compare normalized relative-path strings, and ",
+      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|GitTool.WrapUntrustedSourceContent defuses '</untrusted_source>' and '<untrusted_source' and replaces '<' with fullwidth",
+      "kb/src/OpenDeepWiki/Agents/Tools/GitTool.cs|security|Scoped-read enforcement is purely lexical: GitTool.RestrictReadsTo/IsReadAllowed and the ReadFile boundary check compare",
+      "kb/src/OpenDeepWiki/Endpoints/IncrementalUpdateEndpoints.cs|security|GetTaskStatusAsync now returns uniform 404 for non-owner/non-admin, but it first loads the task and only then checks rep",
+      "kb/src/OpenDeepWiki/Endpoints/IncrementalUpdateEndpoints.cs|security|RecordDriftAsync looks up the repository by owner/repo and returns 404 before AuthorizeOwnerOrAdminAsync (lines ~315-330",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|IncrementalUpdateService.RecordRunFailureSafelyAsync sets DriftFlag after DriftEscalationFailureThreshold (default 2) fa",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|IsFollowUpStall now returns needsFollowUp unconditionally, ignoring pagesWritten, so two consecutive capped runs record ",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Scoped generation is atomic only within one branch language. IncrementalUpdatePagesAsync commits each page through a sep",
+      "kb/src/OpenDeepWiki/Services/Repositories/RepositoryBranchProcessor.cs|correctness|LoadPendingSkippedChangedPathsAsync in IncrementalUpdateService unions Written rows' ChangedPathsJson keyed on (MergeCom",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|Deferred scout-leaf re-add requires a Skipped row OR exact catalog-path == orphan path equality: deferredPages filters S",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|Structural-scout gating in IncrementalUpdatePagesAsync requires orderedImpacts.Count < MaxPagesPerIncremental. When impa",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|WikiGenerator.IncrementalUpdatePagesAsync catch path calls RestorePageContentsAsync(pageContentsBeforeRun) which restore",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|runtime|WikiGenerator SnapshotAllPageStatesAsync + SnapshotPageContentsAsync hash/load every page content before the loop and Sn",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Scout-created leaves corresponding to orphan paths are retained permanently in DocCatalogs, recorded Pending/scout-revie",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiImpactMapper.cs|correctness|WikiImpactMapper.ShouldRunStructuralScout now returns orphanCount > MaxOrphanAddsBeforeScout (default 3), ignoring the d",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiImpactMapper.cs|security|Attribution and read-allowance are case-insensitive while the server filesystem is case-sensitive. WikiImpactMapper.Comp"
     ]
   },
   "perLens": [
@@ -449,7 +395,7 @@
     },
     {
       "lens": "ember",
-      "raised": 7,
+      "raised": 6,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -463,7 +409,7 @@
     },
     {
       "lens": "security",
-      "raised": 4,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -477,7 +423,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-523-8a09a4ddc3fc",
+    "runId": "ci-swcstudiospace/ultrathink-523-820f29fa8892",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

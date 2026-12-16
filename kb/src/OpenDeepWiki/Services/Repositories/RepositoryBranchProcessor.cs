@@ -367,14 +367,26 @@ public sealed class RepositoryBranchProcessor(
             .Where(r => !r.IsDeleted && r.Status == WikiPageGenerationRecordStatus.Skipped
                         && (r.MergeCommitSha == currentCommitId || (previousCommitId != null && r.PreviousCommitSha == previousCommitId))
                         && languageIds.Contains(r.BranchLanguageId) && r.ChangedPathsJson != null)
-            .Select(r => r.ChangedPathsJson!).ToListAsync(cancellationToken);
+            .Select(r => new { r.CatalogPath, r.ChangedPathsJson! }).ToListAsync(cancellationToken);
         if (skippedRows.Count == 0) return result;
+        // F-10: mirror IncrementalUpdateService — do not re-add paths for
+        // pages already Written for this baseline/tip. Unioning every
+        // Written row's paths re-mapped already-written pages on a
+        // revert-to-baseline merge whose exact-tip exclusion cannot match.
+        var writtenPaths = new HashSet<string>(
+            await context.WikiPageGenerationRecords.AsNoTracking()
+                .Where(r => !r.IsDeleted && r.Status == WikiPageGenerationRecordStatus.Written
+                            && (r.MergeCommitSha == currentCommitId || (previousCommitId != null && r.PreviousCommitSha == previousCommitId))
+                            && languageIds.Contains(r.BranchLanguageId))
+                .Select(r => r.CatalogPath).ToListAsync(cancellationToken),
+            StringComparer.OrdinalIgnoreCase);
         var writtenJsons = await context.WikiPageGenerationRecords.AsNoTracking()
             .Where(r => !r.IsDeleted && r.Status == WikiPageGenerationRecordStatus.Written
                         && (r.MergeCommitSha == currentCommitId || (previousCommitId != null && r.PreviousCommitSha == previousCommitId))
                         && languageIds.Contains(r.BranchLanguageId) && r.ChangedPathsJson != null)
             .Select(r => r.ChangedPathsJson!).Distinct().ToListAsync(cancellationToken);
-        foreach (var json in skippedRows.Concat(writtenJsons).Distinct())
+        var pendingJsons = skippedRows.Where(r => !writtenPaths.Contains(r.CatalogPath)).Select(r => r.ChangedPathsJson);
+        foreach (var json in pendingJsons.Concat(writtenJsons).Distinct())
         {
             result.AddRange(WikiImpactMapper.DeserializeChangedPaths(json));
         }

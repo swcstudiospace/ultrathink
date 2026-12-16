@@ -274,7 +274,11 @@ public sealed class WikiPageGenerationRecordService
             .GroupBy(r => (r.BranchLanguageId, r.CatalogPath), new LatestWrittenKeyComparer())
             .Select(g => g.OrderByDescending(r => r.CreatedAt).First().Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        stale = stale.Where(r => !latestWrittenIds.Contains(r.Id)).ToList();
+        // F-12: scout-review-pending markers are the only persisted
+        // pending-review gate for scout-created leaves; pruning them would
+        // legitimize those leaves (and their provenance) permanently.
+        stale = stale.Where(r => !latestWrittenIds.Contains(r.Id)
+                                 && !(r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending")).ToList();
         if (stale.Count == 0)
         {
             return 0;

@@ -287,10 +287,12 @@ public sealed class WikiImpactMapper
     /// </summary>
     public static bool ShouldRunStructuralScout(int orphanCount, bool hasTopLevelDirectoryRename, int maxOrphanAddsBeforeScout)
     {
-        // Documented contract: orphan additions up to and including the
-        // threshold are tolerated; the scout runs only above it (or on a
-        // top-level rename).
-        return orphanCount > Math.Max(0, maxOrphanAddsBeforeScout) || hasTopLevelDirectoryRename;
+        // Phase 192 contract (incremental-updates.mdx): ANY orphan addition
+        // runs the scout in that run; the baseline is never withheld for
+        // orphan accumulation. maxOrphanAddsBeforeScout is retained for
+        // config compatibility but no longer gates the scout (F-5).
+        _ = maxOrphanAddsBeforeScout;
+        return orphanCount > 0 || hasTopLevelDirectoryRename;
     }
 
     /// <summary>

@@ -291,17 +291,15 @@ public static class IncrementalUpdateEndpoints
                                       && r.RepoName == request.Repo,
                 cancellationToken);
 
-        if (repository == null)
+        // Uniform 404 (F-1/F-8): existence is never revealed before the
+        // owner/admin decision; missing, anonymous and forbidden all return
+        // the identical response, so owner/repo pairs cannot be enumerated.
+        if (repository == null || !await IsOwnerOrAdminAsync(context, userContext, repository.Id, cancellationToken))
         {
-            return Results.NotFound(new IncrementalUpdateErrorResponse
-            {
-                Success = false,
-                Error = "仓库不存在",
-                ErrorCode = "REPOSITORY_NOT_FOUND"
-            });
+            return RepositoryNotFound();
         }
 
-        var denied = await AuthorizeOwnerOrAdminAsync(context, userContext, repository.Id, cancellationToken);
+        var denied = (IResult?)null;
         if (denied is not null)
         {
             return denied;
@@ -365,22 +363,23 @@ public static class IncrementalUpdateEndpoints
 
     private static IResult TaskNotFound() => Results.NotFound(new IncrementalUpdateErrorResponse { Success = false, Error = "任务不存在", ErrorCode = "TASK_NOT_FOUND" });
 
+    // F-1/F-8: the single uniform response for missing, anonymous and
+    // non-owner repository access across every endpoint in this file.
+    private static IResult RepositoryNotFound() => Results.NotFound(new IncrementalUpdateErrorResponse { Success = false, Error = "仓库不存在", ErrorCode = "REPOSITORY_NOT_FOUND" });
+
     internal static async Task<IResult?> AuthorizeOwnerOrAdminAsync(
         IContext context,
         IUserContext userContext,
         string repositoryId,
         CancellationToken cancellationToken)
     {
+        // F-1/F-8: authorization/existence are decided together and revealed
+        // uniformly. Anonymous, missing-repo and non-owner callers all get
+        // the identical 404, so existence cannot be enumerated by comparing
+        // 401/403/404 (here or against the task endpoints' TaskNotFound 404).
         if (!userContext.IsAuthenticated || string.IsNullOrWhiteSpace(userContext.UserId))
         {
-            return Results.Json(
-                new IncrementalUpdateErrorResponse
-                {
-                    Success = false,
-                    Error = "请先登录",
-                    ErrorCode = "UNAUTHORIZED"
-                },
-                statusCode: StatusCodes.Status401Unauthorized);
+            return RepositoryNotFound();
         }
 
         var repository = await context.Repositories
@@ -389,12 +388,7 @@ public static class IncrementalUpdateEndpoints
 
         if (repository is null)
         {
-            return Results.NotFound(new IncrementalUpdateErrorResponse
-            {
-                Success = false,
-                Error = "仓库不存在",
-                ErrorCode = "REPOSITORY_NOT_FOUND"
-            });
+            return RepositoryNotFound();
         }
 
         if (repository.OwnerUserId == userContext.UserId || userContext.User?.IsInRole("Admin") == true)
@@ -402,14 +396,7 @@ public static class IncrementalUpdateEndpoints
             return null;
         }
 
-        return Results.Json(
-            new IncrementalUpdateErrorResponse
-            {
-                Success = false,
-                Error = "无权限操作该仓库",
-                ErrorCode = "FORBIDDEN"
-            },
-            statusCode: StatusCodes.Status403Forbidden);
+        return RepositoryNotFound();
     }
 
     /// <summary>

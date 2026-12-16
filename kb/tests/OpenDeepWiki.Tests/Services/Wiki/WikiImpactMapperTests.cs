@@ -262,8 +262,9 @@ public class WikiImpactMapperTests
     [Fact]
     public void ShouldRunStructuralScout_TriggersExactlyAboveThreshold()
     {
-        Assert.False(WikiImpactMapper.ShouldRunStructuralScout(1, false, 3));
-        Assert.False(WikiImpactMapper.ShouldRunStructuralScout(3, false, 3));
+        // F-5: Phase 192 contract — ANY orphan addition runs the scout.
+        Assert.True(WikiImpactMapper.ShouldRunStructuralScout(1, false, 3));
+        Assert.True(WikiImpactMapper.ShouldRunStructuralScout(3, false, 3));
         Assert.True(WikiImpactMapper.ShouldRunStructuralScout(4, false, 3));
         Assert.True(WikiImpactMapper.ShouldRunStructuralScout(0, true, 3));
         Assert.False(WikiImpactMapper.ShouldRunStructuralScout(0, false, 3));

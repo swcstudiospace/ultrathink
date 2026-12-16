@@ -43,11 +43,22 @@ public class GitTool
             }
             builder.Append(c);
         }
-        var cleaned = builder.ToString()
-            .Replace("</untrusted_source>", "< /untrusted_source>", StringComparison.OrdinalIgnoreCase)
-            .Replace("<untrusted_source", "< untrusted_source", StringComparison.OrdinalIgnoreCase)
-            .Replace("<", "＜");
-        var safePath = path.Replace('<', '＜').Replace('"', '＂').Replace('\n', ' ').Replace('\r', ' ');
+        // Blanket-defuse every '<' first (F-11): exact-string fence replaces
+        // alone miss spaced/fullwidth variants such as '< /untrusted_source>'.
+        var cleaned = builder.ToString().Replace("<", "＜");
+        // Fully attribute-encode the path (F-11): '&' first, then quotes and
+        // angle brackets, including fullwidth confusables, so the attribute
+        // cannot be broken out of.
+        var safePath = path
+            .Replace("&", "&amp;")
+            .Replace("＆", "&amp;")
+            .Replace("\"", "&quot;")
+            .Replace("＂", "&quot;")
+            .Replace("<", "&lt;")
+            .Replace("＜", "&lt;")
+            .Replace(">", "&gt;")
+            .Replace("＞", "&gt;")
+            .Replace('\n', ' ').Replace('\r', ' ');
         return $"<untrusted_source path=\"{safePath}\">\n{cleaned}\n</untrusted_source>";
     }
 
@@ -55,7 +66,56 @@ public class GitTool
     {
         if (_allowedReadFiles is null || string.IsNullOrWhiteSpace(relativePath)) return _allowedReadFiles is null;
         var normalized = relativePath.Replace('\\', '/').TrimStart('/');
+        // F-2: resolve symlinks before comparing. The lexical relative path
+        // may name an attributed file that is (or traverses) a symlink to a
+        // target outside the attributed set; only the canonical target's
+        // repo-relative path may be compared against the allowed set.
+        var fullPath = Path.GetFullPath(Path.Combine(_workingDirectory, normalized));
+        if (File.Exists(fullPath) || Directory.Exists(fullPath))
+        {
+            return IsCanonicalReadAllowed(fullPath);
+        }
         return _allowedReadFiles.Contains(normalized);
+    }
+
+    private string CanonicalWorkingDirectory() => CanonicalizePath(_workingDirectory);
+
+    /// <summary>F-2: resolve every existing prefix component's symlink target.</summary>
+    private static string CanonicalizePath(string fullPath)
+    {
+        var root = Path.GetPathRoot(fullPath) ?? string.Empty;
+        var current = root;
+        foreach (var part in fullPath[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            try
+            {
+                FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+                var resolved = info.ResolveLinkTarget(returnFinalTarget: true);
+                if (resolved is not null) current = resolved.FullName;
+            }
+            catch { /* dangling/odd link: keep lexical prefix, containment check below still applies */ }
+        }
+        return current;
+    }
+
+    private bool IsCanonicalReadAllowed(string fullPath)
+    {
+        var canonicalRoot = CanonicalWorkingDirectory();
+        var canonical = CanonicalizePath(Path.GetFullPath(fullPath));
+        if (!canonical.StartsWith(canonicalRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(canonical, canonicalRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        if (_allowedReadFiles is null) return true;
+        var canonicalRel = Path.GetRelativePath(canonicalRoot, canonical).Replace('\\', '/');
+        // Compare canonical target against canonicalized allowed entries too,
+        // so an allowed entry that is itself a symlink resolves consistently.
+        return _allowedReadFiles.Contains(canonicalRel)
+            || _allowedReadFiles.Any(a => string.Equals(
+                Path.GetRelativePath(canonicalRoot, CanonicalizePath(Path.Combine(_workingDirectory, a))).Replace('\\', '/'),
+                canonicalRel, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

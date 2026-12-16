@@ -104,7 +104,8 @@ public class IncrementalUpdateMergePingTests
             context, anonymous.Object, repository.Id, CancellationToken.None);
 
         var statusResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(denied);
-        Assert.Equal(StatusCodes.Status401Unauthorized, statusResult.StatusCode);
+        // F-1/F-8: uniform 404 — anonymous callers learn nothing about existence.
+        Assert.Equal(StatusCodes.Status404NotFound, statusResult.StatusCode);
     }
 
     [Fact]
@@ -120,7 +121,8 @@ public class IncrementalUpdateMergePingTests
             context, other, repository.Id, CancellationToken.None);
 
         var statusResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(denied);
-        Assert.Equal(StatusCodes.Status403Forbidden, statusResult.StatusCode);
+        // F-1/F-8: uniform 404 — non-owners cannot distinguish missing from forbidden.
+        Assert.Equal(StatusCodes.Status404NotFound, statusResult.StatusCode);
     }
 
     [Fact]

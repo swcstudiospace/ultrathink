@@ -32,8 +32,9 @@ public class WikiGeneratorIncrementalScopedTests
     [Fact]
     public void ShouldRunStructuralScout_TriggersAboveConfiguredThreshold()
     {
-        Assert.False(WikiGenerator.ShouldRunStructuralScout(1, false, 3));
-        Assert.False(WikiGenerator.ShouldRunStructuralScout(3, false, 3));
+        // F-5: any orphan count runs the scout; threshold no longer gates.
+        Assert.True(WikiGenerator.ShouldRunStructuralScout(1, false, 3));
+        Assert.True(WikiGenerator.ShouldRunStructuralScout(3, false, 3));
         Assert.True(WikiGenerator.ShouldRunStructuralScout(4, false, 3));
         Assert.False(WikiGenerator.ShouldRunStructuralScout(0, false, 3));
         Assert.True(WikiGenerator.ShouldRunStructuralScout(0, true, 3));
@@ -298,7 +299,8 @@ public class WikiGeneratorIncrementalScopedTests
     [Fact]
     public void IsFollowUpStall_ProgressDoesNotCountAsStall()
     {
-        Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 24));
+        // F-9: a capped run that wrote pages is draining, not stalling.
+        Assert.False(IncrementalUpdateService.IsFollowUpStall(true, 24));
         Assert.True(IncrementalUpdateService.IsFollowUpStall(true, 0));
         Assert.False(IncrementalUpdateService.IsFollowUpStall(false, 0));
     }

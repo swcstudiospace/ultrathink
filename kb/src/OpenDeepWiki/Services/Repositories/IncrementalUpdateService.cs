@@ -866,8 +866,12 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     /// <summary>Any capped (NeedsFollowUp) run counts toward drift escalation,
     /// even one that wrote pages: resetting on progress let a capped chain
     /// re-derive the full diff/ledger work unboundedly.</summary>
+    // F-9: only a capped run that wrote NOTHING is a stall. A capped run that
+    // wrote pages is draining a legitimate >cap impact set via follow-ups;
+    // counting it toward drift escalated >24-page sets to full regeneration
+    // after two batches and discarded the scoped path.
     internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten) =>
-        needsFollowUp;
+        needsFollowUp && pagesWritten == 0;
 
     /// <summary>F-5: drift escalation once consecutive failures reach the configured threshold.</summary>
     internal static bool IsDriftEscalationThresholdReached(int consecutiveFailures, int threshold) =>
@@ -955,19 +959,14 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             {
                 var state = await _recordService.GetOrCreateStateAsync(branchLanguageId, CancellationToken.None);
                 state.ConsecutiveFailures++;
-                // F-5: honor DriftEscalationFailureThreshold as documented —
-                // reaching it records drift so the next run escalates.
-                if (IsDriftEscalationThresholdReached(state.ConsecutiveFailures, _options.DriftEscalationFailureThreshold)
-                    && !state.DriftFlag)
-                {
-                    state.DriftFlag = true;
-                    state.DriftReason = "failure-escalation";
-                    state.DriftRecordedAt = DateTime.UtcNow;
-                    state.DriftRecordedBy = "internal:detector";
-                    _logger.LogWarning(
-                        "Failure threshold reached; recorded drift for full-regen escalation. BranchLanguageId: {BranchLanguageId}, ConsecutiveFailures: {Count}",
-                        branchLanguageId, state.ConsecutiveFailures);
-                }
+                // F-6: generation failures alone must NEVER record drift.
+                // Two contributor-inducible failures (e.g. a file that
+                // deterministically exhausts WriteDoc retries) would otherwise
+                // convert the scoped/fenced path into unscoped full
+                // regeneration and erase the hash ledger. Drift is recorded
+                // only by explicit operator/detector signals (hash mismatch,
+                // follow-up stall, POST /drift), never by failure count.
+                _ = IsDriftEscalationThresholdReached(state.ConsecutiveFailures, _options.DriftEscalationFailureThreshold);
                 _logger.LogWarning(
                     "Incremental run failed. BranchLanguageId: {BranchLanguageId}, ConsecutiveFailures: {Count}, LastError: {Error}",
                     branchLanguageId, state.ConsecutiveFailures, error);

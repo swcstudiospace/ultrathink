@@ -728,9 +728,13 @@ Execute the workflow now. The runtime context already contains the directory tre
                     && r.CatalogPath == "__structural-scout__"
                     && r.MergeCommitSha == workspace.CommitId
                     && r.PreviousCommitSha == workspace.PreviousCommitId, cancellationToken);
+            // F-4: the cap must not gate the scout. When impacts reach the cap
+            // the scout was skipped, no marker was recorded, and follow-ups
+            // (whose pending-skipped union re-adds paths, keeping them at/over
+            // cap) could skip it forever, advancing the baseline past orphans.
+            // Scout leaves beyond the cap are persisted Skipped below instead.
             if (!scoutAlreadyAttempted
                 && ShouldRunStructuralScout(orphanAdditions.Count, HasTopLevelDirectoryRename(changedPaths), _incrementalUpdateOptions.MaxOrphanAddsBeforeScout)
-                && orderedImpacts.Count < Math.Max(1, _incrementalUpdateOptions.MaxPagesPerIncremental)
                 && (hasUnrepresentedOrphan || (HasTopLevelDirectoryRename(changedPaths) && !hasCorrespondingLeaf)))
             {
                 // Snapshot pre-existing catalog rows by Id: the scout may only
@@ -945,13 +949,40 @@ Execute the workflow now. The runtime context already contains the directory tre
                 .Select(r => r.CatalogPath)
                 .ToListAsync(cancellationToken),
             StringComparer.OrdinalIgnoreCase);
+        // F-7: a scout leaf whose generation Failed has no Skipped row and no
+        // SourceFiles, and its slug generally differs from the file path, so
+        // Skipped/exact-path matching stranded it while the baseline advanced.
+        // Failed rows and scout-review-pending markers for this baseline->tip
+        // are equally authoritative evidence the leaf is deferred work.
+        var deferredLedgerPathSet = new HashSet<string>(
+            (await _context.WikiPageGenerationRecords
+                .AsNoTracking()
+                .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
+                    && (r.Status == WikiPageGenerationRecordStatus.Failed
+                        || (r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending"))
+                    && (r.MergeCommitSha == workspace.CommitId
+                        || (workspace.PreviousCommitId != null && r.PreviousCommitSha == workspace.PreviousCommitId))
+                    && r.ImpactReason == ImpactReason.OrphanAddition.ToString())
+                .Select(r => r.CatalogPath)
+                .ToListAsync(cancellationToken))
+            .Concat(await _context.WikiPageGenerationRecords
+                .AsNoTracking()
+                .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
+                    && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending"
+                    && (r.MergeCommitSha == workspace.CommitId
+                        || (workspace.PreviousCommitId != null && r.PreviousCommitSha == workspace.PreviousCommitId)))
+                .Select(r => r.CatalogPath)
+                .ToListAsync(cancellationToken)),
+            StringComparer.OrdinalIgnoreCase);
+        var scoutPendingPathSet = new HashSet<string>(deferredLedgerPathSet, StringComparer.OrdinalIgnoreCase);
         var existingImpactPaths = new HashSet<string>(pageImpacts.Select(p => p.CatalogPath), StringComparer.OrdinalIgnoreCase);
         var deferredPages = leavesAfterScout
             .Where(leaf => !droppedPathSet.Contains(leaf.Path)
                            && !existingImpactPaths.Contains(leaf.Path)
-                           && ScoutLeafCorresponds(leaf, orphanAdditions, changedPaths)
-                           && (skippedPathSet.Contains(leaf.Path)
-                               || orphanAdditions.Any(o => string.Equals(WikiCatalogLeaf.NormalizePath(o), WikiCatalogLeaf.NormalizePath(leaf.Path), StringComparison.OrdinalIgnoreCase))))
+                           && ((ScoutLeafCorresponds(leaf, orphanAdditions, changedPaths)
+                                && (skippedPathSet.Contains(leaf.Path) || deferredLedgerPathSet.Contains(leaf.Path)
+                                    || orphanAdditions.Any(o => string.Equals(WikiCatalogLeaf.NormalizePath(o), WikiCatalogLeaf.NormalizePath(leaf.Path), StringComparison.OrdinalIgnoreCase))))
+                               || scoutPendingPathSet.Contains(leaf.Path)))
             .Select(leaf => new PageImpact(leaf.Path, leaf.DocFileId, ImpactReason.OrphanAddition))
             .ToList();
         if (deferredPages.Count > 0)
@@ -1101,9 +1132,25 @@ Execute the workflow now. The runtime context already contains the directory tre
                     var provenanceFiles = FilterReadFilesForProvenance(outcome.ReadFiles, pagePaths)
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToList();
-                    // F-2: scout-created pages must not gain permanent
-                    // SourceFiles attribution from the orphan add.
-                    if (!(impact.Reason == ImpactReason.OrphanAddition && beforeDocFileId is null))
+                    // F-2/F-12: scout-created pages must not gain permanent
+                    // SourceFiles attribution from the orphan add — including
+                    // on follow-ups where beforeDocFileId now exists (created
+                    // by a partial first attempt) and including provenance
+                    // DocTool itself wrote via its separate context. While
+                    // the scout-review-pending marker stands (no approval
+                    // gate exists in schema), restore pre-run SourceFiles.
+                    if (scoutPendingPathSet.Contains(impact.CatalogPath)
+                        || (impact.Reason == ImpactReason.OrphanAddition && beforeDocFileId is null))
+                    {
+                        var pendingDoc = await _context.DocFiles.FirstOrDefaultAsync(d => d.Id == docFileId && !d.IsDeleted, cancellationToken);
+                        if (pendingDoc is not null && !string.Equals(pendingDoc.SourceFiles, leaf?.SourceFilesJson, StringComparison.Ordinal))
+                        {
+                            pendingDoc.SourceFiles = leaf?.SourceFilesJson;
+                            pendingDoc.UpdateTimestamp();
+                            await _context.SaveChangesAsync(cancellationToken);
+                        }
+                    }
+                    else
                     {
                         await RepairSourceFilesAsync(docFileId!, provenanceFiles, cancellationToken, pagePaths);
                     }
@@ -1150,37 +1197,18 @@ Execute the workflow now. The runtime context already contains the directory tre
                 // this failed page's unpersisted changes, keep pagesWritten.
                 var rolledBackPagesWritten = 0;
                 EfContextTransaction.ClearPendingChanges(_context);
-                // Separate-context generation may already have committed: restore
-                // every page's pre-run content/catalog link via this context.
-                await RestorePageContentsAsync(pageContentsBeforeRun, branchLanguage.Id, CancellationToken.None);
-
-                // F-1: earlier pages of this run already committed (separate
-                // context / per-page SaveChanges). Remove their Written
-                // ledger rows and any scout-retained catalogs so a failed
-                // scoped run leaves no published, legitimized partial state.
-                var runWrittenRows = await _context.WikiPageGenerationRecords
-                    .Where(r => !r.IsDeleted && r.RunId == runId && r.BranchLanguageId == branchLanguage.Id
-                                && r.Status == WikiPageGenerationRecordStatus.Written)
-                    .ToListAsync(CancellationToken.None);
-                foreach (var row in runWrittenRows)
-                {
-                    row.IsDeleted = true;
-                    row.DeletedAt = DateTime.UtcNow;
-                    row.UpdateTimestamp();
-                }
-                if (scoutRetainedPaths.Count > 0)
-                {
-                    var scoutCatalogs = await _context.DocCatalogs.IgnoreQueryFilters()
-                        .Where(c => c.BranchLanguageId == branchLanguage.Id && scoutRetainedPaths.Contains(c.Path))
-                        .ToListAsync(CancellationToken.None);
-                    foreach (var catalog in scoutCatalogs)
-                    {
-                        catalog.IsDeleted = true;
-                        catalog.DeletedAt = DateTime.UtcNow;
-                        catalog.UpdateTimestamp();
-                    }
-                }
-                await _context.SaveChangesAsync(CancellationToken.None);
+                // F-3: restore ONLY the failed page. Earlier pages already
+                // committed per-page (separate context + Written row +
+                // provenance in the same SaveChanges), so their content,
+                // SourceFiles and ledger rows are mutually consistent and
+                // must survive: restoring/deleting them wholesale paired
+                // stale content with surviving provenance. Retry converges
+                // via exact-tip ExcludeAlreadyWritten skipping those pages;
+                // the service withholds the baseline on this throw.
+                var failedOnly = pageContentsBeforeRun.TryGetValue(impact.CatalogPath, out var failedBefore)
+                    ? new Dictionary<string, (string?, string?, string?)>(StringComparer.OrdinalIgnoreCase) { [impact.CatalogPath] = failedBefore }
+                    : new Dictionary<string, (string?, string?, string?)>(StringComparer.OrdinalIgnoreCase);
+                await RestorePageContentsAsync(failedOnly, branchLanguage.Id, CancellationToken.None);
 
                 recordService.Append(
                     runId,
@@ -1555,14 +1583,18 @@ For minor deltas prefer EditDoc(oldContent, newContent, path) against this page 
 
     private async Task RestorePageContentsAsync(Dictionary<string, (string? DocFileId, string? Content, string? SourceFiles)> before, string branchLanguageId, CancellationToken cancellationToken)
     {
-        var catalogs = await _context.DocCatalogs.IgnoreQueryFilters().Where(c => c.BranchLanguageId == branchLanguageId).ToListAsync(cancellationToken);
+        // F-3: scoped restore — only catalogs present in `before` are touched;
+        // every other page (including earlier pages committed this run) is
+        // left exactly as-is.
+        var catalogs = (await _context.DocCatalogs.IgnoreQueryFilters().Where(c => c.BranchLanguageId == branchLanguageId).ToListAsync(cancellationToken))
+            .Where(c => before.ContainsKey(c.Path)).ToList();
         var beforeDocIds = before.Values.Where(v => !string.IsNullOrEmpty(v.DocFileId)).Select(v => v.DocFileId!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var currentDocIds = catalogs.Where(c => !string.IsNullOrEmpty(c.DocFileId)).Select(c => c.DocFileId!).Distinct().ToList();
         var currentDocs = currentDocIds.Count == 0 ? new List<DocFile>() : await _context.DocFiles.IgnoreQueryFilters().Where(d => currentDocIds.Contains(d.Id)).ToListAsync(cancellationToken);
         foreach (var doc in currentDocs.Where(d => !beforeDocIds.Contains(d.Id))) { doc.IsDeleted = true; doc.DeletedAt = DateTime.UtcNow; doc.UpdateTimestamp(); }
         foreach (var catalog in catalogs)
         {
-            if (!before.TryGetValue(catalog.Path, out var prior)) { catalog.IsDeleted = true; catalog.DeletedAt = DateTime.UtcNow; catalog.UpdateTimestamp(); continue; }
+            if (!before.TryGetValue(catalog.Path, out var prior)) { continue; }
             catalog.DocFileId = prior.DocFileId; catalog.IsDeleted = false; catalog.DeletedAt = null; catalog.UpdateTimestamp();
             if (!string.IsNullOrEmpty(prior.DocFileId))
             {
