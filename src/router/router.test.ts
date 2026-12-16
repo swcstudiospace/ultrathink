@@ -232,17 +232,17 @@ describe("spawns, direct requests, pins, rules, failure", () => {
 describe("routeTurnWithClassifier", () => {
 	test("consults the chain for ordinary turns and skips it for sticky ones", async () => {
 		let calls = 0;
-		const provider: TierClassifier = {
-			name: "stub",
+		const mk = (sourceId: string): TierClassifier => ({
+			name: "stub", sourceId,
 			async classify() {
 				calls += 1;
 				return { status: "ok", tier: "high", confidenceScore: 0.2 };
 			},
-		};
-		const chain = new ClassifierChain([provider]);
+		});
+		const chain = new ClassifierChain([mk("src-a"), mk("src-b")]);
 		const first = await routeTurnWithClassifier({ prompt: "hard" }, chain, cfg, { id: "a1" });
 		expect(first.tier).toBe("high");
-		expect(calls).toBe(1);
+		expect(calls).toBe(2);
 		const sticky = await routeTurnWithClassifier(
 			{ prompt: "log", trailingToolResult: true, previousDecision: first },
 			chain,
@@ -250,7 +250,7 @@ describe("routeTurnWithClassifier", () => {
 			{ id: "a2" },
 		);
 		expect(sticky.decidingClassifier).toBe("sticky");
-		expect(calls).toBe(1);
+		expect(calls).toBe(2);
 		const spawnClass: RouteRequestClass = "subagent";
 		const spawn = await routeTurnWithClassifier(
 			{ prompt: "hard", requestClass: spawnClass },
@@ -259,19 +259,19 @@ describe("routeTurnWithClassifier", () => {
 			{ id: "a3" },
 		);
 		expect(spawn.tier).toBe("low");
-		expect(calls).toBe(1);
+		expect(calls).toBe(2);
 	});
 
 	test("a continuation whose high pin breaks stickiness consults the classifier and can earn Wonder", async () => {
 		let calls = 0;
-		const provider: TierClassifier = {
-			name: "stub",
+		const mk = (sourceId: string): TierClassifier => ({
+			name: "stub", sourceId,
 			async classify() {
 				calls += 1;
 				return { status: "ok" as const, tier: "high" as const, confidenceScore: 0.2 };
 			},
-		};
-		const chain = new ClassifierChain([provider]);
+		});
+		const chain = new ClassifierChain([mk("src-a"), mk("src-b")]);
 		const previous = turn({ prompt: "What is TEI?" }, "prev-low");
 		const d = await routeTurnWithClassifier(
 			{ prompt: "log", trailingToolResult: true, previousDecision: previous, pinnedTier: "high" },
@@ -279,7 +279,7 @@ describe("routeTurnWithClassifier", () => {
 			cfg,
 			{ id: "pin-high" },
 		);
-		expect(calls).toBe(1);
+		expect(calls).toBe(2);
 		expect(d.tier).toBe("high");
 		expect(d.decidingClassifier).toBe("pin");
 		expect(d.escalation?.confidenceScore).toBe(0.2);

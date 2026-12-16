@@ -52,6 +52,15 @@ describe("accounting", () => {
 		expect(accounting.guardrail().violations.some((v) => v.includes("div1"))).toBe(true);
 	});
 
+	test("F-4: '|'-shifted fields cannot collide under the divergence key", () => {
+		const accounting = new RouterAccounting();
+		const genuine = routeTurn({ prompt: "a", classifier: ok("high", 0.1) }, cfg, { id: "pipe1" });
+		accounting.record({ ...genuine, model: "x|y", modelLabel: "z" });
+		accounting.record({ ...genuine, model: "x", modelLabel: "y|z" });
+		expect(accounting.guardrail().violations.some((v) => v.includes("pipe1"))).toBe(true);
+		expect(accounting.decisions[0]?.model).toBe("x");
+	});
+
 	test("recording the same decision twice does not double-count the turn", () => {
 		const accounting = new RouterAccounting();
 		const d = routeTurn({ prompt: "a", classifier: { status: "unavailable" } }, cfg, { id: "a" });

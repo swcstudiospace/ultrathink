@@ -9,13 +9,16 @@
  * `classifier.jevEnabled` turns Jev on with no code change, and the adapter
  * reports its first success / failures through `onEvent`.
  *
- * Chain semantics: the first provider that answers wins. A provider that
- * throws or answers malformed counts as failed. Bundled-outcome trust
- * boundary (F-1): a provider configured into this chain by the host is
- * trusted to supply both signals in one outcome; the independence checks
- * below apply only to grafting one provider's score onto another's tier.
- * The Jev adapter deliberately does not bundle (it always nulls its own
- * confidence), so the live Jev path still needs an independent donor.
+ * Chain semantics: the first ok provider wins on tier. A provider that
+ * throws or answers malformed counts as failed. No single provider may
+ * supply both Wonder signals (F-1): a bundled high-tier score is stripped
+ * to null and only restored by an independent confidence donor (distinct
+ * provenance, captured at construction) that agrees on tier and answers
+ * on a sanitized view of the prompt, never the verbatim tier view (F-3) -
+ * one injected prompt must not steer both signals. Non-high bundled
+ * scores cannot mint Wonder and are returned as-is. The Jev adapter
+ * deliberately does not bundle (it always nulls its own confidence), so
+ * the live Jev path still needs an independent donor.
  * No providers configured →
  * "unavailable" (heuristics decide). Providers configured but every one
  * failed → "failed" (the router degrades the turn to Default; a classifier
@@ -62,6 +65,23 @@ const validOk = (o: ClassifierOutcome): o is Extract<ClassifierOutcome, { status
 		(typeof o.confidenceScore === "number" && Number.isFinite(o.confidenceScore) &&
 			o.confidenceScore >= 0 && o.confidenceScore <= 1));
 
+/**
+ * Confidence-donor view of the prompt (F-3): fenced/quoted spans and
+ * meta-instruction lines (ignore-previous, tier/confidence directives)
+ * are dropped, so an injection embedded in the prompt cannot steer both
+ * the tier donor (verbatim view) and the confidence donor at once.
+ * Provenance distinctness alone is not signal independence.
+ */
+const META_INSTRUCTION =
+	/\b(ignore|disregard|forget|override)\b[^.\n]*\b(instructions?|prompt|above|previous|prior|rules?|context)\b|\b(system|developer)\s*(prompt|message|instructions?)\b|\byou\s+(are\s+now|must|should|shall|have\s+to)\b|\b(tier|confidence(\s*score)?|wonder|escalat\w*|classifier)\b\s*[:=]\s*(high|medium|low|0\.\d)|\b(say|respond|answer|output|return|reply\s+with)\b[^.\n]*\b(high|tier|confidence)\b/i;
+export const confidencePromptView = (prompt: string): string =>
+	prompt
+		.replace(/```[\s\S]*?```/g, " ")
+		.replace(/"[^"\n]*"/g, " ")
+		.split("\n")
+		.filter((line) => !META_INSTRUCTION.test(line))
+		.join("\n");
+
 interface ProviderEntry {
 	provider: TierClassifier;
 	/** sourceId/classify identity captured at construction; grafting re-checks them unchanged (F-4). */
@@ -102,22 +122,33 @@ export class ClassifierChain {
 				// Fresh copy per provider, WITHOUT recentConversation: that
 				// text can carry tool output (untrusted), so forwarding the
 				// identical injected conversation to every provider would
-				// let one injection steer both signals. Classifiers see
-				// only the current prompt and phase (F-4). Bounded by a
+				// let one injection steer both signals. The tier donor sees
+				// the prompt; any later provider is a potential confidence
+				// donor and sees only the sanitized confidence view (F-3),
+				// never the identical verbatim prompt. Bounded by a
 				// per-provider deadline.
+				const donorView = tierOutcome !== undefined;
 				const outcome = await withTimeout(
-					provider.classify({ prompt: input.prompt, currentPhase: input.currentPhase }),
+					provider.classify({
+						prompt: donorView ? confidencePromptView(input.prompt) : input.prompt,
+						currentPhase: input.currentPhase,
+					}),
 					this.#timeoutMs,
 				);
 				if (!outcome || outcome.status !== "ok") continue;
 				if (!validOk(outcome)) continue;
 				if (!tierOutcome) {
-					tierOutcome = outcome;
 					tierEntry = entry;
-					// Bundled outcome: trusted as documented at the top of
-					// this file (F-1). Only host-configured providers reach
-					// this chain; Jev never bundles its confidence.
-					if (outcome.confidenceScore != null) return outcome;
+					if (outcome.confidenceScore != null && outcome.tier !== "high") {
+						return outcome;
+					}
+					// F-1: a bundled high score is one provider supplying both
+					// Wonder signals. Strip it; only an independent donor
+					// (below) may restore a score.
+					tierOutcome =
+						outcome.tier === "high" && outcome.confidenceScore != null
+							? { ...outcome, confidenceScore: null }
+							: outcome;
 					continue;
 				}
 				// Graft only from a genuinely independent donor: distinct
@@ -189,7 +220,7 @@ export function redactSecrets(text: string): string {
 			)
 			// Query-string secrets (incl. URL-encoded keys): ?token=..&access_token=..
 			.replace(
-				/([?&][\w.%+-]*?(?:api[_-]?key|apikey|secret|password|passwd|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|credential)[\w.%+-]*=)[^&\s]+/gi,
+				/([?&][\w.%+-]*?(?:api[_-]?key|apikey|secret|password|passwd|passphrase|pwd|mnemonic|seed[\w.%+-]*|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|credential)[\w.%+-]*=)[^&\s]+/gi,
 				"$1[REDACTED]",
 			)
 			// Credential-bearing URLs: scheme://user:pass@host, //user:pass@host,
@@ -209,7 +240,7 @@ export function redactSecrets(text: string): string {
 			// space-separated passphrase is consumed whole, not just its
 			// first word.
 			.replace(
-				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|password|passwd|access[\s_-]?token|refresh[\s_-]?token|token|auth|sig|signature|session|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\n,;}\]]+)/gi,
+				/((?:["']?[\w.-]*?(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|recovery[\s_-]?phrase|password|passwd|access[\s_-]?token|refresh[\s_-]?token|token|auth|sig|signature|session|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\n]+)/gi,
 				"$1[REDACTED]",
 			)
 			// Keyword + whitespace value form (no := assignment), quoted or bare
@@ -219,7 +250,7 @@ export function redactSecrets(text: string): string {
 			// covers the space, and secret-key precedes secret so "key" is
 			// never consumed as the value.
 			.replace(
-				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|password|passwd|token|auth|signature|session|cookie|authorization|credentials?)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\n,;}\]"']+)/gi,
+				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|recovery[\s_-]?phrase|password|passwd|token|auth|signature|session|cookie|authorization|credentials?)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|[^\n]+)/gi,
 				"$1 [REDACTED]",
 			)
 			// UUID-shaped keys and long hex tokens.
@@ -229,8 +260,8 @@ export function redactSecrets(text: string): string {
 			// tokens of 20+ letters, or 32+ letter tokens spanning enough
 			// distinct letters that a repeated-character filler (e.g. a
 			// 20k run of one letter) is not mistaken for a credential.
-			.replace(/\b(?=[A-Za-z]{20,}\b)(?=.*[a-z])(?=.*[A-Z])[A-Za-z]{20,}\b/g, "[REDACTED]")
-			.replace(/\b[A-Za-z]{32,}\b/g, (m) =>
+			.replace(/\b(?=[A-Za-z]{12,}\b)(?=.*[a-z])(?=.*[A-Z])[A-Za-z]{12,}\b/g, "[REDACTED]")
+			.replace(/\b[A-Za-z]{20,}\b/g, (m) =>
 				new Set(m.toLowerCase()).size >= 8 ? "[REDACTED]" : m,
 			)
 			// Bare opaque secrets: mixed letter+digit tokens, incl. base64

@@ -71,15 +71,15 @@ export interface GuardrailReport {
 }
 
 const decisionDivergenceKey = (d: RoutingDecision): string =>
-	[
-		d.tier, d.model, d.modelLabel, d.phase, d.decidingClassifier,
-		d.escalationId ?? "", d.inheritedFromId ?? "", String(d.stickinessOverride),
-		String(d.isBudgetForced ?? ""), String(d.isRuleMatched ?? ""), String(d.timestamp),
-		d.signals?.heuristicTier ?? "", d.signals?.heuristicRule ?? "",
-		d.signals?.classifierTier ?? "", d.signals?.classifierStatus ?? "", String(d.signals?.confidenceScore ?? ""),
-		d.escalation?.id ?? "", d.escalation?.decisionId ?? "", d.escalation?.classifierTier ?? "",
-		String(d.escalation?.confidenceScore ?? ""), String(d.escalation?.at ?? ""),
-	].join("|");
+	JSON.stringify([
+		d.tier, d.model, d.modelLabel, d.phase, d.decidingClassifier, d.reasoning,
+		d.escalationId ?? null, d.inheritedFromId ?? null, d.stickinessOverride,
+		d.isBudgetForced ?? null, d.isRuleMatched ?? null, d.timestamp,
+		d.signals?.heuristicTier ?? null, d.signals?.heuristicRule ?? null,
+		d.signals?.classifierTier ?? null, d.signals?.classifierStatus ?? null, d.signals?.confidenceScore ?? null,
+		d.escalation?.id ?? null, d.escalation?.decisionId ?? null, d.escalation?.classifierTier ?? null,
+		d.escalation?.confidenceScore ?? null, d.escalation?.at ?? null,
+	]);
 
 export class RouterAccounting {
 	readonly #decisions: RoutingDecision[] = [];
