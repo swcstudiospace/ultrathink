@@ -119,7 +119,13 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 	for (let i = 0; i < nodes.length; i++) {
 		const entry: unknown = nodes[i];
 		if (typeof entry !== "object" || entry === null || Array.isArray(entry))
-			nodes[i] = { id: `forged-${i + 1}`, title: "", kind: "critique", question: "", dependsOn: [] } as ThoughtNode;
+			nodes[i] = {
+				id: `forged-${i + 1}`,
+				title: "",
+				kind: "critique",
+				question: "",
+				dependsOn: [],
+			} as ThoughtNode;
 	}
 	// F-23: never stamp a frozen node (e.g. FALLBACK_GRAPH by reference) -- assignment throws in strict mode. Frozen nodes keep their (absent) allocation and read back the kind default via branchCountFor/defaultBranchesForKind; runThink copies the fallback before allocating.
 	for (const node of nodes)

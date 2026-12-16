@@ -565,7 +565,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// F-27: a forgery-laundered accounting record (stamps present but no stamp-derived line survives, or spend over ceiling) must not expose its result.xml as replayable fullPromptXml.
 	const branchExceeded = recordedBranchSpendExceeded(record);
 	const hasStampEvidence = (Array.isArray(record.graph?.nodes) ? record.graph.nodes : []).some(
-		(raw) => isRecord(raw) && (isNonNegativeInt(raw.branchAttempts) || isNonNegativeInt(raw.selectionAttempts)),
+		(raw) =>
+			isRecord(raw) &&
+			(isNonNegativeInt(raw.branchAttempts) || isNonNegativeInt(raw.selectionAttempts)),
 	);
 	const accountingLaundered = hasStampEvidence && measuredPromptAccounting(record) === undefined;
 	return {
