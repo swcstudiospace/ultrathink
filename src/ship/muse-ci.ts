@@ -167,9 +167,26 @@ export type MuseCiOutcome =
 /** PR label that suspends the automated fix loop for that PR; review and merge gate are unchanged. */
 export const FIX_LOOP_SUSPEND_LABEL = "muse:no-fix";
 
-function fixLoopSuspended(run: Run, cwd: string, prNumber: number, timeoutMs: number): boolean {
+function fixLoopSuspended(
+	run: Run,
+	cwd: string,
+	repo: string,
+	prNumber: number,
+	timeoutMs: number,
+): boolean {
 	const labels = run(
-		["gh", "pr", "view", String(prNumber), "--json", "labels", "--jq", ".labels[].name"],
+		[
+			"gh",
+			"pr",
+			"view",
+			String(prNumber),
+			"-R",
+			repo,
+			"--json",
+			"labels",
+			"--jq",
+			".labels[].name",
+		],
 		{ cwd, timeoutMs },
 	);
 	return (
@@ -479,6 +496,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// necessary, not sufficient, and a clear still needs the review to drop the
 	// finding on enough clean heads. (muse-review.yml checks out full history.)
 	const changedCache = new Map<string, ChangedRanges | undefined>();
+	const priorHeads = new Set<string>();
 	const FULL_SHA = /^[0-9a-f]{40}$/;
 	const changedSince = (raisedHead: string, reviewedHead: string): ChangedRanges | undefined => {
 		if (raisedHead === reviewedHead) return new Map();
@@ -503,7 +521,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		let diff: ReturnType<Run> | undefined;
 		if (FULL_SHA.test(raisedHead) && FULL_SHA.test(reviewedHead)) {
 			diff = run(diffArgv, { cwd: input.cwd, timeoutMs });
-			if (diff.exitCode !== 0) {
+			// Fetch only a head this run has already reviewed (a raised head is a head
+			// of this PR's history), never an arbitrary SHA from a seeded ledger.
+			if (diff.exitCode !== 0 && priorHeads.has(raisedHead)) {
 				run(["git", "fetch", "--no-tags", "origin", raisedHead], { cwd: input.cwd, timeoutMs });
 				diff = run(diffArgv, { cwd: input.cwd, timeoutMs });
 			}
@@ -558,6 +578,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const shadowRaws: RawFinding[] = [...raws];
 		lastStageRuns = security.stageRuns;
 		const reviewedHead = result.headSha ?? head;
+		priorHeads.add(reviewedHead);
 		const { raised } = reconcileRound(ledger, raws, {
 			round,
 			headSha: reviewedHead,
@@ -914,7 +935,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// Human kill switch: a PR carrying the suspend label keeps its review and
 	// merge gate but gets no automated fixes (the operator is fixing it by hand
 	// or the fix loop is misbehaving on it). Lookup failure leaves the loop on.
-	if (fixLoopSuspended(run, input.cwd, input.prNumber, timeoutMs)) {
+	if (fixLoopSuspended(run, input.cwd, input.repo, input.prNumber, timeoutMs)) {
 		stopNote = `The PR carries the \`${FIX_LOOP_SUSPEND_LABEL}\` label: the fix loop was not entered. The review stands as the verdict; fix by hand and push.`;
 		return finish(initial);
 	}
