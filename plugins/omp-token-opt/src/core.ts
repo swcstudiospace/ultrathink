@@ -26,6 +26,7 @@ import {
 	forgetSkim,
 	forgetSkimArchiveEntry,
 	forgetSkimMentioned,
+	forgetStatLessSkim,
 	readSkimSpan,
 	rememberSkim,
 	SKIM_SCAN_MAX,
@@ -374,20 +375,26 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 				if (!/\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(tok)) continue;
 				if (tok.length > 1024) { clearSkimArchive(); continue; }
 				try {
-					// Bounded fd read (F-1), mirroring readSkimSpan: O_NONBLOCK+fstat reject FIFO/device/oversize script names instead of blocking/OOMing on a whole-file read; only the first 64KiB of a regular file is inspected.
+					// Bounded fd read (F-1/F-4), mirroring readSkimSpan: O_NONBLOCK+fstat reject FIFO/device names instead of blocking; the buffer is capped before any read (never a whole-file read sliced afterwards), and a script larger than the scan bound fails closed (a target mentioned past the bound cannot be inspected).
 					if (constants.O_NONBLOCK === undefined) throw new Error("O_NONBLOCK unavailable");
 					const fd = openSync(tok, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | constants.O_NONBLOCK);
 					try {
 						const st = fstatSync(fd);
 						if (!st.isFile()) throw new Error("not a regular file");
-						const buf = Buffer.alloc(Math.min(st.size, 65_536));
-						let filled = 0;
-						while (filled < buf.length) {
-							const n = readSync(fd, buf, filled, buf.length - filled, null);
-							if (n <= 0) break;
-							filled += n;
+						if (st.size > SKIM_SCAN_MAX) {
+							clearSkimArchive();
+						} else {
+							const buf = Buffer.alloc(Math.min(st.size, SKIM_SCAN_MAX));
+							let filled = 0;
+							while (filled < buf.length) {
+								const n = readSync(fd, buf, filled, buf.length - filled, null);
+								if (n <= 0) break;
+								filled += n;
+							}
+							forgetSkimMentioned(buf.subarray(0, filled).toString("utf8"));
+							// F-4: a script that ran may construct its target dynamically, evading mention scans; stat-less entries have no on-disk pin to stale them at span time, so evict them whenever a script actually ran.
+							forgetStatLessSkim();
 						}
-						forgetSkimMentioned(buf.subarray(0, filled).toString("utf8"));
 					} finally {
 						closeSync(fd);
 					}
@@ -2063,9 +2070,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					: priorOmitted === undefined ? Number(preM[1])
 					: priorOmitted > 0 ? priorOmitted
 					: -1;
+				const stripped = Math.max(0, (preNorm.length - preM[0].length) - (normalized.length - postM[0].length));
 				if (base >= 0 && Number.isSafeInteger(base)) {
-					const stripped = Math.max(0, (preNorm.length - preM[0].length) - (normalized.length - postM[0].length));
 					adjustedOmitted = base + stripped;
+					normalized = normalized.slice(0, postM.index) + `\n… omitted ${adjustedOmitted} chars …\n` + normalized.slice(postM.index + postM[0].length);
+				} else {
+					// F-2: raw/untrusted prior (base=-1): recompute the claim so omitted == inputLength - retainedCopied (marker length + stripped retained chars), instead of leaving the pre-sanitize claim unchanged.
+					adjustedOmitted = stripped + postM[0].length;
 					normalized = normalized.slice(0, postM.index) + `\n… omitted ${adjustedOmitted} chars …\n` + normalized.slice(postM.index + postM[0].length);
 				}
 			}
@@ -2075,7 +2086,38 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const recut = recutMarkedOmitted(normalized, cap, adjustedOmitted ?? priorOmitted);
 			if (!/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(recut)) return recut;
 		}
-		return finalizeChecked(normalized, cap);
+		const finalized = finalizeChecked(normalized, cap);
+		// F-2: finalizeChecked re-normalizes/recuts from the stripped text, so chars it strips (or drops before any marker existed) must still be counted in the claim: bump the final marker by the uncounted retained delta (finalize's own recut drops are already in its claim, hence the subtraction), or by the pre-sanitize stripped+prior+pre-cap total when no adjusted marker was carried in.
+		{
+			const findM = (s: string): RegExpExecArray | null => {
+				const re = /\n… omitted (\d+) chars …\n/g;
+				let best: RegExpExecArray | null = null;
+				let bestDev = Infinity;
+				let m: RegExpExecArray | null;
+				while ((m = re.exec(s)) !== null) {
+					const h = m.index;
+					const t = s.length - m.index - m[0].length;
+					const dev = Math.abs(h - (h + t) * 0.6) + Math.abs(t - (h + t) * 0.4);
+					if (dev < bestDev) { bestDev = dev; best = m; }
+				}
+				return best;
+			};
+			const fm = findM(finalized);
+			if (fm !== null && Number.isSafeInteger(Number(fm[1]))) {
+				const nm = findM(normalized);
+				let add = 0;
+				if (adjustedOmitted !== undefined && nm !== null) {
+					add = Math.max(0, (normalized.length - nm[0].length) - (finalized.length - fm[0].length) - Math.max(0, Number(fm[1]) - adjustedOmitted));
+				} else {
+					const pm = findM(preNorm);
+					const strippedNet = Math.max(0, (preNorm.length - (pm?.[0].length ?? 0)) - (normalized.length - (nm?.[0].length ?? 0)));
+					add = strippedNet + boundedInfo.omitted + (priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted : 0);
+				}
+				if (add > 0)
+					return finalized.slice(0, fm.index) + `\n… omitted ${Number(fm[1]) + add} chars …\n` + finalized.slice(fm.index + fm[0].length);
+			}
+		}
+		return finalized;
 	}
 
 	function activeSession(): string {
@@ -2692,7 +2734,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 									: shrinkToolText(normalized, rtkCap, flags.normalizeOutput)
 								: null;
 						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
-						const emitted = rewrite(out, true);
+						const emitted = rewrite(out, true, rtkPriorOmitted);
 						bookTelescoped(baseline, sanitized && !preCapped ? baseline - Math.max(0, estimateTokens(rtkSource) - normalizedTokens) : baseline, emitted.text);
 						return emitted;
 					}
@@ -2795,7 +2837,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				: shrinkToolText(text, shrinkCap, true);
 			const out = shrunk.saved > 0 ? shrunk.text : text;
 			const baseline = baselineTokens;
-			const emitted = rewrite(out, true);
+			// F-3: thread the known prior omission (checked.priorOmitted already includes boundedEmission.omitted) so a balance-expansion recut in finalizeAlreadyNormalized ignores any forged in-text marker claim instead of trusting the marker closest to the 60/40 split.
+			const emitted = rewrite(out, true, checked ? checked.priorOmitted : boundedEmission?.omitted);
 			// Returning undefined makes the host emit the FULL original, so this is allowed only when
 			// the true joined length fits the cap and the bounded view is the whole text (F-1);
 			// spendBudget(text) then charges exactly the emitted original.

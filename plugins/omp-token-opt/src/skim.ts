@@ -61,6 +61,16 @@ export function skimHashOf(path: string): string | null {
 	return skimArchive.get(canonicalSkimPath(path))?.hash ?? null;
 }
 
+/** Evict stat-less entries (F-4): they carry no on-disk pin, so a script that ran (even one constructing the target path dynamically, evading mention scans) may have superseded them; stat-pinned entries re-validate at span time and survive. */
+export function forgetStatLessSkim(): void {
+	for (const p of [...skimArchive.keys()]) {
+		if (skimArchive.get(p)?.stat === null) {
+			skimArchive.delete(p);
+			skimMemo.delete(p);
+		}
+	}
+}
+
 /** Drop in-memory skim bodies. Does not touch the ledger or disk. */
 export function clearSkimArchive(): void {
 	skimArchive.clear();
