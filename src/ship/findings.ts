@@ -393,13 +393,25 @@ export interface ReconcileResult {
  */
 export function findingEvidenceEligible(
 	finding: Finding,
-	_touchedPathsByHead: Readonly<Record<string, readonly string[]>>,
+	touchedPathsByHead: Readonly<Record<string, readonly string[]>>,
 	touchedRangesByHead: Readonly<Record<string, Readonly<Record<string, readonly TouchedRange[]>>>>,
+	currentHeadSha?: string,
 ): boolean {
 	const rawPath = finding.location?.path;
 	if (typeof rawPath !== "string" || !finding.headSha) return false;
 	const path = rawPath.trim();
 	if (path.length === 0) return false;
+	// F-8: the candidate predicate must match reconcileRound's eligible
+	// predicate: the finding's own head must appear in the per-head touched
+	// paths (exact or trimmed) and, when a current head is supplied, it must
+	// differ from the raised head. Ranges presence alone is not enough.
+	if (currentHeadSha !== undefined && finding.headSha === currentHeadSha) return false;
+	const touchedForHead = touchedPathsByHead[finding.headSha];
+	if (
+		touchedForHead === undefined ||
+		!(touchedForHead.includes(rawPath) || touchedForHead.includes(path))
+	)
+		return false;
 	const rangesForHead = touchedRangesByHead[finding.headSha];
 	if (rangesForHead !== undefined) {
 		const ranges = rangesForHead[rawPath] ?? rangesForHead[path] ?? [];
@@ -545,11 +557,16 @@ export function reconcileRound(
 		input.touchedRanges !== undefined ||
 		input.touchedRangesByHead !== undefined;
 	const rangesOverlapFinding = (finding: Finding, path: string): boolean => {
+		// F-9: union ranges must never supply per-head evidence when a
+		// per-head touched-path channel was supplied - another head's union
+		// hunk overlapping the flagged line would bypass per-head isolation.
 		const perHead =
 			input.touchedRangesByHead !== undefined
 				? (input.touchedRangesByHead[finding.headSha]?.[path] ??
 					input.touchedRangesByHead[finding.headSha]?.[path.trim()])
-				: (input.touchedRanges?.[path] ?? input.touchedRanges?.[path.trim()]);
+				: input.touchedPathsByHead !== undefined
+					? undefined
+					: (input.touchedRanges?.[path] ?? input.touchedRanges?.[path.trim()]);
 		const valid = (perHead ?? []).filter(
 			(r) =>
 				Number.isFinite(r.lineStart) &&

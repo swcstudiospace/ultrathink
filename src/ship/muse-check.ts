@@ -90,10 +90,15 @@ export function isCheckAuthFailure(text: string): boolean {
 	// later (echoed/PR-controlled bodies quote one on line 2+) never counts.
 	const nonEmpty = text.split("\n").filter((l) => l.trim().length > 0);
 	if (nonEmpty.length === 0) return false;
-	for (const line of nonEmpty.slice(0, 3)) {
-		if (/^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i.test(line.trim()))
-			return true;
-	}
+	// F-12: a gh:/GraphQL:-anchored line counts only as the FIRST non-empty
+	// line. On line 2+ it may be echoed PR-/hook-controlled content and must
+	// never force a credential remint/replay.
+	if (
+		/^(?:gh|GraphQL):\s*Bad credentials\s*(?:\(HTTP\s*401\))?\.?\s*$/i.test(
+			(nonEmpty[0] as string).trim(),
+		)
+	)
+		return true;
 	const first = (nonEmpty[0] as string).trim();
 	if (/^"message"\s*:\s*"Bad credentials"\s*,?$/.test(first)) return true;
 	const trimmed = text.trim();
@@ -248,10 +253,17 @@ export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCh
 		// F-11: classify for auth ONLY on stderr (gh's own error stream).
 		// Stdout may echo PR-controlled/API-body content; its first line
 		// must never drive a token remint/replay when stderr is empty.
-		const output = `${result.stderr}\n${result.stdout}`;
-		const rawLine = firstLine(output);
-		const line = rawLine.replace(/\s+/g, " ").trim();
-		const error = line.slice(0, 200) || "gh api check-runs failed";
+		// F-11: display collapses the whole error stream (stderr preferred),
+		// never just its first line - a pretty-printed JSON body's first line
+		// is "{" and would lose the actual message. A JSON "message" field,
+		// when the body is JSON, is the diagnostic downstream checks read.
+		const displaySource = result.stderr.trim().length > 0 ? result.stderr : result.stdout;
+		const collapsed = displaySource.replace(/\s+/g, " ").trim();
+		const jsonMessage =
+			collapsed.startsWith("{") || collapsed.startsWith("[")
+				? (/"message"\s*:\s*"([^"]+)"/.exec(collapsed)?.[1] ?? null)
+				: null;
+		const error = (jsonMessage ?? collapsed).trim().slice(0, 200) || "gh api check-runs failed";
 		return {
 			ok: false,
 			error,

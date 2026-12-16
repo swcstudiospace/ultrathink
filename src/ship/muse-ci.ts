@@ -176,7 +176,7 @@ export interface MuseCiInput {
 		method: ShipConfig["mergeMethod"];
 		/** Head the gate/verdict evaluated; arming must pin to it and refuse a moved head. */
 		headSha: string;
-	}) => { ok: true; merged: boolean } | { ok: false; error: string };
+	}) => { ok: true; merged: boolean } | { ok: false; error: string; mayHaveArmed?: boolean };
 	/** Test seams for the CI wait; the defaults are a real timer and a `gh pr checks` query. */
 	sleepMs?: (ms: number) => Promise<void>;
 	failedChecks?: (prNumber: number) => string[];
@@ -262,7 +262,10 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 			// mid-line brace inside echoed/forged text never opens one.
 			if (depth === 0) {
 				const lineStartIdx = stdout.lastIndexOf("\n", i - 1) + 1;
-				if (stdout.slice(lineStartIdx, i).trim().length === 0) {
+				const prefix = stdout.slice(lineStartIdx, i).trim();
+				// F-17: a pretty-printed array's first object follows '[' on
+				// the same line ('[{'); that bracket prefix also opens.
+				if (prefix.length === 0 || prefix === "[") {
 					start = i;
 					depth++;
 				}
@@ -345,12 +348,16 @@ export function touchedRangesFromPatch(patch: string): {
 			// insertion immediately before the flagged line is a no-op
 			// and must not manufacture overlap evidence.
 			const inserted = line.slice(1).trim();
+			// F-10: '*' dereference (`*p = 1`) and '#' directives/macros
+			// (`#define`, `#include`) are code; only block-comment
+			// continuations (`* `, `*/`) and '#' comments (`# `, bare `#`)
+			// are non-code.
 			const isCode =
 				inserted.length > 0 &&
 				!inserted.startsWith("//") &&
 				!inserted.startsWith("/*") &&
-				!inserted.startsWith("*") &&
-				!inserted.startsWith("#");
+				!(inserted === "*" || inserted.startsWith("* ") || inserted.startsWith("*/")) &&
+				!(inserted === "#" || inserted.startsWith("# ") || inserted.startsWith("#\t"));
 			if (isCode && oldLine >= 1 && oldLine !== lastAnchor) {
 				out.push({ lineStart: oldLine, lineEnd: oldLine, side: "LEFT", anchor: true });
 				lastAnchor = oldLine;
@@ -412,7 +419,7 @@ function armAutoMergeWithGh(input: {
 	prNumber: number;
 	method: ShipConfig["mergeMethod"];
 	headSha: string;
-}): { ok: true; merged: boolean } | { ok: false; error: string } {
+}): { ok: true; merged: boolean } | { ok: false; error: string; mayHaveArmed?: boolean } {
 	// F-11: the head pin is mandatory, never opt-in - arming without
 	// --match-head-commit would arm whatever head is current at arm time.
 	if (!input.headSha?.trim())
@@ -473,7 +480,7 @@ function armAutoMergeWithGh(input: {
 		const req = parsed.autoMergeRequest;
 		if (!req) {
 			disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
-			return { ok: false, error: "auto-merge was not armed on the PR" };
+			return { ok: false, error: "auto-merge was not armed on the PR", mayHaveArmed: true };
 		}
 		// F-11 (round 2): verify the ARMED commit itself. Older gh may omit
 		// commitOid/commit.oid from autoMergeRequest; then fall back to the
@@ -488,15 +495,27 @@ function armAutoMergeWithGh(input: {
 			if (armedOid.toLowerCase() === input.headSha.toLowerCase())
 				return { ok: true, merged: false };
 			disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
-			return { ok: false, error: "auto-merge armed on a different commit than reviewed" };
+			return {
+				ok: false,
+				error: "auto-merge armed on a different commit than reviewed",
+				mayHaveArmed: true,
+			};
 		}
 		if (headOid) {
 			if (headOid.toLowerCase() === input.headSha.toLowerCase()) return { ok: true, merged: false };
 			disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
-			return { ok: false, error: "auto-merge armed on a different commit than reviewed" };
+			return {
+				ok: false,
+				error: "auto-merge armed on a different commit than reviewed",
+				mayHaveArmed: true,
+			};
 		}
 		disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
-		return { ok: false, error: "auto-merge arm could not be verified against the reviewed head" };
+		return {
+			ok: false,
+			error: "auto-merge arm could not be verified against the reviewed head",
+			mayHaveArmed: true,
+		};
 	} catch {
 		disableAutoMergeHold(input.run, input.cwd, input.timeoutMs, input.prNumber);
 		return { ok: false, error: "gh pr view returned unparseable output" };
@@ -1034,6 +1053,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// a successful local diff already determines the net
 				// changed paths, and the sweep would only union in files
 				// touched then reverted by intermediate commits.
+				let localDiffOk = false;
+				const sweptRanges: Record<string, ReturnType<typeof touchedRangesFromPatch>> = {};
 				if (listingSaturated) {
 					try {
 						const local = run(["git", "diff", "--name-only", "-z", `${oldHead}..${currentHead}`], {
@@ -1041,23 +1062,60 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							timeoutMs,
 						});
 						if (local.exitCode === 0) {
+							localDiffOk = true;
 							for (const p of parseLocalDiffNames(local.stdout)) touched.add(p);
 						}
 					} catch {
-						// Local objects unavailable: the per-commit sweep below remains.
+						// Local objects unavailable (shallow checkout): sweep below.
 					}
 				}
-				// F-15 (round 2): the promised saturation fallback. Only when
-				// the listing saturated AND the net local diff failed, sweep
-				// per-commit names so files beyond the 300 truncation are not
-				// silently missed; a successful net diff already determines
-				// the evidence and the sweep (which would re-include
-				// later-reverted touches) never runs.
-				// F-12: no per-commit `git log` sweep fallback. It unions
-				// paths touched by intermediate commits (including files
-				// touched then reverted before currentHead), which are not
-				// in the net diff. When the net local diff fails, evidence
-				// stays at the (possibly truncated) listing: fail closed.
+				// F-16: only when the listing saturated AND the net local diff
+				// failed (common in shallow CI clones) does the per-commit API
+				// sweep run, supplementing paths (and per-commit patch ranges,
+				// merged below only where the net patch listing lacks them)
+				// beyond the 300 truncation. Path evidence alone still cannot
+				// clear a located finding without an overlapping hunk, so a
+				// touched-then-reverted file gains no clearance from the sweep.
+				if (listingSaturated && !localDiffOk) {
+					try {
+						const commits = run(
+							[
+								"gh",
+								"api",
+								`repos/${input.repo}/compare/${oldHead}..${currentHead}`,
+								"--jq",
+								".commits[].sha | @json",
+							],
+							{ cwd: input.cwd, timeoutMs },
+						);
+						if (commits.exitCode === 0) {
+							for (const sha of parseGhFilenameListing(commits.stdout)) {
+								if (!/^[0-9a-f]{40,64}$/i.test(sha)) continue;
+								try {
+									const detail = run(
+										["gh", "api", `repos/${input.repo}/commits/${sha}`, "--jq", ".files[] | @json"],
+										{ cwd: input.cwd, timeoutMs },
+									);
+									if (detail.exitCode !== 0) continue;
+									for (const o of parseGhJsonObjects(detail.stdout)) {
+										if (typeof o !== "object" || o === null) continue;
+										const rec = o as { filename?: unknown; patch?: unknown };
+										if (typeof rec.filename !== "string") continue;
+										touched.add(rec.filename);
+										if (typeof rec.patch === "string") {
+											const r = touchedRangesFromPatch(rec.patch);
+											if (r.length > 0) (sweptRanges[rec.filename] ??= []).push(...r);
+										}
+									}
+								} catch {
+									// Fail closed for this commit.
+								}
+							}
+						}
+					} catch {
+						// Fail closed: evidence stays at the truncated listing.
+					}
+				}
 				// F-10: high-stakes findings need net-diff hunk ranges. Fetch the
 				// compare's per-file patches (same two-dot net diff) only when a
 				// stale high-stakes located finding exists for this head.
@@ -1130,6 +1188,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 									} catch {
 										// Fail closed: no range entry for this path.
 									}
+								}
+							}
+							// F-16: saturated + local-diff-failed sweeps supply ranges
+							// for wanted paths the truncated patch listing lacks.
+							if (listingSaturated && !localDiffOk) {
+								for (const [p, r] of Object.entries(sweptRanges)) {
+									if (!ranges[p]?.length && r.length > 0) ranges[p] = r;
 								}
 							}
 							touchedRangesByHead[oldHead] = ranges;
@@ -1255,23 +1320,30 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const verificationRefold = (): boolean => {
 		const fold = firstFold;
 		if (!fold) return false;
-		// F-13: refold strictly later than every open finding's
-		// roundRaised, so a finding first raised at round >= 2 in a prior
-		// run can still clear in a fresh run (round 1 fold is same-round,
-		// a hardcoded round-2 refold is not later).
-		const refoldRound = ledger.findings
-			.filter((f) => f.disposition.status === "open")
-			.reduce((m, f) => Math.max(m, f.roundRaised + 1), 2);
+		// F-13: candidates first (reconcileRound's predicate, incl. F-8's
+		// per-head touched path and a moved head), then the refold round is
+		// strictly later than the CANDIDATES' rounds only - an unrelated
+		// open finding raised at round 5 must not inflate it.
 		const candidates = ledger.findings.filter((f) => {
-			if (f.disposition.status !== "open" || f.roundRaised >= refoldRound) return false;
+			if (f.disposition.status !== "open") return false;
 			if (f.headSha === fold.headSha) return false;
-			// F-8: reuse reconcileRound's ranges-aware eligibility, not a
-			// path-only subset: a present-but-empty/negatively-overlapping
-			// per-head ranges entry fails closed here too (no useless
-			// re-fold), and trimmed ledger paths match exact filenames.
-			return findingEvidenceEligible(f, fold.touchedPathsByHead, fold.touchedRangesByHead);
+			return findingEvidenceEligible(
+				f,
+				fold.touchedPathsByHead,
+				fold.touchedRangesByHead,
+				fold.headSha,
+			);
 		});
 		if (candidates.length === 0) return false;
+		const refoldRound = candidates.reduce((m, f) => Math.max(m, f.roundRaised + 1), 2);
+		const candidateIds = new Set(candidates.map((f) => f.id));
+		// F-13: reconcileRound re-evaluates the whole ledger; snapshot every
+		// disposition so any non-candidate it addresses can be restored -
+		// the refold stays bounded to candidates.
+		const priorDispositions = new Map(
+			ledger.findings.map((f) => [f.id, { ...f.disposition }]),
+		);
+		const priorResolved = new Map(ledger.findings.map((f) => [f.id, f.roundResolved]));
 		// A raw matching a waived/false-positive record would re-create it
 		// under a fresh open id (only open/disputed records hold identity
 		// across folds). Those dispositions are the human's, settled outside
@@ -1298,16 +1370,25 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				excludeInsertionAnchors: true,
 			},
 		);
-		verificationAddressed = addressed.length;
+		const boundedAddressed = addressed.filter((f) => candidateIds.has(f.id));
+		for (const f of addressed) {
+			if (candidateIds.has(f.id)) continue;
+			const prior = priorDispositions.get(f.id);
+			if (prior) f.disposition = prior;
+			const resolved = priorResolved.get(f.id);
+			if (resolved === undefined) delete f.roundResolved;
+			else f.roundResolved = resolved;
+		}
+		verificationAddressed = boundedAddressed.length;
 		verificationRound = refoldRound;
 		initial.driverScore = computeDriverScore(ledger.findings, [
 			{ stage: "incumbent", status: "ran" },
 			...lastStageRuns,
 		]);
 		console.log(
-			`muse-ci: verification fold: ${addressed.length}/${candidates.length} seeded stale finding(s) addressed at round ${refoldRound}; ${gateScoreLogLine(config, initial)}`,
+			`muse-ci: verification fold: ${boundedAddressed.length}/${candidates.length} seeded stale finding(s) addressed at round ${refoldRound}; ${gateScoreLogLine(config, initial)}`,
 		);
-		return addressed.length > 0;
+		return boundedAddressed.length > 0;
 	};
 
 	// Terminal publication + merge hand-off for the loop's (or the single
@@ -1477,17 +1558,18 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// Re-validate after every credential-refresh await: a push during
 			// the await must not arm auto-merge on an unreviewed head when the
 			// verdict/gate describe finalHead.
-			const headUnchanged = () => {
-				// F-16: prStatus may transiently return undefined during
-				// propagation; retry briefly before treating it as moved
-				// (still fail-closed if it never resolves).
+			const headUnchanged = async (): Promise<boolean> => {
+				// F-14: prStatus may transiently return undefined during
+				// propagation; await a backoff between retries before treating
+				// it as moved (still fail-closed if it never resolves).
 				for (let attempt = 0; attempt < 3; attempt++) {
 					const cur = github.prStatus(input.prNumber);
 					if (cur !== undefined) return cur.headSha === finalHead;
+					if (attempt < 2) await sleepMs(500 * (attempt + 1));
 				}
 				return false;
 			};
-			if (!headUnchanged())
+			if (!(await headUnchanged()))
 				return {
 					status: "blocked",
 					headSha: finalHead,
@@ -1497,7 +1579,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				};
 			let armed = arm({ prNumber: input.prNumber, method: config.mergeMethod, headSha: finalHead });
 			if (!armed.ok && isCheckAuthFailure(armed.error) && (await refreshBotToken())) {
-				if (!headUnchanged())
+				if (!(await headUnchanged()))
 					return {
 						status: "blocked",
 						headSha: finalHead,
@@ -1508,9 +1590,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				armed = arm({ prNumber: input.prNumber, method: config.mergeMethod, headSha: finalHead });
 			}
 			if (!armed.ok) {
-				// F-10: a post-arm verification failure may have left
-				// auto-merge armed; attempt disable before reporting failure.
-				disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
+				// F-15: disable only when this run may have armed auto-merge
+				// (post-arm failures flagged mayHaveArmed). A pre-arm failure
+				// (validation, missing pin) armed nothing here, and disabling
+				// could tear down a human/other workflow's pre-existing arm.
+				if (armed.mayHaveArmed)
+					disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);
 				return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
 			}
 			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };
@@ -1591,7 +1676,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// impl; injected seams must do the equivalent). Re-check after
 			// the arm: if the head moved under a seam that ignored the pin,
 			// best-effort disable the just-armed auto-merge and hold.
-			if (!headUnchanged()) {
+			if (!(await headUnchanged())) {
 				const disabled = armed.merged
 					? true
 					: disableAutoMergeHold(run, input.cwd, timeoutMs, input.prNumber);

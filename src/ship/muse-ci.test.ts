@@ -5,7 +5,7 @@ import type { postFindingLineComments } from "./finding-comments.ts";
 import { createLedger, parseLedgerFromComment, reconcileRound, type Finding } from "./findings.ts";
 import type { Github } from "./github.ts";
 import { parseKbRequestMarker, type KbPackHeader } from "./kb-context.ts";
-import { main, runMuseCiReview, touchedRangesFromPatch } from "./muse-ci.ts";
+import { main, parseGhJsonObjects, runMuseCiReview, touchedRangesFromPatch } from "./muse-ci.ts";
 import { museBotAuthor } from "./muse-bot.ts";
 import type { MuseCheckPostInput, postMuseCheck } from "./muse-check.ts";
 import {
@@ -66,6 +66,22 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 
 	// F-9: a zero-count old hunk (-12,0) inserts AFTER line 12, so its
 	// anchor is line 13 (once per insertion block), never line 12.
+	test("dereference and macro insertions anchor; comment insertions do not (F-10)", () => {
+		for (const code of ["*p = 1;", "#define MAX 3"]) {
+			const ranges = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+${code}\n ctx\n`);
+			expect(ranges).toContainEqual({ lineStart: 12, lineEnd: 12, side: "LEFT", anchor: true });
+		}
+		for (const comment of ["# just a comment", "* block continuation"]) {
+			const ranges = touchedRangesFromPatch(`@@ -12,1 +12,2 @@\n+${comment}\n ctx\n`);
+			expect(ranges.filter((r) => r.anchor)).toEqual([]);
+		}
+	});
+
+	test("parseGhJsonObjects recovers a '[{' pretty array with trailing logs (F-17)", () => {
+		const stdout = '[{\n  "filename": "src/a.ts",\n  "patch": "x"\n}]\nlog line after\n';
+		expect(parseGhJsonObjects(stdout)).toEqual([{ filename: "src/a.ts", patch: "x" }]);
+	});
+
 	test("zero-count insertion anchors at the next line, once per block", () => {
 		const ranges = touchedRangesFromPatch("@@ -12,0 +13,2 @@\n+inserted\n+also inserted\n");
 		expect(ranges.filter((r) => r.side === "LEFT")).toEqual([

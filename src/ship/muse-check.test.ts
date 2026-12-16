@@ -239,9 +239,10 @@ describe("isCheckAuthFailure", () => {
 		// DOES count when it is gh's first output unit (whole object parses).
 		['{\n  "message": "Bad credentials",\n  "status": "401"\n}', true],
 		['{\n"message":"Bad credentials"\n} extra-log-line', true],
-		// F-10: a gh:-anchored line within the first lines counts (prefix
-		// warning lines no longer hide a genuine 401).
-		["generic prefix\ngh: Bad credentials (HTTP 401)", true],
+		// F-12: a gh:-anchored line counts only as the FIRST non-empty
+		// line; on line 2+ it may be echoed/hook-controlled content.
+		["generic prefix\ngh: Bad credentials (HTTP 401)", false],
+		["warning: hook output\ngh: Bad credentials (HTTP 401)", false],
 		[`${"x".repeat(250)} Bad credentials (HTTP 401)`, false],
 		["Bad credentials (HTTP 401)", false],
 		["gh: Validation Failed", false],
@@ -310,6 +311,27 @@ describe("postMuseCheck auth label", () => {
 		if (!result.ok) {
 			expect(result.authFailure).toBe(true);
 			expect(result.error).toContain("Bad credentials");
+		}
+	});
+
+	test("a pretty-printed JSON error body surfaces its message, not '{' (F-11)", () => {
+		const run: Run = () => ({
+			exitCode: 1,
+			stdout: "",
+			stderr: '{\n  "message": "Bad credentials",\n  "status": "401"\n}',
+		});
+		const result = postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+		});
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.error).toContain("Bad credentials");
+			expect(result.error).not.toBe("{");
+			expect(result.authFailure).toBe(true);
 		}
 	});
 
