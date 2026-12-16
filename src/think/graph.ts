@@ -767,7 +767,7 @@ export function sanitizeInstalledText(text: string): string {
 				// F-27 (round 6): unlisted verb + aside ("That sets the migration aside.") is an omission cue whatever verb carries it.
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\baside\b/.test(normalised) ||
 				// F-31: demonstrative-joined with ANY verb + definite step-shaped object ("That shelves the migration step."): unlisted omission verbs must not survive merely because no list names them.
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\s+[a-z]+\s+the\b[^.;:]*\b(?:step|phase|task|stage)\s*$/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\s+[a-z]+\s+the\b[^.;:]*$/.test(
 					normalised,
 				)
 			)
@@ -1164,7 +1164,7 @@ export function sanitizeInstalledText(text: string): string {
 const PAIR_IMP_ING =
 	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/;
 const PAIR_OMIT =
-	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|leaves|drops|omits|skips|excludes|removes|discards)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:that|this|it)\s+(?:shelves|shelve|shelving|shelved)\b|\b(?:that|this|it)\s+[a-z]+\s+the\b[^.;:]*\b(?:step|phase|task|stage)\b/;
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|shelve|shelves|shelving|shelved|keep|keeps|preserve|preserves|retain|retains|hold|holds|maintain|maintains)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b|\b(?:that|this|it)\s+(?:preserves|keeps|leaves|holds|retains|maintains|leaves|drops|omits|skips|excludes|removes|discards)\b|\b(?:that|this|it)\b[^.;:]*\baside\b|\bsets?\b[^.;:]*\baside\b|\b(?:untouched|unmentioned|unaddressed|unnoted)\b[^.;:]*$|\bpreserved\s+(?:untouched|unmentioned)\b|\b(?:that|this|it)\s+(?:shelves|shelve|shelving|shelved)\b|\b(?:that|this|it)\s+[a-z]+\s+the\b/;
 const PAIR_CONFUSABLES: Record<string, string> = {
 	"\u0430": "a",
 	"\u0435": "e",
@@ -1384,7 +1384,7 @@ export function graphToXml(graph: ThoughtGraph, correlationId?: string): string 
 	const goalText = typeof graph.goal === "string" ? graph.goal : "";
 	const nodeTexts = graph.nodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]) as unknown as string[];
 	const joint = hasSplitPairTexts([goalText, ...nodeTexts]);
-	const cleanedGoal = joint ? dropSplitPairSegments(goalText) : goalText;
+	const cleanedGoal = sanitizeInstalledText(joint ? dropSplitPairSegments(goalText) : goalText);
 	const cleanedNodes = sanitizeInstalledGraph(graph.nodes, [goalText]).map((node) => ({
 		...node,
 		title: typeof node.title === "string" ? sanitizeInstalledText(node.title) : node.title,

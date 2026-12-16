@@ -567,25 +567,17 @@ export function validateBranchSelection(
 						request.candidateCount <= MAX_BRANCHES
 						? // F-26: parsed presented indices govern whenever every candidate opening in the section is indexed (gapped survivors 2,5,7 with a mismatched count stamp: reply 1 was never presented and must reprompt here, not degrade downstream; reply 7 is correct), whatever the stamp count; index-less/injected openings (indexed count != openings) fall back to the stamp's contiguous 1..count.
 							(() => {
-								const userText = request.user ?? "";
-								const parsed = presentedCandidateIndices(userText);
-								const open = userText.indexOf("<candidates>");
-								const close = open === -1 ? -1 : userText.indexOf("</candidates>", open);
-								const openings =
-									open === -1 || close === -1
-										? 0
-										: (userText.slice(open + "<candidates>".length, close).match(/<candidate[\s>]/g) ?? []).length;
-								return parsed.length > 0 && parsed.length === openings
+								const parsed = presentedCandidateIndices(request.user ?? "");
+								// F-31: parsed presented indices (gapped survivors) govern whenever present; a contiguous 1..count fallback would accept unpresented 1/3 that downstream membership rejects.
+								return parsed.length > 0
 									? parsed
 									: Array.from({ length: request.candidateCount }, (_, i) => i + 1);
 							})()
 						: []
 					: (() => {
-							// F-30: legacy unstamped payloads (no stamps at all) count
-							// every <candidate> opening in the <candidates> section --
-							// index-less markup included, as before -- and bound
-							// contiguously 1..count, rather than adopting gapped parsed
-							// indices or failing closed on index-less payloads.
+							// F-31: legacy unstamped payloads use parsed presented indices
+							// as the membership set whenever present (gapped survivors);
+							// only genuinely index-less payloads count raw openings.
 							const user = request.user ?? "";
 							// F-30: structured parsed indices govern when present (gapped
 							// survivors); count fallback only for index-less payloads.

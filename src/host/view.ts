@@ -473,7 +473,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// F-27: a forged persisted record may carry null/non-object node entries;
 	// fail closed by dropping them instead of crashing on node.id below.
 	const graphNodes = (Array.isArray(graph?.nodes) ? graph.nodes : []).filter(
-		(n): n is ThoughtNode => typeof n === "object" && n !== null,
+		(n): n is ThoughtNode => typeof n === "object" && n !== null && !Array.isArray(n),
 	);
 	const levels = graph ? dependencyLevels(graphNodes) : [];
 	const waveOf = new Map<string, number>();
@@ -488,7 +488,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...graphNodes.flatMap((n) => [n.title ?? "", n.question ?? "", n.thinking ?? "", n.conclusion ?? ""]),
 		...(Array.isArray(record.clarifications)
 			? record.clarifications
-					.filter((c) => typeof c === "object" && c !== null)
+					.filter((c) => typeof c === "object" && c !== null && !Array.isArray(c))
 					.flatMap((c) => {
 						const opts = Array.isArray(c.options) ? c.options : [];
 						const def = typeof c.default === "string" ? c.default : undefined;
@@ -531,7 +531,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// after the same selector+installed sanitisation as graph-view.ts --
 		// never raw node.thinking via nodeStepTitles/splitRationaleSteps.
 		const cleanNode = crossCleanedNodes[nodeIndex] ?? node;
-		const [sanitizedThinking, sanitizedConclusion] = node.degraded
+		const [sanitizedThinking, sanitizedConclusion] = node.degraded || jointSplitPair
 			? (["", ""] as const)
 			: sanitizeNodePair(
 					typeof cleanNode.thinking === "string" ? cleanNode.thinking : "",
@@ -559,7 +559,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		return {
 			id: node.id,
 			// F-29: persisted titles carry the same steering risk as conclusions: sanitise through the selector+installed pair, never verbatim.
-			title: sanitizeInstalledText(
+			title: jointSplitPair ? "" : sanitizeInstalledText(
 				selectorCandidateText(typeof cleanNode.title === "string" ? cleanNode.title : ""),
 			),
 			kind: node.kind,
@@ -574,7 +574,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// F-27: a forged persisted record may carry null/non-object clarification
 	// entries; fail closed by dropping them instead of crashing on c.options.
 	const clarifications = (Array.isArray(record.clarifications) ? record.clarifications : [])
-		.filter((c) => typeof c === "object" && c !== null)
+		.filter((c) => typeof c === "object" && c !== null && !Array.isArray(c))
 		.map((c) => {
 			const options = Array.isArray(c.options) ? c.options : [];
 			// F-33: guard untrusted option labels/default before use in the view.

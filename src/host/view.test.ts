@@ -189,6 +189,8 @@ describe("buildPlanView", () => {
 		expect(view.nodes[0]?.steps.map((s) => s.title)).toEqual(["", ""]);
 		expect(view.clarifications[0]?.answer).toBeUndefined();
 		expect(view.fullPromptXml).toBeUndefined();
+		expect(view.nodes[0]?.title).toBe("");
+		expect(view.nodes[0]?.conclusion).toBeUndefined();
 		const clean = record();
 		clean.result.xml = xml;
 		expect(buildPlanView(clean, 0).fullPromptXml).toBe(xml);
