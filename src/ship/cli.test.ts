@@ -2,7 +2,17 @@
 // Copyright (C) 2026 SWC Studio
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { defaultStateDir, type SessionRecord } from "../claude/state.ts";
@@ -234,7 +244,7 @@ function seedPhases(phaseLoopDir: string, phases: PhaseName[]): void {
 const ship = (cmd: string, d: ShipDeps) => runShip([cmd, "--state", statePath, "--cwd", dir], d);
 
 /**
- * Records the review stage's passing audit for the fixture head (`abc`) in the session's phase record, the record a
+ * Records the review stage's passing audit for the fixture head (`abc1234`) in the session's phase record, the record a
  * passing `review` writes (`review:<sha>`). Seeds the phase loop to Verify first so the close can be accepted.
  */
 function recordPassingAudit(): void {
@@ -271,7 +281,7 @@ describe("state", () => {
 		const attempt = (at: number): ShipAttempt => ({
 			at,
 			step: "merge",
-			headSha: "abc",
+			headSha: "abc1234",
 			outcome: "waiting",
 			detail: `CI checks\npending ${at}`,
 		});
@@ -292,7 +302,7 @@ describe("state", () => {
 		expect(full?.attempts?.at(-1)).toEqual({
 			at: 59,
 			step: "merge",
-			headSha: "abc",
+			headSha: "abc1234",
 			outcome: "waiting",
 			detail: "CI checks pending 59",
 		});
@@ -795,7 +805,7 @@ describe("runShip", () => {
 			status: "completed",
 			score: 5,
 			comments: [],
-			headSha: "abc",
+			headSha: "abc1234",
 			at: 1,
 		};
 		writeShip(statePath, { pr: PR, phase: "pr-open", rounds: [waited] });
@@ -868,7 +878,7 @@ describe("runShip", () => {
 		writeShip(statePath, {
 			pr: PR,
 			rounds: [
-				{ source: "cli", status: "completed", score: 5, comments: [], headSha: "abc", at: 1 },
+				{ source: "cli", status: "completed", score: 5, comments: [], headSha: "abc1234", at: 1 },
 			],
 		});
 		const out = await ship("merge", deps({ status: { checks: "failing" } }));
@@ -892,12 +902,12 @@ describe("runShip", () => {
 		writeShip(statePath, {
 			pr: PR,
 			rounds: [
-				{ source: "cli", status: "completed", score: 5, comments: [], headSha: "abc", at: 1 },
+				{ source: "cli", status: "completed", score: 5, comments: [], headSha: "abc1234", at: 1 },
 			],
 		});
 		const out = await ship("merge", deps());
 		expect(out.output).toMatchObject({ ok: true, merged: true });
-		expect(calls).toEqual(["merge:squash:abc", "delete:feat", "sync:master"]);
+		expect(calls).toEqual(["merge:squash:abc1234", "delete:feat", "sync:master"]);
 		expect(readShip(statePath)).toMatchObject({ phase: "merged", mergedAt: 1000 });
 	});
 
@@ -908,8 +918,8 @@ describe("runShip", () => {
 		expect(calls).toEqual([
 			"push:feat",
 			"create:master<-feat",
-			"review:7:abc",
-			"merge:squash:abc",
+			"review:7:abc1234",
+			"merge:squash:abc1234",
 			"delete:feat",
 			"sync:master",
 		]);
@@ -921,7 +931,7 @@ describe("runShip", () => {
 		expect(calls).toEqual([]);
 		const needsFix = await ship("run", deps({ review: { score: 4 } }));
 		expect(needsFix.output.merge).toBeUndefined();
-		expect(calls).not.toContain("merge:squash:abc");
+		expect(calls).not.toContain("merge:squash:abc1234");
 	});
 
 	test("run reports ok false when its review step fails", async () => {
@@ -930,7 +940,7 @@ describe("runShip", () => {
 			status: "completed",
 			score: 5,
 			comments: [],
-			headSha: "abc",
+			headSha: "abc1234",
 			at: 1,
 		};
 		writeShip(statePath, { pr: PR, rounds: [round] });
@@ -959,7 +969,7 @@ describe("runShip", () => {
 		writeShip(statePath, {
 			pr: PR,
 			rounds: [
-				{ source: "cli", status: "completed", score: 5, comments: [], headSha: "abc", at: 1 },
+				{ source: "cli", status: "completed", score: 5, comments: [], headSha: "abc1234", at: 1 },
 			],
 		});
 		const out = await ship("review", deps({ head: "unpushed" }));
@@ -987,7 +997,7 @@ describe("runShip", () => {
 		expect(out.output).toMatchObject({ ok: true, ready: true });
 		expect(readShip(statePath)?.rounds).toMatchObject([
 			{ headSha: "other" },
-			{ headSha: "abc", score: 5 },
+			{ headSha: "abc1234", score: 5 },
 		]);
 	});
 
@@ -1006,7 +1016,7 @@ describe("runShip", () => {
 			status: "completed",
 			score: 5,
 			comments: [open],
-			headSha: "abc",
+			headSha: "abc1234",
 			at: 1,
 		};
 		writeShip(statePath, { pr: PR, rounds: [other, round] });
@@ -1022,7 +1032,7 @@ describe("runShip", () => {
 		expect(cleared.output).toMatchObject({ reused: true, ready: true, round: 2, comments: [] });
 		expect(readShip(statePath)?.rounds).toMatchObject([
 			{ headSha: "other" },
-			{ headSha: "abc", comments: [] },
+			{ headSha: "abc1234", comments: [] },
 		]);
 	});
 
@@ -1034,7 +1044,7 @@ describe("runShip", () => {
 			status: "completed",
 			score: 5,
 			comments: [open],
-			headSha: "abc",
+			headSha: "abc1234",
 			at: 1,
 		};
 		writeShip(statePath, { pr: PR, rounds: [round] });
@@ -1068,7 +1078,7 @@ describe("runShip", () => {
 			status: "completed",
 			score: 5,
 			comments: [],
-			headSha: "abc",
+			headSha: "abc1234",
 			at: 1,
 		};
 		writeShip(statePath, { pr: PR, rounds: [round] });
@@ -1095,14 +1105,14 @@ describe("runShip", () => {
 		writeShip(statePath, {
 			pr: PR,
 			phase: "pr-open",
-			pending: { headSha: "abc", source: "pr", since: 0, runId: "completed" },
+			pending: { headSha: "abc1234", source: "pr", since: 0, runId: "completed" },
 		});
 		const client = {
 			async call(name: string): Promise<unknown> {
 				if (name === "list_repositories")
 					return { repositories: [{ name: "o/r", remote: "github", defaultBranch: PR.base }] };
 				if (name === "list_code_reviews")
-					return { codeReviews: [{ id: "completed", commitSha: "abc", status: "COMPLETED" }] };
+					return { codeReviews: [{ id: "completed", commitSha: "abc1234", status: "COMPLETED" }] };
 				if (name === "get_code_review") return { codeReview: { body: "Confidence Score: 5/5" } };
 				throw new Error(`completed review must remain reusable, not call ${name}`);
 			},
@@ -1149,7 +1159,7 @@ describe("runShip", () => {
 			status: "completed",
 			score: 5,
 			comments: [open],
-			headSha: "abc",
+			headSha: "abc1234",
 			at: 1,
 		};
 		writeShip(statePath, { pr: PR, rounds: [round] });
@@ -1169,7 +1179,7 @@ describe("runShip", () => {
 		expect(out.output).toMatchObject({
 			ok: false,
 			ready: false,
-			reason: "local HEAD 1234567 differs from PR head abc; push your commits (or pull) first",
+			reason: "local HEAD 1234567 differs from PR head abc1234; push your commits (or pull) first",
 			next: "git push, then run review again",
 		});
 		expect(calls).toEqual([]);
@@ -1207,7 +1217,7 @@ describe("runShip", () => {
 			expect(readShip(statePath)).toMatchObject({
 				phase: "needs-fixes",
 				rounds: [{ headSha: "old" }],
-				pending: { headSha: "abc", source: "cli", since: 2000, runId: "run-1" },
+				pending: { headSha: "abc1234", source: "cli", since: 2000, runId: "run-1" },
 			});
 		});
 
@@ -1215,7 +1225,7 @@ describe("runShip", () => {
 			writeShip(statePath, { pr: PR, pending: { headSha: "old", source: "cli", since: 1 } });
 			await ship("review", deps({ review: pendingReview, now: 5000 }));
 			expect(readShip(statePath)?.pending).toEqual({
-				headSha: "abc",
+				headSha: "abc1234",
 				source: "cli",
 				since: 5000,
 				runId: "run-1",
@@ -1226,18 +1236,18 @@ describe("runShip", () => {
 			writeShip(statePath, {
 				pr: PR,
 				phase: "pr-open",
-				pending: { headSha: "abc", source: "cli", since: 2000, runId: "run-1" },
+				pending: { headSha: "abc1234", source: "cli", since: 2000, runId: "run-1" },
 			});
 			const out = await ship("review", deps({ review: pendingReview, now: 3001 }));
 			expect(out.output).toMatchObject({ status: "timeout", round: 1, ready: false });
 			const state = readShip(statePath);
-			expect(state?.rounds).toMatchObject([{ status: "timeout", headSha: "abc" }]);
+			expect(state?.rounds).toMatchObject([{ status: "timeout", headSha: "abc1234" }]);
 			expect(state?.pending).toBeUndefined();
 			expect(state?.phase).toBe("needs-fixes");
 		});
 
 		test("a tool error that persists to the timeout stays in the timed-out round's error", async () => {
-			writeShip(statePath, { pr: PR, pending: { headSha: "abc", source: "pr", since: 2000 } });
+			writeShip(statePath, { pr: PR, pending: { headSha: "abc1234", source: "pr", since: 2000 } });
 			const failing = {
 				...pendingReview,
 				source: "pr" as const,
@@ -1260,7 +1270,7 @@ describe("runShip", () => {
 		});
 
 		test("a terminal result clears it", async () => {
-			writeShip(statePath, { pr: PR, pending: { headSha: "abc", source: "cli", since: 900 } });
+			writeShip(statePath, { pr: PR, pending: { headSha: "abc1234", source: "cli", since: 900 } });
 			const out = await ship("review", deps());
 			expect(out.output).toMatchObject({ ready: true, round: 1 });
 			expect(readShip(statePath)?.pending).toBeUndefined();
@@ -1271,7 +1281,7 @@ describe("runShip", () => {
 			expect(out.output.next).toBe(
 				"Greptile review still running; run review again (safe to repeat, it resumes the same review)",
 			);
-			expect(calls).toEqual(["push:feat", "create:master<-feat", "review:7:abc"]);
+			expect(calls).toEqual(["push:feat", "create:master<-feat", "review:7:abc1234"]);
 		});
 	});
 
@@ -1294,7 +1304,7 @@ describe("runShip", () => {
 		writeShip(statePath, {
 			pr: PR,
 			rounds: [
-				{ source: "cli", status: "failed", score: null, comments: [], headSha: "abc", at: 1 },
+				{ source: "cli", status: "failed", score: null, comments: [], headSha: "abc1234", at: 1 },
 			],
 		});
 		const out = await ship(
@@ -1305,7 +1315,7 @@ describe("runShip", () => {
 			}),
 		);
 		expect(String(out.output.next)).toBe(
-			"stop: Greptile review timed out 2 times on abc (ship.reviewRetries 1)",
+			"stop: Greptile review timed out 2 times on abc1234 (ship.reviewRetries 1)",
 		);
 		expect(readShip(statePath)?.phase).toBe("blocked");
 		expect(comments).toHaveLength(1);
@@ -1356,7 +1366,7 @@ describe("runShip", () => {
 			expect(comments).toEqual([]);
 			const second = await ship("review", retryOnce);
 			const reason =
-				"Greptile review failed 2 times on abc (ship.reviewRetries 1): Greptile review FAILED";
+				"Greptile review failed 2 times on abc1234 (ship.reviewRetries 1): Greptile review FAILED";
 			expect(second.output).toMatchObject({
 				blocked: true,
 				failedRounds: 0,
@@ -1365,7 +1375,7 @@ describe("runShip", () => {
 			expect(readShip(statePath)).toMatchObject({ phase: "blocked", blockedReason: reason });
 			expect(comments).toHaveLength(1);
 			expect(comments[0]).toContain("Attempts:");
-			expect(comments[0]).toContain("review abc failed - Greptile review FAILED");
+			expect(comments[0]).toContain("review abc1234 failed — Greptile review FAILED");
 		});
 	});
 
@@ -1431,7 +1441,7 @@ describe("runShip", () => {
 			status: "failed",
 			score: null,
 			comments: [],
-			headSha: "abc",
+			headSha: "abc1234",
 			error: "no score",
 			at: 1,
 		};
@@ -1457,12 +1467,12 @@ describe("runShip", () => {
 		writeShip(statePath, {
 			pr: PR,
 			rounds: [
-				{ source: "cli", status: "completed", score: 5, comments: [], headSha: "abc", at: 1 },
+				{ source: "cli", status: "completed", score: 5, comments: [], headSha: "abc1234", at: 1 },
 			],
 		});
 		const out = await ship("merge", deps({ methods: ["rebase"], config: { deleteBranch: false } }));
 		expect(out.output.method).toBe("rebase");
-		expect(calls).toEqual(["merge:rebase:abc"]);
+		expect(calls).toEqual(["merge:rebase:abc1234"]);
 	});
 
 	describe("local branch when the remote branch is kept", () => {
@@ -1474,8 +1484,8 @@ describe("runShip", () => {
 			recordPassingAudit();
 			const out = await ship("merge", deps({ config: { deleteBranch: false } }));
 			expect(out.output).toMatchObject({ merged: true, localBranch: "deleted" });
-			expect(localBranchCalls).toEqual([{ branch: "feat", headSha: "abc" }]);
-			expect(calls).toEqual(["merge:squash:abc"]);
+			expect(localBranchCalls).toEqual([{ branch: "feat", headSha: "abc1234" }]);
+			expect(calls).toEqual(["merge:squash:abc1234"]);
 		});
 
 		test("kept: the reason is recorded and the merge still succeeds", async () => {
@@ -1515,7 +1525,7 @@ describe("runShip", () => {
 			const out = await ship("merge", deps());
 			expect(out.output).not.toHaveProperty("localBranch");
 			expect(localBranchCalls).toEqual([]);
-			expect(calls).toEqual(["merge:squash:abc", "delete:feat", "sync:master"]);
+			expect(calls).toEqual(["merge:squash:abc1234", "delete:feat", "sync:master"]);
 		});
 	});
 
@@ -1533,7 +1543,7 @@ describe("runShip", () => {
 			);
 			expect(out.output).toMatchObject({ ok: true, merged: true, next: "run ultrathink-sync" });
 			expect(sleeps).toEqual([10, 15]);
-			expect(calls).toEqual(["merge:squash:abc", "delete:feat", "sync:master"]);
+			expect(calls).toEqual(["merge:squash:abc1234", "delete:feat", "sync:master"]);
 			expect(outcomes()).toEqual(["merged"]);
 			expect(readShip(statePath)?.waiting).toBeUndefined();
 		});
@@ -1554,7 +1564,7 @@ describe("runShip", () => {
 			expect(first.output.blocked).toBeUndefined();
 			expect(readShip(statePath)).toMatchObject({
 				phase: "pr-open",
-				waiting: { headSha: "abc", since: 1000 },
+				waiting: { headSha: "abc1234", since: 1000 },
 			});
 			expect(readShip(statePath)?.blockedReason).toBeUndefined();
 			expect(outcomes()).toEqual(["waiting"]);
@@ -1569,13 +1579,13 @@ describe("runShip", () => {
 				commented: true,
 			});
 			expect(String(late.output.reason)).toStartWith("merge still not possible after ");
-			expect(String(late.output.reason)).toEndWith(" min on abc: CI checks pending");
+			expect(String(late.output.reason)).toEndWith(" min on abc1234: CI checks pending");
 			expect(readShip(statePath)?.phase).toBe("blocked");
 			expect(outcomes()).toEqual(["waiting", "blocked"]);
 			expect(comments).toHaveLength(1);
 			expect(comments[0]).toContain("merge still not possible");
 			expect(comments[0]).toContain("Attempts:");
-			expect(comments[0]).toContain("merge abc waiting - CI checks pending (6 poll(s))");
+			expect(comments[0]).toContain("merge abc1234 waiting — CI checks pending (6 poll(s))");
 			await ship("merge", pending);
 			expect(comments).toHaveLength(1);
 			expect(calls.some((c) => c.startsWith("merge:"))).toBe(false);
@@ -1589,8 +1599,8 @@ describe("runShip", () => {
 			);
 			expect(out.output).toMatchObject({ ok: true, merged: true });
 			expect(calls.filter((c) => c.startsWith("merge:"))).toEqual([
-				"merge:squash:abc",
-				"merge:squash:abc",
+				"merge:squash:abc1234",
+				"merge:squash:abc1234",
 			]);
 			expect(sleeps).toEqual([10]);
 			expect(readShip(statePath)?.attempts).toMatchObject([
@@ -1759,8 +1769,8 @@ describe("runShip", () => {
 			expect(calls).toEqual([
 				"push:feat",
 				"create:master<-feat",
-				"review:7:abc",
-				"merge:squash:abc",
+				"review:7:abc1234",
+				"merge:squash:abc1234",
 				"delete:feat",
 				"sync:master",
 			]);
@@ -2134,7 +2144,7 @@ describe("merge approval for the local-CLI reviewers", () => {
 		status: "completed",
 		score: 5,
 		comments: [],
-		headSha: "abc",
+		headSha: "abc1234",
 		at: 1,
 	});
 	const merge = (d: ShipDeps, ...flags: string[]) =>
@@ -2156,7 +2166,7 @@ describe("merge approval for the local-CLI reviewers", () => {
 		writeShip(statePath, { pr: PR, phase: "ready", rounds: [passed()] });
 		const out = await merge(deps({ config: { reviewer: "claude" } }), "--approve");
 		expect(out.output).toMatchObject({ ok: true, merged: true });
-		expect(calls).toEqual(["merge:squash:abc", "delete:feat", "sync:master"]);
+		expect(calls).toEqual(["merge:squash:abc1234", "delete:feat", "sync:master"]);
 	});
 
 	test("a passing Muse review never merges on its own, and merges with --approve", async () => {
@@ -2176,7 +2186,7 @@ describe("merge approval for the local-CLI reviewers", () => {
 		writeShip(statePath, { pr: PR, phase: "ready", rounds: [passed()] });
 		const out = await merge(deps({ config: { reviewer: "greptile" } }));
 		expect(out.output).toMatchObject({ ok: true, merged: true });
-		expect(calls).toEqual(["merge:squash:abc", "delete:feat", "sync:master"]);
+		expect(calls).toEqual(["merge:squash:abc1234", "delete:feat", "sync:master"]);
 	});
 });
 
@@ -2196,11 +2206,11 @@ describe("reviewer none waiver and CodeRabbit reviewer", () => {
 		expect(calls.filter((c) => c.startsWith("review:"))).toEqual([]);
 		const state = readShip(statePath);
 		expect(state?.rounds).toEqual([]);
-		expect(state?.reviewWaiver).toMatchObject({ reviewer: "none", headSha: "abc" });
+		expect(state?.reviewWaiver).toMatchObject({ reviewer: "none", headSha: "abc1234" });
 		expect(state?.attempts?.at(-1)).toMatchObject({
 			step: "review",
 			outcome: "waived",
-			headSha: "abc",
+			headSha: "abc1234",
 		});
 		const merged = await ship("merge", d);
 		expect(merged.output).toMatchObject({ ok: true, merged: true });
@@ -2318,7 +2328,7 @@ describe("merge phase gate", () => {
 		expect(out.output).toMatchObject({
 			ok: false,
 			merged: false,
-			reason: "no recorded audit for review:abc",
+			reason: "no recorded audit for review:abc1234",
 		});
 		expect(String(out.output.next)).toContain("run review again");
 		expect(mergeCalls()).toEqual([]);
@@ -2331,27 +2341,27 @@ describe("merge phase gate", () => {
 		expect(review.output).toMatchObject({ ok: true, status: "completed" });
 		expect(phaseRecord()?.audits).toEqual([
 			{
-				id: "review:abc",
+				id: "review:abc1234",
 				kind: "validation",
 				result: "pass",
 				recordedAt: CLOCK_AT,
-				evidenceRef: "review:abc",
+				evidenceRef: "review:abc1234",
 			},
 		]);
 		expect(phaseRecord()?.transitions).toContainEqual(
 			expect.objectContaining({
-				event: "recordAudit(review:abc)",
+				event: "recordAudit(review:abc1234)",
 				at: CLOCK_AT,
 				accepted: true,
 				source: "ship",
-				traceId: "s:recordAudit(review:abc)",
+				traceId: "s:recordAudit(review:abc1234)",
 			}),
 		);
 		const out = await ship("merge", deps());
 		expect(out.output).toMatchObject({ ok: true, merged: true });
 		expect(phaseRecord()?.closedBy).toEqual({
 			kind: "validation",
-			recordId: "review:abc",
+			recordId: "review:abc1234",
 			recordedAt: CLOCK_AT,
 		});
 	});
@@ -2371,7 +2381,7 @@ describe("merge phase gate", () => {
 		expect(out.output).toMatchObject({
 			ok: false,
 			merged: false,
-			reason: "no recorded audit for review:abc",
+			reason: "no recorded audit for review:abc1234",
 		});
 		expect(mergeCalls()).toEqual([]);
 	});
@@ -2398,17 +2408,17 @@ describe("merge phase gate", () => {
 		expect(phaseRecord()?.runtimeSessionId).toBe("s");
 		const out = await ship("merge", deps());
 		expect(out.output).toMatchObject({ ok: true, merged: true });
-		expect(mergeCalls()).toEqual(["merge:squash:abc"]);
+		expect(mergeCalls()).toEqual(["merge:squash:abc1234"]);
 	});
 
 	test("with a recorded Verify and a passing review the merge closes the phase on the review's head", async () => {
 		await reviewStage();
 		const out = await ship("merge", deps());
 		expect(out.output).toMatchObject({ ok: true, merged: true });
-		expect(mergeCalls()).toEqual(["merge:squash:abc"]);
+		expect(mergeCalls()).toEqual(["merge:squash:abc1234"]);
 		expect(phaseRecord()).toMatchObject({
 			phaseOrder: ["Discuss", "Plan", "Execute", "Verify", "Ship"],
-			closedBy: { kind: "validation", recordId: "review:abc" },
+			closedBy: { kind: "validation", recordId: "review:abc1234" },
 		});
 	});
 
@@ -2486,12 +2496,12 @@ describe("merge phase gate", () => {
 			"GitHub audit is down",
 		);
 		expect(out.output).toMatchObject({ ok: true, merged: true });
-		expect(mergeCalls()).toEqual(["merge:squash:abc"]);
+		expect(mergeCalls()).toEqual(["merge:squash:abc1234"]);
 		expect(phaseRecord()).toMatchObject({
-			closedBy: { kind: "override", recordId: "override:abc", recordedAt: CLOCK_AT },
+			closedBy: { kind: "override", recordId: "override:abc1234", recordedAt: CLOCK_AT },
 			overrides: [
 				{
-					decisionId: "override:abc",
+					decisionId: "override:abc1234",
 					owner: "alice",
 					decidedAt: CLOCK_AT,
 					reason: "GitHub audit is down",
@@ -2502,14 +2512,27 @@ describe("merge phase gate", () => {
 	});
 
 	test("an empty owner-override reason, or one without --owner, is refused: nothing is merged or recorded", async () => {
-		for (const reason of ["", "   "]) {
-			const out = await withFlags("merge", deps(), "--owner", "alice", "--owner-override", reason);
-			expect(out.code).toBe(2);
-			expect(out.output).toMatchObject({
-				ok: false,
-				error: "--owner-override needs a non-empty reason",
-			});
-		}
+		// An explicitly empty value is refused by the flag layer (F-9); a whitespace-only
+		// value reaches the semantic check, which refuses it as an empty reason. Both refuse.
+		const emptyValue = await withFlags("merge", deps(), "--owner", "alice", "--owner-override", "");
+		expect(emptyValue.code).toBe(2);
+		expect(emptyValue.output).toMatchObject({
+			ok: false,
+			error: "--owner-override needs a value",
+		});
+		const blankReason = await withFlags(
+			"merge",
+			deps(),
+			"--owner",
+			"alice",
+			"--owner-override",
+			"   ",
+		);
+		expect(blankReason.code).toBe(2);
+		expect(blankReason.output).toMatchObject({
+			ok: false,
+			error: "--owner-override needs a non-empty reason",
+		});
 		const unowned = await withFlags("merge", deps(), "--owner-override", "GitHub audit is down");
 		expect(unowned.code).toBe(2);
 		expect(unowned.output).toMatchObject({
@@ -2612,7 +2635,7 @@ describe("merge phase gate", () => {
 		expect(first.output).toMatchObject({ ok: false, merged: false, waiting: true });
 		const rerun = await ship("merge", deps());
 		expect(rerun.output).toMatchObject({ ok: true, merged: true });
-		expect(mergeCalls()).toEqual(["merge:squash:abc", "merge:squash:abc"]);
+		expect(mergeCalls()).toEqual(["merge:squash:abc1234", "merge:squash:abc1234"]);
 		expect(phaseRecord()).toMatchObject({ shipStarts: 1, operatorConfirmations: 1 });
 	});
 
@@ -2623,7 +2646,7 @@ describe("merge phase gate", () => {
 		const out = await ship("merge", deps({ status: { headSha: "def" } }));
 		expect(out.output).toMatchObject({ ok: false, merged: false, blocked: true });
 		expect(String(out.output.reason)).toContain("a human must confirm review:def");
-		expect(mergeCalls()).toEqual(["merge:squash:abc"]);
+		expect(mergeCalls()).toEqual(["merge:squash:abc1234"]);
 		expect(readShip(statePath)?.phase).toBe("blocked");
 	});
 
@@ -2643,8 +2666,8 @@ describe("merge phase gate", () => {
 		writeFileSync(`${phaseDir()}.lock`, "live-holder");
 		const out = await ship("merge", deps());
 		expect(out.output).toMatchObject({ ok: true, merged: true });
-		expect(mergeCalls()).toEqual(["merge:squash:abc"]);
-		expect(phaseRecord()?.closedBy).toMatchObject({ recordId: "review:abc" });
+		expect(mergeCalls()).toEqual(["merge:squash:abc1234"]);
+		expect(phaseRecord()?.closedBy).toMatchObject({ recordId: "review:abc1234" });
 	});
 
 	test("a transient phase record race retries instead of blocking", async () => {
@@ -2674,7 +2697,7 @@ describe("merge phase gate", () => {
 			phaseLoopStore: flaky,
 		});
 		expect(out.output).toMatchObject({ ok: true, merged: true });
-		expect(phaseRecord()?.closedBy).toMatchObject({ recordId: "review:abc" });
+		expect(phaseRecord()?.closedBy).toMatchObject({ recordId: "review:abc1234" });
 	});
 
 	test("ship resolve clears the phase's open HTIL entry with the owner's evidence, and the merge then proceeds", async () => {
@@ -2719,7 +2742,7 @@ describe("merge phase gate", () => {
 		]);
 		const merged = await ship("merge", deps());
 		expect(merged.output).toMatchObject({ ok: true, merged: true });
-		expect(mergeCalls()).toEqual(["merge:squash:abc"]);
+		expect(mergeCalls()).toEqual(["merge:squash:abc1234"]);
 	});
 
 	test("a verification that turns human_needed after the review settled opens its HTIL entry at the merge gate and refuses the merge", async () => {
@@ -2758,7 +2781,7 @@ describe("merge phase gate", () => {
 		// The first confirmation succeeds, and GitHub fails the merge transiently: the head is confirmed but not merged.
 		const first = await transientMerge();
 		expect(first.output).toMatchObject({ ok: false, merged: false, waiting: true });
-		expect(mergeCalls()).toEqual(["merge:squash:abc"]);
+		expect(mergeCalls()).toEqual(["merge:squash:abc1234"]);
 		// A verify run writes human_needed after the confirmation: no entry is recorded yet.
 		writeFileSync(verification, "---\nstatus: human_needed\n---\nCheck the live rollout.\n");
 		expect(phaseRecord()?.humanItems ?? []).toEqual([]);
@@ -2768,7 +2791,7 @@ describe("merge phase gate", () => {
 			merged: false,
 			reason: "open HTIL entry verification:01-core",
 		});
-		expect(mergeCalls()).toEqual(["merge:squash:abc"]);
+		expect(mergeCalls()).toEqual(["merge:squash:abc1234"]);
 		expect(phaseRecord()?.humanItems).toEqual([
 			{
 				id: "verification:01-core",
@@ -2799,7 +2822,7 @@ describe("merge phase gate", () => {
 			merged: false,
 			reason: "open HTIL entry verification:01-core",
 		});
-		expect(mergeCalls()).toEqual(["merge:squash:abc"]);
+		expect(mergeCalls()).toEqual(["merge:squash:abc1234"]);
 		// The owner resolves the entry on the same head.
 		const resolved = await withFlags(
 			"resolve",
@@ -2833,7 +2856,7 @@ describe("merge phase gate", () => {
 		// The next same-head retry is no longer refused by HTIL: it merges.
 		const merged = await ship("merge", deps());
 		expect(merged.output).toMatchObject({ ok: true, merged: true });
-		expect(mergeCalls()).toEqual(["merge:squash:abc", "merge:squash:abc"]);
+		expect(mergeCalls()).toEqual(["merge:squash:abc1234", "merge:squash:abc1234"]);
 	});
 
 	test("ship resolve refuses without evidence, and refuses a phase with no open entry; nothing is written", async () => {
@@ -3083,7 +3106,7 @@ describe("phase repair-runtime", () => {
 		const out = await ship("merge", deps());
 		expect(out.output.reason).not.toBe("runtime is not connected");
 		expect(out.output).toMatchObject({ ok: true, merged: true });
-		expect(calls.filter((call) => call.startsWith("merge:"))).toEqual(["merge:squash:abc"]);
+		expect(calls.filter((call) => call.startsWith("merge:"))).toEqual(["merge:squash:abc1234"]);
 	});
 });
 
@@ -3198,7 +3221,11 @@ describe("session↔PR binding commands", () => {
 	afterEach(() => {
 		// F-4: the anchor key lives in the state dir's parent (hashed name);
 		// remove it before restoring the env so it does not leak into $HOME.
-		try { rmSync(anchorKeyPathForTest(), { force: true }); } catch { /* already gone */ }
+		try {
+			rmSync(anchorKeyPathForTest(), { force: true });
+		} catch {
+			/* already gone */
+		}
 		if (prevStateDir === undefined) delete process.env.ULTRATHINK_STATE_DIR;
 		else process.env.ULTRATHINK_STATE_DIR = prevStateDir;
 		rmSync(bindStateDir, { recursive: true, force: true });
@@ -3241,12 +3268,22 @@ describe("session↔PR binding commands", () => {
 		const pstat = lstatSync(bindStateDir);
 		const keyPath = anchorKeyPathForTest();
 		let keyHex: string;
-		try { keyHex = readFileSync(keyPath, "utf8").trim(); } catch {
+		try {
+			keyHex = readFileSync(keyPath, "utf8").trim();
+		} catch {
 			keyHex = randomBytes(32).toString("hex");
 			writeFileSync(keyPath, `${keyHex}\n`, { mode: 0o600 });
 		}
-		const core = { dev: dstat.dev, ino: dstat.ino, real: realpathSync(sdir), pdev: pstat.dev, pino: pstat.ino };
-		const mac = createHmac("sha256", Buffer.from(keyHex, "hex")).update(`${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`).digest("hex");
+		const core = {
+			dev: dstat.dev,
+			ino: dstat.ino,
+			real: realpathSync(sdir),
+			pdev: pstat.dev,
+			pino: pstat.ino,
+		};
+		const mac = createHmac("sha256", Buffer.from(keyHex, "hex"))
+			.update(`${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`)
+			.digest("hex");
 		writeFileSync(
 			join(bindStateDir, ".sessions-anchor.json"),
 			`${JSON.stringify({ ...core, mac })}\n`,
@@ -3630,10 +3667,25 @@ describe("session↔PR binding commands", () => {
 		expect(readShip(bindPath())?.pr).toBeUndefined();
 		// Base comes from GitHub, not the omitted --base 'main' default.
 		const devBase = await runShip(bindArgv(), deps({ status: { base: "develop" } }));
-		expect(devBase.output).toMatchObject({ ok: true, done: true, pr: { number: 7, base: "develop" } });
+		expect(devBase.output).toMatchObject({
+			ok: true,
+			done: true,
+			pr: { number: 7, base: "develop" },
+		});
 		// --replace with a third-party PR does not displace the legitimate binding.
 		const displaced = await runShip(
-			["bind", "--state", bindPath(), "--repo", "o/r", "--pr", "8", "--head", "def5678", "--replace"],
+			[
+				"bind",
+				"--state",
+				bindPath(),
+				"--repo",
+				"o/r",
+				"--pr",
+				"8",
+				"--head",
+				"def5678",
+				"--replace",
+			],
 			deps({ status: { author: "mallory", headSha: "def5678" } }),
 		);
 		expect(displaced.output).toMatchObject({ ok: false });
@@ -3762,10 +3814,16 @@ describe("session↔PR binding commands", () => {
 			["mark-merged", "--state", bindPath()],
 			deps({ status: { state: "MERGED", headSha: "abc1234" }, authUser: "mallory" }),
 		);
-		expect(otherSession.output).toMatchObject({ ok: false, reason: "PR merge not verified on GitHub" });
+		expect(otherSession.output).toMatchObject({
+			ok: false,
+			reason: "PR merge not verified on GitHub",
+		});
 		const transferred = await runShip(
 			["mark-merged", "--state", bindPath()],
-			deps({ status: { state: "MERGED", headSha: "abc1234", author: "mallory" }, authUser: "mallory" }),
+			deps({
+				status: { state: "MERGED", headSha: "abc1234", author: "mallory" },
+				authUser: "mallory",
+			}),
 		);
 		expect(transferred.output).toMatchObject({ ok: false });
 		// Recorded-author continuity alone is insufficient: the authenticated user is always required.
@@ -3778,7 +3836,13 @@ describe("session↔PR binding commands", () => {
 		seedSession({
 			phase: "pr-open",
 			rounds: [],
-			pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" },
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "main",
+				repo: "o/r",
+			},
 			updatedAt: 1,
 		});
 		const legacyOther = await runShip(
@@ -3807,16 +3871,17 @@ describe("session↔PR binding commands", () => {
 
 	test("bind accepts headRepo==repo without isCrossRepository, and a currentUser-only fake", async () => {
 		seedSession();
-		const noCross = await runShip(
-			bindArgv(),
-			deps({ status: { isCrossRepository: undefined } }),
-		);
+		const noCross = await runShip(bindArgv(), deps({ status: { isCrossRepository: undefined } }));
 		expect(noCross.output).toMatchObject({ ok: true, done: true, pr: { number: 7 } });
 		seedSession();
 		const base = deps();
 		const aliasOnly: ShipDeps = {
 			...base,
-			github: (cwd) => ({ ...base.github(cwd), authenticatedUser: undefined, currentUser: () => "dev" }),
+			github: (cwd) => ({
+				...base.github(cwd),
+				authenticatedUser: undefined,
+				currentUser: () => "dev",
+			}),
 		};
 		expect((await runShip(bindArgv(), aliasOnly)).output).toMatchObject({ ok: true, done: true });
 	});
@@ -3845,7 +3910,11 @@ describe("session↔PR binding commands", () => {
 			updatedAt: 1,
 		});
 		const rebound = await runShip(bindArgv(), deps({ status: { base: undefined } }));
-		expect(rebound.output).toMatchObject({ ok: true, done: true, pr: { number: 7, base: "develop" } });
+		expect(rebound.output).toMatchObject({
+			ok: true,
+			done: true,
+			pr: { number: 7, base: "develop" },
+		});
 	});
 
 	test("F-4/F-5/F-6: corrective mark-merged repairs forged provenance, writers use deps.now(), whole-call sessions swap fails", async () => {
@@ -3859,36 +3928,97 @@ describe("session↔PR binding commands", () => {
 		seedSession({
 			phase: "merged",
 			rounds: [],
-			pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" },
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "main",
+				repo: "o/r",
+				author: "dev",
+			},
 			mergedAt: 123,
-			attempts: [{ at: 9, step: "merge", headSha: "abc1234", outcome: "passed", detail: `merge ${"e".repeat(40)}` }],
+			attempts: [
+				{
+					at: 9,
+					step: "merge",
+					headSha: "abc1234",
+					outcome: "passed",
+					detail: `merge ${"e".repeat(40)}`,
+				},
+			],
 			updatedAt: 5,
 		});
 		const markNow = 1_800_000_000_000;
 		const repaired = await runShip(
 			["mark-merged", "--state", bindPath()],
-			deps({ now: markNow, status: { state: "MERGED", headSha: "abc1234", mergedAt: mergedIso, mergeSha: "d".repeat(40) } }),
+			deps({
+				now: markNow,
+				status: {
+					state: "MERGED",
+					headSha: "abc1234",
+					mergedAt: mergedIso,
+					mergeSha: "d".repeat(40),
+				},
+			}),
 		);
-		expect(repaired.output).toMatchObject({ ok: true, done: true, already: true, mergedAt: 1_700_000_000_000 });
+		expect(repaired.output).toMatchObject({
+			ok: true,
+			done: true,
+			already: true,
+			mergedAt: 1_700_000_000_000,
+		});
 		expect(readShip(bindPath())?.mergedAt).toBe(1_700_000_000_000);
 		expect(readShip(bindPath())?.updatedAt).toBe(markNow);
 		expect(readShip(bindPath())?.attempts?.[0]?.detail).toBe(`merge ${"d".repeat(40)}`);
 		// F-5: pin via a legitimate call, swap the whole sessions dir for a look-alike, undo.
 		seedSession();
-		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true });
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+			ok: true,
+		});
 		const aside = join(bindStateDir, "sessions-aside");
 		renameSync(sessionsDir(), aside);
 		mkdirSync(sessionsDir(), { recursive: true });
-		writeFileSync(bindPath(), JSON.stringify({ sessionId: "s", workRepos: ["o/r"], ship: { phase: "pr-open", rounds: [], pr: { number: 7, repo: "o/r", head: "abc1234", base: "main", url: "https://github.com/o/r/pull/7" }, updatedAt: 1 } }));
+		writeFileSync(
+			bindPath(),
+			JSON.stringify({
+				sessionId: "s",
+				workRepos: ["o/r"],
+				ship: {
+					phase: "pr-open",
+					rounds: [],
+					pr: {
+						number: 7,
+						repo: "o/r",
+						head: "abc1234",
+						base: "main",
+						url: "https://github.com/o/r/pull/7",
+					},
+					updatedAt: 1,
+				},
+			}),
+		);
 		try {
-			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
-			expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ ok: false });
+			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+				ok: false,
+			});
+			expect(
+				(
+					await runShip(
+						["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+						deps(),
+					)
+				).output,
+			).toMatchObject({ ok: false });
 			expect((await runShip(bindArgv(), deps())).output).toMatchObject({ ok: false });
 		} finally {
 			rmSync(sessionsDir(), { recursive: true, force: true });
 			renameSync(aside, sessionsDir());
 		}
-		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toEqual({ ok: true, done: true, pr: null });
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toEqual({
+			ok: true,
+			done: true,
+			pr: null,
+		});
 	});
 
 	test("F-6: mark-merged with no bound PR refuses without GitHub verification or a locked write", async () => {
@@ -3941,17 +4071,30 @@ describe("session↔PR binding commands", () => {
 			done: true,
 			matches: [{ session: "s", where: "current" }],
 		});
-		// F-7: an author-less ref carries no bind-time author continuity; bound/find must not
-		// report it verified on status.author === authenticatedUser alone.
+		// F-7: an author-less ref carries no bind-time author continuity; bound must not
+		// report it verified on status.author === authenticatedUser alone. Find follows
+		// mark-merged instead (F-8): a legacy author-less entry still matches when GitHub
+		// corroborates it (head + url repo + status.author === authenticated user).
 		{
-			const rec = JSON.parse(readFileSync(bindPath(), "utf8")) as { ship: { pr: Record<string, unknown> } };
+			const rec = JSON.parse(readFileSync(bindPath(), "utf8")) as {
+				ship: { pr: Record<string, unknown> };
+			};
 			delete rec.ship.pr.author;
 			writeFileSync(bindPath(), JSON.stringify(rec));
 		}
-		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
-		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+			ok: false,
+		});
+		expect(
+			(
+				await runShip(
+					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+					deps(),
+				)
+			).output,
+		).toMatchObject({
 			ok: true,
-			matches: [],
+			matches: [{ session: "s", where: "current" }],
 		});
 	});
 
@@ -4102,7 +4245,13 @@ describe("session↔PR binding commands", () => {
 		seedSession({
 			phase: "pr-open",
 			rounds: [],
-			pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "", repo: "o/r" },
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "",
+				repo: "o/r",
+			},
 			updatedAt: 1,
 		});
 		const unprovenBase = await runShip(
@@ -4115,7 +4264,9 @@ describe("session↔PR binding commands", () => {
 
 	test("F-4/F-7: a deleted-and-recreated sessions dir re-pins in-process and the persistent anchor tracks it", async () => {
 		seedSession();
-		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true });
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+			ok: true,
+		});
 		const anchor = JSON.parse(readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8"));
 		const dirStat = lstatSync(sessionsDir());
 		expect(anchor).toMatchObject({ dev: dirStat.dev, ino: dirStat.ino });
@@ -4124,7 +4275,13 @@ describe("session↔PR binding commands", () => {
 		seedSession({
 			phase: "pr-open",
 			rounds: [],
-			pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" },
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "main",
+				repo: "o/r",
+			},
 			updatedAt: 1,
 		});
 		// F-6: a recreated sessions dir (new inode) no longer re-anchors automatically — the seedSession-written anchor above names it, so first prove mismatch fails closed by corrupting to the old inode, then reset recovers.
@@ -4142,13 +4299,40 @@ describe("session↔PR binding commands", () => {
 			const fdir = join(fresh, "sessions");
 			mkdirSync(fdir, { recursive: true });
 			const fpath = join(fdir, "s.json");
-			writeFileSync(fpath, JSON.stringify({ sessionId: "s", at: 1, workRepos: ["o/r"], ship: { phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 } }));
+			writeFileSync(
+				fpath,
+				JSON.stringify({
+					sessionId: "s",
+					at: 1,
+					workRepos: ["o/r"],
+					ship: {
+						phase: "pr-open",
+						rounds: [],
+						pr: {
+							number: 7,
+							url: "https://github.com/o/r/pull/7",
+							head: "abc1234",
+							base: "main",
+							repo: "o/r",
+							author: "dev",
+						},
+						updatedAt: 1,
+					},
+				}),
+			);
 			// F-5/F-6: fresh install (no anchor, no key) never auto-bootstraps from whatever dir sits at the pathname; only the one-shot operator reset anchors it.
-			expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({ ok: false });
+			expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({
+				ok: false,
+			});
 			process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
 			try {
-				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({ ok: true, pr: { number: 7 } });
-			} finally { delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET; }
+				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({
+					ok: true,
+					pr: { number: 7 },
+				});
+			} finally {
+				delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
+			}
 		} finally {
 			process.env.ULTRATHINK_STATE_DIR = bindStateDir;
 			rmSync(fresh, { recursive: true, force: true });
@@ -4168,7 +4352,27 @@ describe("session↔PR binding commands", () => {
 					prStatus: (n, repo) => {
 						rmSync(sessionsDir(), { recursive: true, force: true });
 						mkdirSync(sessionsDir(), { recursive: true });
-						writeFileSync(bindPath(), JSON.stringify({ sessionId: "s", at: 1, workRepos: ["o/r"], ship: { phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 } }));
+						writeFileSync(
+							bindPath(),
+							JSON.stringify({
+								sessionId: "s",
+								at: 1,
+								workRepos: ["o/r"],
+								ship: {
+									phase: "pr-open",
+									rounds: [],
+									pr: {
+										number: 7,
+										url: "https://github.com/o/r/pull/7",
+										head: "abc1234",
+										base: "main",
+										repo: "o/r",
+										author: "dev",
+									},
+									updatedAt: 1,
+								},
+							}),
+						);
 						return inner.prStatus(n, repo);
 					},
 				};
@@ -4177,20 +4381,63 @@ describe("session↔PR binding commands", () => {
 		expect((await runShip(bindArgv(), racing)).output).toMatchObject({ ok: false });
 		const after = JSON.parse(readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8"));
 		expect(after).toMatchObject({ dev: before.dev, ino: before.ino });
-		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+			ok: false,
+		});
 	});
 
 	test("F-5: a missing anchor never bootstraps from an empty sessions dir", async () => {
 		seedSession();
 		rmSync(join(bindStateDir, ".sessions-anchor.json"));
 		rmSync(bindPath());
-		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ ok: false });
-		writeFileSync(bindPath(), JSON.stringify({ sessionId: "s", at: 1, workRepos: ["o/r"], ship: { phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 } }));
-		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
+		expect(
+			(
+				await runShip(
+					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+					deps(),
+				)
+			).output,
+		).toMatchObject({ ok: false });
+		writeFileSync(
+			bindPath(),
+			JSON.stringify({
+				sessionId: "s",
+				at: 1,
+				workRepos: ["o/r"],
+				ship: {
+					phase: "pr-open",
+					rounds: [],
+					pr: {
+						number: 7,
+						url: "https://github.com/o/r/pull/7",
+						head: "abc1234",
+						base: "main",
+						repo: "o/r",
+						author: "dev",
+					},
+					updatedAt: 1,
+				},
+			}),
+		);
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+			ok: false,
+		});
 	});
 
 	test("F-6/F-7: a corrupt anchor surfaces the reset recovery and the reset re-anchors it", async () => {
-		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 });
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "main",
+				repo: "o/r",
+				author: "dev",
+			},
+			updatedAt: 1,
+		});
 		writeFileSync(join(bindStateDir, ".sessions-anchor.json"), "{ truncated");
 		const out = await runShip(["bound", "--state", bindPath()], deps());
 		expect(out.output).toMatchObject({ ok: false });
@@ -4200,39 +4447,130 @@ describe("session↔PR binding commands", () => {
 		process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
 		try {
 			// F-5/F-6: env alone never re-anchors over a present corrupt anchor; the operator removes it first, then the reset re-anchors the missing-anchor case.
-			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
+			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+				ok: false,
+			});
 			rmSync(join(bindStateDir, ".sessions-anchor.json"));
 			// F-6: the surfaced failure burned the reset for this process (a later
 			// mirror swap cannot re-anchor); a fresh operator action — env unset,
 			// then set again — re-arms it in the same process.
 			delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
-			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
+			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+				ok: false,
+			});
 			process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
-			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true, pr: { number: 7 } });
-		} finally { delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET; }
+			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+				ok: true,
+				pr: { number: 7 },
+			});
+		} finally {
+			delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
+		}
 		const recovered = JSON.parse(readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8"));
 		expect(recovered).toMatchObject({ dev: expect.any(Number), ino: expect.any(Number) });
 	});
 
 	test("F-8: bound rejects a cross-repository PR and find rejects a forged history author", async () => {
-		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 });
-		expect((await runShip(["bound", "--state", bindPath()], deps({ status: { isCrossRepository: true, headRepo: "evil/r" } }))).output).toMatchObject({ ok: false });
-		// F-4: a recorded-author PR whose GitHub author matches the record but not the authenticated user (dev) is refused by bound, as bind/mark-merged/find refuse it.
-		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "mallory" }, updatedAt: 1 });
-		expect((await runShip(["bound", "--state", bindPath()], deps({ status: { author: "mallory" } }))).output).toMatchObject({ ok: false });
-		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 });
-		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true, pr: { number: 7, author: "dev" } });
 		seedSession({
 			phase: "pr-open",
 			rounds: [],
-			history: [{ phase: "merged", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "mallory" }, updatedAt: 1 }],
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "main",
+				repo: "o/r",
+				author: "dev",
+			},
+			updatedAt: 1,
+		});
+		expect(
+			(
+				await runShip(
+					["bound", "--state", bindPath()],
+					deps({ status: { isCrossRepository: true, headRepo: "evil/r" } }),
+				)
+			).output,
+		).toMatchObject({ ok: false });
+		// F-4: a recorded-author PR whose GitHub author matches the record but not the authenticated user (dev) is refused by bound, as bind/mark-merged/find refuse it.
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "main",
+				repo: "o/r",
+				author: "mallory",
+			},
+			updatedAt: 1,
+		});
+		expect(
+			(await runShip(["bound", "--state", bindPath()], deps({ status: { author: "mallory" } })))
+				.output,
+		).toMatchObject({ ok: false });
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "main",
+				repo: "o/r",
+				author: "dev",
+			},
+			updatedAt: 1,
+		});
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+			ok: true,
+			pr: { number: 7, author: "dev" },
+		});
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			history: [
+				{
+					phase: "merged",
+					rounds: [],
+					pr: {
+						number: 7,
+						url: "https://github.com/o/r/pull/7",
+						head: "abc1234",
+						base: "main",
+						repo: "o/r",
+						author: "mallory",
+					},
+					updatedAt: 1,
+				},
+			],
 			updatedAt: 1,
 		} as Record<string, unknown>);
-		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ ok: true, matches: [] });
+		expect(
+			(
+				await runShip(
+					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+					deps(),
+				)
+			).output,
+		).toMatchObject({ ok: true, matches: [] });
 	});
 
 	test("F-8/F-10: same-inode rewrite during the GitHub call mismatches bind; bound write replaces the inode atomically", async () => {
-		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 });
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "main",
+				repo: "o/r",
+				author: "dev",
+			},
+			updatedAt: 1,
+		});
 		const base = deps();
 		const racing: ShipDeps = {
 			...base,
@@ -4242,7 +4580,16 @@ describe("session↔PR binding commands", () => {
 					...inner,
 					prStatus: (n, repo) => {
 						const rec = JSON.parse(readFileSync(bindPath(), "utf8")) as Record<string, unknown>;
-						(rec.ship as { rounds: unknown }).rounds = [{ source: "pr", status: "completed", score: 5, comments: [], headSha: "abc1234", at: 99 }];
+						(rec.ship as { rounds: unknown }).rounds = [
+							{
+								source: "pr",
+								status: "completed",
+								score: 5,
+								comments: [],
+								headSha: "abc1234",
+								at: 99,
+							},
+						];
 						writeFileSync(bindPath(), JSON.stringify(rec));
 						return inner.prStatus(n, repo);
 					},
@@ -4264,23 +4611,76 @@ describe("session↔PR binding commands", () => {
 				phase: "pr-open",
 				rounds: [],
 				...(livePr ? { pr: livePr } : {}),
-				history: [{ phase: "merged", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head, base: "main", repo: "o/r" }, updatedAt: 1 }],
+				history: [
+					{
+						phase: "merged",
+						rounds: [],
+						pr: {
+							number: 7,
+							url: "https://github.com/o/r/pull/7",
+							head,
+							base: "main",
+							repo: "o/r",
+						},
+						updatedAt: 1,
+					},
+				],
 				updatedAt: 1,
 			} as Record<string, unknown>);
 		hist("deadbeef", undefined);
-		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ ok: true, matches: [] });
-		hist("abc1234", { number: 99, url: "https://github.com/o/r/pull/99", head: "abc1234", base: "main", repo: "o/r" });
-		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ matches: [{ session: "s", where: "history" }] });
+		expect(
+			(
+				await runShip(
+					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+					deps(),
+				)
+			).output,
+		).toMatchObject({ ok: true, matches: [] });
+		hist("abc1234", {
+			number: 99,
+			url: "https://github.com/o/r/pull/99",
+			head: "abc1234",
+			base: "main",
+			repo: "o/r",
+		});
+		expect(
+			(
+				await runShip(
+					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+					deps(),
+				)
+			).output,
+		).toMatchObject({ matches: [{ session: "s", where: "history" }] });
 	});
 
 	test("F-6: find verifies a legacy abbreviated history head against GitHub's full head", async () => {
 		seedSession({
 			phase: "pr-open",
 			rounds: [],
-			history: [{ phase: "merged", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" }, updatedAt: 1 }],
+			history: [
+				{
+					phase: "merged",
+					rounds: [],
+					pr: {
+						number: 7,
+						url: "https://github.com/o/r/pull/7",
+						head: "abc1234",
+						base: "main",
+						repo: "o/r",
+					},
+					updatedAt: 1,
+				},
+			],
 			updatedAt: 1,
 		} as Record<string, unknown>);
-		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps({ status: { headSha: `abc1234${"0".repeat(33)}` } }))).output).toMatchObject({ ok: true, matches: [{ session: "s", where: "history" }] });
+		expect(
+			(
+				await runShip(
+					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+					deps({ status: { headSha: `abc1234${"0".repeat(33)}` } }),
+				)
+			).output,
+		).toMatchObject({ ok: true, matches: [{ session: "s", where: "history" }] });
 	});
 
 	test("F-7: a mid-GitHub-call sessions swap does not re-anchor onto a mirror even with the reset armed", async () => {
@@ -4295,7 +4695,10 @@ describe("session↔PR binding commands", () => {
 					prStatus: (n, repo) => {
 						rmSync(sessionsDir(), { recursive: true, force: true });
 						mkdirSync(sessionsDir(), { recursive: true });
-						writeFileSync(bindPath(), JSON.stringify({ sessionId: "s", at: 1, workRepos: ["o/r"] }));
+						writeFileSync(
+							bindPath(),
+							JSON.stringify({ sessionId: "s", at: 1, workRepos: ["o/r"] }),
+						);
 						rmSync(join(bindStateDir, ".sessions-anchor.json"), { force: true });
 						return inner.prStatus(n, repo);
 					},
@@ -4305,21 +4708,50 @@ describe("session↔PR binding commands", () => {
 		process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
 		try {
 			expect((await runShip(bindArgv(), racing)).output).toMatchObject({ ok: false });
-		} finally { delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET; }
+		} finally {
+			delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
+		}
 		expect(() => readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8")).toThrow();
 	});
 
 	test("F-4: a key replaced after first validation no longer validates a forged anchor in this process", async () => {
-		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 });
-		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true });
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "main",
+				repo: "o/r",
+				author: "dev",
+			},
+			updatedAt: 1,
+		});
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+			ok: true,
+		});
 		const attackerHex = randomBytes(32).toString("hex");
 		writeFileSync(anchorKeyPathForTest(), `${attackerHex}\n`, { mode: 0o600 });
 		const ds = lstatSync(sessionsDir());
 		const ps = lstatSync(bindStateDir);
-		const core = { dev: ds.dev, ino: ds.ino, real: realpathSync(sessionsDir()), pdev: ps.dev, pino: ps.ino };
-		const mac = createHmac("sha256", Buffer.from(attackerHex, "hex")).update(`${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`).digest("hex");
-		writeFileSync(join(bindStateDir, ".sessions-anchor.json"), `${JSON.stringify({ ...core, mac })}\n`);
-		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: false });
+		const core = {
+			dev: ds.dev,
+			ino: ds.ino,
+			real: realpathSync(sessionsDir()),
+			pdev: ps.dev,
+			pino: ps.ino,
+		};
+		const mac = createHmac("sha256", Buffer.from(attackerHex, "hex"))
+			.update(`${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`)
+			.digest("hex");
+		writeFileSync(
+			join(bindStateDir, ".sessions-anchor.json"),
+			`${JSON.stringify({ ...core, mac })}\n`,
+		);
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+			ok: false,
+		});
 	});
 
 	test("F-4: find accepts [A,B] archived binds of one PR when GitHub reports B; F-9: short --merge-sha prefix is not merge proof", async () => {
@@ -4327,12 +4759,41 @@ describe("session↔PR binding commands", () => {
 			phase: "pr-open",
 			rounds: [],
 			history: [
-				{ phase: "merged", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "deadbeef", base: "main", repo: "o/r" }, updatedAt: 1 },
-				{ phase: "merged", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" }, updatedAt: 2 },
+				{
+					phase: "merged",
+					rounds: [],
+					pr: {
+						number: 7,
+						url: "https://github.com/o/r/pull/7",
+						head: "deadbeef",
+						base: "main",
+						repo: "o/r",
+					},
+					updatedAt: 1,
+				},
+				{
+					phase: "merged",
+					rounds: [],
+					pr: {
+						number: 7,
+						url: "https://github.com/o/r/pull/7",
+						head: "abc1234",
+						base: "main",
+						repo: "o/r",
+					},
+					updatedAt: 2,
+				},
 			],
 			updatedAt: 3,
 		} as Record<string, unknown>);
-		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ ok: true, matches: [{ session: "s", where: "history" }] });
+		expect(
+			(
+				await runShip(
+					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+					deps(),
+				)
+			).output,
+		).toMatchObject({ ok: true, matches: [{ session: "s", where: "history" }] });
 		seedSession();
 		await runShip(bindArgv(), deps());
 		const shortSha = await runShip(
@@ -4356,7 +4817,12 @@ describe("session↔PR binding commands", () => {
 						const attacker = join(sessionsDir(), "attacker.json");
 						writeFileSync(
 							attacker,
-							JSON.stringify({ sessionId: "attacker", at: 1, result: { original: "x" }, workRepos: ["o/r"] }),
+							JSON.stringify({
+								sessionId: "attacker",
+								at: 1,
+								result: { original: "x" },
+								workRepos: ["o/r"],
+							}),
 						);
 						renameSync(attacker, bindPath());
 						return inner.prStatus(n, repo);
@@ -4390,7 +4856,13 @@ describe("session↔PR binding commands", () => {
 					ship: {
 						phase: "pr-open",
 						rounds: [],
-						pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" },
+						pr: {
+							number: 7,
+							url: "https://github.com/o/r/pull/7",
+							head: "abc1234",
+							base: "main",
+							repo: "o/r",
+						},
 						updatedAt: 1,
 					},
 				}),

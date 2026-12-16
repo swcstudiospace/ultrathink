@@ -452,26 +452,39 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					"--json",
 					fields,
 				]);
-			// F-7: older gh rejects unknown fields — drop only the fields gh actually
+			// F-7: older gh rejects unknown fields - drop only the fields gh actually
 			// rejects (named in its error, else the newest fork fields first) and retry,
 			// so author/base/headRepo/isCrossRepository/mergedAt/mergeSha survive when
 			// gh supports them instead of one all-or-nothing legacy set losing them all.
 			// Any other failure (auth, network, not-found, rate-limit) returns undefined
 			// instead of doubling the call and masking the real error (F-9).
 			let fields = [
-				"state", "headRefOid", "baseRefName", "mergeable", "statusCheckRollup",
-				"url", "author", "mergedAt", "mergeCommit", "isCrossRepository", "headRepository",
+				"state",
+				"headRefOid",
+				"baseRefName",
+				"mergeable",
+				"statusCheckRollup",
+				"url",
+				"author",
+				"mergedAt",
+				"mergeCommit",
+				"isCrossRepository",
+				"headRepository",
 			];
 			let r = view(fields.join(","));
 			for (let attempt = 0; r.exitCode !== 0 && attempt < fields.length; attempt++) {
 				const text = `${r.stderr}\n${r.stdout}`;
 				if (!/unknown.*field|invalid.*field/i.test(text)) return undefined;
 				const named = new Set(
-					[...text.matchAll(/"([A-Za-z][A-Za-z0-9]*)"/g)].map((m) => m[1]).filter((n) => fields.includes(n!)),
+					[...text.matchAll(/"([A-Za-z][A-Za-z0-9]*)"/g)]
+						.map((m) => m[1])
+						.filter((n) => fields.includes(n!)),
 				);
 				if (named.size === 0) {
 					// Unnamed rejection: drop the newest field gh may lack, never a required one.
-					const drop = [...fields].reverse().find((f) => !["state", "headRefOid", "url"].includes(f));
+					const drop = [...fields]
+						.reverse()
+						.find((f) => !["state", "headRefOid", "url"].includes(f));
 					if (!drop) return undefined;
 					named.add(drop);
 				}
@@ -500,7 +513,9 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				...(author ? { author } : {}),
 				...(str(o.baseRefName) ? { base: str(o.baseRefName) } : {}),
 				...(headRepo ? { headRepo } : {}),
-				...(typeof o.isCrossRepository === "boolean" ? { isCrossRepository: o.isCrossRepository } : {}),
+				...(typeof o.isCrossRepository === "boolean"
+					? { isCrossRepository: o.isCrossRepository }
+					: {}),
 				...(str(o.mergedAt) ? { mergedAt: str(o.mergedAt) } : {}),
 				...(() => {
 					const oid = str(asObj(o.mergeCommit)?.oid) ?? str(o.mergeCommit);

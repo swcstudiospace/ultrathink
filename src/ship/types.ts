@@ -365,7 +365,7 @@ export interface ShipAttempt {
 export const MAX_ATTEMPTS = 50;
 
 /** A finished ship of this session, kept in ShipState.history. */
-type ShipHistoryEntry = Omit<ShipState, "history">;
+export type ShipHistoryEntry = Omit<ShipState, "history">;
 
 /** Most finished ships kept per session; older ones are dropped. */
 export const MAX_SHIP_HISTORY = 10;

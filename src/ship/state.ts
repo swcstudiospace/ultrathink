@@ -21,7 +21,7 @@ import { basename, dirname, join } from "node:path";
 import { type LockOptions, withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import { HOOK_LOCK } from "../claude/state.ts";
 import { MAX_ATTEMPTS, MAX_SHIP_HISTORY } from "./types.ts";
-import type { PrRef, ShipAttempt, ShipState } from "./types.ts";
+import type { PrRef, ShipAttempt, ShipHistoryEntry, ShipState } from "./types.ts";
 
 function readRecord(statePath: string): Record<string, unknown> | undefined {
 	try {
@@ -166,7 +166,14 @@ function readRecordBound(statePath: string): BoundRecord | undefined {
 			// the returned record is exactly the bytes stability was proven on.
 			const parsed: unknown = JSON.parse(verify.toString("utf8", 0, voff));
 			return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-				? { record: parsed as Record<string, unknown>, dev: st.dev, ino: st.ino, dirDev, dirIno, hash: createHash("sha256").update(verify.subarray(0, voff)).digest("hex") }
+				? {
+						record: parsed as Record<string, unknown>,
+						dev: st.dev,
+						ino: st.ino,
+						dirDev,
+						dirIno,
+						hash: createHash("sha256").update(verify.subarray(0, voff)).digest("hex"),
+					}
 				: undefined;
 		} finally {
 			if (fd !== undefined) closeSync(fd);
@@ -204,23 +211,41 @@ function writeRecordConfined(
 			if (bound.dirDev !== undefined && bound.dirIno !== undefined) {
 				dirFd = openSync(dirname(statePath), (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
 				const dst = fstatSync(dirFd);
-				if (!dst.isDirectory() || dst.dev !== bound.dirDev || dst.ino !== bound.dirIno) return false;
+				if (!dst.isDirectory() || dst.dev !== bound.dirDev || dst.ino !== bound.dirIno)
+					return false;
 			}
 			// Atomic replace via a same-dir temp + rename (F-10): readers see the
 			// old or new complete record, never a truncated/torn one, and a
 			// failed write leaves the bound file intact (temp unlinked).
 			const lst0 = lstatSync(statePath);
-			if (lst0.isSymbolicLink() || !lst0.isFile() || lst0.dev !== bound.dev || lst0.ino !== bound.ino) return false;
+			if (
+				lst0.isSymbolicLink() ||
+				!lst0.isFile() ||
+				lst0.dev !== bound.dev ||
+				lst0.ino !== bound.ino
+			)
+				return false;
 			const bytes = Buffer.from(`${JSON.stringify(record, null, 2)}\n`, "utf8");
 			const dir = dirname(statePath);
-			const tmp = join(dir, `.${basename(statePath)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
+			const tmp = join(
+				dir,
+				`.${basename(statePath)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`,
+			);
 			let tmpFd: number | undefined;
 			let landed = false;
 			try {
-				tmpFd = openSync(tmp, (constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+				tmpFd = openSync(
+					tmp,
+					(constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+					0o600,
+				);
 				// Preserve the replaced file's mode (and ownership where permitted) instead of forcing 0600 (F-8).
 				fchmodSync(tmpFd, lst0.mode & 0o777);
-				try { chownSync(tmp, lst0.uid, lst0.gid); } catch { /* best effort: same-user writes already own the temp */ }
+				try {
+					chownSync(tmp, lst0.uid, lst0.gid);
+				} catch {
+					/* best effort: same-user writes already own the temp */
+				}
 				let off = 0;
 				while (off < bytes.length) {
 					const n = writeSync(tmpFd, bytes, off, bytes.length - off, off);
@@ -236,7 +261,12 @@ function writeRecordConfined(
 				// once renameSync lands the write took effect, so never report failure after it.
 				if (confine && !confine(statePath)) throw new Error("record confinement lost");
 				const lstPre = lstatSync(statePath);
-				if (lstPre.isSymbolicLink() || !lstPre.isFile() || lstPre.dev !== bound.dev || lstPre.ino !== bound.ino)
+				if (
+					lstPre.isSymbolicLink() ||
+					!lstPre.isFile() ||
+					lstPre.dev !== bound.dev ||
+					lstPre.ino !== bound.ino
+				)
 					throw new Error("record inode changed");
 				// F-11: Node has no fd-relative renameat, so the lexical rename
 				// is not bound by dirFd; revalidate confinement via the held
@@ -252,25 +282,57 @@ function writeRecordConfined(
 					}
 					if (bound.dirDev !== undefined && bound.dirIno !== undefined) {
 						const dlst = lstatSync(dir);
-						if (dlst.isSymbolicLink() || !dlst.isDirectory() || dlst.dev !== bound.dirDev || dlst.ino !== bound.dirIno)
+						if (
+							dlst.isSymbolicLink() ||
+							!dlst.isDirectory() ||
+							dlst.dev !== bound.dirDev ||
+							dlst.ino !== bound.dirIno
+						)
 							throw new Error("record parent changed after rename");
 					}
 					const post = lstatSync(statePath);
-					if (post.isSymbolicLink() || !post.isFile() || post.dev !== tst.dev || post.ino !== tst.ino)
+					if (
+						post.isSymbolicLink() ||
+						!post.isFile() ||
+						post.dev !== tst.dev ||
+						post.ino !== tst.ino
+					)
 						throw new Error("record destination changed after rename");
 				}
 				// Fsync the already-validated O_NOFOLLOW dir fd when held; never reopen the pathname,
 				// which a swapped-in symlink dir would follow (F-8).
 				try {
 					if (dirFd !== undefined) fsyncSync(dirFd);
-					else if (constants.O_NOFOLLOW !== undefined) { const dfd = openSync(dir, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW); try { fsyncSync(dfd); } catch { /* best effort */ } closeSync(dfd); }
-				} catch { /* best effort */ }
+					else if (constants.O_NOFOLLOW !== undefined) {
+						const dfd = openSync(dir, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
+						try {
+							fsyncSync(dfd);
+						} catch {
+							/* best effort */
+						}
+						closeSync(dfd);
+					}
+				} catch {
+					/* best effort */
+				}
 				return true;
 			} catch {
 				// F-11: a landed-but-misdirected rename is rolled back at the
 				// destination pathname; otherwise only the temp name remains.
-				if (landed) { try { unlinkSync(statePath); } catch { /* destination already gone */ } landed = false; }
-				else { try { unlinkSync(tmp); } catch { /* temp already gone */ } }
+				if (landed) {
+					try {
+						unlinkSync(statePath);
+					} catch {
+						/* destination already gone */
+					}
+					landed = false;
+				} else {
+					try {
+						unlinkSync(tmp);
+					} catch {
+						/* temp already gone */
+					}
+				}
 				return false;
 			} finally {
 				if (tmpFd !== undefined) closeSync(tmpFd);
@@ -406,7 +468,7 @@ export function sameHead(a: unknown, b: unknown): boolean {
 }
 
 /** A head is 7-64 hex (an abbreviated legacy head is at least 7, never a branch name or free text). */
-export function isValidHead(value: unknown): boolean {
+export function isValidHead(value: unknown): value is string {
 	return typeof value === "string" && /^[0-9a-f]{7,64}$/i.test(value);
 }
 
@@ -422,7 +484,7 @@ export function headsCompatible(a: unknown, b: unknown): boolean {
 }
 
 /** Strict `owner/repo`: the same segments the CLI accepts for `--repo` (no traversal, no credentials). */
-export function isValidRepo(value: unknown): boolean {
+export function isValidRepo(value: unknown): value is string {
 	if (typeof value !== "string") return false;
 	const parts = value.split("/");
 	if (parts.length !== 2) return false;
@@ -460,7 +522,10 @@ export function isValidPrRef(value: unknown): value is PrRef {
 	if (!match) return false;
 	const [, owner, name, digits] = match;
 	if (Number(digits) !== pr.number || !isValidRepo(`${owner}/${name}`)) return false;
-	if (pr.repo !== undefined && (!isValidRepo(pr.repo) || pr.repo.toLowerCase() !== `${owner}/${name}`.toLowerCase()))
+	if (
+		pr.repo !== undefined &&
+		(!isValidRepo(pr.repo) || pr.repo.toLowerCase() !== `${owner}/${name}`.toLowerCase())
+	)
 		return false;
 	return true;
 }
@@ -472,7 +537,8 @@ export function isValidPrRef(value: unknown): value is PrRef {
  */
 function prRepo(pr: PrRef): string | undefined {
 	if (!pr || typeof pr !== "object" || Array.isArray(pr)) return undefined;
-	if (pr.repo !== undefined) return typeof pr.repo === "string" && pr.repo ? pr.repo.toLowerCase() : undefined;
+	if (pr.repo !== undefined)
+		return typeof pr.repo === "string" && pr.repo ? pr.repo.toLowerCase() : undefined;
 	if (typeof pr.url !== "string") return undefined;
 	const match = pr.url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/\d+/);
 	return match ? `${match[1]}/${match[2]}`.toLowerCase() : undefined;
@@ -522,7 +588,14 @@ function samePrSnapshot(a: PrRef, b: PrRef): boolean {
 	);
 }
 
-type BindShipOutcome = "bound" | "updated" | "refused" | "mismatch" | "unavailable" | "invalid" | "missing";
+type BindShipOutcome =
+	| "bound"
+	| "updated"
+	| "refused"
+	| "mismatch"
+	| "unavailable"
+	| "invalid"
+	| "missing";
 
 export interface BindShipResult {
 	outcome: BindShipOutcome;
@@ -573,10 +646,26 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
 	return kept;
 }
 
+/**
+ * cleanPriorShip for a history entry: the result must stay a ShipHistoryEntry, so the
+ * required ShipState fields are restored from the entry itself when the stripped copy
+ * lacks them (cleanPriorShip copies them whenever present, so this only fires on a
+ * type-corrupt stored entry).
+ */
+function cleanPriorEntry(entry: ShipHistoryEntry): ShipHistoryEntry {
+	const kept = cleanPriorShip(entry);
+	return {
+		...kept,
+		phase: kept.phase ?? entry.phase,
+		updatedAt: kept.updatedAt ?? entry.updatedAt,
+		rounds: [],
+	};
+}
+
 function priorForHead(prior: Partial<ShipState>, _head: string, _ref?: PrRef): Partial<ShipState> {
 	const kept = cleanPriorShip(prior);
 	if (Array.isArray(prior.history))
-		kept.history = prior.history.map((entry) => ({ ...cleanPriorShip(entry), rounds: [] }));
+		kept.history = prior.history.map((entry) => cleanPriorEntry(entry));
 	return kept;
 }
 
@@ -618,9 +707,7 @@ export function bindShip(
 			// normalize it to undefined so the expectedPriorPr/samePr checks below treat it
 			// exactly like an absent prior instead of throwing on `.number`.
 			const priorPr =
-				prior.pr && typeof prior.pr === "object" && !Array.isArray(prior.pr)
-					? prior.pr
-					: undefined;
+				prior.pr && typeof prior.pr === "object" && !Array.isArray(prior.pr) ? prior.pr : undefined;
 			// Same PR means same number in the same repo. The repo is recovered from the recorded url for
 			// legacy records that omit it; when neither side establishes a repo the identity is unproven,
 			// so the bind falls through to the refusal/replace path instead of silently rebinding.
@@ -657,7 +744,17 @@ export function bindShip(
 				priorRepo === incomingRepo;
 			if (priorPr && samePr && !isFinished(prior)) {
 				if (sameHead(priorPr.head, pr.head)) {
-					const ship: ShipState = { phase: "not-done", rounds: [], ...priorForHead(prior, pr.head, pr), pr, updatedAt: now };
+					// Same PR at the same head: an idempotent re-bind keeps the ship's own
+					// review state (phase, rounds, attempts, waiver, pending/waiting) —
+					// nothing about the reviewed head changed. Two exceptions: the merge
+					// stamp never carries (markShipMerged alone sets it, under GitHub
+					// verification), and history is carried stripped like every other
+					// path (priorForHead).
+					const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
+					delete ship.mergedAt;
+					const keptHistory = priorForHead(prior, pr.head, pr).history;
+					if (keptHistory) ship.history = keptHistory;
+					else delete ship.history;
 					return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 						? { outcome: "updated", ship }
 						: { outcome: "unavailable" };
@@ -672,6 +769,7 @@ export function bindShip(
 				const ship: ShipState = {
 					phase: "pr-open",
 					rounds: [],
+					attempts: [],
 					pr,
 					...(Array.isArray(prior.history)
 						? {
@@ -692,7 +790,7 @@ export function bindShip(
 										if (entryRepo === undefined || incomingRepo === undefined) return false;
 										return entryRepo !== incomingRepo;
 									})
-									.map((entry) => ({ ...cleanPriorShip(entry), rounds: [] })),
+									.map((entry) => cleanPriorEntry(entry)),
 							}
 						: {}),
 					updatedAt: now,
@@ -712,7 +810,7 @@ export function bindShip(
 			// pre-GitHub snapshot, so verbatim rounds/attempts/mergedAt from that snapshot
 			// would be laundered into verified history (stepFind checks refs alone).
 			const priorHistory = Array.isArray(prior.history)
-				? prior.history.map((entry) => ({ ...cleanPriorShip(entry), rounds: [] }))
+				? prior.history.map((entry) => cleanPriorEntry(entry))
 				: [];
 			let history = priorHistory;
 			let displaced: PrRef | undefined;
@@ -813,8 +911,7 @@ export function markShipMerged(
 				!sameOrigins(originRepos(record), opts.expectedOrigins)
 			)
 				return { outcome: "mismatch" };
-			if (opts.expectedPr && !samePrSnapshot(pr, opts.expectedPr))
-				return { outcome: "mismatch" };
+			if (opts.expectedPr && !samePrSnapshot(pr, opts.expectedPr)) return { outcome: "mismatch" };
 			if (prior.phase === "merged") {
 				const recorded = [...(Array.isArray(prior.attempts) ? prior.attempts : [])]
 					.reverse()
@@ -872,7 +969,12 @@ export function markShipMerged(
 							headSha: pr.head,
 							outcome: "passed",
 							...(effectiveSha
-								? { detail: `merge ${effectiveSha}`.replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL) }
+								? {
+										detail: `merge ${effectiveSha}`
+											.replace(/\s+/g, " ")
+											.trim()
+											.slice(0, MAX_DETAIL),
+									}
 								: {}),
 						},
 					];

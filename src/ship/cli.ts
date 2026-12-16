@@ -6,7 +6,23 @@
  * `phase verify` is read-only: it checks the phase record and never writes.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { closeSync, constants, fsyncSync, fstatSync, linkSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, realpathSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import {
+	closeSync,
+	constants,
+	fsyncSync,
+	fstatSync,
+	linkSync,
+	lstatSync,
+	openSync,
+	readFileSync,
+	readlinkSync,
+	readSync,
+	readdirSync,
+	realpathSync,
+	renameSync,
+	unlinkSync,
+	writeSync,
+} from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import type { ClaudeCompleter } from "../claude/complete.ts";
@@ -2010,8 +2026,20 @@ async function stepRun(ctx: Ctx): Promise<Output> {
 // swap of the sessions dir fails the inode check until the real dir is restored.
 // A pinned dir that was deleted (not renamed — /proc fd link shows "(deleted)")
 // may be legitimately recreated and re-pinned.
-interface SessionsPin { real: string; dev: number; ino: number; fd: number }
-interface SessionsAnchor { dev: number; ino: number; real: string; pdev: number; pino: number; mac?: string }
+interface SessionsPin {
+	real: string;
+	dev: number;
+	ino: number;
+	fd: number;
+}
+interface SessionsAnchor {
+	dev: number;
+	ino: number;
+	real: string;
+	pdev: number;
+	pino: number;
+	mac?: string;
+}
 /** Lexicals whose pin was proven deleted/replaced mid-invocation: latched failed for the rest of this invocation, never re-pinned to whatever now sits at the pathname (F-6). Cleared at the invocation boundary. */
 const poisonedPins = new Set<string>();
 /** HMAC key for the persistent anchor (F-5/F-4): stored owner-only OUTSIDE the writable state/sessions dirs (in the state dir's parent, named by a hash of the lexical path); a writer of the state dir alone can neither read nor replace a genuine key, so a self-consistent forged anchor+key pair placed in the state dir never validates. */
@@ -2022,14 +2050,23 @@ function anchorKeyPath(lexical: string): string {
 /** F-4: the first key this process validates is pinned by lexical path (dev/ino + content hash), kept across invocation boundaries like the one-shot reset: a key file replaced afterwards (planted key + forged anchor) no longer validates in this process. Only an operator-reset rotation (ensureAnchorKey with replaceCorrupt) re-pins trust. */
 const trustedAnchorKeys = new Map<string, { dev: number; ino: number; hash: string }>();
 /** null = absent, undefined = corrupt/unreadable/wrong-mode (fail closed). */
-function readAnchorKeyFileBound(lexical: string): { key: Buffer; dev: number; ino: number } | null | undefined {
+function readAnchorKeyFileBound(
+	lexical: string,
+): { key: Buffer; dev: number; ino: number } | null | undefined {
 	if (constants.O_NOFOLLOW === undefined) return undefined;
 	let fd: number | undefined;
 	try {
 		fd = openSync(anchorKeyPath(lexical), (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
 		const st = fstatSync(fd);
 		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
-		if (!st.isFile() || st.nlink !== 1 || (euid !== undefined && st.uid !== euid) || (st.size !== 64 && st.size !== 65) || (st.mode & 0o077) !== 0) return undefined;
+		if (
+			!st.isFile() ||
+			st.nlink !== 1 ||
+			(euid !== undefined && st.uid !== euid) ||
+			(st.size !== 64 && st.size !== 65) ||
+			(st.mode & 0o077) !== 0
+		)
+			return undefined;
 		const buf = Buffer.alloc(st.size);
 		let off = 0;
 		while (off < st.size) {
@@ -2051,7 +2088,8 @@ function readTrustedAnchorKey(lexical: string): Buffer | null | undefined {
 	if (bound === null || bound === undefined) return bound;
 	const hash = createHash("sha256").update(bound.key).digest("hex");
 	const trusted = trustedAnchorKeys.get(lexical);
-	if (trusted && (trusted.dev !== bound.dev || trusted.ino !== bound.ino || trusted.hash !== hash)) return undefined;
+	if (trusted && (trusted.dev !== bound.dev || trusted.ino !== bound.ino || trusted.hash !== hash))
+		return undefined;
 	trustedAnchorKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
 	return bound.key;
 }
@@ -2060,11 +2098,19 @@ function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | und
 	const existing = readTrustedAnchorKey(lexical);
 	if (existing && !replaceCorrupt) return existing;
 	if (existing === undefined && !replaceCorrupt) return undefined;
-	try { unlinkSync(anchorKeyPath(lexical)); } catch { /* already gone */ }
+	try {
+		unlinkSync(anchorKeyPath(lexical));
+	} catch {
+		/* already gone */
+	}
 	const key = randomBytes(32);
 	let fd: number | undefined;
 	try {
-		fd = openSync(anchorKeyPath(lexical), (constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+		fd = openSync(
+			anchorKeyPath(lexical),
+			(constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+			0o600,
+		);
 		const bytes = Buffer.from(`${key.toString("hex")}\n`, "utf8");
 		let off = 0;
 		while (off < bytes.length) {
@@ -2075,7 +2121,11 @@ function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | und
 		fsyncSync(fd);
 		// F-4: a rotation/creation re-pins trust to the fresh key this process generated.
 		const kst = fstatSync(fd);
-		trustedAnchorKeys.set(lexical, { dev: kst.dev, ino: kst.ino, hash: createHash("sha256").update(key).digest("hex") });
+		trustedAnchorKeys.set(lexical, {
+			dev: kst.dev,
+			ino: kst.ino,
+			hash: createHash("sha256").update(key).digest("hex"),
+		});
 		return key;
 	} catch {
 		return undefined;
@@ -2083,33 +2133,54 @@ function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | und
 		if (fd !== undefined) closeSync(fd);
 	}
 }
-function anchorMac(key: Buffer, core: { dev: number; ino: number; real: string; pdev: number; pino: number }): string {
-	return createHmac("sha256", key).update(`${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`).digest("hex");
+function anchorMac(
+	key: Buffer,
+	core: { dev: number; ino: number; real: string; pdev: number; pino: number },
+): string {
+	return createHmac("sha256", key)
+		.update(`${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`)
+		.digest("hex");
 }
 const sessionsPins = new Map<string, SessionsPin>();
 /** One-shot operator reset (F-5/F-6): consumed by the first successful re-anchor in an invocation, cleared at the invocation boundary in closeSessionsPins, so an inherited env var cannot re-anchor on every later swap. */
 let anchorResetConsumed = false;
-/** Pins from earlier calls with their fds retained (F-4): replacement needs fd deletion proof, which a renamed-aside (still linked) dir never gives — unlike the old unconditional dev/ino memory. */
+/** Pins from earlier calls with their fds retained (F-4): replacement needs fd deletion proof, which a renamed-aside (still linked) dir never gives - unlike the old unconditional dev/ino memory. */
 const lastSessionsPins = new Map<string, SessionsPin>();
 function retainLastPin(lexical: string, pin: SessionsPin, boundary = false): void {
 	const prev = lastSessionsPins.get(lexical);
-	if (prev && prev !== pin) { try { closeSync(prev.fd); } catch { /* already closed */ } }
+	if (prev && prev !== pin) {
+		try {
+			closeSync(prev.fd);
+		} catch {
+			/* already closed */
+		}
+	}
 	lastSessionsPins.set(lexical, pin);
-	if (boundary) lastPinAtBoundary.add(lexical); else lastPinAtBoundary.delete(lexical);
+	if (boundary) lastPinAtBoundary.add(lexical);
+	else lastPinAtBoundary.delete(lexical);
 }
 function closeSessionsPins(): void {
 	for (const [lexical, pin] of sessionsPins) {
-		if (pinWasDeleted(pin)) provenDeletedPins.set(lexical, { dev: pin.dev, ino: pin.ino, boundary: true });
+		if (pinWasDeleted(pin))
+			provenDeletedPins.set(lexical, { dev: pin.dev, ino: pin.ino, boundary: true });
 		// F-5: close the fd instead of retaining it in lastSessionsPins (leaked one fd
 		// per distinct lexical for process life in long-lived importers). Deletion
 		// proof, when any, is already captured in provenDeletedPins above.
-		try { closeSync(pin.fd); } catch { /* already closed */ }
+		try {
+			closeSync(pin.fd);
+		} catch {
+			/* already closed */
+		}
 		lastSessionsPins.delete(lexical);
 		lastPinAtBoundary.delete(lexical);
 	}
 	// F-6: also close pins dropped mid-invocation into lastSessionsPins (missing/inode-changed pathname) — they are no longer in sessionsPins, so without this their fds leak past the invocation boundary, one per distinct lexical path.
 	for (const pin of lastSessionsPins.values()) {
-		try { closeSync(pin.fd); } catch { /* already closed */ }
+		try {
+			closeSync(pin.fd);
+		} catch {
+			/* already closed */
+		}
 	}
 	lastSessionsPins.clear();
 	lastPinAtBoundary.clear();
@@ -2123,7 +2194,10 @@ function closeSessionsPins(): void {
 }
 /** Operator-explicit anchor recovery (F-6): a legit delete/recreate or migration in a fresh process re-anchors only when the operator opts in for one run. */
 function sessionsAnchorReset(): boolean {
-	if (process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET !== "1") { anchorResetConsumed = false; return false; }
+	if (process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET !== "1") {
+		anchorResetConsumed = false;
+		return false;
+	}
 	return !anchorResetConsumed;
 }
 /** Lexicals whose retained last pin was retained at an invocation boundary (closeSessionsPins), not mid-invocation. */
@@ -2173,8 +2247,10 @@ function readAnchor(lexical: string): SessionsAnchor | null | undefined {
 		const parsed: unknown = JSON.parse(buf.toString("utf8", 0, off));
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
 		const { dev, ino, real, pdev, pino, mac } = parsed as SessionsAnchor;
-		if (typeof dev !== "number" || typeof ino !== "number" || typeof real !== "string" || !real) return undefined;
-		if (typeof pdev !== "number" || typeof pino !== "number" || typeof mac !== "string" || !mac) return undefined;
+		if (typeof dev !== "number" || typeof ino !== "number" || typeof real !== "string" || !real)
+			return undefined;
+		if (typeof pdev !== "number" || typeof pino !== "number" || typeof mac !== "string" || !mac)
+			return undefined;
 		// F-5: an unauthenticated (or legacy mac-less) anchor is never trusted.
 		const key = readTrustedAnchorKey(lexical);
 		if (!key) return undefined;
@@ -2199,10 +2275,17 @@ function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean):
 	let fd: number | undefined;
 	let landed = false;
 	try {
-		fd = openSync(tmp, (constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+		fd = openSync(
+			tmp,
+			(constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+			0o600,
+		);
 		const key = readTrustedAnchorKey(lexical);
 		if (!key) return false;
-		const bytes = Buffer.from(`${JSON.stringify({ ...anchor, mac: anchorMac(key, anchor) })}\n`, "utf8");
+		const bytes = Buffer.from(
+			`${JSON.stringify({ ...anchor, mac: anchorMac(key, anchor) })}\n`,
+			"utf8",
+		);
 		let off = 0;
 		while (off < bytes.length) {
 			const n = writeSync(fd, bytes, off, bytes.length - off, off);
@@ -2223,8 +2306,13 @@ function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean):
 				if ((error as { code?: string })?.code !== "EEXIST") throw error;
 				const existing = readAnchor(lexical);
 				return (
-					existing !== null && existing !== undefined && existing.dev === anchor.dev && existing.ino === anchor.ino &&
-					existing.real === anchor.real && existing.pdev === anchor.pdev && existing.pino === anchor.pino
+					existing !== null &&
+					existing !== undefined &&
+					existing.dev === anchor.dev &&
+					existing.ino === anchor.ino &&
+					existing.real === anchor.real &&
+					existing.pdev === anchor.pdev &&
+					existing.pino === anchor.pino
 				);
 			}
 			// F-5: the linked temp name is redundant but must not be left behind;
@@ -2232,25 +2320,50 @@ function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean):
 			// stays false so the finally block retries cleanup).
 			let cleaned = false;
 			for (let attempt = 0; attempt < 3 && !cleaned; attempt++) {
-				try { unlinkSync(tmp); cleaned = true; }
-				catch (error) { if ((error as { code?: string })?.code === "ENOENT") cleaned = true; }
+				try {
+					unlinkSync(tmp);
+					cleaned = true;
+				} catch (error) {
+					if ((error as { code?: string })?.code === "ENOENT") cleaned = true;
+				}
 			}
-			if (!cleaned) { landed = false; return false; }
+			if (!cleaned) {
+				landed = false;
+				return false;
+			}
 		}
-		try { const dfd = openSync(dir, constants.O_RDONLY ?? 0); try { fsyncSync(dfd); } catch { /* best effort */ } closeSync(dfd); } catch { /* best effort */ }
+		try {
+			const dfd = openSync(dir, constants.O_RDONLY ?? 0);
+			try {
+				fsyncSync(dfd);
+			} catch {
+				/* best effort */
+			}
+			closeSync(dfd);
+		} catch {
+			/* best effort */
+		}
 		return true;
 	} catch {
 		return false;
 	} finally {
 		if (fd !== undefined) closeSync(fd);
-		if (!landed) { try { unlinkSync(tmp); } catch { /* temp already gone */ } }
+		if (!landed) {
+			try {
+				unlinkSync(tmp);
+			} catch {
+				/* temp already gone */
+			}
+		}
 	}
 }
 /** Portable deleted-dir proof (F-4): an unlinked dir's open fd has nlink 0 on Linux and macOS alike (no /proc needed). */
 function pinWasDeleted(pin: SessionsPin): boolean {
 	try {
 		if (fstatSync(pin.fd).nlink === 0) return true;
-	} catch { /* fall through to the /proc probe */ }
+	} catch {
+		/* fall through to the /proc probe */
+	}
 	try {
 		return readlinkSync(`/proc/self/fd/${pin.fd}`).endsWith("(deleted)");
 	} catch {
@@ -2270,7 +2383,11 @@ function sessionsPin(): SessionsPin | undefined {
 		// F-6: a pin proven deleted mid-invocation poisons this invocation; never re-pin whatever replaced it at the pathname.
 		poisonedPins.add(lexical);
 		provenDeletedPins.set(lexical, { dev: cached.dev, ino: cached.ino, boundary: false });
-		try { closeSync(cached.fd); } catch { /* already closed */ }
+		try {
+			closeSync(cached.fd);
+		} catch {
+			/* already closed */
+		}
 		sessionsPins.delete(lexical);
 		cached = undefined;
 		// F-7: latched above — never fall through to re-pin/re-anchor in this invocation.
@@ -2285,7 +2402,8 @@ function sessionsPin(): SessionsPin | undefined {
 		if (cached) {
 			// F-7: a momentarily missing pathname (rename-aside) is not deletion
 			// proof; only an fd-proven deletion may later replace the anchor.
-			if (pinWasDeleted(cached)) provenDeletedPins.set(lexical, { dev: cached.dev, ino: cached.ino, boundary: false });
+			if (pinWasDeleted(cached))
+				provenDeletedPins.set(lexical, { dev: cached.dev, ino: cached.ino, boundary: false });
 			retainLastPin(lexical, cached);
 			sessionsPins.delete(lexical);
 		}
@@ -2293,44 +2411,82 @@ function sessionsPin(): SessionsPin | undefined {
 		return undefined;
 	}
 	if (cached) {
-		if (!lst.isSymbolicLink() && lst.isDirectory() && lst.dev === cached.dev && lst.ino === cached.ino) {
+		if (
+			!lst.isSymbolicLink() &&
+			lst.isDirectory() &&
+			lst.dev === cached.dev &&
+			lst.ino === cached.ino
+		) {
 			// F-5: any successful pin consumes an armed reset, so it cannot stay armed indefinitely in a long-lived importer.
 			if (sessionsAnchorReset()) anchorResetConsumed = true;
 			return cached;
 		}
 		// F-9: pathname inode changed — drop the stale pin (fd closed, F-10) and
 		// remember it for anchor replacement; do not pin the old inode forever.
-		if (pinWasDeleted(cached)) provenDeletedPins.set(lexical, { dev: cached.dev, ino: cached.ino, boundary: false });
+		if (pinWasDeleted(cached))
+			provenDeletedPins.set(lexical, { dev: cached.dev, ino: cached.ino, boundary: false });
 		retainLastPin(lexical, cached);
 		sessionsPins.delete(lexical);
 		return undefined;
 	}
-	if (lst.isSymbolicLink() || !lst.isDirectory()) { sessionsPinFailure = undefined; burnAnchorReset(); return undefined; }
+	if (lst.isSymbolicLink() || !lst.isDirectory()) {
+		sessionsPinFailure = undefined;
+		burnAnchorReset();
+		return undefined;
+	}
 	// F-6: no symlink component (except exact OS links) anywhere, ancestors included —
 	// a pre-planted ancestor symlink makes lexical/real/anchor all resolve to the attacker dir.
 	// A symlink refusal is not an anchor failure: clear any reason explicitly (F-6).
-	if (hasSymlinkComponent(lexical)) { sessionsPinFailure = undefined; burnAnchorReset(); return undefined; }
+	if (hasSymlinkComponent(lexical)) {
+		sessionsPinFailure = undefined;
+		burnAnchorReset();
+		return undefined;
+	}
 	let fd: number | undefined;
 	try {
 		const real = realpathSync(lexical);
 		fd = openSync(lexical, constants.O_RDONLY ?? 0);
 		const st = fstatSync(fd);
-		if (!st.isDirectory() || st.dev !== lst.dev || st.ino !== lst.ino) { closeSync(fd); fd = undefined; return undefined; }
+		if (!st.isDirectory() || st.dev !== lst.dev || st.ino !== lst.ino) {
+			closeSync(fd);
+			fd = undefined;
+			return undefined;
+		}
 		// F-7: anchor also binds the parent (state) dir identity, so swapping/synthesizing
 		// only the sessions dir + anchor file does not self-consistently validate.
 		const plst = lstatSync(dirname(lexical));
-		if (plst.isSymbolicLink() || !plst.isDirectory()) { closeSync(fd); fd = undefined; return undefined; }
-		const candidate: SessionsAnchor = { dev: st.dev, ino: st.ino, real, pdev: plst.dev, pino: plst.ino };
+		if (plst.isSymbolicLink() || !plst.isDirectory()) {
+			closeSync(fd);
+			fd = undefined;
+			return undefined;
+		}
+		const candidate: SessionsAnchor = {
+			dev: st.dev,
+			ino: st.ino,
+			real,
+			pdev: plst.dev,
+			pino: plst.ino,
+		};
 		const anchor = readAnchor(lexical);
 		if (anchor === undefined) {
 			// F-5/F-6: a present corrupt anchor is never re-anchored by env alone (it carries no identity to prove deletion against, so a swapped mirror would stick); the operator removes the anchor file after verifying the dir, then the one-shot reset re-anchors the missing-anchor case below.
 			sessionsPinFailure = ANCHOR_RECOVERY;
-			closeSync(fd); fd = undefined; return undefined;
+			closeSync(fd);
+			fd = undefined;
+			return undefined;
 		} else if (anchor) {
 			// A whole-call swap completed before this process started mismatches the
 			// persistent anchor and fails closed (F-7); only an anchor this process
 			// proved deleted via its fd (legit delete/recreate, F-4) may be replaced.
-			if (!(anchor.dev === candidate.dev && anchor.ino === candidate.ino && anchor.real === candidate.real && anchor.pdev === candidate.pdev && anchor.pino === candidate.pino)) {
+			if (
+				!(
+					anchor.dev === candidate.dev &&
+					anchor.ino === candidate.ino &&
+					anchor.real === candidate.real &&
+					anchor.pdev === candidate.pdev &&
+					anchor.pino === candidate.pino
+				)
+			) {
 				const proven = provenDeletedPins.get(lexical);
 				const last = lastSessionsPins.get(lexical);
 				// F-4: a retained pin replaces the anchor only when its fd proves
@@ -2340,12 +2496,22 @@ function sessionsPin(): SessionsPin | undefined {
 				// a pin deleted mid-invocation (active-pin proof) never repoints the anchor.
 				// F-6: proven deletion never licenses re-anchoring whatever now sits at the pathname (an attacker deleting the pinned dir during a GitHub call must not poison the persistent anchor); only the operator reset replaces a mismatched anchor.
 				const deletionProven =
-					(proven !== undefined && proven.boundary && proven.dev === anchor.dev && proven.ino === anchor.ino) ||
-					(last !== undefined && lastPinAtBoundary.has(lexical) && last.dev === anchor.dev && last.ino === anchor.ino && pinWasDeleted(last));
-				const mayReplace = deletionProven && sessionsAnchorReset() && ensureAnchorKey(lexical, true) !== undefined;
+					(proven !== undefined &&
+						proven.boundary &&
+						proven.dev === anchor.dev &&
+						proven.ino === anchor.ino) ||
+					(last !== undefined &&
+						lastPinAtBoundary.has(lexical) &&
+						last.dev === anchor.dev &&
+						last.ino === anchor.ino &&
+						pinWasDeleted(last));
+				const mayReplace =
+					deletionProven && sessionsAnchorReset() && ensureAnchorKey(lexical, true) !== undefined;
 				if (!mayReplace || !writeAnchor(lexical, candidate, true)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
-					closeSync(fd); fd = undefined; return undefined;
+					closeSync(fd);
+					fd = undefined;
+					return undefined;
 				}
 				anchorResetConsumed = true;
 			} else if (sessionsAnchorReset()) {
@@ -2355,10 +2521,15 @@ function sessionsPin(): SessionsPin | undefined {
 			// F-5: a missing anchor is never bootstrapped from whatever dir sits at the
 			// pathname (empty or not) — only the operator reset re-anchors (F-6);
 			// deleting the anchor + installing an empty mirror cannot self-anchor.
-		} else if (!sessionsAnchorReset() || !(ensureAnchorKey(lexical, true) && writeAnchor(lexical, candidate, false))) {
+		} else if (
+			!sessionsAnchorReset() ||
+			!(ensureAnchorKey(lexical, true) && writeAnchor(lexical, candidate, false))
+		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
 			sessionsPinFailure = ANCHOR_RECOVERY;
-			closeSync(fd); fd = undefined; return undefined;
+			closeSync(fd);
+			fd = undefined;
+			return undefined;
 		} else {
 			// Consume the one-shot reset only on this create re-anchor path (and the replace path above, F-4):
 			// a plain anchor match below must not burn it before any recovery is needed.
@@ -2369,7 +2540,15 @@ function sessionsPin(): SessionsPin | undefined {
 		sessionsPins.set(lexical, pin);
 		provenDeletedPins.delete(lexical);
 		const prevLast = lastSessionsPins.get(lexical);
-		if (prevLast && prevLast !== pin) { try { closeSync(prevLast.fd); } catch { /* already closed */ } lastSessionsPins.delete(lexical); lastPinAtBoundary.delete(lexical); }
+		if (prevLast && prevLast !== pin) {
+			try {
+				closeSync(prevLast.fd);
+			} catch {
+				/* already closed */
+			}
+			lastSessionsPins.delete(lexical);
+			lastPinAtBoundary.delete(lexical);
+		}
 		return pin;
 	} catch {
 		if (fd !== undefined) closeSync(fd);
@@ -2386,7 +2565,9 @@ function isPinnedSessionsDir(dir: string): boolean {
 	try {
 		const lst = lstatSync(dir);
 		return !lst.isSymbolicLink() && lst.isDirectory() && lst.dev === pin.dev && lst.ino === pin.ino;
-	} catch { return false; }
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -2453,8 +2634,7 @@ function forkUnproven(status: PrStatus | undefined, repo: string): boolean {
 	if (status.isCrossRepository === true) return true;
 	// headRepo === repo proves non-fork even when gh omits isCrossRepository (old gh).
 	// An empty headRepo is unproven (empty !== repo).
-	if (status.headRepo !== undefined)
-		return status.headRepo.toLowerCase() !== repo.toLowerCase();
+	if (status.headRepo !== undefined) return status.headRepo.toLowerCase() !== repo.toLowerCase();
 	return status.isCrossRepository !== false;
 }
 
@@ -2468,7 +2648,9 @@ function realSessionsDir(sessionsDir: string): string | undefined {
 		if (hasSymlinkComponent(resolved)) return undefined;
 		const real = realpathSync(resolved);
 		const trusted = trustedSessionsReal();
-		return trusted !== undefined && real === trusted && isPinnedSessionsDir(resolved) ? real : undefined;
+		return trusted !== undefined && real === trusted && isPinnedSessionsDir(resolved)
+			? real
+			: undefined;
 	} catch {
 		return undefined;
 	}
@@ -2579,13 +2761,20 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	};
 	if (!inSessionsDir(ctx.statePath))
 		return sessionsFailureOutput("state path is not in a sessions directory");
-	const result = bindShip(resolve(ctx.statePath), boundPr, {
-		replace,
-		expectedPriorPr: priorPr ?? null,
-		expectedOrigins: sessionOriginRepos(record),
-		confine: (p) => inSessionsDir(p),
-		...(snapshot ? { expectedDev: snapshot.dev, expectedIno: snapshot.ino, expectedHash: snapshot.hash } : {}),
-	}, ctx.deps.now());
+	const result = bindShip(
+		resolve(ctx.statePath),
+		boundPr,
+		{
+			replace,
+			expectedPriorPr: priorPr ?? null,
+			expectedOrigins: sessionOriginRepos(record),
+			confine: (p) => inSessionsDir(p),
+			...(snapshot
+				? { expectedDev: snapshot.dev, expectedIno: snapshot.ino, expectedHash: snapshot.hash }
+				: {}),
+		},
+		ctx.deps.now(),
+	);
 	switch (result.outcome) {
 		case "bound":
 			return {
@@ -2687,7 +2876,12 @@ function readRecordNoFollowBound(
 			return undefined;
 		const parsed: unknown = JSON.parse(buf.toString("utf8", 0, off));
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-		return { record: parsed as ShipRecord, dev: st.dev, ino: st.ino, hash: createHash("sha256").update(buf.subarray(0, off)).digest("hex") };
+		return {
+			record: parsed as ShipRecord,
+			dev: st.dev,
+			ino: st.ino,
+			hash: createHash("sha256").update(buf.subarray(0, off)).digest("hex"),
+		};
 	} catch {
 		return undefined;
 	} finally {
@@ -2739,12 +2933,12 @@ function stepBound(ctx: Ctx): Output {
 	if (!record) return { ok: false, done: false, reason: "state file missing or unreadable" };
 	if (!inSessionsDir(ctx.statePath))
 		return sessionsFailureOutput("state path is not in a sessions directory");
-	// F-8: a snapshot PR alone proves nothing — verify it on GitHub (repo/head/author
+	// F-8: a snapshot PR alone proves nothing - verify it on GitHub (repo/head/author
 	// continuity + session origin) before reporting it, so a trusted-looking mirror
 	// record cannot launder a format-valid forged PR through `bound`.
 	const pr = validatedPrRef(record.ship?.pr);
 	if (!pr) {
-		// F-10: a present-but-invalid stored PR is not "no PR bound" — fail so
+		// F-10: a present-but-invalid stored PR is not "no PR bound" - fail so
 		// callers probing `bound` can detect a corrupt/forged binding.
 		const rawPr = record.ship?.pr;
 		if (rawPr !== undefined && rawPr !== null)
@@ -2856,8 +3050,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				? record.ship
 				: undefined;
 		const session = name.slice(0, -".json".length);
-		const livePr =
-			ship?.pr && typeof ship.pr === "object" ? ship.pr : undefined;
+		const livePr = ship?.pr && typeof ship.pr === "object" ? ship.pr : undefined;
 		const validatedLive = livePr ? validatedPrRef(livePr) : null;
 		const liveMatches =
 			validatedLive !== null &&
@@ -2916,8 +3109,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				status.author.toLowerCase() === authUser.toLowerCase() &&
 				// F-8: a legacy author-less entry has no bind-time author to continue;
 				// like mark-merged, head/url + status.author === authenticated user verifies it.
-				(entry.author === undefined ||
-					status.author.toLowerCase() === entry.author.toLowerCase());
+				(entry.author === undefined || status.author.toLowerCase() === entry.author.toLowerCase());
 			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive) : false;
 			// F-9: verify the live slot and history independently — a live slot naming this PR but failing verification (stale/author-less) must not suppress a history entry that verifies; report whichever slot verified.
 			// F-5: a finished history entry's recorded merge provenance must match GitHub
@@ -2928,14 +3120,24 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				const e = h.entry;
 				if (e.mergedAt !== undefined) {
 					const ghMs = status?.mergedAt ? Date.parse(status.mergedAt) : NaN;
-					if (typeof e.mergedAt !== "number" || !Number.isFinite(e.mergedAt) || !Number.isFinite(ghMs) || e.mergedAt !== ghMs)
+					if (
+						typeof e.mergedAt !== "number" ||
+						!Number.isFinite(e.mergedAt) ||
+						!Number.isFinite(ghMs) ||
+						e.mergedAt !== ghMs
+					)
 						return false;
 				}
 				if (Array.isArray(e.attempts)) {
 					const ghSha = status?.mergeSha ?? status?.mergeCommitSha;
 					for (const a of e.attempts as { detail?: unknown }[]) {
-						const tok = typeof a?.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
-						if (tok !== undefined && /^[0-9a-f]{7,64}$/i.test(tok) && (!ghSha || !headsCompatible(tok, ghSha)))
+						const tok =
+							typeof a?.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
+						if (
+							tok !== undefined &&
+							/^[0-9a-f]{7,64}$/i.test(tok) &&
+							(!ghSha || !headsCompatible(tok, ghSha))
+						)
 							return false;
 					}
 				}
@@ -2962,7 +3164,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 		const effectiveLive = github ? liveOk : liveMatches;
 		const effectiveHistory = github ? historyOk : historyMatches;
 		// A finished live PR (merged/blocked, not yet archived by a rebind) is history, not the active binding.
-		if (effectiveLive && !isFinished(ship)) matches.push({ session, where: "current" });
+		if (effectiveLive && ship && !isFinished(ship)) matches.push({ session, where: "current" });
 		else if (effectiveLive || effectiveHistory) matches.push({ session, where: "history" });
 	}
 	return { ok: true, done: true, matches, ...(skipped > 0 ? { skipped } : {}) };
@@ -3020,7 +3222,8 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			originMismatch(boundRecord, boundRepo) ||
 			forkUnproven(status, boundRepo) ||
 			!status.author ||
-			(authUser === undefined || status.author.toLowerCase() !== authUser.toLowerCase()) ||
+			authUser === undefined ||
+			status.author.toLowerCase() !== authUser.toLowerCase() ||
 			(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase()) ||
 			urlRepo === undefined ||
 			urlRepo.toLowerCase() !== boundRepo.toLowerCase() ||
@@ -3057,15 +3260,21 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 	}
 	if (!inSessionsDir(ctx.statePath))
 		return sessionsFailureOutput("state path is not in a sessions directory");
-	const result = markShipMerged(resolve(ctx.statePath), {
-		...opts,
-		...(effectiveMergedAt !== undefined ? { mergedAt: effectiveMergedAt } : {}),
-		...(effectiveMergeSha !== undefined ? { mergeSha: effectiveMergeSha } : {}),
-		...(pr ? { expectedPr: pr } : {}),
-		expectedOrigins: sessionOriginRepos(boundRecord),
-		confine: (p) => inSessionsDir(p),
-		...(snapshot ? { expectedDev: snapshot.dev, expectedIno: snapshot.ino, expectedHash: snapshot.hash } : {}),
-	}, ctx.deps.now());
+	const result = markShipMerged(
+		resolve(ctx.statePath),
+		{
+			...opts,
+			...(effectiveMergedAt !== undefined ? { mergedAt: effectiveMergedAt } : {}),
+			...(effectiveMergeSha !== undefined ? { mergeSha: effectiveMergeSha } : {}),
+			...(pr ? { expectedPr: pr } : {}),
+			expectedOrigins: sessionOriginRepos(boundRecord),
+			confine: (p) => inSessionsDir(p),
+			...(snapshot
+				? { expectedDev: snapshot.dev, expectedIno: snapshot.ino, expectedHash: snapshot.hash }
+				: {}),
+		},
+		ctx.deps.now(),
+	);
 	switch (result.outcome) {
 		case "merged":
 			return { ok: true, done: true, mergedAt: result.mergedAt };
@@ -3163,15 +3372,24 @@ async function runShipInner(
 	// F-9: a value flag with a missing/empty value, or one that swallowed the
 	// next flag as its value, is a usage error — never a silent default.
 	for (const [flag, value] of [
-		["--state", state], ["--cwd", cwd === process.cwd() ? undefined : cwd],
-		["--owner", owner], ["--evidence", evidence], ["--owner-override", overrideReason],
-		["--phase", repairPhase], ["--session", repairSession], ["--reason", repairReason],
-		["--repo", repo], ["--pr", prNumber], ["--head", head], ["--base", base],
-		["--url", url], ["--sessions-dir", sessionsDir], ["--merged-at", mergedAt],
+		["--state", state],
+		["--cwd", cwd === process.cwd() ? undefined : cwd],
+		["--owner", owner],
+		["--evidence", evidence],
+		["--owner-override", overrideReason],
+		["--phase", repairPhase],
+		["--session", repairSession],
+		["--reason", repairReason],
+		["--repo", repo],
+		["--pr", prNumber],
+		["--head", head],
+		["--base", base],
+		["--url", url],
+		["--sessions-dir", sessionsDir],
+		["--merged-at", mergedAt],
 		["--merge-sha", mergeSha],
 	] as [string, string | undefined][]) {
-		if (value === "" || value?.startsWith("--"))
-			return usageError(`${flag} needs a value`);
+		if (value === "" || value?.startsWith("--")) return usageError(`${flag} needs a value`);
 	}
 	if (command === "phase") {
 		if (subcommand === "verify") {

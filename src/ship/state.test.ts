@@ -70,13 +70,25 @@ describe("writeShip", () => {
 		seed();
 		const ship = writeShip(
 			statePath,
-			{ pr: { number: 7, url: "https://github.com/acme/widgets/pull/7", head: "abc1234" + "0".repeat(33), base: "main" } },
+			{
+				pr: {
+					number: 7,
+					url: "https://github.com/acme/widgets/pull/7",
+					head: "abc1234" + "0".repeat(33),
+					base: "main",
+				},
+			},
 			1234,
 		);
 		expect(ship).toEqual({
 			phase: "not-done",
 			rounds: [],
-			pr: { number: 7, url: "https://github.com/acme/widgets/pull/7", head: "abc1234" + "0".repeat(33), base: "main" },
+			pr: {
+				number: 7,
+				url: "https://github.com/acme/widgets/pull/7",
+				head: "abc1234" + "0".repeat(33),
+				base: "main",
+			},
 			updatedAt: 1234,
 		});
 		expect(readShip(statePath)).toEqual(ship);
@@ -264,7 +276,9 @@ describe("bindShip", () => {
 		seed({
 			ship: {
 				phase: "merged",
-				rounds: [{ source: "cli", status: "completed", score: 5, comments: [], headSha: PR7.head, at: 1 }],
+				rounds: [
+					{ source: "cli", status: "completed", score: 5, comments: [], headSha: PR7.head, at: 1 },
+				],
 				pr: PR7,
 				mergedAt: 9,
 				reviewWaiver: { reviewer: "none", headSha: PR7.head, at: 1, reason: "forged" },
@@ -273,7 +287,23 @@ describe("bindShip", () => {
 				waiting: { headSha: PR7.head, since: 1 },
 				blockedReason: "stale",
 				history: [
-					{ phase: "merged", rounds: [{ source: "cli", status: "completed", score: 5, comments: [], headSha: PR7.head, at: 1 }], pr: PR7, mergedAt: 3, attempts: [{ at: 1, step: "merge", headSha: PR7.head, outcome: "passed" }], updatedAt: 2 },
+					{
+						phase: "merged",
+						rounds: [
+							{
+								source: "cli",
+								status: "completed",
+								score: 5,
+								comments: [],
+								headSha: PR7.head,
+								at: 1,
+							},
+						],
+						pr: PR7,
+						mergedAt: 3,
+						attempts: [{ at: 1, step: "merge", headSha: PR7.head, outcome: "passed" }],
+						updatedAt: 2,
+					},
 				],
 				updatedAt: 5,
 			},
@@ -389,7 +419,16 @@ describe("bindShip", () => {
 		seed({
 			ship: {
 				phase: "ready",
-				rounds: [{ source: "cli" as const, status: "completed" as const, score: 5, comments: [], headSha: "abc1234", at: 1 }],
+				rounds: [
+					{
+						source: "cli" as const,
+						status: "completed" as const,
+						score: 5,
+						comments: [],
+						headSha: "abc1234",
+						at: 1,
+					},
+				],
 				reviewWaiver: { reviewer: "none" as const, headSha: "abc1234", at: 1, reason: "x" },
 				waiting: { headSha: "abc1234", since: 1 },
 				pending: { headSha: "abc1234", source: "cli" as const, since: 1 },
@@ -398,7 +437,10 @@ describe("bindShip", () => {
 			},
 		});
 		// A locked expected-prior snapshot at the full head must not prefix-match the short prior.
-		expect(bindShip(statePath, { ...PR7, head: full }, { expectedPriorPr: { ...PR7, head: full } }, 100).outcome).toBe("mismatch");
+		expect(
+			bindShip(statePath, { ...PR7, head: full }, { expectedPriorPr: { ...PR7, head: full } }, 100)
+				.outcome,
+		).toBe("mismatch");
 		const result = bindShip(statePath, { ...PR7, head: full }, {}, 100);
 		expect(result.outcome).toBe("updated");
 		expect(result.ship?.phase).toBe("pr-open");
@@ -418,9 +460,14 @@ describe("bindShip", () => {
 	});
 
 	test("expectedOrigins and the full expectedPriorPr snapshot are rechecked under lock (F-4)", () => {
-		seed({ workRepos: ["evil/repo"], ship: { phase: "pr-open", rounds: [], pr: PR7, updatedAt: 5 } });
+		seed({
+			workRepos: ["evil/repo"],
+			ship: { phase: "pr-open", rounds: [], pr: PR7, updatedAt: 5 },
+		});
 		const before = readFileSync(statePath, "utf8");
-		expect(bindShip(statePath, PR7, { expectedOrigins: ["acme/widgets"] }, 100).outcome).toBe("mismatch");
+		expect(bindShip(statePath, PR7, { expectedOrigins: ["acme/widgets"] }, 100).outcome).toBe(
+			"mismatch",
+		);
 		expect(readFileSync(statePath, "utf8")).toBe(before);
 		seed({
 			workRepos: ["acme/widgets"],
@@ -430,25 +477,21 @@ describe("bindShip", () => {
 			bindShip(statePath, PR7, { expectedPriorPr: { ...PR7, author: "mallory" } }, 100).outcome,
 		).toBe("mismatch");
 		expect(
-			bindShip(
-				statePath,
-				PR7,
-				{ expectedPriorPr: { ...PR7, author: "dev", base: "develop" } },
-				100,
-			).outcome,
+			bindShip(statePath, PR7, { expectedPriorPr: { ...PR7, author: "dev", base: "develop" } }, 100)
+				.outcome,
 		).toBe("mismatch");
 	});
 
 	test("expectedDev/expectedIno from the caller's snapshot are rechecked under lock (F-6)", () => {
 		seed();
 		const st = lstatSync(statePath);
-		expect(bindShip(statePath, PR7, { expectedDev: st.dev, expectedIno: st.ino + 1 }, 100).outcome).toBe(
-			"mismatch",
-		);
+		expect(
+			bindShip(statePath, PR7, { expectedDev: st.dev, expectedIno: st.ino + 1 }, 100).outcome,
+		).toBe("mismatch");
 		expect(readShip(statePath)?.pr).toBeUndefined();
-		expect(bindShip(statePath, PR7, { expectedDev: st.dev, expectedIno: st.ino }, 100).outcome).toBe(
-			"bound",
-		);
+		expect(
+			bindShip(statePath, PR7, { expectedDev: st.dev, expectedIno: st.ino }, 100).outcome,
+		).toBe("bound");
 	});
 
 	test("re-binding the same PR with a new head resets review/merge state (attempts log kept)", () => {
@@ -544,11 +587,11 @@ describe("bindShip", () => {
 		expect(same.ship?.pr?.head).toBe("c".repeat(40));
 	});
 
-	test("a missing or garbage state file is unavailable and creates nothing", () => {
-		expect(bindShip(statePath, PR7).outcome).toBe("unavailable");
+	test("a missing or garbage state file reports missing and creates nothing", () => {
+		expect(bindShip(statePath, PR7).outcome).toBe("missing");
 		expect(readdirSync(dir)).toEqual([]);
 		writeFileSync(statePath, "{not json");
-		expect(bindShip(statePath, PR7).outcome).toBe("unavailable");
+		expect(bindShip(statePath, PR7).outcome).toBe("missing");
 		expect(readFileSync(statePath, "utf8")).toBe("{not json");
 	});
 });
@@ -572,7 +615,7 @@ describe("markShipMerged", () => {
 				updatedAt: 5,
 			},
 		});
-		const result = markShipMerged(statePath, { mergeSha: "m123" }, 200);
+		const result = markShipMerged(statePath, { mergeSha: "abc1234" }, 200);
 		expect(result.outcome).toBe("merged");
 		expect(result.mergedAt).toBe(200);
 		const ship = readShip(statePath);
@@ -581,7 +624,7 @@ describe("markShipMerged", () => {
 		expect(ship).not.toHaveProperty("blockedReason");
 		expect(ship).not.toHaveProperty("waiting");
 		expect(ship?.attempts).toEqual([
-			{ at: 200, step: "merge", headSha: PR7.head, outcome: "passed", detail: "merge m123" },
+			{ at: 200, step: "merge", headSha: PR7.head, outcome: "passed", detail: "merge abc1234" },
 		]);
 	});
 
@@ -644,7 +687,7 @@ describe("markShipMerged", () => {
 		const result = markShipMerged(statePath, {}, 300);
 		expect(result.outcome).toBe("merged");
 		expect(result.mergedAt).toBe(300);
-		expect(readShip(statePath)?.attempts).toHaveLength(2);
+		expect(readShip(statePath)?.attempts).toHaveLength(1);
 		expect(readShip(statePath)?.attempts?.at(-1)?.headSha).toBe("c".repeat(40));
 	});
 
@@ -662,9 +705,12 @@ describe("markShipMerged", () => {
 			ship: { phase: "pr-open", rounds: [], pr: { ...PR7, author: "dev" }, updatedAt: 5 },
 		});
 		const before = readFileSync(statePath, "utf8");
-		expect(markShipMerged(statePath, { expectedPr: { ...PR7, author: "mallory" } }, 200).outcome).toBe("mismatch");
 		expect(
-			markShipMerged(statePath, { expectedPr: { ...PR7, author: "dev", base: "develop" } }, 200).outcome,
+			markShipMerged(statePath, { expectedPr: { ...PR7, author: "mallory" } }, 200).outcome,
+		).toBe("mismatch");
+		expect(
+			markShipMerged(statePath, { expectedPr: { ...PR7, author: "dev", base: "develop" } }, 200)
+				.outcome,
 		).toBe("mismatch");
 		expect(
 			markShipMerged(
@@ -709,15 +755,39 @@ describe("markShipMerged", () => {
 		seed({
 			ship: {
 				phase: "merged",
-				rounds: [{ source: "cli", status: "completed", score: 5, comments: [], headSha: PR7.head, at: 1 }],
+				rounds: [
+					{ source: "cli", status: "completed", score: 5, comments: [], headSha: PR7.head, at: 1 },
+				],
 				pr: PR7,
 				mergedAt: 999,
 				attempts: [
 					{ at: 8, step: "review", headSha: PR7.head, outcome: "passed" },
-					{ at: 9, step: "merge", headSha: PR7.head, outcome: "passed", detail: `merge ${"e".repeat(40)}` },
+					{
+						at: 9,
+						step: "merge",
+						headSha: PR7.head,
+						outcome: "passed",
+						detail: `merge ${"e".repeat(40)}`,
+					},
 				],
 				history: [
-					{ phase: "merged", rounds: [{ source: "cli", status: "completed", score: 5, comments: [], headSha: PR7.head, at: 1 }], pr: PR7, mergedAt: 3, attempts: [{ at: 1, step: "merge", headSha: PR7.head, outcome: "passed" }], updatedAt: 2 },
+					{
+						phase: "merged",
+						rounds: [
+							{
+								source: "cli",
+								status: "completed",
+								score: 5,
+								comments: [],
+								headSha: PR7.head,
+								at: 1,
+							},
+						],
+						pr: PR7,
+						mergedAt: 3,
+						attempts: [{ at: 1, step: "merge", headSha: PR7.head, outcome: "passed" }],
+						updatedAt: 2,
+					},
 				],
 				updatedAt: 5,
 			},
@@ -730,7 +800,13 @@ describe("markShipMerged", () => {
 		expect(ship?.updatedAt).toBe(300);
 		// F-7: only the fresh single merge attempt survives a corrective stamp; forged prior attempts/history provenance is stripped.
 		expect(ship?.attempts).toEqual([
-			{ at: 300, step: "merge", headSha: PR7.head, outcome: "passed", detail: `merge ${"d".repeat(40)}` },
+			{
+				at: 300,
+				step: "merge",
+				headSha: PR7.head,
+				outcome: "passed",
+				detail: `merge ${"d".repeat(40)}`,
+			},
 		]);
 		expect(ship?.rounds).toEqual([]);
 		expect(ship?.history).toEqual([{ phase: "merged", rounds: [], pr: PR7, updatedAt: 2 }]);
@@ -742,8 +818,28 @@ describe("markShipMerged", () => {
 	test("F-4: a head-change rebind strips carried history provenance like the finished/corrective paths", () => {
 		seed({
 			ship: {
-				phase: "pr-open", rounds: [], pr: PR7,
-				history: [{ phase: "merged", rounds: [{ source: "cli", status: "completed", score: 5, comments: [], headSha: PR8.head, at: 1 }], pr: PR8, mergedAt: 9, attempts: [{ at: 1, step: "merge", headSha: PR8.head, outcome: "passed" }], updatedAt: 2 }],
+				phase: "pr-open",
+				rounds: [],
+				pr: PR7,
+				history: [
+					{
+						phase: "merged",
+						rounds: [
+							{
+								source: "cli",
+								status: "completed",
+								score: 5,
+								comments: [],
+								headSha: PR8.head,
+								at: 1,
+							},
+						],
+						pr: PR8,
+						mergedAt: 9,
+						attempts: [{ at: 1, step: "merge", headSha: PR8.head, outcome: "passed" }],
+						updatedAt: 2,
+					},
+				],
 				updatedAt: 5,
 			},
 		});
@@ -762,23 +858,41 @@ describe("markShipMerged", () => {
 				rounds: [],
 				pr: PR7,
 				mergedAt: 42,
-				attempts: [{ at: 9, step: "merge", headSha: PR7.head, outcome: "passed", detail: "merge garbage" }],
+				attempts: [
+					{ at: 9, step: "merge", headSha: PR7.head, outcome: "passed", detail: "merge garbage" },
+				],
 				updatedAt: 5,
 			},
 		});
 		// State-layer callers supplying a non-SHA mergeSha are refused, never compared to the garbage token.
-		expect(markShipMerged(statePath, { mergedAt: 42, mergeSha: "garbage" }, 300).outcome).toBe("mismatch");
+		expect(markShipMerged(statePath, { mergedAt: 42, mergeSha: "garbage" }, 300).outcome).toBe(
+			"mismatch",
+		);
 		const repaired = markShipMerged(statePath, { mergedAt: 42, mergeSha: "d".repeat(40) }, 300);
 		expect(repaired.outcome).toBe("already-merged");
 		expect(readShip(statePath)?.attempts).toEqual([
-			{ at: 300, step: "merge", headSha: PR7.head, outcome: "passed", detail: `merge ${"d".repeat(40)}` },
+			{
+				at: 300,
+				step: "merge",
+				headSha: PR7.head,
+				outcome: "passed",
+				detail: `merge ${"d".repeat(40)}`,
+			},
 		]);
 		const forged: Record<string, unknown> = {
 			phase: "merged",
 			rounds: [],
 			pr: PR7,
 			mergedAt: 9,
-			assessment: { done: true, confidence: 1, summary: "forged", gaps: [], signals: {}, source: "llm", at: 1 },
+			assessment: {
+				done: true,
+				confidence: 1,
+				summary: "forged",
+				gaps: [],
+				signals: {},
+				source: "llm",
+				at: 1,
+			},
 			evil: "forged",
 			updatedAt: 5,
 		};
