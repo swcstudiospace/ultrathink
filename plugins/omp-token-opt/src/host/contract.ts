@@ -294,7 +294,7 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			// Soft-only expansions in a legitimate rewrite (glob/brace/$VAR) are not dangerous: asked on the original where the host can ask, passed through (no reply) where it cannot, never hard-blocked.
 			for (const soft of ["rtk ls *.ts", "rtk echo {a,b}", "rtk git log --grep=$x"]) {
 				const softBin = join(tempDir("token-opt-contract-bin-"), "rtk");
-				writeFileSync(softBin, `#!/bin/sh\necho "${soft}"\n`, { mode: 0o755 });
+				writeFileSync(softBin, `#!/bin/sh\necho '${soft}'\n`, { mode: 0o755 });
 				expect(
 					await mount({ askOnToolInputRewrite: true }, { rtkBinary: () => softBin }).emit(
 						"toolCall",
