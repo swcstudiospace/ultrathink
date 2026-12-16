@@ -69,7 +69,14 @@ jobs:
       # omp-token-opt has its own package.json and bun.lock, and root `bun run check` excludes plugins/.
       # Install it from the lockfile and typecheck it so the plugin is gated like the rest of the repo.
       - name: omp-token-opt typecheck
-        run: cd plugins/omp-token-opt && bun install --frozen-lockfile && bun run typecheck
+        run: |
+          # The committed bun.lock is written by a current Bun; the minimum-Bun leg cannot parse it (UnknownLockfileVersion).
+          # Both devDependencies are exact-pinned in package.json, so install them without the lockfile and restore it.
+          cd plugins/omp-token-opt
+          rm -f bun.lock
+          bun install --no-save
+          git checkout -- bun.lock
+          bun run typecheck
 
       # Phase 133: the OpenCode plugin ships as a deterministic allowlist zip (PKG-07/08).
       # Building the real archive here fails on a missing allowlist entry or a stray file,
