@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 
 const SOURCE_EXT = /\.(ts|tsx|js|jsx|py|go|rs)$/;
@@ -21,6 +21,8 @@ interface SkimEntry {
 	truncated: boolean;
 	/** Hash of the full original body at archive time (F-2): a span may only be served for that exact version. */
 	hash: string;
+	/** Hash of the retained body (full body when not truncated): content pin for truncated entries, whose `hash` may declare the full length. */
+	prefixHash: string;
 	/** On-disk stat at archive time when the path resolves to a real file (F-2): an external edit changes mtime/size and stales the entry. Null for virtual/unresolvable paths, which stat cannot judge. */
 	stat: { mtimeMs: number; size: number } | null;
 }
@@ -106,11 +108,16 @@ export function rememberSkim(
 	// store the hash of the retained body; a precomputed hash already over the
 	// retained body (declared length === retained length) is reused as-is.
 	if (explicitFull > 0 && truncated && declaredLen !== body.length) hash = skimHash(body);
+	// F-3: a real skimHash (64-hex digest) declaring a length other than the retained
+	// body must not pin a non-truncated entry (it could never match the on-disk pin).
+	if (!truncated && declaredLen !== body.length && /^[0-9a-f]{64}$/.test(hash.slice(hash.indexOf(":") + 1))) hash = skimHash(body);
+	const prefixHash = truncated ? skimHash(body) : hash;
 	skimArchive.set(key, {
 		body,
 		fullLength: trueFullLength,
 		truncated,
 		hash,
+		prefixHash,
 		stat: skimStat(path),
 	});
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
@@ -179,12 +186,37 @@ export function readSkimSpan(
 		// read+hash to serve at most 200 retained lines is unbounded per-call
 		// work) and for truncated entries, whose hash is over the retained
 		// prefix, never the whole on-disk body; the stat check above applies.
-		if (!entry.truncated && entry.stat.size <= SKIM_ARCHIVE_MAX_BODY) try {
-			const content = readFileSync(canonicalSkimPath(path), "utf8");
-			if (skimHash(content) !== entry.hash) {
-				skimArchive.delete(key);
-				skimMemo.delete(key);
-				return null;
+		// F-1/F-7: open once by fd (no pathname re-resolution), fstat the fd, reject
+		// non-regular/oversize, and read/hash from that fd. Truncated entries pin
+		// their retained prefix (bounded read), non-truncated the whole body.
+		try {
+			const fd = openSync(canonicalSkimPath(path), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+			try {
+				const st = fstatSync(fd);
+				const bodyBytes = Buffer.byteLength(entry.body);
+				const toRead = entry.truncated ? bodyBytes : st.size;
+				const bound = Math.max(SKIM_ARCHIVE_MAX_BODY, bodyBytes);
+				if (!st.isFile() || st.mtimeMs !== entry.stat.mtimeMs || st.size !== entry.stat.size || toRead > bound || st.size < toRead) {
+					skimArchive.delete(key);
+					skimMemo.delete(key);
+					return null;
+				}
+				const buf = Buffer.alloc(toRead);
+				let filled = 0;
+				while (filled < toRead) {
+					const n = readSync(fd, buf, filled, toRead - filled, null);
+					if (n <= 0) break;
+					filled += n;
+				}
+				const content = buf.subarray(0, filled).toString("utf8");
+				const ok = filled === toRead && (entry.truncated ? skimHash(content.slice(0, entry.body.length)) === entry.prefixHash : skimHash(content) === entry.hash);
+				if (!ok) {
+					skimArchive.delete(key);
+					skimMemo.delete(key);
+					return null;
+				}
+			} finally {
+				closeSync(fd);
 			}
 		} catch {
 			skimArchive.delete(key);
@@ -211,7 +243,11 @@ export function readSkimSpan(
 		let nlCount = 0;
 		for (let i = 0; i < body.length; i += 1) if (body.charCodeAt(i) === 10) nlCount += 1;
 		const avail = body.length === 0 ? 0 : nlCount + (body.endsWith("\n") ? 0 : 1);
-		if (end > avail) return null;
+		if (end > avail) {
+			skimArchive.delete(key);
+			skimMemo.delete(key);
+			return null;
+		}
 	}
 	const from = start - 1;
 	const to = Math.min(end, start + SPAN_MAX_LINES - 1);
@@ -261,14 +297,16 @@ export function skimSource(
 		if (body.length <= SKIM_MIN_CHARS || skipBody(body.slice(0, scanCap))) return body;
 		// True total length (F-7): when the caller passed a truncated subject, the omitted
 		// count is against the full joined length and such subjects are never memoized (F-8).
-		const totalLength =
-			Number.isSafeInteger(fullLength) && (fullLength as number) >= body.length
-				? (fullLength as number)
-				: body.length;
 		// F-2/F-5: scan and hash only the bounded retained prefix. The hash is
 		// always over that retained body (never a full length paired with a
 		// truncated-body digest), and an oversize body is a truncated subject.
 		const retained = body.length > scanCap ? body.slice(0, scanCap) : body;
+		// F-3: without an explicit full length, count omission only against the
+		// retained prefix the hash actually covers.
+		const totalLength =
+			Number.isSafeInteger(fullLength) && (fullLength as number) >= body.length
+				? (fullLength as number)
+				: retained.length;
 		const subjectTruncated = totalLength > retained.length;
 		// One hash pass serves the memo check and the marker (F-5); a re-read of the same body reuses the memoized skim instead of rescanning.
 		const bodyHash = skimHash(retained);

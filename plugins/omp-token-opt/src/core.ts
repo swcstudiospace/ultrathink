@@ -134,6 +134,84 @@ function spliceLeadingOddRI(text: string): { text: string; spliced: number } {
 		spliced: 2,
 	};
 }
+/** Decodes the last code point before `e` in `s` (lone surrogate decodes as itself). */
+function decodeLastCpIn(s: string, e: number): { cp: number; start: number } | null {
+	if (e <= 0) return null;
+	const lastU = s.charCodeAt(e - 1);
+	if (lastU >= 0xdc00 && lastU <= 0xdfff && e > 1) {
+		const hi = s.charCodeAt(e - 2);
+		if (hi >= 0xd800 && hi <= 0xdbff)
+			return { cp: 0x10000 + ((hi - 0xd800) << 10) + (lastU - 0xdc00), start: e - 2 };
+	}
+	return { cp: lastU, start: e - 1 };
+}
+/** Drops a dangling ZWJ / lone trailing regional indicator from the end of `s` (F-2). */
+function stripUnsafeTail(s: string): string {
+	for (;;) {
+		while (s.endsWith("\u200d")) s = s.slice(0, -1);
+		let ri = 0;
+		for (let e = s.length; e > 0; ) {
+			const d = decodeLastCpIn(s, e);
+			if (!d || d.cp < 0x1f1e6 || d.cp > 0x1f1ff) break;
+			if (decodeLastCpIn(s, d.start)?.cp === 0x200d) break;
+			ri += 1;
+			e = d.start;
+		}
+		if (ri % 2 === 0) return s;
+		const dl = decodeLastCpIn(s, s.length);
+		if (!dl) return s;
+		s = s.slice(0, dl.start);
+		const ex = decodeLastCpIn(s, s.length);
+		if (ex && ex.cp >= 0x1f1e6 && ex.cp <= 0x1f1ff && decodeLastCpIn(s, ex.start)?.cp === 0x200d)
+			s = s.slice(0, ex.start);
+	}
+}
+/** Drops leading extend/ZWJ/lone-surrogate orphans from the start of `s` (F-2). */
+function stripUnsafeHead(s: string): string {
+	while (s.length > 0) {
+		const cp = s.codePointAt(0) ?? 0;
+		const ext =
+			cp === 0x200d ||
+			cp === 0x20e3 ||
+			(cp >= 0xfe00 && cp <= 0xfe0f) ||
+			(cp >= 0xe0100 && cp <= 0xe01ef) ||
+			(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+			(cp >= 0xdc00 && cp <= 0xdfff) ||
+			(MARK_CF_RE !== null && MARK_CF_RE.test(String.fromCodePoint(cp)));
+		if (!ext) break;
+		s = s.slice(cp > 0xffff ? 2 : 1);
+	}
+	return s;
+}
+function hasLoneSurrogateIn(s: string): boolean {
+	for (let i = 0; i < s.length; i += 1) {
+		const c = s.charCodeAt(i);
+		if (c >= 0xd800 && c <= 0xdbff) {
+			const n = s.charCodeAt(i + 1);
+			if (n >= 0xdc00 && n <= 0xdfff) i += 1;
+			else return true;
+		} else if (c >= 0xdc00 && c <= 0xdfff) return true;
+	}
+	return false;
+}
+/** Repairs grapheme-split boundaries (F-2): unsafe head/tail ends at the last omitted marker and at the text end, adjusting the omitted count by dropped chars. Returns `text` unchanged when no boundary is unsafe. */
+function repairGraphemeBoundaries(text: string): string {
+	const re = /\n… omitted (\d+) chars …\n/g;
+	let last: RegExpExecArray | null = null;
+	let m: RegExpExecArray | null;
+	while ((m = re.exec(text)) !== null) last = m;
+	if (last) {
+		const head = text.slice(0, last.index);
+		const tail = text.slice(last.index + last[0].length);
+		const newHead = stripUnsafeTail(head);
+		const newTail = stripUnsafeTail(stripUnsafeHead(tail));
+		const dropped = head.length - newHead.length + (tail.length - newTail.length);
+		if (dropped === 0) return text;
+		const omitted = Number(last[1]) + dropped;
+		return `${newHead}\n… omitted ${omitted} chars …\n${newTail}`;
+	}
+	return stripUnsafeTail(stripUnsafeHead(text));
+}
 /** Read-only tools whose results cannot supersede an archived skim body (F-2): only mutating tools (or bash mentioning the path) evict. */
 const READONLY_SKIM_TOOLS = new Set(["read", "read_span", "grep", "glob", "ls", "list", "search", "find", "stat"]);
 const GRAPH_BUDGET_DEFAULT = 2_000;
@@ -458,6 +536,7 @@ function graphemeSafeSliceInfo(text: string, limit: number): {
 			if (i < depthAt.length) depthAt[i] = depth;
 		}
 	}
+	for (;;) {
 	while (end > 0) {
 		if (decodeLast(end)?.cp === 0x200d) {
 			// Continue, not break (F-4): dropping the ZWJ can expose a lone RI.
@@ -518,6 +597,14 @@ function graphemeSafeSliceInfo(text: string, limit: number): {
 			ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
 		}
 		ESCAPE_INTRO_RE.lastIndex = 0;
+	}
+	// F-4: escape truncation moved the cut left after RI/ZWJ cleanup was judged at
+	// the original end; re-judge grapheme safety at the truncated end (loop).
+	if (escEnd < end) {
+		end = escEnd;
+		continue;
+	}
+	break;
 	}
 	const fragment = text.slice(0, escEnd);
 	const balanced = balanceInfo(fragment, limit);
@@ -832,20 +919,34 @@ function emissionFromBounded(
 
 /** Re-cut an already-marked emission to a smaller cap preserving the true omitted count (F-2): the old marker's omission is added back instead of being recomputed from truncated text. */
 function recutMarkedOmitted(text: string, cap: number): string {
-	const m = text.match(/^([\s\S]*?)\n… omitted (\d+) chars …\n([\s\S]*)$/);
-	if (!m) return headTailWithin(text, cap);
-	const head = m[1] ?? "";
-	const tail = m[3] ?? "";
-	const oldOmitted = Number(m[2]);
+	// F-6: parse the LAST marker (a fake marker line in the head must not win);
+	// reject implausible splits (legit head/tail budgets are 60/40).
+	const markerRe = /\n… omitted (\d+) chars …\n/g;
+	let lastM: RegExpExecArray | null = null;
+	let mm: RegExpExecArray | null;
+	while ((mm = markerRe.exec(text)) !== null) lastM = mm;
+	if (!lastM) return headTailWithin(text, cap);
+	const head = text.slice(0, lastM.index);
+	const tail = text.slice(lastM.index + lastM[0].length);
+	const oldOmitted = Number(lastM[1]);
 	if (!Number.isSafeInteger(oldOmitted) || oldOmitted < 0) return headTailWithin(text, cap);
-	const trueLen = head.length + tail.length + oldOmitted;
+	if (head.length > Math.max(1024, tail.length * 2 + 64)) return headTailWithin(text, cap);
+	// F-5: copied-input coverage of the emitted segments (excludes appended PDIs
+	// and, for the tail, synthesized re-openers) is the increment baseline.
+	const headOrigCopied = copiedPrefixCoverage(head, balanceInfo(head).retainedOut.length);
+	const tailRetOut = balanceInfo(tail).retainedOut;
+	const tailOrigCopied = Math.max(
+		0,
+		copiedPrefixCoverage(tail, tailRetOut.length) - (tailRetOut.match(/^[\u2066-\u2068]*/)?.[0].length ?? 0),
+	);
 	let omitted = trueLen;
 	for (let i = 0; i < 4; i += 1) {
 		const markerLen = `\n… omitted ${omitted} chars …\n`.length;
 		const budget = Math.max(0, cap - markerLen);
 		const hl = Math.floor(budget * 0.6);
 		const tl = budget - hl;
-		const h = graphemeSafeSlice(head, hl);
+		const headInfo = graphemeSafeSliceInfo(head, hl);
+		const h = headInfo.text;
 		let tOff = Math.max(0, tail.length - tl);
 		// Escape-aware re-cut (F-5/F-9): advance past any sequence spanning the cut
 		// in the full tail so a payload suffix never ships as plain text.
@@ -865,9 +966,21 @@ function recutMarkedOmitted(text: string, cap: number): string {
 		// F-7: loop-until-stable extend/ZWJ/RI-parity cleanup in full-tail
 		// coordinates (parity recounts exclude ZWJ-joined RIs), then splice
 		// only the trailing lone RI of an odd leading run.
-		let t = tail.slice(advanceTailPastOrphans(tail, tOff));
-		t = spliceLeadingOddRI(t).text;
-		omitted = Math.max(0, trueLen - h.length - t.length);
+		const rawT = tail.slice(advanceTailPastOrphans(tail, tOff));
+		const t0 = spliceLeadingOddRI(rawT).text;
+		// F-5: balance (with its cap trim) the tail and count only copied input.
+		const tInfo = balanceInfo(t0, tl);
+		const t = tInfo.text;
+		const tailCopiedNew = Math.max(
+			0,
+			tInfo.retainedInput - (t0.match(/^[\u2066-\u2068]*/)?.[0].length ?? 0),
+		);
+		omitted = Math.max(
+			0,
+			oldOmitted +
+				Math.max(0, headOrigCopied - headInfo.retainedInput) +
+				Math.max(0, tailOrigCopied - tailCopiedNew),
+		);
 		const out = `${h}\n… omitted ${omitted} chars …\n${t}`;
 		if (out.length <= cap) return out;
 	}
@@ -1343,7 +1456,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// length (re-measured as the omitted count shifts) so the total never exceeds cap.
 		let cut = headTailWithin(text, cap);
 		for (let i = 0; i < 3 && cut.length > limit; i += 1) {
-			const marker = cut.match(/\n… omitted \d+ chars …\n/)?.[0] ?? "";
+			const markers = cut.match(/\n… omitted \d+ chars …\n/g);
+			const marker = markers?.[markers.length - 1] ?? "";
 			if (marker.length === 0) break;
 			cut = headTailWithin(text, Math.max(0, limit - marker.length));
 		}
@@ -1413,6 +1527,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function finalizeAlreadyNormalized(text: string, cap: number): string {
 		// F-4/F-9: balance-only closure is sound only for genuinely escape-free text. Any live introducer (recombined by a shrink/emission cut of raw archived text, e.g. read_span flag-off) closes through the checked normalize loop instead of shipping a payload suffix as trusted plain text.
 		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap);
+		// F-2: balance does not repair RI parity/ZWJ/lone surrogates from shrink cuts.
+		const repaired0 = repairGraphemeBoundaries(text);
+		if (repaired0 !== text || hasLoneSurrogateIn(text)) return finalizeChecked(repaired0, cap);
 		// Balance-only closure (F-4): never re-run normalizeCheckedOutput here - it strips
 		// shrink-inserted balanced PDIs/re-openers, re-wraps runs fresh, and can expand past
 		// cap or lose isolate pairing. Shrink/balance cuts of already-checked text cannot
@@ -1425,7 +1542,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				cap,
 			);
 		}
-		return cur.length <= cap ? cur : balanceDirectionalIsolates(recutMarkedOmitted(cur, cap), cap);
+		const done = cur.length <= cap ? cur : balanceDirectionalIsolates(recutMarkedOmitted(cur, cap), cap);
+		const repairedDone = repairGraphemeBoundaries(done);
+		return repairedDone !== done || hasLoneSurrogateIn(done) ? finalizeChecked(repairedDone, cap) : done;
 	}
 
 	/** F-4: with normalizeOutput off, ESC/C1/bare-CR payloads still never ship raw - a controlled emission is closed through the checked normalize loop instead of the host emitting the original. Clean text is returned unchanged. */

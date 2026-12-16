@@ -449,7 +449,9 @@ export function shrinkToolText(
 			if (text.length > limit) {
 				const cut = headTailWithin(text, limit);
 				const current = estimateTokens(cut);
-				return { text: cut, baseline, current, saved: baseline - current };
+				const cutSaved = baseline - current;
+				// F-8: saved<=0 means unchanged; never return a non-saving cut (callers gate on saved>0 and fall back to a later re-cap pass).
+				return cutSaved > 0 ? { text: cut, baseline, current, saved: cutSaved } : unchanged(text);
 			}
 			return unchanged(text);
 		}
