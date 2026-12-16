@@ -57,7 +57,7 @@ export class FakeHost implements Host, HostHarness {
 		// `dangerous` is a cannot-ask binding hint, not part of the normalised contract outcome.
 		if (reply && typeof reply === "object" && "dangerous" in reply) {
 			const { dangerous: _dangerous, ...rest } = reply as Record<string, unknown>;
-			return rest as ReturnType<HostEventMap[keyof HostEventMap]>;
+			return rest as unknown as Awaited<ReturnType<HostEventMap[K]>>;
 		}
 		return reply as Awaited<ReturnType<HostEventMap[K]>>;
 	}

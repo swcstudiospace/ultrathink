@@ -9,7 +9,7 @@ import { defaultRtkBinary, hasShellBreakout } from "../core.ts";
 import { ALL_FLAGS_OFF } from "../flags.ts";
 import { drainCleanups, tempDir, useHome } from "../index-test-helpers.ts";
 import { GRAPH_POINTER } from "../pointer.ts";
-import { MUSE_CAPABILITIES, runMuseHook } from "./muse.ts";
+import { MUSE_CAPABILITIES, runMuseHook, type MuseHookOutput } from "./muse.ts";
 
 afterEach(drainCleanups);
 
@@ -94,7 +94,7 @@ describe("muse binding", () => {
 			tool_name: "Bash",
 			tool_input: { command: "echo hi" },
 		};
-		const askOriginal = {
+		const askOriginal: MuseHookOutput = {
 			hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { command: "echo hi" }, permissionDecision: "ask" as const },
 		};
 		// /fake/rtk spawn failure must ask, not pass through silently.
@@ -157,7 +157,7 @@ describe("muse binding", () => {
 			tool_name: "Bash",
 			tool_input: { command: "git status" },
 		};
-		const askOriginal = {
+		const askOriginal: MuseHookOutput = {
 			hookSpecificOutput: {
 				hookEventName: "PreToolUse",
 				updatedInput: { command: "git status" },

@@ -460,7 +460,7 @@ function isCommandFieldName(field: string, includeBarePayload = false): boolean 
 
 /** Every command-carrying field present in `input`, deterministically: exact spellings in preference order, then variants sorted by name (never Object.keys order). */
 export function commandFieldsOf(input: Record<string, unknown>, includeBarePayload = false): string[] {
-	const fields = COMMAND_FIELDS.filter((field) => field in input);
+	const fields: string[] = COMMAND_FIELDS.filter((field) => field in input);
 	const variants = Object.keys(input)
 		.filter((field) => !fields.includes(field) && isCommandFieldName(field, includeBarePayload))
 		.sort();
@@ -986,9 +986,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			hasShellBreakout(line)
 		)
 			return { failed: true, dangerous: true };
-		// Every rewrite needs approval. A host that cannot ask gets no rewrite (suppressed above by the handler), never the rewritten command.
-		if (!caps.askOnToolInputRewrite) return { failed: true };
-		return { command: line, requiresApproval: true };
+		// Exit 0 is rtk's allow-path rewrite. A host that can ask gets it with approval required; one that cannot ask takes it without approval (exit 3 already failed above).
+		return { command: line, requiresApproval: caps.askOnToolInputRewrite };
 	}
 
 	async function readRtkTotalSaved(): Promise<number | null> {
@@ -1390,9 +1389,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					return rewritten.dangerous || caps.askOnToolInputRewrite
 						? { input: { ...input }, requiresApproval: true, dangerous: rewritten.dangerous }
 						: undefined;
+				// A cannot-ask host takes an exit-0 rewrite only from a shell-like tool's listed command field. Another listed field asks on the original, marked dangerous so omp blocks it; an inferred field keeps the original with no reply.
+				if (!rewritten.requiresApproval) {
+					const listed = (COMMAND_FIELDS as readonly string[]).includes(field);
+					if (!(listed && SHELL_LIKE_TOOLS.has((event.toolName ?? "").toLowerCase())))
+						return listed ? { input: { ...input }, requiresApproval: true, dangerous: true } : undefined;
+				}
 				return {
 					input: { ...input, [field]: rewritten.command },
-					requiresApproval: true,
+					requiresApproval: rewritten.requiresApproval,
 				};
 			} catch {
 				// A failure after a shell command field was identified is dangerous, exactly like the non-string-command branch above: never a bare requiresApproval, which a cannot-ask host converts to executing the unchecked original. Re-derive the field (guarded) when the throw happened before assignment.

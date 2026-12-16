@@ -86,7 +86,7 @@ describe("hooks integrity (F-1)", () => {
 				const [hash, path] = line.trim().split(/\s+/);
 				expect(hash).not.toBe("0".repeat(64));
 				const digest = createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex");
-				expect(digest).toBe(hash);
+				expect(digest).toBe(hash ?? "");
 			}
 		}
 	});
