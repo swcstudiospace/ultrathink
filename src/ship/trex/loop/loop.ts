@@ -270,6 +270,7 @@ const HARNESS_BASENAMES = new Set([
 	"lefthook.yml",
 	"lefthook.yaml",
 	"pyproject.toml",
+	"uv.toml",
 	"pytest.ini",
 	"setup.cfg",
 	"setup.py",
@@ -706,7 +707,7 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 			const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
 			const jfd = openSync(journal, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND, 0o600);
 			try {
-				writeSync(jfd, `${JSON.stringify({ cwdHash, at })}\n`);
+				writeSync(jfd, `${JSON.stringify({ cwdHash, at, mac: trexQuarantineMac(secret, cwdHash, at) })}\n`);
 			} finally {
 				closeSync(jfd);
 			}
@@ -726,7 +727,7 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 				if (!cfg.includes(section)) {
 					const cfd = openSync(cfgPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND, 0o600);
 					try {
-						writeSync(cfd, `[ultrathink "${section}"]\n\tat = ${at}\n`);
+						writeSync(cfd, `[ultrathink "${section}"]\n\tat = ${at}\n\tmac = ${trexQuarantineMac(secret, cwdHash, at)}\n`);
 					} finally {
 						closeSync(cfd);
 					}
@@ -786,7 +787,7 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 		const cfg = readFileSync(cfgPath, "utf8");
 		const section = `trex-quarantine-${hash}`;
 		if (cfg.includes(section)) {
-			const cleaned = cfg.replace(new RegExp(`\\[ultrathink "${section}"\\]\\n\\tat = \\S+\\n`), "");
+			const cleaned = cfg.replace(new RegExp(`\\[ultrathink "${section}"\\]\\n\\tat = \\S+\\n(\\tmac = \\S+\\n)?`), "");
 			writeFileNoFollow(cfgPath, Buffer.from(cleaned));
 		}
 	} catch { /* absent */ }
@@ -800,7 +801,12 @@ export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 		// anchors after the primary secret is gone.
 		const perCwdSecret = ((): Buffer | null => {
 			try {
+				const euid2 = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+				const dirSt = lstatSync(trexQuarantineBaseDir());
+				if (dirSt.isSymbolicLink() || !dirSt.isDirectory() || (euid2 !== undefined && dirSt.uid !== euid2) || (dirSt.mode & 0o777) !== 0o700) return null;
 				const p = join(trexQuarantineBaseDir(), `.host-secret-${trexQuarantineCwdHash(cwd)}`);
+				const st = lstatSync(p);
+				if (st.isSymbolicLink() || !st.isFile() || (euid2 !== undefined && st.uid !== euid2) || (st.mode & 0o777) !== 0o600) return null;
 				const buf = Buffer.from(readFileSync(p, "utf8").trim(), "hex");
 				return buf.length >= 32 ? buf : null;
 			} catch { return null; }
@@ -858,7 +864,35 @@ export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 				}
 			}
 		} catch { /* absent */ }
-		return markerPaths.some((p) => secretsList.some((s) => validAt(p, s)));
+		if (markerPaths.some((p) => secretsList.some((s) => validAt(p, s)))) return true;
+		// F-45: journal + .git/config anchors count only with a MAC over (cwdHash, at) under a driver secret.
+		const macOk = (at: unknown, mac: unknown): boolean => {
+			if (typeof at !== "string" || typeof mac !== "string") return false;
+			const age = Date.now() - Date.parse(at);
+			if (!Number.isFinite(age) || age < -300_000 || age > TREX_QUARANTINE_TTL_MS) return false;
+			return secretsList.some((s) => { const want = Buffer.from(trexQuarantineMac(s, cwdHash, at), "utf8"); const got = Buffer.from(mac, "utf8"); return got.length === want.length && timingSafeEqual(got, want); });
+		};
+		try {
+			const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
+			const jst = lstatSync(journal);
+			const euid2 = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+			if (!jst.isSymbolicLink() && jst.isFile() && jst.size <= 4 * 1024 * 1024 && (euid2 === undefined || jst.uid === euid2) && (jst.mode & 0o777) === 0o600) {
+				for (const line of readFileSync(journal, "utf8").split("\n")) {
+					try { const e = JSON.parse(line) as { cwdHash?: unknown; at?: unknown; mac?: unknown }; if (e.cwdHash === cwdHash && macOk(e.at, e.mac)) return true; } catch { /* skip */ }
+				}
+			}
+		} catch { /* absent */ }
+		try {
+			const cfg = readFileSync(join(cwd, ".git", "config"), "utf8");
+			const section = `trex-quarantine-${cwdHash}`;
+			const atIdx = cfg.indexOf(section);
+			if (atIdx >= 0) {
+				const slice = cfg.slice(atIdx);
+				const mAt = /\bat\s*=\s*(\S+)/.exec(slice); const mMac = /\bmac\s*=\s*(\S+)/.exec(slice);
+				if (mAt && mMac && macOk(mAt[1], mMac[1])) return true;
+			}
+		} catch { /* absent */ }
+		return false;
 	} catch {
 		return false;
 	}
@@ -890,38 +924,7 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 	// content + MAC), never by lstat mtime alone -- a planted file at a
 	// predictable tmpdir path must not force quarantine.
 	void freshFile;
-	// F-48/F-49: per-cwd secret survives marker deletion -> fail closed,
-	// but only with strict dir/file uid+mode and hex-secret shape.
-	try {
-		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
-		const dirSt = lstatSync(trexQuarantineBaseDir());
-		if (!dirSt.isSymbolicLink() && dirSt.isDirectory() && (euid === undefined || dirSt.uid === euid) && (dirSt.mode & 0o777) === 0o700) {
-			const sp = join(trexQuarantineBaseDir(), `.host-secret-${trexQuarantineCwdHash(cwd)}`);
-			const st = lstatSync(sp);
-			if (!st.isSymbolicLink() && st.isFile() && (euid === undefined || st.uid === euid) && (st.mode & 0o777) === 0o600 && fresh(st.mtimeMs)) {
-				const buf = Buffer.from(readFileSync(sp, "utf8").trim(), "hex");
-				if (buf.length >= 32) return true;
-			}
-		}
-	} catch { /* absent */ }
-	try {
-		const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
-		for (const line of readFileSync(journal, "utf8").split("\n")) {
-			try {
-				const e = JSON.parse(line) as { cwdHash?: unknown; at?: unknown };
-				if (e.cwdHash === trexQuarantineCwdHash(cwd) && typeof e.at === "string" && fresh(Date.parse(e.at))) return true;
-			} catch { /* skip malformed/blank */ }
-		}
-	} catch { /* absent */ }
-	try {
-		const cfg = readFileSync(join(cwd, ".git", "config"), "utf8");
-		const section = `trex-quarantine-${trexQuarantineCwdHash(cwd)}`;
-		const at = cfg.indexOf(section);
-		if (at >= 0) {
-			const m = /\bat\s*=\s*(\S+)/.exec(cfg.slice(at));
-			if (m && fresh(Date.parse(m[1] as string))) return true;
-		}
-	} catch { /* absent */ }
+	// F-45/F-46: per-cwd secret, journal and .git/config anchors are honoured only via MAC validation in trexQuarantineMarkerIsValid (journal/git-config mac fields checked there); bare presence/freshness from a same-uid helper must never forge quarantine.
 	// F-49: cache/config/data/.git-file anchors require MAC validation
 	// (trexQuarantineMarkerIsValid above), not mtime freshness.
 	return false;
@@ -990,6 +993,13 @@ function isOwnDescendant(pid: number): boolean {
 const fixerOwnedPids = new Map<number, string>();
 /** F-47: cwd of the fixer window; a new same-uid pid whose /proc cwd is inside it is fixer-owned even after double-fork reparenting to init (ppid chain gone within one poll). */
 let fixerWindowCwd: string | undefined;
+function pidPpid(pid: number): number | null {
+	try {
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+		const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(/\s+/)[1]);
+		return Number.isInteger(ppid) ? ppid : null;
+	} catch { return null; }
+}
 function pidCwdInside(pid: number, root: string): boolean {
 	try {
 		const cwd = realpathSync(`/proc/${pid}/cwd`);
@@ -1049,7 +1059,8 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 		// victims. Pre-existing processes and unrelated concurrent
 		// same-uid processes are spared.
 		// F-47: reparenting race -- a helper that double-forks to init within one poll has no ppid chain to us, but a pid first seen in the fixer window with its cwd inside the checkout is fixer-owned (unrelated concurrent sessions work in other cwds).
-		const cwdOwned = fixerWindowCwd !== undefined && before.get(pid) !== start && pidCwdInside(pid, fixerWindowCwd);
+		// F-47: a helper that double-forked/setsid'd and chdir'd outside before the first poll is reparented to init (ppid 1) while new in the window -- owned despite cwd/descendant loss; pre-existing processes (before match) are spared.
+		const cwdOwned = before.get(pid) !== start && ((fixerWindowCwd !== undefined && pidCwdInside(pid, fixerWindowCwd)) || pidPpid(pid) === 1);
 		if (before.get(pid) === start && !owned && !cwdOwned) return false;
 		if (before.get(pid) !== start && !owned && !cwdOwned && !isOwnDescendant(pid)) return false;
 		try {
@@ -2706,6 +2717,7 @@ function isKeptArtifactPath(path: string, requiredArtifacts: readonly string[]):
 }
 
 const FORBIDDEN_FIXER_BASENAMES = new Set([
+	"uv.toml",
 	// F-45: build/registry/submodule wiring that fetches or builds code on
 	// the next checkout/build when merged (sbt/flake/submodule/rustc
 	// runner/pnpm patchedDependencies/npm+yarn registry & script-shell).

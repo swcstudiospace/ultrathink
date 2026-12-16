@@ -97,8 +97,18 @@ export class SandboxRefusal extends Error {
  * key=value credential assignments, or a recognised secret shape) is
  * stripped even when its name passed isCredentialEnvName -- *_HOSTS,
  * *_ENDPOINT and innocuous names routinely carry such values. */
-export function isCredentialEnvValue(value: string): boolean {
+export function isCredentialEnvValue(value: string, name?: string): boolean {
+	if (name !== undefined && /(login|username|passwd|password|credential|secret|token|b64|base64)/i.test(name) && value.length > 0) return true;
+	const trimmed = value.trim();
+	// F-48: a bare long base64/base64url/hex blob under an innocuous name is a credential payload, not config.
+	const blob =
+		trimmed.length >= 24 &&
+		!/\\s/.test(trimmed) &&
+		/^[A-Za-z0-9+/=_-]+$/.test(trimmed) &&
+		/[A-Za-z]/.test(trimmed) &&
+		/[0-9]/.test(trimmed);
 	return (
+		blob ||
 		/[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s/@:]+:[^\s/@]+@/.test(value) ||
 		/(^|[\s,;])[^\s/:@,;]+:[^\s/@,;]+@/.test(value) ||
 		/(api[_-]?key|apikey|password|passwd|secret|token|authorization|cookie)\s*[:=]/i.test(value) ||
@@ -114,7 +124,7 @@ export function buildSandboxEnv(
 	let stripped = 0;
 	for (const [name, value] of Object.entries(source)) {
 		if (value === undefined) continue;
-		if (allowlist.includes(name) && !isCredentialEnvName(name) && !isCredentialEnvValue(value)) env[name] = value;
+		if (allowlist.includes(name) && !isCredentialEnvName(name) && !isCredentialEnvValue(value, name)) env[name] = value;
 		else stripped += 1;
 	}
 	return { env, stripped };

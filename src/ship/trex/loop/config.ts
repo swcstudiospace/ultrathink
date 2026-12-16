@@ -361,6 +361,11 @@ export function isCredentialEnvName(name: string): boolean {
 		|| /cookie/i.test(n)
 		|| /apikey/i.test(n)
 		|| /(^|[_-])auth([_-]|$)/i.test(n)
+		// F-48: login-shaped names carry bare/base64 credentials regardless of value shape.
+		|| /login/i.test(n)
+		|| /(^|[_-])b64([_-]|$)/i.test(n)
+		|| /base64/i.test(n)
+		|| /(^|[_-])username([_-]|$)/i.test(n)
 		|| n === "AUTH";
 }
 /** F-45: a required artifact must never be a CI-workflow, VCS, credential, or harness path -- writable binds there would persist PR writes into the collected patch. */
@@ -371,7 +376,7 @@ export function isForbiddenRequiredArtifact(path: string): boolean {
 	const base = (segs[segs.length - 1] ?? "").toLowerCase();
 	if (segs.some((s) => s === ".git" || s === ".github" || s === "node_modules")) return true;
 	if (/^(?:\.env(?:\.|$)|.*\.envrc?$)/i.test(base) || /\.(pem|key|p12|pfx|keystore)$/i.test(base)) return true;
-	if (["package.json", "bunfig.toml", "pyproject.toml", "cargo.toml", "go.mod", "deno.json", "deno.jsonc"].includes(base)) return true;
+	if (["package.json", "bunfig.toml", "pyproject.toml", "cargo.toml", "uv.toml", "go.mod", "deno.json", "deno.jsonc"].includes(base)) return true;
 	// F-46 (round 5): executable build wiring isForbiddenFixerFile forbids
 	// for fixers must never be a writable required artifact either.
 	if (["build.sbt", "pom.xml", "build.gradle", "build.gradle.kts", ".gitmodules", "pnpm-workspace.yaml", "pnpm-workspace.yml"].includes(base)) return true;
