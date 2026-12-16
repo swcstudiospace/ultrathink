@@ -663,7 +663,8 @@ function nextSignificantCp(
 			// between a base and its FE0F/U+20E3 breaks the keycap/emoji adjacency a
 			// terminal actually renders, exactly as emitted adjacency requires. The
 			// scanner's own prevSignificantCp preservation keeps the default (skips marks).
-			(cp !== 0x20e3 &&
+			(skipEmittedMarks &&
+				cp !== 0x20e3 &&
 				(hasProperty(MARK_RE, cp) || hasProperty(SPACE_MARK_RE, cp))) ||
 			(cp >= 0xfe00 && cp <= 0xfe0e) ||
 			isFormatCodePoint(cp) ||

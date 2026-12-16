@@ -32,6 +32,10 @@ interface SkimEntry {
 const skimArchive = new Map<string, SkimEntry>();
 /** Last skim result per path keyed by body hash (F-5): a re-read of the same oversize body reuses it after one hash pass instead of repaying the line scan. */
 const skimMemo = new Map<string, { hash: string; result: string }>();
+/** Successful/failed content-pin results by canonical key (F-2): repeated spans for an unchanged stat fingerprint skip the full read+hash. Keyed also by entry hash so a re-archived version never inherits a stale pin. */
+const skimPinCache = new Map<string, { fp: string; hash: string; ok: boolean }>();
+/** Token -> canonical path cache for mention scans (F-3), bounded by clearing when full. */
+const skimTokenCanonCache = new Map<string, string>();
 
 function skimHash(body: string): string {
 	// SHA-256 over the full body (F-8): a 32-bit prefix hash is collidable and must not pin a version.
@@ -209,6 +213,19 @@ export function readSkimSpan(
 	const entry = skimArchive.get(key);
 	if (entry === undefined) return null;
 	if (expectedHash !== undefined && entry.hash !== expectedHash) return null;
+	// Range/truncated-availability precheck (F-2): judged from the in-memory
+	// archive alone, before any stat/open/read/hash pin work, so repeated
+	// invalid or past-prefix spans never pay for the on-disk pin.
+	if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start)
+		return "";
+	{
+		let nlCount = 0;
+		for (let i = 0; i < entry.body.length; i += 1) if (entry.body.charCodeAt(i) === 10) nlCount += 1;
+		const avail = entry.body.length === 0 ? 0 : nlCount + (entry.body.endsWith("\n") ? 0 : 1);
+		if (entry.truncated && end > avail) return null;
+		if (!entry.truncated && (start > avail || (start === avail + 1 && entry.body.endsWith("\n")))) return "";
+		if (!entry.truncated && start > avail + (entry.body.endsWith("\n") ? 1 : 0)) return "";
+	}
 	// Stat-less entries (virtual/resolver-blind paths that cannot be statted from
 	// this cwd) serve from the archive while still unresolved below; the archived
 	// body is the only copy of that version. They stale only if the path appears
@@ -233,37 +250,45 @@ export function readSkimSpan(
 		// their retained prefix (bounded read), non-truncated the whole body.
 		// Without O_NONBLOCK a FIFO swapped in at the canonical path would block
 		// openSync forever (F-3): fail closed instead of opening by pathname.
-		if (constants.O_NONBLOCK === undefined) return null;
-		try {
-			const fd = openSync(
-				key,
-				constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | constants.O_NONBLOCK,
-			);
+		const pinFp = `${now.mtimeMs}:${now.size}:${now.dev}:${now.ino}`;
+		const pinHit = skimPinCache.get(key);
+		if (pinHit && pinHit.fp === pinFp && pinHit.hash === entry.hash) {
+			if (!pinHit.ok) return null;
+		} else {
+			if (constants.O_NONBLOCK === undefined) return null;
 			try {
-				const st = fstatSync(fd);
-				const bodyBytes = Buffer.byteLength(entry.body);
-				const toRead = entry.truncated ? bodyBytes : st.size;
-				const bound = Math.max(SKIM_ARCHIVE_MAX_BODY, bodyBytes);
-				if (!st.isFile() || st.mtimeMs !== entry.stat.mtimeMs || st.size !== entry.stat.size || (entry.stat.ino !== undefined && st.ino !== entry.stat.ino) || (entry.stat.dev !== undefined && st.dev !== entry.stat.dev) || toRead > bound || st.size < toRead) {
-					return null;
+				const fd = openSync(
+					key,
+					constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | constants.O_NONBLOCK,
+				);
+				try {
+					const st = fstatSync(fd);
+					const bodyBytes = Buffer.byteLength(entry.body);
+					const toRead = entry.truncated ? bodyBytes : st.size;
+					const bound = Math.max(SKIM_ARCHIVE_MAX_BODY, bodyBytes);
+					if (!st.isFile() || st.mtimeMs !== entry.stat.mtimeMs || st.size !== entry.stat.size || (entry.stat.ino !== undefined && st.ino !== entry.stat.ino) || (entry.stat.dev !== undefined && st.dev !== entry.stat.dev) || toRead > bound || st.size < toRead) {
+						return null;
+					}
+					const buf = Buffer.alloc(toRead);
+					let filled = 0;
+					while (filled < toRead) {
+						const n = readSync(fd, buf, filled, toRead - filled, null);
+						if (n <= 0) break;
+						filled += n;
+					}
+					const content = buf.subarray(0, filled).toString("utf8");
+					const ok = filled === toRead && (entry.truncated ? skimHash(content.slice(0, entry.body.length)) === entry.prefixHash : skimHash(content) === entry.contentHash);
+					skimPinCache.set(key, { fp: pinFp, hash: entry.hash, ok });
+					if (skimPinCache.size > 64) skimPinCache.delete(skimPinCache.keys().next().value as string);
+					if (!ok) {
+						return null;
+					}
+				} finally {
+					closeSync(fd);
 				}
-				const buf = Buffer.alloc(toRead);
-				let filled = 0;
-				while (filled < toRead) {
-					const n = readSync(fd, buf, filled, toRead - filled, null);
-					if (n <= 0) break;
-					filled += n;
-				}
-				const content = buf.subarray(0, filled).toString("utf8");
-				const ok = filled === toRead && (entry.truncated ? skimHash(content.slice(0, entry.body.length)) === entry.prefixHash : skimHash(content) === entry.contentHash);
-				if (!ok) {
-					return null;
-				}
-			} finally {
-				closeSync(fd);
+			} catch {
+				return null;
 			}
-		} catch {
-			return null;
 		}
 	} else {
 		// Stat-less entries (virtual/resolver-blind paths) serve only under an

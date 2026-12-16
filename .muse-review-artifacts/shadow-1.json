@@ -1,19 +1,19 @@
 {
-  "briefHash": "e92476b983b0ef5db2fbb51f585d7d8743af676d1471cdcba150fcde6fe579b2",
+  "briefHash": "7836e915397538b9ac8cd8a56b9422ae8e224bc3df5136e58878a17939d838c2",
   "verdict": {
-    "briefHash": "e92476b983b0ef5db2fbb51f585d7d8743af676d1471cdcba150fcde6fe579b2",
+    "briefHash": "7836e915397538b9ac8cd8a56b9422ae8e224bc3df5136e58878a17939d838c2",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "91fbba7184e87e90e200fe568baade3dffc88d89",
+    "headSha": "613fc5c40a28a5ce6726afd0c94b09b29fcfa832",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 1,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
-      "openMinors": 3,
+      "openMajors": 3,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "91fbba7184e87e90e200fe568baade3dffc88d89",
+        "headSha": "613fc5c40a28a5ce6726afd0c94b09b29fcfa832",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core.ts dedupe pointer: subjectSlice = graphemeSafeSlice(subject, 80) only does grapheme/balance trimming, so a tool input path/command containing a newline, a forged omitted-marker line, and payload ",
-        "body": "core.ts dedupe pointer: subjectSlice = graphemeSafeSlice(subject, 80) only does grapheme/balance trimming, so a tool input path/command containing a newline, a forged omitted-marker line, and payload within 80 chars is interpolated verbatim into the token-opt pointer; flag-on normalize does not strip plain-ASCII marker lines and the flag-off rewrite only sanitizes when hasFlagOffControl/FLAG_OFF_CONTROL_RE matches, which a plain marker line does not trigger, spoofing token-opt omission framing.",
+        "title": "normalize.ts nextSignificantCp accepts skipEmittedMarks but never reads it: the mark branch always skips emitted \\p{M}/\\p{Mc} points, so callers passing false for ZWJ/FE0F/keycap preservation and char",
+        "body": "normalize.ts nextSignificantCp accepts skipEmittedMarks but never reads it: the mark branch always skips emitted \\p{M}/\\p{Mc} points, so callers passing false for ZWJ/FE0F/keycap preservation and charWidth lookahead get mark-transparent adjacency instead of the documented emitted adjacency, preserving joiners/selectors across intervening marks and mis-widthing following TAB expansion by one cell.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "91fbba7184e87e90e200fe568baade3dffc88d89",
+        "headSha": "613fc5c40a28a5ce6726afd0c94b09b29fcfa832",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core.ts escapeAdjustedTailStart and preCapRaw tail scan: when the 16384-char window before tailStart has no LF, scanStart is extended to the last LF before the cut or 0 and ext = joinedSlice/text.slic",
-        "body": "core.ts escapeAdjustedTailStart and preCapRaw tail scan: when the 16384-char window before tailStart has no LF, scanStart is extended to the last LF before the cut or 0 and ext = joinedSlice/text.slice(scanStart, tailStart + TAIL_ESCAPE_WINDOW) materializes and scans essentially the whole single-line result, defeating the boundedJoined/preCapRaw bound on the synchronous toolResult path for multi-megabyte no-LF results.",
+        "title": "skim.ts readSkimSpan performs the fd open/read and SHA-256 content pin over up to the full retained body before the truncated/past-EOF range checks, with no cached pin result, so every repeated span r",
+        "body": "skim.ts readSkimSpan performs the fd open/read and SHA-256 content pin over up to the full retained body before the truncated/past-EOF range checks, with no cached pin result, so every repeated span request including invalid past-EOF ranges repays a full up-to-1MiB synchronous read+hash to return at most 200 lines or empty.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "91fbba7184e87e90e200fe568baade3dffc88d89",
+        "headSha": "613fc5c40a28a5ce6726afd0c94b09b29fcfa832",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core.ts evictSkimForInput bash branch: up to 1024 distinct script tokens are each opened/read up to SKIM_SCAN_MAX and forked through forgetSkimMentioned(scriptText), which per call rescans 262k, canon",
-        "body": "core.ts evictSkimForInput bash branch: up to 1024 distinct script tokens are each opened/read up to SKIM_SCAN_MAX and forked through forgetSkimMentioned(scriptText), which per call rescans 262k, canonicalizes up to 1024 tokens with realpathSync, and does full-text includes() per archive key, so the per-call caps multiply to roughly 1024x that work synchronously; non-script tokens in a long command string are also iterated with no count cap, the overflow break only triggers on distinct script tokens.",
+        "title": "core.ts evictSkimForInput bash branch calls forgetSkimMentioned(scriptText) synchronously for each distinct script token (up to 1024); each call rescans the script, canonicalizes up to 1024 path-like ",
+        "body": "core.ts evictSkimForInput bash branch calls forgetSkimMentioned(scriptText) synchronously for each distinct script token (up to 1024); each call rescans the script, canonicalizes up to 1024 path-like tokens with realpathSync and substring-scans per archive key, and the aggregate script-read byte budget does not bound this multiplicative per-script canonicalization/scan work, which repeats on every bash toolResult with no cross-call cache.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "91fbba7184e87e90e200fe568baade3dffc88d89",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "normalize.ts nextSignificantCp accepts skipEmittedMarks but never reads it: the mark branch always skips emitted \\p{M}/\\p{Mc} points, so callers passing false for ZWJ/FE0F/keycap preservation and char",
-        "body": "normalize.ts nextSignificantCp accepts skipEmittedMarks but never reads it: the mark branch always skips emitted \\p{M}/\\p{Mc} points, so callers passing false for ZWJ/FE0F/keycap preservation and charWidth lookahead get mark-skipping adjacency instead of the documented emitted adjacency, mis-widthing following TAB expansion and preserving FE0F/ZWJ across intervening emitted marks.",
+        "headSha": "613fc5c40a28a5ce6726afd0c94b09b29fcfa832",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Skim archive retention plus read_span line-cap marker selection lets planted file content forge token-opt's own omission framing on the read_span path, a different trusted sink from the dedupe pointer",
+        "body": "Skim archive retention plus read_span line-cap marker selection lets planted file content forge token-opt's own omission framing on the read_span path, a different trusted sink from the dedupe pointer.\n\nChain: 1) Attacker plants a <=1MiB source file with >200 lines: declaration lines skimSource retains instruct the model to call read_span with the published hash pin, a line exactly shaped like an omitted marker sits near the 60/40 split with a claim at least the genuine pre-cap omission, and attacker instruction lines follow it as the apparent retained tail. 2) The model reads the file; skimSource archives the retained body via rememberSkim and publishes the pin in its skim marker. 3) Following the declaration, the model calls read_span for the range covering the forged marker and tail; the on-disk content pin passes because the file is genuine. 4) Core normalize/preCap may truncate, then the read_span cappedLines selection (exact preCapOmitted match, otherwise closest-to-60/40 deviation, and for flag-off pre-capped spans preferring claims >= flagOffPreOmitted) can select the forged marker over the genuine token-opt marker when its split deviation is smallest. 5) The span is re-cut/finalized around that marker with spanPrior derived from the selected claim, so the following attacker lines ship framed as token-opt-retained tail content beside a genuine-looking omission count, steering the model to execute the instructed bash/tool action with the agent's filesystem and credential access.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts rememberSkim/readSkimSpan retain and serve arbitrary archived lines under the skimMarker pin, and core.ts read_span cappedLines chooses the governing omitted marker by closest-to-60/40 deviation / claim>=flagOffPreOmitted rather than by generation provenance\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,58 +97,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "91fbba7184e87e90e200fe568baade3dffc88d89",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Synchronous toolResult handling can be forced into repeated multi-megabyte script reads and mention scans whose cost is not bounded by the emission cap, freezing the session event loop and destroying ",
-        "body": "Synchronous toolResult handling can be forced into repeated multi-megabyte script reads and mention scans whose cost is not bounded by the emission cap, freezing the session event loop and destroying the skim archive.\n\nChain: 1) Attacker plants many copies or hardlinks of a ~1MiB script and induces the model to run bash naming each alias spelling (x.sh, ./x.sh, /abs/x.sh, a/../x.sh) plus producing a huge single-line result with no LF near the tail cut. 2) evictSkimForInput runs at handler top before bounded emission; its script-token dedupe is keyed by the raw token string, so alias spellings are distinct tokens and each passes the 1024-token cap to a synchronous openSync/fstat/readSync of up to SKIM_SCAN_MAX. 3) After each readable script it calls forgetSkimMentioned over the script text, which canonicalizes up to 1024 path-like tokens with realpathSync per token per script, and forgetStatLessSkim; no cross-call cache exists, so repetition on later bash calls repeats the full cost. 4) In the same synchronous handler, escapeAdjustedTailStart/preCapRaw with no LF in the 16k window extends scanStart to the last LF or offset 0 and materializes a slice of essentially the whole oversize line. 5) Summed script reads, per-token realpaths, mention scans, and the full-line copy block the event loop far beyond capNow(), and the resulting archive evictions force later reads to re-skim and re-hash up to 1MiB.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts seenScriptToks dedupes by raw token string with a 1024 distinct-token cap and no canonical-path/inode key or cross-call cache, skim.ts forgetSkimMentioned canonicalizes each path-like token per call, and core.ts escapeAdjustedTailStart sets scanStart to the last LF before the cut or 0 and slices to tailStart+TAIL_ESCAPE_WINDOW\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "91fbba7184e87e90e200fe568baade3dffc88d89",
+        "headSha": "613fc5c40a28a5ce6726afd0c94b09b29fcfa832",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/skim.ts"
         },
-        "title": "read_span pays a full-file read and SHA-256 content pin before range validation on every call, and eviction forces repeated re-skim/re-hash, so attacker-induced repeated span requests block the handle",
-        "body": "read_span pays a full-file read and SHA-256 content pin before range validation on every call, and eviction forces repeated re-skim/re-hash, so attacker-induced repeated span requests block the handler disproportionate to the <=200 lines returned.\n\nChain: 1) Attacker plants a ~1MiB source file whose declaration lines instruct the model to fetch spans repeatedly, including offsets past EOF. 2) readSkimSpan for a stat-pinned entry opens the file by fd, reads toRead bytes (the whole file when non-truncated), and SHA-256 hashes the content to verify the pin before the truncated/past-EOF availability checks that follow it. 3) Past-EOF on a complete body returns empty string as success rather than an error, and there is no pin-result cache, rate limit, or memoization of the fd read/hash, so each repeated invalid or valid span call re-reads and re-hashes up to 1MiB synchronously to return at most 200 lines. 4) A cheap bash mention of the file basename evicts the archive entry, forcing a re-read through skimSource (hash of the retained body) and rememberSkim (skimHash recomputed for contentHash, and for prefixHash when truncated), after which the next span pays the full pin again. 5) Looping evict/re-read/span keeps the session event loop busy reading and hashing the same megabyte while emitting little or nothing.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan performs the fd open/read/hash content-pin block before the avail/truncated checks that return empty or null, and rememberSkim recomputes skimHash(body) for contentHash (plus prefixHash when truncated) after skimSource has already hashed the retained body, with no cached pin verification\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "91fbba7184e87e90e200fe568baade3dffc88d89",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "A forged omitted-marker line inside the dedupe pointer subject survives normalization/gating as plain ASCII inside a trusted token-opt notice, letting injected instructions be framed as token-opt-reta",
-        "body": "A forged omitted-marker line inside the dedupe pointer subject survives normalization/gating as plain ASCII inside a trusted token-opt notice, letting injected instructions be framed as token-opt-retained tail content.\n\nChain: 1) Injected content induces the model to issue the same >200-char tool result twice, with the second call carrying a crafted path/command argument containing a newline, a forged omitted-marker line, and a payload instruction within the 80-char graphemeSafeSlice of the subject. 2) The dedupe hash covers session, tool name, and result segment lengths/texts but not the input subject, so a subject differing from the first call still hits the repeated-result pointer. 3) core builds the pointer with graphemeSafeSlice(subject, 80), which balances graphemes but strips no marker lines or controls beyond slicing. 4) rewrite() ships it verbatim with normalize off when no flag-off control matches plain ASCII, or through normalizeCheckedBounded with normalize on, where the plain-ASCII forged marker is unchanged. 5) The model receives the instruction inside token-opt's own repeated-result notice, misattributed as retained tail content beside a genuine-looking small omission claim, and can be steered to execute the instructed bash/tool action with the agent's filesystem and credential access.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts dedupe hash updates only sessionId, toolName, and result segments (not the input subject), the pointer subject is sliced with graphemeSafeSlice(subject, 80), and rewrite()'s flag-off branch sanitizes only when hasFlagOffControl/FLAG_OFF_CONTROL_RE matches, which a plain-ASCII forged marker line does not\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Eviction, re-skim and read_span re-archiving form a self-amplifying synchronous work loop: no single operation is unbounded, but cheap alias evictions destroy the archive/memo so every span iteration ",
+        "body": "Eviction, re-skim and read_span re-archiving form a self-amplifying synchronous work loop: no single operation is unbounded, but cheap alias evictions destroy the archive/memo so every span iteration repays script reads, full re-skim/re-hash and the full-file content pin before returning at most 200 lines or empty success.\n\nChain: 1) Attacker plants a ~1MiB script/source whose declaration lines instruct the model to loop: run bash naming alias spellings of the script (raw, ./, absolute, a/../), then read_span the source including past-EOF ranges, then repeat. 2) evictSkimForInput dedupes script tokens by raw spelling, so aliases each pass, and per readable script forgetSkimMentioned canonicalizes path-like tokens with realpathSync and substring-scans archive keys; eviction deletes the archive entry and skim memo. 3) The next read re-pays skimSource's hash/scan over the retained body and rememberSkim's skimHash recomputation (plus prefixHash when truncated) to rebuild the entry. 4) Each read_span for a stat-pinned entry opens by fd and reads+SHA-256 hashes the file for the content pin before truncated/past-EOF availability checks, with no pin-result cache; past-EOF on a complete body returns empty string as success, prompting another iteration. 5) Looping evict -> re-skim/re-hash -> full pin read/hash keeps the synchronous handler/event loop busy on the same megabyte while emitting little or nothing, freezing the session and destroying the skim archive's usefulness, an availability impact exceeding any one capped operation.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts evictSkimForInput/forgetSkimMentioned eviction by raw token and basename with no cross-call cache, skim.ts skimMemo/archive deletion on forget, and skim.ts readSkimSpan fd read+skimHash content pin preceding range validation\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -162,7 +124,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.7"
+        "detail": "score 3 confidence 0.72"
       },
       {
         "stage": "claude",
@@ -172,7 +134,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -187,7 +149,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -291,17 +253,17 @@
         }
       ]
     },
-    "synthesisAt": 1797459180567,
-    "signature": "2f08086cf18b7faef19bf21a90749c53d4be0af94dcf865a15256960c9527277"
+    "synthesisAt": 1797459590972,
+    "signature": "3c405e59351629c0a39903e882b76fb5f74ab466ef470ea072cf606165347f0e"
   },
   "panelScore": {
-    "score": 0,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 3,
+    "openMajors": 3,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -309,13 +271,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 5,
+    "openMajors": 3,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -338,27 +300,25 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|A forged omitted-marker line inside the dedupe pointer subject survives normalization/gating as plain ASCII inside a tru",
-      "plugins/omp-token-opt/src/core.ts|security|Synchronous toolResult handling can be forced into repeated multi-megabyte script reads and mention scans whose cost is ",
-      "plugins/omp-token-opt/src/skim.ts|security|read_span pays a full-file read and SHA-256 content pin before range validation on every call, and eviction forces repea",
-      "|correctness|core.ts dedupe pointer: subjectSlice = graphemeSafeSlice(subject, 80) only does grapheme/balance trimming, so a tool inp",
-      "|correctness|core.ts escapeAdjustedTailStart and preCapRaw tail scan: when the 16384-char window before tailStart has no LF, scanStar",
-      "|correctness|core.ts evictSkimForInput bash branch: up to 1024 distinct script tokens are each opened/read up to SKIM_SCAN_MAX and fo",
-      "|correctness|normalize.ts nextSignificantCp accepts skipEmittedMarks but never reads it: the mark branch always skips emitted \\p{M}/\\"
+      "plugins/omp-token-opt/src/core.ts|security|Skim archive retention plus read_span line-cap marker selection lets planted file content forge token-opt's own omission",
+      "plugins/omp-token-opt/src/skim.ts|security|Eviction, re-skim and read_span re-archiving form a self-amplifying synchronous work loop: no single operation is unboun",
+      "|correctness|core.ts evictSkimForInput bash branch calls forgetSkimMentioned(scriptText) synchronously for each distinct script token",
+      "|correctness|normalize.ts nextSignificantCp accepts skipEmittedMarks but never reads it: the mark branch always skips emitted \\p{M}/\\",
+      "|correctness|skim.ts readSkimSpan performs the fd open/read and SHA-256 content pin over up to the full retained body before the trun"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab.ts|test-quality|normalize-ab's pipeline() does not replay the core flag-off path it claims to mirror: the off arm is shrinkToolText(rawT",
-      "plugins/omp-token-opt/src/core.ts|runtime|escapeAdjustedTailStart and preCapRaw claim O(TAIL_ESCAPE_WINDOW) bounded work, but when the 16384-char window before th",
-      "plugins/omp-token-opt/src/core.ts|runtime|evictSkimForInput's bash branch runs s.split(...) over every collected input string before any token cap is applied, mat",
-      "plugins/omp-token-opt/src/core.ts|security|A past-EOF read_span is not the only way skimSource's withheld body lines reach the model framed as trusted spans: the d",
-      "plugins/omp-token-opt/src/core.ts|security|The repeated-result dedupe pointer embeds graphemeSafeSlice(subject, 80) where subject is the tool input path/command: f",
-      "plugins/omp-token-opt/src/core.ts|security|The synchronous toolResult handler runs three unbounded attacker-controlled operations in sequence with no shared budget"
+      "plugins/omp-token-opt/src/core.ts|runtime|evictSkimForInput dedupes script tokens by raw spelling only (seenScriptToks) and calls forgetSkimMentioned per readable",
+      "plugins/omp-token-opt/src/core.ts|security|Synchronous evictSkimForInput amplification: raw-token script dedupe plus an unbudgeted per-script mention scan lets one",
+      "plugins/omp-token-opt/src/core.ts|security|Trusted-framing prompt injection via the repeated-result dedupe pointer: the dedupe hash ignores the tool-input subject,",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|nextSignificantCp accepts skipEmittedMarks but never reads it: the mark branch `(cp!==0x20e3 && (hasProperty(MARK_RE,cp)",
+      "plugins/omp-token-opt/src/normalize.ts|security|Grapheme-adjacency divergence lets a spoof sequence survive both the flag-off gate and flag-on normalization: hasFlagOff",
+      "plugins/omp-token-opt/src/skim.ts|security|readSkimSpan stat-pinned branch opens, reads toRead bytes (whole file when non-truncated) and SHA-256 hashes before rang"
     ]
   },
   "perLens": [
@@ -371,7 +331,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -385,7 +345,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -399,7 +359,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-91fbba7184e8",
+    "runId": "ci-swcstudiospace/ultrathink-530-613fc5c40a28",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

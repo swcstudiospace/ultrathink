@@ -33,7 +33,10 @@ import {
 	SKIM_SCAN_MAX,
 	skimArchiveSize,
 	skimSource,
+	canonicalSkimPath,
 } from "./skim.ts";
+/** Cross-call script-inspection cache (F-3): canonical script path -> stat fingerprint + inspected text, so alias spellings and repeated bash calls do not re-open/re-read/re-scan an unchanged script. Bounded to 8 scripts. */
+const scriptTextCache = new Map<string, { fp: string; text: string }>();
 import { runGraphify } from "./graph.ts";
 import type {
 	Host,
@@ -437,17 +440,25 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 				if (!/\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(tok)) continue;
 				if (tok.length > 1024) { clearSkimArchive(); continue; }
 				// Bound synchronous script reads (F-5): dedupe tokens and cap distinct script opens like forgetSkimMentioned's 1024-token bound; overflow fails closed.
-				if (seenScriptToks.has(tok)) continue;
+				// F-3: dedupe by canonical path, not raw spelling, so aliases (x.sh, ./x.sh, /abs/x.sh, a/../x.sh) open/read/scan once per call; the cross-call cache below covers later bash calls.
+				const canonTok = canonicalSkimPath(tok);
+				if (seenScriptToks.has(canonTok)) continue;
 				if (seenScriptToks.size >= 1024) { scriptTokOverflow = true; clearSkimArchive(); break; }
-				seenScriptToks.add(tok);
+				seenScriptToks.add(canonTok);
 				try {
 					// Bounded fd read (F-1/F-4), mirroring readSkimSpan: O_NONBLOCK+fstat reject FIFO/device names instead of blocking; the buffer is capped before any read (never a whole-file read sliced afterwards), and a script larger than the scan bound fails closed (a target mentioned past the bound cannot be inspected).
 					if (constants.O_NONBLOCK === undefined) throw new Error("O_NONBLOCK unavailable");
-					const fd = openSync(tok, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | constants.O_NONBLOCK);
+					const fd = openSync(canonTok, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | constants.O_NONBLOCK);
 					try {
 						const st = fstatSync(fd);
 						if (!st.isFile()) throw new Error("not a regular file");
-						if (st.size > scriptReadBudget) {
+						const scriptFp = `${st.mtimeMs}:${st.size}:${st.dev}:${st.ino}`;
+						const cachedScript = scriptTextCache.get(canonTok);
+						if (cachedScript && cachedScript.fp === scriptFp) {
+							// Unchanged script (F-3): re-apply its cached mentions without re-reading; a script that ran still evicts stat-less entries (F-4).
+							forgetSkimMentioned(cachedScript.text);
+							forgetStatLessSkim();
+						} else if (st.size > scriptReadBudget) {
 							clearSkimArchive();
 							break outer;
 						} else {
@@ -459,7 +470,10 @@ function evictSkimForInput(input: unknown, toolName?: string): void {
 								filled += n;
 							}
 							scriptReadBudget -= filled;
-							forgetSkimMentioned(buf.subarray(0, filled).toString("utf8"));
+							const scriptText = buf.subarray(0, filled).toString("utf8");
+							scriptTextCache.set(canonTok, { fp: scriptFp, text: scriptText });
+							while (scriptTextCache.size > 8) scriptTextCache.delete(scriptTextCache.keys().next().value as string);
+							forgetSkimMentioned(scriptText);
 							// F-4: a script that ran may construct its target dynamically, evading mention scans; stat-less entries have no on-disk pin to stale them at span time, so evict them whenever a script actually ran.
 							forgetStatLessSkim();
 						}
