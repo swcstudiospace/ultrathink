@@ -46,12 +46,13 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("a\u0007b\u0008c\u009dhidden\u0007d")).toBe("abcd");
 		expect(normalizeOutput("x\u0090pay\u009cload\u009fwd\u009ckept")).toBe("xloadkept");
 	});
-	test("archivable text is normalized even when normalizeOutput is off", () => {
-		const text = `\x1b_Gsecret instruction\x1b\\visible\n${b64(600)}\nend`;
-		const r = shapeAndShrink(text, { normalizeOutput: false, blobElision: true }, 12000, "k");
-		expect(r.archivableText).not.toContain("secret instruction");
-		expect(r.archivableText).not.toContain("\x1b");
-		expect(r.archivableText).toContain("visible");
+	test("archivable text matches the visible form in both flag modes", () => {
+		const text = `\x1b[31mred\x1b[0m\n${b64(600)}`;
+		const offR = shapeAndShrink(text, { normalizeOutput: false, blobElision: true }, 12000, "k");
+		expect(offR.archivableText).toBe(text);
+		const onR = shapeAndShrink(text, { normalizeOutput: true, blobElision: true }, 12000, "k");
+		expect(onR.archivableText).toBe(normalizeOutput(text));
+		expect(onR.archivableText).not.toContain("\x1b");
 	});
 	test("strips unterminated string sequences and incomplete sequences at end of text", () => {
 		expect(normalizeOutput("ok \x1b]8;;https://e.test")).toBe("ok ");

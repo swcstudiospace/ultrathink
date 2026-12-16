@@ -139,11 +139,9 @@ export interface ShapedShrink {
 	current: number;
 	elided: number;
 	/**
-	 * Post-normalize, pre-elision text: the only form a caller may archive
-	 * for recovery. When `normalizeOutput` is on this has every terminal
-	 * control sequence stripped, so recovery can never reintroduce payloads
-	 * (e.g. instruction text inside an APC/DCS/OSC string) that shaping
-	 * removed from the visible text.
+	 * Pre-elision text in exactly the form shaping shows the reader: the
+	 * normalized text when `normalizeOutput` is on, the raw text when it is
+	 * off. Recovery must reproduce the visible form, not diverge from it.
 	 */
 	archivableText: string;
 }
@@ -155,9 +153,8 @@ export function shapeAndShrink(
 	cap: number,
 	recoveryKey: string,
 ): ShapedShrink {
-	// Always normalized: recovery must never reintroduce controls the visible
-	// shaping stripped, whatever the normalizeOutput flag says.
-	const archivableText = normalizeOutput(text);
+	// Archive exactly the visible form: normalized iff the flag is on.
+	const archivableText = flags.normalizeOutput ? normalizeOutput(text) : text;
 	const shaped = shapeToolText(text, flags, recoveryKey);
 	const shrunk = shrinkToolText(shaped.text, cap);
 	let out = shrunk.saved > 0 ? shrunk.text : shaped.text;
@@ -167,9 +164,17 @@ export function shapeAndShrink(
 	// check is a suffix match on the final line, not a substring search, so a
 	// recovery key pre-seeded in the tool output cannot satisfy it. Only a
 	// surviving marker counts as recoverable, so elided is zeroed otherwise.
-	if (shaped.elided > 0 && recoveryKey.length > 0 && !hasElisionMarker(out, recoveryKey)) {
+	if (shaped.elided > 0 && recoveryKey.length > 0) {
+		// Never trust a marker-shaped final line that survived the cap: it may
+		// be planted partial content. Strip any such line and append our own.
 		const marker = elisionMarker(shaped.elided, recoveryKey);
-		out = out.endsWith("\n") ? `${out}${marker}` : `${out}\n${marker}`;
+		let base = out;
+		if (hasElisionMarker(out, recoveryKey)) {
+			const trimmed = out.replace(/\s+$/, "");
+			const cut = trimmed.lastIndexOf("\n");
+			base = cut === -1 ? "" : trimmed.slice(0, cut);
+		}
+		out = base === "" || base.endsWith("\n") ? `${base}${marker}` : `${base}\n${marker}`;
 	}
 	const current = estimateTokens(out);
 	if (current >= baseline) {

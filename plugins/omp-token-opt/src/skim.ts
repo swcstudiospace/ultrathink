@@ -9,10 +9,21 @@ const SKIM_ARCHIVE_GLOBAL_CAP = 64;
 /** Cap applied via the end bound for in-contract spans; the fallback preserves slice semantics. */
 const SPAN_MAX_LINES = 200;
 
+/** Recovery keys are emitted in visible results, so possession alone must not stay valid forever. */
+const SKIM_ARCHIVE_TTL_MS = 15 * 60 * 1000;
+
 interface ArchiveEntry {
 	body: string;
 	/** Owning instance+session token. Entries are only served to the same owner. */
 	owner: string;
+	/** Entries past this timestamp are dropped on sight, never served. */
+	expiresAt: number;
+}
+
+function pruneExpired(now: number): void {
+	for (const [key, entry] of skimArchive) {
+		if (entry.expiresAt <= now) skimArchive.delete(key);
+	}
 }
 
 const skimArchive = new Map<string, ArchiveEntry>();
@@ -51,27 +62,43 @@ export function skimArchiveSize(): number {
 export function rememberSkim(path: string, original: string, owner?: string): void {
 	if (typeof path !== "string" || path.length === 0 || typeof original !== "string") return;
 	if (typeof owner !== "string" || owner.length === 0) return;
+	const now = Date.now();
+	pruneExpired(now);
 	const key = archiveKey(owner, path);
 	if (skimArchive.has(key)) skimArchive.delete(key);
-	skimArchive.set(key, { body: original, owner });
+	skimArchive.set(key, { body: original, owner, expiresAt: now + SKIM_ARCHIVE_TTL_MS });
 	let owned = 0;
 	for (const entry of skimArchive.values()) if (entry.owner === owner) owned += 1;
+	// Every eviction pass must make progress: if only the new entry can be
+	// evicted, evict it rather than rescanning forever.
 	while (owned > SKIM_ARCHIVE_CAP) {
+		let evicted = false;
 		for (const [candidate, entry] of skimArchive) {
-			if (entry.owner !== owner) continue;
-			if (candidate === key) continue;
+			if (entry.owner !== owner || candidate === key) continue;
 			skimArchive.delete(candidate);
+			owned -= 1;
+			evicted = true;
+			break;
+		}
+		if (!evicted) {
+			skimArchive.delete(key);
 			owned -= 1;
 			break;
 		}
-		if (owned > SKIM_ARCHIVE_CAP) continue;
-		break;
 	}
 	// Global bound: evict oldest entries (insertion order) across owners.
 	while (skimArchive.size > SKIM_ARCHIVE_GLOBAL_CAP) {
-		const oldest = skimArchive.keys().next().value;
-		if (oldest === undefined || oldest === key) break;
-		skimArchive.delete(oldest);
+		let evicted = false;
+		for (const candidate of skimArchive.keys()) {
+			if (candidate === key) continue;
+			skimArchive.delete(candidate);
+			evicted = true;
+			break;
+		}
+		if (!evicted) {
+			skimArchive.delete(key);
+			break;
+		}
 	}
 }
 
@@ -83,8 +110,13 @@ export function readSkimSpan(
 	owner?: string,
 ): string | null {
 	if (typeof owner !== "string" || owner.length === 0) return null;
-	const entry = skimArchive.get(archiveKey(owner, path));
+	const key = archiveKey(owner, path);
+	const entry = skimArchive.get(key);
 	if (entry === undefined || entry.owner !== owner) return null;
+	if (entry.expiresAt <= Date.now()) {
+		skimArchive.delete(key);
+		return null;
+	}
 	const body = entry.body;
 	const from = start - 1;
 	const to = Math.min(end, start + SPAN_MAX_LINES - 1);

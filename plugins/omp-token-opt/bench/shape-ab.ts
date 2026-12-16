@@ -4,6 +4,7 @@
  * Tokens are deterministic (estimateTokens). Latency is the median/p95 of 200 runs after warm-up and varies by machine.
  * A flag passes when it cuts >=10% of the tokens on a fixture it targets and p50 stays within +5% (or under 0.05 ms absolute).
  */
+import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,7 +64,7 @@ function run(fx: Fixture, cfg: Config): number {
 		fx.text,
 		cfg,
 		DEFAULT_CAP,
-		`result:bench:${fx.name}:${cfg.normalizeOutput ? "n" : "-"}${cfg.blobElision ? "b" : "-"}`,
+		`result:bench:${fx.name}:${randomBytes(16).toString("hex")}`,
 	);
 	return Math.min(r.current, r.baseline);
 }

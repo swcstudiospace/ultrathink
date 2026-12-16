@@ -398,9 +398,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		prefixHash = null;
 		toolsHash = null;
 		seenResults.clear();
-		// Only the previous session's own entries: clearing the whole shared
-		// archive would also drop other instances'/sessions' recovery data.
-		clearSkimArchive(archiveOwner());
+		// Capture both owners before installing the new session: the previous
+		// owner's entries must be dropped, and any stale entries for the new
+		// session id (from an earlier switch-away-and-back) must not revive.
+		const previousOwner = archiveOwner();
+		const nextOwner = `${instanceNamespace}:${sessionIdOf(event)}`;
 		budget = openBudget();
 		try {
 			turnStartedAt = null;
@@ -419,6 +421,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// fail open
 			}
 		}
+		clearSkimArchive(previousOwner);
+		if (nextOwner !== previousOwner) clearSkimArchive(nextOwner);
 	}
 
 	function loadSnapshot(sessionId: string): void {
@@ -565,9 +569,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				// Defense in depth: recovery must never serve terminal control
-				// sequences the visible shaping stripped, whatever archived it.
-				const visible = normalizeOutput(text);
+				// Archived form already matches the visible shaping at write time
+				// (normalized iff normalizeOutput was on); serve it as archived.
+				const visible = text;
 				const capped = visible.split("\n").slice(0, 200).join("\n");
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
@@ -789,9 +793,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				let skimmed = skimSource(sourceText, event.input.path);
 				if (skimmed.length < sourceText.length) {
 					// Bind recovery to this result: archive under a random token emitted
-					// only here, never the predictable file path. Archive normalized text.
+					// only here, never the predictable file path. Archive the visible form.
 					const skimKey = `skim:${randomBytes(16).toString("hex")}`;
-					rememberSkim(skimKey, normalizeOutput(sourceText), archiveOwner());
+					rememberSkim(skimKey, sourceText, archiveOwner());
 					skimmed = `${skimmed}\nfull text: read_span path=${skimKey}`;
 				}
 				if (budget) {
