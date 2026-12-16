@@ -5,6 +5,7 @@
  * Prints one JSON object; always exits 0 except usage errors (2). Fails open; the merge gate on the phase record fails closed.
  * `phase verify` is read-only: it checks the phase record and never writes.
  */
+import { createHash } from "node:crypto";
 import { closeSync, constants, fsyncSync, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, realpathSync, writeSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { withFileLock, writeFileAtomic } from "../claude/atomic.ts";
@@ -2012,15 +2013,26 @@ async function stepRun(ctx: Ctx): Promise<Output> {
 interface SessionsPin { real: string; dev: number; ino: number; fd: number }
 interface SessionsAnchor { dev: number; ino: number; real: string; pdev: number; pino: number }
 const sessionsPins = new Map<string, SessionsPin>();
-/** Pins closed at the end of a top-level runShip (F-10); remembered so a legit delete/recreate between calls can still replace the anchor (F-9), unlike a fresh process. */
-const lastSessionsPins = new Map<string, { dev: number; ino: number }>();
+/** Pins from earlier calls with their fds retained (F-4): replacement needs fd deletion proof, which a renamed-aside (still linked) dir never gives — unlike the old unconditional dev/ino memory. */
+const lastSessionsPins = new Map<string, SessionsPin>();
+function retainLastPin(lexical: string, pin: SessionsPin): void {
+	const prev = lastSessionsPins.get(lexical);
+	if (prev && prev !== pin) { try { closeSync(prev.fd); } catch { /* already closed */ } }
+	lastSessionsPins.set(lexical, pin);
+}
 function closeSessionsPins(): void {
 	for (const [lexical, pin] of sessionsPins) {
 		if (pinWasDeleted(pin)) provenDeletedPins.set(lexical, { dev: pin.dev, ino: pin.ino });
-		lastSessionsPins.set(lexical, { dev: pin.dev, ino: pin.ino });
-		try { closeSync(pin.fd); } catch { /* already closed */ }
+		retainLastPin(lexical, pin);
 	}
 	sessionsPins.clear();
+}
+/** Operator-explicit anchor recovery (F-6): a legit delete/recreate or migration in a fresh process re-anchors only when the operator opts in for one run. */
+function sessionsAnchorReset(): boolean {
+	return process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET === "1";
+}
+function sessionsDirIsEmpty(lexical: string): boolean {
+	try { return readdirSync(lexical).length === 0; } catch { return false; }
 }
 /** Anchors (dev/ino) this process proved deleted via its fd; only these may be replaced in the persistent anchor. */
 const provenDeletedPins = new Map<string, { dev: number; ino: number }>();
@@ -2120,9 +2132,10 @@ function sessionsPin(): SessionsPin | undefined {
 		// F-9: a missing pathname drops the stale pin instead of failing closed forever;
 		// remember it so delete/recreate (any FS) can replace its own anchor next call.
 		if (cached) {
-			provenDeletedPins.set(lexical, { dev: cached.dev, ino: cached.ino });
-			lastSessionsPins.set(lexical, { dev: cached.dev, ino: cached.ino });
-			try { closeSync(cached.fd); } catch { /* already closed */ }
+			// F-7: a momentarily missing pathname (rename-aside) is not deletion
+			// proof; only an fd-proven deletion may later replace the anchor.
+			if (pinWasDeleted(cached)) provenDeletedPins.set(lexical, { dev: cached.dev, ino: cached.ino });
+			retainLastPin(lexical, cached);
 			sessionsPins.delete(lexical);
 		}
 		return undefined;
@@ -2133,8 +2146,7 @@ function sessionsPin(): SessionsPin | undefined {
 		// F-9: pathname inode changed — drop the stale pin (fd closed, F-10) and
 		// remember it for anchor replacement; do not pin the old inode forever.
 		if (pinWasDeleted(cached)) provenDeletedPins.set(lexical, { dev: cached.dev, ino: cached.ino });
-		lastSessionsPins.set(lexical, { dev: cached.dev, ino: cached.ino });
-		try { closeSync(cached.fd); } catch { /* already closed */ }
+		retainLastPin(lexical, cached);
 		sessionsPins.delete(lexical);
 		return undefined;
 	}
@@ -2162,18 +2174,27 @@ function sessionsPin(): SessionsPin | undefined {
 			if (!(anchor.dev === candidate.dev && anchor.ino === candidate.ino && anchor.real === candidate.real && anchor.pdev === candidate.pdev && anchor.pino === candidate.pino)) {
 				const proven = provenDeletedPins.get(lexical);
 				const last = lastSessionsPins.get(lexical);
+				// F-4: a retained pin replaces the anchor only when its fd proves
+				// deletion; a renamed-aside dir (still linked) never does. F-6:
+				// the operator reset env is the fresh-process recovery path.
 				const mayReplace =
+					sessionsAnchorReset() ||
 					(proven !== undefined && proven.dev === anchor.dev && proven.ino === anchor.ino) ||
-					(last !== undefined && last.dev === anchor.dev && last.ino === anchor.ino && anchor.pdev === candidate.pdev && anchor.pino === candidate.pino);
+					(last !== undefined && pinWasDeleted(last) && last.dev === anchor.dev && last.ino === anchor.ino && anchor.pdev === candidate.pdev && anchor.pino === candidate.pino);
 				if (!mayReplace || !writeAnchor(lexical, candidate, true)) { closeSync(fd); fd = undefined; return undefined; }
 			}
-		} else if (!writeAnchor(lexical, candidate, false)) {
+			// F-5: a missing anchor is trusted only for a genuinely empty
+			// sessions dir (first use) or under the operator reset (F-6);
+			// deleting the anchor + installing a mirror cannot re-anchor.
+		} else if (!(sessionsAnchorReset() || sessionsDirIsEmpty(lexical)) || !writeAnchor(lexical, candidate, false)) {
 			closeSync(fd); fd = undefined; return undefined;
 		}
 		const pin: SessionsPin = { real, dev: st.dev, ino: st.ino, fd };
 		fd = undefined;
 		sessionsPins.set(lexical, pin);
 		provenDeletedPins.delete(lexical);
+		const prevLast = lastSessionsPins.get(lexical);
+		if (prevLast && prevLast !== pin) { try { closeSync(prevLast.fd); } catch { /* already closed */ } lastSessionsPins.delete(lexical); }
 		return pin;
 	} catch {
 		if (fd !== undefined) closeSync(fd);
@@ -2379,7 +2400,7 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		expectedPriorPr: priorPr ?? null,
 		expectedOrigins: sessionOriginRepos(record),
 		confine: (p) => inSessionsDir(p),
-		...(snapshot ? { expectedDev: snapshot.dev, expectedIno: snapshot.ino } : {}),
+		...(snapshot ? { expectedDev: snapshot.dev, expectedIno: snapshot.ino, expectedHash: snapshot.hash } : {}),
 	}, ctx.deps.now());
 	switch (result.outcome) {
 		case "bound":
@@ -2425,7 +2446,7 @@ function validatedPrRef(value: unknown): PrRef | null {
 /** Reads a record via an O_NOFOLLOW fd with explicit-position reads (a symlink swapped in after lstat checks fails the open, never followed), bound to that fd's dev/ino; undefined on any doubt. */
 function readRecordNoFollowBound(
 	path: string,
-): { record: ShipRecord; dev: number; ino: number } | undefined {
+): { record: ShipRecord; dev: number; ino: number; hash: string } | undefined {
 	if (constants.O_NOFOLLOW === undefined) {
 		// Fail closed (F-8): a plain pathname read cannot be bound to the lstat
 		// inode (swap between read and lstat, or a symlink's own inode), so no
@@ -2482,7 +2503,7 @@ function readRecordNoFollowBound(
 			return undefined;
 		const parsed: unknown = JSON.parse(buf.toString("utf8", 0, off));
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-		return { record: parsed as ShipRecord, dev: st.dev, ino: st.ino };
+		return { record: parsed as ShipRecord, dev: st.dev, ino: st.ino, hash: createHash("sha256").update(buf.subarray(0, off)).digest("hex") };
 	} catch {
 		return undefined;
 	} finally {
@@ -2499,7 +2520,7 @@ function readRecordNoFollowBound(
  */
 function readBoundSnapshot(
 	statePath: string,
-): { record: ShipRecord; dev: number; ino: number } | undefined {
+): { record: ShipRecord; dev: number; ino: number; hash: string } | undefined {
 	const resolved = resolve(statePath);
 	let pre: ReturnType<typeof lstatSync>;
 	try {
@@ -2649,11 +2670,32 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 		// F-8: never report a match from snapshot bytes alone — the named PR must
 		// verify on GitHub (head + url repo) when a GitHub client is available.
 		if ((liveMatches || historyMatches) && github) {
-			const matchedPr = validatedLive;
+			// F-9: verify the matched entry's own head — the live PR's head when
+			// the live slot matches, else every matching history entry's head.
+			// A null/different live PR must neither skip nor spuriously fail it.
 			const status = github.prStatus(prNumber, repo);
+			const historyHeads: string[] = [];
+			if (Array.isArray(ship?.history))
+				for (const entry of ship.history) {
+					const entryPr =
+						entry && typeof entry === "object" && entry.pr && typeof entry.pr === "object"
+							? entry.pr
+							: undefined;
+					const validatedEntry = entryPr ? validatedPrRef(entryPr) : null;
+					if (
+						validatedEntry !== null &&
+						validatedEntry.number === prNumber &&
+						prRepo(validatedEntry)?.toLowerCase() === repo.toLowerCase()
+					)
+						historyHeads.push(validatedEntry.head);
+				}
+			const headsOk =
+				liveMatches && validatedLive
+					? headVerified(status, validatedLive.head)
+					: historyHeads.length > 0 && historyHeads.every((h) => headVerified(status, h));
 			if (
 				!status ||
-				(matchedPr !== null && !headVerified(status, matchedPr.head)) ||
+				!headsOk ||
 				statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase()
 			) {
 				skipped++;
@@ -2764,7 +2806,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		...(pr ? { expectedPr: pr } : {}),
 		expectedOrigins: sessionOriginRepos(boundRecord),
 		confine: (p) => inSessionsDir(p),
-		...(snapshot ? { expectedDev: snapshot.dev, expectedIno: snapshot.ino } : {}),
+		...(snapshot ? { expectedDev: snapshot.dev, expectedIno: snapshot.ino, expectedHash: snapshot.hash } : {}),
 	}, ctx.deps.now());
 	switch (result.outcome) {
 		case "merged":

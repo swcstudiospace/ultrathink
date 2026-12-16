@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultStateDir, type SessionRecord } from "../claude/state.ts";
@@ -3214,6 +3214,15 @@ describe("session↔PR binding commands", () => {
 				...(shipSection ? { ship: shipSection } : {}),
 			}),
 		);
+		// F-5 bootstrap: the trusted seeder anchors the fresh sessions dir, as
+		// production first use would; a missing anchor then fails closed.
+		const sdir = sessionsDir();
+		const dstat = lstatSync(sdir);
+		const pstat = lstatSync(bindStateDir);
+		writeFileSync(
+			join(bindStateDir, ".sessions-anchor.json"),
+			`${JSON.stringify({ dev: dstat.dev, ino: dstat.ino, real: realpathSync(sdir), pdev: pstat.dev, pino: pstat.ino })}\n`,
+		);
 	}
 	const bindArgv = (extra: string[] = []) => [
 		"bind",
@@ -4089,6 +4098,67 @@ describe("session↔PR binding commands", () => {
 			done: true,
 			pr: { number: 7 },
 		});
+	});
+
+	test("F-5/F-6: missing anchor fails closed for a non-empty sessions dir; operator reset re-anchors", async () => {
+		const fresh = mkdtempSync(join(homedir(), ".ultrathink-anchor-test-"));
+		try {
+			process.env.ULTRATHINK_STATE_DIR = fresh;
+			const fdir = join(fresh, "sessions");
+			mkdirSync(fdir, { recursive: true });
+			const fpath = join(fdir, "s.json");
+			writeFileSync(fpath, JSON.stringify({ sessionId: "s", at: 1, workRepos: ["o/r"], ship: { phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" }, updatedAt: 1 } }));
+			expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({ ok: false });
+			process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
+			try {
+				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({ ok: true, pr: { number: 7 } });
+			} finally { delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET; }
+		} finally {
+			process.env.ULTRATHINK_STATE_DIR = bindStateDir;
+			rmSync(fresh, { recursive: true, force: true });
+		}
+	});
+
+	test("F-8/F-10: same-inode rewrite during the GitHub call mismatches bind; bound write replaces the inode atomically", async () => {
+		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r", author: "dev" }, updatedAt: 1 });
+		const base = deps();
+		const racing: ShipDeps = {
+			...base,
+			github: (cwd) => {
+				const inner = base.github(cwd);
+				return {
+					...inner,
+					prStatus: (n, repo) => {
+						const rec = JSON.parse(readFileSync(bindPath(), "utf8")) as Record<string, unknown>;
+						(rec.ship as { rounds: unknown }).rounds = [{ source: "pr", status: "completed", score: 5, comments: [], headSha: "abc1234", at: 99 }];
+						writeFileSync(bindPath(), JSON.stringify(rec));
+						return inner.prStatus(n, repo);
+					},
+				};
+			},
+		};
+		expect((await runShip(bindArgv(), racing)).output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.rounds?.[0]?.at).toBe(99);
+		seedSession();
+		const ino0 = lstatSync(bindPath()).ino;
+		expect((await runShip(bindArgv(), deps())).output).toMatchObject({ ok: true });
+		expect(lstatSync(bindPath()).ino).not.toBe(ino0);
+		expect(readShip(bindPath())?.pr?.number).toBe(7);
+	});
+
+	test("F-9: find verifies the matched history entry's head, not the live PR's", async () => {
+		const hist = (head: string, livePr: Record<string, unknown> | undefined) =>
+			seedSession({
+				phase: "pr-open",
+				rounds: [],
+				...(livePr ? { pr: livePr } : {}),
+				history: [{ phase: "merged", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head, base: "main", repo: "o/r" }, updatedAt: 1 }],
+				updatedAt: 1,
+			} as Record<string, unknown>);
+		hist("deadbeef", undefined);
+		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ ok: true, matches: [] });
+		hist("abc1234", { number: 99, url: "https://github.com/o/r/pull/99", head: "abc1234", base: "main", repo: "o/r" });
+		expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ matches: [{ session: "s", where: "history" }] });
 	});
 
 	test("F-6: a file-level swap inside the sessions dir during the GitHub check mismatches the locked bind", async () => {

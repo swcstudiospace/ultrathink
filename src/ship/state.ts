@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /** Read-modify-write of the `ship` section inside a session state file. One locked cycle per call. Never throws. */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
 	closeSync,
 	constants,
 	fchmodSync,
 	fstatSync,
 	fsyncSync,
-	ftruncateSync,
 	lstatSync,
 	openSync,
 	readSync,
@@ -88,6 +87,8 @@ interface BoundRecord {
 	record: Record<string, unknown>;
 	dev: number;
 	ino: number;
+	/** SHA-256 of the exact bytes read; the locked writer binds to this content, not just the inode (F-8). */
+	hash: string;
 	/** Parent dir dev/ino captured with the read; a parent swap after the read no longer passes write confinement (F-6). */
 	dirDev?: number;
 	dirIno?: number;
@@ -160,7 +161,7 @@ function readRecordBound(statePath: string): BoundRecord | undefined {
 				return undefined;
 			const parsed: unknown = JSON.parse(buf.toString("utf8", 0, off));
 			return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-				? { record: parsed as Record<string, unknown>, dev: st.dev, ino: st.ino, dirDev, dirIno }
+				? { record: parsed as Record<string, unknown>, dev: st.dev, ino: st.ino, dirDev, dirIno, hash: createHash("sha256").update(buf.subarray(0, off)).digest("hex") }
 				: undefined;
 		} finally {
 			if (fd !== undefined) closeSync(fd);
@@ -201,33 +202,46 @@ function writeRecordConfined(
 				const dst = fstatSync(dirFd);
 				if (!dst.isDirectory() || dst.dev !== bound.dirDev || dst.ino !== bound.dirIno) return false;
 			}
-			fd = openSync(statePath, (constants.O_WRONLY ?? 0) | constants.O_NOFOLLOW);
-			const st = fstatSync(fd);
-			if (!st.isFile() || st.dev !== bound.dev || st.ino !== bound.ino) return false;
+			// Atomic replace via a same-dir temp + rename (F-10): readers see the
+			// old or new complete record, never a truncated/torn one, and a
+			// failed write leaves the bound file intact (temp unlinked).
+			const lst0 = lstatSync(statePath);
+			if (lst0.isSymbolicLink() || !lst0.isFile() || lst0.dev !== bound.dev || lst0.ino !== bound.ino) return false;
 			const bytes = Buffer.from(`${JSON.stringify(record, null, 2)}\n`, "utf8");
-			ftruncateSync(fd, 0);
-			let off = 0;
-			while (off < bytes.length) {
-				const n = writeSync(fd, bytes, off, bytes.length - off, off);
-				if (n <= 0) return false;
-				off += n;
+			const dir = dirname(statePath);
+			const tmp = join(dir, `.${basename(statePath)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
+			let tmpFd: number | undefined;
+			try {
+				tmpFd = openSync(tmp, (constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+				fchmodSync(tmpFd, 0o600);
+				let off = 0;
+				while (off < bytes.length) {
+					const n = writeSync(tmpFd, bytes, off, bytes.length - off, off);
+					if (n <= 0) return false;
+					off += n;
+				}
+				fsyncSync(tmpFd);
+				const tst = fstatSync(tmpFd);
+				if (!tst.isFile()) return false;
+				closeSync(tmpFd);
+				tmpFd = undefined;
+				renameSync(tmp, statePath);
+				try { const dfd = openSync(dir, constants.O_RDONLY ?? 0); try { fsyncSync(dfd); } catch { /* best effort */ } closeSync(dfd); } catch { /* best effort */ }
+				if (confine && !confine(statePath)) return false;
+				const lst = lstatSync(statePath);
+				if (lst.isSymbolicLink() || !lst.isFile() || lst.dev !== tst.dev || lst.ino !== tst.ino) return false;
+				return true;
+			} catch {
+				try { unlinkSync(tmp); } catch { /* temp already gone */ }
+				return false;
+			} finally {
+				if (tmpFd !== undefined) closeSync(tmpFd);
 			}
-			fsyncSync(fd);
-			const after = fstatSync(fd);
-			if (!after.isFile() || after.dev !== bound.dev || after.ino !== bound.ino) return false;
 		} catch {
 			return false;
 		} finally {
 			if (fd !== undefined) closeSync(fd);
 			if (dirFd !== undefined) closeSync(dirFd);
-		}
-		try {
-			if (confine && !confine(statePath)) return false;
-			const lst = lstatSync(statePath);
-			if (lst.isSymbolicLink() || !lst.isFile() || lst.dev !== bound.dev || lst.ino !== bound.ino)
-				return false;
-		} catch {
-			return false;
 		}
 		return true;
 	}
@@ -512,6 +526,8 @@ export function bindShip(
 		 * record must be that exact inode, not whatever a file swap put at the path. */
 		expectedDev?: number;
 		expectedIno?: number;
+		/** SHA-256 of the record bytes the caller verified pre-GitHub (F-8); any same-inode rewrite since mismatches. */
+		expectedHash?: string;
 	} = {},
 	now: number = Date.now(),
 	lock: LockOptions = HOOK_LOCK,
@@ -525,7 +541,8 @@ export function bindShip(
 			if (!record) return { outcome: "missing" };
 			if (
 				(opts.expectedDev !== undefined && bound.dev !== opts.expectedDev) ||
-				(opts.expectedIno !== undefined && bound.ino !== opts.expectedIno)
+				(opts.expectedIno !== undefined && bound.ino !== opts.expectedIno) ||
+				(opts.expectedHash !== undefined && bound.hash !== opts.expectedHash)
 			)
 				return { outcome: "mismatch" };
 			const prior = priorShip(record);
@@ -687,6 +704,8 @@ export function markShipMerged(
 		/** Dev/ino of the file the caller verified on GitHub before the lock (F-6). */
 		expectedDev?: number;
 		expectedIno?: number;
+		/** SHA-256 of the record bytes the caller verified pre-GitHub (F-8). */
+		expectedHash?: string;
 	} = {},
 	now: number = Date.now(),
 	lock: LockOptions = HOOK_LOCK,
@@ -707,7 +726,8 @@ export function markShipMerged(
 			if (!record) return { outcome: "unavailable" };
 			if (
 				(opts.expectedDev !== undefined && bound.dev !== opts.expectedDev) ||
-				(opts.expectedIno !== undefined && bound.ino !== opts.expectedIno)
+				(opts.expectedIno !== undefined && bound.ino !== opts.expectedIno) ||
+				(opts.expectedHash !== undefined && bound.hash !== opts.expectedHash)
 			)
 				return { outcome: "mismatch" };
 			const prior = priorShip(record);
