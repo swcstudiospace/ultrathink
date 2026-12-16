@@ -68,7 +68,7 @@ function headTail(text: string, cap: number): string {
 	}
 	while (head.endsWith("\u200d")) head = head.slice(0, -1);
 	const trailingFlags = head.match(/(?:[\uD83C\uD83D][\uDDE6-\uDDFF])+$/);
-	if (trailingFlags && trailingFlags[0].length % 4 !== 0) head = head.slice(0, -4);
+	if (trailingFlags && trailingFlags[0].length % 4 !== 0) head = head.slice(0, -2);
 	const omitted = text.length - head.length - tail.length;
 	return `${head}\n… omitted ${omitted} chars …\n${tail}`;
 }

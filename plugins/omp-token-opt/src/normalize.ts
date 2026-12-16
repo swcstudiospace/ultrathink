@@ -86,7 +86,7 @@ function isSupplementaryVariationSelector(cp: number): boolean {
 
 /** A code point that can be one side of an emoji sequence (pictograph, flag component, skin tone, symbol, keycap base). */
 function isEmojiCodePoint(cp: number): boolean {
-	if (cp < 0x2000 && !(cp >= 0x1f000)) return false;
+	if (cp < 0x2000) return cp === 0x00a9 || cp === 0x00ae || isKeycapBase(cp) || hasProperty(EMOJI_RE, cp);
 	if (cp >= 0x1f000 && cp <= 0x1faff) return true;
 	if (cp >= 0x2000 && cp <= 0x2bff) return hasProperty(EMOJI_RE, cp) || cp === 0x203c || cp === 0x2049;
 	if (cp === 0x3030 || cp === 0x303d || cp === 0x3297 || cp === 0x3299) return true;

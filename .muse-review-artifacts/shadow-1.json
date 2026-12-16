@@ -1,19 +1,19 @@
 {
-  "briefHash": "9600de30d9ccb3600ccaa4aa5321a98fd95c215d2429563992aa4753758e6c5b",
+  "briefHash": "fc56513e4e38bc88b9cbb8ed0958c9012d17c7f670c7b6933dc990cae2656552",
   "verdict": {
-    "briefHash": "9600de30d9ccb3600ccaa4aa5321a98fd95c215d2429563992aa4753758e6c5b",
+    "briefHash": "fc56513e4e38bc88b9cbb8ed0958c9012d17c7f670c7b6933dc990cae2656552",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "49c627f7278512735887a9d52d9026dd585eb8f5",
+    "headSha": "07bec49a2f83e776a3971274b97245259460f415",
     "round": 1,
     "score": {
-      "score": 0.5,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
-      "openMinors": 3,
+      "openMajors": 0,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,18 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "49c627f7278512735887a9d52d9026dd585eb8f5",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/normalize.ts isEmojiCodePoint: the `cp < 0x2000` early return rejects keycap bases (#, *, 0-9) and U+00A9/U+00AE before the \\p{Emoji} check, so normalizeCheckedOutput strips ",
-        "body": "plugins/omp-token-opt/src/normalize.ts isEmojiCodePoint: the `cp < 0x2000` early return rejects keycap bases (#, *, 0-9) and U+00A9/U+00AE before the \\p{Emoji} check, so normalizeCheckedOutput strips U+FE0F after '1' in a keycap sequence (1 + U+FE0F + U+20E3). The included test expecting the FE0F preserved and TAB expanded from width 2 fails (FE0F is omitted), and emoji presentation of such sequences is lost.",
+        "headSha": "07bec49a2f83e776a3971274b97245259460f415",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts",
+          "lineStart": 564,
+          "side": "RIGHT"
+        },
+        "title": "Error/read_span path bounds lines after normalization but imposes no character/token cap, so TAB expansion and a single mega-line bypass the budget intended by the surrounding caps. Prior findings des",
+        "body": "Error/read_span path bounds lines after normalization but imposes no character/token cap, so TAB expansion and a single mega-line bypass the budget intended by the surrounding caps. Prior findings described CR-folding after the LF slice; this chain is the residual TAB/long-line expansion in the same path after that fix.\n\nChain: 1) Attacker-controlled content returned via the error-result/read_span path is one LF-line (or <=200 LF-lines) containing e.g. 10^6 TABs and no LF, so split('\\n').slice(0,200) retains it whole. 2) Changed code first sets normalized=normalizeOutput(text) when TOKEN_OPT_FF_NORMALIZE_OUTPUT is on, expanding each TAB to up to 8 spaces (and folding any CR/U+2028/VT/FF/NEL to LF, now correctly before the slice). 3) capped=normalized.split('\\n').slice(0,200).join('\\n') enforces only a line count, with no shrinkToolText/headTail/char cap afterwards on this path. 4) The host/model consumes a multi-megabyte, thousands-of-lines-after-folding-if-tabs-... result that passes the 200-line check, defeating context/token budgeting that the main/skim paths enforce via DEFAULT_CAP. Neither TAB expansion alone (bounded by shrink elsewhere) nor the 200-line cap alone (1 line passes) shows unbounded emission; only their composition on the uncapped error path does.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Code-path corroboration in diff: core.ts error path normalizeOutput(text) then split('\\n').slice(0,200) with no subsequent shrinkToolText, plus normalize.ts TAB branch emitting up to 8 spaces per TAB. No deterministic D-ref this round.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,41 +48,7 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "49c627f7278512735887a9d52d9026dd585eb8f5",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts main toolResult path: when sanitized is false (TAB/CRLF-only), shrinkToolText caps the raw joined text, then rewrite(out) re-runs normalizeOutput and expands retained",
-        "body": "plugins/omp-token-opt/src/core.ts main toolResult path: when sanitized is false (TAB/CRLF-only), shrinkToolText caps the raw joined text, then rewrite(out) re-runs normalizeOutput and expands retained TABs to the next 8-column stop after the cap. A tab-heavy over-cap result can therefore emit up to ~8x the retained cap chars, and emittedTokens can exceed baseline yet the text is still returned because the return gate uses the pre-rewrite current; only the ledger booking was adjusted, not the cap.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "49c627f7278512735887a9d52d9026dd585eb8f5",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts 200-line cap path: the raw text is split on LF and sliced to 200 lines before normalizeOutput folds bare CR, U+000B, U+000C, U+0085, U+2028 and U+2029 to LF, so the e",
-        "body": "plugins/omp-token-opt/src/core.ts 200-line cap path: the raw text is split on LF and sliced to 200 lines before normalizeOutput folds bare CR, U+000B, U+000C, U+0085, U+2028 and U+2029 to LF, so the emitted text can contain more than 200 lines; TABs likewise expand after the slice.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "49c627f7278512735887a9d52d9026dd585eb8f5",
+        "headSha": "07bec49a2f83e776a3971274b97245259460f415",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
@@ -85,55 +57,9 @@
           "lineStart": 830,
           "side": "RIGHT"
         },
-        "title": "TAB expansion after the shrink cap in the main (and skim-fallthrough) path inflates emitted text/tokens up to ~8x above the budget cap, defeating the token/context budget: sanitized=false (CRLF/TAB-on",
-        "body": "TAB expansion after the shrink cap in the main (and skim-fallthrough) path inflates emitted text/tokens up to ~8x above the budget cap, defeating the token/context budget: sanitized=false (CRLF/TAB-only) payloads are shrunk verbatim, then rewrite() expands TABs with no second shrink. The new booking code measures the inflated emitted text for the ledger but still returns it uncapped, so an attacker-controlled over-cap TAB run bypasses DEFAULT_CAP only through the shrink+rewrite composition.\n\nChain: 1) Attacker-controlled tool output (e.g. a test/build log returned to read/bash) consists of a long run of TABs plus CRLF, with no ESC/C1/format/bare-CR, so normalizeCheckedOutput reports sanitized=false. 2) core.ts main path sets text=joined (raw TABs, 1 char each) instead of normalizedText and calls shrinkToolText(text, capFor(budget, DEFAULT_CAP)), which caps by raw character length and keeps ~cap TABs in head/tail. 3) Because shrunk.saved>0 the code does not return undefined; it calls rewrite(out), i.e. normalizeOutput(out), which expands each retained TAB to 1-8 spaces (up to 8 at a column stop). 4) No shrink is applied after rewrite(), so the emitted result can be up to ~8x the cap the budget tier intended, and for a low tier cap the absolute overshoot is attacker-chosen. 5) The host/model consumes the inflated text (token cost/context pressure), while the ledger now books emittedTokens — the budget cap has been bypassed by composition even though normalize-alone (expand-then-cap) and shrink-alone (cap raw) each respect a cap.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Code-path corroboration in the diff: core.ts sanitized ? normalizedText : joined gate feeding shrinkToolText, followed by rewrite(out)=normalizeOutput(out) TAB expansion with no post-rewrite shrink; normalize.ts TAB branch emitting up to 8 spaces per TAB. No deterministic D-ref this round.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "49c627f7278512735887a9d52d9026dd585eb8f5",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts",
-          "lineStart": 830,
-          "side": "RIGHT"
-        },
-        "title": "Flag-on spoof protection is defeated for TAB + strong-direction-only (and TAB + omitted combining-mark) payloads: the sanitized=false gate returns the original text verbatim (undefined) when nothing w",
-        "body": "Flag-on spoof protection is defeated for TAB + strong-direction-only (and TAB + omitted combining-mark) payloads: the sanitized=false gate returns the original text verbatim (undefined) when nothing was stripped, and even on the sanitized branch normalizeOutput strips only bidi/format controls, never strong RTL/LTR runs, so terminal shaping/reordering and native TAB stops still misassociate PASS/FAIL, filenames and execution order versus logical byte order.\n\nChain: 1) Attacker-controlled read/grep/bash output contains no ESC/C1/C0/Cf/bidi-control and no bare CR/U+2028/U+2029/VT/FF/NEL, so sanitized=false, but does contain inherent strong RTL/LTR runs (e.g. Hebrew/Arabic filename or status text) and TABs positioning a fake PASS next to a victim case/filename; optionally omitted combining marks (e.g. Tamil pulli) before a TAB make normalize.ts's own cell counter wrong if it were emitted. 2) With TOKEN_OPT_FF_NORMALIZE_OUTPUT on, the main path sets text=joined and, if shrink saves nothing and current>=baseline, returns undefined; the rtk path likewise returns undefined when not sanitized; the read/skim path falls through to the same gate when skim+normalize saves no tokens. Returning undefined makes the host pass the original attacker text through verbatim, with real TABs never expanded. 3) The terminal/human renderer applies native TAB stops at attacker-chosen visual columns and Unicode bidi reordering of the strong runs, so the visually adjacent PASS/filename/order differs from logical order. 4) Adding any one strip-worthy control does not help: rewrite() then fires but normalizeOutput preserves the strong runs and (for the verbatim branch) the TABs were the mechanism, so the sanitized transcript still misrenders — the gate and the control-only strip list compose rather than cover each other. Impact: human/model is led to associate a passing status with a failing/malicious case or file (test-result and filename spoofing) despite normalization being enabled.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Code-path corroboration in the diff: normalize.ts isBidiControl strips only U+202A-U+202E/U+2066-U+206F/U+200E/U+200F/U+061C and copy branch preserves all strong characters; core.ts current>=baseline && !sanitized return undefined (and rtk return undefined) emitting joined verbatim. No deterministic D-ref this round.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "49c627f7278512735887a9d52d9026dd585eb8f5",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts",
-          "lineStart": 564,
-          "side": "RIGHT"
-        },
-        "title": "The 200-line cap on the error-result path is defeated by folding bare CR/U+2028/U+2029/NEL/VT/FF to LF after the line slice, allowing unbounded line/token flooding through a path with no post-normaliz",
-        "body": "The 200-line cap on the error-result path is defeated by folding bare CR/U+2028/U+2029/NEL/VT/FF to LF after the line slice, allowing unbounded line/token flooding through a path with no post-normalize cap at all.\n\nChain: 1) Attacker-controlled error output is a single LF-line (so split('\\n').slice(0,200) keeps it whole) containing tens of thousands of bare CRs (or VT/FF/NEL/U+2028 separators) and/or TABs. 2) The changed code computes raw=first-200-LF-lines then capped=normalizeOutput(raw) when the flag is on; normalizeCheckedOutput folds every bare CR/U+2028/U+2029/U+0085/VT/FF to LF and expands every TAB to up to 8 spaces. 3) Unlike the main/skim paths there is no shrinkToolText/compressRecord after this normalize on the error path, so the folded multi-line, TAB-expanded text is returned as content uncapped. 4) The host/model consumes an arbitrarily large single tool result (context/token exhaustion and transcript flooding) that the 200-line cap was meant to bound — neither the cap alone (1 LF-line passes) nor folding alone (bounded elsewhere) shows the bypass; only their composition on this path does.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Code-path corroboration in the diff: core.ts raw=text.split('\\n').slice(0,200).join('\\n') then normalizeOutput(raw) with no subsequent cap, plus normalize.ts folding branch for CR/U+2028/U+2029/U+0085/VT/FF to LF. No deterministic D-ref this round.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Flag-on spoof protection still fails for inherent strong bidi text with no bidi controls: normalize strips only enumerated bidi/format controls, never strong RTL/LTR runs, so normalized output still v",
+        "body": "Flag-on spoof protection still fails for inherent strong bidi text with no bidi controls: normalize strips only enumerated bidi/format controls, never strong RTL/LTR runs, so normalized output still visually reorders PASS/FAIL and filenames even when sanitized=true forces a rewrite. This persists after the TAB/CRLF sanitized-gate fix.\n\nChain: 1) Attacker-controlled read/grep/bash output contains Hebrew/Arabic (RTL) strong runs adjacent to Latin PASS/FAIL or a filename, plus TABs, but no ESC/C1/Cf/bidi-control, so no strip-worthy sequence exists. 2) With the flag on, normalizeCheckedOutput expands TABs and reports sanitized=true (TAB branch), so core.ts rewrites via rewrite()=normalizeOutput(out) instead of returning verbatim. 3) normalizeOutput's copy branch preserves all strong LTR/RTL characters unchanged and isBidiControl only removes U+202A-U+202E/U+2066-U+206F/U+200E/U+200F/U+061C; intrinsic directionality reorders rendering regardless. 4) Terminal/human renderer shows PASS visually adjacent to the wrong (failing/malicious) case/file or reversed filename/order, identical spoof to the pre-fix verbatim path despite normalization being enabled and a rewrite occurring. The sanitized-gate fix and the control-only strip list do not compose to cover inherent bidi.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Code-path corroboration in diff: normalize.ts isBidiControl enumerates only embedding/override/isolate/mark controls and copy branch preserves strong characters; core.ts rewrite gate now fires on TAB but still only calls normalizeOutput. No deterministic D-ref this round.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -150,8 +76,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 2 confidence 0.8"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -161,7 +87,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -176,7 +102,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -280,17 +206,17 @@
         }
       ]
     },
-    "synthesisAt": 1797428103021,
-    "signature": "f980b3e10b103b08a3200caea719899d5da66e04e52f1e442b4c1ae2fbaa31ca"
+    "synthesisAt": 1797428600354,
+    "signature": "6c271f26447bfda6b824442c1eb1aecc6be65c420ea05d78d083db27f7c409aa"
   },
   "panelScore": {
-    "score": 0.5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 3,
+    "openMajors": 0,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -301,8 +227,8 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 4,
+    "openMajors": 4,
+    "openMinors": 6,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -327,29 +253,26 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Flag-on spoof protection is defeated for TAB + strong-direction-only (and TAB + omitted combining-mark) payloads: the sa",
-      "plugins/omp-token-opt/src/core.ts|security|TAB expansion after the shrink cap in the main (and skim-fallthrough) path inflates emitted text/tokens up to ~8x above ",
-      "plugins/omp-token-opt/src/core.ts|security|The 200-line cap on the error-result path is defeated by folding bare CR/U+2028/U+2029/NEL/VT/FF to LF after the line sl",
-      "|correctness|plugins/omp-token-opt/src/core.ts 200-line cap path: the raw text is split on LF and sliced to 200 lines before normaliz",
-      "|correctness|plugins/omp-token-opt/src/core.ts main toolResult path: when sanitized is false (TAB/CRLF-only), shrinkToolText caps the",
-      "|correctness|plugins/omp-token-opt/src/normalize.ts isEmojiCodePoint: the `cp < 0x2000` early return rejects keycap bases (#, *, 0-9)"
+      "plugins/omp-token-opt/src/core.ts|security|Error/read_span path bounds lines after normalization but imposes no character/token cap, so TAB expansion and a single ",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-on spoof protection still fails for inherent strong bidi text with no bidi controls: normalize strips only enumerat"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|Post-normalization truncations still unsafe: compress headTail only drops lone halves at slice boundaries, and core 200-",
-      "plugins/omp-token-opt/src/core.ts|correctness|Skim path: booking logic records normalize+compress splits but when skim saves and normalize expands TABs, emitted can b",
-      "plugins/omp-token-opt/src/core.ts|correctness|When sanitized=false but shrink saves, booking uses pre-rewrite out/shrunk.current then returns rewrite(out) which re-ru",
-      "plugins/omp-token-opt/src/core.ts|security|Line-cap bypass by separator folding order: the 200-line trim in core.ts splits the raw result on LF only and keeps the ",
-      "plugins/omp-token-opt/src/core.ts|security|Main toolResult path cap bypass: when the normalize flag is on and a payload differs only by TAB/CRLF, normalizeCheckedO",
-      "plugins/omp-token-opt/src/core.ts|security|TAB/CRLF-only payloads are never rewritten when flag is on (main, rtk, skim fallthrough): sanitized=false sets text=join",
-      "plugins/omp-token-opt/src/normalize.ts|correctness|charWidth/isZeroWidth still misses many combining marks and zero-width ranges (e.g. U+0BCD, U+0C4D, U+0D4D viramas, U+0E",
-      "plugins/omp-token-opt/src/normalize.ts|security|Display spoofing survives normalization via inherent strong-direction text: normalize.ts strips only the enumerated bidi",
-      "plugins/omp-token-opt/src/normalize.ts|security|normalizeOutput preserves Cf/format and strong-direction runs other than enumerated bidi controls (and ZWJ/Emoji logic),"
+      "plugins/omp-token-opt/src/compress.ts|correctness|headTail flag handling removes exactly 4 code units when the head ends with an odd/uneven number of regional indicators.",
+      "plugins/omp-token-opt/src/core.ts|correctness|Dedupe pointer subject slicing only drops a lone high surrogate. Slicing the normalized subject at 80 code units can sti",
+      "plugins/omp-token-opt/src/core.ts|correctness|Telescoping booking is wrong when normalization grows the text (TAB expansion): compressBaseline is set to normalizedTok",
+      "plugins/omp-token-opt/src/core.ts|security|The 200-line path now normalizes before slicing lines (fixing separator folding), but still has no character/token cap a",
+      "plugins/omp-token-opt/src/core.ts|security|The dedupe pointer subject is sliced to 80 chars with only a lone-surrogate fix, while compress.ts headTail (in the same",
+      "plugins/omp-token-opt/src/core.ts|security|The read_span/error-result path runs normalizeOutput before split/slice(0,200) and applies no character or token cap aft",
+      "plugins/omp-token-opt/src/core.ts|security|The rtk branch deliberately applies no shrinkToolText, and the new sanitized semantics (TAB and CRLF folds now count as ",
+      "plugins/omp-token-opt/src/core.ts|security|The rtk branch returns rewrite(normalized) with no shrink cap after normalizeCheckedOutput expands TABs (up to 8 spaces ",
+      "plugins/omp-token-opt/src/core.ts|security|The toolResult handler wraps every new normalize/skim/record/spendBudget call in a catch that returns undefined, and ret",
+      "plugins/omp-token-opt/src/normalize.ts|correctness|isEmojiCodePoint returns false for every code point < 0x2000 before the \\p{Emoji} check, so keycap bases (0-9, #, *), U+"
     ]
   },
   "perLens": [
@@ -362,9 +285,9 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -376,7 +299,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -390,7 +313,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-49c627f72785",
+    "runId": "ci-swcstudiospace/ultrathink-530-07bec49a2f83",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

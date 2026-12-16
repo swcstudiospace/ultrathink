@@ -307,6 +307,54 @@ function isEmptyToolResult(text: string): boolean {
 	return lines.length === 1 && lines[0] === "No matches found";
 }
 
+/** Prefix of `text` within `limit` code units, cut at a grapheme-safe point: no lone surrogate, dangling ZWJ, half flag pair, or base whose combining/selector/modifier continuation was cut off. */
+function graphemeSafeSlice(text: string, limit: number): string {
+	if (text.length <= limit) return text;
+	let out = text.slice(0, limit);
+	const lastCpLen = (): number => {
+		if (out.length === 0) return 0;
+		const last = out.charCodeAt(out.length - 1);
+		return last >= 0xdc00 && last <= 0xdfff && out.length > 1 && out.charCodeAt(out.length - 2) >= 0xd800 && out.charCodeAt(out.length - 2) <= 0xdbff ? 2 : 1;
+	};
+	const lastCp = (): number => (out.length === 0 ? -1 : (out.codePointAt(out.length - lastCpLen()) ?? -1));
+	const dropLast = (): void => {
+		out = out.slice(0, out.length - lastCpLen());
+	};
+	if (out.length > 0) {
+		const last = out.charCodeAt(out.length - 1);
+		if (last >= 0xd800 && last <= 0xdbff) out = out.slice(0, -1);
+	}
+	const isExtend = (cp: number): boolean =>
+		cp === 0x200d ||
+		cp === 0x20e3 ||
+		(cp >= 0xfe00 && cp <= 0xfe0f) ||
+		(cp >= 0xe0100 && cp <= 0xe01ef) ||
+		(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+		/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
+	while (out.length > 0) {
+		if (lastCp() === 0x200d) {
+			dropLast();
+			break;
+		}
+		let trailingRi = 0;
+		for (let end = out.length; end > 0;) {
+			const tail = out.slice(0, end);
+			const cp = tail.codePointAt(tail.length - (tail.charCodeAt(tail.length - 1) >= 0xdc00 && tail.charCodeAt(tail.length - 1) <= 0xdfff && tail.length > 1 ? 2 : 1)) ?? -1;
+			if (cp < 0x1f1e6 || cp > 0x1f1ff) break;
+			trailingRi += 1;
+			end -= 2;
+		}
+		if (trailingRi % 2 === 1) {
+			dropLast();
+			continue;
+		}
+		const nextCp = text.codePointAt(out.length);
+		if (nextCp === undefined || !isExtend(nextCp)) break;
+		dropLast();
+	}
+	return out;
+}
+
 function l2Key(tenant: string, key: string): string {
 	const digest = createHash("sha256").update(tenant).update("\0").update(key).digest("hex");
 	return `tokopt:v1:${digest}`;
@@ -564,7 +612,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Normalize before the line cap: bare CR/U+2028/NEL/VT/FF only become LF during
 				// normalization, so capping raw \n lines first could emit far more than 200 lines.
 				const normalized = flags.normalizeOutput ? normalizeOutput(text) : text;
-				const capped = normalized.split("\n").slice(0, 200).join("\n");
+				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
+				const spanCap = budget ? capFor(budget.handle.tier(), DEFAULT_CAP) : DEFAULT_CAP;
+				const capped = cappedLines.length > spanCap ? shrinkToolText(cappedLines, spanCap).text : cappedLines;
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
 				return {
@@ -770,11 +820,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					// Name the call so the model can re-run it after the original result left its context.
 					const rawSubject = str(event.input?.path) || str(event.input?.command);
 					const subject = flags.normalizeOutput ? normalizeOutput(rawSubject) : rawSubject;
-					let subjectSlice = subject.slice(0, 80);
-					if (subjectSlice.length > 0) {
-						const last = subjectSlice.charCodeAt(subjectSlice.length - 1);
-						if (last >= 0xd800 && last <= 0xdbff) subjectSlice = subjectSlice.slice(0, -1);
-					}
+					const subjectSlice = graphemeSafeSlice(subject, 80);
 					const pointer = `token-opt: repeated ${toolName} result omitted (${joined.length} chars)${subject.length > 0 ? ` for ${subjectSlice}` : ""}`;
 					const gated = rewrite(pointer);
 					const baseline = estimateTokens(joined);
@@ -796,18 +842,26 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const { text: normalized, sanitized } = normalizeCheckedOutput(joined);
 					if (sanitized) {
 						const baseline = estimateTokens(joined);
-						const current = estimateTokens(normalized);
-						if (current < baseline) {
-							record({
-								at: Date.now(),
-								source: "normalize",
-								baseline,
-								current,
-								saved: baseline - current,
-							});
-						}
-						const emitted = rewrite(normalized);
-						spendBudget(emitted.text);
+						const normalizedTokens = estimateTokens(normalized);
+						const rtkCap = budget ? capFor(budget.handle.tier(), DEFAULT_CAP) : DEFAULT_CAP;
+						const shrunk = normalized.length > rtkCap ? shrinkToolText(normalized, rtkCap) : null;
+						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
+						const emitted = rewrite(out);
+						const emittedTokens = estimateTokens(emitted.text);
+						if (emittedTokens < baseline) {
+							if (normalizedTokens < baseline) {
+								record({
+									at: Date.now(),
+									source: "normalize",
+									baseline,
+									current: normalizedTokens,
+									saved: baseline - normalizedTokens,
+								});
+							}
+							const compressBaseline = Math.min(baseline, normalizedTokens);
+							if (emittedTokens < compressBaseline) compressRecord(compressBaseline, emittedTokens, emitted.text);
+							else spendBudget(emitted.text);
+						} else spendBudget(emitted.text);
 						return emitted;
 					}
 				}
@@ -839,7 +893,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const emittedTokens = estimateTokens(emitted.text);
 					// Telescoping split (joined -> normalized joined -> emitted); book only when the
 					// final emitted text actually saves against the original baseline.
-					const compressBaseline = skimSanitized ? estimateTokens(skimBase) : baseline;
+					const compressBaseline = skimSanitized ? Math.min(baseline, estimateTokens(skimBase)) : baseline;
 					if (emittedTokens < baseline) {
 						if (skimSanitized && compressBaseline < baseline) {
 							record({
@@ -889,7 +943,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						saved: baseline - normalizedTokens,
 					});
 				}
-				const compressBaseline = sanitized ? normalizedTokens : baseline;
+				const compressBaseline = sanitized ? Math.min(baseline, normalizedTokens) : baseline;
 				if (emittedTokens < compressBaseline) compressRecord(compressBaseline, emittedTokens, emitted.text);
 				else spendBudget(emitted.text);
 			} else spendBudget(emitted.text);

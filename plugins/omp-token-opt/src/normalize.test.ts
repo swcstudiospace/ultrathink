@@ -4,6 +4,8 @@ import { ALL_FLAGS_OFF } from "./flags.ts";
 import { FakeHost } from "./host/fake-host.ts";
 import { drainCleanups, useHome } from "./index-test-helpers.ts";
 import { normalizeCheckedOutput, normalizeOutput } from "./normalize.ts";
+import { estimateTokens } from "./estimate.ts";
+import { shrinkToolText } from "./compress.ts";
 
 afterEach(drainCleanups);
 
@@ -73,6 +75,12 @@ describe("normalizeOutput", () => {
 		expect(normalizeOutput("\u2600\tb")).toBe("\u2600      b");
 		expect(normalizeOutput("\u2605\ufe0f\tb")).toBe("\u2605\ufe0f      b");
 		expect(normalizeOutput("1\ufe0f\u20e3\tb")).toBe("1\ufe0f\u20e3      b");
+	});
+	test("keycap bases and copyright/registered marks preserve FE0F as emoji-capable (F-1)", () => {
+		expect(normalizeOutput("\u00a9\ufe0f")).toBe("\u00a9\ufe0f");
+		expect(normalizeOutput("\u00ae\ufe0f")).toBe("\u00ae\ufe0f");
+		expect(normalizeOutput("#\ufe0f\u20e3")).toBe("#\ufe0f\u20e3");
+		expect(normalizeOutput("*\ufe0f\u20e3")).toBe("*\ufe0f\u20e3");
 	});
 	test("tab stops count viramas, Lao/Mongolian marks and conjuncts as zero-width (F-4)", () => {
 		expect(normalizeOutput("a\u0bcd\tb")).toBe("a\u0bcd       b");
@@ -408,5 +416,74 @@ describe("normalizeOutput through the core", () => {
 		const text = span.content?.[0]?.type === "text" ? span.content[0].text : "";
 		expect(text.includes("\r")).toBe(false);
 		expect(text.split("\n").length).toBeLessThanOrEqual(200);
+	});
+
+	test("headTail flag cut drops one regional indicator for runs over one pair (F-4)", () => {
+		for (const count of [3, 5]) {
+			const ris = "\u{1f1e6}".repeat(count);
+			const text = `${"a".repeat(300 - ris.length)}${ris}${"x".repeat(600)}`;
+			const head = shrinkToolText(text, 500).text.split("\n\u2026 omitted")[0] ?? "";
+			const trailing = head.match(/(?:[\uD83C\uD83D][\uDDE6-\uDDFF])+/)?.[0] ?? "";
+			expect(trailing.length % 4).toBe(0);
+		}
+	});
+
+	test("on: TAB growth followed by shrink books only baseline minus emitted (F-2)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f2" });
+		const joined = `\x1b[31m${"\t".repeat(1000)}${"x".repeat(13_000)}`;
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [joined] });
+		expect(reply?.text.includes("\t")).toBe(false);
+		const points = host.savings().at(-1)?.points ?? [];
+		const booked = points.reduce((sum, p) => sum + p.saved, 0);
+		expect(booked).toBe(estimateTokens(joined) - estimateTokens(reply?.text ?? ""));
+	});
+
+	test("on: rtk TAB-heavy result is capped after expansion (F-3)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f3" });
+		const reply = await host.emit("toolResult", {
+			toolName: "bash",
+			input: { command: "rtk ls" },
+			texts: [`\x1b[31m${"\t".repeat(2000)}${"x".repeat(2000)}`],
+		});
+		expect(reply?.text.length).toBeLessThan(7000);
+		expect(reply?.text.includes("\t")).toBe(false);
+		expect(reply?.text.includes("\x1b")).toBe(false);
+	});
+
+	test("on: read_span caps a TAB-expanded single retained line (F-5)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f5" });
+		await host.emit("toolResult", {
+			toolName: "read",
+			input: { path: "src/tabspan.ts" },
+			texts: [`export function kept() {${"\t".repeat(2000)}\n${"x".repeat(13_000)}\n`],
+		});
+		const span = await host.callTool("read_span", { path: "src/tabspan.ts", start: 1, end: 200 });
+		const text = span.content?.[0]?.type === "text" ? span.content[0].text : "";
+		expect(text.length).toBeLessThan(7000);
+		expect(text.split("\n").length).toBeLessThanOrEqual(200);
+		expect(text.includes("\t")).toBe(false);
+	});
+
+	test("on: dedupe pointer subject cut is grapheme-safe (F-6)", async () => {
+		const cases: { path: string; ok: (text: string) => boolean }[] = [
+			{ path: `${"a".repeat(79)}e\u0301${"b".repeat(20)}`, ok: (t) => t.endsWith("a".repeat(79)) },
+			{ path: `${"a".repeat(77)}\u{1f468}\u200d\u{1f469}${"b".repeat(20)}`, ok: (t) => t.endsWith("\u{1f468}") },
+			{
+				path: `${"a".repeat(74)}\u{1f1e6}\u{1f1e7}\u{1f1e8}${"b".repeat(20)}`,
+				ok: (t) => t.endsWith("\u{1f1e6}\u{1f1e7}"),
+			},
+		];
+		let n = 0;
+		for (const c of cases) {
+			n += 1;
+			const host = mount(true);
+			await host.emit("sessionStart", { sessionId: `norm-f6-${n}` });
+			await host.emit("toolResult", { toolName: "grep", input: { path: c.path }, texts: [coloured] });
+			const again = await host.emit("toolResult", { toolName: "grep", input: { path: c.path }, texts: [coloured] });
+			expect(c.ok(again?.text ?? "")).toBe(true);
+		}
 	});
 });
