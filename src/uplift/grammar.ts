@@ -217,11 +217,12 @@ function failure(
 	path: string,
 	detail: string,
 ): GrammarFailure {
-	const shown = tag ? `<${tag}>` : "(none)";
+	const shownTag = tag ? escapeFailureValue(tag) : tag;
+	const shown = shownTag ? `<${shownTag}>` : "(none)";
 	return {
 		check,
 		code,
-		tag,
+		tag: shownTag,
 		path,
 		detail,
 		line: `GRAMMAR/${check}/${code}: ${shown} at ${path} \u2014 ${detail}`,
@@ -234,12 +235,13 @@ function warning(
 	path: string,
 	detail: string,
 ): GrammarWarning {
+	const shownTag = escapeFailureValue(tag);
 	return {
 		code,
-		tag,
+		tag: shownTag,
 		path,
 		detail,
-		line: `GRAMMAR/warning/${code}: <${tag}> at ${path} \u2014 ${detail}`,
+		line: `GRAMMAR/warning/${code}: <${shownTag}> at ${path} \u2014 ${detail}`,
 	};
 }
 
@@ -403,14 +405,17 @@ function doctypeRejection(decl: string): string | null {
 	return null;
 }
 
+function pathSegment(name: string): string {
+	return name.length > 64 ? `${name.slice(0, 64)}…` : name;
+}
+
 function pathOf(node: SpecNode | null): string {
 	if (!node) return "/";
 	const parts: string[] = [];
 	// F-6 round-3: bound each segment's length (not just the segment count),
 	// so a ~500KB ancestor name costs O(1) per formatted path instead of
 	// copying the huge segment per descendant/comment/attribute failure.
-	for (let n: SpecNode | null = node; n; n = n.parent)
-		parts.unshift(n.name.length > 64 ? `${n.name.slice(0, 64)}…` : n.name);
+	for (let n: SpecNode | null = node; n; n = n.parent) parts.unshift(pathSegment(n.name));
 	// Bounded-work (F-4): never format an unbounded path. Parser depth is capped
 	// well below this, so truncation only fires for hand-built deep trees.
 	if (parts.length > 40) return `/${parts.slice(0, 40).join("/")}/…`;
@@ -1181,7 +1186,7 @@ export function parseSpec(xml: string): ParseOutcome {
 					"malformed",
 					name,
 					pathOf(stack[stack.length - 1] ?? null),
-					`invalid qualified element name ${name}`,
+					`invalid qualified element name ${escapeFailureValue(name)}`,
 				),
 			);
 		}
@@ -1196,7 +1201,7 @@ export function parseSpec(xml: string): ParseOutcome {
 					"malformed",
 					name,
 					pathOf(stack[stack.length - 1] ?? null),
-					`close tag </${name}> must not carry attributes or a self-closing slash`,
+					`close tag </${escapeFailureValue(name)}> must not carry attributes or a self-closing slash`,
 				),
 			);
 		}
@@ -1215,7 +1220,7 @@ export function parseSpec(xml: string): ParseOutcome {
 							"malformed",
 							name,
 							pathOf(parent),
-							`close tag </${name}> has no open element`,
+							`close tag </${escapeFailureValue(name)}> has no open element`,
 						),
 					);
 				}
@@ -1237,7 +1242,7 @@ export function parseSpec(xml: string): ParseOutcome {
 						"malformed",
 						name,
 						pathOf(parent),
-						`close tag </${name}> has no open element`,
+						`close tag </${escapeFailureValue(name)}> has no open element`,
 					),
 				);
 				continue;
@@ -1252,7 +1257,7 @@ export function parseSpec(xml: string): ParseOutcome {
 							"malformed",
 							unclosed.name,
 							pathOf(unclosed),
-							`element not closed before </${name}>`,
+							`element not closed before </${escapeFailureValue(name)}>`,
 						),
 					);
 			}
@@ -1373,7 +1378,7 @@ export function parseSpec(xml: string): ParseOutcome {
 			const getAttrPath = (): string => {
 				if (attrPath === undefined) {
 					const p = pathOf(parent);
-					attrPath = p === "/" ? `/${name}` : `${p}/${name}`;
+					attrPath = p === "/" ? `/${pathSegment(name)}` : `${p}/${pathSegment(name)}`;
 				}
 				return attrPath;
 			};
@@ -1388,7 +1393,7 @@ export function parseSpec(xml: string): ParseOutcome {
 							"malformed",
 							name,
 							getAttrPath(),
-							`invalid qualified attribute name ${attrName} on <${name}>`,
+							`invalid qualified attribute name ${escapeFailureValue(attrName)} on <${escapeFailureValue(name)}>`,
 						),
 					);
 				}
@@ -1412,7 +1417,7 @@ export function parseSpec(xml: string): ParseOutcome {
 							"malformed",
 							name,
 							getAttrPath(),
-							`duplicate attribute ${attrName} on <${name}>`,
+							`duplicate attribute ${escapeFailureValue(attrName)} on <${escapeFailureValue(name)}>`,
 						),
 					);
 				}
@@ -1430,7 +1435,7 @@ export function parseSpec(xml: string): ParseOutcome {
 							"malformed",
 							name,
 							pathOf(node),
-							`empty namespace binding ${attrName}="" on <${name}>; a namespace prefix must not be bound to an empty URI`,
+							`empty namespace binding ${escapeFailureValue(attrName)}="" on <${escapeFailureValue(name)}>; a namespace prefix must not be bound to an empty URI`,
 						),
 					);
 				}
@@ -1440,13 +1445,13 @@ export function parseSpec(xml: string): ParseOutcome {
 					const declaredPrefix = attrName === "xmlns" ? "" : attrName.slice("xmlns:".length);
 					let reservedDetail: string | null = null;
 					if (declaredPrefix === "xmlns")
-						reservedDetail = `namespace prefix xmlns must not be declared (${attrName} on <${name}>)`;
+						reservedDetail = `namespace prefix xmlns must not be declared (${escapeFailureValue(attrName)} on <${escapeFailureValue(name)}>)`;
 					else if (declaredPrefix === "xml" && attrValue !== XML_NS_URI)
-						reservedDetail = `reserved prefix xml must be bound only to ${XML_NS_URI} (${attrName}="${escapeFailureValue(attrValue)}" on <${name}>)`;
+						reservedDetail = `reserved prefix xml must be bound only to ${XML_NS_URI} (${escapeFailureValue(attrName)}="${escapeFailureValue(attrValue)}" on <${escapeFailureValue(name)}>)`;
 					else if (attrValue === XMLNS_NS_URI)
-						reservedDetail = `namespace ${XMLNS_NS_URI} must not be bound to any prefix or as the default namespace (${attrName} on <${name}>)`;
+						reservedDetail = `namespace ${XMLNS_NS_URI} must not be bound to any prefix or as the default namespace (${escapeFailureValue(attrName)} on <${escapeFailureValue(name)}>)`;
 					else if (attrValue === XML_NS_URI && declaredPrefix !== "xml")
-						reservedDetail = `namespace ${XML_NS_URI} must be bound only to the reserved prefix xml (${attrName} on <${name}>)`;
+						reservedDetail = `namespace ${XML_NS_URI} must be bound only to the reserved prefix xml (${escapeFailureValue(attrName)} on <${escapeFailureValue(name)}>)`;
 					if (reservedDetail)
 						if (failures.length < MAX_GRAMMAR_FAILURES)
 							failures.push(failure("parse", "malformed", name, getAttrPath(), reservedDetail));
@@ -1459,7 +1464,7 @@ export function parseSpec(xml: string): ParseOutcome {
 						"malformed",
 						name,
 						pathOf(node),
-						`reserved prefix xmlns must not be used as an element prefix (<${name}>)`,
+						`reserved prefix xmlns must not be used as an element prefix (<${escapeFailureValue(name)}>)`,
 					),
 				);
 			}
@@ -1479,7 +1484,7 @@ export function parseSpec(xml: string): ParseOutcome {
 							"malformed",
 							name,
 							pathOf(node),
-							`unbound namespace prefix ${prefix}: on <${name}>`,
+							`unbound namespace prefix ${escapeFailureValue(prefix)}: on <${escapeFailureValue(name)}>`,
 						),
 					);
 			}
@@ -1493,7 +1498,7 @@ export function parseSpec(xml: string): ParseOutcome {
 					"parse",
 					"malformed",
 					name,
-					`/${name}`,
+					`/${pathSegment(name)}`,
 					"junk after document element: second root-level element after the root closed",
 				),
 			);

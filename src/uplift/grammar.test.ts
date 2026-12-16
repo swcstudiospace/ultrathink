@@ -1190,6 +1190,27 @@ describe("review findings F-54..F-59 (round-5 regressions)", () => {
 		expect(JSON.stringify(failures).length).toBeLessThan(20000);
 	});
 
+	test("F-8: huge element names are bounded in failure tag, path and detail (second root, unmatched close, reserved prefix)", () => {
+		const huge = "A".repeat(5000);
+		const cases = [
+			`<BUILD_PROMPT>${CORE}</BUILD_PROMPT><${huge}>x</${huge}>`,
+			`<BUILD_PROMPT>${CORE}</${huge}></BUILD_PROMPT>`,
+			`<BUILD_PROMPT>${CORE}<xmlns:${huge}>x</xmlns:${huge}></BUILD_PROMPT>`,
+			`<BUILD_PROMPT>${CORE}<${huge} xmlns:xmlns="urn:x">x</${huge}></BUILD_PROMPT>`,
+		];
+		for (const xml of cases) {
+			const { failures } = parseSpec(xml);
+			expect(failures.length).toBeGreaterThan(0);
+			for (const f of failures) {
+				expect(f.line.length).toBeLessThan(600);
+				expect(f.tag.length).toBeLessThanOrEqual(83);
+				expect(f.path.length).toBeLessThan(600);
+				expect(f.line).not.toContain("A".repeat(500));
+			}
+			expect(JSON.stringify(failures).length).toBeLessThan(20000);
+		}
+	});
+
 	test("F-4: root MERGE_GATE/SECRETS/SECURITY_REVIEW fail as root_spawn (any case/namespace) and are refused canonically", () => {
 		for (const variant of [
 			"<MERGE_GATE>g</MERGE_GATE>",
