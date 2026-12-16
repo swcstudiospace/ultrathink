@@ -249,6 +249,13 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 	let escaped = false;
 	let inTopArray = false;
 	let lastNonWsAtTop = "";
+	// F-11: any non-JSON log/text at top level pollutes the stream; a
+	// top-level object opening after such text (even at a line start,
+	// e.g. a forged line-start object in echoed stdout) never counts.
+	// Only a stream whose top level is JSON values/arrays/whitespace
+	// up to the object (first unit, NDJSON sequence, or array member)
+	// is accepted; trailing log text after a complete unit is ignored.
+	let polluted = false;
 	const atLineStart = (idx: number): boolean => {
 		for (let j = idx - 1; j >= 0; j--) {
 			const c = stdout[j] as string;
@@ -265,7 +272,16 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 			else if (ch === '"') inString = false;
 			continue;
 		}
-		if (depth === 0 && ch === "[") inTopArray = true;
+		if (
+			depth === 0 &&
+			ch !== "{" &&
+			ch !== "[" &&
+			ch !== "]" &&
+			ch !== "," &&
+			!/\s/.test(ch)
+		)
+			polluted = true;
+		if (depth === 0 && ch === "[" && !polluted) inTopArray = true;
 		if (depth === 0 && ch === "]") inTopArray = false;
 		if (ch === '"' && depth > 0) inString = true;
 		else if (ch === "{") {
@@ -276,7 +292,7 @@ export function parseGhJsonObjects(stdout: string): unknown[] {
 				// Whitespace mid-line in echoed/log text never opens one.
 				const prev = i === 0 ? "" : (stdout[i - 1] as string);
 				const inArraySlot = inTopArray && (lastNonWsAtTop === "[" || lastNonWsAtTop === ",");
-				if (atLineStart(i) || prev === "}" || inArraySlot) {
+				if (!polluted && (atLineStart(i) || prev === "}" || inArraySlot)) {
 					start = i;
 					depth++;
 				}
@@ -1158,6 +1174,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// beyond the 300 truncation. Path evidence alone still cannot
 				// clear a located finding without an overlapping hunk, so a
 				// touched-then-reverted file gains no clearance from the sweep.
+				// F-10: ranges swept from per-commit patches, used below only
+				// for wanted paths lacking net-diff ranges.
+				const sweptRanges: Record<string, TouchedRange[]> = {};
 				if (listingSaturated && !localDiffOk) {
 					try {
 						const commits = run(
@@ -1183,15 +1202,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 										if (typeof o !== "object" || o === null) continue;
 										const rec = o as { filename?: unknown; patch?: unknown };
 										if (typeof rec.filename !== "string") continue;
-										// F-15: sweep paths only. Per-commit patch
-										// ranges are in intermediate-commit
-										// coordinates, incomparable to raised-head
-										// lines, and touched-then-reverted paths must
-										// never gain hunk evidence from the sweep.
-										// F-9: swept intermediate-commit paths are NOT unioned into
-										// own-head touched evidence: a path touched then
-										// reverted before head would gain clearance it
-										// does not have in the net diff. Fail closed.
+										// F-10: actually supplement the truncated
+										// listing — swept paths join touched, and
+										// swept patch ranges are kept for wanted
+										// paths with no net-diff range below.
+										touched.add(rec.filename);
+										if (typeof rec.patch === "string") {
+											const r = touchedRangesFromPatch(rec.patch);
+											if (r.length > 0)
+												(sweptRanges[rec.filename] ??= []).push(...r);
+										}
 									}
 								} catch {
 									// Fail closed for this commit.
@@ -1295,10 +1315,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 										// Fail closed: no range entry for this path.
 									}
 								}
+								// F-10: local diff unavailable — supplement wanted
+								// paths still lacking ranges from the sweep.
+								for (const p of wanted) {
+									if (!ranges[p]?.length && sweptRanges[p]?.length)
+										ranges[p] = [...sweptRanges[p]];
+								}
 							}
-							// F-15: no swept ranges are merged (per-commit
-							// coordinates); a swept path without a net-diff
-							// overlapping hunk stays fail-closed above.
+							// F-10: swept ranges merged above only where the
+							// net/local diff supplied none for a wanted path.
 							touchedRangesByHead[oldHead] = ranges;
 						} else {
 							// F-11: present-but-empty entry = ranges supplied
@@ -1450,8 +1475,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				),
 		);
 		if (candidates.length === 0) return false;
-		const refoldRound = Math.max(...candidates.map((f) => f.roundRaised + 1));
-		const candidateIds = new Set(candidates.map((f) => f.id));
+		// F-9: fold each candidate at ITS OWN roundRaised+1 — the exact
+		// round it was eligibility-checked at — one reconcileRound per
+		// distinct round, never a single max-round fold.
+		const groups = new Map<number, typeof candidates>();
+		for (const f of candidates) {
+			const r = f.roundRaised + 1;
+			const g = groups.get(r);
+			if (g) g.push(f);
+			else groups.set(r, [f]);
+		}
+		const sortedGroups = [...groups.entries()].sort((a, b) => a[0] - b[0]);
+		const boundedAddressed: typeof candidates = [];
+		const boundedIds = new Set<string>();
+		let addressedRound = 0;
 		// F-13: reconcileRound re-evaluates the whole ledger; snapshot every
 		// disposition so any non-candidate it addresses can be restored -
 		// the refold stays bounded to candidates.
@@ -1485,35 +1522,47 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				)
 				.map((f) => findingMatchKey({ path: f.location?.path, kind: f.kind, body: f.body })),
 		);
-		const { addressed } = reconcileRound(
-			ledger,
-			fold.raws.filter((raw) => !terminatedKeys.has(findingMatchKey(raw))),
-			{
-				round: refoldRound,
-				headSha: fold.headSha,
-				touchedPathsByHead: fold.touchedPathsByHead,
-				touchedRangesByHead: fold.touchedRangesByHead,
-				// F-12: the synthetic refold requires an actual '-' overlap;
-				// '+' insertion anchors alone never address through it.
-				excludeInsertionAnchors: true,
-			},
-		);
-		const boundedAddressed = addressed.filter((f) => candidateIds.has(f.id));
-		const boundedIds = new Set(boundedAddressed.map((f) => f.id));
-		ledger.findings = ledger.findings.filter((f) => priorState.has(f.id));
-		ledger.nextId = priorNextId;
-		for (const f of ledger.findings) {
-			if (boundedIds.has(f.id)) continue;
-			const prior = priorState.get(f.id);
-			if (!prior) continue;
-			f.disposition = prior.disposition;
-			if (prior.roundResolved === undefined) delete f.roundResolved;
-			else f.roundResolved = prior.roundResolved;
-			f.headSha = prior.headSha;
-			f.roundRaised = prior.roundRaised;
-			if (prior.location === undefined) delete f.location;
-			else f.location = prior.location;
+		for (const [groupRound, group] of sortedGroups) {
+			const groupIds = new Set(group.map((f) => f.id));
+			const { addressed } = reconcileRound(
+				ledger,
+				fold.raws.filter((raw) => !terminatedKeys.has(findingMatchKey(raw))),
+				{
+					round: groupRound,
+					headSha: fold.headSha,
+					touchedPathsByHead: fold.touchedPathsByHead,
+					touchedRangesByHead: fold.touchedRangesByHead,
+					excludeInsertionAnchors: true,
+				},
+			);
+			let groupAddressed = 0;
+			for (const f of addressed) {
+				if (groupIds.has(f.id) && !boundedIds.has(f.id)) {
+					boundedAddressed.push(f);
+					boundedIds.add(f.id);
+					groupAddressed++;
+				}
+			}
+			if (groupAddressed > 0) addressedRound = Math.max(addressedRound, groupRound);
+			// Restore every non-bounded finding (incl. later groups'
+			// candidates) exactly, before the next round's fold.
+			ledger.findings = ledger.findings.filter((f) => priorState.has(f.id));
+			ledger.nextId = priorNextId;
+			for (const f of ledger.findings) {
+				if (boundedIds.has(f.id)) continue;
+				const prior = priorState.get(f.id);
+				if (!prior) continue;
+				f.disposition = prior.disposition;
+				if (prior.roundResolved === undefined) delete f.roundResolved;
+				else f.roundResolved = prior.roundResolved;
+				f.headSha = prior.headSha;
+				f.roundRaised = prior.roundRaised;
+				if (prior.location === undefined) delete f.location;
+				else f.location = prior.location;
+			}
 		}
+		const refoldRound =
+			addressedRound || Math.max(...candidates.map((f) => f.roundRaised + 1));
 		verificationAddressed = boundedAddressed.length;
 		verificationRound = refoldRound;
 		initial.driverScore = computeDriverScore(ledger.findings, [

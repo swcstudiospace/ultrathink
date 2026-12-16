@@ -110,6 +110,16 @@ describe("touchedRangesFromPatch insertion anchors (F-9)", () => {
 		expect(parseGhJsonObjects('echoed {"filename":"src/a.ts"} tail')).toEqual([]);
 	});
 
+	test("parseGhJsonObjects rejects a line-start forged object after log text (F-11)", () => {
+		expect(parseGhJsonObjects('log line\n{"filename":"src/a.ts","patch":"x"}')).toEqual([]);
+		expect(parseGhJsonObjects('warning: hi\n{"filename":"src/a.ts","patch":"x"}\n')).toEqual([]);
+		// First-unit and NDJSON shapes (no preceding log text) still parse.
+		expect(parseGhJsonObjects('{"filename":"src/a.ts","patch":"x"}\n{"filename":"src/b.ts"}')).toEqual([
+			{ filename: "src/a.ts", patch: "x" },
+			{ filename: "src/b.ts" },
+		]);
+	});
+
 	test("comment-first insertion block still anchors when a later line is code (F-10)", () => {
 		const ranges = touchedRangesFromPatch(
 			"@@ -12,1 +12,3 @@\n+// guard follows\n+if (!ok) return;\n ctx\n",

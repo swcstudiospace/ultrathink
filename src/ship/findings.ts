@@ -704,10 +704,17 @@ export function reconcileRound(
 		// require BOTH the finding's own head's touched path AND an overlapping
 		// hunk from that same head's ranges; union ranges cannot clear via a
 		// per-head path channel that lacks the finding's head.
+		// F-12: ranges presence counts as an evidence channel, and ranges
+		// overlap NEVER substitutes for touched-path evidence. A ranges-only
+		// caller (union ranges, no per-head path entry) clears nothing.
 		const pathChannelSupplied =
-			input.touchedPaths !== undefined || input.touchedPathsByHead !== undefined;
+			input.touchedPaths !== undefined ||
+			input.touchedPathsByHead !== undefined ||
+			input.touchedRanges !== undefined ||
+			input.touchedRangesByHead !== undefined;
+		void pathChannelSupplied;
 		const rangesOverlap = located && rangesOverlapFinding(finding, locatedPath);
-		const touchedPathOk = touchedForFinding || (located && !pathChannelSupplied && rangesOverlap);
+		const touchedPathOk = touchedForFinding;
 		// F-8: ranges are mandatory whenever a ranges channel is supplied.
 		// With a per-head map, a missing entry for this head (ranges fetch
 		// skipped/unavailable, or recorded only paths) fails closed exactly

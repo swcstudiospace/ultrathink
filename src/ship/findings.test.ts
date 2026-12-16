@@ -683,6 +683,17 @@ describe("reconcileRound", () => {
 				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
 			}).addressed,
 		).toEqual([]);
+		// F-12: a ranges-only caller (union ranges, untagged treated as
+		// raised-head) must not clear without per-head touched-path evidence.
+		const ledger2 = createLedger("acme/app", 7);
+		reconcileRound(ledger2, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		expect(
+			reconcileRound(ledger2, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedRanges: { "src/a.ts": [{ lineStart: 12, lineEnd: 12 }] },
+			}).addressed,
+		).toEqual([]);
 	});
 
 	// SPE-47514 arbitration: unlocated findings have no file/hunk evidence

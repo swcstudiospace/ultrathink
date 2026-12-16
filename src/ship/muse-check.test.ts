@@ -243,8 +243,11 @@ describe("isCheckAuthFailure", () => {
 		// warning/context line before it no longer lose the auth signal.
 		['{\n"message":"Bad credentials"\n} extra-log-line', true],
 		["gh: Bad credentials (HTTP 401)\nextra", true],
-		["generic prefix\ngh: Bad credentials (HTTP 401)", false],
-		["warning: hook output\ngh: Bad credentials (HTTP 401)", false],
+		// F-8: a warning/context line before the anchored line still counts.
+		["generic prefix\ngh: Bad credentials (HTTP 401)", true],
+		["warning: hook output\ngh: Bad credentials (HTTP 401)", true],
+		["warning: one\nwarning: two\nGraphQL: Bad credentials (HTTP 401)", true],
+		["a\nb\nc\nd\ngh: Bad credentials (HTTP 401)", false],
 		[`${"x".repeat(250)} Bad credentials (HTTP 401)`, false],
 		["Bad credentials (HTTP 401)", false],
 		["gh: Validation Failed", false],
